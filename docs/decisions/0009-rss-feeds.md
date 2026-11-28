@@ -1,8 +1,8 @@
 # 0009. Feeds through Miniflux, an adopted feed service behind the gateway
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/006-rss-feeds
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/006-rss-feeds
 
 ## Context
 
@@ -55,6 +55,16 @@ resources.
 6. **Constitution VII is amended** (1.3.0): the named exception for
    search engines also covers feed publishers, reached only through the
    feed service.
+
+## Alternatives
+
+- **FreshRSS.** PHP; its API is the Google Reader one, and per-user API
+  passwords are set in its UI.
+- **Tiny Tiny RSS.** Heavier, with its own plugin system.
+- **CommaFeed.** Java.
+
+Miniflux has the smallest footprint and a plain REST API with admin user
+management.
 
 ## Consequences
 

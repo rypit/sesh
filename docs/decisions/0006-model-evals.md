@@ -1,8 +1,8 @@
 # 0006. Model evals run in the admin CLI against a separate eval gateway
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/003-model-evals
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/003-model-evals
 
 ## Context
 
@@ -32,6 +32,21 @@ to:
   reads it to score which connector methods ran.
 - **Untrusted output:** model output is untrusted. The harness stores and
   shows it labelled as such, and never acts on it.
+
+## Alternatives
+
+- **Adopt an eval framework** (Inspect, promptfoo, OpenAI Evals,
+  DeepEval). Each is Python or Node, so it would run in the trusted plane
+  with the router key, against ADR 0002. Each would need its own
+  MCP-to-tools bridge, and their scorers are mostly model-graded; the
+  parts needed are a few hundred lines.
+- **An eval agent on the household gateway.** It would write to the
+  household audit log and need the household's upstreams switched to
+  fakes.
+- **A Compose profile in the main project.** `sesh up --remove-orphans`
+  and `sesh down` would interfere with a running eval, and the reverse.
+- **Score by parsing scripts or results.** That would trust model and
+  executor output (constitution VI).
 
 ## Consequences
 

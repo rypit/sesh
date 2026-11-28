@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Phase 2 — Gateway core. The gateway agents talk to: Code Mode tools (execute a script, search connectors, describe a connector or method); token auth per agent mapping to an allowlist of connectors; scripts run in an untrusted per-agent executor with no network except its route to the gateway and no secrets; a short-lived capability per execution, checked on every forwarded call; scope from the token, never the script; a wall-clock deadline per execution with executor restart; approval-gated methods refused until the approval channel exists; an append-only audit log agents can't read. First connectors: search (SearXNG, Kiwix) and geo (forecast, geocoding, nearby places). Acceptance: a script calling two connectors in one execution works; the sandbox cannot read env, files or network; every call appears in the audit log; an unknown token is refused; plus ADR 0004's negative tests."
 

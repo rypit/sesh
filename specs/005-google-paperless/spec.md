@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Phase 5 — Google and Paperless, with per-user identity (Solutions Architecture phase 5; constitution III, IV, V; ADRs 0004, 0007). Per-user identity: agent records gain an owner (a household user, or Household); the gateway derives every scope from the agent's token, never from the model; operator commands to add users and bind agents to them. Google connector (Gmail search/read/draft/send, Calendar list/create, Contacts search) through Google's APIs with an OAuth consent flow: the operator asks for a consent link, the person opens it and consents, the refresh token goes straight to the secret store, scoped to that user; sends and event creation are approval-gated; read-only + compose scopes. Paperless-ngx as a new adopted service with one Paperless user per user scope; `docs` connector: paperless.search, paperless.get, paperless.upload(ref, {tags, title}) where ref is a gateway-held id (a Gmail attachment) so file bytes never enter model context; household uploads notify. Negative tests: user A's agent can't reach user B's mail or documents; send without approval never runs; no OAuth token in any output. Tests use fake Google APIs (the stub) and the real Paperless image in CI with no internet; eval suite gains tasks for mail and documents against fakes. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

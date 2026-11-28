@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Phase 1 — Foundation. Deliver the base stack every later phase builds on: one Compose file running Postgres with pgvector, Redis and Open WebUI; inference reached only through model aliases (agent-main) on any OpenAI-compatible server the operator points sesh at, with LiteLLM as the alias router so clients never see raw model names; people reach Open WebUI only over Tailscale; Open WebUI configured with built-in Memory off, raw models hidden from non-admin users, admin chat access off, task model = agent-main; a stub OpenAI-compatible model server for development and CI; the Rust workspace skeleton with a first `sesh doctor`; make check and CI. Acceptance: Open WebUI over Tailscale chats with agent-main; raw models hidden from a non-admin test user."
 

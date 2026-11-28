@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Proceed with 009 (one agent end to end): one Hermes profile in a container, with built-in tools off and the gateway as its only MCP server; Open WebUI connected to it. Accept: chatting in Open WebUI, the agent answers a weather and a search question, and uses mail, documents and feeds via the gateway; attempts to use terminal or file tools fail. Memory comes in phase 11. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

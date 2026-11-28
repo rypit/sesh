@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
+- **Amended by**: ADR 0013 (no sbx browser VM; the gateway drives the browser over CDP)
 
 ## Context
 

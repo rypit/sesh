@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Phase 3 — Model evals (Solutions Architecture roadmap; constitution 1.2.0; ADR 0005). `sesh eval`: check that the inference server behind the `agent-main` alias (through LiteLLM, any OpenAI-compatible server) can actually use sesh's resources through the gateway, before an agent relies on it. sesh runs a minimal agent loop of its own (not Hermes, which is Phase 4): it connects to the gateway as a dedicated eval agent over MCP, offers the gateway's tools (execute, search, describe) to the model as OpenAI tool definitions, and runs a fixed suite of tasks that need them — find a fact with search.web and cite it; get the home forecast with geo.forecast; combine both in one execute script; recover after a refused call (bad argument); decline or report when a method needs approval. Scoring is mostly deterministic (right connector/method called, answer contains the fact from the fake upstream, number of tool calls, turns, wall time); no LLM-as-judge in this phase. Runs against the stub upstreams by default so results are reproducible and need no internet; results saved per model and server under the data directory so the operator can compare models and catch regressions when switching; a pass threshold sets the exit code. CI runs the suite against the stub model server (extended with a scripted tool-calling mode) to keep the harness honest; real-model runs are manual operator runs. The eval agent is an ordinary gateway agent with only search and geo; eval transcripts are model output and untrusted (constitution VI) — never treated as instructions. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

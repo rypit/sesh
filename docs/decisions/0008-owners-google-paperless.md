@@ -1,8 +1,8 @@
 # 0008. Agents have owners; the gateway calls Google and Paperless itself
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/005-google-paperless
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/005-google-paperless
 
 ## Context
 
@@ -30,6 +30,14 @@ Google MCP server, which would hold OAuth tokens outside the gateway.
    by reference, and never enter model context.
 4. **Approvals go to the owner's topic.** Household approvals go to the
    Household topic, which every user reads.
+
+## Alternatives
+
+- **A Google MCP server** (the architecture's original idea). It would
+  hold the tokens itself, outside the gateway, against constitution III.
+  Calling the APIs from the gateway keeps one trusted path.
+- **OAuth device flow.** It doesn't support Gmail scopes for most
+  clients.
 
 ## Consequences
 

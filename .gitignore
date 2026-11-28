@@ -3,3 +3,6 @@
 .env*
 /sesh-data/
 .DS_Store
+
+# Local agent worktrees: copies of this repository.
+.claude/worktrees/

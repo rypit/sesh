@@ -1,17 +1,19 @@
 <!--
 Sync Impact Report
-- Version: 1.2.1 → 1.3.0 (MINOR: principle VII's named outbound
-  exceptions are expanded).
-- Modified principle: VII. Local-first. The search exception now also
-  covers feed publishers, reached only through the feed service
-  (Miniflux, feature 006, ADR 0009).
+- Version: 1.3.0 → 1.4.0 (MINOR: a technology constraint is replaced,
+  following an accepted ADR; no principle changes).
+- Modified: Technology constraints and the reference test tier. Untrusted
+  web content no longer runs in sbx microVMs but in a hardened browser
+  container per agent, driven by the gateway over CDP and online only
+  through the gateway's egress proxy (feature 010, ADR 0013, which the
+  household accepted on 2026-11-28). The browser controller no longer
+  runs inside a sandbox; browser sessions are tested by the stack tier
+  (`browser_stack`), not on the reference Mac.
 - Added or removed sections: none.
-- Templates: .specify/templates/plan-template.md,
-  spec-template.md and tasks-template.md need no change (the
-  Constitution Check lists principles by number).
-- Checks: feeds_stack's network tests (Miniflux alone reaches
-  publishers; it isn't on `default`, so it can't reach the gateway or
-  Postgres there; agents and executors can't reach it).
+- Templates: plan-template.md, spec-template.md and tasks-template.md
+  need no change.
+- Checks: browser_stack (the browser reaches the web only through the
+  egress proxy and refuses home-network addresses).
 - Follow-up: none.
 -->
 # sesh Constitution
@@ -140,15 +142,17 @@ must update this constitution in the same change.
   an M5 Max MacBook Pro; long-term on a Mac mini or Studio, 64 GB target,
   peak about 45–50 GB). The inference server is the operator's choice and
   may run on bare metal when it needs the GPU; everything sesh runs is in
-  containers, and work that touches untrusted web content runs in sbx
-  microVMs.
+  containers. Untrusted web content runs in a hardened browser container
+  per agent, reachable only by the gateway and online only through the
+  gateway's egress proxy (ADR 0013).
 - **Languages**: code sesh writes for the **trusted plane** (the gateway,
   the admin CLI, shared types) is **Rust** (stable, toolchain pinned,
   `unsafe` forbidden). Code that runs **inside an untrusted runtime** uses
   what that runtime requires: the adopted Code Mode runtime and thin
   connector stubs (JavaScript) inside the script executor, the Python
-  memory plugin inside Hermes, the browser controller inside its sandbox
-  (ADR 0002, ADR 0004). Minimal dependencies;
+  memory plugin inside Hermes, and only the gateway-served page scripts
+  inside the browser, which the gateway drives over CDP (ADR 0002, ADR
+  0004, ADR 0013). Minimal dependencies;
   anything heavier needs justification in a plan.
 - **Repository boundaries**: this repository is the project monorepo:
   code, deployment templates, operator skills, specs and decisions. It
@@ -179,8 +183,8 @@ must update this constitution in the same change.
   - **stack**: the Compose stack with a stub or small CPU model server in
     place of a real inference server; runs the isolation and approval
     negative tests. Runs in CI where containers are available.
-  - **reference**: on the reference Mac, for what needs a real model or
-    sbx (model quality, browser sessions).
+  - **reference**: on the reference Mac, for what needs a real model
+    (model quality).
 - Decisions that change a principle, a component boundary, or the threat
   model are recorded as ADRs in `docs/decisions/`.
 
@@ -197,4 +201,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 1.3.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-27
+**Version**: 1.4.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-28

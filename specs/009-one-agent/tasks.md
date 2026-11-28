@@ -37,7 +37,7 @@ Written first: it's the safety guarantee, and its tests define the wiring the ot
 
 - [x] T007 [US3] Unit tests, then `crates/sesh-gateway/src/listen.rs` and `main.rs`: `agent_listen` in the gateway settings; each alias resolved (retrying for up to 30 s) and `:7000` bound on its address; an unresolvable alias is a start-up error; the addresses never include `0.0.0.0`; `:7002` unchanged.
 - [x] T008 [US3] Unit tests, then `crates/sesh-cli/src/up.rs` `generated_overlay`: for an agent with a runtime, the `hermes-<name>` service, the volume, the three networks; the gateway joins `agent-<name>` with the alias `gateway-agent-<name>` (map syntax, merged with the existing list); LiteLLM joins `agent-<name>-model`; Open WebUI joins `agent-<name>-chat`. An agent without a runtime gets none of this. `gateway.toml`'s `agent_listen` lists the aliases.
-- [ ] T009 [US3] Stack test (written first) `agent_stack` part 1 in `crates/sesh-cli/tests/stack.rs`, stub mode with `STUB_SCRIPT=agent` and the Household agent with a runtime:
+- [x] T009 [US3] Stack test (written first) `agent_stack` part 1 in `crates/sesh-cli/tests/stack.rs`, stub mode with `STUB_SCRIPT=agent` and the Household agent with a runtime:
   - the stub's recorded requests from the runtime offer only tools ending in `search` or `execute` (SC-002);
   - `[agent:terminal]`: no command runs (the reply says the tool isn't available) and the audit log has no new entry;
   - reachability from the runtime's namespace (`probe_from`): `gateway:7000`, `litellm:4000` connect; the internet (`1.1.1.1:443`), Postgres, Infisical, ntfy, Redis, SearXNG, Paperless, Miniflux, the gateway's `:7002`, an executor and the stub fail (SC-003);
@@ -50,20 +50,20 @@ Written first: it's the safety guarantee, and its tests define the wiring the ot
 
 - [x] T011 [US1] Unit tests, then `crates/sesh-stub-llm/src/main.rs`: `STUB_SCRIPT=agent` per contracts/stub-script.md and `GET /stub/requests`.
 - [x] T012 [US1] Unit tests, then `up.rs`: Open WebUI's `OPENAI_API_BASE_URLS`/`OPENAI_API_KEYS` (router first, then each runtime, keys interpolated from `secrets.env`) in the overlay; `deploy/compose.yaml` moves Open WebUI to the list form. The router key per runtime agent is created/updated like Open WebUI's, and deleted for a removed agent. `sesh up` writes the config and the env file (only when changed), and starts the runtime after the gateway and LiteLLM and before Open WebUI.
-- [ ] T013 [US1] `agent_stack` part 2: sign in to Open WebUI as the admin, list models (`household-agent` present), chat `[agent:weather]` and `[agent:search]` with streaming; the answers quote the fake forecast and search result; the audit log has a `geo.forecast` and a `search.web` call by `household-agent` (SC-001).
+- [x] T013 [US1] `agent_stack` part 2: sign in to Open WebUI as the admin, list models (`household-agent` present), chat `[agent:weather]` and `[agent:search]` with streaming; the answers quote the fake forecast and search result; the audit log has a `geo.forecast` and a `search.web` call by `household-agent` (SC-001).
 
 ---
 
 ## Phase 5: User Story 2 - The household's accounts (Priority: P1)
 
-- [ ] T014 [US2] `agent_stack` part 3: with fake Google connected for `household` and a fake feed followed, chat `[agent:mail]` and `[agent:feeds]` (answers quote the fakes); `[agent:send]` produces exactly one approval request on the Household topic and the fake Gmail records no send until it's approved (SC-004).
+- [x] T014 [US2] `agent_stack` part 3: with fake Google connected for `household` and a fake feed followed, chat `[agent:mail]` and `[agent:feeds]` (answers quote the fakes); `[agent:send]` produces exactly one approval request on the Household topic and the fake Gmail records no send until it's approved (SC-004).
 
 ---
 
 ## Phase 6: User Story 4 - One command to add or remove (Priority: P2)
 
 - [x] T015 [US4] Unit tests, then `doctor.rs` `agent-runtimes` (contracts/cli.md): health, `/v1/toolsets` (no built-in toolset enabled; research.md R12), config matches. `network-layout` includes the agent networks.
-- [ ] T016 [US4] `agent_stack` part 4: doctor passes; `sesh agent remove household-agent` and `sesh up`: the container and its networks are gone, Open WebUI no longer lists it, its gateway token is refused and its router key is deleted; doctor passes (SC-005).
+- [x] T016 [US4] `agent_stack` part 4: doctor passes; `sesh agent remove household-agent` and `sesh up`: the container and its networks are gone, Open WebUI no longer lists it, its gateway token is refused and its router key is deleted; doctor passes (SC-005).
 
 ---
 

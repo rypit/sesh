@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Feature 006 — RSS feeds. Feeds belong to an owner (a household user, or the Household). A personal agent reads its owner's feeds and the Household's; the Household agent reads only the Household's. People add, remove and list feeds with the admin CLI. Agents get a `feeds` connector: list the feeds they can read, read a feed's latest items, and ask to add a feed, which waits for the owner's approval because a feed address chosen by an agent is fetched on its behalf. RSS is not a special case: it follows the same resource flow as search and documents — an adopted feed service behind the gateway, reached through exactly one module, used by agents through code mode. The gateway itself never fetches arbitrary addresses. Feed text is untrusted data. Every call and change is audited. Doctor reports feeds. Tests use a fake feed publisher, never the internet; the eval gains feed tasks. Read-only Google Docs moves to feature 007 and memory follows. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

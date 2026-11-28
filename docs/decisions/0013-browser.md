@@ -1,8 +1,9 @@
 # 0013. The browser: a container per agent, driven by the gateway, online only through the gateway
 
-- Status: accepted
-- Date: 2026-11-28
-- Feature: specs/010-browser
+- **Status**: Accepted
+- **Date**: 2026-11-28
+- **Feature**: specs/010-browser
+- **Supersedes / Amends**: ADR 0001 and ADR 0002 (the sbx browser VM); constitution 1.3.0 → 1.4.0
 
 ## Context
 
