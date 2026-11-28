@@ -1,0 +1,46 @@
+# Keeps pinned versions current (issue #29). Grouped and weekly, so each
+# ecosystem opens at most one pull request a week; each runs the full CI.
+version: 2
+updates:
+  # Actions are pinned by commit SHA; Dependabot updates the SHA and the
+  # version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  # Base images in deploy/*.Dockerfile, pinned by digest.
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+  # The adopted services in deploy/compose.yaml, pinned by tag and digest.
+  # Major versions are for a person to plan, not a weekly bump.
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    groups:
+      services:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directory: /executor
+    schedule:
+      interval: weekly
+    groups:
+      executor:
+        patterns: ["*"]

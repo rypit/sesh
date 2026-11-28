@@ -3,7 +3,7 @@
 # deadline (ADR 0004). It holds no secrets and its only route is the gateway.
 # Build from the repository root:
 #   docker build -f deploy/executor.Dockerfile -t sesh-executor:dev .
-FROM rust:1.97-slim-bookworm AS supervisor
+FROM rust:1.97-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS supervisor
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest
@@ -19,18 +19,18 @@ COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
     for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
- && cargo build --release -p sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-executor-supervisor \
  && rm -rf crates/*/src
 COPY crates ./crates
 # COPY keeps the context's file times, which can be older than the
 # placeholders: touch them so cargo rebuilds sesh's crates. Keep only the
 # binary in this layer.
 RUN find crates -name '*.rs' -exec touch {} + \
- && cargo build --release -p sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-executor-supervisor \
  && cp target/release/sesh-executor-supervisor /sesh-executor-supervisor \
  && rm -rf target
 
-FROM node:24-trixie-slim AS bundle
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -40,7 +40,7 @@ COPY executor/src ./src
 RUN npm run build \
  && cp "$(node -p 'require.resolve("@cloudflare/workerd-linux-" + (process.arch === "x64" ? "64" : "arm64") + "/bin/workerd")')" /workerd
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # workerd refuses to start without a system CA store, even though the
 # executor has no route to the internet.
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the

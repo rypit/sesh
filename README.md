@@ -73,7 +73,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 With Docker and Rust installed, no model needed:
 
 ```bash
-scripts/dev-images.sh stub gateway executor   # browser and embed too, for those features
+make images IMAGES="stub gateway executor"   # make images builds all five
 cargo install --path crates/sesh-cli
 sesh init --stub --home 59.91,10.75
 sesh agent add test --connectors search,geo
