@@ -1,7 +1,7 @@
 # Builds the stub model server used by development and CI (never by a
 # household deployment). Build from the repository root:
 #   docker build -f deploy/stub.Dockerfile -t sesh-stub-llm:dev .
-FROM rust:1.97-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS build
+FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest

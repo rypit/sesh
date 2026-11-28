@@ -3,7 +3,7 @@
 # deadline (ADR 0004). It holds no secrets and its only route is the gateway.
 # Build from the repository root:
 #   docker build -f deploy/executor.Dockerfile -t sesh-executor:dev .
-FROM rust:1.97-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3 AS supervisor
+FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS supervisor
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest
@@ -30,7 +30,7 @@ RUN find crates -name '*.rs' -exec touch {} + \
  && cp target/release/sesh-executor-supervisor /sesh-executor-supervisor \
  && rm -rf target
 
-FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS bundle
+FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
