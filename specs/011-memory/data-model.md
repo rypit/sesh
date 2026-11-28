@@ -26,7 +26,8 @@ Grants: the gateway's login only. No other login can read it (feature 007).
 | `embed_url` | `http://embed:80` | the stub's address in stub mode |
 | `max_facts` | 2000 | per owner |
 | `max_chars` | 500 | |
-| `dedup_similarity` | 0.92 | |
+| `dedup_similarity` | 0.92 | and at least half the shorter fact's words shared |
+| `min_similarity` | 0.80 | the least similarity for a meaning match in recall (0.2 in stub mode) |
 
 ## Network (layout.rs)
 

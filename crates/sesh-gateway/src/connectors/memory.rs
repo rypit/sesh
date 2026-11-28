@@ -100,6 +100,19 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `a` and `b` share at least half the words of the shorter one.
+/// Closeness in meaning alone isn't enough to merge two facts: E5 scores
+/// related but distinct sentences highly, and a false merge loses a fact.
+pub fn restates(a: &str, b: &str) -> bool {
+    let (wa, wb) = (words(a), words(b));
+    let shorter = wa.len().min(wb.len());
+    if shorter == 0 {
+        return false;
+    }
+    let shared = wa.iter().filter(|w| wb.contains(w)).count().min(shorter);
+    shared * 2 >= shorter
+}
+
 pub enum Store {
     Postgres {
         url: String,
@@ -187,19 +200,33 @@ impl Store {
                 .filter(|f| f.owner == owner)
                 .find(|f| {
                     normalised(&f.fact) == norm
-                        || matches!((embedding, &f.embedding), (Some(a), Some(b)) if embed::cosine(a, b) as f64 >= threshold)
+                        || (restates(fact, &f.fact)
+                            && matches!((embedding, &f.embedding), (Some(a), Some(b)) if embed::cosine(a, b) as f64 >= threshold))
                 })
                 .map(|f| f.id.clone())),
             Store::Postgres { url, client } => {
                 let lit = embedding.map(embed::literal);
                 Self::with_client(url, client, async |c| {
-                    let r = c
+                    if let Some(r) = c
                         .query_opt(
-                            "SELECT id::text FROM memories WHERE owner = $1 AND (lower(regexp_replace(rtrim(fact, '.!'), '\\s+', ' ', 'g')) = $2 OR ($3::text IS NOT NULL AND embedding IS NOT NULL AND 1 - (embedding <=> $3::text::vector) >= $4)) ORDER BY updated_at DESC LIMIT 1",
-                            &[&owner, &norm, &lit, &threshold],
+                            "SELECT id::text FROM memories WHERE owner = $1 AND lower(regexp_replace(rtrim(fact, '.!'), '\\s+', ' ', 'g')) = $2 ORDER BY updated_at DESC LIMIT 1",
+                            &[&owner, &norm],
+                        )
+                        .await?
+                    {
+                        return Ok(Some(r.get::<_, String>(0)));
+                    }
+                    let Some(l) = &lit else { return Ok(None) };
+                    let near = c
+                        .query(
+                            "SELECT id::text, fact FROM memories WHERE owner = $1 AND embedding IS NOT NULL AND 1 - (embedding <=> $2::text::vector) >= $3 ORDER BY embedding <=> $2::text::vector LIMIT 5",
+                            &[&owner, l, &threshold],
                         )
                         .await?;
-                    Ok(r.map(|r| r.get::<_, String>(0)))
+                    Ok(near
+                        .iter()
+                        .find(|r| restates(fact, r.get::<_, &str>(1)))
+                        .map(|r| r.get::<_, String>(0)))
                 })
                 .await
             }
@@ -795,10 +822,28 @@ mod tests {
             Some(a.clone())
         );
         assert_eq!(
-            s.duplicate_of("ana", "different", Some(&vec_for(1)), 0.92)
-                .await
-                .unwrap(),
-            Some(a.clone())
+            s.duplicate_of(
+                "ana",
+                "Kari's birthday is on 3 May",
+                Some(&vec_for(1)),
+                0.92
+            )
+            .await
+            .unwrap(),
+            Some(a.clone()),
+            "close in meaning and in words"
+        );
+        assert_eq!(
+            s.duplicate_of(
+                "ana",
+                "The car is due for its service",
+                Some(&vec_for(1)),
+                0.92
+            )
+            .await
+            .unwrap(),
+            None,
+            "close in meaning alone never merges"
         );
         assert_eq!(
             s.duplicate_of("ben", "Kari's birthday is 3 May", None, 0.92)
@@ -825,6 +870,19 @@ mod tests {
         let a = audit_summary(&json!({"query": "dentist", "limit": 3}));
         assert_eq!(a, json!({"query": "(7 chars)", "limit": 3}));
         assert_eq!(audit_summary(&json!({"id": "x"})), json!({"id": "x"}));
+    }
+
+    #[test]
+    fn a_restatement_shares_most_words() {
+        assert!(restates(
+            "Ana prefers oat milk",
+            "ana prefers oat milk in her coffee"
+        ));
+        assert!(!restates(
+            "The car is due for its service in March",
+            "The recycling is collected every other Thursday"
+        ));
+        assert!(!restates("", "x y"));
     }
 
     #[test]

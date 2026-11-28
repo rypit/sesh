@@ -36,7 +36,7 @@ It fuses them with reciprocal rank fusion (`score = Σ 1/(60 + rank)`) and retur
 
 ## R3. Updating instead of duplicating
 
-**Decision**: `remember(fact)` first looks for an existing fact of the same owner with cosine similarity of at least 0.92, or identical normalised text. If one exists, it replaces that fact's text (keeping its id) and reports `updated`; otherwise it inserts. This is what the architecture's "Mem0 is add-only" risk asked for.
+**Decision**: `remember(fact)` first looks for an existing fact of the same owner with identical normalised text, or with cosine similarity of at least 0.92 *and* at least half the words of the shorter fact in common (closeness in meaning alone never merges: E5 scores related but distinct facts highly, and a false merge loses a fact). If one exists, it replaces that fact's text (keeping its id) and reports `updated`; otherwise it inserts. This is what the architecture's "Mem0 is add-only" risk asked for.
 
 ## R4. Embeddings: text-embeddings-inference on CPU
 

@@ -284,7 +284,7 @@ Each store has one job:
 - Hybrid search: cosine similarity (pgvector) and full-text (`simple`
   configuration, for any language that spaces its words), fused by reciprocal rank.
 - Agents write clean facts through `remember`; there is no extraction
-  by a model. A near-duplicate (same text, or cosine ≥ 0.92) updates
+  by a model. A near-duplicate (same text, or cosine ≥ 0.92 with most words shared) updates
   the old fact instead of adding one.
 - If the embedding service is down, facts are saved without an
   embedding, recall matches words only, and the gateway fills the

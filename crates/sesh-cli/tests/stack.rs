@@ -4530,7 +4530,13 @@ fn memory_stack() {
         "The recycling is collected every other Thursday",
         "El veterinario del gato está en la calle Mayor",
     ] {
-        remember(&mut house, f, false);
+        // Distinct facts are added, never merged into another (FR-007).
+        let out = remember(&mut house, f, false);
+        assert!(
+            out.contains("\"added\""),
+            "FR-007: {f:?} was merged: {out}\n{}",
+            stack.sesh_ok(&["memory", "list", "household", "--limit", "100"])
+        );
     }
     for (q, want) in [
         ("When was Kari born?", "Kari's birthday"),
@@ -4544,7 +4550,11 @@ fn memory_stack() {
         ("Where is the cat's vet?", "veterinario"),
     ] {
         let got = recall(&mut house, q, false);
-        assert!(got.iter().any(|f| f.contains(want)), "SC-003: {q}: {got:?}");
+        assert!(
+            got.iter().any(|f| f.contains(want)),
+            "SC-003: {q}: {got:?}\nall:\n{}",
+            stack.sesh_ok(&["memory", "list", "household", "--limit", "100"])
+        );
     }
 
     // Other languages, each asked in its own words: the model matches
@@ -4588,14 +4598,20 @@ fn memory_stack() {
             "十月",
         ),
     ];
-    for (_, fact, _, _) in &others {
-        remember(&mut house, fact, false);
+    for (lang, fact, _, _) in &others {
+        let out = remember(&mut house, fact, false);
+        assert!(
+            out.contains("\"added\""),
+            "FR-007 ({lang}): merged: {out}\n{}",
+            stack.sesh_ok(&["memory", "list", "household", "--limit", "100"])
+        );
     }
     for (lang, _, q, want) in &others {
         let got = recall(&mut house, q, false);
         assert!(
             got.iter().any(|f| f.contains(want)),
-            "SC-003 ({lang}): {q}: {got:?}"
+            "SC-003 ({lang}): {q}: {got:?}\nall:\n{}",
+            stack.sesh_ok(&["memory", "list", "household", "--limit", "100"])
         );
     }
 
