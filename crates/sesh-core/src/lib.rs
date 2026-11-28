@@ -441,6 +441,40 @@ pub struct GatewaySettings {
     /// The browser (specs/010 data-model.md, Gateway settings).
     #[serde(default)]
     pub browser: BrowserSettings,
+    /// Memory (specs/011 data-model.md).
+    #[serde(default)]
+    pub memory: MemorySettings,
+}
+
+/// Memory's settings (specs/011).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MemorySettings {
+    /// The embedding service (OpenAI-style `/v1/embeddings`).
+    pub embed_url: String,
+    pub max_facts: u32,
+    pub max_chars: usize,
+    /// Cosine similarity at which a new fact replaces an existing one.
+    pub dedup_similarity: f64,
+    /// The least cosine similarity at which recall counts a fact as close
+    /// in meaning; below it only shared words find it. Measured with E5:
+    /// unrelated text 0.68–0.80, related 0.77–0.94 (specs/011 research.md R2).
+    pub min_similarity: f64,
+    /// Meaning matches more than this below the best one are dropped.
+    pub similarity_margin: f64,
+}
+
+impl Default for MemorySettings {
+    fn default() -> Self {
+        MemorySettings {
+            embed_url: "http://embed:80".into(),
+            max_facts: 2000,
+            max_chars: 500,
+            dedup_similarity: 0.92,
+            min_similarity: 0.75,
+            similarity_margin: 0.05,
+        }
+    }
 }
 
 /// The browser's settings (specs/010).
@@ -649,6 +683,7 @@ impl Default for GatewaySettings {
             feeds_max_per_owner: d_feeds_per_owner(),
             agent_listen: vec![],
             browser: BrowserSettings::default(),
+            memory: MemorySettings::default(),
         }
     }
 }

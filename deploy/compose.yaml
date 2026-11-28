@@ -45,7 +45,9 @@ services:
     # Only the database networks, one per storing service (specs/008).
     networks: [litellm-db, openwebui-db, gateway-db, infisical-db, paperless-db, feeds-db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sesh -d sesh"]
+      # Over TCP: the image's first-run setup server answers only on the
+      # socket, so a socket check passes before setup has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sesh -d sesh"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -186,7 +188,7 @@ services:
     # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
     # networks, and its edge for its ports and Google, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
-    networks: [gateway-db, secrets, notify, chat, search, docs, feeds, gateway-edge]
+    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-edge]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -262,6 +264,8 @@ services:
   paperless:
     image: paperlessngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
     environment:
+      # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
+      PAPERLESS_BIND_ADDR: 0.0.0.0
       PAPERLESS_REDIS: redis://:${REDIS_PAPERLESS_PASSWORD:?run sesh init}@redis-paperless:6379/0
       PAPERLESS_DBENGINE: postgresql
       PAPERLESS_DBHOST: postgres
@@ -323,12 +327,32 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Embeddings for memory (specs/011, ADR 0015): a small multilingual
+  # model baked into the image, served on the internal `embed` network to
+  # the gateway only. No outbound access, no secrets, nothing stored.
+  # Not started in stub mode unless SESH_REAL_EMBED=1.
+  embed:
+    image: ${SESH_EMBED_IMAGE:-sesh-embed:dev}
+    networks: [embed]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/80'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
   # Web search. Reachable only from the gateway (the `search` network is
   # internal); its own `searxng-egress` network lets it reach search engines.
   searxng:
     image: searxng/searxng:2026.11.23-a7163d091@sha256:a7fc607aa6723f5a8982105bcc5ffba4d1b9fc7c6922a31a88d6e4cba49ef12a
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?run sesh init}
+      # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
+      GRANIAN_HOST: 0.0.0.0
     volumes:
       - ${SESH_DATA_DIR:?}/compose/searxng-settings.yml:/etc/searxng/settings.yml:ro
     networks: [search, searxng-egress]
@@ -373,6 +397,9 @@ networks:
   # Open WebUI to the gateway's chat listener, which forwards to the agent
   # runtimes and adds the live browser window (specs/010, ADR 0014).
   chat:
+    internal: true
+  # The gateway to the embedding service (specs/011).
+  embed:
     internal: true
   # One member each: its published loopback port and its outbound access.
   webui-edge: {}

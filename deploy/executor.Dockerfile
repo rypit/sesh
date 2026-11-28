@@ -14,7 +14,11 @@ COPY crates/sesh-core/Cargo.toml crates/sesh-core/
 COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
 COPY crates/sesh-gateway/Cargo.toml crates/sesh-gateway/
 COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
-RUN for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
+# A proxy's CA, only for local builds behind one (scripts/dev-images.sh);
+# CI passes none.
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
+    for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
  && cargo build --release -p sesh-executor-supervisor \
  && rm -rf crates/*/src
 COPY crates ./crates
@@ -29,7 +33,9 @@ RUN find crates -name '*.rs' -exec touch {} + \
 FROM node:24-trixie-slim AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm ci --no-audit --no-fund
 COPY executor/src ./src
 RUN npm run build \
  && cp "$(node -p 'require.resolve("@cloudflare/workerd-linux-" + (process.arch === "x64" ? "64" : "arm64") + "/bin/workerd")')" /workerd
@@ -37,9 +43,17 @@ RUN npm run build \
 FROM debian:trixie-slim
 # workerd refuses to start without a system CA store, even though the
 # executor has no route to the internet.
-RUN apt-get update \
+# Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
+# proxy's CA, for this step only; CI passes none and nothing changes.
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=bundle /workerd /usr/local/bin/workerd
 COPY --from=supervisor /sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
 COPY --from=bundle /src/dist /opt/sesh-executor/dist

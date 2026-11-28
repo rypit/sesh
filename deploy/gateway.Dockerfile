@@ -12,7 +12,11 @@ COPY crates/sesh-core/Cargo.toml crates/sesh-core/
 COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
 COPY crates/sesh-gateway/Cargo.toml crates/sesh-gateway/
 COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
-RUN for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
+# A proxy's CA, only for local builds behind one (scripts/dev-images.sh);
+# CI passes none.
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
+    for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
  && cargo build --release -p sesh-gateway \
  && rm -rf crates/*/src
 COPY crates ./crates
@@ -25,9 +29,17 @@ RUN find crates -name '*.rs' -exec touch {} + \
  && rm -rf target
 
 FROM debian:bookworm-slim
-RUN apt-get update \
+# Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
+# proxy's CA, for this step only; CI passes none and nothing changes.
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=build /sesh-gateway /usr/local/bin/sesh-gateway
 USER 65534:65534
 EXPOSE 7000 7001
