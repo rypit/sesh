@@ -45,7 +45,9 @@ services:
     # Only the database networks, one per storing service (specs/008).
     networks: [litellm-db, openwebui-db, gateway-db, infisical-db, paperless-db, feeds-db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sesh -d sesh"]
+      # Over TCP: the image's first-run setup server answers only on the
+      # socket, so a socket check passes before setup has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sesh -d sesh"]
       interval: 5s
       timeout: 5s
       retries: 20
