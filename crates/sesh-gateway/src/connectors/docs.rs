@@ -574,6 +574,8 @@ fn cut(s: &str, n: usize) -> String {
     sesh_core::util::truncate(s, n, "… [cut]")
 }
 
+/// Runs one `docs` method for the scope's owner: their documents and the
+/// household's, filtered here whatever Paperless returns.
 pub async fn call(
     gw: &Gateway,
     scope: &Scope,
@@ -587,177 +589,209 @@ pub async fn call(
         .paperless
         .trim_end_matches('/')
         .to_string();
-    let p = &gw.paperless;
     let mut readable = HashMap::new();
     for o in &scope.readable {
-        readable.insert(p.owner_id(&base, o).await?, o.clone());
+        readable.insert(gw.paperless.owner_id(&base, o).await?, o.clone());
     }
-    let label = |owner: &str| {
-        if owner == scope.owner {
+    let c = Ctx {
+        gw,
+        scope,
+        agent,
+        base,
+        readable,
+    };
+    match method {
+        "search" => search(&c, args).await,
+        "get" => get(&c, args).await,
+        "upload" => upload(&c, args).await,
+        "ref" => document_ref(&c, args).await,
+        _ => Err(format!("docs.{method} has no upstream")),
+    }
+}
+
+/// One `docs` call's context: the agent, its scope, Paperless's address,
+/// and the Paperless owner ids the scope may read, with their owners.
+struct Ctx<'a> {
+    gw: &'a Gateway,
+    scope: &'a Scope,
+    agent: &'a str,
+    base: String,
+    readable: HashMap<u64, String>,
+}
+
+impl Ctx<'_> {
+    /// How a result names a document's owner.
+    fn label(&self, owner: &str) -> &'static str {
+        if owner == self.scope.owner {
             "you"
         } else {
             HOUSEHOLD
         }
-    };
-    match method {
-        "search" => {
-            let ids: Vec<String> = readable.keys().map(|i| i.to_string()).collect();
-            let q = args["query"].as_str().unwrap_or("").to_string();
-            let size = args["limit"].as_u64().unwrap_or(10).to_string();
-            let find = |key: &'static str| {
-                let (q, ids, size) = (q.clone(), ids.join(","), size.clone());
-                let base = base.clone();
-                async move {
-                    p.req(
-                        &base,
-                        reqwest::Method::GET,
-                        "/api/documents/",
-                        &[(key, q), ("owner__id__in", ids), ("page_size", size)],
-                        None,
-                    )
-                    .await
-                }
-            };
-            // Full-text first; a document consumed moments ago may not be
-            // in the index yet, so fall back to the title/content filter.
-            let mut v = find("query").await?;
-            if v["results"].as_array().is_none_or(|r| r.is_empty()) {
-                v = find("title_content").await?;
-            }
-            let out: Vec<Value> = v["results"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                // Filter again here: the gateway, not Paperless, enforces owners.
-                .filter_map(|d| {
-                    let o = readable.get(&d["owner"].as_u64()?)?;
-                    Some(json!({"id": d["id"], "title": d["title"], "created": d["created"], "tags": d["tags"], "owner": label(o)}))
-                })
-                .collect();
-            Ok(json!(out))
+    }
+
+    /// One document, if the scope may read it; another owner's document
+    /// looks like no document.
+    async fn readable_document(&self, id: u64) -> Result<Value, String> {
+        let d = self
+            .gw
+            .paperless
+            .req(
+                &self.base,
+                reqwest::Method::GET,
+                &format!("/api/documents/{id}/"),
+                &[],
+                None,
+            )
+            .await?;
+        if d["owner"]
+            .as_u64()
+            .is_none_or(|o| !self.readable.contains_key(&o))
+        {
+            return Err("document not found".into());
         }
-        "get" => {
-            let id = args["id"].as_u64().unwrap_or(0);
-            let d = p
-                .req(
-                    &base,
-                    reqwest::Method::GET,
-                    &format!("/api/documents/{id}/"),
-                    &[],
-                    None,
-                )
-                .await?;
-            if d["owner"]
-                .as_u64()
-                .is_none_or(|o| !readable.contains_key(&o))
-            {
-                return Err("document not found".into());
-            }
+        Ok(d)
+    }
+}
+
+/// `docs.search`: matching documents the scope may read.
+async fn search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let p = &c.gw.paperless;
+    let ids: Vec<String> = c.readable.keys().map(|i| i.to_string()).collect();
+    let q = args["query"].as_str().unwrap_or("").to_string();
+    let size = args["limit"].as_u64().unwrap_or(10).to_string();
+    let find = |key: &'static str| {
+        let (q, ids, size) = (q.clone(), ids.join(","), size.clone());
+        async move {
+            p.req(
+                &c.base,
+                reqwest::Method::GET,
+                "/api/documents/",
+                &[(key, q), ("owner__id__in", ids), ("page_size", size)],
+                None,
+            )
+            .await
+        }
+    };
+    // Full-text first; a document consumed moments ago may not be
+    // in the index yet, so fall back to the title/content filter.
+    let mut v = find("query").await?;
+    if v["results"].as_array().is_none_or(|r| r.is_empty()) {
+        v = find("title_content").await?;
+    }
+    let out: Vec<Value> = v["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        // Filter again here: the gateway, not Paperless, enforces owners.
+        .filter_map(|d| {
+            let o = c.readable.get(&d["owner"].as_u64()?)?;
+            Some(json!({"id": d["id"], "title": d["title"], "created": d["created"], "tags": d["tags"], "owner": c.label(o)}))
+        })
+        .collect();
+    Ok(json!(out))
+}
+
+/// `docs.get`: one document's text, cut to size.
+async fn get(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let d = c
+        .readable_document(args["id"].as_u64().unwrap_or(0))
+        .await?;
+    Ok(
+        json!({"id": d["id"], "title": d["title"], "tags": d["tags"], "created": d["created"], "content": cut(d["content"].as_str().unwrap_or(""), CONTENT_CAP)}),
+    )
+}
+
+/// `docs.upload`: files an attachment the agent holds a ref for, under
+/// the scope's owner; the household is told of a household document.
+async fn upload(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let (gw, scope, p, base) = (c.gw, c.scope, &c.gw.paperless, &c.base);
+    let Some(att) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), c.agent) else {
+        return Err("unknown or expired attachment reference".into());
+    };
+    if !UPLOAD_TYPES.contains(&att.mime.as_str()) {
+        return Err("file type not allowed".into());
+    }
+    if att.size > gw.settings.upload_max_bytes {
+        return Err("file too large".into());
+    }
+    let bytes = super::file_bytes(gw, &att).await?;
+    if bytes.len() as u64 > gw.settings.upload_max_bytes {
+        return Err("file too large".into());
+    }
+    let owner_id = p.owner_id(base, &scope.owner).await?;
+    let tags: Vec<String> = args["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str().map(str::to_string))
+        .collect();
+    let tag_ids = p.tag_ids(base, owner_id, &tags).await?;
+    let title = args["title"].as_str().unwrap_or("").to_string();
+    let task = p
+        .upload(base, &att.filename, &att.mime, bytes, &title, &tag_ids)
+        .await?;
+    if scope.owner == HOUSEHOLD {
+        // FR-014: a household document tells everyone.
+        let _ = gw
+            .notifier
+            .send(&crate::notify::Note {
+                topic: scope.topic.clone(),
+                title: "New household document".into(),
+                // Content-free (ADR 0016): no title.
+                message: "A document was filed to the household's documents.".into(),
+                link: String::new(),
+            })
+            .await;
+    }
+    let up = Pending {
+        task,
+        title: title.clone(),
+        filename: att.filename.clone(),
+    };
+    match p.finish(base, &up, owner_id, INLINE_POLLS).await? {
+        Some(id) => Ok(json!({"id": id, "title": title, "status": "filed"})),
+        None => {
+            let (p, base) = (p.clone(), base.clone());
+            tokio::spawn(async move {
+                if let Err(e) = p.finish(&base, &up, owner_id, BACKGROUND_POLLS).await {
+                    tracing::warn!("filing a document failed: {e}");
+                }
+            });
             Ok(
-                json!({"id": d["id"], "title": d["title"], "tags": d["tags"], "created": d["created"], "content": cut(d["content"].as_str().unwrap_or(""), CONTENT_CAP)}),
+                json!({"title": title, "status": "processing", "note": "the document service is still reading the file; it will be searchable shortly"}),
             )
         }
-        "upload" => {
-            let Some(att) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), agent) else {
-                return Err("unknown or expired attachment reference".into());
-            };
-            if !UPLOAD_TYPES.contains(&att.mime.as_str()) {
-                return Err("file type not allowed".into());
-            }
-            if att.size > gw.settings.upload_max_bytes {
-                return Err("file too large".into());
-            }
-            let bytes = super::file_bytes(gw, &att).await?;
-            if bytes.len() as u64 > gw.settings.upload_max_bytes {
-                return Err("file too large".into());
-            }
-            let owner_id = p.owner_id(&base, &scope.owner).await?;
-            let tags: Vec<String> = args["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.as_str().map(str::to_string))
-                .collect();
-            let tag_ids = p.tag_ids(&base, owner_id, &tags).await?;
-            let title = args["title"].as_str().unwrap_or("").to_string();
-            let task = p
-                .upload(&base, &att.filename, &att.mime, bytes, &title, &tag_ids)
-                .await?;
-            if scope.owner == HOUSEHOLD {
-                // FR-014: a household document tells everyone.
-                let _ = gw
-                    .notifier
-                    .send(&crate::notify::Note {
-                        topic: scope.topic.clone(),
-                        title: "New household document".into(),
-                        // Content-free (ADR 0016): no title.
-                        message: "A document was filed to the household's documents.".into(),
-                        link: String::new(),
-                    })
-                    .await;
-            }
-            let up = Pending {
-                task,
-                title: title.clone(),
-                filename: att.filename.clone(),
-            };
-            match p.finish(&base, &up, owner_id, INLINE_POLLS).await? {
-                Some(id) => Ok(json!({"id": id, "title": title, "status": "filed"})),
-                None => {
-                    let (p, base) = (p.clone(), base.clone());
-                    tokio::spawn(async move {
-                        if let Err(e) = p.finish(&base, &up, owner_id, BACKGROUND_POLLS).await {
-                            tracing::warn!("filing a document failed: {e}");
-                        }
-                    });
-                    Ok(
-                        json!({"title": title, "status": "processing", "note": "the document service is still reading the file; it will be searchable shortly"}),
-                    )
-                }
-            }
-        }
-        "ref" => {
-            let id = args["id"].as_u64().unwrap_or(0);
-            let d = p
-                .req(
-                    &base,
-                    reqwest::Method::GET,
-                    &format!("/api/documents/{id}/"),
-                    &[],
-                    None,
-                )
-                .await?;
-            if d["owner"]
-                .as_u64()
-                .is_none_or(|o| !readable.contains_key(&o))
-            {
-                return Err("document not found".into());
-            }
-            let filename = d["original_file_name"]
-                .as_str()
-                .or(d["title"].as_str())
-                .unwrap_or("document")
-                .to_string();
-            let mime = d["mime_type"]
-                .as_str()
-                .unwrap_or("application/octet-stream")
-                .to_string();
-            let a = crate::refs::Attachment {
-                agent: agent.into(),
-                owner: scope.owner.clone(),
-                source: crate::refs::Source::Document { id },
-                filename: filename.clone(),
-                mime: mime.clone(),
-                size: d["original_size"].as_u64().unwrap_or(0),
-            };
-            let size = a.size;
-            let r = gw
-                .refs
-                .issue(a, std::time::Duration::from_secs(gw.settings.ref_ttl_secs));
-            Ok(json!({"ref": r, "filename": filename, "mime": mime, "size": size}))
-        }
-        _ => Err(format!("docs.{method} has no upstream")),
     }
+}
+
+/// `docs.ref`: a ref to a readable document's file, for
+/// `browser.upload`; the file itself never reaches the agent.
+async fn document_ref(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let id = args["id"].as_u64().unwrap_or(0);
+    let d = c.readable_document(id).await?;
+    let filename = d["original_file_name"]
+        .as_str()
+        .or(d["title"].as_str())
+        .unwrap_or("document")
+        .to_string();
+    let mime = d["mime_type"]
+        .as_str()
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let a = crate::refs::Attachment {
+        agent: c.agent.into(),
+        owner: c.scope.owner.clone(),
+        source: crate::refs::Source::Document { id },
+        filename: filename.clone(),
+        mime: mime.clone(),
+        size: d["original_size"].as_u64().unwrap_or(0),
+    };
+    let size = a.size;
+    let r = c.gw.refs.issue(
+        a,
+        std::time::Duration::from_secs(c.gw.settings.ref_ttl_secs),
+    );
+    Ok(json!({"ref": r, "filename": filename, "mime": mime, "size": size}))
 }
 
 #[cfg(test)]

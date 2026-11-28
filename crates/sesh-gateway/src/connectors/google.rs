@@ -172,6 +172,7 @@ async fn need(gw: &Gateway, scope: &Scope, which: &str) -> Result<(), String> {
     }
 }
 
+/// Runs one mail, calendar or contacts method on the scope owner's account.
 pub async fn call(
     gw: &Gateway,
     scope: &Scope,
@@ -180,234 +181,295 @@ pub async fn call(
     method: &str,
     args: &Value,
 ) -> Result<Value, String> {
-    let up = &gw.settings.upstreams;
-    let g = &gw.google;
-    let api = |m: &'static str, url: String, q: Vec<(&'static str, String)>, b: Option<Value>| async move {
-        g.api(
-            up,
-            &gw.secrets,
-            &scope.owner,
-            ApiCall {
-                method: m,
-                url: &url,
-                query: &q,
-                body: b.as_ref(),
-            },
-        )
-        .await
-        .map_err(|e| e.message())
-    };
-    let gmail = format!("{}/gmail/v1/users/me", up.gmail.trim_end_matches('/'));
+    let c = Ctx { gw, scope, agent };
     match (connector, method) {
-        ("mail", "search") => {
-            need(gw, scope, SCOPES[0]).await?;
-            let limit = args["limit"]
-                .as_u64()
-                .unwrap_or(10)
-                .min(gw.settings.mail_results_max as u64);
-            let list = api(
-                "GET",
-                format!("{gmail}/messages"),
-                vec![
-                    ("q", args["query"].as_str().unwrap_or("").into()),
-                    ("maxResults", limit.to_string()),
-                ],
-                None,
-            )
-            .await?;
-            let mut out = vec![];
-            for m in list["messages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(limit as usize)
-            {
-                let id = m["id"].as_str().unwrap_or("");
-                let full = api(
-                    "GET",
-                    format!("{gmail}/messages/{id}"),
-                    vec![
-                        ("format", "metadata".into()),
-                        ("metadataHeaders", "From".into()),
-                        ("metadataHeaders", "To".into()),
-                        ("metadataHeaders", "Subject".into()),
-                        ("metadataHeaders", "Date".into()),
-                    ],
-                    None,
-                )
-                .await?;
-                let p = &full["payload"];
-                out.push(json!({"id": id, "from": header(p, "From"), "to": header(p, "To"), "subject": header(p, "Subject"), "date": header(p, "Date"), "snippet": full["snippet"]}));
-            }
-            Ok(json!({"messages": out, "more": list["nextPageToken"].is_string()}))
-        }
-        ("mail", "read") => {
-            need(gw, scope, SCOPES[0]).await?;
-            let id = args["id"].as_str().unwrap_or("");
-            let m = api(
-                "GET",
-                format!("{gmail}/messages/{id}"),
-                vec![("format", "full".into())],
-                None,
-            )
-            .await?;
-            let p = &m["payload"];
-            let (mut text, mut html, mut atts) = (None, None, vec![]);
-            walk(p, &mut text, &mut html, &mut atts);
-            let body = text.or(html.map(|h| strip_tags(&h))).unwrap_or_default();
-            let attachments: Vec<Value> = atts
-                .iter()
-                .map(|a| {
-                    let a2 = Attachment {
-                        agent: agent.into(),
-                        owner: scope.owner.clone(),
-                        source: crate::refs::Source::Gmail {
-                            message_id: id.into(),
-                            attachment_id: a["body"]["attachmentId"].as_str().unwrap_or("").into(),
-                        },
-                        filename: a["filename"].as_str().unwrap_or("").into(),
-                        mime: a["mimeType"].as_str().unwrap_or("").into(),
-                        size: a["body"]["size"].as_u64().unwrap_or(0),
-                    };
-                    let (f, mime, size) = (a2.filename.clone(), a2.mime.clone(), a2.size);
-                    let r = gw
-                        .refs
-                        .issue(a2, Duration::from_secs(gw.settings.ref_ttl_secs));
-                    json!({"ref": r, "filename": f, "mime": mime, "size": size})
-                })
-                .collect();
-            Ok(
-                json!({"id": id, "from": header(p, "From"), "to": header(p, "To"), "cc": header(p, "Cc"), "subject": header(p, "Subject"),
-                "date": header(p, "Date"), "body": cut(&body, BODY_CAP), "attachments": attachments}),
-            )
-        }
-        ("mail", "draft") | ("mail", "send") => {
-            need(gw, scope, SCOPES[1]).await?;
-            let (to, cc) = (list(args, "to"), list(args, "cc"));
-            if to.is_empty() || !to.iter().chain(&cc).all(|e| valid_email(e)) {
-                return Err("every recipient must be one email address".into());
-            }
-            let raw = raw_message(
-                &to,
-                &cc,
-                args["subject"].as_str().unwrap_or(""),
-                args["body"].as_str().unwrap_or(""),
-            )
-            .map_err(|e| e.to_string())?;
-            if method == "draft" {
-                let r = api(
-                    "POST",
-                    format!("{gmail}/drafts"),
-                    vec![],
-                    Some(json!({"message": {"raw": raw}})),
-                )
-                .await?;
-                Ok(json!({"draft_id": r["id"]}))
-            } else {
-                let r = api(
-                    "POST",
-                    format!("{gmail}/messages/send"),
-                    vec![],
-                    Some(json!({"raw": raw})),
-                )
-                .await?;
-                Ok(json!({"message_id": r["id"]}))
-            }
-        }
-        ("calendar", "list") => {
-            need(gw, scope, SCOPES[2]).await?;
-            let mut q = vec![
-                ("singleEvents", "true".into()),
-                ("orderBy", "startTime".into()),
-                (
-                    "maxResults",
-                    args["limit"].as_u64().unwrap_or(20).to_string(),
-                ),
-            ];
-            if let Some(f) = args["from"].as_str() {
-                q.push(("timeMin", f.into()));
-            }
-            if let Some(t) = args["to"].as_str() {
-                q.push(("timeMax", t.into()));
-            }
-            let r = api(
-                "GET",
-                format!(
-                    "{}/calendar/v3/calendars/primary/events",
-                    up.calendar.trim_end_matches('/')
-                ),
-                q,
-                None,
-            )
-            .await?;
-            let events: Vec<Value> = r["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|e| {
-                    let when = |x: &Value| x["dateTime"].as_str().or(x["date"].as_str()).unwrap_or("").to_string();
-                    let guests: Vec<Value> = e["attendees"].as_array().into_iter().flatten().map(|a| a["email"].clone()).collect();
-                    json!({"id": e["id"], "title": e["summary"], "start": when(&e["start"]), "end": when(&e["end"]), "location": e["location"], "guests": guests})
-                })
-                .collect();
-            Ok(json!(events))
-        }
-        ("calendar", "create") => {
-            need(gw, scope, SCOPES[2]).await?;
-            let guests = list(args, "guests");
-            if !guests.iter().all(|e| valid_email(e)) {
-                return Err("every guest must be one email address".into());
-            }
-            let attendees: Vec<Value> = guests.iter().map(|e| json!({"email": e})).collect();
-            let body = json!({"summary": args["title"], "start": {"dateTime": args["start"]}, "end": {"dateTime": args["end"]},
-                "location": args["location"], "attendees": attendees});
-            let r = api(
-                "POST",
-                format!(
-                    "{}/calendar/v3/calendars/primary/events",
-                    up.calendar.trim_end_matches('/')
-                ),
-                vec![("sendUpdates", "all".into())],
-                Some(body),
-            )
-            .await?;
-            Ok(json!({"event_id": r["id"]}))
-        }
-        ("contacts", "search") => {
-            need(gw, scope, SCOPES[3]).await?;
-            let r = api(
-                "GET",
-                format!(
-                    "{}/v1/people:searchContacts",
-                    up.people.trim_end_matches('/')
-                ),
-                vec![
-                    ("query", args["query"].as_str().unwrap_or("").into()),
-                    ("readMask", "names,emailAddresses".into()),
-                    ("pageSize", args["limit"].as_u64().unwrap_or(10).to_string()),
-                ],
-                None,
-            )
-            .await?;
-            let people: Vec<Value> = r["results"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|x| {
-                    let p = &x["person"];
-                    let emails: Vec<Value> = p["emailAddresses"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|e| e["value"].clone())
-                        .collect();
-                    json!({"name": p["names"][0]["displayName"], "emails": emails})
-                })
-                .collect();
-            Ok(json!(people))
-        }
+        ("mail", "search") => mail_search(&c, args).await,
+        ("mail", "read") => mail_read(&c, args).await,
+        ("mail", "draft") | ("mail", "send") => mail_compose(&c, method, args).await,
+        ("calendar", "list") => calendar_list(&c, args).await,
+        ("calendar", "create") => calendar_create(&c, args).await,
+        ("contacts", "search") => contacts_search(&c, args).await,
         _ => Err(format!("{connector}.{method} has no upstream")),
     }
+}
+
+/// One Google call's context: the agent, and the owner whose account it
+/// reaches.
+struct Ctx<'a> {
+    gw: &'a Gateway,
+    scope: &'a Scope,
+    agent: &'a str,
+}
+
+impl Ctx<'_> {
+    /// One Google API request with the owner's access.
+    async fn api(
+        &self,
+        method: &'static str,
+        url: String,
+        query: Vec<(&'static str, String)>,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
+        self.gw
+            .google
+            .api(
+                &self.gw.settings.upstreams,
+                &self.gw.secrets,
+                &self.scope.owner,
+                ApiCall {
+                    method,
+                    url: &url,
+                    query: &query,
+                    body: body.as_ref(),
+                },
+            )
+            .await
+            .map_err(|e| e.message())
+    }
+
+    fn gmail(&self) -> String {
+        format!(
+            "{}/gmail/v1/users/me",
+            self.gw.settings.upstreams.gmail.trim_end_matches('/')
+        )
+    }
+}
+
+/// `mail.search`: matching messages' headers and snippets.
+async fn mail_search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let gmail = c.gmail();
+    let gw = c.gw;
+    need(c.gw, c.scope, SCOPES[0]).await?;
+    let limit = args["limit"]
+        .as_u64()
+        .unwrap_or(10)
+        .min(gw.settings.mail_results_max as u64);
+    let list = c
+        .api(
+            "GET",
+            format!("{gmail}/messages"),
+            vec![
+                ("q", args["query"].as_str().unwrap_or("").into()),
+                ("maxResults", limit.to_string()),
+            ],
+            None,
+        )
+        .await?;
+    let mut out = vec![];
+    for m in list["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(limit as usize)
+    {
+        let id = m["id"].as_str().unwrap_or("");
+        let full = c
+            .api(
+                "GET",
+                format!("{gmail}/messages/{id}"),
+                vec![
+                    ("format", "metadata".into()),
+                    ("metadataHeaders", "From".into()),
+                    ("metadataHeaders", "To".into()),
+                    ("metadataHeaders", "Subject".into()),
+                    ("metadataHeaders", "Date".into()),
+                ],
+                None,
+            )
+            .await?;
+        let p = &full["payload"];
+        out.push(json!({"id": id, "from": header(p, "From"), "to": header(p, "To"), "subject": header(p, "Subject"), "date": header(p, "Date"), "snippet": full["snippet"]}));
+    }
+    Ok(json!({"messages": out, "more": list["nextPageToken"].is_string()}))
+}
+
+/// `mail.read`: one message, its body cut to size, each attachment a ref.
+async fn mail_read(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let gmail = c.gmail();
+    let gw = c.gw;
+    let scope = c.scope;
+    let agent = c.agent;
+    need(c.gw, c.scope, SCOPES[0]).await?;
+    let id = args["id"].as_str().unwrap_or("");
+    let m = c
+        .api(
+            "GET",
+            format!("{gmail}/messages/{id}"),
+            vec![("format", "full".into())],
+            None,
+        )
+        .await?;
+    let p = &m["payload"];
+    let (mut text, mut html, mut atts) = (None, None, vec![]);
+    walk(p, &mut text, &mut html, &mut atts);
+    let body = text.or(html.map(|h| strip_tags(&h))).unwrap_or_default();
+    let attachments: Vec<Value> = atts
+        .iter()
+        .map(|a| {
+            let a2 = Attachment {
+                agent: agent.into(),
+                owner: scope.owner.clone(),
+                source: crate::refs::Source::Gmail {
+                    message_id: id.into(),
+                    attachment_id: a["body"]["attachmentId"].as_str().unwrap_or("").into(),
+                },
+                filename: a["filename"].as_str().unwrap_or("").into(),
+                mime: a["mimeType"].as_str().unwrap_or("").into(),
+                size: a["body"]["size"].as_u64().unwrap_or(0),
+            };
+            let (f, mime, size) = (a2.filename.clone(), a2.mime.clone(), a2.size);
+            let r = gw
+                .refs
+                .issue(a2, Duration::from_secs(gw.settings.ref_ttl_secs));
+            json!({"ref": r, "filename": f, "mime": mime, "size": size})
+        })
+        .collect();
+    Ok(
+        json!({"id": id, "from": header(p, "From"), "to": header(p, "To"), "cc": header(p, "Cc"), "subject": header(p, "Subject"),
+        "date": header(p, "Date"), "body": cut(&body, BODY_CAP), "attachments": attachments}),
+    )
+}
+
+/// `mail.draft` and `mail.send`: one message to single addresses.
+async fn mail_compose(c: &Ctx<'_>, method: &str, args: &Value) -> Result<Value, String> {
+    let gmail = c.gmail();
+    need(c.gw, c.scope, SCOPES[1]).await?;
+    let (to, cc) = (list(args, "to"), list(args, "cc"));
+    if to.is_empty() || !to.iter().chain(&cc).all(|e| valid_email(e)) {
+        return Err("every recipient must be one email address".into());
+    }
+    let raw = raw_message(
+        &to,
+        &cc,
+        args["subject"].as_str().unwrap_or(""),
+        args["body"].as_str().unwrap_or(""),
+    )
+    .map_err(|e| e.to_string())?;
+    if method == "draft" {
+        let r = c
+            .api(
+                "POST",
+                format!("{gmail}/drafts"),
+                vec![],
+                Some(json!({"message": {"raw": raw}})),
+            )
+            .await?;
+        Ok(json!({"draft_id": r["id"]}))
+    } else {
+        let r = c
+            .api(
+                "POST",
+                format!("{gmail}/messages/send"),
+                vec![],
+                Some(json!({"raw": raw})),
+            )
+            .await?;
+        Ok(json!({"message_id": r["id"]}))
+    }
+}
+
+/// `calendar.list`: events in the primary calendar.
+async fn calendar_list(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let up = &c.gw.settings.upstreams;
+    need(c.gw, c.scope, SCOPES[2]).await?;
+    let mut q = vec![
+        ("singleEvents", "true".into()),
+        ("orderBy", "startTime".into()),
+        (
+            "maxResults",
+            args["limit"].as_u64().unwrap_or(20).to_string(),
+        ),
+    ];
+    if let Some(f) = args["from"].as_str() {
+        q.push(("timeMin", f.into()));
+    }
+    if let Some(t) = args["to"].as_str() {
+        q.push(("timeMax", t.into()));
+    }
+    let r = c
+        .api(
+            "GET",
+            format!(
+                "{}/calendar/v3/calendars/primary/events",
+                up.calendar.trim_end_matches('/')
+            ),
+            q,
+            None,
+        )
+        .await?;
+    let events: Vec<Value> = r["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let when = |x: &Value| x["dateTime"].as_str().or(x["date"].as_str()).unwrap_or("").to_string();
+            let guests: Vec<Value> = e["attendees"].as_array().into_iter().flatten().map(|a| a["email"].clone()).collect();
+            json!({"id": e["id"], "title": e["summary"], "start": when(&e["start"]), "end": when(&e["end"]), "location": e["location"], "guests": guests})
+        })
+        .collect();
+    Ok(json!(events))
+}
+
+/// `calendar.create`: one event, its guests invited.
+async fn calendar_create(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let up = &c.gw.settings.upstreams;
+    need(c.gw, c.scope, SCOPES[2]).await?;
+    let guests = list(args, "guests");
+    if !guests.iter().all(|e| valid_email(e)) {
+        return Err("every guest must be one email address".into());
+    }
+    let attendees: Vec<Value> = guests.iter().map(|e| json!({"email": e})).collect();
+    let body = json!({"summary": args["title"], "start": {"dateTime": args["start"]}, "end": {"dateTime": args["end"]},
+        "location": args["location"], "attendees": attendees});
+    let r = c
+        .api(
+            "POST",
+            format!(
+                "{}/calendar/v3/calendars/primary/events",
+                up.calendar.trim_end_matches('/')
+            ),
+            vec![("sendUpdates", "all".into())],
+            Some(body),
+        )
+        .await?;
+    Ok(json!({"event_id": r["id"]}))
+}
+
+/// `contacts.search`: names and email addresses.
+async fn contacts_search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
+    let up = &c.gw.settings.upstreams;
+    need(c.gw, c.scope, SCOPES[3]).await?;
+    let r = c
+        .api(
+            "GET",
+            format!(
+                "{}/v1/people:searchContacts",
+                up.people.trim_end_matches('/')
+            ),
+            vec![
+                ("query", args["query"].as_str().unwrap_or("").into()),
+                ("readMask", "names,emailAddresses".into()),
+                ("pageSize", args["limit"].as_u64().unwrap_or(10).to_string()),
+            ],
+            None,
+        )
+        .await?;
+    let people: Vec<Value> = r["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            let p = &x["person"];
+            let emails: Vec<Value> = p["emailAddresses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e["value"].clone())
+                .collect();
+            json!({"name": p["names"][0]["displayName"], "emails": emails})
+        })
+        .collect();
+    Ok(json!(people))
 }
 
 /// An attachment's bytes, for `docs.upload`; only inside the gateway.
