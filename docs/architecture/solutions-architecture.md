@@ -198,6 +198,17 @@ and the audit log.
 - The table is insert-only, and agents can't read it.
 - Repeated refusals or bursts trigger an ntfy alert.
 
+**Container hardening**
+
+- Every container sesh defines drops all Linux capabilities (adding back
+  only what an image needs to drop its own root, as Postgres, Redis and
+  Paperless do), can't gain privileges, has memory and process limits,
+  has a health check, and runs with a read-only root and small writable
+  scratch areas. Open WebUI is the one exception to the read-only root:
+  it writes its branding files into its app folder on start. A unit test
+  fails `make check` when a service lacks any of this (issue #30).
+- Redis and SearXNG run as their own users, not root.
+
 **Storage isolation**
 
 - Every adopted service is untrusted. Each logs in to Postgres as its
