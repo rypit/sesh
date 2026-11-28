@@ -18,6 +18,16 @@ services:
       stub:
         aliases: [fake-news.test, fake-bank.test, fake-shop.test]
       feeds-egress: {}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
   litellm:
     networks: [litellm-db, models, litellm-edge, stub]

@@ -15,12 +15,25 @@ name: sesh
 # with that client, and is on no other network.
 x-redis: &redis
   image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-  command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+  # Through the image's entrypoint: it gives /data back to `redis` (also
+  # files an older sesh wrote as root) and drops to that user. A bare
+  # `sh -c redis-server` skipped it, so Redis ran as root.
+  command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
   healthcheck:
     test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
     interval: 5s
     timeout: 5s
     retries: 20
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  # Root only while the entrypoint fixes /data's owner: DAC_OVERRIDE lets
+  # it reach a folder an older sesh's root Redis left unreadable; Redis
+  # itself then runs as `redis`, with no capabilities.
+  cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 256m
+  pids_limit: 128
   restart: unless-stopped
 
 # Every service that stores data in Postgres logs in as its own role, which
@@ -44,6 +57,15 @@ services:
       - ${SESH_DATA_DIR:?}/postgres-conf:/etc/sesh-pg:ro
     # Only the database networks, one per storing service (specs/008).
     networks: [litellm-db, openwebui-db, gateway-db, infisical-db, paperless-db, feeds-db]
+    read_only: true
+    tmpfs: [/var/run/postgresql, /tmp]
+    cap_drop: [ALL]
+    # The entrypoint fixes the data directory's owner, then drops to the
+    # `postgres` user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 512
     healthcheck:
       # Over TCP: the image's first-run setup server answers only on the
       # socket, so a socket check passes before setup has finished.
@@ -95,6 +117,12 @@ services:
     # Its database; `models` for Open WebUI; its edge for its port and the
     # inference server (specs/008).
     networks: [litellm-db, models, litellm-edge]
+    read_only: true
+    tmpfs: [/tmp, /root/.cache]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 1024
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')\""]
       interval: 5s
@@ -137,6 +165,12 @@ services:
     ports:
       - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
     networks: [openwebui-db, models, chat, openwebui-redis, webui-edge]
+    # Not read-only: it copies its branding files into its own app folder
+    # on every start (issue #30). No capabilities, no privilege escalation.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 1024
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null"]
       interval: 10s
@@ -189,6 +223,8 @@ services:
     # networks, and its edge for its ports and Google, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
     networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-edge]
+    mem_limit: 512m
+    pids_limit: 512
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -225,6 +261,12 @@ services:
     ports:
       - "127.0.0.1:${SESH_INFISICAL_PORT:-8222}:8080"
     networks: [infisical-db, secrets, infisical-redis, infisical-edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 512
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/api/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 5s
@@ -251,6 +293,12 @@ services:
     # The gateway publishes on `notify`; its edge carries its port (and
     # any upstream push relay) (specs/008).
     networks: [notify, ntfy-edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/v1/health"]
       interval: 5s
@@ -279,10 +327,21 @@ services:
       PAPERLESS_OCR_LANGUAGE: eng
       PAPERLESS_ENABLE_UPDATE_CHECK: "false"
       PAPERLESS_TASK_WORKERS: "1"
+      # Its init for a read-only root (s6-overlay): no start-up bytecode
+      # compile into the image (issue #30).
+      S6_READ_ONLY_ROOT: "1"
     volumes:
       - paperless-data:/usr/src/paperless/data
       - paperless-media:/usr/src/paperless/media
     networks: [paperless-db, docs, paperless-redis]
+    read_only: true
+    tmpfs: ["/run:exec", /tmp]
+    cap_drop: [ALL]
+    # s6-overlay starts as root, fixes owners, then drops to `paperless`.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 1024
     healthcheck:
       test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/ | grep -qE '^(200|301|302|401|403)$$'"]
       interval: 10s
@@ -312,6 +371,8 @@ services:
       POLLING_FREQUENCY: "60"
       METRICS_COLLECTOR: "0"
     networks: [feeds, feeds-egress, feeds-db]
+    mem_limit: 256m
+    pids_limit: 256
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -334,6 +395,8 @@ services:
   embed:
     image: ${SESH_EMBED_IMAGE:-sesh-embed:dev}
     networks: [embed]
+    mem_limit: 3g
+    pids_limit: 512
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -356,6 +419,14 @@ services:
     volumes:
       - ${SESH_DATA_DIR:?}/compose/searxng-settings.yml:/etc/searxng/settings.yml:ro
     networks: [search, searxng-egress]
+    # As its own user: the image runs as root by default.
+    user: "977:977"
+    read_only: true
+    tmpfs: [/tmp, "/var/cache/searxng:uid=977,gid=977"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 512
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
       interval: 5s

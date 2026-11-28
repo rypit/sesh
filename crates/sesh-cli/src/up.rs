@@ -133,7 +133,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     }
     if kiwix {
         services.push_str(&format!(
-            "  kiwix:\n    image: {KIWIX_IMAGE}\n    command: [\"*.zim\"]\n    volumes:\n      - ${{SESH_DATA_DIR:?}}/kiwix:/data:ro\n    networks: [search]\n    restart: unless-stopped\n"
+            "  kiwix:\n    image: {KIWIX_IMAGE}\n    command: [\"*.zim\"]\n    volumes:\n      - ${{SESH_DATA_DIR:?}}/kiwix:/data:ro\n    networks: [search]\n    read_only: true\n    tmpfs: [/tmp]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -q -O /dev/null http://127.0.0.1:8080/\"]\n      interval: 10s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
         ));
     }
     let mut out = String::from(
@@ -167,7 +167,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
 /// The browser's Compose service block, for the generated overlay.
 pub fn browser_compose_service(agent: &str) -> String {
     format!(
-        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
+        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
     )
 }
 
@@ -945,6 +945,78 @@ mod tests {
 
     /// Each service's `networks:` list in a Compose text (`["default"]`
     /// when it has none), and each top-level network's `internal` flag.
+    /// Each service's text in a Compose file's `services:` section.
+    fn service_blocks(y: &str) -> std::collections::BTreeMap<String, String> {
+        let start = y.find("\nservices:\n").map(|i| i + 1).unwrap_or(0);
+        let end = ["\nvolumes:\n", "\nnetworks:\n"]
+            .iter()
+            .filter_map(|m| y[start..].find(m).map(|i| start + i))
+            .min()
+            .unwrap_or(y.len());
+        let mut out = std::collections::BTreeMap::new();
+        let mut current: Option<String> = None;
+        for line in y[start..end].lines() {
+            if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !name.starts_with(' ')
+                && !name.starts_with('#')
+            {
+                current = Some(name.to_string());
+                out.insert(name.to_string(), String::new());
+            } else if let Some(c) = &current {
+                let b: &mut String = out.get_mut(c).unwrap();
+                b.push_str(line);
+                b.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Services that can't run with a read-only root, and why (#30).
+    const WRITABLE_ROOT: &[(&str, &str)] = &[(
+        "open-webui",
+        "copies its branding files into its own app folder on every start",
+    )];
+
+    #[test]
+    fn every_service_is_hardened() {
+        // #30: every service sesh defines drops all capabilities, can't gain
+        // privileges, has memory and process limits and a health check, and
+        // runs with a read-only root unless WRITABLE_ROOT says why not.
+        let anchor = {
+            let i = COMPOSE_YAML.find("x-redis: &redis\n").unwrap();
+            let j = COMPOSE_YAML[i..].find("\n\n").unwrap();
+            &COMPOSE_YAML[i..i + j]
+        };
+        let mut all = service_blocks(COMPOSE_YAML);
+        all.insert(
+            "stub-llm".into(),
+            service_blocks(COMPOSE_STUB_YAML)["stub-llm"].clone(),
+        );
+        assert!(all.len() >= 14, "{:?}", all.keys());
+        for (name, block) in &all {
+            let b = if block.contains("<<: *redis") {
+                format!("{block}{anchor}")
+            } else {
+                block.clone()
+            };
+            for want in [
+                "cap_drop: [ALL]",
+                "no-new-privileges:true",
+                "mem_limit:",
+                "pids_limit:",
+                "healthcheck:",
+            ] {
+                assert!(b.contains(want), "#30: {name} lacks {want}");
+            }
+            let writable = WRITABLE_ROOT.iter().any(|(n, _)| n == name);
+            assert_eq!(
+                b.contains("read_only: true"),
+                !writable,
+                "#30: {name}: read_only must be set unless WRITABLE_ROOT lists it"
+            );
+        }
+    }
+
     fn compose_layout(
         y: &str,
     ) -> (
@@ -1315,6 +1387,13 @@ mod tests {
     }
 
     #[test]
+    fn browsers_have_a_health_check() {
+        // #30: Chrome's own debugging port answers, inside the container.
+        let b = browser_compose_service("bob");
+        assert!(b.contains("exec 3<>/dev/tcp/127.0.0.1/9223"), "{b}");
+    }
+
+    #[test]
     fn compose_files_start_postgres_with_local_only_rules() {
         let dir = ready("hba-initial");
         let config = Config::load(&dir).unwrap();
@@ -1639,6 +1718,17 @@ mod tests {
         assert!(y.contains("exec-bob:\n    internal: true"));
         assert!(!y.contains("kiwix"));
         assert!(generated_overlay(&f, true).contains("kiwix-serve:3.8.2@sha256:"));
+        // #30: Kiwix is hardened and health-checked like the static services.
+        let k = generated_overlay(&f, true);
+        for want in [
+            "read_only: true",
+            "cap_drop: [ALL]",
+            "no-new-privileges:true",
+            "mem_limit:",
+            "wget -q -O /dev/null http://127.0.0.1:8080/",
+        ] {
+            assert!(block(&k, "kiwix").contains(want), "kiwix: {want}");
+        }
         assert!(generated_overlay(&AgentsFile::default(), false).contains("services: {}"));
     }
 
