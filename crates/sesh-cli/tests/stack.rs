@@ -4058,9 +4058,21 @@ fn browser_stack() {
     assert!(out.contains("\"approval_pending\""), "FR-019: {out}");
     let note = stack.notifications().last().cloned().unwrap();
     assert!(
-        note.to_string().contains("statement-november.pdf")
-            && note.to_string().contains("fake-shop.test"),
-        "the approval names the file and the site: {note}"
+        !note["message"]
+            .as_str()
+            .unwrap()
+            .contains("statement-november"),
+        "ADR 0016: no file name in the push: {note}"
+    );
+    let (page, _) = note["actions"][0]["url"]
+        .as_str()
+        .unwrap()
+        .split_once('#')
+        .unwrap();
+    let shown = page_text(page);
+    assert!(
+        shown.contains("statement-november.pdf") && shown.contains("fake-shop.test"),
+        "the approval page names the file and the site: {shown}"
     );
     stack.approve_newest();
     let out = house.execute(&up);
