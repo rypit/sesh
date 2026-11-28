@@ -14,7 +14,7 @@ name: sesh
 # each has its own password, volume and internal network shared only
 # with that client, and is on no other network.
 x-redis: &redis
-  image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
   # Through the image's entrypoint: it gives /data back to `redis` (also
   # files an older sesh wrote as root) and drops to that user. A bare
   # `sh -c redis-server` skipped it, so Redis ran as root.
