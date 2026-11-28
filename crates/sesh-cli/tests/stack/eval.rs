@@ -3,16 +3,6 @@ use super::*;
 // ---- Feature 003: model evals ----
 
 impl Stack {
-    /// `sesh` with extra environment (e.g. `STUB_SCRIPT` for `sesh up`).
-    pub(crate) fn sesh_env(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_sesh"));
-        c.args(args).env("SESH_DATA_DIR", &self.dir);
-        for (k, v) in env {
-            c.env(k, v);
-        }
-        c.output().expect("run sesh")
-    }
-
     pub(crate) fn eval_json(&self) -> (i32, Value) {
         let out = self.sesh(&["eval", "--json"]);
         let run: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {

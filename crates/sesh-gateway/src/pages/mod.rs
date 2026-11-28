@@ -1,0 +1,753 @@
+//! The approvals listener (`:7002`; contracts/approvals.md and
+//! credentials.md): the person's approval page and one-time credential
+//! form, and the operator's `/admin/*`. Loopback and Tailscale only, never
+//! on an agent or executor network; agent tokens are refused here.
+//! Secrets come in the URL fragment and are POSTed, so they are never in
+//! a request line or a log.
+
+use crate::Gateway;
+use crate::approvals::{self, Decided, Form};
+use crate::audit::Entry;
+use crate::auth::bearer;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::Next;
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use sesh_core::util::Locked;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+mod approve;
+mod credentials;
+mod feeds;
+mod google;
+mod memory;
+
+use approve::*;
+use credentials::*;
+use feeds::*;
+use google::*;
+use memory::*;
+
+pub fn router(gw: Arc<Gateway>) -> Router {
+    Router::new()
+        .route("/approve/{id}", get(approve_page).post(approve))
+        .route("/form/{id}", get(form_page).post(form_submit))
+        .route("/admin/forms", post(admin_form))
+        .route("/admin/browser/login-form", post(admin_site_login_form))
+        .route("/admin/credentials", get(admin_credentials))
+        .route("/admin/google/consent", post(google_consent))
+        .route("/admin/google/disconnect", post(google_disconnect))
+        .route("/admin/google/status", get(google_status))
+        .route("/admin/paperless", get(paperless_status))
+        .route("/admin/feeds", get(feeds_list))
+        .route("/admin/feeds/add", post(feeds_add))
+        .route("/admin/feeds/remove", post(feeds_remove))
+        .route("/admin/memory", get(memory_list))
+        .route("/admin/memory/forget", post(memory_forget))
+        .route("/admin/memory/status", get(memory_status))
+        .route(
+            "/google/start/{id}",
+            get(google_start_page).post(google_start),
+        )
+        .route("/google/callback", get(google_callback))
+        .route("/health", get(|| async { "ok" }))
+        .merge(crate::browser::live::router())
+        .layer(axum::middleware::from_fn_with_state(
+            gw.clone(),
+            refuse_agent_tokens,
+        ))
+        .with_state(gw)
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+async fn audit(
+    gw: &Gateway,
+    agent: &str,
+    connector: Option<&str>,
+    method: Option<&str>,
+    outcome: &'static str,
+    reason: String,
+) {
+    let _ = gw
+        .audit
+        .write(&Entry {
+            agent: agent.into(),
+            execution: None,
+            connector: connector.map(str::to_string),
+            method: method.map(str::to_string),
+            args_summary: json!({}),
+            outcome,
+            reason: Some(reason),
+        })
+        .await;
+}
+
+/// FR-007: an agent's token is never accepted on this listener.
+async fn refuse_agent_tokens(State(gw): State<Arc<Gateway>>, req: Request, next: Next) -> Response {
+    if let Some(t) = bearer(req.headers())
+        && let Some(agent) = gw.agents.by_token(t)
+    {
+        audit(
+            &gw,
+            &agent.name,
+            None,
+            None,
+            "refused",
+            "agent token on the approvals listener".into(),
+        )
+        .await;
+        return (StatusCode::FORBIDDEN, "agent tokens aren't accepted here").into_response();
+    }
+    next.run(req).await
+}
+
+const PAGE_JS: &str = r#"<script>
+const secret = location.hash.slice(1);
+async function send(body) {
+  const r = await fetch(location.pathname, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify(Object.assign({secret}, body))});
+  const t = await r.json().catch(() => ({}));
+  document.getElementById("result").textContent = t.message || ("Error " + r.status);
+  for (const b of document.querySelectorAll("button, input")) b.disabled = true;
+}
+</script>"#;
+
+fn page(title: &str, body: &str) -> Html<String> {
+    Html(format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:640px}}pre{{white-space:pre-wrap;background:#f0efec;padding:12px;border-radius:8px}}\
+button{{font-size:18px;padding:10px 20px;margin-right:12px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}pre{{background:#222}}}}</style>\
+<h1>{t}</h1>{body}<p id=result></p>{PAGE_JS}",
+        t = escape(title)
+    ))
+}
+
+fn msg(status: StatusCode, m: &str) -> Response {
+    (status, Json(json!({"message": m}))).into_response()
+}
+
+fn admin_ok(gw: &Gateway, h: &HeaderMap) -> bool {
+    match (&gw.admin_token, bearer(h)) {
+        (Some(want), Some(got)) => approvals::ct_eq(want, got),
+        _ => false,
+    }
+}
+
+fn known_owner(gw: &Gateway, owner: &str) -> bool {
+    owner == sesh_core::HOUSEHOLD || gw.users.get(owner).is_some()
+}
+
+fn owners(gw: &Gateway) -> Vec<String> {
+    let mut o = vec![sesh_core::HOUSEHOLD.to_string()];
+    o.extend(gw.users.all().into_iter().map(|u| u.name));
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::Audit;
+    use crate::calls::tests::gateway;
+    use sesh_core::GatewaySettings;
+
+    async fn serve(gw: Arc<Gateway>) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let app = router(gw);
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn the_operator_lists_and_forgets_one_owners_memories() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let keep = gw
+            .memory
+            .insert("household", "house", "the bins go out on Tuesday", None)
+            .await
+            .unwrap();
+        let gone = gw
+            .memory
+            .insert("household", "house", "the gate code changed", None)
+            .await
+            .unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .get(format!("{url}/admin/memory?owner=household"))
+            .bearer_auth("tok-alice")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403, "agents never reach the operator's view");
+        let l: Value = http
+            .get(format!("{url}/admin/memory?owner=household"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(l["facts"].as_array().unwrap().len(), 2);
+        assert_eq!(l["facts"][0]["id"], gone.as_str(), "newest first");
+        let none = http
+            .get(format!("{url}/admin/memory?owner=zed"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(none.status(), 404);
+        let f: Value = http
+            .post(format!("{url}/admin/memory/forget"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": "household", "id": gone}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(f["forgotten"], 1);
+        let l = gw.memory.list("household", 10).await.unwrap();
+        assert_eq!(
+            l.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+            vec![keep]
+        );
+        let e = format!("{:?}", gw.audit.entries());
+        assert!(
+            e.contains("memory.forgotten household 1") && !e.contains("gate code"),
+            "no fact text in the audit log: {e}"
+        );
+        let st: Value = http
+            .get(format!("{url}/admin/memory/status"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            (st["missing"].as_u64(), st["embed"].as_bool()),
+            (Some(1), Some(false))
+        );
+        let all: Value = http
+            .post(format!("{url}/admin/memory/forget"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": "household", "all": true}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(all["forgotten"], 1);
+    }
+
+    #[tokio::test]
+    async fn agent_tokens_are_refused_and_admin_needs_its_token() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .get(format!("{url}/admin/credentials"))
+            .bearer_auth("tok-alice")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403);
+        assert!(
+            gw.audit
+                .entries()
+                .iter()
+                .any(|e| e.reason.as_deref() == Some("agent token on the approvals listener"))
+        );
+        let r = http
+            .get(format!("{url}/admin/credentials"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let r = http
+            .get(format!("{url}/admin/credentials"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap();
+        let list: Value = r.json().await.unwrap();
+        assert_eq!(list[0]["name"], "TOKEN");
+        assert_eq!(list[0]["state"], "missing");
+    }
+
+    #[tokio::test]
+    async fn a_site_login_form_stores_one_owners_login_for_one_site() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let ask = |b: Value| {
+            http.post(format!("{url}/admin/browser/login-form"))
+                .bearer_auth("admin-token")
+                .json(&b)
+                .send()
+        };
+        assert_eq!(
+            ask(json!({"owner": "household", "site": "https://x.org"}))
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+        assert_eq!(
+            ask(json!({"owner": "zed", "site": "x.org"}))
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        let r: Value = ask(json!({"owner": "household", "site": "fake-bank.test"}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let (path, secret) = r["url"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("http://127.0.0.1:7002")
+            .split_once('#')
+            .unwrap();
+        let page = http
+            .get(format!("{url}{path}"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            page.contains("fake-bank.test") && page.contains("Password"),
+            "{page}"
+        );
+        let post = |v: Value| {
+            http.post(format!("{url}{path}"))
+                .json(&json!({"secret": secret, "value": v.to_string()}))
+                .send()
+        };
+        assert_eq!(
+            post(json!({"username": "ana"})).await.unwrap().status(),
+            400,
+            "a password is needed"
+        );
+        assert_eq!(
+            post(json!({"username": "ana", "password": "pw", "totp": "not base32!"}))
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+        assert_eq!(
+            post(json!({"username": "ana", "password": "hunter2-x", "totp": ""}))
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        let key = sesh_core::credential_key(
+            "browser",
+            &crate::browser::sites::credential_name("household", "fake-bank.test"),
+        );
+        let v: Value = serde_json::from_str(&gw.secrets.get(&key).await.unwrap().unwrap()).unwrap();
+        assert_eq!(v["password"], "hunter2-x");
+        assert!(!format!("{:?}", gw.audit.entries()).contains("hunter2-x"));
+    }
+
+    #[tokio::test]
+    async fn a_form_stores_once_and_never_echoes() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .post(format!("{url}/admin/forms"))
+            .bearer_auth("admin-token")
+            .json(&json!({"connector": "search", "name": "TOKEN"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404, "only declared credentials");
+        let r: Value = http
+            .post(format!("{url}/admin/forms"))
+            .bearer_auth("admin-token")
+            .json(&json!({"connector": "testcred", "name": "TOKEN"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let link = r["url"].as_str().unwrap();
+        let (path, secret) = link
+            .trim_start_matches("http://127.0.0.1:7002")
+            .split_once('#')
+            .unwrap();
+        let post = |s: &str, v: &str| {
+            http.post(format!("{url}{path}"))
+                .json(&json!({"secret": s, "value": v}))
+                .send()
+        };
+        assert_eq!(post("wrong", "x").await.unwrap().status(), 403);
+        let ok = post(secret, "s3cret-value-1").await.unwrap();
+        assert_eq!(ok.status(), 200);
+        assert!(!ok.text().await.unwrap().contains("s3cret-value-1"));
+        assert_eq!(
+            post(secret, "other").await.unwrap().status(),
+            409,
+            "one use"
+        );
+        assert_eq!(
+            gw.secrets.get("TESTCRED__TOKEN").await.unwrap().as_deref(),
+            Some("s3cret-value-1")
+        );
+        assert!(!format!("{:?}", gw.audit.entries()).contains("s3cret-value-1"));
+        assert!(!format!("{:?}", gw.audit.entries()).contains(secret));
+    }
+
+    #[tokio::test]
+    async fn the_page_escapes_the_text_and_holds_no_secret() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let ask = approvals::Ask {
+            agent: "alice",
+            topic: "t",
+            connector: "testgate",
+            method: "act",
+            description: "A side effect.",
+            args: &json!({"note": "<script>alert(1)</script>"}),
+        };
+        let approvals::Gate::Pending(r) = approvals::gate(
+            &gw.approvals,
+            &gw.notifier,
+            &gw.approval_limits(),
+            &ask,
+            approvals::now(),
+        )
+        .await
+        else {
+            panic!()
+        };
+        let url = serve(gw.clone()).await;
+        let html = reqwest::get(format!("{url}/approve/{}", r.id))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+                && !html.contains("<script>alert(1)")
+        );
+        let secret = gw.notifier.sent()[0]
+            .link
+            .rsplit('#')
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(!html.contains(&secret));
+        let http = reqwest::Client::new();
+        let r2 = http
+            .post(format!("{url}/approve/{}", r.id))
+            .json(&json!({"secret": secret, "decision": "approve"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), 200);
+        let again = http
+            .post(format!("{url}/approve/{}", r.id))
+            .json(&json!({"secret": secret, "decision": "approve"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), 409);
+        let e = gw.audit.entries();
+        assert!(
+            e.iter()
+                .any(|x| x.reason.as_deref() == Some(&format!("approval {} approved", r.id)))
+        );
+        assert!(!format!("{e:?}").contains(&secret));
+    }
+
+    async fn fake_google() -> String {
+        use axum::extract::Form;
+        let app = Router::new()
+            .route(
+                "/token",
+                post(|Form(f): Form<std::collections::HashMap<String, String>>| async move {
+                    if f.get("code").map(String::as_str) == Some("good-code")
+                        && f.get("code_verifier").is_some_and(|v| !v.is_empty())
+                    {
+                        Json(json!({"access_token": "at-1", "expires_in": 3600, "refresh_token": "rt-secret-1",
+                            "scope": "https://www.googleapis.com/auth/gmail.readonly"}))
+                        .into_response()
+                    } else {
+                        (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response()
+                    }
+                }),
+            )
+            .route("/revoke", post(|| async { "" }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn consent_stores_the_grant_once_and_disconnect_removes_it() {
+        let g = fake_google().await;
+        let mut settings = GatewaySettings::default();
+        settings.upstreams.google_auth = format!("{g}/auth");
+        settings.upstreams.google_token = format!("{g}/token");
+        settings.upstreams.google_revoke = format!("{g}/revoke");
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
+        gw.secrets
+            .put("GOOGLE__CLIENT_SECRET", "csec")
+            .await
+            .unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .post(format!("{url}/admin/google/consent"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": "nobody"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404, "only known owners");
+        let r: Value = http
+            .post(format!("{url}/admin/google/consent"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": "household"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let link = r["url"].as_str().unwrap();
+        let (path, secret) = link
+            .trim_start_matches("http://127.0.0.1:7002")
+            .split_once('#')
+            .unwrap();
+        let start = |s: &str| {
+            http.post(format!("{url}{path}"))
+                .json(&json!({"secret": s}))
+                .send()
+        };
+        assert_eq!(start("wrong").await.unwrap().status(), 403);
+        let v: Value = start(secret).await.unwrap().json().await.unwrap();
+        let auth = v["redirect"].as_str().unwrap();
+        assert!(
+            auth.starts_with(&format!("{g}/auth?")) && auth.contains("code_challenge_method=S256")
+        );
+        assert_eq!(start(secret).await.unwrap().status(), 403, "one use");
+        let state = auth.split("state=").nth(1).unwrap().replace("%2E", ".");
+        let cb = http
+            .get(format!("{url}/google/callback"))
+            .query(&[("state", state.as_str()), ("code", "good-code")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cb.status(), 200);
+        assert!(!cb.text().await.unwrap().contains("rt-secret-1"));
+        assert_eq!(
+            gw.secrets
+                .get(&crate::google::refresh_key("household"))
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("rt-secret-1")
+        );
+        let again = http
+            .get(format!("{url}/google/callback"))
+            .query(&[("state", state.as_str()), ("code", "good-code")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), 403, "the state works once");
+        let st: Value = http
+            .get(format!("{url}/admin/google/status"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st[0]["state"], "connected");
+        let d = http
+            .post(format!("{url}/admin/google/disconnect"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": "household"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(d.status(), 200);
+        assert_eq!(
+            gw.secrets
+                .get(&crate::google::refresh_key("household"))
+                .await
+                .unwrap(),
+            None
+        );
+        let e = format!("{:?}", gw.audit.entries());
+        for want in [
+            "google.consent requested for household",
+            "google.connected household",
+            "google.disconnected household",
+        ] {
+            assert!(e.contains(want), "{want}");
+        }
+        assert!(!e.contains("rt-secret-1") && !e.contains(secret) && !e.contains("at-1"));
+    }
+
+    #[tokio::test]
+    async fn the_operator_adds_lists_and_removes_feeds_audited() {
+        use crate::connectors::feeds::tests::{owners_gateway, seeded};
+        let state = seeded();
+        let gw = Arc::new(owners_gateway(state.clone()).await);
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: &str, body: Value, token: Option<&str>| {
+            let mut r = http.post(format!("{url}{path}")).json(&body);
+            if let Some(t) = token {
+                r = r.bearer_auth(t);
+            }
+            r.send()
+        };
+        let r = post(
+            "/admin/feeds/add",
+            json!({"owner": "ana", "url": "http://93.184.216.34/rss", "name": "news"}),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), 401, "the admin token is required");
+        let r = post(
+            "/admin/feeds/add",
+            json!({"owner": "ana", "url": "http://93.184.216.34/rss", "name": "news"}),
+            Some("admin-token"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), 200);
+        for (body, status, why) in [
+            (
+                json!({"owner": "zed", "url": "http://93.184.216.34/rss"}),
+                404,
+                "no such user",
+            ),
+            (
+                json!({"owner": "ana", "url": "ftp://example.org/rss"}),
+                422,
+                "only http and https",
+            ),
+            (
+                json!({"owner": "ana", "url": "https://u:p@example.org/rss"}),
+                422,
+                "user name or password",
+            ),
+            (
+                json!({"owner": "ana", "url": "http://93.184.216.34/other", "name": "news"}),
+                422,
+                "already exists",
+            ),
+            (
+                json!({"owner": "household", "url": "http://93.184.216.34/rss", "name": "Bad Name"}),
+                422,
+                "a feed name",
+            ),
+        ] {
+            let r = post("/admin/feeds/add", body.clone(), Some("admin-token"))
+                .await
+                .unwrap();
+            assert_eq!(r.status().as_u16(), status, "{body}");
+            let v: Value = r.json().await.unwrap();
+            assert!(v["error"].as_str().unwrap().contains(why), "{body}: {v}");
+        }
+        let list: Value = http
+            .get(format!("{url}/admin/feeds"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let got: Vec<String> = list["feeds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}/{}",
+                    f["owner"].as_str().unwrap(),
+                    f["name"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec!["household/harbour", "ana/garden", "ana/news", "ben/cycling"],
+            "only sesh owners' own feeds, never another account's"
+        );
+        assert_eq!(list["feeds"][0]["error"], "the feed answered 500");
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .feeds
+                .iter()
+                .any(|f| f["title"] == "news" && f["user_id"] == 101),
+            "in ana's own account"
+        );
+        let r = post(
+            "/admin/feeds/remove",
+            json!({"owner": "ana", "name": "news"}),
+            Some("admin-token"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), 200);
+        let r = post(
+            "/admin/feeds/remove",
+            json!({"owner": "ana", "name": "news"}),
+            Some("admin-token"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), 404);
+        let e: Vec<String> = gw
+            .audit
+            .entries()
+            .iter()
+            .filter_map(|e| e.reason.clone())
+            .collect();
+        for want in [
+            "feed.added ana/news",
+            "feed.removed ana/news",
+            "feed.add refused: a feed address can't carry a user name or password",
+        ] {
+            assert!(e.iter().any(|r| r == want), "{want}: {e:?}");
+        }
+    }
+}

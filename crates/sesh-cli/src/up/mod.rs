@@ -19,19 +19,14 @@ use serde_json::{Value, json};
 use sesh_core::{AgentsFile, GatewaySettings, Home};
 use std::path::{Path, PathBuf};
 
-pub const COMPOSE_YAML: &str = include_str!("../../../deploy/compose.yaml");
-pub const COMPOSE_STUB_YAML: &str = include_str!("../../../deploy/compose.stub.yaml");
-pub const POSTGRES_INIT_SQL: &str = include_str!("../../../deploy/postgres/init.sql");
-pub const GATEWAY_SQL: &str = include_str!("../../../deploy/postgres/gateway.sql");
-/// Run in each service database after [`GATEWAY_SQL`] (specs/007 R2).
-pub const OWNERS_SQL: &str = include_str!("../../../deploy/postgres/owners.sql");
-pub const SEARXNG_SETTINGS: &str = include_str!("../../../deploy/searxng/settings.yml");
-/// The browser's seccomp profile (specs/010 research.md R3): Docker's
-/// default (moby v28.3.3) plus one rule letting Chromium build its own
-/// sandbox (user namespaces and chroot) without any capability.
-pub const BROWSER_SECCOMP: &str = include_str!("../../../deploy/browser/seccomp.json");
+mod compose;
 
-const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-serve:3.8.2@sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5";
+pub use compose::*;
+
+pub const GATEWAY_SQL: &str = include_str!("../../../../deploy/postgres/gateway.sql");
+/// Run in each service database after [`GATEWAY_SQL`] (specs/007 R2).
+pub const OWNERS_SQL: &str = include_str!("../../../../deploy/postgres/owners.sql");
+
 /// Each adopted service with its own Postgres login (specs/007 R1,
 /// ADR 0010): the role, which is also its database's name, and the
 /// `secrets.env` key of its password. `gateway.sql` makes each one.
@@ -42,328 +37,6 @@ pub const SERVICE_DATABASES: [(&str, &str); 5] = [
     ("paperless", "PAPERLESS_DB_PASSWORD"),
     ("miniflux", "MINIFLUX_DB_PASSWORD"),
 ];
-
-/// The stub's fake web sites (specs/010 R8), as network aliases of the stub.
-pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.test"];
-
-/// Where the stub serves the fake upstreams (stub mode only).
-const STUB_UPSTREAM: &str = "http://stub-llm:8000";
-
-fn has_zim_files(dir: &Path) -> bool {
-    std::fs::read_dir(dir.join("kiwix"))
-        .map(|rd| {
-            rd.flatten()
-                .any(|e| e.path().extension().is_some_and(|x| x == "zim"))
-        })
-        .unwrap_or(false)
-}
-
-/// The per-agent overlay: one executor and one internal network per agent,
-/// both joined by the gateway; plus Kiwix when ZIM files exist. Pure.
-pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
-    let mut services = String::new();
-    let mut networks = String::new();
-    let mut gateway_nets = Vec::new();
-    let mut volumes = String::new();
-    let mut litellm_nets = vec![];
-    let mut urls = vec!["http://litellm:4000/v1".to_string()];
-    let mut keys = vec![format!("${{{}:-pending}}", secrets::WEBUI_ROUTER_KEY)];
-    // Agent runtimes (specs/009 research.md R4-R6), reached by Open WebUI
-    // through the gateway's chat listener (specs/010 R2).
-    for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
-        services.push_str(&crate::hermes::compose_service(n));
-        let [own, model] = crate::hermes::networks(n);
-        for net in [&own, &model] {
-            networks.push_str(&format!("  {net}:\n    internal: true\n"));
-        }
-        gateway_nets.push(format!(
-            "      {own}:\n        aliases: [{}]\n",
-            crate::hermes::gateway_alias(n)
-        ));
-        litellm_nets.push(model);
-        volumes.push_str(&format!("  {}-data: {{}}\n", crate::hermes::service(n)));
-        urls.push(crate::hermes::chat_url(n));
-        keys.push(format!(
-            "${{{}:-pending}}",
-            secrets::agent_key(n, secrets::API_KEY)
-        ));
-    }
-    if !litellm_nets.is_empty() {
-        gateway_nets.push(format!(
-            "      chat:\n        aliases: [{}]\n",
-            crate::hermes::CHAT_ALIAS
-        ));
-        services.push_str(&format!(
-            "  litellm:\n    networks: [{}]\n",
-            litellm_nets.join(", ")
-        ));
-        services.push_str(&format!(
-            "  open-webui:\n    environment:\n      OPENAI_API_BASE_URLS: \"{}\"\n      OPENAI_API_KEYS: \"{}\"\n      ENABLE_FORWARD_USER_INFO_HEADERS: \"true\"\n      FORWARD_USER_INFO_HEADER_JWT_SECRET: ${{{}:?run sesh up}}\n",
-            urls.join(";"),
-            keys.join(";"),
-            secrets::WEBUI_JWT_SECRET
-        ));
-    }
-    // Agent browsers (specs/010 research.md R3, R4): one network, shared
-    // only with the gateway, whose alias there is the egress proxy.
-    for a in agents
-        .agents
-        .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
-    {
-        let n = &a.name;
-        services.push_str(&browser_compose_service(n));
-        networks.push_str(&format!("  browser-{n}:\n    internal: true\n"));
-        gateway_nets.push(format!(
-            "      browser-{n}:\n        aliases: [gateway-browser-{n}]\n"
-        ));
-        volumes.push_str(&format!("  browser-{n}-profile: {{}}\n"));
-    }
-    for a in &agents.agents {
-        let n = &a.name;
-        services.push_str(&format!(
-            "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
-        ));
-        networks.push_str(&format!("  exec-{n}:\n    internal: true\n"));
-        // The gateway's executor listener binds only here (#25).
-        gateway_nets.push(format!(
-            "      exec-{n}:\n        aliases: [gateway-exec-{n}]\n"
-        ));
-    }
-    if kiwix {
-        services.push_str(&format!(
-            "  kiwix:\n    image: {KIWIX_IMAGE}\n    command: [\"*.zim\"]\n    volumes:\n      - ${{SESH_DATA_DIR:?}}/kiwix:/data:ro\n    networks: [search]\n    read_only: true\n    tmpfs: [/tmp]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -q -O /dev/null http://127.0.0.1:8080/\"]\n      interval: 10s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
-        ));
-    }
-    let mut out = String::from(
-        "# Generated by `sesh up` from gateway/agents.toml. Do not edit.\nservices:\n",
-    );
-    if !gateway_nets.is_empty() {
-        // Compose merges a service's `networks` across files, so this adds
-        // the executor networks to the gateway's own (specs/008).
-        out.push_str(&format!(
-            "  gateway:\n    networks:\n{}",
-            gateway_nets.concat()
-        ));
-    }
-    out.push_str(&services);
-    if services.is_empty() && gateway_nets.is_empty() {
-        out = String::from("# Generated by `sesh up`: no agents yet.\nservices: {}\n");
-    }
-    if !networks.is_empty() {
-        out.push_str("networks:\n");
-        out.push_str(&networks);
-    }
-    if !volumes.is_empty() {
-        out.push_str("volumes:\n");
-        out.push_str(&volumes);
-    }
-    out
-}
-
-/// An agent's browser container (specs/010 research.md R3): Chromium,
-/// hardened, its profile in a volume, its proxy the gateway.
-/// The browser's Compose service block, for the generated overlay.
-pub fn browser_compose_service(agent: &str) -> String {
-    format!(
-        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
-    )
-}
-
-/// The gateway's alias on each agent's executor network, for
-/// `gateway.toml`: its executor listener binds only there (#25).
-pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
-    agents
-        .agents
-        .iter()
-        .map(|a| format!("gateway-exec-{}", a.name))
-        .collect()
-}
-
-/// The gateway's alias on each agent runtime's network, for `gateway.toml`.
-pub fn agent_listen(agents: &AgentsFile) -> Vec<String> {
-    agents
-        .agents
-        .iter()
-        .filter(|a| a.runtime.is_some())
-        .map(|a| crate::hermes::gateway_alias(&a.name))
-        .collect()
-}
-
-/// The gateway's settings as it should run them: in stub mode every
-/// upstream is the stub's fakes, so nothing reaches the internet.
-/// `SESH_REAL_EMBED=1`: run the real embedding model in stub mode.
-pub fn real_embed() -> bool {
-    std::env::var("SESH_REAL_EMBED").is_ok_and(|v| v == "1")
-}
-
-pub fn effective_gateway(config: &Config) -> GatewaySettings {
-    let mut g = config.gateway.clone();
-    if is_stub(config) {
-        for u in [
-            &mut g.upstreams.searxng,
-            &mut g.upstreams.kiwix,
-            &mut g.upstreams.open_meteo,
-            &mut g.upstreams.nominatim,
-        ] {
-            *u = STUB_UPSTREAM.into();
-        }
-        // Fake Google (specs/005 research.md R7); Paperless stays real.
-        g.upstreams.google_auth = format!("{STUB_UPSTREAM}/fake/google/auth");
-        g.upstreams.google_token = format!("{STUB_UPSTREAM}/fake/google/token");
-        g.upstreams.google_revoke = format!("{STUB_UPSTREAM}/fake/google/revoke");
-        for u in [
-            &mut g.upstreams.gmail,
-            &mut g.upstreams.calendar,
-            &mut g.upstreams.people,
-        ] {
-            *u = format!("{STUB_UPSTREAM}/fake/google");
-        }
-        // The stub's fake sites (specs/010 R8): their private address is
-        // allowed by the browser's egress proxy, in stub mode only.
-        g.browser.egress_allow = STUB_SITES.iter().map(|s| s.to_string()).collect();
-        g.browser.allow_http_login = true;
-        // Tests wait for a takeover to time out; the household keeps 60 s.
-        g.browser.wait_secs = 5;
-        // The stub's hashed embeddings, unless the real model is asked for
-        // (specs/011 research.md R4).
-        if !real_embed() {
-            g.memory.embed_url = STUB_UPSTREAM.into();
-            // Hashed words score unrelated text near 0, not 0.7.
-            g.memory.min_similarity = 0.2;
-        }
-        g.home.get_or_insert(Home {
-            latitude: 59.91,
-            longitude: 10.75,
-        });
-    }
-    g
-}
-
-/// Writes `text` to `path` through a temporary file in the same directory,
-/// readable by the container that mounts it (Postgres runs as its own user).
-fn write_readable(path: &Path, text: &str) -> Result<()> {
-    sesh_core::util::write_atomic(path, text, 0o644)?;
-    #[cfg(unix)]
-    if let Some(d) = path.parent() {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}
-
-/// Writes the Compose files and the gateway's config into the data dir and
-/// returns the files to pass to `docker compose`.
-pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> {
-    let cdir = dir.join("compose");
-    std::fs::create_dir_all(&cdir)?;
-    std::fs::write(cdir.join("compose.yaml"), COMPOSE_YAML)?;
-    std::fs::write(cdir.join("postgres-init.sql"), POSTGRES_INIT_SQL)?;
-    std::fs::write(cdir.join("searxng-settings.yml"), SEARXNG_SETTINGS)?;
-    std::fs::write(cdir.join("browser-seccomp.json"), BROWSER_SECCOMP)?;
-    // Postgres's login rules (specs/008 R10): local administration only,
-    // until `sesh up` has read the networks' ranges.
-    let hba_dir = dir.join(crate::pg_hba::DIR);
-    std::fs::create_dir_all(&hba_dir)?;
-    let hba = hba_dir.join(crate::pg_hba::FILE);
-    if !hba.exists() {
-        write_readable(&hba, &crate::pg_hba::initial())?;
-    }
-    let gdir = agent::gateway_dir(dir);
-    std::fs::create_dir_all(&gdir)?;
-    let agents = agent::load(dir)?;
-    if !gdir.join(sesh_core::AGENTS_FILE).exists() {
-        agents.save(&gdir)?;
-    }
-    write_runtime_files(dir, &agents)?;
-    let mut gw = effective_gateway(config);
-    gw.agent_listen = agent_listen(&agents);
-    gw.executor_listen = Some(executor_listen(&agents));
-    gw.browser.agents = agents
-        .agents
-        .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
-        .map(|a| a.name.clone())
-        .collect();
-    if agents.agents.iter().any(|a| a.runtime.is_some()) {
-        gw.browser.chat_alias = crate::hermes::CHAT_ALIAS.into();
-    }
-    std::fs::write(gdir.join("gateway.toml"), toml::to_string_pretty(&gw)?)?;
-    let mut files = vec![cdir.join("compose.yaml")];
-    if is_stub(config) {
-        std::fs::write(cdir.join("compose.stub.yaml"), COMPOSE_STUB_YAML)?;
-        files.push(cdir.join("compose.stub.yaml"));
-    }
-    std::fs::write(
-        cdir.join("generated.yaml"),
-        generated_overlay(&agents, has_zim_files(dir)),
-    )?;
-    files.push(cdir.join("generated.yaml"));
-    Ok(files)
-}
-
-/// Each agent runtime's `config.yaml` and credentials file (specs/009
-/// research.md R7, R8), written only when they change. The router key is
-/// `pending` until `sesh up` has created it; the runtime is recreated
-/// when its credentials change. Returns the runtimes whose files changed.
-pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String>> {
-    let secrets = Secrets::load(dir)?;
-    let mut changed = vec![];
-    // sesh's memory plugin, shared read-only by every runtime (specs/011).
-    if agents.agents.iter().any(|a| a.runtime.is_some()) {
-        let pd = crate::hermes::plugin_dir(dir);
-        let a = crate::hermes::write_if_changed(
-            &pd.join("__init__.py"),
-            crate::hermes::PLUGIN_INIT,
-            false,
-        )?;
-        let b = crate::hermes::write_if_changed(
-            &pd.join("plugin.yaml"),
-            crate::hermes::PLUGIN_YAML,
-            false,
-        )?;
-        if a || b {
-            changed.extend(
-                agents
-                    .agents
-                    .iter()
-                    .filter(|x| x.runtime.is_some())
-                    .map(|x| crate::hermes::service(&x.name)),
-            );
-        }
-    }
-    for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
-        let cfg = crate::hermes::write_if_changed(
-            &crate::hermes::config_path(dir, n),
-            &crate::hermes::config_text(n),
-            false,
-        )?;
-        let token = std::fs::read_to_string(agent::token_path(dir, n))
-            .with_context(|| format!("agent {n} has no token; remove and add it again"))?;
-        let get = |what: &str| {
-            secrets
-                .get(&secrets::agent_key(n, what))
-                .unwrap_or("pending")
-                .to_string()
-        };
-        let env = crate::hermes::write_if_changed(
-            &crate::hermes::env_path(dir, n),
-            &crate::hermes::env_text(
-                token.trim(),
-                &get(secrets::ROUTER_KEY),
-                &get(secrets::API_KEY),
-                a.connectors.iter().any(|c| c == "memory"),
-            ),
-            true,
-        )?;
-        if cfg || env {
-            changed.push(crate::hermes::service(n));
-        }
-    }
-    Ok(changed)
-}
 
 pub fn router_url(config: &Config) -> String {
     format!("http://127.0.0.1:{}", config.ports.router)
@@ -409,284 +82,388 @@ pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<Stri
     Ok(out)
 }
 
-/// Runs `sesh up`; returns lines to print.
+/// Runs `sesh up`; returns lines to print. The stages, in order:
+/// preflight, files, databases, services, router keys, agent runtimes,
+/// then Open WebUI and the clean-up of old networks.
 pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<String>> {
-    let config = Config::load(dir)?;
-    let mut secrets = Secrets::load(dir)?;
-    let (Some(_), Some(gateway_pw)) = (
-        secrets.get("LITELLM_MASTER_KEY"),
-        secrets.get("GATEWAY_DB_PASSWORD"),
-    ) else {
-        bail!("secrets.env is incomplete; run `sesh init`");
-    };
-    let gateway_pw = gateway_pw.to_string();
-    let mut report = Vec::new();
-    // An install from before a feature lacks that feature's passwords
-    // (specs/007 FR-007): make them, so upgrading is `sesh up` alone.
-    let made = secrets.fill_missing()?;
-    if !made.is_empty() {
-        secrets.save(dir)?;
-        report.extend(made.iter().map(|k| format!("generated {k}")));
-    }
+    let mut up = Up::preflight(dir, compose, http)?;
+    let files = up.write_files()?;
+    up.databases()?;
+    let gateway_restarted = up.services(&files)?;
+    up.router_keys()?;
+    up.agent_runtimes(gateway_restarted)?;
+    up.finish()
+}
 
-    // #25: a personal agent's runtime would be open to every Open WebUI
-    // user until 012 checks who is chatting; refuse it here too, for an
-    // agents.toml edited by hand.
-    for a in crate::agent::load(dir)?
-        .agents
-        .iter()
-        .filter(|a| a.runtime.is_some())
-    {
-        crate::agent::personal_runtime_guard(&a.name, &a.owner)?;
-    }
-    let rendered = render::litellm_config(&config);
-    std::fs::write(dir.join(render::FILE_NAME), &rendered)?;
-    write_compose_files(dir, &config)?;
-    // The approval channels (specs/004 R3, specs/005 R2): the Household's
-    // topic, read by `person` and every user, and each user's own.
-    let users = crate::user::load(dir)?;
-    let hh = config.gateway.ntfy_topic.clone();
-    let mut topics = vec![hh.clone()];
-    let mut readers = vec![crate::ntfy::Reader {
-        user: crate::ntfy::PERSON_USER.into(),
-        password: secrets
-            .get("NTFY_PERSON_PASSWORD")
-            .context("NTFY_PERSON_PASSWORD missing; run `sesh init`")?
-            .to_string(),
-        topics: vec![hh.clone()],
-    }];
-    for u in &users.users {
-        topics.push(u.topic.clone());
-        readers.push(crate::ntfy::Reader {
-            user: crate::ntfy::reader_name(&u.name),
-            password: secrets
-                .get(&crate::user::password_key(&u.name))
-                .with_context(|| {
-                    format!("no ntfy password for {}; run `sesh user add` again", u.name)
-                })?
-                .to_string(),
-            topics: vec![u.topic.clone(), hh.clone()],
-        });
-    }
-    let ntfy_changed = crate::ntfy::write_config(
-        &dir.join("compose"),
-        &topics,
-        secrets
-            .get("NTFY_GATEWAY_PASSWORD")
-            .context("NTFY_GATEWAY_PASSWORD missing; run `sesh init`")?,
-        &readers,
-    )?;
-    let gateway_toml = std::fs::read_to_string(agent::gateway_dir(dir).join("gateway.toml"))?;
-    let agents = agent::load(dir)?;
+/// One `sesh up` run's state, passed from stage to stage.
+struct Up<'a> {
+    dir: &'a Path,
+    compose: &'a dyn Compose,
+    http: &'a dyn Http,
+    config: Config,
+    secrets: Secrets,
+    agents: AgentsFile,
+    gateway_pw: String,
+    report: Vec<String>,
+}
 
-    compose.up(&["postgres"])?;
-    // Passwords go in on stdin as psql variables, never on a command line.
-    let service_pws = SERVICE_DATABASES
-        .iter()
-        .map(|(role, key)| {
-            secrets
-                .get(key)
-                .map(|pw| (*role, pw))
-                .with_context(|| format!("{key} missing; run `sesh init`"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    compose.exec_sql("sesh", &migration_sql(&gateway_pw, &service_pws)?)?;
-    // Each database login only from its own network's range, before any
-    // service starts (specs/008 research.md R10). Fails closed.
-    let hba = dir.join(crate::pg_hba::DIR).join(crate::pg_hba::FILE);
-    let rules = crate::pg_hba::render(&|n| compose.network_subnets(n))?;
-    if std::fs::read_to_string(&hba).ok().as_deref() != Some(rules.as_str()) {
-        write_readable(&hba, &rules)?;
-        compose.exec_sql("sesh", "SELECT pg_reload_conf();")?;
-        report.push(
-            "database login rules updated (each login accepted only from its own network)".into(),
-        );
-    }
+/// What the files stage wrote that later stages compare or restart for.
+struct Written {
+    litellm: String,
+    gateway_toml: String,
+    ntfy_changed: bool,
+}
 
-    let executors: Vec<String> = agents
-        .agents
-        .iter()
-        .map(|a| format!("executor-{}", a.name))
-        .collect();
-    let mut base: Vec<&str> = vec![
-        "redis-openwebui",
-        "redis-infisical",
-        "redis-paperless",
-        "litellm",
-        "searxng",
-        "infisical",
-        "ntfy",
-        "paperless",
-        "miniflux",
-        "gateway",
-    ];
-    base.extend(executors.iter().map(String::as_str));
-    // Each agent's browser (specs/010); Compose starts it once the
-    // gateway, its only network peer, is healthy.
-    let browsers: Vec<String> = agents
-        .agents
-        .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
-        .map(|a| format!("browser-{}", a.name))
-        .collect();
-    base.extend(browsers.iter().map(String::as_str));
-    if is_stub(&config) {
-        base.push("stub-llm");
-    }
-    if !is_stub(&config) || real_embed() {
-        base.push("embed");
-    }
-    if has_zim_files(dir) {
-        base.push("kiwix");
-    }
-    compose.up(&base)?;
-    let cdir = dir.join("compose");
-    // The secret store: bootstrap once, then the gateway restarts with its
-    // own credentials (specs/004 research.md R5).
-    let mut gateway_restarted = false;
-    if crate::infisical::ensure(http, &mut secrets)? {
-        secrets.save(dir)?;
-        compose.restart("gateway")?;
-        gateway_restarted = true;
-        report.push("set up the secret store; only the gateway can read it".into());
-    }
-    if ntfy_changed && cdir.join("gateway.applied").exists() {
-        compose.restart("ntfy")?;
-        report.push("approval channel config changed: restarted ntfy".into());
-    }
-    apply_if_changed(
-        compose,
-        &cdir.join("litellm.applied"),
-        &rendered,
-        "litellm",
-        &mut report,
-    )?;
-    gateway_restarted |= apply_if_changed(
-        compose,
-        &cdir.join("gateway.applied"),
-        &gateway_toml,
-        "gateway",
-        &mut report,
-    )?;
-
-    let aliases: Vec<&str> = config.aliases.keys().map(String::as_str).collect();
-    let master = secrets
-        .get("LITELLM_MASTER_KEY")
-        .unwrap_or_default()
-        .to_string();
-    let url = router_url(&config);
-    // Open WebUI's key, and the one `sesh eval` uses (specs/003 research R9):
-    // both limited to the aliases, never printed.
-    for (name, label, who) in [
-        (secrets::WEBUI_ROUTER_KEY, "open-webui", "Open WebUI's"),
-        (secrets::EVAL_ROUTER_KEY, "sesh-eval", "the eval's"),
-    ] {
-        match secrets.get(name) {
-            None => {
-                let key = create_client_key(http, &url, &master, label, &aliases)?;
-                secrets.set(name, &key);
-                secrets.save(dir)?;
-                report.push(format!("created {who} router key (limited to the aliases)"));
-            }
-            Some(key) => update_client_key(http, &url, &master, key, &aliases)?,
+impl<'a> Up<'a> {
+    /// The config and secrets, any missing passwords made, and the
+    /// agents checked.
+    fn preflight(dir: &'a Path, compose: &'a dyn Compose, http: &'a dyn Http) -> Result<Self> {
+        let config = Config::load(dir)?;
+        let mut secrets = Secrets::load(dir)?;
+        let (Some(_), Some(gateway_pw)) = (
+            secrets.get("LITELLM_MASTER_KEY"),
+            secrets.get("GATEWAY_DB_PASSWORD"),
+        ) else {
+            bail!("secrets.env is incomplete; run `sesh init`");
+        };
+        let gateway_pw = gateway_pw.to_string();
+        let mut report = Vec::new();
+        // An install from before a feature lacks that feature's passwords
+        // (specs/007 FR-007): make them, so upgrading is `sesh up` alone.
+        let made = secrets.fill_missing()?;
+        if !made.is_empty() {
+            secrets.save(dir)?;
+            report.extend(made.iter().map(|k| format!("generated {k}")));
         }
+        // #25: a personal agent's runtime would be open to every Open WebUI
+        // user until 012 checks who is chatting; refuse it here too, for an
+        // agents.toml edited by hand.
+        let agents = agent::load(dir)?;
+        for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
+            agent::personal_runtime_guard(&a.name, &a.owner)?;
+        }
+        Ok(Up {
+            dir,
+            compose,
+            http,
+            config,
+            secrets,
+            agents,
+            gateway_pw,
+            report,
+        })
     }
 
-    // Agent runtimes (specs/009): each its own router key, then its
-    // files, then the container, before Open WebUI lists it.
-    let runtimes: Vec<&sesh_core::Agent> = agents
-        .agents
-        .iter()
-        .filter(|a| a.runtime.is_some())
-        .collect();
-    for a in &runtimes {
-        let name = secrets::agent_key(&a.name, secrets::ROUTER_KEY);
-        match secrets.get(&name) {
-            None => {
-                let key =
-                    create_client_key(http, &url, &master, &format!("agent-{}", a.name), &aliases)?;
-                secrets.set(&name, &key);
-                secrets.save(dir)?;
-                report.push(format!(
-                    "created {}'s router key (limited to the aliases)",
-                    a.name
+    /// The router's config, the Compose files, the gateway's settings and
+    /// the approval channels' config.
+    fn write_files(&mut self) -> Result<Written> {
+        let dir = self.dir;
+        let litellm = render::litellm_config(&self.config);
+        std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
+        write_compose_files(dir, &self.config)?;
+        // The approval channels (specs/004 R3, specs/005 R2): the Household's
+        // topic, read by `person` and every user, and each user's own.
+        let users = crate::user::load(dir)?;
+        let hh = self.config.gateway.ntfy_topic.clone();
+        let mut topics = vec![hh.clone()];
+        let mut readers = vec![crate::ntfy::Reader {
+            user: crate::ntfy::PERSON_USER.into(),
+            password: self
+                .secrets
+                .get("NTFY_PERSON_PASSWORD")
+                .context("NTFY_PERSON_PASSWORD missing; run `sesh init`")?
+                .to_string(),
+            topics: vec![hh.clone()],
+        }];
+        for u in &users.users {
+            topics.push(u.topic.clone());
+            readers.push(crate::ntfy::Reader {
+                user: crate::ntfy::reader_name(&u.name),
+                password: self
+                    .secrets
+                    .get(&crate::user::password_key(&u.name))
+                    .with_context(|| {
+                        format!("no ntfy password for {}; run `sesh user add` again", u.name)
+                    })?
+                    .to_string(),
+                topics: vec![u.topic.clone(), hh.clone()],
+            });
+        }
+        let ntfy_changed = crate::ntfy::write_config(
+            &dir.join("compose"),
+            &topics,
+            self.secrets
+                .get("NTFY_GATEWAY_PASSWORD")
+                .context("NTFY_GATEWAY_PASSWORD missing; run `sesh init`")?,
+            &readers,
+        )?;
+        let gateway_toml = std::fs::read_to_string(agent::gateway_dir(dir).join("gateway.toml"))?;
+        Ok(Written {
+            litellm,
+            gateway_toml,
+            ntfy_changed,
+        })
+    }
+
+    /// Postgres, the migration and its login rules, before any service
+    /// that uses it starts.
+    fn databases(&mut self) -> Result<()> {
+        let compose = self.compose;
+        compose.up(&["postgres"])?;
+        // Passwords go in on stdin as psql variables, never on a command line.
+        let service_pws = SERVICE_DATABASES
+            .iter()
+            .map(|(role, key)| {
+                self.secrets
+                    .get(key)
+                    .map(|pw| (*role, pw))
+                    .with_context(|| format!("{key} missing; run `sesh init`"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        compose.exec_sql("sesh", &migration_sql(&self.gateway_pw, &service_pws)?)?;
+        // Each database login only from its own network's range, before any
+        // service starts (specs/008 research.md R10). Fails closed.
+        let hba = self.dir.join(crate::pg_hba::DIR).join(crate::pg_hba::FILE);
+        let rules = crate::pg_hba::render(&|n| compose.network_subnets(n))?;
+        if std::fs::read_to_string(&hba).ok().as_deref() != Some(rules.as_str()) {
+            write_readable(&hba, &rules)?;
+            compose.exec_sql("sesh", "SELECT pg_reload_conf();")?;
+            self.report.push(
+                "database login rules updated (each login accepted only from its own network)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Every service but the agent runtimes and Open WebUI, then the
+    /// secret store's bootstrap and the restarts a changed config needs.
+    /// Returns whether the gateway restarted.
+    fn services(&mut self, files: &Written) -> Result<bool> {
+        let (dir, compose) = (self.dir, self.compose);
+        let executors: Vec<String> = self
+            .agents
+            .agents
+            .iter()
+            .map(|a| format!("executor-{}", a.name))
+            .collect();
+        let mut base: Vec<&str> = vec![
+            "redis-openwebui",
+            "redis-infisical",
+            "redis-paperless",
+            "litellm",
+            "searxng",
+            "infisical",
+            "ntfy",
+            "paperless",
+            "miniflux",
+            "gateway",
+        ];
+        base.extend(executors.iter().map(String::as_str));
+        // Each agent's browser (specs/010); Compose starts it once the
+        // gateway, its only network peer, is healthy.
+        let browsers: Vec<String> = self
+            .agents
+            .agents
+            .iter()
+            .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+            .map(|a| format!("browser-{}", a.name))
+            .collect();
+        base.extend(browsers.iter().map(String::as_str));
+        if is_stub(&self.config) {
+            base.push("stub-llm");
+        }
+        if !is_stub(&self.config) || real_embed() {
+            base.push("embed");
+        }
+        if has_zim_files(dir) {
+            base.push("kiwix");
+        }
+        compose.up(&base)?;
+        let cdir = dir.join("compose");
+        // The secret store: bootstrap once, then the gateway restarts with its
+        // own credentials (specs/004 research.md R5).
+        let mut gateway_restarted = false;
+        if crate::infisical::ensure(self.http, &mut self.secrets)? {
+            self.secrets.save(dir)?;
+            compose.restart("gateway")?;
+            gateway_restarted = true;
+            self.report
+                .push("set up the secret store; only the gateway can read it".into());
+        }
+        if files.ntfy_changed && cdir.join("gateway.applied").exists() {
+            compose.restart("ntfy")?;
+            self.report
+                .push("approval channel config changed: restarted ntfy".into());
+        }
+        apply_if_changed(
+            compose,
+            &cdir.join("litellm.applied"),
+            &files.litellm,
+            "litellm",
+            &mut self.report,
+        )?;
+        gateway_restarted |= apply_if_changed(
+            compose,
+            &cdir.join("gateway.applied"),
+            &files.gateway_toml,
+            "gateway",
+            &mut self.report,
+        )?;
+        Ok(gateway_restarted)
+    }
+
+    /// The aliases a client key may use, the router's URL and its master key.
+    fn router(&self) -> (Vec<String>, String, String) {
+        (
+            self.config.aliases.keys().cloned().collect(),
+            router_url(&self.config),
+            self.secrets
+                .get("LITELLM_MASTER_KEY")
+                .unwrap_or_default()
+                .to_string(),
+        )
+    }
+
+    /// Open WebUI's key, and the one `sesh eval` uses (specs/003 research
+    /// R9): both limited to the aliases, never printed.
+    fn router_keys(&mut self) -> Result<()> {
+        let (aliases, url, master) = self.router();
+        let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        for (name, label, who) in [
+            (secrets::WEBUI_ROUTER_KEY, "open-webui", "Open WebUI's"),
+            (secrets::EVAL_ROUTER_KEY, "sesh-eval", "the eval's"),
+        ] {
+            match self.secrets.get(name) {
+                None => {
+                    let key = create_client_key(self.http, &url, &master, label, &aliases)?;
+                    self.secrets.set(name, &key);
+                    self.secrets.save(self.dir)?;
+                    self.report
+                        .push(format!("created {who} router key (limited to the aliases)"));
+                }
+                Some(key) => update_client_key(self.http, &url, &master, key, &aliases)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Agent runtimes (specs/009): each its own router key, then its
+    /// files, then the container, before Open WebUI lists it.
+    fn agent_runtimes(&mut self, gateway_restarted: bool) -> Result<()> {
+        let (dir, compose, http) = (self.dir, self.compose, self.http);
+        let (aliases, url, master) = self.router();
+        let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        let runtimes: Vec<sesh_core::Agent> = self
+            .agents
+            .agents
+            .iter()
+            .filter(|a| a.runtime.is_some())
+            .cloned()
+            .collect();
+        for a in &runtimes {
+            let name = secrets::agent_key(&a.name, secrets::ROUTER_KEY);
+            match self.secrets.get(&name) {
+                None => {
+                    let key = create_client_key(
+                        http,
+                        &url,
+                        &master,
+                        &format!("agent-{}", a.name),
+                        &aliases,
+                    )?;
+                    self.secrets.set(&name, &key);
+                    self.secrets.save(dir)?;
+                    self.report.push(format!(
+                        "created {}'s router key (limited to the aliases)",
+                        a.name
+                    ));
+                }
+                Some(key) => update_client_key(http, &url, &master, key, &aliases)?,
+            }
+        }
+        // A removed agent's router key (its API key went with `sesh agent remove`).
+        let keep: Vec<String> = runtimes
+            .iter()
+            .map(|a| secrets::agent_key(&a.name, secrets::ROUTER_KEY))
+            .collect();
+        for (k, v) in self.secrets.agent_router_keys() {
+            if !keep.contains(&k) {
+                delete_client_key(http, &url, &master, &v)?;
+                self.secrets.remove(&k);
+                self.secrets.save(dir)?;
+                self.report.push(format!(
+                    "removed {}'s router key",
+                    k.trim_start_matches("AGENT_")
+                        .trim_end_matches("_ROUTER_KEY")
+                        .to_ascii_lowercase()
+                        .replace('_', "-")
                 ));
             }
-            Some(key) => update_client_key(http, &url, &master, key, &aliases)?,
         }
-    }
-    // A removed agent's router key (its API key went with `sesh agent remove`).
-    let keep: Vec<String> = runtimes
-        .iter()
-        .map(|a| secrets::agent_key(&a.name, secrets::ROUTER_KEY))
-        .collect();
-    for (k, v) in secrets.agent_router_keys() {
-        if !keep.contains(&k) {
-            delete_client_key(http, &url, &master, &v)?;
-            secrets.remove(&k);
-            secrets.save(dir)?;
-            report.push(format!(
-                "removed {}'s router key",
-                k.trim_start_matches("AGENT_")
-                    .trim_end_matches("_ROUTER_KEY")
-                    .to_ascii_lowercase()
-                    .replace('_', "-")
-            ));
-        }
-    }
-    write_runtime_files(dir, &agents)?;
-    if !runtimes.is_empty() {
-        let svcs: Vec<String> = runtimes
-            .iter()
-            .map(|a| crate::hermes::service(&a.name))
-            .collect();
-        compose.up(&svcs.iter().map(String::as_str).collect::<Vec<_>>())?;
-        // Hermes parks its MCP connection if the gateway goes away
-        // (research.md R12), so a restarted gateway restarts the runtimes.
-        if gateway_restarted {
-            for s in &svcs {
-                compose.restart(s)?;
+        write_runtime_files(dir, &self.agents)?;
+        if !runtimes.is_empty() {
+            let svcs: Vec<String> = runtimes
+                .iter()
+                .map(|a| crate::hermes::service(&a.name))
+                .collect();
+            compose.up(&svcs.iter().map(String::as_str).collect::<Vec<_>>())?;
+            // Hermes parks its MCP connection if the gateway goes away
+            // (research.md R12), so a restarted gateway restarts the runtimes.
+            if gateway_restarted {
+                for s in &svcs {
+                    compose.restart(s)?;
+                }
+            }
+            for a in &runtimes {
+                self.report.push(format!(
+                    "agent {} is up ({}, tools: the gateway's only)",
+                    a.name,
+                    a.runtime.as_deref().unwrap_or_default()
+                ));
             }
         }
-        for a in &runtimes {
-            report.push(format!(
-                "agent {} is up ({}, tools: the gateway's only)",
-                a.name,
-                a.runtime.as_deref().unwrap_or_default()
-            ));
-        }
+        Ok(())
     }
 
-    compose.up(&["open-webui"])?;
-    // A removed agent's networks: Compose doesn't remove a network it no
-    // longer declares.
-    let mut wanted: Vec<String> = vec![];
-    for a in &runtimes {
-        wanted.extend(crate::hermes::networks(&a.name));
-    }
-    for n in compose.project_networks()? {
-        if n.starts_with("agent-") && !wanted.contains(&n) {
-            compose.remove_network_if_unused(&n)?;
+    /// Open WebUI, then the networks Compose no longer declares.
+    fn finish(mut self) -> Result<Vec<String>> {
+        let compose = self.compose;
+        compose.up(&["open-webui"])?;
+        // A removed agent's networks: Compose doesn't remove a network it no
+        // longer declares.
+        let wanted: Vec<String> = self
+            .agents
+            .agents
+            .iter()
+            .filter(|a| a.runtime.is_some())
+            .flat_map(|a| crate::hermes::networks(&a.name))
+            .collect();
+        for n in compose.project_networks()? {
+            if n.starts_with("agent-") && !wanted.contains(&n) {
+                compose.remove_network_if_unused(&n)?;
+            }
         }
-    }
-    // The pre-008 shared network: Compose doesn't remove a network it no
-    // longer declares (specs/008 research.md R4).
-    match compose.remove_network_if_unused("default")? {
-        NetworkRemoval::Removed => {
-            report.push("removed the old shared network sesh_default (specs/008)".into())
+        // The pre-008 shared network: Compose doesn't remove a network it no
+        // longer declares (specs/008 research.md R4).
+        match compose.remove_network_if_unused("default")? {
+            NetworkRemoval::Removed => self
+                .report
+                .push("removed the old shared network sesh_default (specs/008)".into()),
+            NetworkRemoval::InUse(users) => self.report.push(format!(
+                "warning: sesh_default is still used by {}; `sesh doctor` will fail until they're recreated",
+                users.join(", ")
+            )),
+            NetworkRemoval::Absent => {}
         }
-        NetworkRemoval::InUse(users) => report.push(format!(
-            "warning: sesh_default is still used by {}; `sesh doctor` will fail until they're recreated",
-            users.join(", ")
-        )),
-        NetworkRemoval::Absent => {}
+        self.report.push(format!(
+            "stack is up: Open WebUI on http://127.0.0.1:{}, router on {}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
+            self.config.ports.webui,
+            router_url(&self.config),
+            self.agents.agents.len()
+        ));
+        Ok(self.report)
     }
-    report.push(format!(
-        "stack is up: Open WebUI on http://127.0.0.1:{}, router on {url}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
-        config.ports.webui,
-        agents.agents.len()
-    ));
-    Ok(report)
 }
 
 pub fn down(compose: &dyn Compose) -> Result<()> {
