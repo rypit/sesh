@@ -1116,7 +1116,8 @@ pub mod tests {
         let sent = gw.notifier.sent();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].topic, "ana-topic", "ana is asked");
-        assert!(sent[0].message.contains("ferry.xml") && sent[0].message.contains("ferry"));
+        // ADR 0016: the push says what is asked, not the address.
+        assert!(sent[0].message.contains("feeds.add") && !sent[0].message.contains("ferry"));
         let pending = gw.take_pending("exec-anabot");
         let secret = sent[0].link.rsplit('#').next().unwrap().to_string();
         crate::approvals::decide(

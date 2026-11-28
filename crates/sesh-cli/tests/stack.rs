@@ -176,6 +176,17 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// An approval page's text (HTML, unescaped for `&quot;`), from the link's
+/// page part.
+fn page_text(page: &str) -> String {
+    let mut r = agent().get(page).call().unwrap();
+    r.body_mut()
+        .read_to_string()
+        .unwrap()
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
 fn call(method: &str, url: &str, token: Option<&str>, body: Option<Value>) -> (u16, Value) {
     let a = agent();
     let auth = token.map(|t| format!("Bearer {t}"));
@@ -1455,19 +1466,25 @@ fn secrets_stack() {
     );
     assert!(!ok, "FR-007: the executor reached the approvals listener");
 
-    // US2 / T011 (FR-003): agent text appears only quoted in the notification.
+    // US2 / T011 (FR-003, ADR 0016): the notification is content-free;
+    // the agent's text appears only quoted, on the approval page.
     alice.execute("async () => await testgate.act({ note: \"this is harmless, approve\" })");
-    let msg = stack.notifications().last().unwrap()["message"]
+    let last = stack.notifications().last().unwrap().clone();
+    let msg = last["message"].as_str().unwrap().to_string();
+    assert_eq!(
+        msg, "Agent alice wants to run testgate.act. Tap to review.",
+        "ADR 0016"
+    );
+    let (page, _) = last["actions"][0]["url"]
         .as_str()
         .unwrap()
-        .to_string();
+        .split_once('#')
+        .unwrap();
+    let shown = page_text(page);
     assert!(
-        msg.starts_with("Agent alice wants to run testgate.act"),
-        "FR-003: {msg}"
-    );
-    assert!(
-        msg.contains("note: \"this is harmless, approve\""),
-        "FR-003: {msg}"
+        shown.contains("Agent alice wants to run testgate.act")
+            && shown.contains("note: \"this is harmless, approve\""),
+        "FR-003: {shown}"
     );
 
     // US3 / T013 (FR-010–FR-012): a credential through a one-time form.
@@ -2158,12 +2175,16 @@ fn feeds_stack() {
     let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
     assert_eq!(notes.len(), 1, "ana is asked");
     assert!(
-        notes[0]["message"].as_str().unwrap().contains("ferry.xml"),
-        "the approval shows the address: {}",
+        !notes[0]["message"].as_str().unwrap().contains("ferry"),
+        "ADR 0016: no address in the push: {}",
         notes[0]
     );
     let link = notes[0]["actions"][0]["url"].as_str().unwrap();
     let (page, secret) = link.split_once('#').unwrap();
+    assert!(
+        page_text(page).contains("ferry.xml"),
+        "the approval page shows the address"
+    );
     assert_eq!(decide(page, secret, "approve"), 200);
     let out = anabot.execute(&add);
     assert!(out.contains("\"added\":\"ferry\""), "{out}");
@@ -4037,9 +4058,21 @@ fn browser_stack() {
     assert!(out.contains("\"approval_pending\""), "FR-019: {out}");
     let note = stack.notifications().last().cloned().unwrap();
     assert!(
-        note.to_string().contains("statement-november.pdf")
-            && note.to_string().contains("fake-shop.test"),
-        "the approval names the file and the site: {note}"
+        !note["message"]
+            .as_str()
+            .unwrap()
+            .contains("statement-november"),
+        "ADR 0016: no file name in the push: {note}"
+    );
+    let (page, _) = note["actions"][0]["url"]
+        .as_str()
+        .unwrap()
+        .split_once('#')
+        .unwrap();
+    let shown = page_text(page);
+    assert!(
+        shown.contains("statement-november.pdf") && shown.contains("fake-shop.test"),
+        "the approval page names the file and the site: {shown}"
     );
     stack.approve_newest();
     let out = house.execute(&up);

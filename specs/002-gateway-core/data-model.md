@@ -37,7 +37,7 @@
 | `agent` | text | |
 | `execution` | text | null for refusals before an execution exists |
 | `connector`, `method` | text | null when not applicable (e.g. unknown token) |
-| `args_summary` | jsonb | keys, types, strings cut to 40 chars; never tokens or capabilities |
+| `args_summary` | jsonb | keys and no content (ADR 0016): strings as their length, except ids, choices, site and feed names and dates (cut to 40 chars); URLs as their host; coordinates hidden; never tokens or capabilities |
 | `outcome` | text | `allowed`, `refused`, `failed` |
 | `reason` | text | refusal or failure reason |
 
