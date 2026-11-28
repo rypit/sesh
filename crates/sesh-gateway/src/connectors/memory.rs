@@ -10,7 +10,6 @@ use sesh_core::util::Locked;
 use sesh_core::{ConnectorDescriptor, HOUSEHOLD};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tokio_postgres::NoTls;
 
 /// How many candidates each search contributes to the fusion.
 const CANDIDATES: usize = 20;
@@ -139,18 +138,18 @@ pub fn restates(a: &str, b: &str) -> bool {
 
 pub enum Store {
     Postgres {
-        url: String,
-        client: tokio::sync::Mutex<Option<tokio_postgres::Client>>,
+        db: crate::db::Db,
     },
     /// Unit tests and the eval project.
-    Memory { facts: Mutex<Vec<Fact>> },
+    Memory {
+        facts: Mutex<Vec<Fact>>,
+    },
 }
 
 impl Store {
     pub fn postgres(url: String) -> Self {
         Store::Postgres {
-            url,
-            client: tokio::sync::Mutex::new(None),
+            db: crate::db::Db::new(url),
         }
     }
 
@@ -161,27 +160,15 @@ impl Store {
     }
 
     async fn with_client<T>(
-        url: &str,
-        client: &tokio::sync::Mutex<Option<tokio_postgres::Client>>,
+        db: &crate::db::Db,
         f: impl AsyncFnOnce(&tokio_postgres::Client) -> Result<T, tokio_postgres::Error>,
     ) -> Result<T, String> {
-        let mut guard = client.lock().await;
-        if guard.is_none() {
-            let (c, conn) = tokio_postgres::connect(url, NoTls)
-                .await
-                .map_err(|_| "the memory store is unavailable".to_string())?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            *guard = Some(c);
-        }
+        let mut guard = db
+            .lock()
+            .await
+            .map_err(|_| "the memory store is unavailable".to_string())?;
         let r = f(guard.as_ref().expect("client")).await;
-        if let Err(e) = &r
-            && e.is_closed()
-        {
-            *guard = None;
-        }
-        r.map_err(|e| {
+        crate::db::Db::done(&mut guard, r).map_err(|e| {
             tracing::warn!("memory store: {e}");
             "the memory store is unavailable".to_string()
         })
@@ -192,8 +179,8 @@ impl Store {
             Store::Memory { facts } => {
                 Ok(facts.locked().iter().filter(|f| f.owner == owner).count() as u32)
             }
-            Store::Postgres { url, client } => {
-                Self::with_client(url, client, async |c| {
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
                     let r = c
                         .query_one("SELECT count(*) FROM memories WHERE owner = $1", &[&owner])
                         .await?;
@@ -224,9 +211,9 @@ impl Store {
                             && matches!((embedding, &f.embedding), (Some(a), Some(b)) if embed::cosine(a, b) as f64 >= threshold))
                 })
                 .map(|f| f.id.clone())),
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let lit = embedding.map(embed::literal);
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     if let Some(r) = c
                         .query_opt(
                             "SELECT id::text FROM memories WHERE owner = $1 AND lower(regexp_replace(rtrim(fact, '.!'), '\\s+', ' ', 'g')) = $2 ORDER BY updated_at DESC LIMIT 1",
@@ -273,9 +260,9 @@ impl Store {
                 });
                 Ok(id)
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let lit = embedding.map(embed::literal);
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     let r = c
                         .query_one(
                             "INSERT INTO memories (owner, agent, fact, embedding) VALUES ($1, $2, $3, $4::text::vector) RETURNING id::text",
@@ -306,9 +293,9 @@ impl Store {
                 }
                 Ok(())
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let lit = embedding.map(embed::literal);
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     c.execute(
                         "UPDATE memories SET fact = $2, agent = $3, embedding = $4::text::vector, updated_at = now() WHERE id = $1::text::uuid",
                         &[&id, &fact, &agent, &lit],
@@ -371,10 +358,10 @@ impl Store {
                     all,
                 )
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let lit = embedding.map(embed::literal);
                 let owners = owners.to_vec();
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     let mut scored = vec![];
                     if let Some(l) = &lit {
                         for r in c
@@ -452,9 +439,9 @@ impl Store {
                 f.retain(|x| !(x.id == id && owners.contains(&x.owner)));
                 Ok(f.len() != before)
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let owners = owners.to_vec();
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     let n = c
                         .execute(
                             "DELETE FROM memories WHERE id::text = $1 AND owner = ANY($2)",
@@ -482,8 +469,8 @@ impl Store {
                 v.truncate(limit as usize);
                 Ok(v)
             }
-            Store::Postgres { url, client } => {
-                Self::with_client(url, client, async |c| {
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
                     let rows = c
                         .query(
                             "SELECT id::text, owner, agent, fact, to_char(updated_at, 'YYYY-MM-DD') FROM memories WHERE owner = $1 ORDER BY updated_at DESC LIMIT $2",
@@ -516,8 +503,8 @@ impl Store {
                 f.retain(|x| x.owner != owner);
                 Ok((before - f.len()) as u64)
             }
-            Store::Postgres { url, client } => {
-                Self::with_client(url, client, async |c| {
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
                     c.execute("DELETE FROM memories WHERE owner = $1", &[&owner])
                         .await
                 })
@@ -536,8 +523,8 @@ impl Store {
                 .take(limit as usize)
                 .map(|f| (f.id.clone(), f.fact.clone()))
                 .collect()),
-            Store::Postgres { url, client } => {
-                Self::with_client(url, client, async |c| {
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
                     let rows = c
                         .query(
                             "SELECT id::text, fact FROM memories WHERE embedding IS NULL ORDER BY created_at LIMIT $1",
@@ -559,9 +546,9 @@ impl Store {
                 }
                 Ok(())
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let lit = embed::literal(v);
-                Self::with_client(url, client, async |c| {
+                Self::with_client(db, async |c| {
                     c.execute(
                         "UPDATE memories SET embedding = $2::text::vector WHERE id::text = $1",
                         &[&id, &lit],

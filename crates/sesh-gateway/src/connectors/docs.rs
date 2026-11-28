@@ -60,16 +60,34 @@ pub fn descriptor() -> ConnectorDescriptor {
     )
 }
 
-/// A document's original file, by id (the caller checked the owner when
-/// it issued the reference: specs/010 R9).
-pub async fn document_bytes(gw: &Gateway, _owner: &str, id: u64) -> Result<Vec<u8>, String> {
+/// A document's original file, by id, for `owner`. The reference was
+/// checked when it was issued (specs/010 R9); the owner is checked again
+/// here, so a wrongly issued reference still reads nothing (#25).
+pub async fn document_bytes(gw: &Gateway, owner: &str, id: u64) -> Result<Vec<u8>, String> {
     let base = gw
         .settings
         .upstreams
         .paperless
         .trim_end_matches('/')
         .to_string();
-    gw.paperless.original(&base, id).await
+    let p = &gw.paperless;
+    let mut readable = vec![p.owner_id(&base, owner).await?];
+    if owner != HOUSEHOLD {
+        readable.push(p.owner_id(&base, HOUSEHOLD).await?);
+    }
+    let d = p
+        .req(
+            &base,
+            reqwest::Method::GET,
+            &format!("/api/documents/{id}/"),
+            &[],
+            None,
+        )
+        .await?;
+    if d["owner"].as_u64().is_none_or(|o| !readable.contains(&o)) {
+        return Err("document not found".into());
+    }
+    p.original(&base, id).await
 }
 
 #[derive(Clone)]
@@ -793,6 +811,10 @@ mod tests {
                 get(move || async move { Json(json!({"results": docs()})) }),
             )
             .route(
+                "/api/documents/{id}/download/",
+                get(|Path(id): Path<u64>| async move { format!("file {id}") }),
+            )
+            .route(
                 "/api/documents/{id}/",
                 get(move |Path(id): Path<u64>| async move {
                     Json(
@@ -862,6 +884,28 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn file_bytes_recheck_the_owner() {
+        // #25: a document's bytes go only to an owner who may read it, even
+        // if a reference for it were ever issued wrongly.
+        let g = gw().await;
+        for (owner, id) in [("ana", 12), (HOUSEHOLD, 11), ("ben", 11)] {
+            assert_eq!(
+                document_bytes(&g, owner, id).await.unwrap_err(),
+                "document not found",
+                "{owner} -> {id}"
+            );
+        }
+        // Allowed: ana's own, and the household's to ana and the household.
+        for (owner, id) in [("ana", 11), ("ana", 10), (HOUSEHOLD, 10)] {
+            assert_eq!(
+                document_bytes(&g, owner, id).await.unwrap(),
+                format!("file {id}").into_bytes(),
+                "{owner} -> {id}"
+            );
+        }
     }
 
     #[tokio::test]

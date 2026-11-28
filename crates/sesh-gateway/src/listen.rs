@@ -1,7 +1,8 @@
 //! Where the agent-facing listener binds.
 //!
 //! The gateway is attached to every agent's executor network so executors
-//! can reach `:7001`. Binding `:7000` on all interfaces would also put the
+//! can reach `:7001`, which binds only on those networks (#25), by the
+//! gateway's alias on each (`executor_listen` in `gateway.toml`). Binding `:7000` on all interfaces would also put the
 //! agent endpoint on those networks, so by default it binds only to
 //! loopback (the container healthcheck) and to the address of the
 //! interface that holds the default route (the stack's `default` network,
@@ -26,6 +27,9 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 pub const AGENT_PORT: u16 = 7000;
+/// The executor listener (ADR 0004), on each `exec-<agent>` network only
+/// (#25).
+pub const EXECUTOR_PORT: u16 = 7001;
 /// The chat listener (specs/010 R2), on the `chat` network only.
 pub const CHAT_PORT: u16 = 7003;
 /// The browsers' egress proxy (specs/010 R4), on each `browser-<agent>`

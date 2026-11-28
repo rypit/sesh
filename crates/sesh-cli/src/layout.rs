@@ -302,10 +302,13 @@ pub fn listens_with(i: &Install) -> Vec<(String, u16)> {
 ///   network (ADR 0012);
 /// - its chat listener only on `chat`, when there are runtimes, and its
 ///   egress proxy only on each `browser-<name>` network (ADR 0013, 0014);
+/// - its executor listener only on each `exec-<name>` network (#25);
 /// - its approvals listener on no container network (ADR 0011).
 fn bound_on(to: &str, port: u16, net: &str, i: &Install) -> bool {
     match (to, port) {
         ("gateway", 7000) => i.runtimes.iter().any(|a| net == format!("agent-{a}")),
+        // The executor listener binds only on `exec-<agent>` (#25).
+        ("gateway", 7001) => net.starts_with("exec-"),
         ("gateway", CHAT_PORT) => net == "chat" && !i.runtimes.is_empty(),
         ("gateway", EGRESS_PORT) => i.browsers.iter().any(|b| net == browser_service(b)),
         _ => !EDGE_ONLY.contains(&(to, port)),
@@ -499,7 +502,7 @@ mod tests {
         // A two-way network makes these reachable though unused; listing
         // them keeps a change visible.
         assert!(reachable("litellm", "open-webui", 8080, false));
-        assert!(reachable("infisical", "gateway", 7001, false));
+        assert!(!reachable("infisical", "gateway", 7001, false), "#25");
         assert!(!USED.contains(&("litellm", "open-webui", 8080)));
     }
 
@@ -573,8 +576,27 @@ mod tests {
             "Open WebUI goes through the gateway"
         );
         // Reverse paths on the pairs: keyed, or refused by the peer check.
-        assert!(reachable_with(&rt, "gateway", 7001, true, &I));
+        // Not the executor port, which binds only on executor networks (#25).
+        assert!(!reachable_with(&rt, "gateway", 7001, true, &I));
         assert!(reachable_with("litellm", &rt, RUNTIME_PORT, true, &I));
+    }
+
+    #[test]
+    fn the_executor_port_is_on_no_shared_network() {
+        // #25: `:7001` binds only on each `exec-<agent>` network (from the
+        // generated overlay), so no service on a static network reaches it.
+        for from in services(false) {
+            assert!(
+                !reachable(from, "gateway", 7001, false),
+                "{from} -> gateway:7001"
+            );
+        }
+        for from in services_with(true, &I) {
+            assert!(
+                !reachable_with(&from, "gateway", 7001, true, &I),
+                "{from} -> gateway:7001"
+            );
+        }
     }
 
     #[test]
@@ -589,8 +611,9 @@ mod tests {
                     continue;
                 }
                 let ok = reachable_with(&br, &to, port, true, &I);
-                let allowed = (to.as_str(), port) == ("gateway", EGRESS_PORT)
-                    || (to.as_str(), port) == ("gateway", 7001);
+                // #25: not the executor port, which binds only on the
+                // executor networks.
+                let allowed = (to.as_str(), port) == ("gateway", EGRESS_PORT);
                 assert_eq!(ok, allowed, "{br} -> {to}:{port}");
             }
         }

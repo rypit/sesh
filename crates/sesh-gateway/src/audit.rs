@@ -7,7 +7,6 @@ use sesh_core::util::Locked;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use tokio_postgres::NoTls;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -23,8 +22,7 @@ pub struct Entry {
 
 pub enum Audit {
     Postgres {
-        url: String,
-        client: tokio::sync::Mutex<Option<tokio_postgres::Client>>,
+        db: crate::db::Db,
     },
     /// The eval gateway only (specs/003-model-evals/contracts/gateway-audit-file.md):
     /// one JSON object per line, appended and flushed before the call returns.
@@ -69,8 +67,7 @@ impl Audit {
 
     pub fn postgres(url: String) -> Self {
         Audit::Postgres {
-            url,
-            client: tokio::sync::Mutex::new(None),
+            db: crate::db::Db::new(url),
         }
     }
 
@@ -112,16 +109,11 @@ impl Audit {
                 entries.locked().push(e.clone());
                 Ok(())
             }
-            Audit::Postgres { url, client } => {
-                let mut guard = client.lock().await;
+            Audit::Postgres { db } => {
+                // One retry on a closed connection: the write must not be
+                // lost to a database restart (FR-010).
                 for attempt in 0..2 {
-                    if guard.is_none() {
-                        let (c, conn) = tokio_postgres::connect(url, NoTls).await?;
-                        tokio::spawn(async move {
-                            let _ = conn.await;
-                        });
-                        *guard = Some(c);
-                    }
+                    let mut guard = db.lock().await?;
                     let c = guard.as_ref().expect("connected");
                     let summary = e.args_summary.to_string();
                     let r = c
@@ -138,9 +130,9 @@ impl Audit {
                             ],
                         )
                         .await;
-                    match r {
+                    match crate::db::Db::done(&mut guard, r) {
                         Ok(_) => return Ok(()),
-                        Err(err) if attempt == 0 && err.is_closed() => *guard = None,
+                        Err(err) if attempt == 0 && err.is_closed() => continue,
                         Err(err) => return Err(err.into()),
                     }
                 }

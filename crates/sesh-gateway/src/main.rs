@@ -10,7 +10,9 @@
 //! - `SESH_AGENT_LISTEN`: agent listener addresses (comma separated); default
 //!   loopback and the default-route address, never the executor networks;
 //!   plus the address of each `agent_listen` alias in `gateway.toml`
-//! - `SESH_EXECUTOR_LISTEN`: executor listener, default `0.0.0.0:7001`
+//! - `SESH_EXECUTOR_LISTEN`: executor listener when `gateway.toml` has no
+//!   `executor_listen` (the eval stack), default `0.0.0.0:7001`; otherwise
+//!   it binds on each listed alias's address only (#25)
 //! - `SESH_APPROVALS_LISTEN`: approval pages and `/admin` (comma separated);
 //!   default loopback and the default-route address on 7002
 //! - `SESH_APPROVALS_DATABASE_URL`: approvals store; default the audit URL
@@ -77,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
     };
     settings.validate()?;
     let agent_listen = settings.agent_listen.clone();
+    let executor_listen = settings.executor_listen.clone();
     let browser_settings = settings.browser.clone();
     let agents = Agents::from_file(
         env("SESH_AGENTS_FILE")
@@ -244,15 +247,30 @@ async fn main() -> anyhow::Result<()> {
             egress_listeners.push((agent.clone(), tokio::net::TcpListener::bind(a).await?));
         }
     }
-    let exec_listener = tokio::net::TcpListener::bind(
-        env("SESH_EXECUTOR_LISTEN").unwrap_or_else(|| "0.0.0.0:7001".into()),
-    )
-    .await?;
+    // The executor listener: on each agent's executor network only, when
+    // `sesh up` lists them (#25); else (the eval gateway) one address.
+    let exec_addrs: Vec<std::net::SocketAddr> = match &executor_listen {
+        Some(aliases) => {
+            let r = listen::resolve_aliases(aliases)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            listen::with_port(&r, listen::EXECUTOR_PORT).map_err(anyhow::Error::msg)?
+        }
+        None => vec![
+            env("SESH_EXECUTOR_LISTEN")
+                .unwrap_or_else(|| "0.0.0.0:7001".into())
+                .parse()?,
+        ],
+    };
+    let mut exec_listeners = Vec::new();
+    for a in &exec_addrs {
+        exec_listeners.push(tokio::net::TcpListener::bind(a).await?);
+    }
     tracing::info!(
-        "sesh-gateway listening: agents {:?}, approvals {:?}, executors {}",
+        "sesh-gateway listening: agents {:?}, approvals {:?}, executors {:?}",
         agent_addrs,
         approval_addrs,
-        exec_listener.local_addr()?
+        exec_addrs
     );
     let mut servers = tokio::task::JoinSet::new();
     for l in agent_listeners {
@@ -278,13 +296,16 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         });
     }
-    servers.spawn(async move {
-        axum::serve(
-            exec_listener,
-            executor_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-    });
+    for l in exec_listeners {
+        let app = executor_app.clone();
+        servers.spawn(async move {
+            axum::serve(
+                l,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+        });
+    }
     // Each server runs until it fails; one failing stops the gateway.
     if let Some(r) = servers.join_next().await {
         r??;
