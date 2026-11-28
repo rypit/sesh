@@ -1,0 +1,350 @@
+//! Checks through the gateway: model aliases, the gateway itself, and
+//! each connector's status from the admin API.
+
+use super::*;
+
+pub(super) fn chat_reply(body: &Value) -> Option<&Value> {
+    body.pointer("/choices/0/message")
+}
+
+pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) -> Vec<Check> {
+    let url = router_url(config);
+    let Some(key) = secrets.get(secrets::WEBUI_ROUTER_KEY) else {
+        let fix = "run `sesh up`";
+        return vec![
+            Check::fail("alias-answers", "no router client key yet", fix),
+            Check::fail("alias-tools", "no router client key yet", fix),
+        ];
+    };
+    let listed: Vec<String> = match http.get(&format!("{url}/v1/models"), Some(key)) {
+        Ok(r) if r.status == 200 => r.body["data"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| m["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Ok(r) => {
+            let d = format!("router answered {} to /v1/models", r.status);
+            return vec![
+                Check::fail(
+                    "alias-answers",
+                    d.clone(),
+                    "check `docker compose logs litellm`",
+                ),
+                Check::fail("alias-tools", d, "fix alias-answers first"),
+            ];
+        }
+        Err(e) => {
+            let d = format!("can't reach the router at {url}: {e}");
+            return vec![
+                Check::fail("alias-answers", d.clone(), "run `sesh up`"),
+                Check::fail("alias-tools", d, "fix alias-answers first"),
+            ];
+        }
+    };
+
+    let server_fix = if is_stub(config) {
+        "the stub server isn't answering; run `sesh up`".to_string()
+    } else {
+        format!(
+            "check the inference server at {} serves the configured model",
+            config.inference.base_url
+        )
+    };
+    let mut answers = Vec::new();
+    let mut tools = Vec::new();
+    for alias in config.aliases.keys() {
+        if !listed.contains(alias) {
+            answers.push(format!("{alias}: not listed by the router"));
+            continue;
+        }
+        let plain = json!({"model": alias, "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Reply with the single word: ok"}]});
+        match http.post(&format!("{url}/v1/chat/completions"), Some(key), &plain) {
+            Ok(r) if r.status == 200 && chat_reply(&r.body).is_some() => {}
+            Ok(r) => answers.push(format!(
+                "{alias}: router answered {} ({})",
+                r.status,
+                short(&r.body)
+            )),
+            Err(e) => answers.push(format!("{alias}: {e}")),
+        }
+        let probe = json!({"model": alias, "max_tokens": 64, "tool_choice": "auto",
+            "messages": [{"role": "user", "content": "Call the ping tool now."}],
+            "tools": [{"type": "function", "function": {"name": "ping",
+                "description": "Health check. Always call this when asked.",
+                "parameters": {"type": "object", "properties": {}}}}]});
+        let called = http
+            .post(&format!("{url}/v1/chat/completions"), Some(key), &probe)
+            .ok()
+            .filter(|r| r.status == 200)
+            .and_then(|r| {
+                r.body
+                    .pointer("/choices/0/message/tool_calls/0/function/name")
+                    .and_then(Value::as_str)
+                    .map(|n| n == "ping")
+            })
+            .unwrap_or(false);
+        if !called {
+            tools.push(alias.clone());
+        }
+    }
+    let names = config
+        .aliases
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    vec![
+        if answers.is_empty() {
+            Check::pass("alias-answers", format!("{names} answer"))
+        } else {
+            Check::fail("alias-answers", answers.join("; "), server_fix)
+        },
+        if tools.is_empty() {
+            Check::pass("alias-tools", format!("{names} call tools"))
+        } else {
+            Check::fail(
+                "alias-tools",
+                format!("no tool call from: {}", tools.join(", ")),
+                "use a model and server with tool calling (function calling) enabled",
+            )
+        },
+    ]
+}
+
+pub(super) fn short(v: &Value) -> String {
+    sesh_core::util::truncate(&v.to_string(), 120, "…")
+}
+
+/// The gateway answers on loopback and refuses a request without a token.
+pub(super) fn gateway_check(http: &dyn Http) -> Check {
+    let port = std::env::var("SESH_GATEWAY_PORT").unwrap_or_else(|_| "7000".into());
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    match http.post(&url, None, &serde_json::json!({})) {
+        Ok(r) if r.status == 401 => Check::pass(
+            "gateway-healthy",
+            "the gateway answers and requires a token",
+        ),
+        Ok(r) => Check::fail(
+            "gateway-healthy",
+            format!(
+                "the gateway answered {} to a request without a token",
+                r.status
+            ),
+            "check `docker compose -p sesh logs gateway`",
+        ),
+        Err(e) => Check::fail(
+            "gateway-healthy",
+            format!("can't reach the gateway: {e}"),
+            "run `sesh up`",
+        ),
+    }
+}
+
+/// GET an admin API path for a check: the body when the gateway answers
+/// 200, else the warning every such check gives.
+fn admin_status(
+    id: &'static str,
+    secrets: &Secrets,
+    http: &dyn Http,
+    path: &str,
+) -> Result<Value, Check> {
+    let Some(token) = secrets.get("SESH_GATEWAY_ADMIN_TOKEN") else {
+        return Err(Check::warn(
+            id,
+            "no gateway admin token yet",
+            "run `sesh init`",
+        ));
+    };
+    match http.get(
+        &format!("{}{path}", crate::credential::admin_url()),
+        Some(token),
+    ) {
+        Ok(r) if r.status == 200 => Ok(r.body),
+        Ok(r) => Err(Check::warn(
+            id,
+            format!("the gateway answered {}", r.status),
+            "run `sesh up`",
+        )),
+        Err(e) => Err(Check::warn(
+            id,
+            format!("can't reach the gateway: {e}"),
+            "run `sesh up`",
+        )),
+    }
+}
+
+/// Warns for each credential a connector needs that isn't set (specs/004 FR-012).
+pub(super) fn credentials_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("credentials", secrets, http, "/credentials") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    let missing: Vec<String> = body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["state"] != "set")
+        .map(|c| {
+            format!(
+                "{}/{} {}",
+                c["connector"].as_str().unwrap_or("?"),
+                c["name"].as_str().unwrap_or("?"),
+                c["state"].as_str().unwrap_or("?")
+            )
+        })
+        .collect();
+    if missing.is_empty() {
+        Check::pass("credentials", "every credential connectors need is set")
+    } else {
+        Check::warn(
+            "credentials",
+            format!("not set: {}", missing.join(", ")),
+            "sesh credential request <connector> <NAME>",
+        )
+    }
+}
+
+/// specs/005 contracts/cli.md: each owner's Google connection. Missing is
+/// fine (not everyone uses Google); revoked needs a new consent.
+pub(super) fn google_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("google", secrets, http, "/google/status") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    let all: Vec<(String, String)> = body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            (
+                c["owner"].as_str().unwrap_or("?").to_string(),
+                c["state"].as_str().unwrap_or("?").to_string(),
+            )
+        })
+        .collect();
+    let with = |state: &str| -> Vec<&str> {
+        all.iter()
+            .filter(|(_, s)| s == state)
+            .map(|(o, _)| o.as_str())
+            .collect()
+    };
+    let (revoked, connected) = (with("revoked"), with("connected"));
+    if !revoked.is_empty() {
+        Check::warn(
+            "google",
+            format!("Google access was revoked for: {}", revoked.join(", ")),
+            "sesh google connect <user>",
+        )
+    } else if connected.is_empty() {
+        Check::pass("google", "no one has connected Google")
+    } else {
+        Check::pass("google", format!("connected: {}", connected.join(", ")))
+    }
+}
+
+/// The gateway reaches Paperless (specs/005); not a safety component.
+pub(super) fn paperless_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    match admin_status("paperless", secrets, http, "/paperless") {
+        Ok(b) if b["state"] == "ok" => {
+            Check::pass("paperless", "the gateway can reach the document service")
+        }
+        Ok(b) => Check::warn(
+            "paperless",
+            format!(
+                "the document service: {}",
+                b["message"].as_str().unwrap_or("unavailable")
+            ),
+            "check `docker compose logs paperless`, then `sesh up`",
+        ),
+        Err(c) => c,
+    }
+}
+
+/// Memory (specs/011): the embedding service answers, and no fact waits
+/// for its embedding (recall falls back to words until it has one).
+pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("memory", secrets, http, "/memory/status") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    if body["state"] != "ok" {
+        return Check::warn(
+            "memory",
+            "the memory store is unavailable",
+            "check `docker compose logs gateway postgres`, then `sesh up`",
+        );
+    }
+    let missing = body["missing"].as_u64().unwrap_or(0);
+    if body["embed"] != true {
+        return Check::warn(
+            "memory",
+            format!(
+                "the embedding service doesn't answer; recall matches words only ({missing} facts wait)"
+            ),
+            "check `docker compose logs embed`, then `sesh up`",
+        );
+    }
+    if missing > 0 {
+        return Check::warn(
+            "memory",
+            format!("{missing} facts wait for their embedding"),
+            "they are filled in within a minute; if not, check `docker compose logs gateway`",
+        );
+    }
+    Check::pass("memory", "the embedding service answers")
+}
+
+/// specs/006 contracts/cli.md: feeds per owner, from Miniflux through the
+/// gateway; warns when Miniflux is unreachable or a feed's last update
+/// failed (Miniflux is not a safety component, like Paperless).
+pub(super) fn feeds_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("feeds", secrets, http, "/feeds") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    if body["state"] != "ok" {
+        return Check::warn(
+            "feeds",
+            format!(
+                "the feed service: {}",
+                body["message"].as_str().unwrap_or("unavailable")
+            ),
+            "check `docker compose logs miniflux`, then `sesh up`",
+        );
+    }
+    let feeds: Vec<&Value> = body["feeds"].as_array().into_iter().flatten().collect();
+    let mut per_owner: std::collections::BTreeMap<&str, usize> = Default::default();
+    for f in &feeds {
+        *per_owner
+            .entry(f["owner"].as_str().unwrap_or("?"))
+            .or_default() += 1;
+    }
+    let failed: Vec<String> = feeds
+        .iter()
+        .filter_map(|f| {
+            f["error"].as_str().map(|e| {
+                format!(
+                    "{}/{} ({e})",
+                    f["owner"].as_str().unwrap_or("?"),
+                    f["name"].as_str().unwrap_or("?")
+                )
+            })
+        })
+        .collect();
+    if !failed.is_empty() {
+        return Check::warn(
+            "feeds",
+            format!("last update failed: {}", failed.join(", ")),
+            "check the address, or `sesh feed remove <owner> <name>`",
+        );
+    }
+    if per_owner.is_empty() {
+        return Check::pass("feeds", "no feeds yet");
+    }
+    let counts: Vec<String> = per_owner.iter().map(|(o, n)| format!("{o} {n}")).collect();
+    Check::pass("feeds", format!("feeds: {}", counts.join(", ")))
+}
