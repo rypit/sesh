@@ -65,199 +65,33 @@ pub async fn handle_from(
     capability: Option<&str>,
     body: &Value,
 ) -> Reply {
-    let connector = body["connector"].as_str().unwrap_or("").to_string();
-    let method = body["method"].as_str().unwrap_or("").to_string();
-    let args = body.get("args").cloned().unwrap_or(json!({}));
+    let call = Call {
+        connector: body["connector"].as_str().unwrap_or("").to_string(),
+        method: body["method"].as_str().unwrap_or("").to_string(),
+        args: body.get("args").cloned().unwrap_or(json!({})),
+    };
     let mut entry = Entry {
         agent: "unknown".into(),
         execution: None,
-        connector: Some(connector.clone()).filter(|c| !c.is_empty()),
-        method: Some(method.clone()).filter(|m| !m.is_empty()),
+        connector: Some(call.connector.clone()).filter(|c| !c.is_empty()),
+        method: Some(call.method.clone()).filter(|m| !m.is_empty()),
         // No content, for any connector: lengths, ids and hosts (ADR 0016).
-        args_summary: summarize(&args),
+        args_summary: summarize(&call.args),
         outcome: "refused",
         reason: None,
     };
 
-    let refused = |entry: &mut Entry, status: u16, reason: &str| {
-        entry.reason = Some(reason.to_string());
-        (status, reason.to_string())
-    };
-
-    let outcome: Result<Value, (u16, String)> = 'checks: {
-        let Some(cap) = capability.filter(|c| !c.is_empty()) else {
-            break 'checks Err(refused(&mut entry, 403, "missing capability"));
-        };
-        let grant = match gw.caps.use_for_call(cap, gw.settings.max_calls) {
-            Ok(g) => g,
-            Err(Refusal::Unknown) => {
-                break 'checks Err(refused(&mut entry, 403, "invalid capability"));
-            }
-            Err(Refusal::Expired) => {
-                break 'checks Err(refused(&mut entry, 403, "expired capability"));
-            }
-            Err(Refusal::TooManyCalls) => {
-                break 'checks Err(refused(
-                    &mut entry,
-                    429,
-                    "too many connector calls in one execution",
-                ));
-            }
-        };
-        entry.agent = grant.agent.clone();
-        entry.execution = Some(grant.execution.clone());
-        if gw.executor_peer_check && !from_own_executor(gw, &grant.agent, peer).await {
-            break 'checks Err(refused(
-                &mut entry,
-                403,
-                "call from outside the agent's executor",
-            ));
-        }
-        let Some(agent) = gw.agents.get(&grant.agent) else {
-            break 'checks Err(refused(&mut entry, 403, "agent no longer exists"));
-        };
-        let scope = match crate::owners::scope(gw, &agent) {
-            Ok(s) => s,
-            Err(why) => break 'checks Err(refused(&mut entry, 403, &why)),
-        };
-        if !agent.connectors.contains(&connector) {
-            break 'checks Err(refused(
-                &mut entry,
-                403,
-                "connector not granted to this agent",
-            ));
-        }
-        let Some(cdesc) = gw.connectors.iter().find(|c| c.name == connector) else {
-            break 'checks Err(refused(&mut entry, 404, "no such method"));
-        };
-        let Some(desc) = cdesc.methods.get(&method) else {
-            break 'checks Err(refused(&mut entry, 404, "no such method"));
-        };
-        if let Err(problem) = schema::validate(&desc.input, &args) {
-            break 'checks Err(refused(&mut entry, 400, &problem));
-        }
-        // A request that can't be granted never reaches a person
-        // (specs/006 research.md R8).
-        if connector == "feeds"
-            && let Err(why) = crate::connectors::feeds::precheck(gw, &scope, &method, &args).await
-        {
-            break 'checks Err(refused(&mut entry, 400, &why));
-        }
-        // Credentials the connector declares, read only here (FR-011).
-        let mut creds = std::collections::BTreeMap::new();
-        for name in &cdesc.credentials {
-            match gw
-                .secrets
-                .get(&sesh_core::credential_key(&connector, name))
-                .await
-            {
-                Ok(Some(v)) => {
-                    creds.insert(name.clone(), v);
-                }
-                Ok(None) => {
-                    break 'checks Err(refused(
-                        &mut entry,
-                        409,
-                        &format!("{connector} is not set up yet (credential {name} is missing)"),
-                    ));
-                }
-                Err(_) => {
-                    break 'checks Err(refused(&mut entry, 503, "credential store unavailable"));
-                }
-            }
-        }
-        // Approval-gated methods: the gateway decides, whatever the executor
-        // claims (ADR 0007). The browser decides per call: a click that
-        // submits a form, a first login, an upload (specs/010 FR-006/7/19).
-        let dynamic = match connector.as_str() {
-            "browser" => {
-                match crate::browser::gate_reason(gw, &scope, &grant.agent, &method, &args).await {
-                    Ok(d) => d,
-                    Err(why) => break 'checks Err(refused(&mut entry, 400, &why)),
-                }
-            }
-            "memory" => crate::connectors::memory::gate_reason(&scope, &method, &args),
-            _ => None,
-        };
-        let mut approved = None;
-        if desc.requires_approval || dynamic.is_some() {
-            let ask = Ask {
-                agent: &grant.agent,
-                topic: &scope.topic,
-                connector: &connector,
-                method: &method,
-                description: dynamic.as_deref().unwrap_or(&desc.description),
-                args: &args,
-            };
-            match approvals::gate(
-                &gw.approvals,
-                &gw.notifier,
-                &gw.approval_limits(),
-                &ask,
-                approvals::now(),
-            )
-            .await
-            {
-                Gate::Run(r) => approved = Some(r.id),
-                Gate::Pending(r) => {
-                    gw.note_pending(&grant.execution, &r);
-                    entry.reason = Some(format!("approval pending {}", r.id));
-                    break 'checks Err((
-                        202,
-                        format!(
-                            "{connector}.{method} needs the person's approval; they have been asked (request {})",
-                            r.id
-                        ),
-                    ));
-                }
-                Gate::Refused(why) => break 'checks Err(refused(&mut entry, 403, &why)),
-            }
-        }
-        let result = match connector.as_str() {
-            "mail" | "calendar" | "contacts" => {
-                crate::connectors::google::call(
-                    gw,
-                    &scope,
-                    &grant.agent,
-                    &connector,
-                    &method,
-                    &args,
-                )
-                .await
-            }
-            "docs" => crate::connectors::docs::call(gw, &scope, &grant.agent, &method, &args).await,
-            "feeds" => {
-                crate::connectors::feeds::call(gw, &scope, &grant.agent, &method, &args).await
-            }
-            "browser" => crate::browser::call(gw, &scope, &grant.agent, &method, &args).await,
-            "memory" => {
-                crate::connectors::memory::call(gw, &scope, &grant.agent, &method, &args).await
-            }
-            _ => gw.upstream.call(&connector, &method, &args, &creds).await,
-        };
-        match result {
-            Ok(v) => {
-                entry.outcome = "allowed";
-                let mut notes = vec![];
-                if let Some(id) = &approved {
-                    notes.push(format!("approved {id}"));
-                }
-                for name in creds.keys() {
-                    notes.push(format!("credential {connector}/{name}"));
-                }
-                if ["mail", "calendar", "contacts", "docs", "feeds"].contains(&connector.as_str()) {
-                    notes.push(format!("owner {}", scope.owner));
-                }
-                entry.reason = (!notes.is_empty()).then(|| notes.join("; "));
-                Ok(v)
-            }
-            Err(e) => {
-                entry.outcome = "failed";
-                entry.reason = Some(crate::redact::reason(&e));
-                Err((502, e))
-            }
-        }
-    };
+    let outcome = async {
+        let r = resolve(gw, peer, capability, &call, &mut entry).await?;
+        let approved = gate(gw, &r, &call).await?;
+        let result = execute(gw, &r, &call).await;
+        record(&mut entry, &r, &call, approved, result)
+    }
+    .await
+    .map_err(|stop: Stop| {
+        entry.reason = Some(stop.audit);
+        (stop.status, stop.message)
+    });
 
     if gw.audit.write(&entry).await.is_err() {
         // Never hand back a result that wasn't recorded (FR-010).
@@ -269,6 +103,229 @@ pub async fn handle_from(
             body: json!({"ok": true, "result": result}),
         },
         Err((status, reason)) => refuse(status, &reason),
+    }
+}
+
+/// One call as the executor sent it.
+struct Call {
+    connector: String,
+    method: String,
+    args: Value,
+}
+
+/// Why a call stops before it runs, or fails: the status and message the
+/// executor gets, and the reason the audit log records.
+struct Stop {
+    status: u16,
+    message: String,
+    audit: String,
+}
+
+/// A refusal: the executor and the audit log get the same reason.
+fn refused(status: u16, reason: &str) -> Stop {
+    Stop {
+        status,
+        message: reason.into(),
+        audit: reason.into(),
+    }
+}
+
+/// Everything a checked call runs with.
+struct Resolved<'g> {
+    grant: crate::capability::Grant,
+    scope: crate::owners::Scope,
+    desc: &'g sesh_core::MethodDescriptor,
+    creds: std::collections::BTreeMap<String, String>,
+}
+
+/// The capability, the calling executor, the agent and its scope, the
+/// method and its arguments, and the connector's credentials. Records the
+/// agent and execution in `entry` once the capability names them.
+async fn resolve<'g>(
+    gw: &'g Gateway,
+    peer: Option<std::net::IpAddr>,
+    capability: Option<&str>,
+    call: &Call,
+    entry: &mut Entry,
+) -> Result<Resolved<'g>, Stop> {
+    let Call {
+        connector,
+        method,
+        args,
+    } = call;
+    let Some(cap) = capability.filter(|c| !c.is_empty()) else {
+        return Err(refused(403, "missing capability"));
+    };
+    let grant = gw
+        .caps
+        .use_for_call(cap, gw.settings.max_calls)
+        .map_err(|r| match r {
+            Refusal::Unknown => refused(403, "invalid capability"),
+            Refusal::Expired => refused(403, "expired capability"),
+            Refusal::TooManyCalls => refused(429, "too many connector calls in one execution"),
+        })?;
+    entry.agent = grant.agent.clone();
+    entry.execution = Some(grant.execution.clone());
+    if gw.executor_peer_check && !from_own_executor(gw, &grant.agent, peer).await {
+        return Err(refused(403, "call from outside the agent's executor"));
+    }
+    let Some(agent) = gw.agents.get(&grant.agent) else {
+        return Err(refused(403, "agent no longer exists"));
+    };
+    let scope = crate::owners::scope(gw, &agent).map_err(|why| refused(403, &why))?;
+    if !agent.connectors.contains(connector) {
+        return Err(refused(403, "connector not granted to this agent"));
+    }
+    let Some(cdesc) = gw.connectors.iter().find(|c| &c.name == connector) else {
+        return Err(refused(404, "no such method"));
+    };
+    let Some(desc) = cdesc.methods.get(method) else {
+        return Err(refused(404, "no such method"));
+    };
+    schema::validate(&desc.input, args).map_err(|problem| refused(400, &problem))?;
+    // A request that can't be granted never reaches a person
+    // (specs/006 research.md R8).
+    if connector == "feeds" {
+        crate::connectors::feeds::precheck(gw, &scope, method, args)
+            .await
+            .map_err(|why| refused(400, &why))?;
+    }
+    // Credentials the connector declares, read only here (FR-011).
+    let mut creds = std::collections::BTreeMap::new();
+    for name in &cdesc.credentials {
+        match gw
+            .secrets
+            .get(&sesh_core::credential_key(connector, name))
+            .await
+        {
+            Ok(Some(v)) => {
+                creds.insert(name.clone(), v);
+            }
+            Ok(None) => {
+                return Err(refused(
+                    409,
+                    &format!("{connector} is not set up yet (credential {name} is missing)"),
+                ));
+            }
+            Err(_) => return Err(refused(503, "credential store unavailable")),
+        }
+    }
+    Ok(Resolved {
+        grant,
+        scope,
+        desc,
+        creds,
+    })
+}
+
+/// Approval-gated methods: the gateway decides, whatever the executor
+/// claims (ADR 0007). The browser decides per call: a click that submits
+/// a form, a first login, an upload (specs/010 FR-006/7/19). Returns the
+/// approved request's id, if the call needed one.
+async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Option<String>, Stop> {
+    let Call {
+        connector,
+        method,
+        args,
+    } = call;
+    let agent = &r.grant.agent;
+    let dynamic = match connector.as_str() {
+        "browser" => crate::browser::gate_reason(gw, &r.scope, agent, method, args)
+            .await
+            .map_err(|why| refused(400, &why))?,
+        "memory" => crate::connectors::memory::gate_reason(&r.scope, method, args),
+        _ => None,
+    };
+    if !(r.desc.requires_approval || dynamic.is_some()) {
+        return Ok(None);
+    }
+    let ask = Ask {
+        agent,
+        topic: &r.scope.topic,
+        connector,
+        method,
+        description: dynamic.as_deref().unwrap_or(&r.desc.description),
+        args,
+    };
+    match approvals::gate(
+        &gw.approvals,
+        &gw.notifier,
+        &gw.approval_limits(),
+        &ask,
+        approvals::now(),
+    )
+    .await
+    {
+        Gate::Run(req) => Ok(Some(req.id)),
+        Gate::Pending(req) => {
+            gw.note_pending(&r.grant.execution, &req);
+            Err(Stop {
+                status: 202,
+                message: format!(
+                    "{connector}.{method} needs the person's approval; they have been asked (request {})",
+                    req.id
+                ),
+                audit: format!("approval pending {}", req.id),
+            })
+        }
+        Gate::Refused(why) => Err(refused(403, &why)),
+    }
+}
+
+/// Runs the call in its connector.
+async fn execute(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Value, String> {
+    let Call {
+        connector,
+        method,
+        args,
+    } = call;
+    let (scope, agent) = (&r.scope, r.grant.agent.as_str());
+    match connector.as_str() {
+        "mail" | "calendar" | "contacts" => {
+            crate::connectors::google::call(gw, scope, agent, connector, method, args).await
+        }
+        "docs" => crate::connectors::docs::call(gw, scope, agent, method, args).await,
+        "feeds" => crate::connectors::feeds::call(gw, scope, agent, method, args).await,
+        "browser" => crate::browser::call(gw, scope, agent, method, args).await,
+        "memory" => crate::connectors::memory::call(gw, scope, agent, method, args).await,
+        _ => gw.upstream.call(connector, method, args, &r.creds).await,
+    }
+}
+
+/// The audit entry's outcome and notes for a call that ran: its approval,
+/// the credentials it used and the owner whose data it reached.
+fn record(
+    entry: &mut Entry,
+    r: &Resolved<'_>,
+    call: &Call,
+    approved: Option<String>,
+    result: Result<Value, String>,
+) -> Result<Value, Stop> {
+    let connector = &call.connector;
+    match result {
+        Ok(v) => {
+            entry.outcome = "allowed";
+            let mut notes = vec![];
+            if let Some(id) = &approved {
+                notes.push(format!("approved {id}"));
+            }
+            for name in r.creds.keys() {
+                notes.push(format!("credential {connector}/{name}"));
+            }
+            if ["mail", "calendar", "contacts", "docs", "feeds"].contains(&connector.as_str()) {
+                notes.push(format!("owner {}", r.scope.owner));
+            }
+            entry.reason = (!notes.is_empty()).then(|| notes.join("; "));
+            Ok(v)
+        }
+        Err(e) => {
+            entry.outcome = "failed";
+            Err(Stop {
+                status: 502,
+                audit: crate::redact::reason(&e),
+                message: e,
+            })
+        }
     }
 }
 
