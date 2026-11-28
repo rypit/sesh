@@ -17,11 +17,17 @@ impl Stack {
     }
 
     pub(crate) fn sesh(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sesh"))
-            .args(args)
-            .env("SESH_DATA_DIR", &self.dir)
-            .output()
-            .expect("run sesh")
+        self.sesh_env(&[], args)
+    }
+
+    /// `sesh` with extra environment (e.g. `STUB_SCRIPT` for `sesh up`).
+    pub(crate) fn sesh_env(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_sesh"));
+        c.args(args).env("SESH_DATA_DIR", &self.dir);
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c.output().expect("run sesh")
     }
 
     pub(crate) fn sesh_ok(&self, args: &[&str]) -> String {
