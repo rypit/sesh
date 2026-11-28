@@ -105,6 +105,11 @@ fn every_stack_test_has_a_ci_job() {
             "CI runs {j}, which isn't a stack test"
         );
     }
+    // `make stack-test` filters by substring: each name must pick one test.
+    for t in &tests {
+        let hits = tests.iter().filter(|o| o.contains(t)).count();
+        assert_eq!(hits, 1, "{t} is part of another stack test's name");
+    }
 }
 
 #[test]
