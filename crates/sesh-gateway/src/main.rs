@@ -41,7 +41,9 @@ use sesh_gateway::{
     Agents, Gateway, approvals, audit::Audit, auth, calls, connectors, listen, mcp::Tools, notify,
     pages, secrets,
 };
+use std::net::SocketAddr;
 use std::sync::Arc;
+use tokio::net::TcpListener;
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
@@ -78,9 +80,15 @@ async fn main() -> anyhow::Result<()> {
         None => GatewaySettings::default(),
     };
     settings.validate()?;
-    let agent_listen = settings.agent_listen.clone();
-    let executor_listen = settings.executor_listen.clone();
-    let browser_settings = settings.browser.clone();
+    let gw = build(settings)?;
+    let listeners = Listeners::bind(&gw.settings).await?;
+    tokio::spawn(connectors::memory::backfill(gw.clone()));
+    serve(gw, listeners).await
+}
+
+/// The gateway, from its settings and the environment (see the module
+/// docs): its stores, approval channel, secret store and upstreams.
+fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
     let agents = Agents::from_file(
         env("SESH_AGENTS_FILE")
             .unwrap_or_else(|| "/etc/sesh/agents.toml".into())
@@ -136,7 +144,7 @@ async fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|| "/etc/sesh/users.toml".into())
             .into(),
     );
-    let gw = Arc::new(Gateway {
+    Ok(Arc::new(Gateway {
         agents,
         users,
         connectors: connectors::all(test_connectors),
@@ -164,8 +172,105 @@ async fn main() -> anyhow::Result<()> {
         executor_url: env("SESH_EXECUTOR_URL")
             .unwrap_or_else(|| "http://executor-{agent}:8000".into()),
         executor_peer_check: true,
-    });
+    }))
+}
 
+/// Every listener the gateway serves, each bound only where it belongs
+/// (the `listen` module).
+struct Listeners {
+    agent: Vec<TcpListener>,
+    approvals: Vec<TcpListener>,
+    chat: Vec<TcpListener>,
+    /// One egress proxy per agent browser, by agent.
+    egress: Vec<(String, TcpListener)>,
+    executor: Vec<TcpListener>,
+}
+
+async fn bind_all(addrs: &[SocketAddr]) -> anyhow::Result<Vec<TcpListener>> {
+    let mut out = Vec::new();
+    for a in addrs {
+        out.push(TcpListener::bind(a).await?);
+    }
+    Ok(out)
+}
+
+impl Listeners {
+    async fn bind(settings: &GatewaySettings) -> anyhow::Result<Self> {
+        let browser = &settings.browser;
+        // Not on the executor networks: see the `listen` module.
+        let agent_addrs = listen::agent_addrs(
+            env("SESH_AGENT_LISTEN").as_deref(),
+            listen::default_route_ip(),
+        )
+        .map_err(anyhow::Error::msg)?;
+        // And each agent runtime's own network (specs/009, ADR 0012).
+        let resolved = listen::resolve_aliases(&settings.agent_listen)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let agent_addrs =
+            listen::with_agent_networks(agent_addrs, &resolved).map_err(anyhow::Error::msg)?;
+        let agent = bind_all(&agent_addrs).await?;
+        let approval_addrs = listen::addrs_on(
+            7002,
+            env("SESH_APPROVALS_LISTEN").as_deref(),
+            listen::default_route_ip(),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let approvals = bind_all(&approval_addrs).await?;
+        // The chat listener (specs/010 R2) on the `chat` network only, and one
+        // egress proxy per agent browser on that browser's network only.
+        let mut chat = Vec::new();
+        if !browser.chat_alias.is_empty() {
+            let r = listen::resolve_aliases(std::slice::from_ref(&browser.chat_alias))
+                .await
+                .map_err(anyhow::Error::msg)?;
+            chat = bind_all(&listen::with_port(&r, listen::CHAT_PORT).map_err(anyhow::Error::msg)?)
+                .await?;
+        }
+        let mut egress = Vec::new();
+        for agent in &browser.agents {
+            let alias = browser.gateway_alias.replace("{agent}", agent);
+            let r = listen::resolve_aliases(std::slice::from_ref(&alias))
+                .await
+                .map_err(anyhow::Error::msg)?;
+            for a in listen::with_port(&r, listen::EGRESS_PORT).map_err(anyhow::Error::msg)? {
+                egress.push((agent.clone(), TcpListener::bind(a).await?));
+            }
+        }
+        // The executor listener: on each agent's executor network only, when
+        // `sesh up` lists them (#25); else (the eval gateway) one address.
+        let exec_addrs: Vec<SocketAddr> = match &settings.executor_listen {
+            Some(aliases) => {
+                let r = listen::resolve_aliases(aliases)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                listen::with_port(&r, listen::EXECUTOR_PORT).map_err(anyhow::Error::msg)?
+            }
+            None => vec![
+                env("SESH_EXECUTOR_LISTEN")
+                    .unwrap_or_else(|| "0.0.0.0:7001".into())
+                    .parse()?,
+            ],
+        };
+        let executor = bind_all(&exec_addrs).await?;
+        tracing::info!(
+            "sesh-gateway listening: agents {:?}, approvals {:?}, executors {:?}",
+            agent_addrs,
+            approval_addrs,
+            exec_addrs
+        );
+        Ok(Listeners {
+            agent,
+            approvals,
+            chat,
+            egress,
+            executor,
+        })
+    }
+}
+
+/// The agents' MCP endpoint, behind their token.
+fn agent_app(gw: &Arc<Gateway>) -> Router {
     let mut hosts = vec![
         "localhost".to_string(),
         "127.0.0.1".into(),
@@ -186,109 +291,41 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default().with_allowed_hosts(hosts),
     );
-    let agent_app = Router::new()
+    Router::new()
         .nest_service("/mcp", mcp)
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
             auth::require_agent,
         ))
-        .route("/health", get(|| async { "ok" }));
+        .route("/health", get(|| async { "ok" }))
+}
+
+/// Serves every listener; each server runs until it fails, and one
+/// failing stops the gateway.
+async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
+    let agent_app = agent_app(&gw);
     let executor_app = Router::new()
         .route("/call", post(call_handler))
         .route("/health", get(|| async { "ok" }))
         .with_state(gw.clone());
-
-    // Not on the executor networks: see the `listen` module.
-    let agent_addrs = listen::agent_addrs(
-        env("SESH_AGENT_LISTEN").as_deref(),
-        listen::default_route_ip(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    // And each agent runtime's own network (specs/009, ADR 0012).
-    let resolved = listen::resolve_aliases(&agent_listen)
-        .await
-        .map_err(anyhow::Error::msg)?;
-    let agent_addrs =
-        listen::with_agent_networks(agent_addrs, &resolved).map_err(anyhow::Error::msg)?;
-    let mut agent_listeners = Vec::new();
-    for addr in &agent_addrs {
-        agent_listeners.push(tokio::net::TcpListener::bind(addr).await?);
-    }
-    tokio::spawn(connectors::memory::backfill(gw.clone()));
     let approvals_app = pages::router(gw.clone());
-    let approval_addrs = listen::addrs_on(
-        7002,
-        env("SESH_APPROVALS_LISTEN").as_deref(),
-        listen::default_route_ip(),
-    )
-    .map_err(anyhow::Error::msg)?;
-    let mut approval_listeners = Vec::new();
-    for addr in &approval_addrs {
-        approval_listeners.push(tokio::net::TcpListener::bind(addr).await?);
-    }
-    // The chat listener (specs/010 R2) on the `chat` network only, and one
-    // egress proxy per agent browser on that browser's network only.
-    let mut chat_listeners = Vec::new();
-    if !browser_settings.chat_alias.is_empty() {
-        let r = listen::resolve_aliases(std::slice::from_ref(&browser_settings.chat_alias))
-            .await
-            .map_err(anyhow::Error::msg)?;
-        for a in listen::with_port(&r, listen::CHAT_PORT).map_err(anyhow::Error::msg)? {
-            chat_listeners.push(tokio::net::TcpListener::bind(a).await?);
-        }
-    }
-    let mut egress_listeners = Vec::new();
-    for agent in &browser_settings.agents {
-        let alias = browser_settings.gateway_alias.replace("{agent}", agent);
-        let r = listen::resolve_aliases(std::slice::from_ref(&alias))
-            .await
-            .map_err(anyhow::Error::msg)?;
-        for a in listen::with_port(&r, listen::EGRESS_PORT).map_err(anyhow::Error::msg)? {
-            egress_listeners.push((agent.clone(), tokio::net::TcpListener::bind(a).await?));
-        }
-    }
-    // The executor listener: on each agent's executor network only, when
-    // `sesh up` lists them (#25); else (the eval gateway) one address.
-    let exec_addrs: Vec<std::net::SocketAddr> = match &executor_listen {
-        Some(aliases) => {
-            let r = listen::resolve_aliases(aliases)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            listen::with_port(&r, listen::EXECUTOR_PORT).map_err(anyhow::Error::msg)?
-        }
-        None => vec![
-            env("SESH_EXECUTOR_LISTEN")
-                .unwrap_or_else(|| "0.0.0.0:7001".into())
-                .parse()?,
-        ],
-    };
-    let mut exec_listeners = Vec::new();
-    for a in &exec_addrs {
-        exec_listeners.push(tokio::net::TcpListener::bind(a).await?);
-    }
-    tracing::info!(
-        "sesh-gateway listening: agents {:?}, approvals {:?}, executors {:?}",
-        agent_addrs,
-        approval_addrs,
-        exec_addrs
-    );
     let mut servers = tokio::task::JoinSet::new();
-    for l in agent_listeners {
+    for l in l.agent {
         let app = agent_app.clone();
         servers.spawn(async move { axum::serve(l, app).await });
     }
-    for l in approval_listeners {
+    for l in l.approvals {
         let app = approvals_app.clone();
         servers.spawn(async move { axum::serve(l, app).await });
     }
-    for l in chat_listeners {
+    for l in l.chat {
         let app = sesh_gateway::relay::router().with_state(gw.clone());
         servers.spawn(async move { axum::serve(l, app).await });
     }
-    for (agent, l) in egress_listeners {
+    for (agent, l) in l.egress {
         let p = sesh_gateway::browser::egress::Proxy {
             agent,
-            allow_hosts: browser_settings.egress_allow.clone(),
+            allow_hosts: gw.settings.browser.egress_allow.clone(),
             refusals: gw.browser.refusals.clone(),
         };
         servers.spawn(async move {
@@ -296,17 +333,12 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         });
     }
-    for l in exec_listeners {
+    for l in l.executor {
         let app = executor_app.clone();
         servers.spawn(async move {
-            axum::serve(
-                l,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
+            axum::serve(l, app.into_make_service_with_connect_info::<SocketAddr>()).await
         });
     }
-    // Each server runs until it fails; one failing stops the gateway.
     if let Some(r) = servers.join_next().await {
         r??;
     }
