@@ -438,6 +438,12 @@ pub struct GatewaySettings {
     /// research.md R5): its agent listener also binds there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_listen: Vec<String>,
+    /// The gateway's alias on each agent's executor network (#25): its
+    /// executor listener (`:7001`) binds only on those addresses. Unset
+    /// (the eval stack's gateway), it binds `SESH_EXECUTOR_LISTEN`, by
+    /// default `0.0.0.0:7001`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_listen: Option<Vec<String>>,
     /// The browser (specs/010 data-model.md, Gateway settings).
     #[serde(default)]
     pub browser: BrowserSettings,
@@ -682,6 +688,7 @@ impl Default for GatewaySettings {
             ref_ttl_secs: d_ref_ttl(),
             feeds_max_per_owner: d_feeds_per_owner(),
             agent_listen: vec![],
+            executor_listen: None,
             browser: BrowserSettings::default(),
             memory: MemorySettings::default(),
         }

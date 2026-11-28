@@ -9,7 +9,6 @@ use anyhow::Result;
 use serde_json::Value;
 use sesh_core::util::Locked;
 use std::sync::Mutex;
-use tokio_postgres::NoTls;
 
 pub fn now() -> u64 {
     std::time::SystemTime::now()
@@ -156,8 +155,7 @@ pub fn can_move(from: &str, to: &str) -> bool {
 
 pub enum Store {
     Postgres {
-        url: String,
-        client: tokio::sync::Mutex<Option<tokio_postgres::Client>>,
+        db: crate::db::Db,
     },
     Memory {
         requests: Mutex<Vec<Request>>,
@@ -203,8 +201,7 @@ fn row_form(r: &tokio_postgres::Row) -> Form {
 impl Store {
     pub fn postgres(url: String) -> Self {
         Store::Postgres {
-            url,
-            client: tokio::sync::Mutex::new(None),
+            db: crate::db::Db::new(url),
         }
     }
 
@@ -216,34 +213,6 @@ impl Store {
         }
     }
 
-    async fn conn<'a>(
-        url: &str,
-        client: &'a tokio::sync::Mutex<Option<tokio_postgres::Client>>,
-    ) -> Result<tokio::sync::MutexGuard<'a, Option<tokio_postgres::Client>>> {
-        let mut guard = client.lock().await;
-        if guard.is_none() {
-            let (c, conn) = tokio_postgres::connect(url, NoTls).await?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            *guard = Some(c);
-        }
-        Ok(guard)
-    }
-
-    /// A closed connection is dropped, so the next call reconnects.
-    fn done<T>(
-        guard: &mut tokio::sync::MutexGuard<'_, Option<tokio_postgres::Client>>,
-        r: Result<T, tokio_postgres::Error>,
-    ) -> Result<T> {
-        if let Err(e) = &r
-            && e.is_closed()
-        {
-            **guard = None;
-        }
-        Ok(r?)
-    }
-
     pub async fn insert(&self, r: &Request) -> Result<()> {
         match self {
             Store::Memory {
@@ -253,9 +222,9 @@ impl Store {
                 requests.locked().push(r.clone());
                 Ok(())
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let r = r.clone();
-                { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
+                { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.execute(
                         &format!("INSERT INTO approvals ({REQ_COLS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)"),
                         &[&r.id, &r.agent, &r.connector, &r.method, &r.fingerprint, &r.shown_text, &r.secret_sha256,
@@ -263,7 +232,7 @@ impl Store {
                           &r.decided_at.map(|v| v as i64), &r.used_at.map(|v| v as i64)],
                     )
                     .await
-                }; Self::done(&mut g, res) }
+                }; Ok(crate::db::Db::done(&mut g, res)?) }
                 .map(|_| ())
             }
         }
@@ -277,8 +246,8 @@ impl Store {
                 anyhow::ensure!(!broken, "approvals store unavailable");
                 Ok(requests.locked().iter().find(|r| r.id == id).cloned())
             }
-            Store::Postgres { url, client } => {
-                let mut g = Self::conn(url, client).await?;
+            Store::Postgres { db } => {
+                let mut g = db.lock().await?;
                 let res = {
                     let c = g.as_ref().expect("connected");
                     c.query_opt(
@@ -287,7 +256,7 @@ impl Store {
                     )
                     .await
                 };
-                Self::done(&mut g, res)
+                Ok(crate::db::Db::done(&mut g, res)?)
             }
             .map(|r| r.as_ref().map(row_req)),
         }
@@ -305,14 +274,14 @@ impl Store {
                     .find(|r| r.agent == agent && r.fingerprint == fp)
                     .cloned())
             }
-            Store::Postgres { url, client } => {
-                { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
+            Store::Postgres { db } => {
+                { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.query_opt(
                         &format!("SELECT {REQ_COLS} FROM approvals WHERE agent = $1 AND fingerprint = $2 ORDER BY created_at DESC, id DESC LIMIT 1"),
                         &[&agent, &fp],
                     )
                     .await
-                }; Self::done(&mut g, res) }
+                }; Ok(crate::db::Db::done(&mut g, res)?) }
                 .map(|r| r.as_ref().map(row_req))
             }
         }
@@ -351,19 +320,19 @@ impl Store {
                     None => Ok(false),
                 }
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let col = if used { "used_at" } else { "decided_at" };
                 let sql = format!(
                     "UPDATE approvals SET state = $3, reason = COALESCE($4, reason), {col} = $5 WHERE id = $1 AND state = $2"
                 );
                 {
-                    let mut g = Self::conn(url, client).await?;
+                    let mut g = db.lock().await?;
                     let res = {
                         let c = g.as_ref().expect("connected");
                         c.execute(&sql, &[&id, &from, &to, &reason, &(at as i64)])
                             .await
                     };
-                    Self::done(&mut g, res)
+                    Ok(crate::db::Db::done(&mut g, res)?)
                 }
                 .map(|n| n == 1)
             }
@@ -382,14 +351,14 @@ impl Store {
                 let hour = mine.filter(|r| r.created_at > hour_ago).count();
                 Ok((pending as u32, hour as u32))
             }
-            Store::Postgres { url, client } => {
-                { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
+            Store::Postgres { db } => {
+                { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.query_one(
                         "SELECT count(*) FILTER (WHERE state = 'pending' AND expires_at > $2), count(*) FILTER (WHERE created_at > $3) FROM approvals WHERE agent = $1",
                         &[&agent, &(at as i64), &(hour_ago as i64)],
                     )
                     .await
-                }; Self::done(&mut g, res) }
+                }; Ok(crate::db::Db::done(&mut g, res)?) }
                 .map(|r| (r.get::<_, i64>(0) as u32, r.get::<_, i64>(1) as u32))
             }
         }
@@ -402,15 +371,15 @@ impl Store {
                 forms.locked().push(f.clone());
                 Ok(())
             }
-            Store::Postgres { url, client } => {
+            Store::Postgres { db } => {
                 let f = f.clone();
-                { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
+                { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.execute(
                         "INSERT INTO credential_forms (id, connector, name, secret_sha256, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6)",
                         &[&f.id, &f.connector, &f.name, &f.secret_sha256, &(f.created_at as i64), &(f.expires_at as i64)],
                     )
                     .await
-                }; Self::done(&mut g, res) }
+                }; Ok(crate::db::Db::done(&mut g, res)?) }
                 .map(|_| ())
             }
         }
@@ -422,14 +391,14 @@ impl Store {
                 anyhow::ensure!(!broken, "approvals store unavailable");
                 Ok(forms.locked().iter().find(|f| f.id == id).cloned())
             }
-            Store::Postgres { url, client } => {
-                { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
+            Store::Postgres { db } => {
+                { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.query_opt(
                         "SELECT id, connector, name, secret_sha256, created_at, expires_at, used_at FROM credential_forms WHERE id = $1",
                         &[&id],
                     )
                     .await
-                }; Self::done(&mut g, res) }
+                }; Ok(crate::db::Db::done(&mut g, res)?) }
                 .map(|r| r.as_ref().map(row_form))
             }
         }
@@ -449,8 +418,8 @@ impl Store {
                     None => Ok(false),
                 }
             }
-            Store::Postgres { url, client } => {
-                let mut g = Self::conn(url, client).await?;
+            Store::Postgres { db } => {
+                let mut g = db.lock().await?;
                 let res = {
                     let c = g.as_ref().expect("connected");
                     c.execute(
@@ -459,7 +428,7 @@ impl Store {
                 )
                 .await
                 };
-                Self::done(&mut g, res)
+                Ok(crate::db::Db::done(&mut g, res)?)
             }
             .map(|n| n == 1),
         }

@@ -123,10 +123,13 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in &agents.agents {
         let n = &a.name;
         services.push_str(&format!(
-            "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
+            "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n    restart: unless-stopped\n"
         ));
         networks.push_str(&format!("  exec-{n}:\n    internal: true\n"));
-        gateway_nets.push(format!("      exec-{n}: {{}}\n"));
+        // The gateway's executor listener binds only here (#25).
+        gateway_nets.push(format!(
+            "      exec-{n}:\n        aliases: [gateway-exec-{n}]\n"
+        ));
     }
     if kiwix {
         services.push_str(&format!(
@@ -166,6 +169,16 @@ pub fn browser_compose_service(agent: &str) -> String {
     format!(
         "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
     )
+}
+
+/// The gateway's alias on each agent's executor network, for
+/// `gateway.toml`: its executor listener binds only there (#25).
+pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
+    agents
+        .agents
+        .iter()
+        .map(|a| format!("gateway-exec-{}", a.name))
+        .collect()
 }
 
 /// The gateway's alias on each agent runtime's network, for `gateway.toml`.
@@ -266,6 +279,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     write_runtime_files(dir, &agents)?;
     let mut gw = effective_gateway(config);
     gw.agent_listen = agent_listen(&agents);
+    gw.executor_listen = Some(executor_listen(&agents));
     gw.browser.agents = agents
         .agents
         .iter()
@@ -415,6 +429,16 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
         report.extend(made.iter().map(|k| format!("generated {k}")));
     }
 
+    // #25: a personal agent's runtime would be open to every Open WebUI
+    // user until 012 checks who is chatting; refuse it here too, for an
+    // agents.toml edited by hand.
+    for a in crate::agent::load(dir)?
+        .agents
+        .iter()
+        .filter(|a| a.runtime.is_some())
+    {
+        crate::agent::personal_runtime_guard(&a.name, &a.owner)?;
+    }
     let rendered = render::litellm_config(&config);
     std::fs::write(dir.join(render::FILE_NAME), &rendered)?;
     write_compose_files(dir, &config)?;
@@ -1408,6 +1432,10 @@ mod tests {
             g.contains("agent_listen = [\"gateway-agent-house\"]"),
             "{g}"
         );
+        assert!(
+            g.contains("executor_listen = [\"gateway-exec-house\"]"),
+            "#25: {g}"
+        );
         let overlay = std::fs::read_to_string(dir.join("compose/generated.yaml")).unwrap();
         assert!(!overlay.contains(token.trim()) && !overlay.contains("sk-client"));
 
@@ -1594,9 +1622,16 @@ mod tests {
         let y = generated_overlay(&f, false);
         assert!(y.contains("executor-alice:") && y.contains("networks: [exec-alice]"));
         let gw = block(&y, "gateway");
+        // #25: the gateway's executor listener binds only on these
+        // networks, by its alias there; executors call that alias.
         assert!(
-            gw.contains("      exec-alice: {}\n      exec-bob: {}\n"),
+            gw.contains("      exec-alice:\n        aliases: [gateway-exec-alice]\n      exec-bob:\n        aliases: [gateway-exec-bob]\n"),
             "{gw}"
+        );
+        assert!(y.contains("SESH_GATEWAY_ADDRESS: gateway-exec-alice:7001"));
+        assert_eq!(
+            executor_listen(&f),
+            vec!["gateway-exec-alice", "gateway-exec-bob"]
         );
         // The healthcheck asks workerd itself, not just the supervisor's port.
         assert!(y.contains("/usr/local/bin/sesh-executor-supervisor\", \"health\""));

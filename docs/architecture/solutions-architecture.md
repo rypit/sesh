@@ -404,9 +404,10 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   its alias there (`gateway-agent-<agent>`, ADR 0012). So each agent
   runtime, and nothing else, reaches the agent endpoint. In the same
   way the chat listener (`:7003`) binds only on `chat`, and the egress
-  proxy (`:7004`) only on each `browser-<agent>` network. Its executor listener (`:7001`) accepts
-  connections on its other networks but refuses every call that isn't
-  from the calling agent's own executor (ADR 0009).
+  proxy (`:7004`) only on each `browser-<agent>` network. Its executor
+  listener (`:7001`) binds only on each `exec-<agent>` network, by its
+  alias there (`gateway-exec-<agent>`), and still refuses every call that
+  isn't from the calling agent's own executor (ADR 0017).
 - Every other pair is refused, probed by every address the destination
   has.
 

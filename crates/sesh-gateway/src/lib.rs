@@ -12,6 +12,7 @@ pub mod browser;
 pub mod calls;
 pub mod capability;
 pub mod connectors;
+pub mod db;
 pub mod embed;
 pub mod executor;
 pub mod google;
