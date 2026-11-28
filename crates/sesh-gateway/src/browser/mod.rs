@@ -15,6 +15,7 @@ use crate::owners::Scope;
 use base64::Engine;
 use serde_json::{Value, json};
 use sesh_core::ConnectorDescriptor;
+use sesh_core::util::Locked;
 use session::Session;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -90,15 +91,13 @@ impl Hub {
 
     fn site_approved(&self, owner: &str, site: &str) -> bool {
         self.approved_sites
-            .lock()
-            .expect("lock")
+            .locked()
             .contains(&(owner.into(), site.into()))
     }
 
     fn approve_site(&self, owner: &str, site: &str) {
         self.approved_sites
-            .lock()
-            .expect("lock")
+            .locked()
             .insert((owner.into(), site.into()));
     }
 }

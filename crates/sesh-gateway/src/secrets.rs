@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -115,7 +116,7 @@ impl SecretStore {
                 if *broken {
                     bail!("credential store unavailable");
                 }
-                Ok(values.lock().expect("lock").get(key).cloned())
+                Ok(values.locked().get(key).cloned())
             }
             SecretStore::Infisical {
                 url,
@@ -162,7 +163,7 @@ impl SecretStore {
                 if *broken {
                     bail!("credential store unavailable");
                 }
-                values.lock().expect("lock").remove(key);
+                values.locked().remove(key);
                 Ok(())
             }
             SecretStore::Infisical {
@@ -196,10 +197,7 @@ impl SecretStore {
                 if *broken {
                     bail!("credential store unavailable");
                 }
-                values
-                    .lock()
-                    .expect("lock")
-                    .insert(key.into(), value.into());
+                values.locked().insert(key.into(), value.into());
                 Ok(())
             }
             SecretStore::Infisical {

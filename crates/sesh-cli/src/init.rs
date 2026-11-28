@@ -76,9 +76,7 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     }
     // The person's private approval topic (specs/004 data-model.md Settings).
     if config.gateway.ntfy_topic.is_empty() {
-        let mut b = [0u8; 8];
-        getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source failed: {e}"))?;
-        let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        let hex = sesh_core::util::random_hex(8)?;
         config.gateway.ntfy_topic = format!("sesh-approvals-{hex}");
     }
     config.validate()?;

@@ -553,14 +553,7 @@ fn task_state(list: &Value, task: &str) -> TaskState {
 }
 
 fn cut(s: &str, n: usize) -> String {
-    if s.len() <= n {
-        return s.to_string();
-    }
-    let mut end = n;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}… [cut]", &s[..end])
+    sesh_core::util::truncate(s, n, "… [cut]")
 }
 
 pub async fn call(

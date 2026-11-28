@@ -43,9 +43,7 @@ pub fn add(dir: &Path, name: &str) -> Result<Vec<String>> {
     if users.get(name).is_some() {
         bail!("user {name} already exists");
     }
-    let mut b = [0u8; 4];
-    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source failed: {e}"))?;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let hex = sesh_core::util::random_hex(4)?;
     let topic = format!("sesh-{name}-{hex}");
     users.users.push(User {
         name: name.into(),

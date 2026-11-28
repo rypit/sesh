@@ -2,13 +2,11 @@
 //! holds the feeds: these commands ask it, so it checks the address,
 //! stores the feed and audits the change itself.
 
-use crate::credential::{admin_token, admin_url};
+use crate::credential::{admin_get, admin_post};
 use crate::host::http::Http;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
-
-const UNREACHABLE: &str = "can't reach the gateway; run `sesh up`";
 
 fn error_of(body: &Value) -> String {
     body["error"].as_str().unwrap_or("refused").to_string()
@@ -21,14 +19,11 @@ pub fn add(
     url: &str,
     name: Option<&str>,
 ) -> Result<String> {
-    let token = admin_token(dir)?;
     let mut body = json!({"owner": owner, "url": url});
     if let Some(n) = name {
         body["name"] = json!(n);
     }
-    let r = http
-        .post(&format!("{}/feeds/add", admin_url()), Some(&token), &body)
-        .context(UNREACHABLE)?;
+    let r = admin_post(dir, http, "/feeds/add", &body)?;
     match r.status {
         200 => Ok(format!(
             "added feed {} for {owner}: {}",
@@ -42,14 +37,12 @@ pub fn add(
 }
 
 pub fn remove(dir: &Path, http: &dyn Http, owner: &str, name: &str) -> Result<String> {
-    let token = admin_token(dir)?;
-    let r = http
-        .post(
-            &format!("{}/feeds/remove", admin_url()),
-            Some(&token),
-            &json!({"owner": owner, "name": name}),
-        )
-        .context(UNREACHABLE)?;
+    let r = admin_post(
+        dir,
+        http,
+        "/feeds/remove",
+        &json!({"owner": owner, "name": name}),
+    )?;
     match r.status {
         200 => Ok(format!("removed feed {name} from {owner}")),
         404 => bail!("{owner} has no feed named {name}; see `sesh feed list`"),
@@ -59,10 +52,7 @@ pub fn remove(dir: &Path, http: &dyn Http, owner: &str, name: &str) -> Result<St
 
 /// Every feed (or one owner's): `owner  name  url  added-by  last-fetch`.
 pub fn list(dir: &Path, http: &dyn Http, owner: Option<&str>) -> Result<Vec<String>> {
-    let token = admin_token(dir)?;
-    let r = http
-        .get(&format!("{}/feeds", admin_url()), Some(&token))
-        .context(UNREACHABLE)?;
+    let r = admin_get(dir, http, "/feeds")?;
     if r.status != 200 {
         bail!("the gateway answered {}", r.status);
     }

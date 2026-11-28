@@ -8,6 +8,7 @@
 use crate::Gateway;
 use crate::approvals::{self, Decided, Form};
 use crate::audit::Entry;
+use crate::auth::bearer;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
@@ -15,6 +16,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -55,13 +57,6 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
-}
-
-fn bearer(h: &HeaderMap) -> Option<&str> {
-    h.get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
 }
 
 async fn audit(
@@ -246,7 +241,7 @@ async fn form_page(State(gw): State<Arc<Gateway>>, Path(id): Path<String>) -> Re
     match gw.approvals.get_form(&id).await {
         Ok(Some(f)) if f.used_at.is_some() => (StatusCode::GONE, "This link was already used.").into_response(),
         Ok(Some(f)) if f.connector == "browser" => {
-            let label = gw.browser.site_forms.lock().expect("lock").get(&f.name).cloned();
+            let label = gw.browser.site_forms.locked().get(&f.name).cloned();
             let Some((owner, site)) = label else {
                 return (StatusCode::GONE, "This link expired; ask for a new one.").into_response();
             };
@@ -431,8 +426,7 @@ async fn admin_site_login_form(
     let name = crate::browser::sites::credential_name(owner, site);
     gw.browser
         .site_forms
-        .lock()
-        .expect("lock")
+        .locked()
         .insert(name.clone(), (owner.into(), site.into()));
     let secret = approvals::new_secret();
     let at = approvals::now();

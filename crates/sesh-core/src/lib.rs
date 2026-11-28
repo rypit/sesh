@@ -3,9 +3,10 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";
 
@@ -153,8 +154,7 @@ pub fn valid_agent_name(name: &str) -> bool {
 
 /// Hex SHA-256 of a token.
 pub fn token_hash(token: &str) -> String {
-    let digest = Sha256::digest(token.as_bytes());
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    util::sha256_hex(token.as_bytes())
 }
 
 impl AgentsFile {

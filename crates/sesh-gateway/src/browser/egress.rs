@@ -8,6 +8,7 @@
 //! (`Connection: close`), so a kept-alive connection can't be reused for
 //! another host; HTTPS and WebSockets use `CONNECT`.
 
+use sesh_core::util::Locked;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -80,7 +81,7 @@ pub struct Refusals(Arc<Mutex<HashMap<String, VecDeque<String>>>>);
 
 impl Refusals {
     pub fn note(&self, agent: &str, host: &str) {
-        let mut m = self.0.lock().expect("lock");
+        let mut m = self.0.locked();
         let q = m.entry(agent.to_string()).or_default();
         q.push_back(host.to_string());
         while q.len() > 50 {
@@ -91,8 +92,7 @@ impl Refusals {
     /// Takes the hosts refused for `agent` since the last call.
     pub fn take(&self, agent: &str) -> Vec<String> {
         self.0
-            .lock()
-            .expect("lock")
+            .locked()
             .remove(agent)
             .map(Vec::from)
             .unwrap_or_default()

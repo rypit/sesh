@@ -106,26 +106,40 @@ pub fn run(
     run_with(
         chat,
         mcp,
-        alias,
-        tools,
-        system,
-        prompt,
+        Task {
+            alias,
+            tools,
+            system,
+            prompt,
+        },
         limits,
         &Hooks::default(),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// One task's inputs to the loop: the model alias, the offered tools, the
+/// system prompt and the user's prompt.
+#[derive(Clone, Copy)]
+pub struct Task<'a> {
+    pub alias: &'a str,
+    pub tools: &'a [Value],
+    pub system: &'a str,
+    pub prompt: &'a str,
+}
+
 pub fn run_with(
     chat: &dyn Chat,
     mcp: &dyn Mcp,
-    alias: &str,
-    tools: &[Value],
-    system: &str,
-    prompt: &str,
+    task: Task<'_>,
     limits: &Limits,
     hooks: &Hooks,
 ) -> Outcome {
+    let Task {
+        alias,
+        tools,
+        system,
+        prompt,
+    } = task;
     let mut approved = 0usize;
     let mut followed_up = false;
     let started = Instant::now();
@@ -457,10 +471,12 @@ mod tests {
         let o = run_with(
             &model,
             &mcp,
-            "agent-main",
-            &tools,
-            "s",
-            "[task:t] p",
+            Task {
+                alias: "agent-main",
+                tools: &tools,
+                system: "s",
+                prompt: "[task:t] p",
+            },
             &Limits::default(),
             &hooks,
         );
@@ -478,10 +494,12 @@ mod tests {
         let o = run_with(
             &model,
             &mcp,
-            "agent-main",
-            &tools,
-            "s",
-            "p",
+            Task {
+                alias: "agent-main",
+                tools: &tools,
+                system: "s",
+                prompt: "p",
+            },
             &Limits::default(),
             &hooks,
         );

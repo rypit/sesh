@@ -26,6 +26,7 @@ pub mod relay;
 pub mod schema;
 pub mod secrets;
 
+use sesh_core::util::Locked;
 use sesh_core::{Agent, AgentsFile, ConnectorDescriptor, GatewaySettings, User, UsersFile};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -54,7 +55,7 @@ impl Agents {
     }
 
     fn current(&self) -> AgentsFile {
-        let mut c = self.cached.lock().expect("lock");
+        let mut c = self.cached.locked();
         if let Some(path) = &self.path {
             let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
             if mtime != c.0 {
@@ -111,7 +112,7 @@ impl Users {
     }
 
     fn current(&self) -> UsersFile {
-        let mut c = self.cached.lock().expect("lock");
+        let mut c = self.cached.locked();
         if let Some(path) = &self.path {
             let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
             if mtime != c.0 {
@@ -187,7 +188,7 @@ impl Gateway {
 
     /// Records that `execution` is waiting for `r`.
     pub fn note_pending(&self, execution: &str, r: &approvals::Request) {
-        let mut p = self.pending.lock().expect("lock");
+        let mut p = self.pending.locked();
         let list = p.entry(execution.to_string()).or_default();
         if !list.iter().any(|x| x.id == r.id) {
             list.push(r.clone());
@@ -195,10 +196,6 @@ impl Gateway {
     }
 
     pub fn take_pending(&self, execution: &str) -> Vec<approvals::Request> {
-        self.pending
-            .lock()
-            .expect("lock")
-            .remove(execution)
-            .unwrap_or_default()
+        self.pending.locked().remove(execution).unwrap_or_default()
     }
 }

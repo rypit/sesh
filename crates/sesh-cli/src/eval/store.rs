@@ -85,13 +85,7 @@ fn private_dir(p: &Path) -> Result<()> {
 }
 
 fn write_private(path: &Path, text: &str) -> Result<()> {
-    std::fs::write(path, text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    sesh_core::util::write_atomic(path, text, 0o600)
 }
 
 /// Saves a run and its transcripts, redacted; returns the run's directory.

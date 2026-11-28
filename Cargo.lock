@@ -2032,7 +2032,6 @@ dependencies = [
  "bcrypt",
  "clap",
  "ctrlc",
- "getrandom 0.4.3",
  "hmac",
  "serde",
  "serde_json",
@@ -2040,7 +2039,7 @@ dependencies = [
  "sha2",
  "tiny_http",
  "toml",
- "tungstenite 0.29.0",
+ "tungstenite 0.30.0",
  "ureq",
 ]
 
@@ -2049,6 +2048,7 @@ name = "sesh-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "sha2",
@@ -2072,11 +2072,9 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures-util",
- "getrandom 0.4.3",
  "hmac",
  "reqwest",
  "rmcp",
- "serde",
  "serde_json",
  "sesh-core",
  "sha1 0.11.0",

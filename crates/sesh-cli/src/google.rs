@@ -2,21 +2,14 @@
 //! operator asks the gateway for a one-time consent link; the person opens
 //! it and signs in to Google. No grant ever passes through this command.
 
-use crate::credential::{admin_token, admin_url};
+use crate::credential::admin_post;
 use crate::host::http::Http;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::path::Path;
 
 pub fn connect(dir: &Path, http: &dyn Http, owner: &str) -> Result<Vec<String>> {
-    let token = admin_token(dir)?;
-    let r = http
-        .post(
-            &format!("{}/google/consent", admin_url()),
-            Some(&token),
-            &json!({"owner": owner}),
-        )
-        .context("can't reach the gateway; run `sesh up`")?;
+    let r = admin_post(dir, http, "/google/consent", &json!({"owner": owner}))?;
     match r.status {
         200 => {}
         404 => bail!("no user named {owner}; see `sesh user list`"),
@@ -41,14 +34,7 @@ pub fn connect(dir: &Path, http: &dyn Http, owner: &str) -> Result<Vec<String>> 
 }
 
 pub fn disconnect(dir: &Path, http: &dyn Http, owner: &str) -> Result<String> {
-    let token = admin_token(dir)?;
-    let r = http
-        .post(
-            &format!("{}/google/disconnect", admin_url()),
-            Some(&token),
-            &json!({"owner": owner}),
-        )
-        .context("can't reach the gateway; run `sesh up`")?;
+    let r = admin_post(dir, http, "/google/disconnect", &json!({"owner": owner}))?;
     match r.status {
         200 => Ok(format!(
             "disconnected Google for {owner}; its grant is revoked and removed"

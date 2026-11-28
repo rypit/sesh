@@ -6,6 +6,7 @@
 //! so no signing key is needed.
 
 use base64::Engine;
+use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -31,17 +32,14 @@ pub struct Capabilities {
 }
 
 fn random(bytes: usize) -> String {
-    let mut buf = vec![0u8; bytes];
-    getrandom::fill(&mut buf).expect("OS random source");
+    let buf = sesh_core::util::random_bytes(bytes).expect("OS random source");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
 
 pub fn new_execution_id() -> String {
-    let mut buf = [0u8; 16];
-    getrandom::fill(&mut buf).expect("OS random source");
     format!(
         "exec_{}",
-        buf.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        sesh_core::util::random_hex(16).expect("OS random source")
     )
 }
 
@@ -49,7 +47,7 @@ impl Capabilities {
     /// Issues a capability for `agent`'s `execution`, valid for `ttl`.
     pub fn issue(&self, agent: &str, execution: &str, ttl: Duration) -> String {
         let cap = random(32);
-        let mut live = self.live.lock().expect("lock");
+        let mut live = self.live.locked();
         let now = Instant::now();
         live.retain(|_, g| g.expires_at > now);
         live.insert(
@@ -66,7 +64,7 @@ impl Capabilities {
 
     /// Checks a capability and counts a call against `max_calls`.
     pub fn use_for_call(&self, cap: &str, max_calls: u32) -> Result<Grant, Refusal> {
-        let mut live = self.live.lock().expect("lock");
+        let mut live = self.live.locked();
         let Some(g) = live.get_mut(cap) else {
             return Err(Refusal::Unknown);
         };
@@ -82,7 +80,7 @@ impl Capabilities {
     }
 
     pub fn revoke(&self, cap: &str) {
-        self.live.lock().expect("lock").remove(cap);
+        self.live.locked().remove(cap);
     }
 }
 

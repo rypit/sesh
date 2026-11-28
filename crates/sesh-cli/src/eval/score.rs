@@ -67,14 +67,7 @@ fn is(e: &AuditEntry, connector: &str, method: &str, outcome: &str) -> bool {
 }
 
 pub fn truncate(s: &str, bytes: usize) -> String {
-    if s.len() <= bytes {
-        return s.to_string();
-    }
-    let mut end = bytes;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}… [truncated]", &s[..end])
+    sesh_core::util::truncate(s, bytes, "… [truncated]")
 }
 
 pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {

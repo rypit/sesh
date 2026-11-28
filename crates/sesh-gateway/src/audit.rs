@@ -3,6 +3,7 @@
 //! change or delete entries. If a write fails, the caller refuses the call.
 
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -108,7 +109,7 @@ impl Audit {
             }
             Audit::Memory { entries, broken } => {
                 anyhow::ensure!(!broken, "audit store unavailable");
-                entries.lock().expect("lock").push(e.clone());
+                entries.locked().push(e.clone());
                 Ok(())
             }
             Audit::Postgres { url, client } => {
@@ -151,7 +152,7 @@ impl Audit {
     #[cfg(test)]
     pub fn entries(&self) -> Vec<Entry> {
         match self {
-            Audit::Memory { entries, .. } => entries.lock().expect("lock").clone(),
+            Audit::Memory { entries, .. } => entries.locked().clone(),
             Audit::Postgres { .. } | Audit::File { .. } => Vec::new(),
         }
     }

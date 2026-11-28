@@ -15,6 +15,7 @@ use crate::secrets::{self, Secrets};
 use anyhow::{Context, Result, bail};
 use score::{AuditEntry, TaskResult};
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use sesh_core::{Agent, AgentsFile, GatewaySettings, Home, token_hash};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -593,10 +594,12 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
         let outcome = run_loop::run_with(
             &chat,
             &mcp as &dyn Mcp,
-            &alias,
-            &tools,
-            &system,
-            &task.prompt,
+            run_loop::Task {
+                alias: &alias,
+                tools: &tools,
+                system: &system,
+                prompt: &task.prompt,
+            },
             &limits(&task.limits, opts),
             &hooks,
         );
@@ -616,12 +619,12 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
             "messages": outcome.messages,
             "audit": calls,
         });
-        let mut p = partial.lock().expect("lock");
+        let mut p = partial.locked();
         p.transcripts.push((task.id.to_string(), transcript));
         p.run.results.push(result);
     }
 
-    let mut p = partial.lock().expect("lock");
+    let mut p = partial.locked();
     p.run.complete = true;
     p.run.tally(tasks.len());
     let saved = store::save(dir, &p.run, &p.transcripts, &redact)?;

@@ -54,9 +54,7 @@ pub const INFISICAL_GATEWAY_CLIENT_ID: &str = "INFISICAL_GATEWAY_CLIENT_ID";
 pub const INFISICAL_GATEWAY_CLIENT_SECRET: &str = "INFISICAL_GATEWAY_CLIENT_SECRET";
 
 fn random_bytes(n: usize) -> Result<Vec<u8>> {
-    let mut b = vec![0u8; n];
-    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source failed: {e}"))?;
-    Ok(b)
+    sesh_core::util::random_bytes(n)
 }
 
 /// A value in the format its consumer expects.
@@ -207,8 +205,7 @@ impl Secrets {
 
 /// 32 random bytes, URL-safe base64 without padding.
 pub fn random_token() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("OS random source failed: {e}"))?;
+    let bytes = sesh_core::util::random_bytes(32)?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 

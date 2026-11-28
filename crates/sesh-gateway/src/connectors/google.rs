@@ -4,7 +4,7 @@
 //! are approval-gated in the registry.
 
 use crate::Gateway;
-use crate::google::{GErr, SCOPES, decode, raw_message};
+use crate::google::{ApiCall, GErr, SCOPES, decode, raw_message};
 use crate::owners::Scope;
 use crate::refs::Attachment;
 use serde_json::{Value, json};
@@ -119,14 +119,7 @@ fn header<'a>(payload: &'a Value, name: &str) -> &'a str {
 }
 
 fn cut(s: &str, n: usize) -> String {
-    if s.len() <= n {
-        return s.to_string();
-    }
-    let mut end = n;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}… [cut]", &s[..end])
+    sesh_core::util::truncate(s, n, "… [cut]")
 }
 
 /// The plain-text body, and attachment parts, of a Gmail message payload.
@@ -190,9 +183,19 @@ pub async fn call(
     let up = &gw.settings.upstreams;
     let g = &gw.google;
     let api = |m: &'static str, url: String, q: Vec<(&'static str, String)>, b: Option<Value>| async move {
-        g.api(up, &gw.secrets, &scope.owner, m, &url, &q, b.as_ref())
-            .await
-            .map_err(|e| e.message())
+        g.api(
+            up,
+            &gw.secrets,
+            &scope.owner,
+            ApiCall {
+                method: m,
+                url: &url,
+                query: &q,
+                body: b.as_ref(),
+            },
+        )
+        .await
+        .map_err(|e| e.message())
     };
     let gmail = format!("{}/gmail/v1/users/me", up.gmail.trim_end_matches('/'));
     match (connector, method) {
@@ -421,7 +424,17 @@ pub async fn attachment_bytes(
     );
     let v = gw
         .google
-        .api(up, &gw.secrets, &a.owner, "GET", &url, &[], None)
+        .api(
+            up,
+            &gw.secrets,
+            &a.owner,
+            ApiCall {
+                method: "GET",
+                url: &url,
+                query: &[],
+                body: None,
+            },
+        )
         .await
         .map_err(|e| e.message())?;
     decode(v["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())

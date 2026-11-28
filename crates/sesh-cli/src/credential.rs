@@ -2,10 +2,10 @@
 //! operator asks the gateway for a one-time form link; the person pastes
 //! the value there. This command never sees, asks for or prints a value.
 
-use crate::host::http::Http;
+use crate::host::http::{Http, Reply};
 use crate::secrets::Secrets;
 use anyhow::{Context, Result, bail};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn admin_url() -> String {
@@ -20,15 +20,30 @@ pub fn admin_token(dir: &Path) -> Result<String> {
         .context("no gateway admin token; run `sesh init` and `sesh up`")
 }
 
-pub fn request(dir: &Path, http: &dyn Http, connector: &str, name: &str) -> Result<Vec<String>> {
+/// What every admin command says when the gateway doesn't answer.
+pub const UNREACHABLE: &str = "can't reach the gateway; run `sesh up`";
+
+/// GET an admin API path (`/feeds`, `/memory?owner=…`) with the admin token.
+pub fn admin_get(dir: &Path, http: &dyn Http, path: &str) -> Result<Reply> {
     let token = admin_token(dir)?;
-    let r = http
-        .post(
-            &format!("{}/forms", admin_url()),
-            Some(&token),
-            &json!({"connector": connector, "name": name}),
-        )
-        .context("can't reach the gateway; run `sesh up`")?;
+    http.get(&format!("{}{path}", admin_url()), Some(&token))
+        .context(UNREACHABLE)
+}
+
+/// POST to an admin API path with the admin token.
+pub fn admin_post(dir: &Path, http: &dyn Http, path: &str, body: &Value) -> Result<Reply> {
+    let token = admin_token(dir)?;
+    http.post(&format!("{}{path}", admin_url()), Some(&token), body)
+        .context(UNREACHABLE)
+}
+
+pub fn request(dir: &Path, http: &dyn Http, connector: &str, name: &str) -> Result<Vec<String>> {
+    let r = admin_post(
+        dir,
+        http,
+        "/forms",
+        &json!({"connector": connector, "name": name}),
+    )?;
     match r.status {
         200 => {}
         404 => bail!("{connector} declares no credential named {name}"),
@@ -50,14 +65,12 @@ pub fn request(dir: &Path, http: &dyn Http, connector: &str, name: &str) -> Resu
 /// `sesh browser login <owner> <site>` (specs/010 R7): a one-time form for
 /// an owner's login to one site; the agent can use it only on that site.
 pub fn site_login(dir: &Path, http: &dyn Http, owner: &str, site: &str) -> Result<Vec<String>> {
-    let token = admin_token(dir)?;
-    let r = http
-        .post(
-            &format!("{}/browser/login-form", admin_url()),
-            Some(&token),
-            &json!({"owner": owner, "site": site}),
-        )
-        .context("can't reach the gateway; run `sesh up`")?;
+    let r = admin_post(
+        dir,
+        http,
+        "/browser/login-form",
+        &json!({"owner": owner, "site": site}),
+    )?;
     match r.status {
         200 => {}
         400 => bail!("give the site as a plain domain name, like example.org"),
@@ -82,10 +95,7 @@ pub fn site_login(dir: &Path, http: &dyn Http, owner: &str, site: &str) -> Resul
 }
 
 pub fn list(dir: &Path, http: &dyn Http) -> Result<Vec<String>> {
-    let token = admin_token(dir)?;
-    let r = http
-        .get(&format!("{}/credentials", admin_url()), Some(&token))
-        .context("can't reach the gateway; run `sesh up`")?;
+    let r = admin_get(dir, http, "/credentials")?;
     if r.status != 200 {
         bail!("the gateway answered {}", r.status);
     }

@@ -15,17 +15,21 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct AgentName(pub String);
 
+/// The token in an `Authorization: Bearer …` header, if any: the one parse
+/// for the agent listener and the admin API.
+pub fn bearer(h: &axum::http::HeaderMap) -> Option<&str> {
+    h.get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+}
+
 pub async fn require_agent(
     State(gw): State<Arc<Gateway>>,
     mut req: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let token = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim);
+    let token = bearer(req.headers());
     match token.and_then(|t| gw.agents.by_token(t)) {
         Some(agent) => {
             req.extensions_mut().insert(AgentName(agent.name));
