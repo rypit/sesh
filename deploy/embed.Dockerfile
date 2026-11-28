@@ -10,8 +10,8 @@ ARG TARGETARCH
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS model
 ARG MODEL=intfloat/multilingual-e5-small
-# The files are pinned by SHA-256 in deploy/embed/model.sha256 (T018).
-ARG MODEL_REVISION=main
+# Pinned to a commit, and each file by SHA-256 in deploy/embed/model.sha256 (T018).
+ARG MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*

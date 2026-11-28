@@ -27,7 +27,8 @@ Grants: the gateway's login only. No other login can read it (feature 007).
 | `max_facts` | 2000 | per owner |
 | `max_chars` | 500 | |
 | `dedup_similarity` | 0.92 | and at least half the shorter fact's words shared |
-| `min_similarity` | 0.80 | the least similarity for a meaning match in recall (0.2 in stub mode) |
+| `min_similarity` | 0.75 | the least similarity for a meaning match in recall (0.2 in stub mode) |
+| `similarity_margin` | 0.05 | meaning matches further than this below the best are dropped |
 
 ## Network (layout.rs)
 

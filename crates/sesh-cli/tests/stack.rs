@@ -4420,9 +4420,10 @@ fn memory_stack() {
         got.iter().any(|f| f == house_fact),
         "US2: ana sees the household's: {got:?}"
     );
+    let got = recall(&mut ben, "bins", false);
     assert!(
-        recall(&mut ben, "bins", false).is_empty(),
-        "only with includeHousehold"
+        got.iter().all(|f| f != house_fact),
+        "FR-004: the household's facts only with includeHousehold: {got:?}"
     );
 
     // FR-007: a near-duplicate updates; FR-008: the limit holds.

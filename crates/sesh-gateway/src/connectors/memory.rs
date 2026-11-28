@@ -100,6 +100,29 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Words long enough to mean something for the any-word fallback (no
+/// "the", "is", "do": the `simple` configuration keeps every word).
+fn content_words(s: &str) -> Vec<String> {
+    words(s)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 4)
+        .collect()
+}
+
+/// The ids, best first, of the meaning matches within `margin` of the best
+/// one: E5 scores related and unrelated text close together (0.68–0.80
+/// unrelated, 0.77–0.94 related), so a weak match behind a strong one is
+/// dropped (research.md R2).
+fn near_best(mut scored: Vec<(f64, String)>, margin: f64) -> Vec<String> {
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let best = scored.first().map(|x| x.0).unwrap_or(0.0);
+    scored
+        .into_iter()
+        .filter(|(c, _)| *c >= best - margin)
+        .map(|(_, id)| id)
+        .collect()
+}
+
 /// Whether `a` and `b` share at least half the words of the shorter one.
 /// Closeness in meaning alone isn't enough to merge two facts: E5 scores
 /// related but distinct sentences highly, and a false merge loses a fact.
@@ -310,6 +333,7 @@ impl Store {
         embedding: Option<&[f32]>,
         limit: usize,
         min_similarity: f64,
+        margin: f64,
     ) -> Result<Vec<Fact>, String> {
         let (by_meaning, by_words, rows): (Vec<String>, Vec<String>, Vec<Fact>) = match self {
             Store::Memory { facts } => {
@@ -331,18 +355,22 @@ impl Store {
                     None => vec![],
                 };
                 m.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-                let qw = words(query);
+                let m = near_best(
+                    m.into_iter().map(|(c, id)| (f64::from(c), id)).collect(),
+                    margin,
+                );
+                let qw = content_words(query);
                 let mut w: Vec<(usize, String)> = all
                     .iter()
                     .map(|f| {
-                        let fw = words(&f.fact);
+                        let fw = content_words(&f.fact);
                         (qw.iter().filter(|x| fw.contains(x)).count(), f.id.clone())
                     })
                     .filter(|(n, _)| *n > 0)
                     .collect();
                 w.sort_by_key(|b| std::cmp::Reverse(b.0));
                 (
-                    m.into_iter().take(CANDIDATES).map(|x| x.1).collect(),
+                    m.into_iter().take(CANDIDATES).collect(),
                     w.into_iter().take(CANDIDATES).map(|x| x.1).collect(),
                     all,
                 )
@@ -351,18 +379,19 @@ impl Store {
                 let lit = embedding.map(embed::literal);
                 let owners = owners.to_vec();
                 Self::with_client(url, client, async |c| {
-                    let mut by_meaning = vec![];
+                    let mut scored = vec![];
                     if let Some(l) = &lit {
                         for r in c
                             .query(
-                                "SELECT id::text FROM memories WHERE owner = ANY($1) AND embedding IS NOT NULL AND 1 - (embedding <=> $2::text::vector) >= $3 ORDER BY embedding <=> $2::text::vector LIMIT 20",
+                                "SELECT id::text, 1 - (embedding <=> $2::text::vector) FROM memories WHERE owner = ANY($1) AND embedding IS NOT NULL AND 1 - (embedding <=> $2::text::vector) >= $3 ORDER BY embedding <=> $2::text::vector LIMIT 20",
                                 &[&owners, l, &min_similarity],
                             )
                             .await?
                         {
-                            by_meaning.push(r.get::<_, String>(0));
+                            scored.push((r.get::<_, f64>(1), r.get::<_, String>(0)));
                         }
                     }
+                    let by_meaning = near_best(scored, margin);
                     let mut by_words = vec![];
                     for r in c
                         .query(
@@ -375,7 +404,7 @@ impl Store {
                     }
                     // Word queries need every word; fall back to any word.
                     if by_words.is_empty() {
-                        let any = words(query).join(" | ");
+                        let any = content_words(query).join(" | ");
                         if !any.is_empty() {
                             for r in c
                                 .query(
@@ -656,7 +685,14 @@ pub async fn call(
             let v = embedder.embed(Kind::Query, query).await.ok();
             let found = gw
                 .memory
-                .search(&owners, query, v.as_deref(), limit, s.min_similarity)
+                .search(
+                    &owners,
+                    query,
+                    v.as_deref(),
+                    limit,
+                    s.min_similarity,
+                    s.similarity_margin,
+                )
                 .await?;
             Ok(json!(
                 found
@@ -788,19 +824,19 @@ mod tests {
         .unwrap();
         let ana = vec!["ana".to_string()];
         let r = s
-            .search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8)
+            .search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8, 0.05)
             .await
             .unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].id, a);
         let r = s
-            .search(&ana, "marigold code word", Some(&vec_for(2)), 5, 0.8)
+            .search(&ana, "marigold code word", Some(&vec_for(2)), 5, 0.8, 0.05)
             .await
             .unwrap();
         assert!(r.iter().all(|f| f.owner == "ana"), "never ben's: {r:?}");
         let both = vec!["ana".to_string(), "household".into()];
         let r = s
-            .search(&both, "bins tuesdays", None, 5, 0.8)
+            .search(&both, "bins tuesdays", None, 5, 0.8, 0.05)
             .await
             .unwrap();
         assert_eq!(
@@ -810,7 +846,7 @@ mod tests {
         // Nothing close in meaning and no shared word: nothing, rather
         // than the nearest unrelated fact (every turn's recall).
         let r = s
-            .search(&both, "quantum", Some(&vec_for(9)), 5, 0.8)
+            .search(&both, "quantum", Some(&vec_for(9)), 5, 0.8, 0.05)
             .await
             .unwrap();
         assert!(r.is_empty(), "unrelated facts recalled: {r:?}");
@@ -855,7 +891,7 @@ mod tests {
         assert!(!s.forget(&["ben".to_string()], &a).await.unwrap());
         assert!(s.forget(&ana, &a).await.unwrap());
         assert!(
-            s.search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8)
+            s.search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8, 0.05)
                 .await
                 .unwrap()
                 .is_empty()
@@ -870,6 +906,20 @@ mod tests {
         let a = audit_summary(&json!({"query": "dentist", "limit": 3}));
         assert_eq!(a, json!({"query": "(7 chars)", "limit": 3}));
         assert_eq!(audit_summary(&json!({"id": "x"})), json!({"id": "x"}));
+    }
+
+    #[test]
+    fn weak_matches_behind_a_strong_one_are_dropped() {
+        let ids = near_best(
+            vec![(0.766, "b".into()), (0.788, "a".into()), (0.70, "c".into())],
+            0.05,
+        );
+        assert_eq!(ids, vec!["a".to_string(), "b".into()]);
+        assert!(near_best(vec![], 0.05).is_empty());
+        assert_eq!(
+            content_words("When does the car need it?"),
+            vec!["when", "does", "need"]
+        );
     }
 
     #[test]

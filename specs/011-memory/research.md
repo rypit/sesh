@@ -29,7 +29,7 @@ All read on 2026-11-28.
 ## R2. Search: reciprocal rank fusion of meaning and words
 
 **Decision**: `recall(query)` runs two queries over the owner's readable memories:
-- the 20 nearest by cosine distance, among those with similarity at least `min_similarity` (0.80: E5 scores unrelated text around 0.7–0.8, so without a floor every turn would recall the nearest unrelated facts; found by `memory_stack` in CI);
+- the 20 nearest by cosine distance with similarity at least `min_similarity` (0.75), keeping only those within `similarity_margin` (0.05) of the best. Measured on 2026-11-28 with the pinned model on the stack test's facts: every paraphrase's right fact ranked first (0.77–0.94), but unrelated text scored 0.68–0.80, so no fixed floor separates them (0.80 dropped right answers at 0.788); the floor cuts clear noise and the margin a weak tail;
 - the 20 best by `ts_rank` on a generated `tsvector`.
 
 It fuses them with reciprocal rank fusion (`score = Σ 1/(60 + rank)`) and returns the top `limit` (default 5, at most 20). Without an embedding for the query (the service is down), only the word query runs. Indexes: HNSW on the embedding, GIN on the `tsvector`, and a btree on the owner.
@@ -55,8 +55,9 @@ It fuses them with reciprocal rank fusion (`score = Σ 1/(60 + rank)`) and retur
   - `sesh up` doesn't start the embedding container, so the other stack tests don't carry the image;
   - `memory_stack` runs the real container (`SESH_REAL_EMBED=1`) to check search by meaning (SC-003).
 
-**Pin (T018, 2026-11-28):** CI's first build downloaded the model files
-from the `main` revision and printed their SHA-256 (the image is 524 MB as
+**Pin (T018, 2026-11-28):** the model is pinned to commit
+`614241f622f53c4eeff9890bdc4f31cfecc418b3`. CI's first build downloaded the files
+from `main` and printed their SHA-256 (the image is 524 MB as
 a compressed artifact). They are recorded in `deploy/embed/model.sha256`
 and checked on every build, so a changed upstream file fails the build
 instead of entering the image. `model.safetensors` is
