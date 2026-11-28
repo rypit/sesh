@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub mod layout;
 pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";

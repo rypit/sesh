@@ -363,7 +363,7 @@ route out except through the gateway (the code executor, the browser).
 
 Services share no catch-all network: Compose's `default` network is gone
 (ADR 0011). Each service is on exactly the networks its row names in
-`crates/sesh-cli/src/layout.rs`, the one source of truth for the Compose
+`crates/sesh-core/src/layout.rs`, the one source of truth for the Compose
 files' unit test, `sesh doctor` and the `network_stack` stack test
 (specs/008 contracts/networks.md).
 

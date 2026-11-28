@@ -47,9 +47,15 @@ IMAGES ?=
 images:
 	scripts/dev-images.sh $(IMAGES)
 
-# STACK_TESTS picks stack tests by exact name, space-separated (CI runs a
-# group per job), e.g.
+# STACK_TESTS picks stack tests by name, space-separated (CI runs one per
+# job), e.g.
 #   make stack-test STACK_TESTS="secrets_stack feeds_stack"
+# A name matches the test in its module (`feeds::feeds_stack`); no stack
+# test's name is part of another's (the CI guard checks). Running no test
+# fails: a name that matches nothing must not pass.
 STACK_TESTS ?=
 stack-test:
-	cargo test --locked -p sesh-cli --test stack -- --ignored --test-threads=1 $(if $(STACK_TESTS),--exact $(STACK_TESTS))
+	@mkdir -p target
+	bash -o pipefail -c 'cargo test --locked -p sesh-cli --test stack -- --ignored --test-threads=1 $(STACK_TESTS) 2>&1 | tee target/stack-test.log'
+	@if grep -q '^running 0 tests' target/stack-test.log; then \
+	  echo "no stack test matched: $(STACK_TESTS)" >&2; exit 1; fi
