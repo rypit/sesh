@@ -10,16 +10,13 @@ mod doctor;
 mod eval;
 mod feed;
 mod google;
-#[allow(dead_code)]
 mod hermes;
 mod host;
 mod infisical;
 mod init;
 mod memory;
-// The reachability half of the table is read only by tests and the
-// `network_stack` stack test (which includes this file by path).
-#[allow(dead_code)]
-mod layout;
+// The network layout (specs/008), shared with the stack tests.
+use sesh_core::layout;
 mod ntfy;
 mod pg_hba;
 mod render;
