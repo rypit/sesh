@@ -226,7 +226,7 @@ enum AgentCommand {
     /// Add an agent and generate its token (never printed).
     Add {
         name: String,
-        /// Connectors the agent may use, comma-separated (search, geo, mail, calendar, contacts, docs, feeds).
+        /// Connectors the agent may use, comma-separated (search, geo, mail, calendar, contacts, docs, feeds, browser, memory).
         #[arg(long, value_delimiter = ',', required = true)]
         connectors: Vec<String>,
         /// Whose agent this is: a user (`sesh user add`), or household.
@@ -448,9 +448,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let checks = doctor::run_with(
                 &config,
                 &secrets,
-                &agents,
-                &runtimes,
-                &browsers,
+                doctor::Agents {
+                    all: &agents,
+                    runtimes: &runtimes,
+                    browsers: &browsers,
+                },
                 &compose_for(&dir)?,
                 &http,
                 &TailscaleCli,

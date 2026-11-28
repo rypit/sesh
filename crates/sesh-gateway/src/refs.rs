@@ -3,6 +3,7 @@
 //! attachment, a stored document or a browser download), so a script can
 //! file or upload it without the bytes ever entering model context.
 
+use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -48,10 +49,8 @@ pub struct Refs {
 
 impl Refs {
     pub fn issue(&self, a: Attachment, ttl: Duration) -> String {
-        let mut b = [0u8; 16];
-        getrandom::fill(&mut b).expect("OS random source");
-        let r: String = b.iter().map(|x| format!("{x:02x}")).collect();
-        let mut m = self.map.lock().expect("lock");
+        let r = sesh_core::util::random_hex(16).expect("OS random source");
+        let mut m = self.map.locked();
         let now = Instant::now();
         m.retain(|_, (_, until)| *until > now);
         m.insert(r.clone(), (a, now + ttl));
@@ -60,7 +59,7 @@ impl Refs {
 
     /// How many live references `agent` holds of downloads.
     pub fn downloads_of(&self, agent: &str) -> Vec<(String, Attachment)> {
-        let m = self.map.lock().expect("lock");
+        let m = self.map.locked();
         let now = Instant::now();
         m.iter()
             .filter(|(_, (a, until))| {
@@ -72,12 +71,12 @@ impl Refs {
 
     /// Forgets `r` (the oldest download, when an agent holds too many).
     pub fn drop_ref(&self, r: &str) {
-        self.map.lock().expect("lock").remove(r);
+        self.map.locked().remove(r);
     }
 
     /// The attachment, if `r` is live and was issued to `agent`.
     pub fn resolve(&self, r: &str, agent: &str) -> Option<Attachment> {
-        let m = self.map.lock().expect("lock");
+        let m = self.map.locked();
         match m.get(r) {
             Some((a, until)) if *until > Instant::now() && a.agent == agent => Some(a.clone()),
             _ => None,

@@ -113,7 +113,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         .filter(|a| a.connectors.iter().any(|c| c == "browser"))
     {
         let n = &a.name;
-        services.push_str(&browser_service(n));
+        services.push_str(&browser_compose_service(n));
         networks.push_str(&format!("  browser-{n}:\n    internal: true\n"));
         gateway_nets.push(format!(
             "      browser-{n}:\n        aliases: [gateway-browser-{n}]\n"
@@ -161,7 +161,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
 
 /// An agent's browser container (specs/010 research.md R3): Chromium,
 /// hardened, its profile in a volume, its proxy the gateway.
-pub fn browser_service(agent: &str) -> String {
+/// The browser's Compose service block, for the generated overlay.
+pub fn browser_compose_service(agent: &str) -> String {
     format!(
         "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
     )
@@ -230,17 +231,12 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
 /// Writes `text` to `path` through a temporary file in the same directory,
 /// readable by the container that mounts it (Postgres runs as its own user).
 fn write_readable(path: &Path, text: &str) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
+    sesh_core::util::write_atomic(path, text, 0o644)?;
     #[cfg(unix)]
-    {
+    if let Some(d) = path.parent() {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
-        if let Some(d) = path.parent() {
-            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))?;
-        }
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -37,7 +38,7 @@ impl Grants {
     /// A grant for `webui_user` to watch `agent`'s browser; returns
     /// (id, secret). One live grant per (agent, user) is reused.
     pub fn issue(&self, agent: &str, webui_user: &str, ttl: Duration) -> (String, String) {
-        let mut m = self.map.lock().expect("lock");
+        let mut m = self.map.locked();
         m.retain(|_, g| g.last_used.elapsed() < ttl);
         let id = crate::approvals::new_id();
         let secret = crate::approvals::new_secret();
@@ -56,7 +57,7 @@ impl Grants {
 
     /// The grant, if `secret` matches and it hasn't expired; marks it used.
     pub fn check(&self, id: &str, secret: &str, ttl: Duration) -> Option<Grant> {
-        let mut m = self.map.lock().expect("lock");
+        let mut m = self.map.locked();
         let g = m.get_mut(id)?;
         if g.last_used.elapsed() >= ttl {
             m.remove(id);

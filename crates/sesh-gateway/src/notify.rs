@@ -4,6 +4,7 @@
 
 use anyhow::{Result, bail};
 use serde_json::json;
+use sesh_core::util::Locked;
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,7 +79,7 @@ impl Notifier {
                 if *broken {
                     bail!("approval channel unavailable");
                 }
-                sent.lock().expect("lock").push(n.clone());
+                sent.locked().push(n.clone());
                 Ok(())
             }
             Notifier::Ntfy {
@@ -107,7 +108,7 @@ impl Notifier {
 
     pub fn sent(&self) -> Vec<Note> {
         match self {
-            Notifier::Memory { sent, .. } => sent.lock().expect("lock").clone(),
+            Notifier::Memory { sent, .. } => sent.locked().clone(),
             Notifier::Ntfy { .. } => Vec::new(),
         }
     }

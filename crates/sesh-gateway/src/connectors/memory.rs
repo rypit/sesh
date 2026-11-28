@@ -6,6 +6,7 @@ use crate::Gateway;
 use crate::embed::{self, Embedder, Kind};
 use crate::owners::Scope;
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use sesh_core::{ConnectorDescriptor, HOUSEHOLD};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -188,12 +189,9 @@ impl Store {
 
     pub async fn count(&self, owner: &str) -> Result<u32, String> {
         match self {
-            Store::Memory { facts } => Ok(facts
-                .lock()
-                .expect("lock")
-                .iter()
-                .filter(|f| f.owner == owner)
-                .count() as u32),
+            Store::Memory { facts } => {
+                Ok(facts.locked().iter().filter(|f| f.owner == owner).count() as u32)
+            }
             Store::Postgres { url, client } => {
                 Self::with_client(url, client, async |c| {
                     let r = c
@@ -217,8 +215,7 @@ impl Store {
         let norm = normalised(fact);
         match self {
             Store::Memory { facts } => Ok(facts
-                .lock()
-                .expect("lock")
+                .locked()
                 .iter()
                 .filter(|f| f.owner == owner)
                 .find(|f| {
@@ -266,7 +263,7 @@ impl Store {
         match self {
             Store::Memory { facts } => {
                 let id = uuid_v4();
-                facts.lock().expect("lock").push(Fact {
+                facts.locked().push(Fact {
                     id: id.clone(),
                     owner: owner.into(),
                     agent: agent.into(),
@@ -301,7 +298,7 @@ impl Store {
     ) -> Result<(), String> {
         match self {
             Store::Memory { facts } => {
-                if let Some(f) = facts.lock().expect("lock").iter_mut().find(|f| f.id == id) {
+                if let Some(f) = facts.locked().iter_mut().find(|f| f.id == id) {
                     f.fact = fact.into();
                     f.agent = agent.into();
                     f.embedding = embedding.map(<[f32]>::to_vec);
@@ -338,8 +335,7 @@ impl Store {
         let (by_meaning, by_words, rows): (Vec<String>, Vec<String>, Vec<Fact>) = match self {
             Store::Memory { facts } => {
                 let all: Vec<Fact> = facts
-                    .lock()
-                    .expect("lock")
+                    .locked()
                     .iter()
                     .filter(|f| owners.contains(&f.owner))
                     .cloned()
@@ -451,7 +447,7 @@ impl Store {
     pub async fn forget(&self, owners: &[String], id: &str) -> Result<bool, String> {
         match self {
             Store::Memory { facts } => {
-                let mut f = facts.lock().expect("lock");
+                let mut f = facts.locked();
                 let before = f.len();
                 f.retain(|x| !(x.id == id && owners.contains(&x.owner)));
                 Ok(f.len() != before)
@@ -477,8 +473,7 @@ impl Store {
         match self {
             Store::Memory { facts } => {
                 let mut v: Vec<Fact> = facts
-                    .lock()
-                    .expect("lock")
+                    .locked()
                     .iter()
                     .filter(|f| f.owner == owner)
                     .cloned()
@@ -516,7 +511,7 @@ impl Store {
     pub async fn forget_all(&self, owner: &str) -> Result<u64, String> {
         match self {
             Store::Memory { facts } => {
-                let mut f = facts.lock().expect("lock");
+                let mut f = facts.locked();
                 let before = f.len();
                 f.retain(|x| x.owner != owner);
                 Ok((before - f.len()) as u64)
@@ -535,8 +530,7 @@ impl Store {
     pub async fn missing_embeddings(&self, limit: i64) -> Result<Vec<(String, String)>, String> {
         match self {
             Store::Memory { facts } => Ok(facts
-                .lock()
-                .expect("lock")
+                .locked()
                 .iter()
                 .filter(|f| f.embedding.is_none())
                 .take(limit as usize)
@@ -560,7 +554,7 @@ impl Store {
     pub async fn set_embedding(&self, id: &str, v: &[f32]) -> Result<(), String> {
         match self {
             Store::Memory { facts } => {
-                if let Some(f) = facts.lock().expect("lock").iter_mut().find(|f| f.id == id) {
+                if let Some(f) = facts.locked().iter_mut().find(|f| f.id == id) {
                     f.embedding = Some(v.to_vec());
                 }
                 Ok(())
@@ -582,11 +576,10 @@ impl Store {
 }
 
 fn uuid_v4() -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("OS random source");
+    let mut b = sesh_core::util::random_bytes(16).expect("OS random source");
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let h = sesh_core::util::hex(&b);
     format!(
         "{}-{}-{}-{}-{}",
         &h[0..8],

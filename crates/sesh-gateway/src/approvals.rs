@@ -7,7 +7,7 @@
 use crate::notify::{Note, Notifier};
 use anyhow::Result;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use sesh_core::util::Locked;
 use std::sync::Mutex;
 use tokio_postgres::NoTls;
 
@@ -18,26 +18,19 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 pub fn sha256_hex(s: &str) -> String {
-    hex(&Sha256::digest(s.as_bytes()))
+    sesh_core::util::sha256_hex(s.as_bytes())
 }
 
 /// 32 random bytes, URL-safe base64: an approval or form secret.
 pub fn new_secret() -> String {
     use base64::Engine;
-    let mut b = [0u8; 32];
-    getrandom::fill(&mut b).expect("OS random source");
+    let b = sesh_core::util::random_bytes(32).expect("OS random source");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
 pub fn new_id() -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("OS random source");
-    hex(&b)
+    sesh_core::util::random_hex(16).expect("OS random source")
 }
 
 /// Compares in time independent of where the strings differ.
@@ -257,7 +250,7 @@ impl Store {
                 requests, broken, ..
             } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                requests.lock().expect("lock").push(r.clone());
+                requests.locked().push(r.clone());
                 Ok(())
             }
             Store::Postgres { url, client } => {
@@ -282,12 +275,7 @@ impl Store {
                 requests, broken, ..
             } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                Ok(requests
-                    .lock()
-                    .expect("lock")
-                    .iter()
-                    .find(|r| r.id == id)
-                    .cloned())
+                Ok(requests.locked().iter().find(|r| r.id == id).cloned())
             }
             Store::Postgres { url, client } => {
                 let mut g = Self::conn(url, client).await?;
@@ -311,8 +299,7 @@ impl Store {
             Store::Memory { requests, broken, .. } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
                 Ok(requests
-                    .lock()
-                    .expect("lock")
+                    .locked()
                     .iter()
                     .rev()
                     .find(|r| r.agent == agent && r.fingerprint == fp)
@@ -347,7 +334,7 @@ impl Store {
                 requests, broken, ..
             } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                let mut rs = requests.lock().expect("lock");
+                let mut rs = requests.locked();
                 match rs.iter_mut().find(|r| r.id == id && r.state == from) {
                     Some(r) => {
                         r.state = to.into();
@@ -389,7 +376,7 @@ impl Store {
         match self {
             Store::Memory { requests, broken, .. } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                let rs = requests.lock().expect("lock");
+                let rs = requests.locked();
                 let mine = rs.iter().filter(|r| r.agent == agent);
                 let pending = mine.clone().filter(|r| r.state == "pending" && r.expires_at > at).count();
                 let hour = mine.filter(|r| r.created_at > hour_ago).count();
@@ -412,7 +399,7 @@ impl Store {
         match self {
             Store::Memory { forms, broken, .. } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                forms.lock().expect("lock").push(f.clone());
+                forms.locked().push(f.clone());
                 Ok(())
             }
             Store::Postgres { url, client } => {
@@ -433,7 +420,7 @@ impl Store {
         match self {
             Store::Memory { forms, broken, .. } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                Ok(forms.lock().expect("lock").iter().find(|f| f.id == id).cloned())
+                Ok(forms.locked().iter().find(|f| f.id == id).cloned())
             }
             Store::Postgres { url, client } => {
                 { let mut g = Self::conn(url, client).await?; let res = { let c = g.as_ref().expect("connected");
@@ -453,7 +440,7 @@ impl Store {
         match self {
             Store::Memory { forms, broken, .. } => {
                 anyhow::ensure!(!broken, "approvals store unavailable");
-                let mut fs = forms.lock().expect("lock");
+                let mut fs = forms.locked();
                 match fs.iter_mut().find(|f| f.id == id && f.used_at.is_none()) {
                     Some(f) => {
                         f.used_at = Some(at);

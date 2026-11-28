@@ -10,10 +10,19 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde_json::{Value, json};
 use sesh_core::Upstreams;
+use sesh_core::util::Locked;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// One Google API request. `body` is JSON for POST, or None for GET.
+pub struct ApiCall<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub query: &'a [(&'a str, String)],
+    pub body: Option<&'a Value>,
+}
 
 /// The Google access sesh asks for (FR-007): nothing broader.
 pub const SCOPES: [&str; 4] = [
@@ -134,7 +143,7 @@ impl Google {
     /// in the link's fragment.
     pub fn new_consent(&self, owner: &str) -> (String, String) {
         let (id, secret) = (new_id(), new_secret());
-        let mut c = self.consents.lock().expect("lock");
+        let mut c = self.consents.locked();
         let now = Instant::now();
         c.retain(|_, x| x.link_until > now || x.state_until.is_some_and(|u| u > now));
         c.insert(
@@ -166,7 +175,7 @@ impl Google {
         let verifier = new_secret() + &new_secret();
         let state = new_secret();
         let owner = {
-            let mut c = self.consents.lock().expect("lock");
+            let mut c = self.consents.locked();
             let Some(x) = c.get_mut(id) else {
                 return Err("This link isn't valid.".into());
             };
@@ -209,7 +218,7 @@ impl Google {
     ) -> Result<(String, Vec<String>), String> {
         let (id, st) = state.split_once('.').ok_or("This sign-in isn't valid.")?;
         let (owner, verifier) = {
-            let mut c = self.consents.lock().expect("lock");
+            let mut c = self.consents.locked();
             let Some(x) = c.remove(id) else {
                 return Err("This sign-in isn't valid or was already used.".into());
             };
@@ -382,18 +391,20 @@ impl Google {
         Ok(tok)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    /// One Google API call as the owner. `body` is JSON for POST, or None for GET.
+    /// One Google API call as the owner.
     pub async fn api(
         &self,
         up: &Upstreams,
         secrets: &SecretStore,
         owner: &str,
-        method: &str,
-        url: &str,
-        query: &[(&str, String)],
-        body: Option<&Value>,
+        call: ApiCall<'_>,
     ) -> Result<Value, GErr> {
+        let ApiCall {
+            method,
+            url,
+            query,
+            body,
+        } = call;
         let tok = self.access_token(up, secrets, owner).await?;
         let mut req = match method {
             "POST" => self.http.post(url),
@@ -554,9 +565,19 @@ mod tests {
         let g = Google::default();
         assert_eq!(g.status(&s, "ana").await.unwrap(), "missing");
         assert_eq!(
-            g.api(&up, &s, "ana", "GET", &format!("{base}/api"), &[], None)
-                .await
-                .unwrap_err(),
+            g.api(
+                &up,
+                &s,
+                "ana",
+                ApiCall {
+                    method: "GET",
+                    url: &format!("{base}/api"),
+                    query: &[],
+                    body: None
+                }
+            )
+            .await
+            .unwrap_err(),
             GErr::NotConnected
         );
         let (id, secret) = g.new_consent("ana");
@@ -595,18 +616,38 @@ mod tests {
             "a scope not granted"
         );
         assert_eq!(
-            g.api(&up, &s, "ana", "GET", &format!("{base}/api"), &[], None)
-                .await
-                .unwrap()["hello"],
+            g.api(
+                &up,
+                &s,
+                "ana",
+                ApiCall {
+                    method: "GET",
+                    url: &format!("{base}/api"),
+                    query: &[],
+                    body: None
+                }
+            )
+            .await
+            .unwrap()["hello"],
             "ana"
         );
         assert_eq!(g.status(&s, "ben").await.unwrap(), "missing", "per owner");
         g.disconnect(&up, &s, "ana").await.unwrap();
         assert_eq!(g.status(&s, "ana").await.unwrap(), "missing");
         assert_eq!(
-            g.api(&up, &s, "ana", "GET", &format!("{base}/api"), &[], None)
-                .await
-                .unwrap_err(),
+            g.api(
+                &up,
+                &s,
+                "ana",
+                ApiCall {
+                    method: "GET",
+                    url: &format!("{base}/api"),
+                    query: &[],
+                    body: None
+                }
+            )
+            .await
+            .unwrap_err(),
             GErr::NotConnected
         );
     }
@@ -621,9 +662,19 @@ mod tests {
         s.put(&refresh_key("ben"), "rt-revoked").await.unwrap();
         let g = Google::default();
         assert_eq!(
-            g.api(&up, &s, "ben", "GET", &format!("{base}/api"), &[], None)
-                .await
-                .unwrap_err(),
+            g.api(
+                &up,
+                &s,
+                "ben",
+                ApiCall {
+                    method: "GET",
+                    url: &format!("{base}/api"),
+                    query: &[],
+                    body: None
+                }
+            )
+            .await
+            .unwrap_err(),
             GErr::Revoked
         );
         assert_eq!(g.status(&s, "ben").await.unwrap(), "revoked");

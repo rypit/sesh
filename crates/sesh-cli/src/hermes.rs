@@ -27,7 +27,7 @@ pub fn builtin_toolsets() -> Vec<&'static str> {
 }
 
 pub fn service(agent: &str) -> String {
-    format!("hermes-{agent}")
+    crate::layout::runtime_service(agent)
 }
 
 /// The gateway's alias on the agent's network (research.md R5).
@@ -137,25 +137,9 @@ pub fn compose_service(agent: &str) -> String {
 }
 
 /// Writes `path` with `text` only if it differs; returns whether it did.
+/// Writes a runtime file only when it changed: 0600 when `private`.
 pub fn write_if_changed(path: &Path, text: &str, private: bool) -> Result<bool> {
-    if std::fs::read_to_string(path).ok().as_deref() == Some(text) {
-        return Ok(false);
-    }
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if private { 0o600 } else { 0o644 };
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
-    }
-    #[cfg(not(unix))]
-    let _ = private;
-    std::fs::rename(&tmp, path)?;
-    Ok(true)
+    sesh_core::util::write_if_changed(path, text, if private { 0o600 } else { 0o644 })
 }
 
 #[cfg(test)]

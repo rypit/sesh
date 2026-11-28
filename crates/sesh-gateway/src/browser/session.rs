@@ -7,6 +7,7 @@ use super::egress;
 use crate::refs::{Attachment, Source};
 use base64::Engine;
 use serde_json::{Value, json};
+use sesh_core::util::Locked;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -275,7 +276,7 @@ impl Session {
                     .await;
                 if let Some(Ok(jpeg)) = ev.params["data"].as_str().map(|d| B64.decode(d)) {
                     let f = Arc::new(jpeg);
-                    *self.last_frame.lock().expect("lock") = Some(f.clone());
+                    *self.last_frame.locked() = Some(f.clone());
                     let _ = self.frames.send(f);
                 }
             }
@@ -309,7 +310,7 @@ impl Session {
         let refuse = |why: String| {
             let id = id.clone();
             async move {
-                self.refused.lock().expect("lock").push(why);
+                self.refused.locked().push(why);
                 let _ = self
                     .page_call(
                         "Fetch.failRequest",
@@ -360,7 +361,7 @@ impl Session {
             },
             self.ref_ttl,
         );
-        self.fresh.lock().expect("lock").push(Download {
+        self.fresh.locked().push(Download {
             r#ref: r,
             filename: name,
             mime: mime.into(),
@@ -414,8 +415,8 @@ impl Session {
     /// Downloads captured (and refusals) since the last call.
     pub fn take_downloads(&self) -> (Vec<Download>, Vec<String>) {
         (
-            std::mem::take(&mut *self.fresh.lock().expect("lock")),
-            std::mem::take(&mut *self.refused.lock().expect("lock")),
+            std::mem::take(&mut *self.fresh.locked()),
+            std::mem::take(&mut *self.refused.locked()),
         )
     }
 
@@ -558,11 +559,11 @@ impl Session {
     // ---- control ----
 
     pub fn control(&self) -> Control {
-        self.control.lock().expect("lock").clone()
+        self.control.locked().clone()
     }
 
     pub fn take_over(&self, grant: &str) {
-        *self.control.lock().expect("lock") = Control::Person {
+        *self.control.locked() = Control::Person {
             grant: grant.into(),
             since: Instant::now(),
         };
@@ -570,7 +571,7 @@ impl Session {
 
     /// Hands control back to the agent (a no-op if `grant` isn't in control).
     pub fn hand_back(&self, grant: &str) -> bool {
-        let mut c = self.control.lock().expect("lock");
+        let mut c = self.control.locked();
         if matches!(&*c, Control::Person { grant: g, .. } if g == grant) {
             *c = Control::Agent;
             self.handed_back.notify_waiters();
@@ -626,7 +627,7 @@ impl Session {
     }
 
     pub fn last_frame(&self) -> Option<Arc<Vec<u8>>> {
-        self.last_frame.lock().expect("lock").clone()
+        self.last_frame.locked().clone()
     }
 
     /// A one-off screenshot (the first frame before the screencast's).

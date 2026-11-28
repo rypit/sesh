@@ -2,23 +2,15 @@
 //! The gateway holds the memories: these commands ask its admin API, so
 //! it checks the owner and audits the change itself.
 
-use crate::credential::{admin_token, admin_url};
+use crate::credential::{admin_get, admin_post};
 use crate::host::http::Http;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::json;
 use std::path::Path;
 
-const UNREACHABLE: &str = "can't reach the gateway; run `sesh up`";
-
 /// One owner's facts, newest first: `id  updated  fact`.
 pub fn list(dir: &Path, http: &dyn Http, owner: &str, limit: u32) -> Result<Vec<String>> {
-    let token = admin_token(dir)?;
-    let r = http
-        .get(
-            &format!("{}/memory?owner={owner}&limit={limit}", admin_url()),
-            Some(&token),
-        )
-        .context(UNREACHABLE)?;
+    let r = admin_get(dir, http, &format!("/memory?owner={owner}&limit={limit}"))?;
     match r.status {
         200 => {}
         404 => bail!("no user named {owner}; see `sesh user list`"),
@@ -43,18 +35,11 @@ pub fn list(dir: &Path, http: &dyn Http, owner: &str, limit: u32) -> Result<Vec<
 
 /// Forgets one fact, or all of an owner's (`id` is `None`).
 pub fn forget(dir: &Path, http: &dyn Http, owner: &str, id: Option<&str>) -> Result<String> {
-    let token = admin_token(dir)?;
     let body = match id {
         Some(id) => json!({"owner": owner, "id": id}),
         None => json!({"owner": owner, "all": true}),
     };
-    let r = http
-        .post(
-            &format!("{}/memory/forget", admin_url()),
-            Some(&token),
-            &body,
-        )
-        .context(UNREACHABLE)?;
+    let r = admin_post(dir, http, "/memory/forget", &body)?;
     match r.status {
         200 => {}
         404 => bail!("no user named {owner}; see `sesh user list`"),

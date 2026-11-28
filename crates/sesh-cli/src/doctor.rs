@@ -83,22 +83,43 @@ pub fn run(
     http: &dyn Http,
     tailscale: &dyn Tailscale,
 ) -> Vec<Check> {
-    run_with(config, secrets, agents, &[], &[], compose, http, tailscale)
+    run_with(
+        config,
+        secrets,
+        Agents {
+            all: agents,
+            runtimes: &[],
+            browsers: &[],
+        },
+        compose,
+        http,
+        tailscale,
+    )
 }
 
-#[allow(clippy::too_many_arguments)]
-/// [`run`] for a stack with agent runtimes (`runtimes`: their agents'
-/// names; specs/009).
+/// The agents a doctor run checks: all of them, those with a runtime
+/// (specs/009) and those with a browser (specs/010), by name.
+#[derive(Clone, Copy, Default)]
+pub struct Agents<'a> {
+    pub all: &'a [String],
+    pub runtimes: &'a [String],
+    pub browsers: &'a [String],
+}
+
+/// [`run`] for a stack with agent runtimes and browsers.
 pub fn run_with(
     config: &Config,
     secrets: &Secrets,
-    agents: &[String],
-    runtimes: &[String],
-    browsers: &[String],
+    agents: Agents<'_>,
     compose: &dyn Compose,
     http: &dyn Http,
     tailscale: &dyn Tailscale,
 ) -> Vec<Check> {
+    let Agents {
+        all: agents,
+        runtimes,
+        browsers,
+    } = agents;
     let mut checks = alias_checks(config, secrets, http);
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
@@ -265,12 +286,7 @@ fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) -> Vec<Chec
 }
 
 fn short(v: &Value) -> String {
-    let s = v.to_string();
-    if s.len() > 120 {
-        format!("{}…", &s[..120])
-    } else {
-        s
-    }
+    sesh_core::util::truncate(&v.to_string(), 120, "…")
 }
 
 /// The gateway answers on loopback and refuses a request without a token.
@@ -957,6 +973,14 @@ fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_details_never_split_a_character() {
+        let long = Value::String("é".repeat(100));
+        let s = short(&long);
+        assert!(s.ends_with('…') && s.len() <= 120 + '…'.len_utf8(), "{s}");
+        assert_eq!(short(&Value::String("ok".into())), "\"ok\"");
+    }
     use crate::host::fake::{FakeCompose, FakeHttp, FakeTailscale};
 
     fn setup(stub: bool) -> (Config, Secrets) {
