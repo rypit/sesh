@@ -31,7 +31,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: diff
@@ -59,7 +59,7 @@ jobs:
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -81,10 +81,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@v4
       - name: Build the stub model server image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/stub.Dockerfile
@@ -93,7 +93,7 @@ jobs:
           cache-from: type=gha,scope=stub
           cache-to: type=gha,scope=stub,mode=max
       - name: Build the gateway image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/gateway.Dockerfile
@@ -102,7 +102,7 @@ jobs:
           cache-from: type=gha,scope=gateway
           cache-to: type=gha,scope=gateway,mode=max
       - name: Build the executor image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/executor.Dockerfile
@@ -111,7 +111,7 @@ jobs:
           cache-from: type=gha,scope=executor
           cache-to: type=gha,scope=executor,mode=max
       - name: Build the browser image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/browser.Dockerfile
@@ -121,7 +121,7 @@ jobs:
           cache-to: type=gha,scope=browser,mode=max
       # Separate, as only memory_stack runs the real model (specs/011).
       - name: Build the embedding image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/embed.Dockerfile
@@ -129,12 +129,12 @@ jobs:
           outputs: type=docker,dest=/tmp/embed/sesh-embed.tar
           cache-from: type=gha,scope=embed
           cache-to: type=gha,scope=embed,mode=max
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sesh-embed
           path: /tmp/embed/sesh-embed.tar
           retention-days: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sesh-images
           path: /tmp/sesh-*.tar
@@ -166,7 +166,7 @@ jobs:
           - memory_stack
     name: stack (${{ matrix.tests }})
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The stack's images and the debug build need roughly 30 GB. Hosted
       # runners now have far more free, so clean up only when they don't:
       # the cleanup used to take 2-5 minutes per job for under 1 GB.
@@ -199,11 +199,11 @@ jobs:
           sudo mv "$f.new" "$f"
           sudo systemctl restart docker
           docker info --format '{{json .}}' >/dev/null
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sesh-images
           path: /tmp/images
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.tests == 'memory_stack'
         with:
           name: sesh-embed
