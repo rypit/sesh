@@ -4,7 +4,7 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml
 
-.PHONY: check fmt clippy test deny diagram compose-config no-instance-data stack-test
+.PHONY: check fmt clippy test deny diagram compose-config no-instance-data stack-test images
 
 check: fmt clippy test deny diagram compose-config no-instance-data
 
@@ -12,10 +12,10 @@ fmt:
 	cargo fmt --all --check
 
 clippy:
-	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --locked --workspace --all-targets -- -D warnings
 
 test:
-	cargo test --workspace
+	cargo test --locked --workspace
 
 deny:
 	cargo deny check
@@ -41,10 +41,15 @@ no-instance-data:
 	@if git ls-files | grep -E '(^|/)(secrets\.env|litellm\.yaml|sesh\.toml)$$'; then \
 	  echo "instance data is tracked in git; remove it" >&2; exit 1; fi
 
+# The dev images the stack tests use (stub, gateway, executor, browser,
+# embed), or some of them: make images IMAGES="gateway stub".
+IMAGES ?=
+images:
+	scripts/dev-images.sh $(IMAGES)
+
 # STACK_TESTS picks stack tests by exact name, space-separated (CI runs a
 # group per job), e.g.
 #   make stack-test STACK_TESTS="secrets_stack feeds_stack"
 STACK_TESTS ?=
 stack-test:
-	cargo build --workspace
-	cargo test -p sesh-cli --test stack -- --ignored --test-threads=1 $(if $(STACK_TESTS),--exact $(STACK_TESTS))
+	cargo test --locked -p sesh-cli --test stack -- --ignored --test-threads=1 $(if $(STACK_TESTS),--exact $(STACK_TESTS))

@@ -40,8 +40,9 @@ Commands: `make check` runs fmt, clippy, unit tests, cargo-deny, the
 architecture-diagram check, Compose validation and the instance-data
 guard. `make stack-test` starts the stack with the stub model server and
 runs the stack tests (needs Docker and the dev images, built by
-`scripts/dev-images.sh [name...]`: `stub`, `gateway`, `executor`,
-`browser` and `embed`). Run stack tests locally, one at a time
+`make images` (`IMAGES="gateway stub"` for some), which runs
+`scripts/dev-images.sh`: `stub`, `gateway`, `executor`, `browser` and
+`embed`). Run stack tests locally, one at a time
 (`make stack-test STACK_TESTS=memory_stack`); CI is the final check, not
 the loop. In a cloud session, `scripts/dev-images.sh` builds through the
 session's proxy; Docker needs `default-address-pools` of /24s (sesh uses
