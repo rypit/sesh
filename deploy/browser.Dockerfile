@@ -7,9 +7,17 @@
 # logins), and its only network reaches the gateway.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
-RUN apt-get update \
+# Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
+# proxy's CA, for this step only; CI passes none and nothing changes.
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends chromium socat fonts-liberation fonts-noto-color-emoji ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
  && useradd --uid 10001 --create-home --home-dir /home/browser browser \
  && mkdir /profile && chown 10001:10001 /profile
 

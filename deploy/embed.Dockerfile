@@ -12,14 +12,24 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 ARG MODEL=intfloat/multilingual-e5-small
 # Pinned to a commit, and each file by SHA-256 in deploy/embed/model.sha256 (T018).
 ARG MODEL_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
-RUN apt-get update \
+# Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
+# proxy's CA, for this step only; CI passes none and nothing changes.
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY deploy/embed/model.sha256 /model.sha256
-RUN mkdir -p /model/1_Pooling && cd /model \
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    ca=; if [ -f /run/secrets/proxy_ca ]; then ca="--cacert /run/secrets/proxy_ca"; fi; \
+    mkdir -p /model/1_Pooling && cd /model \
  && for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json \
       modules.json sentence_bert_config.json 1_Pooling/config.json model.safetensors; do \
-      curl -fsSL --retry 5 -o "$f" "https://huggingface.co/${MODEL}/resolve/${MODEL_REVISION}/$f"; \
+      curl -fsSL --retry 5 $ca -o "$f" "https://huggingface.co/${MODEL}/resolve/${MODEL_REVISION}/$f"; \
     done \
  && sha256sum config.json tokenizer.json tokenizer_config.json special_tokens_map.json \
       modules.json sentence_bert_config.json 1_Pooling/config.json model.safetensors \

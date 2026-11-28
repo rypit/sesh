@@ -39,9 +39,14 @@ stay identical).
 Commands: `make check` runs fmt, clippy, unit tests, cargo-deny, the
 architecture-diagram check, Compose validation and the instance-data
 guard. `make stack-test` starts the stack with the stub model server and
-runs the stack tests (needs Docker and the dev images:
-`docker build -f deploy/<name>.Dockerfile -t sesh-<name>:dev .` for
-`stub` (tagged `sesh-stub-llm:dev`), `gateway`, `executor` and `browser`).
+runs the stack tests (needs Docker and the dev images, built by
+`scripts/dev-images.sh [name...]`: `stub`, `gateway`, `executor`,
+`browser` and `embed`). Run stack tests locally, one at a time
+(`make stack-test STACK_TESTS=memory_stack`); CI is the final check, not
+the loop. In a cloud session, `scripts/dev-images.sh` builds through the
+session's proxy; Docker needs `default-address-pools` of /24s (sesh uses
+more than Docker's default ~30 networks) and, if Docker Hub answers 429,
+the `mirror.gcr.io` registry mirror.
 `sesh eval` runs the model-eval suite (feature 003); in stub mode,
 `STUB_SCRIPT=pass sesh up` (or `fail`) makes the stub model play the
 suite's scripted conversations.

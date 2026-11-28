@@ -12,7 +12,11 @@ COPY crates/sesh-core/Cargo.toml crates/sesh-core/
 COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
 COPY crates/sesh-gateway/Cargo.toml crates/sesh-gateway/
 COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
-RUN for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
+# A proxy's CA, only for local builds behind one (scripts/dev-images.sh);
+# CI passes none.
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
+    for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
  && cargo build --release -p sesh-stub-llm \
  && rm -rf crates/*/src
 COPY crates ./crates

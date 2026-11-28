@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Builds the dev images (sesh-stub-llm, -gateway, -executor, -browser,
+# -embed) for `make stack-test`. Behind an HTTPS proxy (a cloud session),
+# builds use the host's network and the proxy's CA as a build secret, so
+# cargo, npm, apt and the model download work; elsewhere it is a plain
+# `docker build`. Usage: scripts/dev-images.sh [name...]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+names=("$@")
+[ ${#names[@]} -gt 0 ] || names=(stub gateway executor browser embed)
+args=()
+proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+if [ -n "$proxy" ]; then
+  # HTTPS only: the proxy refuses plain HTTP (405), and apt's http://
+  # mirrors are reached directly over the host's network.
+  args+=(--network host --build-arg "HTTPS_PROXY=$proxy" --build-arg "https_proxy=$proxy")
+  for ca in "${SSL_CERT_FILE:-}" /root/.ccr/ca-bundle.crt; do
+    if [ -n "$ca" ] && [ -f "$ca" ]; then args+=(--secret "id=proxy_ca,src=$ca"); break; fi
+  done
+fi
+for n in "${names[@]}"; do
+  tag="sesh-$n:dev"; [ "$n" = stub ] && tag=sesh-stub-llm:dev
+  echo "== $tag"
+  docker build "${args[@]}" -f "deploy/$n.Dockerfile" -t "$tag" .
+done

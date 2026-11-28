@@ -92,3 +92,25 @@ instead of entering the image. `model.safetensors` is
 ## R7. Recall across stores
 
 **Decision**: nothing is built. The connector's instructions show one `execute` script calling `memory.recall` and `docs.search` together. Scope comes from the token in both, so the stack test checks that Ana's agent gets neither Ben's facts nor his documents (spec US2).
+
+## CI and local results (T018, 2026-11-28)
+
+- All 11 stack tests passed in CI on `19bcdfb`, `memory_stack` among them, with the real model (`SESH_REAL_EMBED=1`). `memory_stack` also passes locally in a cloud session (`scripts/dev-images.sh`, then `make stack-test STACK_TESTS=memory_stack`).
+- `memory_stack` found five real faults on the way, all fixed: fact text in the audit log (only lengths are logged now); recall returning the nearest unrelated facts every turn (the floor and margin of R2); a 0.80 floor that dropped right answers (measured, then 0.75 and 0.05); the any-word fallback matching "the" and "is" (words of 4+ letters only); and near-duplicates merging on meaning alone (shared words are required too).
+- Unrelated fixes the stack tests forced: Docker's default address pools hold about 30 networks, too few for a stack with agents and browsers (a risk for the household too: architecture risk table); Postgres's health check now uses TCP, so it isn't healthy while first-run setup is still running; SearXNG and Paperless listen on IPv4, since hosts without IPv6 refuse `::`.
+- Memory at the end of `memory_stack` (CI, one runtime agent, the real model):
+
+| Container | Memory |
+|---|---|
+| embed | 1.63 GiB |
+| LiteLLM | 0.97 GiB |
+| Infisical | 0.78 GiB |
+| Open WebUI | 0.71 GiB |
+| Paperless | 0.58 GiB |
+| Hermes (one agent) | 0.27 GiB |
+| Postgres | 0.19 GiB |
+| SearXNG | 0.10 GiB |
+| Gateway, three executors, ntfy, Miniflux, three Redis | about 0.1 GiB together |
+| **Total** | **about 5.3 GiB** |
+
+The embedding service is the largest; the model's 8-bit ONNX version would roughly halve it (not done; it would need its own pins).

@@ -75,4 +75,4 @@ description: "Task list for feature 011: memory"
 - [x] T015 `sesh doctor`'s `memory` check (the embedding service answers; no fact is missing its embedding for long).
 - [x] T016 Architecture doc (Mem0 replaced, the embed service, phase 11), the diagram (Mem0 → Memory, embed), README, AGENTS.md.
 - [x] T017 CI: build `sesh-embed:dev`; add `memory_stack` (the matrix guard enforces it).
-- [ ] T018 Record CI results and the model pin in research.md.
+- [x] T018 Record CI results and the model pin in research.md.
