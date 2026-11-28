@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
+- **Amended by**: ADR 0015 (Mem0 was replaced by the gateway's memory store)
 
 ## Context
 

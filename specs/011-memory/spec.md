@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-28
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Proceed with 011 (memory)." Architecture phase 11: the agent's memory provider plugin, backed by the gateway; memory behind the gateway's `memory` connector, scoped per user; recall across stores with documents. Accept: a fact saved in one session is recalled in a later one; user A's agent can't recall user B's facts or documents. Decided with the household (2026-11-28): memories live in the gateway's own database (not Mem0), and embeddings come from a small CPU embedding container in the stack.
 

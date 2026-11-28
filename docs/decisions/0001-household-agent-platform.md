@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
+- **Amended by**: ADR 0013 (the browser is a hardened container, not an sbx microVM); ADR 0015 (memory is in the gateway's database, not Mem0)
 
 ## Context
 

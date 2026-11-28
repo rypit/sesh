@@ -1,8 +1,8 @@
 # 0011. No shared network; each database login bound to its own network
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/008-network-isolation
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/008-network-isolation
 
 ## Context
 

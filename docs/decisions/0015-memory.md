@@ -1,8 +1,9 @@
 # 0015. Memory in the gateway's database, embeddings from a local CPU service
 
-- Status: accepted
-- Date: 2026-11-28
-- Feature: specs/011-memory
+- **Status**: Accepted
+- **Date**: 2026-11-28
+- **Feature**: specs/011-memory
+- **Supersedes / Amends**: ADR 0001 and ADR 0005 (Mem0 as the memory store)
 
 ## Context
 

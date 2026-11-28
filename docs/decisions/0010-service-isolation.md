@@ -1,8 +1,8 @@
 # 0010. A database login and a cache per adopted service
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/007-service-isolation
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/007-service-isolation
 
 ## Context
 

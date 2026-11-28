@@ -1,8 +1,8 @@
 # 0007. Approvals by fingerprint and retry; credentials by one-time form
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/004-secrets-approvals
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/004-secrets-approvals
 
 ## Context
 
@@ -34,6 +34,18 @@ approvals as "abort and replay".
    through an admin endpoint, but never handles a credential value.
 5. **Connectors declare their credentials.** The gateway sends each one
    only to its own connector's upstream.
+
+## Alternatives
+
+- **Resume the paused script after approval** (Code Mode's durable
+  runtime). That keeps state in the untrusted executor, and approvals can
+  take longer than an execution's deadline.
+- **The gateway re-runs the call itself after approval.** It would act
+  without the agent, and the agent would never see the result.
+- **A one-tap approve action in the notification.** It skips reading the
+  details.
+- **OpenBao or Vault for secrets.** New components for the same job;
+  files on disk aren't a secret store.
 
 ## Consequences
 

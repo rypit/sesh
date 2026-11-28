@@ -61,7 +61,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 005 Google and Paperless, with per-user identity ([`specs/005-google-paperless/`](specs/005-google-paperless/)): your mail, calendar and documents, never anyone else's
 - [x] 006 RSS feeds (Miniflux) ([`specs/006-rss-feeds/`](specs/006-rss-feeds/)): feeds per person, added with approval
 - [x] 007 Service isolation ([`specs/007-service-isolation/`](specs/007-service-isolation/)): a database login and a Redis per service
-- [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours (merged; this follow-up finishes its remaining tasks)
+- [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours
 - [x] 009 One agent end to end ([`specs/009-one-agent/`](specs/009-one-agent/)): a Hermes agent in Open WebUI, using everything through the gateway
 - [x] 010 Browser ([`specs/010-browser/`](specs/010-browser/)): reading pages, logging in for you, downloads and uploads, with a live view and takeover inside the chat
 - [x] 011 Memory ([`specs/011-memory/`](specs/011-memory/)): facts recalled across chats, per person and for the household, never anyone else's
@@ -73,9 +73,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 With Docker and Rust installed, no model needed:
 
 ```bash
-docker build -f deploy/stub.Dockerfile -t sesh-stub-llm:dev .
-docker build -f deploy/gateway.Dockerfile -t sesh-gateway:dev .
-docker build -f deploy/executor.Dockerfile -t sesh-executor:dev .
+scripts/dev-images.sh stub gateway executor   # browser and embed too, for those features
 cargo install --path crates/sesh-cli
 sesh init --stub --home 59.91,10.75
 sesh agent add test --connectors search,geo

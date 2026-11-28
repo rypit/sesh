@@ -2,7 +2,9 @@
 
 - **Status**: Proposed | Accepted | Superseded by NNNN
 - **Date**: YYYY-MM-DD
+- **Feature**: (optional) specs/NNN-name
 - **Supersedes / Amends**: (optional) earlier ADRs or constitution version
+- **Amended by**: (optional, added later) the ADRs that changed this one
 
 ## Context
 

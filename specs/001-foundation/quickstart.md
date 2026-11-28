@@ -8,7 +8,7 @@ packaged), Tailscale on the server. Details: [contracts/cli.md](./contracts/cli.
 
 ```bash
 cargo install --path crates/sesh-cli
-docker build -f deploy/stub.Dockerfile -t sesh-stub-llm:dev .
+scripts/dev-images.sh stub gateway executor
 sesh init --stub --admin-email you@example.com
 sesh up
 sesh doctor            # all pass; tailscale-serve may warn

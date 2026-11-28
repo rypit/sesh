@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Bring forward the secret store and approvals (and then resources) before the first agent, since building them doesn't need an agent. Secrets: Infisical, read only by the gateway. Approvals: ntfy, gated calls go to the person's phone, the gateway waits for yes or no. The test approval connector gets a real approve path so the eval's approval task can check both outcomes. A stand-in notification server for the build and CI. Update the roadmap order in the architecture document and README. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

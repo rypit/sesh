@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Feature 007 — service isolation. Every adopted service except the gateway and Miniflux logs in to the shared Postgres as the superuser `sesh`: Open WebUI, LiteLLM, Infisical and Paperless. Any one of them compromised could read or change every database, including the gateway's audit log and Infisical's. Redis is shared by Open WebUI, Infisical and Paperless with one password, so each can read and write the others' data. Give each service its own Postgres login that owns only its own database, as was done for Miniflux, with existing installs migrated in place; isolate Redis per service; add a doctor check; record the threat-model change in an ADR. Read-only Google Docs moves to 008, memory to 009, and so on. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 

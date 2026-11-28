@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-28
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Proceed with 010 (browser). Downloads and uploads should be supported. Browser usage is critical. I don't want to use a one-time link to see the session live and take over, I want that experience integrated into Open WebUI. If an agent uses a browser, I want a small window to show in chat that shows the browser. Clicking it would then launch the browser in a larger window and controls to take over would be shown. When the user closes the browser, its control is returned to the agent." Architecture phase 10: a persistent browser profile per agent, `read(url)` and `login(site)`; accept: `read(url)` returns Markdown and refuses a LAN address, `login(site)` refuses on a lookalike domain, the agent can't read a filled password field, the live window shows the session, takeover pauses the agent and closing returns control, another user can't open the view.
 

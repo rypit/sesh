@@ -427,8 +427,9 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
 
 ## Build vs adopt
 
-sesh builds one service, the gateway, plus a Hermes memory plugin and a
-small browser controller. Everything else is configuration.
+sesh builds one service, the gateway (which also drives the browser,
+ADR 0013), plus a Hermes memory plugin. Everything else is
+configuration.
 
 **1. `sesh-gateway` (Rust)**
 
@@ -504,12 +505,15 @@ small browser controller. Everything else is configuration.
   runs under local workerd and is adopted inside the executor. The
   gateway still enforces approvals itself.
 
-**2. `hermes-memory-sesh` (Python, inside the untrusted agent runtime)**
+**2. `sesh_memory` (Python, inside the untrusted agent runtime)**
 
-- A Hermes memory provider plugin that calls the gateway's `memory`
-  connector with the profile's token.
-- It gives automatic recall and mirrored writes, while keeping the
-  gateway as the only path.
+- A Hermes memory provider plugin (`deploy/hermes/plugins/sesh_memory`,
+  mounted read-only) that calls the gateway's `memory` connector with the
+  agent's token.
+- It recalls related facts before each turn, inside a block marked as
+  untrusted. It offers no tools and writes nothing: agents save and
+  forget through the `memory` connector, so writes are gated and audited
+  like every other call (ADR 0015).
 
 **3. The browser driver, inside the gateway (ADR 0013)**
 
@@ -718,13 +722,13 @@ before or during its phase.
 | `agent-main` tool-calling and memory quality on a ~30B local model | Risk | Benchmark candidate models on real tasks (`sesh eval`); keep prompts and tool docs short | 3 |
 | Code Mode durable runtime (snippets, replay) outside Cloudflare | Resolved | Verified under local workerd; it enforces no CPU limits, so one executor per agent and gateway-enforced deadlines | 2 |
 | Hermes skill writing still works with file and terminal tools off | Open question | Phase 9 runs Hermes with every built-in toolset off, skills included (specs/009 research.md R12); verify the skills tool writes only inside the profile's skills folder before turning it on | 12 |
-| Hermes memory provider interface fits a gateway-backed plugin | Open question | Read the provider ABC; prototype against the `memory` connector | 11 |
+| Hermes memory provider interface fits a gateway-backed plugin | Resolved | The plugin implements Hermes's `MemoryProvider` (prefetch only, no tools) and calls the `memory` connector (specs/011 research.md R5) | 11 |
 | Hermes hides MCP tools behind its tool-search bridge, and parks an MCP server it can't reach at start | Resolved | `tools.tool_search.enabled: off`; the runtime starts after the gateway is healthy and is restarted with it (specs/009 R12) | 9 |
-| Browser server choice (Auto Browser, easi.run, Nod, or build) | Open question | Vet code and isolation; confirm CDP fill and field-read blocking | 10 |
-| Paperless built-in AI covers semantic search | Open question | Check the current release; add Paperless-AI only if needed | 5 |
+| Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
+| Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
 | Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009) | 6 |
 | A compromised adopted service reads or changes other services' data or the audit log | Risk | A Postgres login per service owning only its database; a Redis per service; doctor's `db-isolation` (ADR 0010) | 7 |
-| A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; none needed so far (`vector` will be, for memory) | 7, 11 |
+| A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; `vector`, for memory, is created by `deploy/postgres/gateway.sql` (feature 011) | 7, 11 |
 | Prompt injection via email, pages, documents or other agents | Risk | Untrusted labels, approvals, domain-pinned login, egress guard, audit alerts | 4–13 |
 | Stale facts accumulate | Risk | Near-duplicates update; `sesh memory forget`; a per-user editing page later | 11 |
 | Docker's default address pools hold about 30 networks; sesh uses one per pair, plus 3–4 per agent | Risk | Set Docker's `default-address-pools` to /24s (CI does); decide in 012 whether sesh assigns subnets itself or `sesh doctor` checks the pools | 12 |
@@ -746,7 +750,7 @@ before or during its phase.
 - [Hermes Agent: Open WebUI integration](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/messaging/open-webui)
 - [Hermes Agent: memory providers](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory-providers)
 - [Hermes Agent: A2A](https://hermes-agent.nousresearch.com/docs/user-guide/messaging/a2a)
-- [Mem0 (PyPI)](https://pypi.org/project/mem0ai/2.0.0/)
+- [Mem0 (PyPI)](https://pypi.org/project/mem0ai/2.0.0/) (considered for memory; replaced by the gateway's store, ADR 0015)
 - [Infisical](https://github.com/Infisical/infisical)
 - [ntfy](https://github.com/binwiederhier/ntfy) · [ntfy docs](https://docs.ntfy.sh)
 - [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) · [Paperless-AI](https://github.com/clusterzx/paperless-ai)

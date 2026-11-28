@@ -1,8 +1,8 @@
 # 0012. Hermes as the agent runtime, reaching only the gateway
 
-- Status: accepted
-- Date: 2026-11-27
-- Feature: specs/009-one-agent
+- **Status**: Accepted
+- **Date**: 2026-11-27
+- **Feature**: specs/009-one-agent
 
 ## Context
 
