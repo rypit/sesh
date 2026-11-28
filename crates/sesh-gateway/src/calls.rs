@@ -73,12 +73,8 @@ pub async fn handle_from(
         execution: None,
         connector: Some(connector.clone()).filter(|c| !c.is_empty()),
         method: Some(method.clone()).filter(|m| !m.is_empty()),
-        // Memory text is about people: only its length is audited (FR-012).
-        args_summary: if connector == "memory" {
-            crate::connectors::memory::audit_summary(&args)
-        } else {
-            summarize(&args)
-        },
+        // No content, for any connector: lengths, ids and hosts (ADR 0016).
+        args_summary: summarize(&args),
         outcome: "refused",
         reason: None,
     };
@@ -257,7 +253,7 @@ pub async fn handle_from(
             }
             Err(e) => {
                 entry.outcome = "failed";
-                entry.reason = Some(e.clone());
+                entry.reason = Some(crate::redact::reason(&e));
                 Err((502, e))
             }
         }

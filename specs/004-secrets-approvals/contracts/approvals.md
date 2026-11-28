@@ -14,12 +14,15 @@ expired".
 
 ## To the person (ntfy)
 
+Content-free (ADR 0016): the notification names the agent and the
+method; the values are only on the approval page.
+
 `POST http://ntfy/<topic>` as `sesh-gateway`, with this JSON:
 
 ```json
 {"topic": "<topic>",
- "title": "Approve: <agent> — <method description>",
- "message": "<shown_text>",
+ "title": "Approve: <agent> wants to run <connector>.<method>",
+ "message": "Agent <agent> wants to run <connector>.<method>. Tap to review.",
  "priority": 4,
  "actions": [{"action": "view", "label": "Review", "url": "<base>/approve/<id>#<secret>", "clear": true}]}
 ```

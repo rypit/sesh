@@ -169,8 +169,10 @@ and the audit log.
 
 - Purchases, sends, deletes, settings changes and first logins to a new
   site pause the execution.
-- The gateway writes the approval text itself and sends it via ntfy,
-  with a one-time link to approve or deny (ADR 0007).
+- The gateway writes the approval text itself and shows it on the
+  approval page. The ntfy notification is content-free: it names the
+  agent and the method, with a one-time link to the page to approve or
+  deny (ADR 0007, ADR 0016).
 - Household actions notify both users. Personal actions notify only the
   owner.
 
@@ -188,9 +190,11 @@ and the audit log.
 
 - Every call records:
   - agent, user, connector and method;
-  - a redacted argument summary;
+  - an argument summary without content: strings as their length,
+    except ids, choices, site and feed names and dates; URLs as their
+    host (ADR 0016);
   - approval decisions;
-  - the result, or the refusal reason.
+  - the result, or the refusal reason (cut to 120 characters).
 - The table is insert-only, and agents can't read it.
 - Repeated refusals or bursts trigger an ntfy alert.
 

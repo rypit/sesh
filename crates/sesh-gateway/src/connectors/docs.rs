@@ -672,10 +672,8 @@ pub async fn call(
                     .send(&crate::notify::Note {
                         topic: scope.topic.clone(),
                         title: "New household document".into(),
-                        message: format!(
-                            "\"{}\" was filed to the household's documents.",
-                            title.chars().take(200).collect::<String>()
-                        ),
+                        // Content-free (ADR 0016): no title.
+                        message: "A document was filed to the household's documents.".into(),
                         link: String::new(),
                     })
                     .await;

@@ -566,8 +566,9 @@ pub async fn gate(
     }
     let note = Note {
         topic: ask.topic.to_string(),
+        // Content-free (ADR 0016): the values stay on the approval page.
         title: format!("Approve: {} wants to run {call}", ask.agent),
-        message: r.shown_text.clone(),
+        message: format!("Agent {} wants to run {call}. Tap to review.", ask.agent),
         link: format!(
             "{}/approve/{}#{secret}",
             limits.base_url.trim_end_matches('/'),
@@ -757,6 +758,16 @@ mod tests {
             n.sent()[0]
                 .link
                 .starts_with(&format!("http://127.0.0.1:7002/approve/{}#", r.id))
+        );
+        // ADR 0016: the push is content-free; the values are on the page.
+        let m = &n.sent()[0].message;
+        assert!(
+            m.ends_with("wants to run testgate.act. Tap to review."),
+            "{m}"
+        );
+        assert!(
+            !m.contains("hi") && r.shown_text.contains("note: \"hi\""),
+            "{m}"
         );
         // Re-running while pending: the same request, no second notification.
         assert_eq!(
