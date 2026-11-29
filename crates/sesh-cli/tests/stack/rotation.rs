@@ -97,6 +97,15 @@ impl Stack {
     /// stack test's own proof that its service still works. The guard
     /// test reads the names from these calls.
     pub(crate) fn rotate_each(&self, env: &[(&str, &str)], names: &[&str], check: impl Fn(&str)) {
+        // Settle the stack first: a rotation runs `sesh up`, which would
+        // also apply any change the test made before (a removed user's
+        // channel, an agent's orphan), and SC-004 counts only the secret's.
+        let up = self.sesh_env(env, &["up"]);
+        assert!(
+            up.status.success(),
+            "{}",
+            String::from_utf8_lossy(&up.stderr)
+        );
         for name in names {
             self.rotate(env, name);
             check(name);
