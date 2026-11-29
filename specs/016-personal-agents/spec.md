@@ -81,10 +81,10 @@ The operator links a person to their Open WebUI account by email, and can see ea
 ### Edge Cases
 
 - **A person's Open WebUI account is deleted or recreated:** the next `sesh up` resolves the email again. A chat from the old account id is refused.
-- **Two Open WebUI accounts with one email:** Open WebUI doesn't allow that. If it ever appears, the link is refused as ambiguous.
+- **Two Open WebUI accounts with one email:** Open WebUI doesn't allow that. If it ever appears, `sesh up` leaves the user unresolved and reports the link as ambiguous.
 - **A person renamed in Open WebUI:** the link is by account id, so names don't matter.
 - **An agent changes owner:** remove it and add it again, as today. Access follows the new owner on the next `sesh up`.
-- **A user removed while they own agents:** refused, as today.
+- **A user removed while they own agents:** refused, naming the agents to remove first. Today removal goes ahead and leaves the agents without an owner.
 - **The relay can't check a chat:** the gateway can't read the links, or the header can't be verified. The chat is refused, never let through.
 - **Open WebUI shows a model anyway** (a cached list, or an admin view): the relay's check still refuses the chat. The model list is a convenience; the relay is the boundary.
 
@@ -110,7 +110,7 @@ The operator links a person to their Open WebUI account by email, and can see ea
 **Agents**
 
 - **FR-007**: `sesh agent add` MUST require `--owner`. A personal agent MAY have a runtime: the guard against personal runtimes is removed, in `sesh agent add` and in `sesh up`.
-- **FR-008**: Removing a user who still owns agents stays refused.
+- **FR-008**: Removing a user who still owns agents MUST be refused, naming those agents.
 
 **Checks**
 

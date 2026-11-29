@@ -11,7 +11,7 @@
   - made on the owner's approval page (Always allow, Always deny) or through the gateway's admin API, which `sesh policy` uses (R5);
   - always the agent's owner's. Agents are personal; this feature comes after multi-user support (#25).
 - **The approval card in Open WebUI:** the relay adds a card embed for each request asked during a chat reply. The card is the request's own page in compact form, through a grant bound to the user (R6).
-- **Constitution:** principle V amended (1.5.0), plus ADR 0022 (R8).
+- **Constitution:** principle V amended (1.5.0), plus ADR 0023 (R8).
 
 **Depends on**: multi-user support (#25): owners linked to Open WebUI accounts, the relay's owner check, and personal runtimes. Household agents are deferred.
 
@@ -80,7 +80,7 @@ crates/sesh-gateway/src/relay.rs                # card embeds
 deploy/postgres/gateway.sql                     # policy_rules, approval_cards, grants
 crates/sesh-cli/src/policy.rs, main.rs          # sesh policy list|allow|deny|revoke
 crates/sesh-cli/tests/stack/{gateway,secrets_google,browser,agent,isolation}.rs
-.specify/memory/constitution.md, docs/decisions/0022-standing-rules.md
+.specify/memory/constitution.md, docs/decisions/0023-standing-rules.md
 docs/architecture/solutions-architecture.md, AGENTS.md, README.md
 ```
 

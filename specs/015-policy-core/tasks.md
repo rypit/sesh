@@ -12,7 +12,7 @@ description: "Task list for feature 015: policy core"
 
 ## Phase 1: Setup
 
-- [ ] T001 Amend constitution principle V in `.specify/memory/constitution.md` (version 1.5.0, with a sync report), per research R8. Write ADR `docs/decisions/0022-standing-rules.md`, covering:
+- [ ] T001 Amend constitution principle V in `.specify/memory/constitution.md` (version 1.5.0, with a sync report), per research R8. Write ADR `docs/decisions/0023-standing-rules.md`, covering:
   - rules, and who makes them;
   - precedence;
   - uploads never standing;
