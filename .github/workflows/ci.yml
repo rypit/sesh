@@ -87,7 +87,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/stub.Dockerfile
+          file: deploy/sesh.Dockerfile
+          target: stub
           tags: sesh-stub-llm:dev
           outputs: type=docker,dest=/tmp/sesh-stub-llm.tar
           cache-from: type=gha,scope=stub
@@ -96,7 +97,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/gateway.Dockerfile
+          file: deploy/sesh.Dockerfile
+          target: gateway
           tags: sesh-gateway:dev
           outputs: type=docker,dest=/tmp/sesh-gateway.tar
           cache-from: type=gha,scope=gateway
@@ -105,7 +107,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/executor.Dockerfile
+          file: deploy/sesh.Dockerfile
+          target: executor
           tags: sesh-executor:dev
           outputs: type=docker,dest=/tmp/sesh-executor.tar
           cache-from: type=gha,scope=executor

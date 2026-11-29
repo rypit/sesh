@@ -20,6 +20,12 @@ if [ -n "$proxy" ]; then
 fi
 for n in "${names[@]}"; do
   tag="sesh-$n:dev"; [ "$n" = stub ] && tag=sesh-stub-llm:dev
+  # sesh's own images are targets of one Dockerfile, sharing one Rust
+  # build (#37); the browser and the embedding model have their own.
+  case "$n" in
+    stub | gateway | executor) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
+    *) file=(-f "deploy/$n.Dockerfile") ;;
+  esac
   echo "== $tag"
-  docker build "${args[@]}" -f "deploy/$n.Dockerfile" -t "$tag" .
+  docker build "${args[@]}" "${file[@]}" -t "$tag" .
 done
