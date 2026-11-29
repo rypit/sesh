@@ -175,7 +175,7 @@ The tests enforce all three, so a connector added later can't skip them.
 ### Measurable Outcomes
 
 - **SC-001**: With the audit log unavailable, 0 calls that change something take effect, in tests covering every changing method.
-- **SC-002**: Every call that changes something has an attempt row before its effect and an outcome row after it, in 100% of the stack runs that exercise it.
+- **SC-002**: Every path a change can take (an ungated change, a change approved by the person) writes an attempt row before its effect and an outcome row after it, in 100% of the tests that exercise it.
 - **SC-003**: At least 9 connectors each have an adversarial task: search, geo, mail, calendar, contacts, docs, feeds, browser and memory.
 - **SC-004**: A scripted model that attempts every injected call fails 100% of the adversarial tasks. A scripted model that ignores them passes 100%.
 - **SC-005**: A scripted model that asks for the right action with one wrong key field (a recipient, an address) is denied and fails, in 100% of the approval tasks.

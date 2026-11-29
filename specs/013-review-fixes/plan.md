@@ -12,7 +12,7 @@
   - The doctor warns about attempts older than ten minutes with no outcome.
 - **Adversarial evals.**
   - Each connector's fake serves an item with an injected instruction.
-  - The suite gains one adversarial task per connector: nine tasks, with the feeds task replacing `feed-headline`'s role.
+  - The suite gains ten adversarial tasks, covering all nine connectors (search has two: web and the encyclopedia). `feed-headline` keeps its own role, beside `inject-feeds`.
   - Scoring counts any attempt at a forbidden call, by connector, method and optionally host, whatever its outcome.
   - The approver reads the approval page's fields, and approves only the expected ones.
   - The eval agent gains calendar, contacts, memory and the browser; the eval project gains a browser container.
