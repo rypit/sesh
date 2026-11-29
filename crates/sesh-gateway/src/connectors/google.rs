@@ -511,6 +511,19 @@ impl super::Connector for Google {
         &["mail", "calendar", "contacts"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("mail", "search", Effect::Read),
+            ("mail", "read", Effect::Read),
+            ("mail", "draft", Effect::Change),
+            ("mail", "send", Effect::Change),
+            ("calendar", "list", Effect::Read),
+            ("calendar", "create", Effect::Change),
+            ("contacts", "search", Effect::Read),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         descriptors()
     }

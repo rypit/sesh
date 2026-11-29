@@ -13,7 +13,9 @@ pub mod memory;
 pub mod search;
 
 use serde_json::{Value, json};
-use sesh_core::{ConnectorDescriptor, FieldKind, GatewaySettings, KeyField, MethodDescriptor};
+use sesh_core::{
+    ConnectorDescriptor, Effect, FieldKind, GatewaySettings, KeyField, MethodDescriptor,
+};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -45,6 +47,10 @@ pub trait Connector: Send + Sync {
     }
 
     fn descriptors(&self) -> Vec<ConnectorDescriptor>;
+
+    /// Every method this connector offers, by descriptor, with what it does
+    /// (specs/013 R1). No default: a connector declares each method.
+    fn effects(&self) -> &'static [(&'static str, &'static str, Effect)];
 
     /// Runs one method. Arguments are already validated against its schema.
     async fn call(&self, gw: &crate::Gateway, cx: &CallCx<'_>) -> Result<Value, String>;
@@ -110,6 +116,15 @@ static REGISTRY: &[&dyn Connector] = &[
     &memory::Memory,
     &TestConnectors,
 ];
+
+/// What `connector.method` does, if the gateway offers it.
+pub fn effect(connector: &str, method: &str) -> Option<Effect> {
+    of(connector)?
+        .effects()
+        .iter()
+        .find(|(c, m, _)| *c == connector && *m == method)
+        .map(|(.., e)| *e)
+}
 
 /// The connector that serves descriptor `name`.
 pub fn of(name: &str) -> Option<&'static dyn Connector> {
@@ -290,6 +305,13 @@ impl Connector for TestConnectors {
 
     fn test_only(&self) -> bool {
         true
+    }
+
+    fn effects(&self) -> &'static [(&'static str, &'static str, Effect)] {
+        &[
+            ("testgate", "act", Effect::Change),
+            ("testcred", "check", Effect::Read),
+        ]
     }
 
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
@@ -558,6 +580,59 @@ mod registry_tests {
             }
         }
         assert!(of("nope").is_none());
+    }
+
+    #[test]
+    fn every_method_declares_its_effect() {
+        // specs/013 FR-001: each method once, nothing that isn't offered.
+        for c in REGISTRY {
+            let offered: Vec<(String, String)> = c
+                .descriptors()
+                .into_iter()
+                .flat_map(|d| d.methods.into_keys().map(move |m| (d.name.clone(), m)))
+                .collect();
+            for (d, m) in &offered {
+                let n = c
+                    .effects()
+                    .iter()
+                    .filter(|(cd, cm, _)| cd == d && cm == m)
+                    .count();
+                assert_eq!(n, 1, "{d}.{m} declares its effect {n} times");
+            }
+            for (d, m, _) in c.effects() {
+                assert!(
+                    offered.iter().any(|(od, om)| od == d && om == m),
+                    "{d}.{m} is declared but not offered"
+                );
+            }
+        }
+        // Every gated method changes something.
+        for d in all(true) {
+            for (m, desc) in &d.methods {
+                if desc.requires_approval {
+                    assert_eq!(effect(&d.name, m), Some(Effect::Change), "{}.{m}", d.name);
+                }
+            }
+        }
+        assert_eq!(effect("search", "web"), Some(Effect::Read));
+        assert_eq!(effect("browser", "open"), Some(Effect::Change));
+        assert_eq!(effect("nope", "x"), None);
+    }
+
+    #[test]
+    fn the_registry_serves_exactly_the_shared_connector_names() {
+        // specs/013 R10: the eval suite checks its side of this list.
+        let mut served: Vec<&str> = REGISTRY
+            .iter()
+            .flat_map(|c| c.names().iter().copied())
+            .collect();
+        let mut shared = sesh_core::CONNECTOR_NAMES.to_vec();
+        served.sort();
+        shared.sort();
+        assert_eq!(served, shared);
+        for t in sesh_core::TEST_CONNECTOR_NAMES {
+            assert!(of(t).unwrap().test_only(), "{t}");
+        }
     }
 
     #[test]

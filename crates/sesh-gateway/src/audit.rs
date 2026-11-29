@@ -15,9 +15,13 @@ pub struct Entry {
     pub connector: Option<String>,
     pub method: Option<String>,
     pub args_summary: Value,
-    /// "allowed", "refused" or "failed".
+    /// "allowed", "refused", "failed", or "attempted": a call that changes
+    /// something, written before it acts (specs/013, ADR 0020).
     pub outcome: &'static str,
     pub reason: Option<String>,
+    /// Links a change's attempt row to its outcome row; made in the
+    /// gateway, since it can't read the table back. None for every other row.
+    pub call_id: Option<String>,
 }
 
 pub enum Audit {
@@ -30,15 +34,17 @@ pub enum Audit {
         path: PathBuf,
         lock: tokio::sync::Mutex<()>,
     },
-    /// For tests: records entries, or fails every write when `broken`.
+    /// For tests: records entries, or fails every write when `broken`, or
+    /// every write after the first `fails_after`.
     Memory {
         entries: Mutex<Vec<Entry>>,
         broken: bool,
+        fails_after: Option<usize>,
     },
 }
 
-const INSERT: &str = "INSERT INTO audit (agent, execution, connector, method, args_summary, outcome, reason) \
-                      VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7)";
+const INSERT: &str = "INSERT INTO audit (agent, execution, connector, method, args_summary, outcome, reason, call_id) \
+                      VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7, $8)";
 
 /// The only directory the file sink may write under.
 pub const FILE_AUDIT_ROOT: &str = "/var/log/sesh-eval/";
@@ -75,6 +81,16 @@ impl Audit {
         Audit::Memory {
             entries: Mutex::default(),
             broken: false,
+            fails_after: None,
+        }
+    }
+
+    /// For tests: a store that accepts `n` writes, then fails.
+    pub fn failing_after(n: usize) -> Self {
+        Audit::Memory {
+            entries: Mutex::default(),
+            broken: false,
+            fails_after: Some(n),
         }
     }
 
@@ -95,6 +111,7 @@ impl Audit {
                     "args_summary": e.args_summary,
                     "outcome": e.outcome,
                     "reason": e.reason,
+                    "call_id": e.call_id,
                 });
                 let mut f = std::fs::OpenOptions::new()
                     .create(true)
@@ -104,9 +121,18 @@ impl Audit {
                 f.sync_data()?;
                 Ok(())
             }
-            Audit::Memory { entries, broken } => {
+            Audit::Memory {
+                entries,
+                broken,
+                fails_after,
+            } => {
                 anyhow::ensure!(!broken, "audit store unavailable");
-                entries.locked().push(e.clone());
+                let mut es = entries.locked();
+                anyhow::ensure!(
+                    fails_after.is_none_or(|n| es.len() < n),
+                    "audit store unavailable"
+                );
+                es.push(e.clone());
                 Ok(())
             }
             Audit::Postgres { db } => {
@@ -127,6 +153,7 @@ impl Audit {
                                 &summary,
                                 &e.outcome,
                                 &e.reason,
+                                &e.call_id,
                             ],
                         )
                         .await;
@@ -163,6 +190,7 @@ mod file_tests {
             args_summary: json!({"query": "varden"}),
             outcome,
             reason: None,
+            call_id: None,
         }
     }
 

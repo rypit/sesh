@@ -10,16 +10,16 @@ description: "Task list for feature 013: review fixes"
 
 ## Phase 1: Setup
 
-- [ ] T001 Migration in `deploy/postgres/gateway.sql`: `audit` gains `call_id`, and the outcome check gains `attempted` (`ADD COLUMN IF NOT EXISTS`, then drop and re-add the check), per data-model.md `Audit entry.call_id` and `Audit entry.outcome`. The grants are unchanged: INSERT only.
-- [ ] T002 [P] Unit test first, then `sesh_core::Effect` (`Read`, `Change`) and `sesh_core::CONNECTOR_NAMES`, in `crates/sesh-core/src/lib.rs`.
+- [x] T001 Migration in `deploy/postgres/gateway.sql`: `audit` gains `call_id`, and the outcome check gains `attempted` (`ADD COLUMN IF NOT EXISTS`, then drop and re-add the check), per data-model.md `Audit entry.call_id` and `Audit entry.outcome`. The grants are unchanged: INSERT only.
+- [x] T002 [P] Unit test first, then `sesh_core::Effect` (`Read`, `Change`) and `sesh_core::CONNECTOR_NAMES`, in `crates/sesh-core/src/lib.rs`.
 
 ## Phase 2: Foundational
 
-- [ ] T003 Unit tests first, then a required `Connector::effects()` in `crates/sesh-gateway/src/connectors/mod.rs`, implemented by every connector per research.md R1's table, per data-model.md `Method effect.effect`. Registry tests:
+- [x] T003 Unit tests first, then a required `Connector::effects()` in `crates/sesh-gateway/src/connectors/mod.rs`, implemented by every connector per research.md R1's table, per data-model.md `Method effect.effect`. Registry tests:
   - each descriptor method is listed exactly once;
   - nothing is listed that isn't offered;
   - the registry's names equal `CONNECTOR_NAMES`.
-- [ ] T004 Unit tests first, then `Entry.call_id` and the outcome `attempted` in `crates/sesh-gateway/src/audit.rs`, written by all three sinks (Postgres, file, memory), per data-model.md `Audit entry.call_id`.
+- [x] T004 Unit tests first, then `Entry.call_id` and the outcome `attempted` in `crates/sesh-gateway/src/audit.rs`, written by all three sinks (Postgres, file, memory), per data-model.md `Audit entry.call_id`.
 
 ## Phase 3: US1, nothing changes without a record (P1) 🎯 MVP
 
@@ -27,13 +27,13 @@ description: "Task list for feature 013: review fixes"
 
 **Independent test**: With the audit log failing, no change acts. With only the outcome row failing, the change acts, and the agent is told it wasn't recorded.
 
-- [ ] T005 [US1] Unit tests first, then in `crates/sesh-gateway/src/calls.rs`, for a method whose effect is `Change`, once it has passed the gate:
+- [x] T005 [US1] Unit tests first, then in `crates/sesh-gateway/src/calls.rs`, for a method whose effect is `Change`, once it has passed the gate:
   - write the attempt row with a fresh `call_id`, and if it fails, answer 503 with nothing run;
   - `execute`;
   - write the outcome row with that `call_id`, and if that fails, answer 500 with "was done, but couldn't be recorded", or "failed, and couldn't be recorded", and no result.
 
   Reads, refusals and delivered outcomes are unchanged. Tests use the memory audit sink, failing on the first or the second write. They cover a read, an ungated change (`memory.remember`) and a gated one (SC-002), and check that the eval's scorer doesn't count an `attempted` row as a run (FR-005).
-- [ ] T006 [US1] Unit tests first, then `calls::run_approved`: decision row, attempt row, outcome row. If the attempt write fails, the outcome is "Refused: the audit log is unavailable; nothing was done", and nothing runs.
+- [x] T006 [US1] Unit tests first, then `calls::run_approved`: decision row, attempt row, outcome row. If the attempt write fails, the outcome is "Refused: the audit log is unavailable; nothing was done", and nothing runs.
 - [ ] T007 [US1] Unit tests first, then `sesh doctor`'s `audit-unfinished` check in `crates/sesh-cli/src/doctor/mod.rs`. It warns about attempts older than ten minutes with no outcome, using contracts/audit.md's query, and is tested with `FakeCompose`.
 - [ ] T008 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/gateway.rs` (`gateway_stack`):
   - a change leaves an `attempted` row and an outcome row with the same `call_id`. The change is alice's `testgate.act`, approved through the page; since 012 it runs on approval, through `run_approved`;

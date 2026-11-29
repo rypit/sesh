@@ -763,6 +763,15 @@ impl super::Connector for Feeds {
         &["feeds"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("feeds", "list", Effect::Read),
+            ("feeds", "latest", Effect::Read),
+            ("feeds", "add", Effect::Change),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

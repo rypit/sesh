@@ -125,6 +125,15 @@ impl super::Connector for Geo {
         &["geo"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("geo", "forecast", Effect::Read),
+            ("geo", "geocode", Effect::Read),
+            ("geo", "nearby", Effect::Read),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<sesh_core::ConnectorDescriptor> {
         vec![super::connector(
             "geo",

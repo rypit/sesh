@@ -284,6 +284,7 @@ async fn audit(gw: &Gateway, agent: &str, what: &str, reason: &str) {
             args_summary: json!({}),
             outcome: "allowed",
             reason: Some(reason.into()),
+            call_id: None,
         })
         .await;
 }

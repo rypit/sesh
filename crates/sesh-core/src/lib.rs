@@ -230,6 +230,26 @@ pub struct MethodDescriptor {
     pub done_word: Option<String>,
 }
 
+/// What a method does (specs/013, ADR 0020): a change is audited before it
+/// acts and again after; a read is audited once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Read,
+    Change,
+}
+
+/// Every connector name the gateway offers (#31, specs/013 R10). The
+/// gateway's registry must serve exactly these, and the eval suite must
+/// cover each with an adversarial task, so a new connector fails one test
+/// or the other until both are done.
+pub const CONNECTOR_NAMES: &[&str] = &[
+    "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
+    "testgate", "testcred",
+];
+
+/// Connectors only test stacks have; no eval covers them.
+pub const TEST_CONNECTOR_NAMES: &[&str] = &["testgate", "testcred"];
+
 /// One argument an approval page shows first (specs/012 data-model.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeyField {

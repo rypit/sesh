@@ -88,6 +88,7 @@ async fn audit(
             args_summary: json!({}),
             outcome,
             reason: Some(reason),
+            call_id: None,
         })
         .await
         .is_ok()
@@ -616,6 +617,7 @@ mod tests {
         g.audit = Audit::Memory {
             entries: Default::default(),
             broken: true,
+            fails_after: None,
         };
         let gw = Arc::new(g);
         let r = ask_act(&gw, json!({"note": "x"})).await;
