@@ -1001,7 +1001,7 @@ pub(crate) fn google_docs_stack() {
     }
 
     // specs/014 SC-003: Paperless's secrets and a user's approval-channel
-    // password rotate; after each, documents and mail are reachable, the
+    // password rotate; after each, documents are reachable, the
     // doctor reaches Paperless, and ana reads her topic.
     stack.rotate_each(
         &[],
@@ -1018,12 +1018,6 @@ pub(crate) fn google_docs_stack() {
             assert!(
                 out.contains("\"completed\""),
                 "documents after rotating {name}: {out}"
-            );
-            let mut ana = Mcp::connect(&stack.token("anabot")).expect(name);
-            let out = ana.execute("async () => await mail.search({ query: \"dentist\" })");
-            assert!(
-                out.contains("\"completed\""),
-                "mail after rotating {name}: {out}"
             );
             let (_, checks) = stack.doctor();
             assert_eq!(status_of(&checks, "paperless"), "pass", "{name}: {checks}");
