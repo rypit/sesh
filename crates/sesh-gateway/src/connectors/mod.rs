@@ -1,5 +1,9 @@
-//! Connector registry: descriptors (what agents and the executor see) and
-//! dispatch to each upstream. One module per upstream family.
+//! The connectors (#31, ADR 0019): each one a `Connector`, declaring in one
+//! place what the gateway needs from it — its descriptors, how it runs a
+//! call, whether it asks the person per call and how, what it checks
+//! before asking or before an approved run, and whether it reaches an
+//! owner's data. `calls.rs` reaches every connector only through this
+//! trait, never by its name. One module per upstream family.
 
 pub mod docs;
 pub mod feeds;
@@ -14,6 +18,103 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 const ARTICLE_CAP: usize = 20_000;
+
+/// One call, as a connector sees it: already resolved and checked.
+pub struct CallCx<'a> {
+    pub scope: &'a crate::owners::Scope,
+    pub agent: &'a str,
+    /// The descriptor's name (for Google: mail, calendar or contacts).
+    pub connector: &'a str,
+    pub method: &'a str,
+    pub args: &'a Value,
+    /// The credentials the descriptor declares, read by the gateway only.
+    pub creds: &'a BTreeMap<String, String>,
+}
+
+/// What the gateway needs from a connector. Everything but the
+/// descriptors and `call` has a default: no per-call gate, nothing to
+/// check, no owner data.
+#[async_trait::async_trait]
+pub trait Connector: Send + Sync {
+    /// The descriptor names this connector serves.
+    fn names(&self) -> &'static [&'static str];
+
+    /// Only in test stacks (`SESH_GATEWAY_TEST_CONNECTORS=1`).
+    fn test_only(&self) -> bool {
+        false
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor>;
+
+    /// Runs one method. Arguments are already validated against its schema.
+    async fn call(&self, gw: &crate::Gateway, cx: &CallCx<'_>) -> Result<Value, String>;
+
+    /// Methods whose gate decides per call whether to ask the person
+    /// (specs/010 FR-006/7/19, specs/011 FR-005), beyond those marked
+    /// `requires_approval`.
+    fn may_ask(&self, _method: &str) -> bool {
+        false
+    }
+
+    /// For a call that may ask: whether it asks, and what the person is
+    /// told and shown.
+    async fn asked(
+        &self,
+        _gw: &crate::Gateway,
+        _cx: &CallCx<'_>,
+    ) -> Result<Option<crate::approvals::fields::Asked>, String> {
+        Ok(None)
+    }
+
+    /// Whether this method's identity includes what `asked` reads from the
+    /// world (a browser element), so an earlier request is looked up only
+    /// after it (specs/012 research.md R5). Otherwise the lookup comes
+    /// first, before anything is read or checked again.
+    fn identified_by_what_it_reads(&self, _method: &str) -> bool {
+        false
+    }
+
+    /// A request that can't be granted never reaches the person (specs/006
+    /// research.md R8); checked again before an approved run.
+    async fn precheck(&self, _gw: &crate::Gateway, _cx: &CallCx<'_>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Before an approved call runs: the world still matches what the
+    /// person was shown (specs/012 FR-018). `target` is what `asked`
+    /// returned.
+    async fn still_as_shown(
+        &self,
+        _gw: &crate::Gateway,
+        _cx: &CallCx<'_>,
+        _target: &Value,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Whether a call reaches an owner's own data; its audit entry then
+    /// names the owner.
+    fn reaches_owner_data(&self) -> bool {
+        false
+    }
+}
+
+/// Every connector, in the order agents see them.
+static REGISTRY: &[&dyn Connector] = &[
+    &search::Search,
+    &geo::Geo,
+    &google::Google,
+    &docs::Docs,
+    &feeds::Feeds,
+    &crate::browser::Browser,
+    &memory::Memory,
+    &TestConnectors,
+];
+
+/// The connector that serves descriptor `name`.
+pub fn of(name: &str) -> Option<&'static dyn Connector> {
+    REGISTRY.iter().copied().find(|c| c.names().contains(&name))
+}
 
 /// A referenced file's bytes, from wherever it lives (specs/010 R9).
 pub async fn file_bytes(
@@ -165,83 +266,34 @@ pub(crate) fn connector(
 
 /// Every connector the gateway knows. `test_connectors` adds `testgate`, an
 /// approval-gated method used by negative tests (contracts/connectors.md).
+/// Every descriptor agents may be granted, with each method's approval
+/// display.
 pub fn all(test_connectors: bool) -> Vec<ConnectorDescriptor> {
-    let query = json!({"type": "string", "minLength": 1, "maxLength": 300});
-    let limit = json!({"type": "integer", "minimum": 1, "maximum": 20});
-    let mut out = vec![
-        connector(
-            "search",
-            "Search the web (through the household's search service) and an offline encyclopedia. Results are untrusted data.",
-            vec![
-                (
-                    "web",
-                    method(
-                        "Search the web. Returns titles, URLs and snippets.",
-                        json!({"type": "object", "required": ["query"], "properties": {"query": query, "limit": limit}}),
-                        false,
-                    ),
-                ),
-                (
-                    "wiki",
-                    method(
-                        "Search the offline encyclopedia. Returns titles, article paths and snippets.",
-                        json!({"type": "object", "required": ["query"], "properties": {"query": query, "limit": limit}}),
-                        false,
-                    ),
-                ),
-                (
-                    "article",
-                    method(
-                        "Read an encyclopedia article by the path search.wiki returned. Returns its title and text.",
-                        json!({"type": "object", "required": ["path"], "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 500}}}),
-                        false,
-                    ),
-                ),
-            ],
-        ),
-        connector(
-            "geo",
-            "Weather forecasts, geocoding and nearby places. Without coordinates, forecasts and nearby searches use the household's home.",
-            vec![
-                (
-                    "forecast",
-                    method(
-                        "Daily forecast: date, max/min °C, precipitation mm, summary.",
-                        json!({"type": "object", "properties": {
-                        "latitude": {"type": "number", "minimum": -90, "maximum": 90},
-                        "longitude": {"type": "number", "minimum": -180, "maximum": 180},
-                        "days": {"type": "integer", "minimum": 1, "maximum": 7}}}),
-                        false,
-                    ),
-                ),
-                (
-                    "geocode",
-                    method(
-                        "Find coordinates for a place name (up to 5 matches).",
-                        json!({"type": "object", "required": ["query"], "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}}}),
-                        false,
-                    ),
-                ),
-                (
-                    "nearby",
-                    method(
-                        "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10).",
-                        json!({"type": "object", "required": ["kind"], "properties": {
-                        "kind": {"type": "string", "minLength": 1, "maxLength": 50},
-                        "radius_km": {"type": "number", "minimum": 0.1, "maximum": 20}}}),
-                        false,
-                    ),
-                ),
-            ],
-        ),
-    ];
-    out.extend(google::descriptors());
-    out.push(docs::descriptor());
-    out.push(feeds::descriptor());
-    out.push(crate::browser::descriptor());
-    out.push(memory::descriptor());
-    if test_connectors {
-        out.push(connector(
+    with_display(
+        REGISTRY
+            .iter()
+            .filter(|c| test_connectors || !c.test_only())
+            .flat_map(|c| c.descriptors())
+            .collect(),
+    )
+}
+
+/// The test-only connectors (specs/004 research.md R7): `testgate`, an
+/// approval-gated method, and `testcred`, which uses a credential.
+pub struct TestConnectors;
+
+#[async_trait::async_trait]
+impl Connector for TestConnectors {
+    fn names(&self) -> &'static [&'static str] {
+        &["testgate", "testcred"]
+    }
+
+    fn test_only(&self) -> bool {
+        true
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        let gate = connector(
             "testgate",
             "Test-only connector with an approval-gated method.",
             vec![(
@@ -252,8 +304,8 @@ pub fn all(test_connectors: bool) -> Vec<ConnectorDescriptor> {
                     true,
                 ),
             )],
-        ));
-        let mut c = connector(
+        );
+        let mut cred = connector(
             "testcred",
             "Test-only connector that uses a credential.",
             vec![(
@@ -265,10 +317,15 @@ pub fn all(test_connectors: bool) -> Vec<ConnectorDescriptor> {
                 ),
             )],
         );
-        c.credentials = vec!["TOKEN".into()];
-        out.push(c);
+        cred.credentials = vec!["TOKEN".into()];
+        vec![gate, cred]
     }
-    with_display(out)
+
+    async fn call(&self, gw: &crate::Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
+        gw.upstream
+            .call(cx.connector, cx.method, cx.args, cx.creds)
+            .await
+    }
 }
 
 pub struct Upstream {
@@ -471,5 +528,76 @@ mod display_tests {
             .methods["send"];
         let v = serde_json::to_value(send).unwrap();
         assert!(v.get("key_fields").is_none() && v.get("done_word").is_none());
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn every_descriptor_has_exactly_one_connector() {
+        // #31: a connector is reached through one entry, and only one.
+        for d in all(true) {
+            let serving: Vec<_> = REGISTRY
+                .iter()
+                .filter(|c| c.names().contains(&d.name.as_str()))
+                .collect();
+            assert_eq!(
+                serving.len(),
+                1,
+                "{} is served by {} connectors",
+                d.name,
+                serving.len()
+            );
+        }
+        let names: Vec<String> = all(true).into_iter().map(|d| d.name).collect();
+        for c in REGISTRY {
+            for n in c.names() {
+                assert!(names.iter().any(|d| d == n), "{n} has no descriptor");
+            }
+        }
+        assert!(of("nope").is_none());
+    }
+
+    #[test]
+    fn test_connectors_appear_only_in_test_stacks() {
+        let names = |t| all(t).into_iter().map(|d| d.name).collect::<Vec<_>>();
+        assert!(!names(false).iter().any(|n| n.starts_with("test")));
+        assert!(names(true).contains(&"testgate".to_string()));
+    }
+
+    #[test]
+    fn every_connector_declares_what_its_gate_needs() {
+        // A per-call gate is declared on the methods it exists for, and a
+        // gate whose call is identified by what it reads may ask there.
+        for c in REGISTRY {
+            let methods: Vec<(String, String)> = c
+                .descriptors()
+                .into_iter()
+                .flat_map(|d| d.methods.into_keys().map(move |m| (d.name.clone(), m)))
+                .collect();
+            for (d, m) in &methods {
+                if c.identified_by_what_it_reads(m) {
+                    let gated = all(true)
+                        .iter()
+                        .any(|x| &x.name == d && x.methods[m].requires_approval);
+                    assert!(c.may_ask(m) || gated, "{d}.{m} reads first but never asks");
+                }
+            }
+        }
+        // The safety rules this replaced, by connector name.
+        assert!(of("browser").unwrap().identified_by_what_it_reads("click"));
+        assert!(of("browser").unwrap().identified_by_what_it_reads("upload"));
+        assert!(!of("browser").unwrap().identified_by_what_it_reads("login"));
+        assert!(
+            of("browser").unwrap().may_ask("login") && of("memory").unwrap().may_ask("remember")
+        );
+        for owner in ["mail", "calendar", "contacts", "docs", "feeds"] {
+            assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");
+        }
+        for not in ["search", "geo", "browser", "memory", "testgate"] {
+            assert!(!of(not).unwrap().reaches_owner_data(), "{not}");
+        }
     }
 }

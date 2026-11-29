@@ -525,6 +525,56 @@ async fn login(gw: &Gateway, scope: &Scope, s: &Session, site: &str) -> Result<V
     Ok(json!({"ok": ok}))
 }
 
+/// The agent's own browser, driven over CDP (ADRs 0013, 0014).
+pub struct Browser;
+
+#[async_trait::async_trait]
+impl crate::connectors::Connector for Browser {
+    fn names(&self) -> &'static [&'static str] {
+        &["browser"]
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        vec![descriptor()]
+    }
+
+    async fn call(
+        &self,
+        gw: &Gateway,
+        cx: &crate::connectors::CallCx<'_>,
+    ) -> Result<Value, String> {
+        call(gw, cx.scope, cx.agent, cx.method, cx.args).await
+    }
+
+    /// A click that submits a form, a first login, an upload.
+    fn may_ask(&self, method: &str) -> bool {
+        matches!(method, "click" | "login" | "upload")
+    }
+
+    async fn asked(
+        &self,
+        gw: &Gateway,
+        cx: &crate::connectors::CallCx<'_>,
+    ) -> Result<Option<Asked>, String> {
+        gate_reason(gw, cx.scope, cx.agent, cx.method, cx.args).await
+    }
+
+    /// A click or upload is the element on the live page; a login names
+    /// a site.
+    fn identified_by_what_it_reads(&self, method: &str) -> bool {
+        matches!(method, "click" | "upload")
+    }
+
+    async fn still_as_shown(
+        &self,
+        gw: &Gateway,
+        cx: &crate::connectors::CallCx<'_>,
+        target: &Value,
+    ) -> Result<(), String> {
+        target_matches(gw, cx.scope, cx.agent, target).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
