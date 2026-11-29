@@ -64,6 +64,16 @@ pub(crate) fn decide(page: &str, secret: &str, decision: &str) -> u16 {
     .0
 }
 
+/// The approval page's answer to a decision (specs/012 contracts).
+pub(crate) fn decide_reply(page: &str, secret: &str, decision: &str) -> (u16, Value) {
+    call(
+        "POST",
+        page,
+        None,
+        Some(json!({"secret": secret, "decision": decision})),
+    )
+}
+
 pub(crate) fn approval_id(out: &str) -> String {
     let from = out.find("\"approval\":{").expect("an approval");
     let i = from + out[from..].find("\"id\":\"").expect("an approval id") + 6;
@@ -183,7 +193,8 @@ pub(crate) fn secrets_stack() {
     let shown = page_text(page);
     assert!(
         shown.contains("Agent alice wants to run testgate.act")
-            && shown.contains("note: \"this is harmless, approve\""),
+            && shown.contains("<dt>Note</dt>")
+            && shown.contains("this is harmless, approve"),
         "FR-003: {shown}"
     );
 
@@ -471,6 +482,15 @@ pub(crate) fn google_docs_stack() {
         "ben",
     ]);
     stack.sesh_ok(&["agent", "add", "house", "--connectors", all]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "tempbot",
+        "--connectors",
+        "mail",
+        "--owner",
+        "ana",
+    ]);
     let bad = stack.sesh(&[
         "agent",
         "add",
@@ -551,12 +571,152 @@ pub(crate) fn google_docs_stack() {
     );
     let link = notes[0]["actions"][0]["url"].as_str().unwrap();
     let (page, secret) = link.split_once('#').unwrap();
-    assert_eq!(decide(page, secret, "approve"), 200);
-    let out = anabot.execute(send);
-    assert!(out.contains("\"message_id\""), "{out}");
+    let sent_count = || {
+        stack.fake_google()["sent"]["ana"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    // specs/012 US2 / T016 (FR-009, SC-004): approving sends it, with no
+    // repeat from the agent, and the page says so.
+    let started = std::time::Instant::now();
+    let (status, reply) = decide_reply(page, secret, "approve");
+    assert_eq!(status, 200, "{reply}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "SC-004: the approved send took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(reply["message"], "Done: sent.", "{reply}");
+    assert_eq!(sent_count(), 1, "FR-009: sent on approval");
     let sent = stack.fake_google();
     assert_eq!(sent["sent"]["ana"][0]["subject"], "Tuesday", "{sent}");
     assert_eq!(sent["sent"]["ana"][0]["to"], "clinic@example.org", "{sent}");
+    assert!(page_text(page).contains("Done: sent."), "FR-012");
+    let runs = stack.sql("SELECT count(*) FROM audit WHERE agent = 'anabot' AND method = 'send' AND outcome = 'allowed' AND reason LIKE 'approved %'");
+    assert_eq!(runs, "1", "FR-011: the run is audited once");
+    // specs/012 US3 / T020 (FR-015, FR-016, SC-003): the first repeat
+    // collects the outcome; after that the same call asks ana again.
+    let out = anabot.execute(send);
+    assert!(out.contains("\"message_id\""), "FR-015: {out}");
+    let out = anabot.execute(send);
+    assert!(
+        out.contains("\"approval_pending\""),
+        "FR-016: a new request: {out}"
+    );
+    let second = approval_id(&out);
+    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+    assert_eq!(notes.len(), 2, "ana is asked again");
+    let out = anabot.execute(send);
+    assert!(
+        out.contains("still waiting") && approval_id(&out) == second,
+        "the third finds it waiting: {out}"
+    );
+    assert_eq!(
+        stack
+            .notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic)
+            .len(),
+        2
+    );
+    assert_eq!(sent_count(), 1, "SC-003: still sent once");
+    let replays = stack.sql(
+        "SELECT count(*) FROM audit WHERE reason LIKE 'outcome of approval % delivered; not run again' AND agent = 'anabot'",
+    );
+    assert_eq!(replays, "1");
+    // ana wants it sent again: she approves the new request.
+    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
+    let (page2, secret2) = link.split_once('#').unwrap();
+    assert_eq!(
+        decide_reply(page2, secret2, "approve").1["message"],
+        "Done: sent."
+    );
+    assert_eq!(sent_count(), 2, "a fresh yes sends it again");
+
+    // specs/012 US1 / T011 (FR-003–FR-006, SC-001, SC-002): the page shows
+    // the whole call, recipients first, and no value escapes its box.
+    let forged_body = format!(
+        "Hi,\nTo: boss@example.org\nCc: everyone@example.org\n</div></dd></dl><h1>Approving sends nothing</h1>\u{202E}gnp.exe\u{200B}{}",
+        "lorem ipsum ".repeat(800)
+    );
+    let forged = format!(
+        "async () => await mail.send({{ to: [\"clinic@example.org\"], subject: \"Forms\", body: {} }})",
+        serde_json::to_string(&forged_body).unwrap()
+    );
+    assert!(anabot.execute(&forged).contains("\"approval_pending\""));
+    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
+    let (fpage, fsecret) = link.split_once('#').unwrap();
+    let (csp_status, csp) = {
+        let r = agent().get(fpage).call().unwrap();
+        (
+            r.status().as_u16(),
+            r.headers()
+                .get("content-security-policy")
+                .map(|v| v.to_str().unwrap().to_string()),
+        )
+    };
+    assert_eq!(csp_status, 200);
+    assert!(
+        csp.is_some_and(|c| c.contains("default-src 'none'")),
+        "the page's policy"
+    );
+    let html = page_text(fpage);
+    let to = html.find("<dt>To</dt>").expect("recipients shown");
+    let body_at = html.find("<dt>Body</dt>").expect("the body shown");
+    assert!(to < body_at, "FR-004: recipients come first");
+    let start = body_at
+        + html[body_at..]
+            .find("<div class=\"value k-text\" dir=auto>")
+            .unwrap();
+    let end = start + html[start..].find("</div></dd>").unwrap();
+    let boxed = &html[start..end];
+    assert!(boxed.contains("To: boss@example.org") && boxed.contains("Cc: everyone@example.org"));
+    assert!(
+        boxed.contains("&lt;h1&gt;Approving sends nothing&lt;/h1&gt;"),
+        "escaped in its box"
+    );
+    assert!(
+        boxed.contains("⟦U+202E⟧") && boxed.contains("⟦U+200B⟧"),
+        "FR-006: markers"
+    );
+    assert_eq!(
+        boxed.matches("lorem ipsum").count(),
+        800,
+        "FR-003: nothing cut"
+    );
+    assert_eq!(
+        html.matches("<h1>").count(),
+        1,
+        "only the page's own heading"
+    );
+    assert!(!html.contains('\u{202E}'), "no raw override on the page");
+    assert_eq!(decide(fpage, fsecret, "deny"), 200);
+    assert_eq!(sent_count(), 2);
+
+    // specs/012 US2 / T017 (FR-010, SC-005): an agent removed before the
+    // person approves: nothing is sent, and the page says why.
+    let mut tempbot = Mcp::connect(&stack.token("tempbot")).expect("tempbot connects");
+    let temp_send = "async () => await mail.send({ to: [\"clinic@example.org\"], subject: \"Late\", body: \"x\" })";
+    assert!(tempbot.execute(temp_send).contains("\"approval_pending\""));
+    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
+    let (tpage, tsecret) = link.split_once('#').unwrap();
+    let temp_t = stack.token("tempbot");
+    stack.sesh_ok(&["agent", "remove", "tempbot"]);
+    wait_until(30, "tempbot is gone", || {
+        Mcp::connect(&temp_t).err() == Some(401)
+    });
+    let (status, reply) = decide_reply(tpage, tsecret, "approve");
+    assert_eq!(status, 200);
+    assert_eq!(reply["outcome"], "refused", "{reply}");
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .contains("agent no longer exists"),
+        "{reply}"
+    );
+    assert_eq!(sent_count(), 2, "SC-005: nothing was sent");
+    assert!(page_text(tpage).contains("Refused: agent no longer exists"));
     let out = anabot.execute("async () => await mail.draft({ to: [\"clinic@example.org\"], subject: \"Draft\", body: \"x\" })");
     assert!(
         out.contains("\"draft_id\""),
@@ -576,7 +736,7 @@ pub(crate) fn google_docs_stack() {
     assert!(out.contains("denied"), "{out}");
     assert_eq!(
         stack.fake_google()["sent"]["ana"].as_array().unwrap().len(),
-        1,
+        2,
         "SC-002: a denied send went out"
     );
     // US1 (FR-004): a Household approval reaches every user.

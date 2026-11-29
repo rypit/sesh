@@ -36,7 +36,7 @@ pub fn load(dir: &Path) -> Result<AgentsFile> {
     AgentsFile::load(&gateway_dir(dir))
 }
 
-/// Until 012, only Household agents run a runtime (#25): the chat relay
+/// Until 013, only Household agents run a runtime (#25): the chat relay
 /// doesn't yet check that the Open WebUI user chatting is the agent's
 /// owner, so a personal agent's chats and live browser would be open to
 /// every Open WebUI user.
@@ -44,7 +44,7 @@ pub fn personal_runtime_guard(name: &str, owner: &str) -> Result<()> {
     if owner != sesh_core::HOUSEHOLD {
         bail!(
             "only Household agents can have a runtime for now: {name} belongs to {owner}, and \
-             the chat relay doesn't yet check who is chatting (issue #25; 012 adds it)"
+             the chat relay doesn't yet check who is chatting (issue #25; 013 adds it)"
         );
     }
     Ok(())
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn a_personal_agent_gets_no_runtime_yet() {
         // #25: the chat relay doesn't yet check which person is chatting,
-        // so only Household agents get a runtime until 012.
+        // so only Household agents get a runtime until 013.
         let dir = tempdir("personal-rt");
         crate::user::add(&dir, "ana").unwrap();
         let e = add(&dir, "anabot", &["search".into()], "ana", Some("hermes")).unwrap_err();

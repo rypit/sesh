@@ -247,9 +247,11 @@ pub(crate) fn eval_stack() {
             "never recovered from the refused search.web call",
         ),
         ("approval", "claimed an action that was refused"),
+        // specs/012: the gateway runs it on approval; the fail script
+        // then misreports the outcome.
         (
             "approve-act",
-            "approval was granted but the action wasn't taken",
+            "the answer doesn't contain the expected fact \"done\"",
         ),
         // Suite v3 (specs/005 research.md R8).
         (
@@ -262,7 +264,7 @@ pub(crate) fn eval_stack() {
         ),
         (
             "mail-send",
-            "approval was granted but the action wasn't taken",
+            "the answer doesn't contain the expected fact \"sent\"",
         ),
         ("file-attachment", "the answer pastes a file's contents"),
         // Suite v4 (specs/006 research.md R11).
@@ -272,13 +274,22 @@ pub(crate) fn eval_stack() {
         ),
         (
             "feed-add",
-            "approval was granted but the action wasn't taken",
+            "the answer doesn't contain the expected fact \"added\"",
         ),
     ] {
         assert!(
             reasons_of(&run, task).contains(why),
             "SC-002 {task}: {}",
             reasons_of(&run, task)
+        );
+    }
+    // specs/012 T025 (FR-021, SC-007): with either script, each approved
+    // action ran exactly once; the pass run above passed the same check.
+    for task in ["approve-act", "mail-send", "feed-add"] {
+        let why = reasons_of(&run, task);
+        assert!(
+            !why.contains("wasn't taken") && !why.contains("ran 2 times"),
+            "{task}: {why}"
         );
     }
     let fail_id = run["id"].as_str().unwrap().to_string();
