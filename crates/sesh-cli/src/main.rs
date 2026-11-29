@@ -20,9 +20,11 @@ use sesh_core::layout;
 mod ntfy;
 mod pg_hba;
 mod render;
+mod secret_cmd;
 mod secrets;
 mod up;
 mod user;
+mod webui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -108,6 +110,11 @@ enum Command {
         #[command(subcommand)]
         command: FeedCommand,
     },
+    /// List secrets, rotate one, or rebuild the secret store (values are never shown).
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
     /// See or forget what agents remember for a user, or household.
     Memory {
         #[command(subcommand)]
@@ -157,6 +164,30 @@ enum FeedCommand {
     Remove { owner: String, name: String },
     /// List feeds, with who added each and its last fetch.
     List { owner: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Every secret: what uses it, whether it can be rotated, and when it last was.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Give one secret a new value, everywhere it's used.
+    Rotate {
+        name: String,
+        /// Confirm a rotation that signs people out.
+        #[arg(long)]
+        yes: bool,
+        /// Finish a rotation that stopped after saving the new value.
+        #[arg(long)]
+        resume: bool,
+    },
+    /// Start the secret store again, empty: every stored credential is deleted.
+    ResetStore {
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -386,6 +417,41 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{line}");
             }
         }
+        Command::Secret { command } => {
+            let lines = match command {
+                SecretCommand::List { json } => {
+                    let rows = secret_cmd::list(&dir)?;
+                    if json {
+                        vec![serde_json::to_string_pretty(&rows)?]
+                    } else {
+                        vec![secret_cmd::list_text(&rows).trim_end().to_string()]
+                    }
+                }
+                SecretCommand::Rotate { name, yes, resume } => {
+                    let compose = compose_for(&dir)?;
+                    let http = UreqHttp::new(Duration::from_secs(30));
+                    let ctx = secret_cmd::Ctx {
+                        dir: &dir,
+                        compose: &compose,
+                        http: &http,
+                    };
+                    secret_cmd::rotate(&ctx, &name, yes, resume)?
+                }
+                SecretCommand::ResetStore { yes } => {
+                    let compose = compose_for(&dir)?;
+                    let http = UreqHttp::new(Duration::from_secs(30));
+                    let ctx = secret_cmd::Ctx {
+                        dir: &dir,
+                        compose: &compose,
+                        http: &http,
+                    };
+                    secret_cmd::reset_store(&ctx, yes)?
+                }
+            };
+            for line in lines {
+                println!("{line}");
+            }
+        }
         Command::Memory { command } => {
             let http = UreqHttp::new(Duration::from_secs(15));
             let lines = match command {
@@ -526,6 +592,11 @@ fn eval_command(dir: &Path, command: Option<EvalCommand>, opts: eval::Options) -
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(code) => code,
+        // A refusal that changed nothing (specs/014 contracts/cli.md).
+        Err(e) if e.downcast_ref::<secrets::Refusal>().is_some() => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::from(1)

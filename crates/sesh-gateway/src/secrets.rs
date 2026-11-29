@@ -9,6 +9,29 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// One more try after a transport error: a pooled connection to a store
+/// that was just recreated (a rotation, specs/014) fails once, then a new
+/// connection reaches it.
+trait SendOnceMore {
+    async fn send_once_more(self) -> reqwest::Result<reqwest::Response>;
+}
+
+impl SendOnceMore for reqwest::RequestBuilder {
+    async fn send_once_more(self) -> reqwest::Result<reqwest::Response> {
+        let again = self.try_clone();
+        match self.send().await {
+            Err(e) if !e.is_timeout() => match again {
+                Some(rb) => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    rb.send().await
+                }
+                None => Err(e),
+            },
+            r => r,
+        }
+    }
+}
+
 pub enum SecretStore {
     Infisical {
         url: String,
@@ -85,7 +108,7 @@ impl SecretStore {
         let r = http
             .post(format!("{url}/api/v1/auth/universal-auth/login"))
             .json(&json!({"clientId": client_id, "clientSecret": client_secret}))
-            .send()
+            .send_once_more()
             .await
             .context("credential store unavailable")?;
         if !r.status().is_success() {
@@ -106,6 +129,22 @@ impl SecretStore {
             .max(30);
         *t = Some((tok.clone(), Instant::now() + Duration::from_secs(secs)));
         Ok(tok)
+    }
+
+    /// The doctor's check (specs/014 contracts/gateway-admin.md): a fresh
+    /// login, then a lookup of a name that's never set, so the project
+    /// membership is checked too. No value is read or returned.
+    pub async fn check(&self) -> Result<(), String> {
+        let cut = |e: anyhow::Error| sesh_core::util::truncate(&format!("{e:#}"), 120, "…");
+        match self {
+            SecretStore::None => Err("no secret store is configured".into()),
+            SecretStore::Memory { broken: true, .. } => Err("credential store unavailable".into()),
+            SecretStore::Memory { .. } => Ok(()),
+            SecretStore::Infisical { .. } => {
+                self.access_token(true).await.map_err(cut)?;
+                self.get("SESH_STORE_CHECK").await.map(|_| ()).map_err(cut)
+            }
+        }
     }
 
     /// A credential's value; `Ok(None)` when it isn't set.
@@ -137,7 +176,7 @@ impl SecretStore {
                             ("viewSecretValue", "true"),
                             ("expandSecretReferences", "false"),
                         ])
-                        .send()
+                        .send_once_more()
                         .await
                         .context("credential store unavailable")?;
                     match r.status().as_u16() {
@@ -178,7 +217,7 @@ impl SecretStore {
                     .delete(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&json!({"projectId": project_id, "environment": environment, "secretPath": "/", "type": "shared"}))
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if !(r.status().is_success() || r.status().as_u16() == 404) {
@@ -214,7 +253,7 @@ impl SecretStore {
                     .patch(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&body)
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if r.status().is_success() {
@@ -224,7 +263,7 @@ impl SecretStore {
                     .post(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&body)
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if !r.status().is_success() {

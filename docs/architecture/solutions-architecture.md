@@ -386,6 +386,11 @@ route out except through the gateway (the code executor, the browser).
     log);
   - the skills repositories;
   - Paperless media.
+- **Secrets** (ADR 0021):
+  - `sesh secret rotate <NAME>` rotates one secret end to end, and `sesh secret list` shows each one's class, readers and last rotation, never a value.
+  - `sesh up` never regenerates a key the stack already uses. A lost key stops it, naming the newest backup in `backups/secrets/`.
+  - The secret store's setup resumes after a failure, and `sesh secret reset-store --yes` rebuilds an unrecoverable store (deleting its credentials).
+  - `sesh doctor` checks the gateway can sign in to the store.
 - Update monthly, in a set window. Health checks alert via ntfy.
 - Schedule large document imports overnight, since they share the GPU
   with chat.

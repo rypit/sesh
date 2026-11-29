@@ -47,6 +47,8 @@ Stub mode's testing relaxations live only in `deploy/compose.relax.yaml`
 and `relax()`, each listed in `TEST_RELAXATIONS`;
 `SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
 
+Every secret sesh writes has a row in `SECRETS` (`crates/sesh-cli/src/secrets.rs`; feature 014, ADR 0021): its class, readers and how a new value is applied. The table's tests fail on a missing row. `sesh secret list` shows them, never a value; `sesh secret rotate <NAME>` rotates one; `sesh up` never regenerates a key the stack already uses (it stops, naming the backup in `backups/secrets/`).
+
 The design source is `docs/architecture/solutions-architecture.md`
 (ADR 0001); change it in the same pull request as the code it describes.
 If a change adds, removes or renames a component, or changes what talks

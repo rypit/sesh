@@ -298,6 +298,26 @@ pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
     Check::pass("memory", "the embedding service answers")
 }
 
+/// specs/014 FR-005: the gateway can sign in to the secret store. A
+/// refused login fails: every stored credential is out of reach.
+pub(super) fn secret_store_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("secret-store", secrets, http, "/secret-store") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    if body["ok"] == true {
+        return Check::pass("secret-store", "the gateway signs in to the secret store");
+    }
+    Check::fail(
+        "secret-store",
+        format!(
+            "the gateway can't sign in to the secret store: {}",
+            body["reason"].as_str().unwrap_or("no reason given")
+        ),
+        "rotate its login with `sesh secret rotate INFISICAL_GATEWAY_CLIENT_SECRET`, or check `docker compose logs infisical`",
+    )
+}
+
 /// specs/006 contracts/cli.md: feeds per owner, from Miniflux through the
 /// gateway; warns when Miniflux is unreachable or a feed's last update
 /// failed (Miniflux is not a safety component, like Paperless).

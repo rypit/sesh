@@ -198,6 +198,25 @@ impl Paperless {
     }
 
     /// A Paperless user's id by exact name.
+    /// Sets the admin account's own password (specs/014 research.md R5).
+    /// The gateway keeps signing in with its token until it restarts with
+    /// the new value.
+    pub async fn set_admin_password(&self, base: &str, new: &str) -> Result<(), String> {
+        let id = self
+            .find_user(base, &self.user)
+            .await?
+            .ok_or("the document service has no admin account")?;
+        self.req(
+            base,
+            reqwest::Method::PATCH,
+            &format!("/api/users/{id}/"),
+            &[],
+            Some(json!({"password": new})),
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn find_user(&self, base: &str, name: &str) -> Result<Option<u64>, String> {
         let found = self
             .req(
@@ -872,6 +891,17 @@ mod tests {
                     Json(json!({"results": [{"id": 99, "username": "sesh-gateway"}, {"id": id, "username": name}]}))
                 }),
             )
+            // Only the admin's own account (99) can have its password set.
+            .route(
+                "/api/users/{id}/",
+                axum::routing::patch(|Path(id): Path<u64>, Json(b): Json<Value>| async move {
+                    if id == 99 && b["password"].is_string() {
+                        (axum::http::StatusCode::OK, Json(json!({"id": 99})))
+                    } else {
+                        (axum::http::StatusCode::NOT_FOUND, Json(json!({})))
+                    }
+                }),
+            )
             .route(
                 "/api/documents/",
                 get(move || async move { Json(json!({"results": docs()})) }),
@@ -911,6 +941,19 @@ mod tests {
             topic: "t".into(),
             readable: vec!["ana".into(), HOUSEHOLD.into()],
         }
+    }
+
+    #[tokio::test]
+    async fn the_admin_sets_its_own_password() {
+        // specs/014 research.md R5: the admin account found by exact name.
+        let g = gw().await;
+        let base = g.settings.upstreams.paperless.clone();
+        assert_eq!(
+            g.paperless
+                .set_admin_password(&base, "n".repeat(43).as_str())
+                .await,
+            Ok(())
+        );
     }
 
     #[tokio::test]

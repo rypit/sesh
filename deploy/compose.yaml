@@ -104,6 +104,9 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run sesh init}
+      # Encrypts what LiteLLM stores, so the master key can be rotated
+      # (specs/014 research.md R3, ADR 0021). Never rotated.
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?run sesh up}
       DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?run sesh init}@postgres:5432/litellm
       SESH_INFERENCE_API_KEY: ${SESH_INFERENCE_API_KEY:-none}
       LITELLM_TELEMETRY: "False"

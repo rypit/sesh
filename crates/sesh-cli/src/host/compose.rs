@@ -55,6 +55,13 @@ pub trait Compose {
     /// Runs a command in a running service's container and returns its
     /// standard output (the doctor's runtime check: specs/009).
     fn exec(&self, service: &str, args: &[&str]) -> Result<String>;
+    /// Whether the project's volume (`<project>_<volume>`) exists: the up
+    /// guard's "the stack has data" (specs/014 data-model.md).
+    fn volume_exists(&self, volume: &str) -> Result<bool>;
+    /// Stops services, leaving their containers and volumes.
+    fn stop(&self, services: &[&str]) -> Result<()>;
+    /// Removes a stopped service's containers and the project volume.
+    fn remove_volume(&self, service: &str, volume: &str) -> Result<()>;
 }
 
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
@@ -105,6 +112,33 @@ impl DockerCompose {
 }
 
 impl Compose for DockerCompose {
+    fn volume_exists(&self, volume: &str) -> Result<bool> {
+        let name = format!("{}_{volume}", self.project);
+        Ok(self
+            .docker(&["volume", "inspect", "--format", "{{.Name}}", &name])?
+            .status
+            .success())
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["stop"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
+        self.run(&["rm", "-f", "-s", service])?;
+        let name = format!("{}_{volume}", self.project);
+        let out = self.docker(&["volume", "rm", &name])?;
+        if !out.status.success() {
+            bail!(
+                "can't remove {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+
     fn up(&self, services: &[&str]) -> Result<()> {
         let mut args = vec!["up", "-d", "--wait", "--remove-orphans"];
         args.extend_from_slice(services);

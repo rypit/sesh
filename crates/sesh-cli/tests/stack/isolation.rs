@@ -351,6 +351,9 @@ pub(crate) fn isolation_stack() {
         .filter(|l| !new_keys.iter().any(|k| l.starts_with(&format!("{k}="))))
         .collect();
     std::fs::write(&path, kept_lines.join("\n") + "\n").unwrap();
+    // A pre-007 install is also from before specs/014: it has no key
+    // record, so the up guard can't take its missing keys for lost ones.
+    std::fs::remove_file(stack.dir.join("secrets-meta.toml")).unwrap();
     let printed = up("the upgrade");
     for key in new_keys {
         assert!(

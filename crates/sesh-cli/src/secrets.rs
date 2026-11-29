@@ -12,49 +12,436 @@ use std::path::Path;
 
 pub const FILE_NAME: &str = "secrets.env";
 
-/// Values `sesh init` generates when missing.
-pub const GENERATED: [&str; 25] = [
-    "POSTGRES_PASSWORD",
-    "GATEWAY_DB_PASSWORD",
-    "SEARXNG_SECRET",
-    "LITELLM_MASTER_KEY",
-    "WEBUI_SECRET_KEY",
-    "WEBUI_ADMIN_PASSWORD",
-    // Feature 004: the secret store, the approval channel and the gateway's admin API.
-    "INFISICAL_ENCRYPTION_KEY",
-    "INFISICAL_AUTH_SECRET",
-    "INFISICAL_SETUP_TOKEN",
-    "INFISICAL_ADMIN_PASSWORD",
-    "NTFY_GATEWAY_PASSWORD",
-    "NTFY_PERSON_PASSWORD",
-    "SESH_GATEWAY_ADMIN_TOKEN",
-    // Feature 005: Paperless-ngx (the gateway signs in as its admin).
-    "PAPERLESS_ADMIN_PASSWORD",
-    "PAPERLESS_SECRET_KEY",
-    // Feature 006: Miniflux (the gateway signs in as its admin).
-    "MINIFLUX_ADMIN_PASSWORD",
-    // Miniflux's own Postgres login (never the superuser).
-    "MINIFLUX_DB_PASSWORD",
-    // Feature 007: every service's own Postgres login and Redis (ADR 0010).
-    "OPENWEBUI_DB_PASSWORD",
-    "LITELLM_DB_PASSWORD",
-    "INFISICAL_DB_PASSWORD",
-    "PAPERLESS_DB_PASSWORD",
-    "REDIS_OPENWEBUI_PASSWORD",
-    "REDIS_INFISICAL_PASSWORD",
-    "REDIS_PAPERLESS_PASSWORD",
-    // Feature 010: Open WebUI signs its user header for the gateway.
-    "WEBUI_JWT_SECRET",
+/// How a secret may change (specs/014 research.md R1, ADR 0021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// sesh changes it everywhere and recreates its readers.
+    Rotate,
+    /// As `Rotate`, but people or sessions sign in again: needs `--yes`.
+    RotateSignsOut,
+    /// Never rotated: it encrypts stored data.
+    Keep,
+    /// Used once at setup, or changed only in the service itself.
+    SetupOnly,
+}
+
+impl Class {
+    pub fn label(self) -> &'static str {
+        match self {
+            Class::Rotate => "rotate",
+            Class::RotateSignsOut => "rotate, signs out",
+            Class::Keep => "keep",
+            Class::SetupOnly => "setup only",
+        }
+    }
+}
+
+/// The adopted services whose own admin account holds a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admin {
+    OpenWebUi,
+    Paperless,
+    Miniflux,
+}
+
+/// Where a new value has to be applied before it's saved (research R1).
+/// Everything else takes effect when `sesh up` recreates the services
+/// whose settings changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apply {
+    /// Settings only: `sesh up` writes them and recreates the readers.
+    Settings,
+    /// The Postgres superuser `sesh`: `ALTER ROLE` first.
+    PostgresSuperuser,
+    /// A router key: a new key is made with the same aliases, and the
+    /// old one deleted once its readers use the new one.
+    RouterKey,
+    /// A service's own admin account: changed through the service.
+    ServiceAdmin(Admin),
+    /// The gateway's Infisical client secret: issued, checked, then the
+    /// old one revoked.
+    InfisicalClientSecret,
+    /// Not applied by sesh (keep and setup-only values).
+    Nothing,
+}
+
+/// One secret sesh writes (data-model.md, Secret).
+#[derive(Debug, Clone, Copy)]
+pub struct Secret {
+    /// The `secrets.env` key; `*` stands for an agent's or a user's name.
+    pub name: &'static str,
+    pub class: Class,
+    /// The Compose services that read it; `{name}` is the agent's.
+    pub readers: &'static [&'static str],
+    pub apply: Apply,
+    /// Made by `sesh init` and `sesh up` when missing.
+    pub generated: bool,
+    pub purpose: &'static str,
+    /// For setup-only values: where to change it.
+    pub where_to_change: Option<&'static str>,
+    /// A key `sesh up` fills from this one's value when it's missing.
+    pub derived_from: Option<&'static str>,
+}
+
+const fn rotate(
+    name: &'static str,
+    readers: &'static [&'static str],
+    purpose: &'static str,
+) -> Secret {
+    Secret {
+        name,
+        class: Class::Rotate,
+        readers,
+        apply: Apply::Settings,
+        generated: true,
+        purpose,
+        where_to_change: None,
+        derived_from: None,
+    }
+}
+
+const fn signs_out(
+    name: &'static str,
+    readers: &'static [&'static str],
+    purpose: &'static str,
+) -> Secret {
+    Secret {
+        class: Class::RotateSignsOut,
+        ..rotate(name, readers, purpose)
+    }
+}
+
+const fn setup_only(name: &'static str, purpose: &'static str, change: &'static str) -> Secret {
+    Secret {
+        class: Class::SetupOnly,
+        apply: Apply::Nothing,
+        generated: false,
+        where_to_change: Some(change),
+        ..rotate(name, &[], purpose)
+    }
+}
+
+const SET_BY_SETUP: &str = "an identifier set by the secret store's setup, not a secret";
+
+/// Every secret in `secrets.env` (specs/014 FR-006, FR-017).
+pub const SECRETS: &[Secret] = &[
+    Secret {
+        apply: Apply::PostgresSuperuser,
+        ..rotate(
+            "POSTGRES_PASSWORD",
+            &["postgres"],
+            "Postgres's superuser, sesh",
+        )
+    },
+    rotate(
+        "GATEWAY_DB_PASSWORD",
+        &["gateway"],
+        "the gateway's database login",
+    ),
+    rotate(
+        "OPENWEBUI_DB_PASSWORD",
+        &["open-webui"],
+        "Open WebUI's database login",
+    ),
+    rotate(
+        "LITELLM_DB_PASSWORD",
+        &["litellm"],
+        "the router's database login",
+    ),
+    rotate(
+        "INFISICAL_DB_PASSWORD",
+        &["infisical"],
+        "the secret store's database login",
+    ),
+    rotate(
+        "PAPERLESS_DB_PASSWORD",
+        &["paperless"],
+        "Paperless's database login",
+    ),
+    rotate(
+        "MINIFLUX_DB_PASSWORD",
+        &["miniflux"],
+        "Miniflux's database login",
+    ),
+    rotate(
+        "REDIS_OPENWEBUI_PASSWORD",
+        &["redis-openwebui", "open-webui"],
+        "Open WebUI's Redis",
+    ),
+    rotate(
+        "REDIS_INFISICAL_PASSWORD",
+        &["redis-infisical", "infisical"],
+        "the secret store's Redis",
+    ),
+    rotate(
+        "REDIS_PAPERLESS_PASSWORD",
+        &["redis-paperless", "paperless"],
+        "Paperless's Redis",
+    ),
+    rotate("SEARXNG_SECRET", &["searxng"], "SearXNG's cookie signing"),
+    rotate(
+        "LITELLM_MASTER_KEY",
+        &["litellm"],
+        "the router's master key",
+    ),
+    Secret {
+        class: Class::Keep,
+        apply: Apply::Nothing,
+        derived_from: Some("LITELLM_MASTER_KEY"),
+        ..rotate(
+            "LITELLM_SALT_KEY",
+            &["litellm"],
+            "encrypts the credentials the router stores",
+        )
+    },
+    Secret {
+        apply: Apply::RouterKey,
+        generated: false,
+        ..rotate(
+            "WEBUI_ROUTER_KEY",
+            &["open-webui"],
+            "Open WebUI's router key",
+        )
+    },
+    Secret {
+        apply: Apply::RouterKey,
+        generated: false,
+        ..rotate("EVAL_ROUTER_KEY", &[], "`sesh eval`'s router key")
+    },
+    Secret {
+        apply: Apply::RouterKey,
+        generated: false,
+        ..rotate(
+            "AGENT_*_ROUTER_KEY",
+            &["hermes-{name}"],
+            "an agent runtime's router key",
+        )
+    },
+    Secret {
+        generated: false,
+        ..rotate(
+            "AGENT_*_API_KEY",
+            &["hermes-{name}", "open-webui"],
+            "the key Open WebUI sends to an agent runtime",
+        )
+    },
+    signs_out(
+        "WEBUI_SECRET_KEY",
+        &["open-webui"],
+        "Open WebUI's session signing",
+    ),
+    signs_out(
+        "WEBUI_JWT_SECRET",
+        &["open-webui", "gateway"],
+        "signs the chat's user header for the gateway",
+    ),
+    Secret {
+        apply: Apply::ServiceAdmin(Admin::OpenWebUi),
+        ..rotate(
+            "WEBUI_ADMIN_PASSWORD",
+            &["open-webui"],
+            "Open WebUI's admin account",
+        )
+    },
+    Secret {
+        readers: &["open-webui"],
+        ..setup_only(
+            "WEBUI_ADMIN_EMAIL",
+            "Open WebUI's admin account's email",
+            "Open WebUI's settings, as the admin",
+        )
+    },
+    Secret {
+        class: Class::Keep,
+        apply: Apply::Nothing,
+        ..rotate(
+            "INFISICAL_ENCRYPTION_KEY",
+            &["infisical"],
+            "encrypts every credential in the secret store",
+        )
+    },
+    // It also signs the setup's admin token, so sesh signs in as the
+    // admin with its own login instead (INFISICAL_ADMIN_CLIENT_*), which
+    // a new value doesn't touch.
+    signs_out(
+        "INFISICAL_AUTH_SECRET",
+        &["infisical"],
+        "signs the secret store's sessions and tokens",
+    ),
+    Secret {
+        generated: true,
+        readers: &["infisical"],
+        ..setup_only(
+            "INFISICAL_SETUP_TOKEN",
+            "the secret store's one-time bootstrap",
+            "nowhere: it is used once, at setup",
+        )
+    },
+    Secret {
+        generated: true,
+        ..setup_only(
+            "INFISICAL_ADMIN_PASSWORD",
+            "the secret store's admin account",
+            "Infisical's settings, as admin@sesh.local",
+        )
+    },
+    setup_only(
+        "INFISICAL_ADMIN_TOKEN",
+        "the secret store's admin token, issued once by its setup",
+        "nowhere: it can't be issued again; keep a backup",
+    ),
+    setup_only(
+        "INFISICAL_ORG_ID",
+        "the secret store's organisation",
+        SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_IDENTITY_ID",
+        "the secret store's admin identity",
+        SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_CLIENT_ID",
+        "sesh's own admin login id for the secret store",
+        SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_CLIENT_SECRET",
+        "sesh's own admin login for the secret store, which survives a new INFISICAL_AUTH_SECRET",
+        "nowhere: setup makes it; `sesh secret reset-store --yes` starts again",
+    ),
+    Secret {
+        readers: &["gateway"],
+        ..setup_only(
+            "INFISICAL_PROJECT_ID",
+            "the secret store's project",
+            SET_BY_SETUP,
+        )
+    },
+    setup_only(
+        "INFISICAL_GATEWAY_IDENTITY_ID",
+        "the gateway's identity in the secret store",
+        SET_BY_SETUP,
+    ),
+    Secret {
+        readers: &["gateway"],
+        ..setup_only(
+            "INFISICAL_GATEWAY_CLIENT_ID",
+            "the gateway's login id for the secret store",
+            SET_BY_SETUP,
+        )
+    },
+    setup_only(
+        "INFISICAL_GATEWAY_CLIENT_SECRET_ID",
+        "the id of the gateway's current client secret",
+        SET_BY_SETUP,
+    ),
+    Secret {
+        apply: Apply::InfisicalClientSecret,
+        generated: false,
+        ..rotate(
+            "INFISICAL_GATEWAY_CLIENT_SECRET",
+            &["gateway"],
+            "the gateway's login to the secret store",
+        )
+    },
+    rotate(
+        "NTFY_GATEWAY_PASSWORD",
+        &["ntfy", "gateway"],
+        "the gateway's account on the approval channel",
+    ),
+    signs_out(
+        "NTFY_PERSON_PASSWORD",
+        &["ntfy"],
+        "the household's account on the approval channel (in the ntfy app)",
+    ),
+    Secret {
+        generated: false,
+        ..signs_out(
+            "NTFY_PASSWORD_*",
+            &["ntfy"],
+            "a person's account on the approval channel (in the ntfy app)",
+        )
+    },
+    rotate(
+        "SESH_GATEWAY_ADMIN_TOKEN",
+        &["gateway"],
+        "the CLI's token for the gateway's admin API",
+    ),
+    Secret {
+        apply: Apply::ServiceAdmin(Admin::Paperless),
+        ..rotate(
+            "PAPERLESS_ADMIN_PASSWORD",
+            &["paperless", "gateway"],
+            "Paperless's admin account, which the gateway signs in as",
+        )
+    },
+    signs_out(
+        "PAPERLESS_SECRET_KEY",
+        &["paperless"],
+        "Paperless's session and link signing",
+    ),
+    Secret {
+        apply: Apply::ServiceAdmin(Admin::Miniflux),
+        ..rotate(
+            "MINIFLUX_ADMIN_PASSWORD",
+            &["miniflux", "gateway"],
+            "Miniflux's admin account, which the gateway signs in as",
+        )
+    },
 ];
+
+/// The row for a key: an exact name, or a `*` pattern.
+pub fn secret(key: &str) -> Option<&'static Secret> {
+    SECRETS.iter().find(|s| matches_name(s.name, key))
+}
+
+fn matches_name(pattern: &str, key: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == key,
+        Some((pre, post)) => {
+            key.len() > pre.len() + post.len() && key.starts_with(pre) && key.ends_with(post)
+        }
+    }
+}
+
+/// The name a `*` stands for in `key` (an agent's or a user's, upper-cased).
+pub fn wildcard_part<'a>(pattern: &str, key: &'a str) -> Option<&'a str> {
+    let (pre, post) = pattern.split_once('*')?;
+    key.strip_prefix(pre)?.strip_suffix(post)
+}
+
+/// The values `sesh init` and `sesh up` generate when missing.
+pub fn generated() -> impl Iterator<Item = &'static str> {
+    SECRETS
+        .iter()
+        .filter(|s| s.generated && !s.name.contains('*'))
+        .map(|s| s.name)
+}
 
 /// Set by `sesh up` when it bootstraps Infisical (specs/004 research.md R5).
 pub const INFISICAL_ADMIN_TOKEN: &str = "INFISICAL_ADMIN_TOKEN";
 pub const INFISICAL_PROJECT_ID: &str = "INFISICAL_PROJECT_ID";
 pub const INFISICAL_GATEWAY_CLIENT_ID: &str = "INFISICAL_GATEWAY_CLIENT_ID";
 pub const INFISICAL_GATEWAY_CLIENT_SECRET: &str = "INFISICAL_GATEWAY_CLIENT_SECRET";
+pub const INFISICAL_ORG_ID: &str = "INFISICAL_ORG_ID";
+/// sesh's own admin login (universal auth on the setup's admin identity):
+/// its tokens are fetched on demand, so a new `INFISICAL_AUTH_SECRET`,
+/// which voids the setup's admin token, leaves admin access working.
+pub const INFISICAL_ADMIN_IDENTITY_ID: &str = "INFISICAL_ADMIN_IDENTITY_ID";
+pub const INFISICAL_ADMIN_CLIENT_ID: &str = "INFISICAL_ADMIN_CLIENT_ID";
+pub const INFISICAL_ADMIN_CLIENT_SECRET: &str = "INFISICAL_ADMIN_CLIENT_SECRET";
+/// Saved since specs/014, so setup resumes and rotation can revoke.
+pub const INFISICAL_GATEWAY_IDENTITY_ID: &str = "INFISICAL_GATEWAY_IDENTITY_ID";
+pub const INFISICAL_GATEWAY_CLIENT_SECRET_ID: &str = "INFISICAL_GATEWAY_CLIENT_SECRET_ID";
 
 fn random_bytes(n: usize) -> Result<Vec<u8>> {
     sesh_core::util::random_bytes(n)
+}
+
+/// A new value for `key`, in the format its consumer expects (rotation).
+pub fn new_value(key: &str) -> Result<String> {
+    generate(key)
 }
 
 /// A value in the format its consumer expects.
@@ -92,10 +479,22 @@ pub const API_KEY: &str = "API_KEY";
 /// The agent runtime's own router key, limited to the aliases.
 pub const ROUTER_KEY: &str = "ROUTER_KEY";
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct Secrets {
     values: BTreeMap<String, String>,
+    /// Keys removed on purpose since loading: `save` drops them from the
+    /// key record too. A key that's merely missing stays recorded, so the
+    /// up guard can tell it was lost (specs/014 research.md R2).
+    removed: std::collections::BTreeSet<String>,
 }
+
+impl PartialEq for Secrets {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for Secrets {}
 
 impl fmt::Debug for Secrets {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -118,7 +517,10 @@ impl Secrets {
             };
             values.insert(k.trim().to_string(), v.trim().to_string());
         }
-        Ok(Secrets { values })
+        Ok(Secrets {
+            values,
+            removed: Default::default(),
+        })
     }
 
     pub fn render(&self) -> String {
@@ -149,17 +551,24 @@ impl Secrets {
 
     pub fn remove(&mut self, key: &str) {
         self.values.remove(key);
+        self.removed.insert(key.to_string());
     }
 
     pub fn set(&mut self, key: &str, value: &str) {
+        self.removed.remove(key);
         self.values.insert(key.to_string(), value.to_string());
     }
 
-    /// Generates every value in [`GENERATED`] that is missing. Returns the
+    /// The keys present, in order (never values).
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(String::as_str)
+    }
+
+    /// Generates every value in [`generated`] that is missing. Returns the
     /// names generated (never the values).
     pub fn fill_missing(&mut self) -> Result<Vec<&'static str>> {
         let mut made = Vec::new();
-        for key in GENERATED {
+        for key in generated() {
             if !self.values.contains_key(key) {
                 self.values.insert(key.to_string(), generate(key)?);
                 made.push(key);
@@ -199,7 +608,312 @@ impl Secrets {
             let _ = std::fs::remove_file(&tmp);
             return Err(anyhow::Error::new(e).context(format!("can't replace {}", path.display())));
         }
+        // The key record follows the file: new keys added, keys removed on
+        // purpose dropped, lost ones kept (data-model.md, Key record).
+        let mut meta = Meta::load(dir)?.unwrap_or_default();
+        meta.track(self);
+        meta.save(dir)
+    }
+}
+
+/// A refusal that changes nothing: printed as it is, exit code 2
+/// (specs/014 contracts/cli.md).
+#[derive(Debug)]
+pub struct Refusal(pub String);
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+pub fn refuse(msg: impl Into<String>) -> anyhow::Error {
+    Refusal(msg.into()).into()
+}
+
+/// Keys `sesh up` makes again itself, consistently, when missing: a new
+/// router key, a new runtime key. Losing one loses nothing.
+fn self_healing(row: &Secret) -> bool {
+    row.apply == Apply::RouterKey || row.name == "AGENT_*_API_KEY"
+}
+
+pub fn backup_hint(dir: &Path, key: &str) -> String {
+    match newest_backup_with(dir, key) {
+        Some(p) => format!(
+            "Restore it from {}",
+            p.strip_prefix(dir).unwrap_or(&p).display()
+        ),
+        None => "No backup holds it; restore it from your own copy of secrets.env".into(),
+    }
+}
+
+/// The up guard (specs/014 FR-007, research.md R2), before anything is
+/// generated: fills derived keys, starts the key record of an install from
+/// before 014, and refuses when a key the stack already uses was lost.
+/// Returns what it did, for the report.
+pub fn guard(dir: &Path, secrets: &mut Secrets, has_data: bool) -> Result<Vec<String>> {
+    let mut report = vec![];
+    if has_data {
+        for row in SECRETS {
+            if let Some(src) = row.derived_from
+                && secrets.get(row.name).is_none()
+                && let Some(v) = secrets.get(src).map(str::to_string)
+            {
+                secrets.set(row.name, &v);
+                report.push(format!(
+                    "set {} from {src} (it encrypted until now)",
+                    row.name
+                ));
+            }
+        }
+    }
+    let meta = match Meta::load(dir)? {
+        Some(m) => m,
+        None => {
+            let mut m = Meta::default();
+            m.track(secrets);
+            if has_data {
+                m.save(dir)?;
+            }
+            m
+        }
+    };
+    if !has_data {
+        return Ok(report);
+    }
+    let mut lost: Vec<String> = meta
+        .lost(secrets)
+        .into_iter()
+        .filter(|k| secret(k).is_none_or(|r| !self_healing(r)))
+        .collect();
+    for row in SECRETS
+        .iter()
+        .filter(|r| r.class == Class::Keep && !r.name.contains('*'))
+    {
+        if secrets.get(row.name).is_none() && !lost.iter().any(|k| k == row.name) {
+            lost.push(row.name.to_string());
+        }
+    }
+    if lost.is_empty() {
+        return Ok(report);
+    }
+    lost.sort();
+    let mut msg = String::from("secrets.env is missing keys this stack already uses:\n");
+    for k in &lost {
+        let row = secret(k);
+        let class = row.map_or("unknown", |r| r.class.label());
+        let purpose = row.map_or("", |r| r.purpose);
+        msg.push_str(&format!(
+            "  {k} ({class}): {purpose}.\n    {}",
+            backup_hint(dir, k)
+        ));
+        match row.map(|r| r.class) {
+            Some(Class::Rotate | Class::RotateSignsOut) => msg.push_str(&format!(
+                ",\n    or set a new one with: sesh secret rotate {k}"
+            )),
+            Some(Class::SetupOnly) if k.starts_with("INFISICAL_") => msg.push_str(
+                ",\n    or start the secret store again with: sesh secret reset-store --yes (deletes every stored credential)",
+            ),
+            _ => {}
+        }
+        msg.push_str(".\n");
+    }
+    msg.push_str("nothing was started or changed.");
+    Err(refuse(msg))
+}
+
+/// Seconds since the Unix epoch.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The key record, `secrets-meta.toml` (specs/014 data-model.md): every key
+/// the install has, with when it was made and last rotated. Names and
+/// times only; never a value.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Meta {
+    #[serde(default)]
+    pub keys: BTreeMap<String, KeyTimes>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeyTimes {
+    pub created: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotated: Option<u64>,
+}
+
+pub const META_FILE: &str = "secrets-meta.toml";
+
+impl Meta {
+    /// The record, or `None` for an install from before specs/014.
+    pub fn load(dir: &Path) -> Result<Option<Meta>> {
+        let path = dir.join(META_FILE);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("can't read {}", path.display()))?;
+        Ok(Some(toml::from_str(&text).with_context(|| {
+            format!("{} is malformed", path.display())
+        })?))
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        use std::io::Write;
+        let path = dir.join(META_FILE);
+        let tmp = dir.join(format!(".{META_FILE}.tmp-{}", std::process::id()));
+        let mut f = create_private(&tmp)?;
+        f.write_all(
+            format!(
+                "# The keys in secrets.env, with when each was made and last rotated (never a value).\n{}",
+                toml::to_string(self)?
+            )
+            .as_bytes(),
+        )?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)?;
         Ok(())
+    }
+
+    /// Adds `s`'s new keys and drops the ones it removed on purpose.
+    pub fn track(&mut self, s: &Secrets) {
+        let now = now_secs();
+        for k in s.keys() {
+            self.keys.entry(k.to_string()).or_insert(KeyTimes {
+                created: now,
+                rotated: None,
+            });
+        }
+        for k in &s.removed {
+            if !s.values.contains_key(k) {
+                self.keys.remove(k);
+            }
+        }
+    }
+
+    /// Recorded keys missing from `s`: lost, not removed on purpose.
+    pub fn lost(&self, s: &Secrets) -> Vec<String> {
+        self.keys
+            .keys()
+            .filter(|k| s.get(k).is_none())
+            .cloned()
+            .collect()
+    }
+}
+
+/// Where secrets backups go (data-model.md, Secrets backup).
+pub const BACKUP_DIR: &str = "backups/secrets";
+pub const KEEP_BACKUPS: usize = 10;
+
+/// Copies `secrets.env` to a timestamped private backup, keeping the
+/// newest [`KEEP_BACKUPS`]. Returns its path.
+pub fn backup(dir: &Path) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let bdir = dir.join(BACKUP_DIR);
+    ensure_private_dir(&dir.join("backups"))?;
+    ensure_private_dir(&bdir)?;
+    let text = std::fs::read(dir.join(FILE_NAME)).context("no secrets.env to back up")?;
+    let stamp = crate::eval::store::utc_stamp(now_secs());
+    let mut path = bdir.join(format!("{FILE_NAME}.{stamp}"));
+    let mut n = 1;
+    while path.exists() {
+        path = bdir.join(format!("{FILE_NAME}.{stamp}-{n}"));
+        n += 1;
+    }
+    let mut f = create_private(&path)?;
+    f.write_all(&text)?;
+    f.sync_all()?;
+    let mut all = backups(dir);
+    while all.len() > KEEP_BACKUPS {
+        let _ = std::fs::remove_file(all.remove(0));
+    }
+    Ok(path)
+}
+
+/// Every backup, oldest first.
+pub fn backups(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir.join(BACKUP_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&format!("{FILE_NAME}.")))
+        })
+        .collect();
+    // The stamps sort by time; a same-second suffix sorts after its base.
+    v.sort();
+    v
+}
+
+/// The newest backup holding `key`, if any.
+pub fn newest_backup_with(dir: &Path, key: &str) -> Option<std::path::PathBuf> {
+    backups(dir).into_iter().rev().find(|p| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|t| Secrets::parse(&t).ok())
+            .is_some_and(|s| s.get(key).is_some())
+    })
+}
+
+/// One rotation at a time (data-model.md, Rotation lock). Released on drop.
+#[derive(Debug)]
+pub struct RotationLock {
+    path: std::path::PathBuf,
+    /// Set when a stale lock (its process gone) was taken over.
+    pub took_over: Option<u32>,
+}
+
+pub const LOCK_FILE: &str = ".rotate.lock";
+
+fn alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+impl RotationLock {
+    pub fn take(dir: &Path) -> Result<RotationLock> {
+        use std::io::Write;
+        let path = dir.join(LOCK_FILE);
+        let mut took_over = None;
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut f) => {
+                    write!(f, "{}", std::process::id())?;
+                    return Ok(RotationLock { path, took_over });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let pid: u32 = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|t| t.trim().parse().ok())
+                        .unwrap_or(0);
+                    if pid != 0 && alive(pid) {
+                        bail!("another rotation is running (pid {pid})");
+                    }
+                    let _ = std::fs::remove_file(&path);
+                    took_over = Some(pid);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        bail!("can't take {}", path.display())
+    }
+}
+
+impl Drop for RotationLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -261,13 +975,341 @@ mod tests {
         d
     }
 
+    /// `${VAR}`s in the Compose file that aren't `secrets.env` keys.
+    const NOT_SECRETS: [&str; 12] = [
+        "SESH_APPROVALS_PORT",
+        "SESH_DATA_DIR",
+        "SESH_EMBED_IMAGE",
+        "SESH_GATEWAY_IMAGE",
+        "SESH_GATEWAY_PORT",
+        "SESH_GATEWAY_TEST_CONNECTORS",
+        "SESH_INFERENCE_API_KEY",
+        "SESH_INFISICAL_PORT",
+        "SESH_NTFY_PORT",
+        "SESH_ROUTER_PORT",
+        "SESH_WEBUI_PORT",
+        "SESH_BROWSER_IMAGE",
+    ];
+
+    /// Each `${VAR}` in a Compose file, with the services that use it.
+    fn compose_vars(yaml: &str) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let mut service = String::new();
+        let mut in_services = false;
+        for line in yaml.lines() {
+            if !line.starts_with(' ') && !line.is_empty() && !line.starts_with('#') {
+                in_services = line.starts_with("services:");
+                continue;
+            }
+            if !in_services {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !name.starts_with(' ')
+                && !name.starts_with('#')
+            {
+                service = name.to_string();
+                continue;
+            }
+            for part in line.split("${").skip(1) {
+                let var: String = part
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
+                out.push((var, service.clone()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_compose_secret_has_a_row_naming_its_readers() {
+        // specs/014 FR-006, FR-017.
+        for (var, service) in compose_vars(crate::up::compose::COMPOSE_YAML) {
+            if NOT_SECRETS.contains(&var.as_str()) {
+                continue;
+            }
+            let row = secret(&var).unwrap_or_else(|| panic!("{var} has no SECRETS row"));
+            assert!(
+                row.readers.contains(&service.as_str()),
+                "{service} reads {var}, which its row doesn't list"
+            );
+        }
+    }
+
+    #[test]
+    fn every_reader_is_a_service() {
+        let yaml = crate::up::compose::COMPOSE_YAML;
+        for row in SECRETS {
+            for r in row.readers {
+                assert!(
+                    r.contains("{name}") || yaml.contains(&format!("\n  {r}:\n")),
+                    "{}'s reader {r} isn't a Compose service",
+                    row.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_key_sesh_writes_has_a_row() {
+        let mut keys: Vec<String> = generated().map(str::to_string).collect();
+        keys.extend(
+            [
+                WEBUI_ROUTER_KEY,
+                EVAL_ROUTER_KEY,
+                WEBUI_ADMIN_EMAIL,
+                WEBUI_JWT_SECRET,
+                INFISICAL_ADMIN_TOKEN,
+                INFISICAL_PROJECT_ID,
+                INFISICAL_GATEWAY_CLIENT_ID,
+                INFISICAL_GATEWAY_CLIENT_SECRET,
+                INFISICAL_ORG_ID,
+                INFISICAL_GATEWAY_IDENTITY_ID,
+                INFISICAL_GATEWAY_CLIENT_SECRET_ID,
+                INFISICAL_ADMIN_IDENTITY_ID,
+                INFISICAL_ADMIN_CLIENT_ID,
+                INFISICAL_ADMIN_CLIENT_SECRET,
+            ]
+            .map(str::to_string),
+        );
+        keys.push(agent_key("house-bot", ROUTER_KEY));
+        keys.push(agent_key("house-bot", API_KEY));
+        keys.push(crate::user::password_key("ana"));
+        for k in &keys {
+            assert!(secret(k).is_some(), "{k} has no SECRETS row");
+        }
+        // Every secrets.env key literal or constant written anywhere in the
+        // CLI's sources is one of those.
+        for (file, src) in [
+            ("init.rs", include_str!("init.rs")),
+            ("up/mod.rs", include_str!("up/mod.rs")),
+            ("infisical.rs", include_str!("infisical.rs")),
+            ("user.rs", include_str!("user.rs")),
+            ("agent.rs", include_str!("agent.rs")),
+        ] {
+            for part in src.split(".set(").skip(1) {
+                let arg = part.split([',', ')']).next().unwrap_or("").trim();
+                if let Some(lit) = arg.strip_prefix('"').and_then(|a| a.strip_suffix('"')) {
+                    assert!(
+                        secret(lit).is_some(),
+                        "{file} writes {lit}, which has no row"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_are_unique_and_patterns_match_their_keys() {
+        let mut names: Vec<_> = SECRETS.iter().map(|s| s.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), SECRETS.len());
+        assert_eq!(
+            secret("AGENT_HOUSE_BOT_ROUTER_KEY").unwrap().name,
+            "AGENT_*_ROUTER_KEY"
+        );
+        assert_eq!(
+            wildcard_part("AGENT_*_ROUTER_KEY", "AGENT_HOUSE_BOT_ROUTER_KEY"),
+            Some("HOUSE_BOT")
+        );
+        assert!(secret("AGENT__ROUTER_KEY").is_none());
+        for row in SECRETS {
+            assert_eq!(
+                row.class == Class::SetupOnly,
+                row.where_to_change.is_some(),
+                "{}",
+                row.name
+            );
+            if let Some(src) = row.derived_from {
+                assert!(
+                    secret(src).is_some(),
+                    "{} derives from an unknown key",
+                    row.name
+                );
+            }
+            if matches!(row.class, Class::Keep | Class::SetupOnly) {
+                assert_eq!(row.apply, Apply::Nothing, "{}", row.name);
+            }
+        }
+    }
+
+    fn full(dir: &Path) -> Secrets {
+        let mut s = Secrets::default();
+        s.fill_missing().unwrap();
+        s.set(INFISICAL_ORG_ID, "org");
+        s.save(dir).unwrap();
+        s
+    }
+
+    #[test]
+    fn the_guard_lets_a_new_install_and_an_upgrade_through() {
+        // specs/014 FR-007: no data, nothing guarded; a key a newer sesh
+        // adds (in neither the file nor the record) is generated as today.
+        let dir = tempdir("guard-new");
+        let mut s = Secrets::default();
+        assert!(guard(&dir, &mut s, false).unwrap().is_empty());
+        let mut s = full(&dir);
+        s.values.remove("SEARXNG_SECRET");
+        let mut m = Meta::load(&dir).unwrap().unwrap();
+        m.keys.remove("SEARXNG_SECRET");
+        m.save(&dir).unwrap();
+        assert!(guard(&dir, &mut s, true).is_ok(), "a new key isn't lost");
+    }
+
+    #[test]
+    fn the_guard_refuses_a_lost_key_naming_its_backup() {
+        let dir = tempdir("guard-lost");
+        let mut s = full(&dir);
+        backup(&dir).unwrap();
+        std::fs::write(
+            dir.join(FILE_NAME),
+            s.render()
+                .lines()
+                .filter(|l| !l.starts_with("MINIFLUX_ADMIN_PASSWORD="))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        s = Secrets::load(&dir).unwrap();
+        let e = guard(&dir, &mut s, true).unwrap_err();
+        let msg = e.downcast_ref::<Refusal>().unwrap().0.clone();
+        assert!(msg.contains("MINIFLUX_ADMIN_PASSWORD (rotate)"), "{msg}");
+        assert!(
+            msg.contains("Restore it from backups/secrets/secrets.env."),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("sesh secret rotate MINIFLUX_ADMIN_PASSWORD"),
+            "{msg}"
+        );
+        assert!(msg.ends_with("nothing was started or changed."));
+        for v in s.values() {
+            assert!(!msg.contains(&v), "a value in the message");
+        }
+    }
+
+    #[test]
+    fn the_guard_refuses_a_missing_keep_key_even_without_a_record() {
+        let dir = tempdir("guard-keep");
+        let mut s = full(&dir);
+        std::fs::remove_file(dir.join(META_FILE)).unwrap();
+        s.values.remove("INFISICAL_ENCRYPTION_KEY");
+        let msg = guard(&dir, &mut s, true).unwrap_err().to_string();
+        assert!(
+            msg.contains("INFISICAL_ENCRYPTION_KEY (keep): encrypts every credential"),
+            "{msg}"
+        );
+        assert!(msg.contains("No backup holds it"), "{msg}");
+        assert!(!msg.contains("sesh secret rotate"), "{msg}");
+    }
+
+    #[test]
+    fn a_lost_router_key_is_made_again_and_a_derived_key_is_filled() {
+        let dir = tempdir("guard-derived");
+        let mut s = full(&dir);
+        s.set(WEBUI_ROUTER_KEY, "sk-1");
+        s.save(&dir).unwrap();
+        s.values.remove(WEBUI_ROUTER_KEY);
+        s.values.remove("LITELLM_SALT_KEY");
+        let master = s.get("LITELLM_MASTER_KEY").unwrap().to_string();
+        let did = guard(&dir, &mut s, true).unwrap();
+        assert_eq!(s.get("LITELLM_SALT_KEY"), Some(master.as_str()));
+        assert!(did[0].starts_with("set LITELLM_SALT_KEY from LITELLM_MASTER_KEY"));
+        assert!(!did[0].contains(&master));
+    }
+
+    #[test]
+    fn the_key_record_keeps_lost_keys_and_drops_removed_ones() {
+        // specs/014 research.md R2, data-model.md Key record.
+        let dir = tempdir("meta");
+        let mut s = Secrets::default();
+        s.set("A", "1");
+        s.set("B", "2");
+        s.save(&dir).unwrap();
+        let m = Meta::load(&dir).unwrap().unwrap();
+        assert_eq!(m.keys.keys().collect::<Vec<_>>(), ["A", "B"]);
+        // Removed on purpose: gone from the record too.
+        let mut s = Secrets::load(&dir).unwrap();
+        s.remove("B");
+        s.save(&dir).unwrap();
+        assert!(!Meta::load(&dir).unwrap().unwrap().keys.contains_key("B"));
+        // Lost by hand: still recorded, and reported.
+        std::fs::write(dir.join(FILE_NAME), "C=3\n").unwrap();
+        let s = Secrets::load(&dir).unwrap();
+        s.save(&dir).unwrap();
+        let m = Meta::load(&dir).unwrap().unwrap();
+        assert_eq!(m.lost(&s), vec!["A".to_string()]);
+        let text = std::fs::read_to_string(dir.join(META_FILE)).unwrap();
+        for v in ["\"1\"", "\"2\"", "\"3\""] {
+            assert!(!text.contains(v), "a value in the record: {text}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join(META_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn backups_are_private_pruned_and_searchable() {
+        let dir = tempdir("backups");
+        let mut s = Secrets::default();
+        s.set("OLD", "x");
+        s.save(&dir).unwrap();
+        let first = backup(&dir).unwrap();
+        s.remove("OLD");
+        s.set("NEW", "y");
+        s.save(&dir).unwrap();
+        for _ in 0..KEEP_BACKUPS + 2 {
+            backup(&dir).unwrap();
+        }
+        let all = backups(&dir);
+        assert_eq!(all.len(), KEEP_BACKUPS);
+        assert!(!first.exists(), "the oldest was pruned");
+        assert!(newest_backup_with(&dir, "OLD").is_none());
+        assert_eq!(newest_backup_with(&dir, "NEW").as_ref(), all.last());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(all.last().unwrap()), 0o600);
+            assert_eq!(mode(&dir.join(BACKUP_DIR)), 0o700);
+            assert_eq!(mode(&dir.join("backups")), 0o700);
+        }
+    }
+
+    #[test]
+    fn one_rotation_at_a_time_and_a_stale_lock_is_taken_over() {
+        let dir = tempdir("lock");
+        let held = RotationLock::take(&dir).unwrap();
+        assert!(
+            RotationLock::take(&dir)
+                .unwrap_err()
+                .to_string()
+                .contains("another rotation")
+        );
+        drop(held);
+        // A lock left by a process that's gone.
+        std::fs::write(dir.join(LOCK_FILE), "4294967").unwrap();
+        let l = RotationLock::take(&dir).unwrap();
+        assert_eq!(l.took_over, Some(4294967));
+        drop(l);
+        assert!(!dir.join(LOCK_FILE).exists());
+    }
+
     #[test]
     fn fills_only_missing_and_keeps_existing() {
         let mut s = Secrets::default();
         s.set("POSTGRES_PASSWORD", "keep");
         let made = s.fill_missing().unwrap();
         assert!(!made.contains(&"POSTGRES_PASSWORD"));
-        assert_eq!(made.len(), GENERATED.len() - 1);
+        assert_eq!(made.len(), generated().count() - 1);
         assert_eq!(s.get("POSTGRES_PASSWORD"), Some("keep"));
         assert!(s.fill_missing().unwrap().is_empty());
     }
@@ -342,7 +1384,9 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(names, vec![FILE_NAME.to_string()]);
+        let mut names = names;
+        names.sort();
+        assert_eq!(names, vec![META_FILE.to_string(), FILE_NAME.to_string()]);
     }
 
     #[test]
