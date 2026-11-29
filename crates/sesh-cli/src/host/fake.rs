@@ -27,9 +27,6 @@ pub struct FakeCompose {
     pub exec_output: RefCell<Vec<(String, String)>>,
     /// The project volumes that exist.
     pub volumes: RefCell<Vec<String>>,
-    /// What each `exec_stdin` received on stdin, by call (for tests that
-    /// check a value went on stdin, not the command line).
-    pub stdin_seen: RefCell<Vec<(String, String)>>,
 }
 
 impl FakeCompose {
@@ -135,21 +132,6 @@ impl Compose for FakeCompose {
 
     fn volume_exists(&self, volume: &str) -> Result<bool> {
         Ok(self.volumes.borrow().iter().any(|v| v == volume))
-    }
-
-    fn exec_stdin(&self, service: &str, args: &[&str], input: &str) -> Result<String> {
-        let call = format!("{service} {}", args.join(" "));
-        self.calls.borrow_mut().push(format!("exec_stdin {call}"));
-        self.stdin_seen
-            .borrow_mut()
-            .push((call.clone(), input.to_string()));
-        Ok(self
-            .exec_output
-            .borrow()
-            .iter()
-            .find(|(n, _)| call.contains(n.as_str()))
-            .map(|(_, o)| o.clone())
-            .unwrap_or_default())
     }
 
     fn stop(&self, services: &[&str]) -> Result<()> {

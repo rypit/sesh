@@ -513,7 +513,7 @@ fn create_client_key(
         .context("router's key response had no key")
 }
 
-fn delete_client_key(http: &dyn Http, url: &str, master: &str, key: &str) -> Result<()> {
+pub(crate) fn delete_client_key(http: &dyn Http, url: &str, master: &str, key: &str) -> Result<()> {
     let r = http.post(
         &format!("{url}/key/delete"),
         Some(master),

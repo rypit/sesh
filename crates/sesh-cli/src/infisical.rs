@@ -200,6 +200,74 @@ pub fn new_client_secret(
     Ok((secret, id))
 }
 
+/// The gateway's identity id: saved since specs/014, or found by name in
+/// the organisation (an install from before then).
+pub fn gateway_identity(http: &dyn Http, secrets: &Secrets) -> Result<String> {
+    if let Some(id) = secrets.get(secrets::INFISICAL_GATEWAY_IDENTITY_ID) {
+        return Ok(id.to_string());
+    }
+    let admin = secrets
+        .get(secrets::INFISICAL_ADMIN_TOKEN)
+        .context("INFISICAL_ADMIN_TOKEN is missing from secrets.env")?;
+    let org = secrets
+        .get(secrets::INFISICAL_ORG_ID)
+        .context("INFISICAL_ORG_ID is missing from secrets.env")?;
+    let b = ok(
+        http.get(
+            &format!(
+                "{}/api/v2/organizations/{org}/identity-memberships",
+                base_url()
+            ),
+            Some(admin),
+        )?,
+        "list the organisation's identities",
+    )?;
+    b["identityMemberships"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m.pointer("/identity/name").and_then(Value::as_str) == Some("sesh-gateway"))
+        .and_then(|m| m.pointer("/identity/id").and_then(Value::as_str))
+        .map(str::to_string)
+        .context("the secret store has no sesh-gateway identity")
+}
+
+/// Whether a universal-auth login with this client secret succeeds.
+pub fn login_works(http: &dyn Http, client_id: &str, client_secret: &str) -> Result<bool> {
+    let r = http.post(
+        &format!("{}/api/v1/auth/universal-auth/login", base_url()),
+        None,
+        &json!({"clientId": client_id, "clientSecret": client_secret}),
+    )?;
+    Ok(r.status == 200)
+}
+
+/// Revokes every client secret of the identity but `keep` (specs/014
+/// FR-012: after the gateway signs in with the new one). Returns how many.
+pub fn revoke_others(http: &dyn Http, admin: &str, identity: &str, keep: &str) -> Result<usize> {
+    let base = format!(
+        "{}/api/v1/auth/universal-auth/identities/{identity}/client-secrets",
+        base_url()
+    );
+    let list = ok(
+        http.get(&base, Some(admin))?,
+        "list the gateway's client secrets",
+    )?;
+    let mut n = 0;
+    for s in list["clientSecretData"].as_array().into_iter().flatten() {
+        let Some(id) = s["id"].as_str() else { continue };
+        if id == keep || s["isClientSecretRevoked"] == true {
+            continue;
+        }
+        ok(
+            http.post(&format!("{base}/{id}/revoke"), Some(admin), &json!({}))?,
+            "revoke the gateway's old client secret",
+        )?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

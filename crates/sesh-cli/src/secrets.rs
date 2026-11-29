@@ -415,6 +415,11 @@ fn random_bytes(n: usize) -> Result<Vec<u8>> {
     sesh_core::util::random_bytes(n)
 }
 
+/// A new value for `key`, in the format its consumer expects (rotation).
+pub fn new_value(key: &str) -> Result<String> {
+    generate(key)
+}
+
 /// A value in the format its consumer expects.
 fn generate(key: &str) -> Result<String> {
     let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();

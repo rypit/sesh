@@ -138,6 +138,7 @@ pub fn run_with(
     checks.push(paperless_check(secrets, http));
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
+    checks.push(secret_store_check(secrets, http));
     checks.push(audit_check(compose));
     checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
@@ -644,6 +645,36 @@ mod tests {
         let a = checks.iter().find(|c| c.id == "alias-answers").unwrap();
         assert_eq!(a.status, Status::Fail);
         assert_eq!(a.fix.as_deref(), Some("run `sesh up`"));
+    }
+
+    #[test]
+    fn the_secret_store_check_fails_on_a_refused_login() {
+        // specs/014 FR-005, SC-006.
+        let mut s = Secrets::default();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
+        let reply = |body: Value| {
+            FakeHttp::new(move |_, url, _| {
+                assert!(url.ends_with("/admin/secret-store"));
+                (200, body.clone())
+            })
+        };
+        assert_eq!(
+            secret_store_check(&s, &reply(json!({"ok": true}))).status,
+            Status::Pass
+        );
+        let c = secret_store_check(
+            &s,
+            &reply(
+                json!({"ok": false, "reason": "credential store refused the gateway's login (401 Unauthorized)"}),
+            ),
+        );
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("401"), "{}", c.detail);
+        assert!(
+            c.fix
+                .unwrap()
+                .contains("sesh secret rotate INFISICAL_GATEWAY_CLIENT_SECRET")
+        );
     }
 
     #[test]
