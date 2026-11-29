@@ -142,7 +142,11 @@ pub(crate) fn eval_stack() {
             &eval_project(&["ps", "--format", "{{.Service}} {{.Health}}"]).stdout,
         )
         .into_owned();
-        ps.contains("executor-eval healthy") && ps.contains("gateway-eval healthy")
+        // Every service, so `compose up` has returned (specs/013: the
+        // eval browser starts last).
+        ps.contains("executor-eval healthy")
+            && ps.contains("gateway-eval healthy")
+            && ps.contains("browser-eval healthy")
     });
     assert!(ready, "the eval project never became healthy");
     let probe = |target: &str| {
