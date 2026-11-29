@@ -112,6 +112,11 @@ impl Users {
         self.current().users
     }
 
+    /// The whole file as last read (empty when unreadable: fail closed).
+    pub fn file(&self) -> UsersFile {
+        self.current()
+    }
+
     fn current(&self) -> UsersFile {
         let mut c = self.cached.locked();
         if let Some(path) = &self.path {

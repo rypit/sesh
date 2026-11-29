@@ -207,15 +207,6 @@ const APPROVAL_DISPLAY: &[Display] = {
             "added",
         ),
         (
-            "memory",
-            "remember",
-            &[
-                ("fact", "Fact", Text),
-                ("household", "For the household", Other),
-            ],
-            "saved",
-        ),
-        (
             "browser",
             "click",
             &[("n", "Element number", Other)],
@@ -495,12 +486,8 @@ mod display_tests {
     #[test]
     fn every_method_that_can_ask_has_its_display() {
         // specs/012 FR-004: a method that is gated, or whose gate decides
-        // per call (browser, memory), shows its key fields first.
-        let dynamic = [
-            ("browser", "click"),
-            ("browser", "login"),
-            ("memory", "remember"),
-        ];
+        // per call (browser), shows its key fields first.
+        let dynamic = [("browser", "click"), ("browser", "login")];
         let mut seen = 0;
         for c in all(true) {
             for (name, m) in &c.methods {
@@ -529,7 +516,7 @@ mod display_tests {
                 }
             }
         }
-        assert!(seen >= 8, "{seen}");
+        assert!(seen >= 7, "{seen}");
         // Every entry names a real method.
         let all = all(true);
         for (c, m, ..) in APPROVAL_DISPLAY {
@@ -665,8 +652,10 @@ mod registry_tests {
         assert!(of("browser").unwrap().identified_by_what_it_reads("click"));
         assert!(of("browser").unwrap().identified_by_what_it_reads("upload"));
         assert!(!of("browser").unwrap().identified_by_what_it_reads("login"));
+        assert!(of("browser").unwrap().may_ask("login"));
         assert!(
-            of("browser").unwrap().may_ask("login") && of("memory").unwrap().may_ask("remember")
+            !of("memory").unwrap().may_ask("remember"),
+            "one owner's memory: nothing shared to ask about (specs/016)"
         );
         for owner in ["mail", "calendar", "contacts", "docs", "feeds"] {
             assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");

@@ -193,14 +193,13 @@ fn admin_ok(gw: &Gateway, h: &HeaderMap) -> bool {
     }
 }
 
+/// Every owner is a user (specs/016: there is no Household).
 fn known_owner(gw: &Gateway, owner: &str) -> bool {
-    owner == sesh_core::HOUSEHOLD || gw.users.get(owner).is_some()
+    gw.users.get(owner).is_some()
 }
 
 fn owners(gw: &Gateway) -> Vec<String> {
-    let mut o = vec![sesh_core::HOUSEHOLD.to_string()];
-    o.extend(gw.users.all().into_iter().map(|u| u.name));
-    o
+    gw.users.all().into_iter().map(|u| u.name).collect()
 }
 
 #[cfg(test)]
@@ -223,25 +222,25 @@ mod tests {
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
         let keep = gw
             .memory
-            .insert("household", "house", "the bins go out on Tuesday", None)
+            .insert("ana", "house", "the bins go out on Tuesday", None)
             .await
             .unwrap();
         let gone = gw
             .memory
-            .insert("household", "house", "the gate code changed", None)
+            .insert("ana", "house", "the gate code changed", None)
             .await
             .unwrap();
         let url = serve(gw.clone()).await;
         let http = reqwest::Client::new();
         let r = http
-            .get(format!("{url}/admin/memory?owner=household"))
+            .get(format!("{url}/admin/memory?owner=ana"))
             .bearer_auth("tok-alice")
             .send()
             .await
             .unwrap();
         assert_eq!(r.status(), 403, "agents never reach the operator's view");
         let l: Value = http
-            .get(format!("{url}/admin/memory?owner=household"))
+            .get(format!("{url}/admin/memory?owner=ana"))
             .bearer_auth("admin-token")
             .send()
             .await
@@ -261,7 +260,7 @@ mod tests {
         let f: Value = http
             .post(format!("{url}/admin/memory/forget"))
             .bearer_auth("admin-token")
-            .json(&json!({"owner": "household", "id": gone}))
+            .json(&json!({"owner": "ana", "id": gone}))
             .send()
             .await
             .unwrap()
@@ -269,14 +268,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(f["forgotten"], 1);
-        let l = gw.memory.list("household", 10).await.unwrap();
+        let l = gw.memory.list("ana", 10).await.unwrap();
         assert_eq!(
             l.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             vec![keep]
         );
         let e = format!("{:?}", gw.audit.entries());
         assert!(
-            e.contains("memory.forgotten household 1") && !e.contains("gate code"),
+            e.contains("memory.forgotten ana 1") && !e.contains("gate code"),
             "no fact text in the audit log: {e}"
         );
         let st: Value = http
@@ -295,7 +294,7 @@ mod tests {
         let all: Value = http
             .post(format!("{url}/admin/memory/forget"))
             .bearer_auth("admin-token")
-            .json(&json!({"owner": "household", "all": true}))
+            .json(&json!({"owner": "ana", "all": true}))
             .send()
             .await
             .unwrap()
@@ -352,7 +351,7 @@ mod tests {
                 .send()
         };
         assert_eq!(
-            ask(json!({"owner": "household", "site": "https://x.org"}))
+            ask(json!({"owner": "ana", "site": "https://x.org"}))
                 .await
                 .unwrap()
                 .status(),
@@ -365,7 +364,7 @@ mod tests {
                 .status(),
             404
         );
-        let r: Value = ask(json!({"owner": "household", "site": "fake-bank.test"}))
+        let r: Value = ask(json!({"owner": "ana", "site": "fake-bank.test"}))
             .await
             .unwrap()
             .json()
@@ -415,7 +414,7 @@ mod tests {
         );
         let key = sesh_core::credential_key(
             "browser",
-            &crate::browser::sites::credential_name("household", "fake-bank.test"),
+            &crate::browser::sites::credential_name("ana", "fake-bank.test"),
         );
         let v: Value = serde_json::from_str(&gw.secrets.get(&key).await.unwrap().unwrap()).unwrap();
         assert_eq!(v["password"], "hunter2-x");
@@ -747,7 +746,7 @@ mod tests {
         let r: Value = http
             .post(format!("{url}/admin/google/consent"))
             .bearer_auth("admin-token")
-            .json(&json!({"owner": "household"}))
+            .json(&json!({"owner": "ana"}))
             .send()
             .await
             .unwrap()
@@ -782,7 +781,7 @@ mod tests {
         assert!(!cb.text().await.unwrap().contains("rt-secret-1"));
         assert_eq!(
             gw.secrets
-                .get(&crate::google::refresh_key("household"))
+                .get(&crate::google::refresh_key("ana"))
                 .await
                 .unwrap()
                 .as_deref(),
@@ -808,23 +807,23 @@ mod tests {
         let d = http
             .post(format!("{url}/admin/google/disconnect"))
             .bearer_auth("admin-token")
-            .json(&json!({"owner": "household"}))
+            .json(&json!({"owner": "ana"}))
             .send()
             .await
             .unwrap();
         assert_eq!(d.status(), 200);
         assert_eq!(
             gw.secrets
-                .get(&crate::google::refresh_key("household"))
+                .get(&crate::google::refresh_key("ana"))
                 .await
                 .unwrap(),
             None
         );
         let e = format!("{:?}", gw.audit.entries());
         for want in [
-            "google.consent requested for household",
-            "google.connected household",
-            "google.disconnected household",
+            "google.consent requested for ana",
+            "google.connected ana",
+            "google.disconnected ana",
         ] {
             assert!(e.contains(want), "{want}");
         }
@@ -883,7 +882,7 @@ mod tests {
                 "already exists",
             ),
             (
-                json!({"owner": "household", "url": "http://93.184.216.34/rss", "name": "Bad Name"}),
+                json!({"owner": "ana", "url": "http://93.184.216.34/rss", "name": "Bad Name"}),
                 422,
                 "a feed name",
             ),
@@ -918,10 +917,10 @@ mod tests {
             .collect();
         assert_eq!(
             got,
-            vec!["household/harbour", "ana/garden", "ana/news", "ben/cycling"],
+            vec!["ana/garden", "ana/news", "ben/cycling"],
             "only sesh owners' own feeds, never another account's"
         );
-        assert_eq!(list["feeds"][0]["error"], "the feed answered 500");
+        assert_eq!(list["feeds"][2]["error"], "the feed answered 500");
         assert!(
             state
                 .lock()

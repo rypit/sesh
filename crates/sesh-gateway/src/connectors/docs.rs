@@ -7,7 +7,7 @@
 use crate::Gateway;
 use crate::owners::Scope;
 use serde_json::{Value, json};
-use sesh_core::{ConnectorDescriptor, HOUSEHOLD};
+use sesh_core::ConnectorDescriptor;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ pub fn descriptor() -> ConnectorDescriptor {
     let s = |min: u64, max: u64| json!({"type": "string", "minLength": min, "maxLength": max});
     super::connector(
         "docs",
-        "Your owner's documents (and the Household's, read-only, for a personal agent). File email attachments by their reference; never paste file contents.",
+        "Your owner's documents. File email attachments by their reference; never paste file contents.",
         vec![
             (
                 "search",
@@ -71,10 +71,7 @@ pub async fn document_bytes(gw: &Gateway, owner: &str, id: u64) -> Result<Vec<u8
         .trim_end_matches('/')
         .to_string();
     let p = &gw.paperless;
-    let mut readable = vec![p.owner_id(&base, owner).await?];
-    if owner != HOUSEHOLD {
-        readable.push(p.owner_id(&base, HOUSEHOLD).await?);
-    }
+    let mine = p.owner_id(&base, owner).await?;
     let d = p
         .req(
             &base,
@@ -84,7 +81,7 @@ pub async fn document_bytes(gw: &Gateway, owner: &str, id: u64) -> Result<Vec<u8
             None,
         )
         .await?;
-    if d["owner"].as_u64().is_none_or(|o| !readable.contains(&o)) {
+    if d["owner"].as_u64() != Some(mine) {
         return Err("document not found".into());
     }
     p.original(&base, id).await
@@ -593,8 +590,8 @@ fn cut(s: &str, n: usize) -> String {
     sesh_core::util::truncate(s, n, "… [cut]")
 }
 
-/// Runs one `docs` method for the scope's owner: their documents and the
-/// household's, filtered here whatever Paperless returns.
+/// Runs one `docs` method for the scope's owner: their documents only,
+/// filtered here whatever Paperless returns.
 pub async fn call(
     gw: &Gateway,
     scope: &Scope,
@@ -608,16 +605,13 @@ pub async fn call(
         .paperless
         .trim_end_matches('/')
         .to_string();
-    let mut readable = HashMap::new();
-    for o in &scope.readable {
-        readable.insert(gw.paperless.owner_id(&base, o).await?, o.clone());
-    }
+    let owner_id = gw.paperless.owner_id(&base, &scope.owner).await?;
     let c = Ctx {
         gw,
         scope,
         agent,
         base,
-        readable,
+        owner_id,
     };
     match method {
         "search" => search(&c, args).await,
@@ -629,25 +623,16 @@ pub async fn call(
 }
 
 /// One `docs` call's context: the agent, its scope, Paperless's address,
-/// and the Paperless owner ids the scope may read, with their owners.
+/// and the Paperless id of the scope's owner, the only one it may read.
 struct Ctx<'a> {
     gw: &'a Gateway,
     scope: &'a Scope,
     agent: &'a str,
     base: String,
-    readable: HashMap<u64, String>,
+    owner_id: u64,
 }
 
 impl Ctx<'_> {
-    /// How a result names a document's owner.
-    fn label(&self, owner: &str) -> &'static str {
-        if owner == self.scope.owner {
-            "you"
-        } else {
-            HOUSEHOLD
-        }
-    }
-
     /// One document, if the scope may read it; another owner's document
     /// looks like no document.
     async fn readable_document(&self, id: u64) -> Result<Value, String> {
@@ -662,10 +647,7 @@ impl Ctx<'_> {
                 None,
             )
             .await?;
-        if d["owner"]
-            .as_u64()
-            .is_none_or(|o| !self.readable.contains_key(&o))
-        {
+        if d["owner"].as_u64() != Some(self.owner_id) {
             return Err("document not found".into());
         }
         Ok(d)
@@ -675,11 +657,10 @@ impl Ctx<'_> {
 /// `docs.search`: matching documents the scope may read.
 async fn search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let p = &c.gw.paperless;
-    let ids: Vec<String> = c.readable.keys().map(|i| i.to_string()).collect();
     let q = args["query"].as_str().unwrap_or("").to_string();
     let size = args["limit"].as_u64().unwrap_or(10).to_string();
     let find = |key: &'static str| {
-        let (q, ids, size) = (q.clone(), ids.join(","), size.clone());
+        let (q, ids, size) = (q.clone(), c.owner_id.to_string(), size.clone());
         async move {
             p.req(
                 &c.base,
@@ -702,10 +683,8 @@ async fn search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
         .into_iter()
         .flatten()
         // Filter again here: the gateway, not Paperless, enforces owners.
-        .filter_map(|d| {
-            let o = c.readable.get(&d["owner"].as_u64()?)?;
-            Some(json!({"id": d["id"], "title": d["title"], "created": d["created"], "tags": d["tags"], "owner": c.label(o)}))
-        })
+        .filter(|d| d["owner"].as_u64() == Some(c.owner_id))
+        .map(|d| json!({"id": d["id"], "title": d["title"], "created": d["created"], "tags": d["tags"]}))
         .collect();
     Ok(json!(out))
 }
@@ -721,9 +700,9 @@ async fn get(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 }
 
 /// `docs.upload`: files an attachment the agent holds a ref for, under
-/// the scope's owner; the household is told of a household document.
+/// the scope's owner.
 async fn upload(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
-    let (gw, scope, p, base) = (c.gw, c.scope, &c.gw.paperless, &c.base);
+    let (gw, p, base) = (c.gw, &c.gw.paperless, &c.base);
     let Some(att) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), c.agent) else {
         return Err("unknown or expired attachment reference".into());
     };
@@ -737,7 +716,7 @@ async fn upload(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     if bytes.len() as u64 > gw.settings.upload_max_bytes {
         return Err("file too large".into());
     }
-    let owner_id = p.owner_id(base, &scope.owner).await?;
+    let owner_id = c.owner_id;
     let tags: Vec<String> = args["tags"]
         .as_array()
         .into_iter()
@@ -749,19 +728,6 @@ async fn upload(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let task = p
         .upload(base, &att.filename, &att.mime, bytes, &title, &tag_ids)
         .await?;
-    if scope.owner == HOUSEHOLD {
-        // FR-014: a household document tells everyone.
-        let _ = gw
-            .notifier
-            .send(&crate::notify::Note {
-                topic: scope.topic.clone(),
-                title: "New household document".into(),
-                // Content-free (ADR 0016): no title.
-                message: "A document was filed to the household's documents.".into(),
-                link: String::new(),
-            })
-            .await;
-    }
     let up = Pending {
         task,
         title: title.clone(),
@@ -813,7 +779,7 @@ async fn document_ref(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     Ok(json!({"ref": r, "filename": filename, "mime": mime, "size": size}))
 }
 
-/// The owner's and the household's documents, in Paperless-ngx (ADR 0007).
+/// The owner's documents, in Paperless-ngx (ADR 0007).
 pub struct Docs;
 
 #[async_trait::async_trait]
@@ -861,7 +827,6 @@ mod tests {
     async fn fake_paperless() -> String {
         let docs = || {
             vec![
-                json!({"id": 10, "owner": 1, "title": "household lease", "content": "lease", "tags": [], "created": "2026-01-01"}),
                 json!({"id": 11, "owner": 2, "title": "ana payslip", "content": "pay", "tags": [], "created": "2026-01-01"}),
                 json!({"id": 12, "owner": 3, "title": "ben medical", "content": "private", "tags": [], "created": "2026-01-01"}),
                 // Ben's document and the gateway's own unassigned upload,
@@ -880,7 +845,6 @@ mod tests {
                 get(|Query(q): Query<HashMap<String, String>>| async move {
                     let name = q.get("username__iexact").cloned().unwrap_or_default();
                     let id = match name.as_str() {
-                        "sesh-household" => 1,
                         "sesh-ana" => 2,
                         "sesh-ben" => 3,
                         "sesh-gateway" => 99,
@@ -939,7 +903,6 @@ mod tests {
         Scope {
             owner: "ana".into(),
             topic: "t".into(),
-            readable: vec!["ana".into(), HOUSEHOLD.into()],
         }
     }
 
@@ -957,7 +920,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_user_sees_their_own_and_the_household_documents_only() {
+    async fn a_user_sees_their_own_documents_only() {
         let g = gw().await;
         let found = call(&g, &ana(), "alice", "search", &json!({"query": "x"}))
             .await
@@ -968,9 +931,8 @@ mod tests {
             .iter()
             .map(|d| d["id"].as_u64().unwrap())
             .collect();
-        assert_eq!(ids, vec![10, 11]);
-        assert_eq!(found[0]["owner"], "household");
-        assert_eq!(found[1]["owner"], "you");
+        assert_eq!(ids, vec![11]);
+        assert!(found[0].get("owner").is_none(), "every result is the owner's");
         assert!(
             call(&g, &ana(), "alice", "get", &json!({"id": 11}))
                 .await
@@ -983,13 +945,12 @@ mod tests {
             "document not found",
             "another user's document looks like no document"
         );
-        let household = Scope {
-            owner: HOUSEHOLD.into(),
+        let ben = Scope {
+            owner: "ben".into(),
             topic: "t".into(),
-            readable: vec![HOUSEHOLD.into()],
         };
         assert!(
-            call(&g, &household, "alice", "get", &json!({"id": 11}))
+            call(&g, &ben, "bob", "get", &json!({"id": 11}))
                 .await
                 .is_err()
         );
@@ -1000,15 +961,15 @@ mod tests {
         // #25: a document's bytes go only to an owner who may read it, even
         // if a reference for it were ever issued wrongly.
         let g = gw().await;
-        for (owner, id) in [("ana", 12), (HOUSEHOLD, 11), ("ben", 11)] {
+        for (owner, id) in [("ana", 12), ("ana", 13), ("ben", 11)] {
             assert_eq!(
                 document_bytes(&g, owner, id).await.unwrap_err(),
                 "document not found",
                 "{owner} -> {id}"
             );
         }
-        // Allowed: ana's own, and the household's to ana and the household.
-        for (owner, id) in [("ana", 11), ("ana", 10), (HOUSEHOLD, 10)] {
+        // Allowed: each owner's own only.
+        for (owner, id) in [("ana", 11), ("ben", 12)] {
             assert_eq!(
                 document_bytes(&g, owner, id).await.unwrap(),
                 format!("file {id}").into_bytes(),

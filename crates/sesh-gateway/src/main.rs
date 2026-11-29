@@ -18,7 +18,7 @@
 //! - `SESH_APPROVALS_DATABASE_URL`: approvals store; default the audit URL
 //!   when that is Postgres, else in memory
 //! - `SESH_NTFY_URL`, `SESH_NTFY_USER`, `SESH_NTFY_PASSWORD`: the approval
-//!   channel (the topic is `ntfy_topic` in the gateway config)
+//!   channel (each owner's topic is in `users.toml`)
 //! - `SESH_INFISICAL_URL`, `SESH_INFISICAL_CLIENT_ID`,
 //!   `SESH_INFISICAL_CLIENT_SECRET`, `SESH_INFISICAL_PROJECT_ID`: the secret store
 //! - `SESH_GATEWAY_ADMIN_TOKEN`: the operator's token for `/admin/*`

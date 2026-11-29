@@ -507,10 +507,7 @@ mod tests {
     #[test]
     fn keys_are_per_owner() {
         assert_eq!(refresh_key("ana"), "USER_ANA__GOOGLE__REFRESH_TOKEN");
-        assert_eq!(
-            refresh_key("household"),
-            "USER_HOUSEHOLD__GOOGLE__REFRESH_TOKEN"
-        );
+        assert_eq!(refresh_key("cy"), "USER_CY__GOOGLE__REFRESH_TOKEN");
         assert_eq!(scopes_key("ben-2"), "USER_BEN_2__GOOGLE__SCOPES");
     }
 

@@ -44,7 +44,7 @@ pub(super) async fn admin_site_login_form(
         )
             .into_response();
     }
-    if owner != sesh_core::HOUSEHOLD && gw.users.get(owner).is_none() {
+    if gw.users.get(owner).is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "no such user"})),

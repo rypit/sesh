@@ -595,8 +595,9 @@ pub mod tests {
     use std::time::Duration;
 
     pub fn gateway(audit: Audit, settings: GatewaySettings) -> Gateway {
+        // Every agent is a user's (specs/016): alice and bob are ana's.
         let agent = |n: &str, c: &[&str]| Agent {
-            owner: sesh_core::HOUSEHOLD.into(),
+            owner: "ana".into(),
             name: n.into(),
             token_sha256: token_hash(&format!("tok-{n}")),
             connectors: c.iter().map(|s| s.to_string()).collect(),
@@ -614,7 +615,14 @@ pub mod tests {
             audit,
             upstream: Upstream::new(settings.clone()).unwrap(),
             settings,
-            users: crate::Users::fixed(Default::default()),
+            users: crate::Users::fixed(sesh_core::UsersFile {
+                users: vec![sesh_core::User {
+                    name: "ana".into(),
+                    topic: "ana-topic".into(),
+                    email: None,
+                    webui_id: None,
+                }],
+            }),
             executor_url: "http://executor-{agent}:8000".into(),
             executor_peer_check: false,
             approvals: crate::approvals::Store::memory(),
@@ -979,12 +987,11 @@ pub mod tests {
         );
     }
 
-    /// alice with memory too: a Household agent's `memory.remember` is an
-    /// ungated change.
+    /// alice with memory too: `memory.remember` is an ungated change.
     fn with_memory(mut gw: Gateway) -> Gateway {
         gw.agents = Agents::fixed(AgentsFile {
             agents: vec![Agent {
-                owner: sesh_core::HOUSEHOLD.into(),
+                owner: "ana".into(),
                 name: "alice".into(),
                 token_sha256: token_hash("tok-alice"),
                 connectors: vec!["memory".into(), "testcred".into(), "testgate".into()],
@@ -1056,7 +1063,7 @@ pub mod tests {
         );
         let saved = gw
             .memory
-            .list(sesh_core::HOUSEHOLD, 10)
+            .list("ana", 10)
             .await
             .unwrap_or_default();
         assert!(saved.is_empty(), "SC-001: nothing was saved: {saved:?}");

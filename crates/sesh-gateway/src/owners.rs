@@ -3,16 +3,13 @@
 //! never from anything the model passes.
 
 use crate::Gateway;
-use sesh_core::{Agent, HOUSEHOLD};
+use sesh_core::Agent;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scope {
     pub owner: String,
-    /// The owner's approval topic (the Household's is read by every user).
+    /// The owner's approval topic, which only they read.
     pub topic: String,
-    /// Whose documents may be read: the owner's, plus the Household's for
-    /// a personal agent.
-    pub readable: Vec<String>,
 }
 
 impl Scope {
@@ -29,20 +26,14 @@ pub fn grant_key(owner: &str) -> String {
     )
 }
 
-/// The agent's scope, or why it has none (its owner was removed).
+/// The agent's scope, or why it has none: its owner was removed, or it
+/// never had one (an agent from before specs/016). Every scope is one
+/// user's; nothing is shared (constitution IV).
 pub fn scope(gw: &Gateway, agent: &Agent) -> Result<Scope, String> {
-    if agent.owner == HOUSEHOLD {
-        return Ok(Scope {
-            owner: HOUSEHOLD.into(),
-            topic: gw.settings.ntfy_topic.clone(),
-            readable: vec![HOUSEHOLD.into()],
-        });
-    }
     match gw.users.get(&agent.owner) {
         Some(u) => Ok(Scope {
             owner: u.name.clone(),
             topic: u.topic,
-            readable: vec![agent.owner.clone(), HOUSEHOLD.into()],
         }),
         None => Err("this agent's owner was removed".into()),
     }
@@ -67,29 +58,25 @@ mod tests {
 
     #[test]
     fn scope_comes_from_the_owner_only() {
-        let mut gw = gateway(
-            Audit::memory(),
-            GatewaySettings {
-                ntfy_topic: "hh-topic".into(),
-                ..Default::default()
-            },
-        );
+        let mut gw = gateway(Audit::memory(), GatewaySettings::default());
         gw.users = crate::Users::fixed(UsersFile {
             users: vec![User {
                 name: "ana".into(),
                 topic: "ana-topic".into(),
+                email: None,
+                webui_id: None,
             }],
         });
         let s = scope(&gw, &agent("ana")).unwrap();
         assert_eq!(s.topic, "ana-topic");
-        assert_eq!(s.readable, vec!["ana".to_string(), "household".into()]);
         assert_eq!(s.google_grant_key(), "USER_ANA__GOOGLE__REFRESH_TOKEN");
-        let h = scope(&gw, &agent("household")).unwrap();
-        assert_eq!((h.topic.as_str(), h.readable.len()), ("hh-topic", 1));
-        assert_eq!(
-            scope(&gw, &agent("ben")).unwrap_err(),
-            "this agent's owner was removed"
-        );
+        for gone in ["ben", "household", ""] {
+            assert_eq!(
+                scope(&gw, &agent(gone)).unwrap_err(),
+                "this agent's owner was removed",
+                "no scope for {gone:?}: sesh has no Household"
+            );
+        }
         assert_eq!(grant_key("ben-2"), "USER_BEN_2__GOOGLE__REFRESH_TOKEN");
     }
 }

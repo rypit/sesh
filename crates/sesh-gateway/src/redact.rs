@@ -119,7 +119,7 @@ mod tests {
     fn ids_choices_sites_and_numbers_stay() {
         let s = summarize(&json!({
             "id": "m-ana-1", "ref": "r-123", "kind": "button", "site": "bank.example",
-            "name": "ferry", "since": "2026-11-01", "limit": 5, "household": true, "n": 3,
+            "name": "ferry", "since": "2026-11-01", "limit": 5, "flag": true, "n": 3,
         }));
         assert_eq!(s["id"], "m-ana-1");
         assert_eq!(s["ref"], "r-123");
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(
             (
                 s["limit"].as_u64(),
-                s["household"].as_bool(),
+                s["flag"].as_bool(),
                 s["n"].as_u64()
             ),
             (Some(5), Some(true), Some(3))

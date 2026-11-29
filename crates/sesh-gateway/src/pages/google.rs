@@ -195,8 +195,7 @@ pub(super) async fn google_status(State(gw): State<Arc<Gateway>>, headers: Heade
     if !admin_ok(&gw, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let mut owners = vec![sesh_core::HOUSEHOLD.to_string()];
-    owners.extend(gw.users.all().into_iter().map(|u| u.name));
+    let owners: Vec<String> = gw.users.all().into_iter().map(|u| u.name).collect();
     let mut out = vec![];
     for o in owners {
         let state = gw

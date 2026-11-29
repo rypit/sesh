@@ -18,9 +18,10 @@ pub struct Agent {
     pub name: String,
     pub token_sha256: String,
     pub connectors: Vec<String>,
-    /// Whose agent this is: a user's name, or `household` (specs/005).
-    /// Every per-user scope is derived from it, never from the model.
-    #[serde(default = "household")]
+    /// Whose agent this is: a user's name (specs/005, specs/016). Every
+    /// scope is derived from it, never from the model. Empty in a file
+    /// from before specs/016, which `sesh up` refuses.
+    #[serde(default)]
     pub owner: String,
     /// The agent runtime sesh runs for it (`hermes`, specs/009), or none
     /// for an identity only (tests, the eval). The gateway ignores it.
@@ -28,22 +29,34 @@ pub struct Agent {
     pub runtime: Option<String>,
 }
 
-/// The shared identity; always exists.
-pub const HOUSEHOLD: &str = "household";
-
-fn household() -> String {
-    HOUSEHOLD.to_string()
-}
-
 pub const USERS_FILE: &str = "users.toml";
 
-/// A household user (specs/005 data-model.md, User).
+/// A user (specs/005 data-model.md, User; specs/016 data-model.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct User {
     pub name: String,
     /// The user's ntfy approval topic.
     pub topic: String,
+    /// The email of the user's Open WebUI account, set by the operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// That account's id, written only by `sesh up` when it finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webui_id: Option<String>,
+}
+
+/// An email as a link stores it: trimmed and lower-cased, or `None` when
+/// it isn't one (exactly one `@`, with text on both sides, no spaces).
+pub fn normalize_email(email: &str) -> Option<String> {
+    let e = email.trim().to_ascii_lowercase();
+    let (local, domain) = e.split_once('@')?;
+    let ok = !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && e.len() <= 254
+        && !e.chars().any(|c| c.is_whitespace() || c.is_control());
+    ok.then_some(e)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,11 +66,10 @@ pub struct UsersFile {
     pub users: Vec<User>,
 }
 
-/// Names no user may take: `household` is the shared identity, and an
-/// owner maps to the account `sesh-<name>` in Paperless and Miniflux,
-/// where `sesh-gateway` is the gateway's admin account (also its ntfy
-/// login).
-pub const RESERVED_USER_NAMES: [&str; 2] = [HOUSEHOLD, "gateway"];
+/// Names no user may take: an owner maps to the account `sesh-<name>` in
+/// Paperless and Miniflux, where `sesh-gateway` is the gateway's admin
+/// account (also its ntfy login).
+pub const RESERVED_USER_NAMES: [&str; 1] = ["gateway"];
 
 /// Whether `name` is one of [`RESERVED_USER_NAMES`].
 pub fn reserved_user_name(name: &str) -> bool {
@@ -96,7 +108,25 @@ impl UsersFile {
 
     pub fn validate(&self) -> Result<()> {
         let mut seen = std::collections::BTreeSet::new();
+        let mut emails = std::collections::BTreeMap::new();
+        let mut ids = std::collections::BTreeSet::new();
         for u in &self.users {
+            if let Some(e) = &u.email {
+                if normalize_email(e).as_deref() != Some(e.as_str()) {
+                    bail!("user {} has an invalid email", u.name);
+                }
+                if let Some(other) = emails.insert(e.clone(), &u.name) {
+                    bail!("users {other} and {} are linked to the same email", u.name);
+                }
+            }
+            if let Some(id) = &u.webui_id {
+                if u.email.is_none() || id.is_empty() {
+                    bail!("user {} has an Open WebUI account id but no email", u.name);
+                }
+                if !ids.insert(id) {
+                    bail!("two users are linked to one Open WebUI account");
+                }
+            }
             if !valid_user_name(&u.name) {
                 bail!(
                     "user name {:?} must be a-z, 0-9 and -, start with a letter, and not be reserved ({})",
@@ -123,9 +153,19 @@ impl UsersFile {
         self.users.iter().find(|u| u.name == name)
     }
 
-    /// Whether `owner` names an existing user or the Household.
+    /// Whether `owner` names an existing user.
     pub fn knows(&self, owner: &str) -> bool {
-        owner == HOUSEHOLD || self.get(owner).is_some()
+        self.get(owner).is_some()
+    }
+
+    /// The user linked to an Open WebUI account id (specs/016).
+    pub fn by_webui_id(&self, id: &str) -> Option<&User> {
+        if id.is_empty() {
+            return None;
+        }
+        self.users
+            .iter()
+            .find(|u| u.webui_id.as_deref() == Some(id))
     }
 }
 
@@ -328,34 +368,81 @@ pub fn credential_key(connector: &str, name: &str) -> String {
 mod tests {
     use super::*;
 
+    fn user(name: &str) -> User {
+        User {
+            name: name.into(),
+            topic: format!("sesh-{name}-01"),
+            email: None,
+            webui_id: None,
+        }
+    }
+
     #[test]
-    fn owners_default_to_the_household_and_users_validate() {
+    fn owners_are_users_only_and_users_validate() {
         let f = AgentsFile::parse(&format!(
             "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nconnectors = [\"search\"]\n",
             "0".repeat(64)
         ))
         .unwrap();
-        assert_eq!(f.agents[0].owner, HOUSEHOLD, "older agents.toml files load");
+        assert_eq!(f.agents[0].owner, "", "a pre-016 file loads, ownerless");
         assert!(valid_user_name("ana") && valid_user_name("ben-2"));
-        for bad in ["", "Ana", "1ana", "household", "gateway", &"a".repeat(33)] {
+        assert!(valid_user_name("household"), "an ordinary name (specs/016)");
+        for bad in ["", "Ana", "1ana", "gateway", &"a".repeat(33)] {
             assert!(!valid_user_name(bad), "{bad}");
         }
         let u = UsersFile {
-            users: vec![User {
-                name: "ana".into(),
-                topic: "sesh-ana-01".into(),
-            }],
+            users: vec![user("ana")],
         };
-        assert!(u.knows("ana") && u.knows(HOUSEHOLD) && !u.knows("ben"));
+        assert!(u.knows("ana") && !u.knows("household") && !u.knows("ben"));
         let dup = UsersFile {
             users: vec![u.users[0].clone(), u.users[0].clone()],
         };
         assert!(dup.validate().is_err());
     }
 
+    #[test]
+    fn links_are_one_email_and_one_account_per_user() {
+        let old = UsersFile::parse("[[user]]\nname = \"ana\"\ntopic = \"t1\"\n").unwrap();
+        assert_eq!(old.users[0].email, None, "older users.toml files load");
+        assert!(!toml::to_string(&old).unwrap().contains("email"));
+        let linked = |name: &str, email: Option<&str>, id: Option<&str>| User {
+            email: email.map(String::from),
+            webui_id: id.map(String::from),
+            ..user(name)
+        };
+        let ok = UsersFile {
+            users: vec![
+                linked("ana", Some("ana@x.org"), Some("u1")),
+                linked("ben", Some("ben@x.org"), None),
+            ],
+        };
+        ok.validate().unwrap();
+        assert_eq!(ok.by_webui_id("u1").map(|u| u.name.as_str()), Some("ana"));
+        assert!(ok.by_webui_id("u2").is_none() && ok.by_webui_id("").is_none());
+        for (bad, why) in [
+            (vec![linked("ana", Some("Ana@x.org"), None)], "not normalized"),
+            (vec![linked("ana", Some("ana"), None)], "no @"),
+            (
+                vec![linked("ana", Some("a@x.org"), None), linked("ben", Some("a@x.org"), None)],
+                "one email, two users",
+            ),
+            (
+                vec![linked("ana", Some("a@x.org"), Some("u1")), linked("ben", Some("b@x.org"), Some("u1"))],
+                "one account, two users",
+            ),
+            (vec![linked("ana", None, Some("u1"))], "an id with no email"),
+        ] {
+            assert!(UsersFile { users: bad }.validate().is_err(), "{why}");
+        }
+        assert_eq!(normalize_email("  Ana@X.org ").as_deref(), Some("ana@x.org"));
+        for bad in ["", "a", "@x", "a@", "a@b@c", "a b@c"] {
+            assert!(normalize_email(bad).is_none(), "{bad}");
+        }
+    }
+
     fn agent(name: &str) -> Agent {
         Agent {
-            owner: HOUSEHOLD.into(),
+            owner: "ana".into(),
             name: name.into(),
             token_sha256: token_hash(&format!("tok-{name}")),
             connectors: vec!["search".into()],
@@ -453,11 +540,6 @@ mod tests {
         assert_eq!((s.approvals_pending_max, s.approvals_per_hour), (10, 30));
         assert!(s.validate().is_ok());
         let bad = GatewaySettings {
-            ntfy_topic: "a b".into(),
-            ..GatewaySettings::default()
-        };
-        assert!(bad.validate().is_err());
-        let bad = GatewaySettings {
             approval_ttl_secs: 1,
             ..GatewaySettings::default()
         };
@@ -514,9 +596,6 @@ pub struct GatewaySettings {
     /// it, once (specs/012 FR-016).
     #[serde(default = "d_outcome_hold")]
     pub approval_outcome_hold_secs: u64,
-    /// The person's ntfy topic; empty until `sesh init` generates one.
-    #[serde(default)]
-    pub ntfy_topic: String,
     /// Mail searches return at most this many (specs/005 data-model.md Limits).
     #[serde(default = "d_mail_max")]
     pub mail_results_max: u32,
@@ -779,7 +858,6 @@ impl Default for GatewaySettings {
             approvals_pending_max: d_pending_max(),
             approvals_per_hour: d_per_hour(),
             approval_outcome_hold_secs: d_outcome_hold(),
-            ntfy_topic: String::new(),
             mail_results_max: d_mail_max(),
             upload_max_bytes: d_upload_max(),
             ref_ttl_secs: d_ref_ttl(),
@@ -822,14 +900,6 @@ impl GatewaySettings {
         }
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");
-        }
-        if !self.ntfy_topic.is_empty()
-            && !self
-                .ntfy_topic
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            bail!("gateway.ntfy_topic may hold only letters, digits, - and _");
         }
         if let Some(h) = &self.home
             && (!(-90.0..=90.0).contains(&h.latitude) || !(-180.0..=180.0).contains(&h.longitude))
