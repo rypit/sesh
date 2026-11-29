@@ -148,6 +148,8 @@ Revoking takes effect on the very next call.
 - **FR-015**: Rules MUST be stored durably, with a version that increases on every change. Each rule records who created it and when.
 - **FR-016**: Household agents MUST get no standing rules. Attempts to create one are refused.
 - **FR-017**: `sesh policy list|allow|deny|revoke` MUST manage rules as in User Story 3, printing no secret.
+- **FR-017a**: Rules MUST be managed only through the gateway's admin API. That API lists, creates and revokes rules, and gives a rule's history. `sesh policy` uses it, and a future user control panel will too, so the gateway is the one writer of rules.
+- **FR-017b**: Each rule MUST record when it last matched, for the operator's listing and the future control panel.
 
 **Audit and constitution**
 
@@ -160,7 +162,7 @@ Revoking takes effect on the very next call.
 - **Rule:**
   - id, owner, agent (or all the owner's agents);
   - action, scope values, effect, optional expiry;
-  - version, who created it, when;
+  - version, who created it, when, and when it last matched;
   - its state: active, revoked or expired.
 - **Decision:** the call, allow, ask or deny, and the rule id and version used (or default). It is written to the audit log.
 
@@ -180,12 +182,14 @@ Revoking takes effect on the very next call.
 
 - **Owners and approval pages are as today** (features 004, 005 and 012). A person's approval page is reached only through their own channel.
 - **Today's approval data** (the stored call, the fingerprint, the outcome) stays as it is. Rules sit in front of it: a call a rule allows never creates a request.
-- **Rules are few** per person (tens, not thousands). Reading them on each gated call is fine without a cache, which keeps revocation immediate.
+- **Rules per person:** hundreds are fine. A gated call reads only the owner's active rules for that one action, so its cost doesn't grow with the person's total. There's no cache to start with, which keeps revocation immediate. If one is ever needed, it can stay exact, because the gateway is the only writer of rules.
+- **Managing many rules** (filtering, flagging stale rules, suggesting a wider rule) belongs to the future user control panel. This feature gives it the admin API and the last-matched time it needs.
 - **Expiry options on the page:** "until I revoke it" (the default), or 30 days.
 - **`browser.submit`** is the name for a click the browser detects as submitting a form (today's `gate_reason`). #52's finer detection (for example of search forms) can refine it later.
 - **Out of scope:**
   - dry-run planning, and one approval per task (#51);
   - approvals inside Open WebUI;
   - household rules;
-  - natural-language rule authoring.
+  - natural-language rule authoring;
+  - the user control panel.
 - **The operator works from mobile:** each command is one line, and the page explains each rule in plain words.
