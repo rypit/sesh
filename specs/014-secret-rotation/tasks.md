@@ -85,7 +85,7 @@ description: "Task list for feature 014: durable secret-store setup and secret r
 
 **Goal**: `sesh secret list` and `sesh secret rotate` for every rotatable secret.
 
-**Independent test**: `rotation_stack` rotates each rotatable secret, and every service still works.
+**Independent test**: each feature's stack test rotates its own secrets, and its service still works; the guard test checks none is left out.
 
 - [x] T012 [US3] Unit tests first, then `sesh secret list [--json]` in `crates/sesh-cli/src/secret_cmd.rs`, with the subcommand in `crates/sesh-cli/src/main.rs` (contracts/cli.md, FR-014). One test checks no value appears in the output.
 - [x] T013 [US3] Unit tests first, then the rotation steps in `crates/sesh-cli/src/secret_cmd.rs`, per research R6:
@@ -113,7 +113,7 @@ description: "Task list for feature 014: durable secret-store setup and secret r
 
   Then their `ServiceAdmin` apply in `crates/sesh-cli/src/secret_cmd.rs` (research R5).
 - [x] T016 [US3] Unit tests first, then rotating `INFISICAL_GATEWAY_CLIENT_SECRET` in `crates/sesh-cli/src/infisical.rs`. The order is: issue, save, recreate the gateway, check `/admin/secret-store`, revoke the old secret by its id. A failed check doesn't revoke (FR-012).
-- [x] T017 [US3] Stack test, written first: `rotation_stack` in a new `crates/sesh-cli/tests/stack/rotation.rs`, per research R9 and quickstart.md §4.
+- [x] T017 [US3] Stack test, written first: first one `rotation_stack`, then (after merge) spread over each feature's stack test with `Stack::rotate_each` and the guard test in `crates/sesh-cli/tests/stack/rotation.rs`, per research R9 and quickstart.md §4.
   - Rotate every rotate and signs-out secret, with `--yes`. After each, check:
     - chat;
     - an agent call;
@@ -153,5 +153,5 @@ description: "Task list for feature 014: durable secret-store setup and secret r
 ## Implementation strategy
 
 - **The MVP is US1 plus US2:** durable setup and the up guard stop the two ways data is lost today. They can ship before rotation if needed.
-- **US3 adds rotation.** `rotation_stack` is the final check.
+- **US3 adds rotation.** Each feature's stack test checks its own secrets' rotations; the guard test keeps them complete.
 - **One PR for the feature.** The stack tests run locally, one at a time, before CI.

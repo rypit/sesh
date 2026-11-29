@@ -41,7 +41,7 @@
   - the backups and the lock;
   - the table's completeness against the Compose files and the keys sesh writes;
   - the gateway's three new admin routes, with fakes.
-- **Stack test, `rotation_stack`:** rotates every rotatable secret, then checks each service. It also removes the encryption key and checks that `sesh up` stops.
+- **Stack tests (each feature's own; research R9):** every rotatable secret is rotated by the stack test that checks its service; a guard test keeps that complete. `secrets_stack` also removes the encryption key and checks that `sesh up` stops.
 
 **Target Platform**: the household server; CI with no container internet.
 
@@ -66,7 +66,7 @@
 | V. Side effects need approval | Not applicable: these are operator commands, not agent actions. |
 | VI. Agent content never becomes instructions | Unchanged. |
 | VIII. Adopt before build | Infisical stays; rotation uses each service's own password-change API. |
-| X. Every guarantee is executable | Every rule has a test: the table's completeness, the up guard, setup resumption, each rotation, and `rotation_stack`. |
+| X. Every guarantee is executable | Every rule has a test: the table's completeness, the up guard, setup resumption, each rotation, and each stack test's rotations, kept complete by a guard test. |
 
 Post-design re-check: still passes. The new gateway routes reach Paperless and Miniflux only through their connector modules.
 
