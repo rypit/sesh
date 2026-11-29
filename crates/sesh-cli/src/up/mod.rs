@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sesh_core::{AgentsFile, GatewaySettings, Home};
 use std::path::{Path, PathBuf};
 
-mod compose;
+pub(crate) mod compose;
 
 pub use compose::*;
 

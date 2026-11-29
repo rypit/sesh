@@ -335,6 +335,30 @@ pub(crate) fn gateway_stack() {
         "SC-003: one entry for the gated call"
     );
 
+    // specs/013 US1 / T008 (FR-001, ADR 0020): approved through the page,
+    // the change runs with an attempt row before it and an outcome row
+    // after, linked by one call_id.
+    stack.approve_newest();
+    let linked = "SELECT count(*) FROM audit a JOIN audit o ON o.call_id = a.call_id \
+                  AND o.id <> a.id WHERE a.agent = 'alice' AND a.connector = 'testgate' \
+                  AND a.outcome = 'attempted' AND o.outcome = 'allowed'";
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while stack.sql(linked) == "0" && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(stack.sql(linked), "1", "FR-001: attempt and outcome rows");
+    // A read writes one row, with no call_id.
+    assert_eq!(
+        stack.sql(
+            "SELECT count(*) FROM audit WHERE connector = 'search' AND \
+             (call_id IS NOT NULL OR outcome = 'attempted')"
+        ),
+        "0",
+        "FR-002: a read wrote an attempt row"
+    );
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "audit-unfinished"), "pass", "{checks}");
+
     // US2 / T016 (FR-009): an argument outside the schema is refused.
     let before = stack.audit_count("agent = 'alice'");
     let out = alice.execute("async () => await search.web({ query: \"x\", user: \"bob\" })");
