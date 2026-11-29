@@ -1,113 +1,89 @@
-# Implementation Plan: [FEATURE]
+# Implementation Plan: Policy core: connector policies and standing rules
 
-**Branch**: `[###-feature-name]` | **Date**: [DATE] | **Spec**: [link]
-
-**Input**: Feature specification from `/specs/[###-feature-name]/spec.md`
-
-**Note**: This template is filled in by the `/speckit-plan` command; its definition describes the execution workflow.
+**Branch**: `claude/sharp-ramanujan-6b9nht` | **Date**: 2026-11-29 | **Spec**: [spec.md](spec.md)
 
 ## Summary
 
-[Extract from feature spec: primary requirement + technical approach from research]
+- **Connector policies:** each connector declares `policies()`, one row per action, with scope fields, a default, whether standing rules are offered, and whether it's safe to repeat (R2). Tests tie the rows to 013's `effects()` and to today's approval behaviour.
+- **One decision point:** `calls::gate()` asks `policy::decide()` once a call would ask today. A matching deny refuses, a matching allow runs, and otherwise the call asks (R1, R3).
+- **Rules:**
+  - stored in Postgres, `policy_rules` (R4): immutable, versioned, revocable, with an optional expiry and a last-matched time;
+  - made on the owner's approval page (Always allow, Always deny) or through the gateway's admin API, which `sesh policy` uses (R5);
+  - never for the Household.
+- **The approval card in Open WebUI:** the relay adds a card embed for each request asked during a chat reply. The card is the request's own page in compact form, through a grant bound to the user (R6).
+- **Constitution:** principle V amended (1.5.0), plus ADR 0022 (R8).
 
 ## Technical Context
 
-<!--
-  ACTION REQUIRED: Replace the content in this section with the technical details
-  for the project. The structure here is presented in advisory capacity to guide
-  the iteration process.
--->
+**Language/Version**: Rust 1.100 (`#![forbid(unsafe_code)]`), SQL, HTML.
 
-**Language/Version**: [e.g., Python 3.11, Swift 5.9, Rust 1.75 or NEEDS CLARIFICATION]
+**Primary Dependencies**: none new.
 
-**Primary Dependencies**: [e.g., FastAPI, UIKit, LLVM or NEEDS CLARIFICATION]
+**Storage**: `policy_rules` and a card-grant table (`approval_cards`) in the gateway's database, with idempotent migrations and grants for `sesh_gateway`.
 
-**Storage**: [if applicable, e.g., PostgreSQL, CoreData, files or N/A]
+**Testing**: unit tests (the policy module, connectors, the approval page, the relay, the CLI); stack steps in `gateway_stack`, `google_docs_stack`, `browser_stack`, `agent_stack` and `isolation_stack` (R9).
 
-**Testing**: [e.g., pytest, XCTest, cargo test or NEEDS CLARIFICATION]
+**Target Platform**: the household stack.
 
-**Target Platform**: [e.g., Linux server, iOS 15+, WASM or NEEDS CLARIFICATION]
+**Project Type**: gateway and CLI changes.
 
-**Project Type**: [e.g., library/cli/web-service/mobile-app/compiler/desktop-app or NEEDS CLARIFICATION]
+**Performance Goals**: one indexed lookup per asking call; reads and other calls that don't ask are untouched.
 
-**Performance Goals**: [domain-specific, e.g., 1000 req/s, 10k lines/sec, 60 fps or NEEDS CLARIFICATION]
+**Constraints**:
+- **Default to Ask:** when rules can't be read, the call asks (FR-009).
+- **Content-free audit:** addresses are counted, not written (ADR 0016).
+- **Agents never reach rules** (FR-012).
 
-**Constraints**: [domain-specific, e.g., <200ms p95, <100MB memory, offline-capable or NEEDS CLARIFICATION]
-
-**Scale/Scope**: [domain-specific, e.g., 10k users, 1M LOC, 50 screens or NEEDS CLARIFICATION]
+**Scale/Scope**: about 12 policy rows, 1 table plus card grants, 3 admin routes, 4 CLI subcommands, 1 page change, 1 relay change.
 
 ## Constitution Check
 
-*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+| Principle | Check |
+|---|---|
+| I. Only the control plane is trusted | All decisions are in the gateway. Rules are made only by a person, on the gateway's page or through its admin API. |
+| II. One way out | Unchanged. |
+| III. Agents never see secrets | Card grants keep their secrets hashed, with the secret in the URL fragment, as the live view does. |
+| IV. Per-user isolation | A rule applies only to its owner's agents, and the tests check another owner's rule never applies. |
+| V. Side effects need approval | **Amended:** a standing rule the person created for a declared scope counts as their yes (R8). An ADR records it, and uploads never take standing rules. |
+| VI. Agent content never becomes instructions | Rules come only from the person. The model can't create a card or a rule. |
+| X. Every guarantee is executable | Unit tests and stack steps for each rule (R9). |
 
-[Gates determined based on constitution file]
+**Gate**: V is changed deliberately, with its amendment and ADR in this feature (T001). Post-design re-check: passes.
 
 ## Project Structure
 
-### Documentation (this feature)
+### Documentation
 
 ```text
-specs/[###-feature]/
-├── plan.md              # This file (/speckit-plan command output)
-├── research.md          # Phase 0 output (/speckit-plan command)
-├── data-model.md        # Phase 1 output (/speckit-plan command)
-├── quickstart.md        # Phase 1 output (/speckit-plan command)
-├── contracts/           # Phase 1 output (/speckit-plan command)
-└── tasks.md             # Phase 2 output (/speckit-tasks command - NOT created by /speckit-plan)
+specs/015-policy-core/
+├── plan.md, research.md, data-model.md, quickstart.md
+├── contracts/
+│   ├── policy.md      # connector policy rows, matching, precedence
+│   ├── admin-api.md   # /admin/policy routes, sesh policy
+│   └── approvals.md   # the page's four choices; the chat card
+└── tasks.md
 ```
 
-### Source Code (repository root)
-<!--
-  ACTION REQUIRED: Replace the placeholder tree below with the concrete layout
-  for this feature. Delete unused options and expand the chosen structure with
-  real paths (e.g., apps/admin, packages/something). The delivered plan must
-  not include Option labels.
--->
+### Source code
 
 ```text
-# [REMOVE IF UNUSED] Option 1: Single project (DEFAULT)
-src/
-├── models/
-├── services/
-├── cli/
-└── lib/
-
-tests/
-├── contract/
-├── integration/
-└── unit/
-
-# [REMOVE IF UNUSED] Option 2: Web application (when "frontend" + "backend" detected)
-backend/
-├── src/
-│   ├── models/
-│   ├── services/
-│   └── api/
-└── tests/
-
-frontend/
-├── src/
-│   ├── components/
-│   ├── pages/
-│   └── services/
-└── tests/
-
-# [REMOVE IF UNUSED] Option 3: Mobile + API (when "iOS/Android" detected)
-api/
-└── [same as backend above]
-
-ios/ or android/
-└── [platform-specific structure: feature modules, UI flows, platform tests]
+crates/sesh-gateway/src/policy.rs               # new: Policy, ScopeField, matching, decide(), rule store
+crates/sesh-gateway/src/connectors/mod.rs       # Connector::policies(), action_of(), scope_of(); registry tests
+crates/sesh-gateway/src/connectors/*.rs, browser/mod.rs   # each connector's rows
+crates/sesh-gateway/src/calls.rs                # gate() calls policy::decide()
+crates/sesh-gateway/src/approvals/mod.rs        # the `asked` broadcast; card grants
+crates/sesh-gateway/src/pages/approve.rs        # Always allow, Always deny; the card page
+crates/sesh-gateway/src/pages/policy.rs         # new: /admin/policy routes
+crates/sesh-gateway/src/relay.rs                # card embeds
+deploy/postgres/gateway.sql                     # policy_rules, approval_cards, grants
+crates/sesh-cli/src/policy.rs, main.rs          # sesh policy list|allow|deny|revoke
+crates/sesh-cli/tests/stack/{gateway,secrets_google,browser,agent,isolation}.rs
+.specify/memory/constitution.md, docs/decisions/0022-standing-rules.md
+docs/architecture/solutions-architecture.md, AGENTS.md, README.md
 ```
 
-**Structure Decision**: [Document the selected structure and reference the real
-directories captured above]
+**Structure Decision**: New modules `policy.rs` (gateway), `pages/policy.rs` and `policy.rs` (CLI). Everything else extends existing modules. No new component, and the chat path is unchanged, so the diagram stays as it is.
 
 ## Complexity Tracking
 
-> **Fill ONLY if Constitution Check has violations that must be justified**
-
-| Violation | Why Needed | Simpler Alternative Rejected Because |
-|-----------|------------|-------------------------------------|
-| [e.g., 4th project] | [current need] | [why 3 projects insufficient] |
-| [e.g., Repository pattern] | [specific problem] | [why direct DB access insufficient] |
+None. The constitution change is the feature's point, and it is recorded with an ADR.
