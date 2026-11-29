@@ -154,9 +154,16 @@ CREATE TABLE IF NOT EXISTS credential_forms (
   used_at       bigint
 );
 
+-- The order requests were made in: `created_at` is whole seconds, so two
+-- identical requests made in the same second tied, and the lookup could
+-- pick the older, already collected one (specs/013, found in CI).
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS seq bigserial;
+CREATE INDEX IF NOT EXISTS approvals_agent_fp_seq ON approvals (agent, fingerprint, seq);
+
 REVOKE ALL ON approvals, credential_forms FROM PUBLIC;
 REVOKE ALL ON approvals, credential_forms FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;
+GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;
 
 -- Memory (specs/011, ADR 0015): facts agents saved, one owner each, taken
 -- from the agent's token. pgvector is in the Postgres image; creating the

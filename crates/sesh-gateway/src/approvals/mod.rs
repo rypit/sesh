@@ -329,7 +329,7 @@ impl Store {
             Store::Postgres { db } => {
                 { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.query_opt(
-                        &format!("SELECT {REQ_COLS} FROM approvals WHERE agent = $1 AND fingerprint = $2 ORDER BY created_at DESC, id DESC LIMIT 1"),
+                        &format!("SELECT {REQ_COLS} FROM approvals WHERE agent = $1 AND fingerprint = $2 ORDER BY seq DESC LIMIT 1"),
                         &[&agent, &fp],
                     )
                     .await
