@@ -81,8 +81,10 @@ impl Stack {
             );
         }
         let after = containers();
+        // Recreated: there before and after, with a new container. One
+        // that's gone was an orphan `sesh up` removed (a removed agent's).
         for (svc, id) in &before {
-            if after.get(svc) != Some(id) {
+            if after.get(svc).is_some_and(|now| now != id) {
                 assert!(
                     readers.contains(svc),
                     "SC-004: rotating {name} recreated {svc}, which doesn't read it"
