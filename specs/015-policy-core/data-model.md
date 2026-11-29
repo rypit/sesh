@@ -20,7 +20,7 @@ Validation:
 | Field | Type | Notes |
 |---|---|---|
 | `id` | text | `r` followed by 12 random hex characters. |
-| `owner` | text | A household user; never `household`. |
+| `owner` | text | A household user, who owns the rule's agents (#25: agents are personal). |
 | `agent` | text, nullable | NULL: all the owner's agents. |
 | `action` | text | A `standing` row's action. |
 | `scope` | jsonb | `{field: [values]}`, declared fields only. Each value is valid for its kind: an address or `@domain`; a host or `*.host`. |
@@ -39,7 +39,7 @@ Rows are immutable apart from `revoked_at` and `last_matched_at`.
 |---|---|
 | `kind` | `allow`, `ask` or `deny`. |
 | `rule` | `(id, version)`, or `default`. |
-| `offer` | For `ask`: the narrowest scope the call fits, the widenings allowed, and whether standing rules are offered (false for the Household and for rows that aren't `standing`). |
+| `offer` | For `ask`: the narrowest scope the call fits, the widenings allowed, and whether standing rules are offered (false for rows that aren't `standing`). |
 
 ## Card grant (`approval_cards`)
 

@@ -13,7 +13,7 @@ Always allow: ( ) send mail to rypit@gmail.com            <- narrowest, preselec
 [Always allow]  [Always deny]
 ```
 
-- **When the standing choices appear:** only for a `standing` row and an owner who isn't the Household.
+- **When the standing choices appear:** for a `standing` row. The page is always the agent's owner's (agents are personal, #25).
 - **Widenings:** the choices are the row's widenings of the call's own scope: an address to its `@domain`, a host to `*.host`.
 - **The POST body:** `{secret, decision: "approve" | "deny" | "always_allow" | "always_deny", scope?, agents?, expires?}`.
 - **The gateway's checks:**

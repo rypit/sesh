@@ -97,7 +97,7 @@ Matching is byte comparison after normalisation. There's no Unicode folding, so 
 
 **Decision**:
 - **The approval page:**
-  - It gains `Always allow` and `Always deny` when the action's row has `standing` and the owner isn't the Household (FR-016).
+  - It gains `Always allow` and `Always deny` when the action's row has `standing`. The page is the owner's, since every agent is personal (#25).
   - It shows the narrowest scope the call fits. Each widening the row allows is a choice (address → domain; host → `*.host`), plus "only this agent" or "all my agents".
   - The POST carries `{decision: "always_allow" | "always_deny", scope, agents}`.
   - The gateway recomputes the call's own scope, checks the chosen scope still covers it and only widens declared fields, saves the rule and audits it. Then it approves or denies the request as today (012's compare-and-set).
@@ -122,9 +122,9 @@ Matching is byte comparison after normalisation. There's no Unicode folding, so 
   - it then decides through the same code as the approval page, so whichever comes first wins (FR-017d);
   - it polls the request's state, so the outcome shows in place (FR-017f).
 - **Who may decide on a card:** the Open WebUI user the grant is bound to.
-  - Today only Household agents have runtimes (#25), so a card is for a Household request. Any household member may already answer those on the Household topic.
-  - The card offers no standing choices for a Household agent (FR-016).
-  - Personal agents get cards once #25 maps Open WebUI users to owners. Until then the relay adds a card only for a Household agent's request.
+  - That user is the agent's owner: #25 links each sesh user to their Open WebUI account, and the relay refuses a chat from anyone else.
+  - The relay adds a card only when the verified user is the request's owner.
+  - The card offers the same choices as the page, standing rules included where the row offers them.
 - **The model** never sees an embed (ADR 0014), and its text can't create one (FR-017e).
 
 **Rationale**: It reuses ADR 0014's mechanism and its security properties (a bound, expiring grant with its secret in the fragment). There's one request and one decision path, so nothing can be approved twice.
@@ -156,7 +156,7 @@ The constitution's version goes to 1.5.0 (MINOR: a principle's meaning widened).
   - the store being down falls back to Ask;
   - an upload never auto-allows;
   - another owner's rule never applies;
-  - the Household gets no rules;
+  - a rule naming another owner's agent is refused;
   - the card grant is bound and expires.
 - **Stack steps:**
   - `gateway_stack` (testgate): Always allow from the page; the next call runs without asking; `sesh policy list` shows the rule; revoke it; the next call asks.

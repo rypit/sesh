@@ -9,9 +9,11 @@
 - **Rules:**
   - stored in Postgres, `policy_rules` (R4): immutable, versioned, revocable, with an optional expiry and a last-matched time;
   - made on the owner's approval page (Always allow, Always deny) or through the gateway's admin API, which `sesh policy` uses (R5);
-  - never for the Household.
+  - always the agent's owner's. Agents are personal; this feature comes after multi-user support (#25).
 - **The approval card in Open WebUI:** the relay adds a card embed for each request asked during a chat reply. The card is the request's own page in compact form, through a grant bound to the user (R6).
 - **Constitution:** principle V amended (1.5.0), plus ADR 0022 (R8).
+
+**Depends on**: multi-user support (#25): owners linked to Open WebUI accounts, the relay's owner check, and personal runtimes. Household agents are deferred.
 
 ## Technical Context
 

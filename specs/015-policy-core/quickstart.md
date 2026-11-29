@@ -26,7 +26,7 @@ Send to `rypit@gmail.com` with `copy@example.org` in Cc. It asks.
 
 ## 4. The chat card
 
-With the stub's agent chat (`STUB_SCRIPT=agent`), ask the household agent to do something gated in Open WebUI. A card appears in the reply. Approve it there, and the card shows the outcome.
+With the stub's agent chat (`STUB_SCRIPT=agent`), ask your own agent to do something gated in Open WebUI (multi-user support, #25, lets each person chat with their own). A card appears in the reply. Approve it there, and the card shows the outcome.
 
 ## 5. Tests
 

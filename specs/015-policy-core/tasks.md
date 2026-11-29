@@ -6,6 +6,8 @@ description: "Task list for feature 015: policy core"
 
 **Input**: `specs/015-policy-core/` (spec, plan, research, data-model, contracts, quickstart)
 
+**Prerequisite**: multi-user support (#25) is merged: personal runtimes, users linked to Open WebUI accounts, and the relay's owner check. Household agents are deferred.
+
 **Tests**: required (constitution X). Each unit test is written failing first, and each stack step before the code it checks.
 
 ## Phase 1: Setup
@@ -14,7 +16,7 @@ description: "Task list for feature 015: policy core"
   - rules, and who makes them;
   - precedence;
   - uploads never standing;
-  - the Household excluded;
+  - agents personal (after #25), with the Household deferred;
   - the chat card.
 - [ ] T002 Migration in `deploy/postgres/gateway.sql`: `policy_rules` and `approval_cards` per data-model.md (`Rule.*`, `Card grant.*`), the `(owner, action)` index on active rules, the version sequence, and grants (INSERT, SELECT and UPDATE for `sesh_gateway`). Then the CLI's migration grants test in `crates/sesh-cli/src/up/mod.rs`.
 
@@ -31,9 +33,10 @@ description: "Task list for feature 015: policy core"
   - addresses, `@domain`, hosts and `*.host`;
   - look-alikes never match;
   - every address must match;
-  - deny beats allow;
+  - deny beats allow, and with several matching allows the most specific is named;
+  - a rule for one recipient never allows another (SC-007: an injected address is never let through);
   - a non-`standing` row never allows;
-  - the Household never matches.
+  - another owner's rule never matches.
 - [ ] T004 Unit tests first, then `Connector::policies()`, `action_of()` and `scope_of()` in `crates/sesh-gateway/src/connectors/mod.rs`, with each connector's rows per research R2 (google.rs, feeds.rs, docs.rs, memory.rs, search.rs, geo.rs, browser/mod.rs, and the test connectors). Registry tests:
   - every `Effect::Change` method is in exactly one row;
   - a row's default agrees with `requires_approval` and `may_ask`;
@@ -67,12 +70,15 @@ description: "Task list for feature 015: policy core"
   - widenings;
   - agents and expiry choices;
   - the POST validated, then the rule saved, then the request decided (012's compare-and-set);
-  - no standing choices for the Household or for non-`standing` rows.
+  - no standing choices for non-`standing` rows.
 
   Tests:
   - widening only declared fields;
   - a scope that doesn't cover the call is refused;
-  - a failed rule save decides nothing.
+  - a failed rule save decides nothing;
+  - the rule's creation is audited before the request's decision (FR-018);
+  - Always allow sent for a row that doesn't offer it (upload) is refused;
+  - Approve once on a request a rule now covers runs it once, and nothing is approved twice.
 - [ ] T008 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/gateway.rs`. It uses testgate's `note` scope:
   - Always allow from the page;
   - the next call with the same note runs with no new notification;
@@ -87,14 +93,14 @@ description: "Task list for feature 015: policy core"
 - [ ] T011 [US3] Stack step, written first, in `gateway.rs`:
   - `sesh policy list` shows the page's rule;
   - `revoke` it, and the next call asks (SC-006);
-  - `sesh policy allow` on a Household agent is refused.
+  - `sesh policy allow` naming another owner's agent is refused.
 
   Plus `browser_stack`: an upload asks even with a site rule for `browser.submit` (SC-004). Plus `isolation_stack`: an agent token on `/admin/policy` is refused (SC-005).
 
 ## Phase 6: US4, the approval card in Open WebUI (P2)
 
 - [ ] T012 [US4] Unit tests first, then the `asked` broadcast in `crates/sesh-gateway/src/approvals/mod.rs`, and card grants (issue, verify, expire) per data-model.md `Card grant.*`.
-- [ ] T013 [US4] Unit tests first, then `crates/sesh-gateway/src/relay.rs`: one card embed per request asked during a reply, for Household agents only (research R6). Then the card page, `GET`/`POST /card/{grant}` and `/state`, in `pages/approve.rs`, per contracts/approvals.md.
+- [ ] T013 [US4] Unit tests first, then `crates/sesh-gateway/src/relay.rs`: one card embed per request asked during a reply, only when the verified Open WebUI user is the request's owner (research R6). Then the card page, `GET`/`POST /card/{grant}` and `/state`, in `pages/approve.rs`, per contracts/approvals.md.
 - [ ] T014 [US4] Stack step, written first, in `crates/sesh-cli/tests/stack/agent.rs`:
   - a gated call during a chat carries one card;
   - approving it on the card runs the call;
