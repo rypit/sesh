@@ -105,6 +105,40 @@ pub(crate) fn foundation_stack() {
     stack.sesh_ok(&["init", "--stub"]);
     stack.sesh_ok(&["up"]);
 
+    // specs/014 SC-003: the chat's, the router's and Postgres's secrets
+    // rotate; after each, the admin signs in and chats, and Open WebUI's
+    // router key works.
+    stack.rotate_each(
+        &[],
+        &[
+            "WEBUI_SECRET_KEY",
+            "WEBUI_ADMIN_PASSWORD",
+            "OPENWEBUI_DB_PASSWORD",
+            "REDIS_OPENWEBUI_PASSWORD",
+            "LITELLM_MASTER_KEY",
+            "LITELLM_DB_PASSWORD",
+            "WEBUI_ROUTER_KEY",
+            "POSTGRES_PASSWORD",
+        ],
+        |name| {
+            let admin = signin("admin@sesh.test", &stack.secret("WEBUI_ADMIN_PASSWORD"));
+            let (s, body) = call(
+                "POST",
+                &format!("{WEBUI}/api/chat/completions"),
+                Some(&admin),
+                Some(json!({"model": "agent-main", "stream": false,
+                    "messages": [{"role": "user", "content": "hello"}]})),
+            );
+            assert_eq!(s, 200, "chat after rotating {name}: {body}");
+            assert_eq!(
+                chat("agent-main", &stack.secret("WEBUI_ROUTER_KEY")).0,
+                200,
+                "the router key after rotating {name}"
+            );
+        },
+    );
+    let key = stack.secret("WEBUI_ROUTER_KEY");
+
     // US1 / T015 and US4 / T023: with the stub stopped, chat fails promptly
     // and doctor fails alias-answers; restarting the stub recovers.
     assert!(

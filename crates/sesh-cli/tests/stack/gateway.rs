@@ -507,6 +507,30 @@ pub(crate) fn gateway_stack() {
     let (ok, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "executors-healthy"), "pass", "{checks}");
     assert!(ok, "doctor failed: {checks}");
+
+    // specs/014 SC-003: the gateway's own secrets rotate; after each, a
+    // call runs and is audited (its database login works), and the
+    // doctor (its admin token) passes.
+    stack.rotate_each(
+        &[],
+        &[
+            "GATEWAY_DB_PASSWORD",
+            "SESH_GATEWAY_ADMIN_TOKEN",
+            "SEARXNG_SECRET",
+        ],
+        |name| {
+            let mut alice = Mcp::connect(&alice_t).expect(name);
+            let before = stack.audit_count("agent = 'alice'");
+            let out = alice.execute("async () => await search.web({ query: \"oslo\" })");
+            assert!(
+                out.contains("\"completed\""),
+                "after rotating {name}: {out}"
+            );
+            assert_eq!(stack.audit_count("agent = 'alice'"), before + 1, "{name}");
+            let (ok, checks) = stack.doctor();
+            assert!(ok, "doctor after rotating {name}: {checks}");
+        },
+    );
 }
 
 #[test]

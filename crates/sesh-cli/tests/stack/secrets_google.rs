@@ -329,6 +329,113 @@ pub(crate) fn secrets_stack() {
             );
         }
     }
+
+    // specs/014 SC-003: the secret store's and the approval channel's
+    // secrets rotate; after each, a stored credential reads back, a new
+    // approval request reaches the person, and the store check passes.
+    let cred_hash = sha256_hex(&value);
+    let env = [("STUB_TESTCRED_SHA256", cred_hash.as_str())];
+    stack.fill_credential("testcred", "TOKEN", &value);
+    stack.rotate_each(
+        &env,
+        &[
+            "INFISICAL_AUTH_SECRET",
+            "INFISICAL_DB_PASSWORD",
+            "REDIS_INFISICAL_PASSWORD",
+            "INFISICAL_GATEWAY_CLIENT_SECRET",
+            "NTFY_GATEWAY_PASSWORD",
+            "NTFY_PERSON_PASSWORD",
+        ],
+        |name| {
+            let mut alice = Mcp::connect(&alice_t).expect(name);
+            let out = alice.execute("async () => await testcred.check({})");
+            assert!(
+                out.contains("\"ok\":true"),
+                "the credential after rotating {name}: {out}"
+            );
+            let before = stack.notifications().len();
+            let out = alice.execute(&format!(
+                "async () => await testgate.act({{ note: \"after {name}\" }})"
+            ));
+            assert!(
+                out.contains("\"approval_pending\""),
+                "after rotating {name}: {out}"
+            );
+            assert!(
+                retry(|| stack.notifications().len() > before),
+                "no approval notification after rotating {name}"
+            );
+            let (_, checks) = stack.doctor();
+            assert_eq!(
+                status_of(&checks, "secret-store"),
+                "pass",
+                "{name}: {checks}"
+            );
+        },
+    );
+    stack.assert_no_secret_in_logs();
+
+    // specs/014 US2 (SC-002): with the store's key gone, `sesh up` stops
+    // and changes nothing; restored, the credential is still there.
+    let path = stack.dir.join("secrets.env");
+    let full = std::fs::read_to_string(&path).unwrap();
+    let without: String = full
+        .lines()
+        .filter(|l| !l.starts_with("INFISICAL_ENCRYPTION_KEY="))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&path, without).unwrap();
+    let before = containers();
+    let out = stack.sesh_env(&env, &["up"]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("INFISICAL_ENCRYPTION_KEY (keep)") && err.contains("backups/secrets/"),
+        "{err}"
+    );
+    assert_eq!(containers(), before, "FR-007: sesh up changed the stack");
+    std::fs::write(&path, &full).unwrap();
+    let up = stack.sesh_env(&env, &["up"]);
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let out = alice.execute("async () => await testcred.check({})");
+    assert!(
+        out.contains("\"ok\":true"),
+        "the credential after restoring the key: {out}"
+    );
+
+    // specs/014 US1 (FR-018): the store rebuilt, empty; the gateway signs in.
+    assert_eq!(
+        stack
+            .sesh_env(&env, &["secret", "reset-store"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let out = stack.sesh_env(&env, &["secret", "reset-store", "--yes"]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "secret-store"), "pass", "{checks}");
+    let out = Mcp::connect(&alice_t)
+        .expect("alice connects")
+        .execute("async () => await testcred.check({})");
+    assert!(
+        out.contains("not set up yet"),
+        "the old credential is gone: {out}"
+    );
 }
 
 impl Stack {
@@ -882,4 +989,35 @@ pub(crate) fn google_docs_stack() {
             );
         }
     }
+
+    // specs/014 SC-003: Paperless's secrets and a user's approval-channel
+    // password rotate; after each, documents and mail are reachable, the
+    // doctor reaches Paperless, and ana reads her topic.
+    stack.rotate_each(
+        &[],
+        &[
+            "PAPERLESS_ADMIN_PASSWORD",
+            "PAPERLESS_SECRET_KEY",
+            "PAPERLESS_DB_PASSWORD",
+            "REDIS_PAPERLESS_PASSWORD",
+            "NTFY_PASSWORD_ANA",
+        ],
+        |name| {
+            let mut house = Mcp::connect(&stack.token("house")).expect(name);
+            let out = house.execute("async () => await docs.search({ query: \"invoice\" })");
+            assert!(
+                out.contains("\"completed\""),
+                "documents after rotating {name}: {out}"
+            );
+            let mut ana = Mcp::connect(&stack.token("anabot")).expect(name);
+            let out = ana.execute("async () => await mail.search({ query: \"dentist\" })");
+            assert!(
+                out.contains("\"completed\""),
+                "mail after rotating {name}: {out}"
+            );
+            let (_, checks) = stack.doctor();
+            assert_eq!(status_of(&checks, "paperless"), "pass", "{name}: {checks}");
+            stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+        },
+    );
 }

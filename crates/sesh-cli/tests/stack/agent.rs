@@ -329,6 +329,25 @@ pub(crate) fn agent_stack() {
         "{names:?}"
     );
 
+    // specs/014 SC-003: the runtime's keys and the chat's header secret
+    // rotate; after each, the runtime answers in Open WebUI with a call.
+    stack.rotate_each(
+        &[("STUB_SCRIPT", "agent")],
+        &[
+            "AGENT_HOUSEHOLD_AGENT_ROUTER_KEY",
+            "AGENT_HOUSEHOLD_AGENT_API_KEY",
+            "WEBUI_JWT_SECRET",
+        ],
+        |name| {
+            let admin = signin("admin@sesh.test", &stack.secret("WEBUI_ADMIN_PASSWORD"));
+            let a = webui_chat(&admin, RT_AGENT, "[agent:weather] after a rotation");
+            assert!(
+                a.starts_with("Forecast: "),
+                "the runtime after rotating {name}: {a}"
+            );
+        },
+    );
+
     // US4 (FR-008, SC-005): removing the agent removes all of it.
     let token = stack.token(RT_AGENT);
     stack.sesh_ok(&["agent", "remove", RT_AGENT]);

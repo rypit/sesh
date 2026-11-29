@@ -37,13 +37,8 @@ sesh doctor                                # secret-store: pass
 ## 4. The whole set
 
 ```
-make stack-test STACK_TESTS=rotation_stack
+cargo test -p sesh-cli --test stack every_rotatable_secret_is_rotated_by_a_stack_test
+make stack-test STACK_TESTS=secrets_stack
 ```
 
-This rotates every rotatable secret, then checks after each one:
-- chat;
-- an agent call;
-- the approval channel;
-- a stored credential;
-- a document search and a feed list;
-- `sesh doctor`.
+Each feature's stack test rotates its own secrets and checks its service afterwards (research R9). The guard test, which needs no Docker, fails if a rotatable secret is rotated by none of them. `secrets_stack` also runs the up guard and `reset-store`.

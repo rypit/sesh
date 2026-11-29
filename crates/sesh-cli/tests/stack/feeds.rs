@@ -357,6 +357,26 @@ pub(crate) fn feeds_stack() {
             );
         }
     }
+
+    // specs/014 SC-003: Miniflux's secrets rotate; after each, the operator
+    // lists the feeds and an agent reads one.
+    stack.rotate_each(
+        &[],
+        &["MINIFLUX_ADMIN_PASSWORD", "MINIFLUX_DB_PASSWORD"],
+        |name| {
+            assert!(
+                stack.sesh_ok(&["feed", "list"]).contains("harbour"),
+                "{name}"
+            );
+            let mut house = Mcp::connect(&stack.token("house")).expect(name);
+            let out =
+                house.execute("async () => await feeds.latest({ feed: \"harbour\", limit: 1 })");
+            assert!(
+                out.contains("\"completed\""),
+                "a feed after rotating {name}: {out}"
+            );
+        },
+    );
 }
 
 impl Stack {

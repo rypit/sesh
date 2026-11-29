@@ -99,6 +99,10 @@ pub(crate) fn eval_stack() {
         "SC-001: the suite took {took:?}"
     );
 
+    // specs/014 SC-003: the eval's router key rotates; the runs below use
+    // the new one.
+    stack.rotate_each(&[("STUB_SCRIPT", "pass")], &["EVAL_ROUTER_KEY"], |_| {});
+
     // US2 / T014 (FR-008, SC-003, SC-004): repeatable, and the household
     // gateway's agents and audit log are untouched; the eval project is gone.
     let (code, again) = stack.eval_json();

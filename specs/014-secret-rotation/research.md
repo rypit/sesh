@@ -185,8 +185,10 @@
   - failure at each rotation step;
   - the up guard;
   - the table's completeness tests.
-- **A new stack test, `rotation_stack`** (with a CI job):
-  - rotates each rotatable secret on a running stub stack, then checks the services: chat, an agent call, the approval channel, a stored credential read back, a document search, a feed list, and `sesh doctor`;
-  - deletes `INFISICAL_ENCRYPTION_KEY` and checks that `sesh up` stops with nothing changed, and that the stored credential reads back after the key is restored.
+- **Rotation in each feature's own stack test,** not a stack of its own (changed after 014 first merged: one central test took 22 minutes, rotating 27 secrets in a row):
+  - `stack.rotate_each(env, &[…], check)` rotates each secret, checks the value changed and only its readers were recreated, in under 2 minutes, and runs the test's own check of its service;
+  - each feature's stack test rotates its own secrets: foundation (chat, router, Postgres), gateway, secrets (the store, the approval channel, the up guard and `reset-store`), google_docs (Paperless, a user's ntfy password), feeds (Miniflux), agent (the runtime's keys, the chat's header secret) and eval (its router key). They run in parallel across the CI matrix;
+  - a guard test, `every_rotatable_secret_is_rotated_by_a_stack_test`, runs `sesh secret list` on a fresh install and fails if any rotatable secret is in no `rotate_each` call;
+  - `secrets_stack` also deletes `INFISICAL_ENCRYPTION_KEY` and checks that `sesh up` stops with nothing changed, and that the stored credential reads back after the key is restored.
 
 **Rationale**: SC-001 to SC-006.

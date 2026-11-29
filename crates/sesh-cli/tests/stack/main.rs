@@ -37,6 +37,7 @@ pub(crate) use agent::*;
 pub(crate) use feeds::*;
 pub(crate) use gateway::*;
 pub(crate) use isolation::*;
+pub(crate) use rotation::*;
 pub(crate) use secrets_google::*;
 pub(crate) use support::*;
 
