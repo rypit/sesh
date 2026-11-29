@@ -692,8 +692,26 @@ pub struct Ask<'a> {
     pub args: &'a Value,
     /// What the person is shown (`fields::shown_fields`).
     pub fields: Value,
-    /// For a browser click or upload, the page's target as shown.
+    /// For a browser click or upload, the page's target as shown. It is
+    /// part of the call's identity: the same element number on another
+    /// page is another call.
     pub target: Option<Value>,
+}
+
+impl Ask<'_> {
+    /// The fingerprint an identical call shares: the agent, method and
+    /// arguments, plus a browser call's page target.
+    pub fn fingerprint(&self) -> String {
+        match &self.target {
+            None => fingerprint(self.agent, self.connector, self.method, self.args),
+            Some(t) => fingerprint(
+                self.agent,
+                self.connector,
+                self.method,
+                &serde_json::json!({"args": self.args, "target": t}),
+            ),
+        }
+    }
 }
 
 pub struct Limits {
@@ -723,7 +741,7 @@ pub async fn gate(
 /// running, its outcome (collected once), expired or denied. `None` means
 /// this call is a new request.
 pub async fn lookup(store: &Store, limits: &Limits, ask: &Ask<'_>, at: u64) -> Option<Gate> {
-    let fp = fingerprint(ask.agent, ask.connector, ask.method, ask.args);
+    let fp = ask.fingerprint();
     let call = format!("{}.{}", ask.connector, ask.method);
     let latest = match store.latest(ask.agent, &fp).await {
         Ok(l) => l,
@@ -769,7 +787,7 @@ pub async fn ask_person(
     ask: &Ask<'_>,
     at: u64,
 ) -> Gate {
-    let fp = fingerprint(ask.agent, ask.connector, ask.method, ask.args);
+    let fp = ask.fingerprint();
     let call = format!("{}.{}", ask.connector, ask.method);
     match store.counts(ask.agent, at).await {
         Ok((pending, hour)) if pending >= limits.pending_max || hour >= limits.per_hour => {
@@ -1058,6 +1076,42 @@ mod tests {
         ));
         // The secret is never stored.
         assert!(!stored.secret_sha256.contains(&secret));
+    }
+
+    #[tokio::test]
+    async fn a_browser_call_is_identified_by_its_page_target() {
+        // The same element number on another page is another call: a
+        // denial for one page never refuses a click on the next.
+        let (s, n, l) = (Store::memory(), Notifier::memory(), limits());
+        let args = json!({"n": 5});
+        let on = |host: &str| Ask {
+            agent: "alice",
+            execution: "exec_1",
+            topic: "t",
+            connector: "browser",
+            method: "click",
+            description: "Submit a form.",
+            args: &args,
+            fields: json!([]),
+            target: Some(json!({"host": host, "label": "Pay", "kind": "button", "n": 5})),
+        };
+        let Gate::Pending(r) = gate(&s, &n, &l, &on("shop.test"), 1000).await else {
+            panic!()
+        };
+        decide(&s, &r.id, &secret_of(&n), false, 1001)
+            .await
+            .unwrap();
+        assert!(matches!(
+            gate(&s, &n, &l, &on("shop.test"), 1002).await,
+            Gate::Refused(_)
+        ));
+        assert!(
+            matches!(
+                gate(&s, &n, &l, &on("bank.test"), 1002).await,
+                Gate::Pending(_)
+            ),
+            "another page's element 5 is a new request"
+        );
     }
 
     #[tokio::test]

@@ -76,7 +76,7 @@ A form submit or a file upload in the browser is approved for a particular eleme
 
 **Why this priority**: A browser call names an element by its place on the live page. Run later on a different page, the same call could click something else. The risk exists today too, because the agent re-runs the call after approval.
 
-**Independent Test**: In stub mode, an agent asks to submit a form on a fake site. Before the person approves, the page is navigated elsewhere. The person approves, nothing is submitted, and both the page and the agent's next identical call report that the page changed.
+**Independent Test**: In stub mode, an agent asks to submit a form on a fake site. Before the person approves, the page is navigated elsewhere. The person approves, nothing is submitted, and the approval page reports that the page changed.
 
 **Acceptance Scenarios**:
 
@@ -152,7 +152,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 - **FR-017**: A call with any argument changed MUST be treated as a new request, as today.
 
 **Browser approvals**
-- **FR-018**: A browser submit or upload approval MUST record the site and the element's label and kind that were shown to the person. On approval it MUST run only if the live page still has that element, with the same label and kind, at the same place, on the same site. Otherwise nothing MUST run, and the outcome MUST say the page changed.
+- **FR-018**: A browser submit or upload approval MUST record the site and the element's label and kind that were shown to the person. On approval it MUST run only if the live page still has that element, with the same label and kind, at the same place, on the same site. Otherwise nothing MUST run, and the outcome MUST say the page changed. That target is part of the call's identity: the same element number on another page is another call, so an earlier request (pending, denied or done) never answers for it.
 
 **What stays the same**
 - **FR-019**: Denial, expiry, an unavailable approval channel, the per-agent limits on requests and the per-request secret MUST work as today (specs/004).

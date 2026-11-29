@@ -326,10 +326,10 @@ pub(crate) fn browser_stack() {
         "{reply}"
     );
     assert_eq!(orders(), 0, "SC-006: nothing was submitted");
-    let out = house.execute(&format!(
-        "async () => await browser.click({{ n: {place} }})"
-    ));
-    assert!(out.contains("the page changed"), "the agent is told: {out}");
+    assert!(
+        page_text(&page_link).contains("the page changed"),
+        "the approval page says why"
+    );
     // Approved while the page still shows it: submitted once.
     let page = house.execute(&format!(
         "async () => await browser.open({{ url: \"{SHOP}/order\" }})"
@@ -350,12 +350,10 @@ pub(crate) fn browser_stack() {
     );
     stack.approve_newest();
     assert_eq!(orders(), 1, "submitted on approval");
+    // The submit moved the page on, so the same click now acts on whatever
+    // is there: never a second order without a new yes.
     house.execute(&click_place);
-    assert_eq!(
-        orders(),
-        1,
-        "the repeat collects the outcome, not a second order"
-    );
+    assert_eq!(orders(), 1, "no second order");
 
     // US2 (FR-008, ADR 0014): the chat listener adds the live window.
     let jwt_secret = stack.secret("WEBUI_JWT_SECRET");

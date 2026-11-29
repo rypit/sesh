@@ -32,7 +32,7 @@ In stub mode, the test:
 make stack-test STACK_TESTS=browser_stack
 ```
 
-A form submit is asked for on a fake site. The page is navigated away before approval. Approving submits nothing, and both the page and the agent's repeat say the page changed.
+A form submit is asked for on a fake site. The page is navigated away before approval. Approving submits nothing, and the approval page says the page changed.
 
 ## The eval
 

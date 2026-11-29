@@ -30,7 +30,7 @@ ADR 0007 rejected having the gateway run the call itself, because "it would act 
    - the stored result, or the failure, delivered once.
 
    Delivery is a compare-and-set, so only one call gets the outcome. After that the request is closed: an identical call is a new request, and the person is asked again. An outcome nobody collects is kept for at most 24 hours (`approval_outcome_hold_secs`). The audit records the delivery as "outcome of approval <id> delivered; not run again". An execution id can't do this job: every turn is a new execution, and no conversation id reaches the gateway.
-5. **A browser approval runs only on the page the person saw.** The live page's target must have the same site, label and kind at the same element number. Otherwise nothing runs, and the outcome says the page changed.
+5. **A browser approval runs only on the page the person saw.** The live page's target must have the same site, label and kind at the same element number. Otherwise nothing runs, and the outcome says the page changed. The target is part of the call's identity, so the same element number on another page is never matched to an earlier request; a browser agent sees what happened with `browser.snapshot`.
 6. **Stored arguments, fields, targets and results are erased** when the outcome is delivered, on denial or expiry, or when an undelivered outcome's 24 hours end. The gateway role still has no DELETE, so this is an `UPDATE`.
 
 ## Alternatives

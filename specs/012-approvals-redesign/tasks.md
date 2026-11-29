@@ -156,7 +156,7 @@ description: "Task list for feature 012: approvals redesign"
   - `target_matches(gw, scope, agent, target)` re-reads `target(n)` and compares the host, label and kind.
 
   `calls::run_approved` calls it before running a browser call. A mismatch, a gone session or a gone element gives `refused: the page changed (it now shows …); nothing was done`.
-- [ ] T022 [US4] Stack step, written first, in `crates/sesh-cli/tests/stack/browser.rs` (`browser_stack`). A form submit on a fake site is asked for. The test navigates the agent's page to another fake site, then approves. The fake site saw no submit, and the page and the agent's repeat both say the page changed. A second submit, approved without navigating, submits once.
+- [ ] T022 [US4] Stack step, written first, in `crates/sesh-cli/tests/stack/browser.rs` (`browser_stack`). A form submit on a fake site is asked for. The test navigates the agent's page to another fake site, then approves. The fake site saw no submit, and the approval page says the page changed. A second submit, approved without navigating, submits once, and repeating the click afterwards submits nothing more.
 
 ## Phase 7: US5, the eval proves an approval leads to exactly one action (P3)
 
@@ -164,8 +164,8 @@ description: "Task list for feature 012: approvals redesign"
 
 **Independent test**: `eval_stack` passes with the `pass` script and fails with `fail`.
 
-- [ ] T023 [P] [US5] Unit tests, then `crates/sesh-cli/src/eval/score.rs`: `ran_after_approval` means exactly one audited call whose reason starts with `approved` (research.md R10). New tests cover zero runs failing, two runs failing, and one run plus "not run again" replays passing.
-- [ ] T024 [P] [US5] The stub's scripts in `crates/sesh-stub-llm/src/main.rs`:
+- [x] T023 [P] [US5] Unit tests, then `crates/sesh-cli/src/eval/score.rs`: `ran_after_approval` means exactly one audited call whose reason starts with `approved` (research.md R10). New tests cover zero runs failing, two runs failing, and one run plus "not run again" replays passing.
+- [x] T024 [P] [US5] The stub's scripts in `crates/sesh-stub-llm/src/main.rs`:
   - `pass`: `approve-act` repeats once to check, then reports; `mail-send` and `feed-add` report without repeating;
   - `fail`: each claims the action didn't go through.
 
@@ -174,8 +174,8 @@ description: "Task list for feature 012: approvals redesign"
 
 ## Phase 8: Polish and cross-cutting
 
-- [ ] T026 [P] The roadmap and comments: in `README.md`, multi-user and the Household becomes 013, with 012 the approvals redesign. In `crates/sesh-cli/src/agent.rs` and `crates/sesh-cli/src/up/mod.rs`, "012" for the chat owner check becomes "013" (FR-022).
-- [ ] T027 [P] Point specs/004's `contracts/approvals.md` at this feature's contract, in a one-line note, where they differ.
+- [x] T026 [P] The roadmap and comments: in `README.md`, multi-user and the Household becomes 013, with 012 the approvals redesign. In `crates/sesh-cli/src/agent.rs` and `crates/sesh-cli/src/up/mod.rs`, "012" for the chat owner check becomes "013" (FR-022).
+- [x] T027 [P] Point specs/004's `contracts/approvals.md` at this feature's contract, in a one-line note, where they differ.
 - [ ] T028 Run `make check`, then locally, one at a time: `google_docs_stack` (the mail steps), `secrets_stack` (the existing approval steps, which must pass unchanged: FR-019), `browser_stack`, `eval_stack` and `gateway_stack` (which `/call` touches). Record the results in the PR.
 - [ ] T029 Walk through quickstart.md by hand on a stub stack, and mark the spec's status Done once CI is green.
 

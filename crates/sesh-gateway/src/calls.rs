@@ -263,10 +263,12 @@ async fn gate(
     let limits = gw.approval_limits();
     let now = approvals::now();
     // An earlier identical request answers first, before anything that
-    // reads the world again: an approved feed now exists, a clicked page
-    // has moved on, yet the agent still collects its outcome.
-    let can_ask = r.desc.requires_approval || matches!(connector.as_str(), "browser" | "memory");
-    if can_ask {
+    // checks the world again: an approved feed now exists, yet the agent
+    // still collects its outcome. A browser click or upload is identified
+    // by the page target it acts on, so the browser reads the page first.
+    let browser = connector == "browser";
+    let can_ask = r.desc.requires_approval || connector == "memory";
+    if can_ask && !browser {
         let probe = Ask {
             agent: &r.agent,
             execution: &r.execution,
@@ -286,11 +288,27 @@ async fn gate(
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(None);
     }
-    precheck(gw, r, call).await?;
     let (description, read, target) = match dynamic {
         Some(a) => (a.description, a.read, a.target),
         None => (r.desc.description.clone(), vec![], None),
     };
+    if browser {
+        let probe = Ask {
+            agent: &r.agent,
+            execution: &r.execution,
+            topic: &r.scope.topic,
+            connector,
+            method,
+            description: "",
+            args,
+            fields: Value::Null,
+            target: target.clone(),
+        };
+        if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
+            return answer(gw, r, call, g);
+        }
+    }
+    precheck(gw, r, call).await?;
     let ask = Ask {
         agent: &r.agent,
         execution: &r.execution,

@@ -67,7 +67,7 @@ The shown fields are built in this order:
 
 Labels always come from the gateway. An argument's name can be set by the agent only as an extra argument, and schemas reject unknown properties. Even so, a name is escaped and shown in a muted style, so it can never imitate a key label.
 
-**Rationale**: Recipients first is the review's ask (FR-004). Declaring the fields beside the method keeps each connector's display next to its schema.
+**Rationale**: Recipients first is the review's ask (FR-004). The declarations live in one table, `APPROVAL_DISPLAY` in `connectors/mod.rs`, applied to the descriptors in `connectors::all()`: every method that can ask the person is in one place, and a unit test checks each one has an entry whose arguments exist in its schema. They are never sent to agents.
 
 ## R4. Rendering values safely
 
@@ -97,6 +97,7 @@ On top of that, the page sends `Content-Security-Policy: default-src 'none'; sty
 - **On approve:** the gateway reads `target(n)` again from the owner's live session. It runs the call only if the host, label and kind are all equal. Otherwise the outcome is "refused: the page changed (it now shows …); nothing was done".
 - **A gone session or element** counts as changed.
 - **A first login** has no element: its target is the site, and it runs if the site's login still exists.
+- **The target is part of the call's identity.** A browser call's fingerprint covers its arguments and the target, so the same element number on another page never matches an earlier request: a denial on one page doesn't refuse a click on the next, and an outcome is never handed to an unrelated click. The gate reads the page before looking up an earlier request. The cost: once a submit has moved the page on, repeating the click is a new call on whatever is there, so a browser agent sees the result with `browser.snapshot`; the approval page shows the outcome either way.
 
 **Rationale**: FR-018. The check uses what the page already reports. A small window remains between the check and the click. It's the same window a direct agent call has today, and the ADR records it.
 

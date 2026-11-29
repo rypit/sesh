@@ -8,7 +8,7 @@ The `approvals` table in the gateway database (specs/004, extended):
 |---|---|---|
 | id | text | Unchanged. |
 | agent, connector, method | text | Unchanged. |
-| fingerprint | text | Unchanged: SHA-256 of the agent, connector, method and canonical arguments. |
+| fingerprint | text | SHA-256 of the agent, connector, method and canonical arguments; for a browser click or upload, of the arguments and the page target together. |
 | shown_text | text | Now only the gateway's one-line description; never values. |
 | secret_sha256 | text | Unchanged. |
 | created_at, expires_at | bigint | Unchanged. |
@@ -59,7 +59,7 @@ pending ──approve (compare-and-set)──▶ running ──run finished─�
 
 `MethodDescriptor` also gains `done_word` (string, optional): the word the outcome text uses, such as "sent". Without it the outcome says "done".
 
-Each gated method declares its key fields, and a unit test checks every gated method has them.
+Each method that can ask the person declares its key fields in `APPROVAL_DISPLAY` (`connectors/mod.rs`), and a unit test checks every one has them.
 
 ## Gateway settings (changed)
 
