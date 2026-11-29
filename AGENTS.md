@@ -72,9 +72,13 @@ the `mirror.gcr.io` registry mirror.
 suite's scripted conversations.
 `sesh credential request <connector> <NAME>` prints a one-time form link
 for a credential (feature 004); nothing in sesh ever prints a value.
-`sesh user add <name>` adds a household user; `sesh agent add … --owner
-<name>` binds an agent to them, and `sesh google connect <name>` prints a
-one-time Google consent link (feature 005). `sesh memory list|forget
+`sesh user add <name> [--email <e>]` adds a user; every agent is one
+user's, so `sesh agent add … --owner <name>` is required, and there is no
+Household (feature 016, ADR 0022). `sesh user link <name> --email <e>`
+links a user to their Open WebUI account; `sesh up` finds it, shows each
+agent only to its owner, and the chat relay forwards a chat only from
+the agent's owner. `sesh google connect <name>` prints a one-time Google
+consent link (feature 005). `sesh memory list|forget
 <owner>` shows or removes what agents remember (feature 011); stub mode
 uses the stub's embeddings unless `SESH_REAL_EMBED=1` (needs
 `sesh-embed:dev`, from `deploy/embed.Dockerfile`). The gateway derives every

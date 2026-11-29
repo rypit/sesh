@@ -237,6 +237,59 @@ pub(crate) fn signin(email: &str, password: &str) -> String {
     body["token"].as_str().expect("token").to_string()
 }
 
+impl Stack {
+    /// The Open WebUI admin's session.
+    pub(crate) fn webui_admin(&self) -> String {
+        signin(
+            &self.secret("WEBUI_ADMIN_EMAIL"),
+            &self.secret("WEBUI_ADMIN_PASSWORD"),
+        )
+    }
+
+    /// Makes `user`'s Open WebUI account as the admin (as the operator
+    /// does in Open WebUI; sesh never makes accounts), links the user to
+    /// it, and runs `sesh up` with `env` so the link is found (specs/016).
+    /// Returns the user's session.
+    pub(crate) fn chat_user(&self, user: &str, env: &[(&str, &str)]) -> String {
+        self.chat_users(&[user], env).remove(0)
+    }
+
+    /// [`Stack::chat_user`] for several users, with one `sesh up`.
+    pub(crate) fn chat_users(&self, users: &[&str], env: &[(&str, &str)]) -> Vec<String> {
+        let admin = self.webui_admin();
+        let mut logins = vec![];
+        for user in users {
+            let email = format!("{user}@sesh.test");
+            let password = format!("pw-{user}-{}", std::process::id());
+            let (s, body) = call(
+                "POST",
+                &format!("{WEBUI}/api/v1/auths/add"),
+                Some(&admin),
+                Some(json!({"name": user, "email": email, "password": password, "role": "user"})),
+            );
+            assert_eq!(s, 200, "making {user}'s Open WebUI account: {body}");
+            self.sesh_ok(&["user", "link", user, "--email", &email]);
+            logins.push((email, password));
+        }
+        let up = self.sesh_env(env, &["up"]);
+        assert!(
+            up.status.success(),
+            "sesh up after linking {users:?}: {}",
+            String::from_utf8_lossy(&up.stderr)
+        );
+        logins.iter().map(|(e, p)| signin(e, p)).collect()
+    }
+
+    /// The Open WebUI account id `sesh up` found for `user`.
+    pub(crate) fn webui_id(&self, user: &str) -> String {
+        sesh_core::UsersFile::load(&self.dir.join("gateway"))
+            .unwrap()
+            .get(user)
+            .and_then(|u| u.webui_id.clone())
+            .unwrap_or_else(|| panic!("{user} isn't linked"))
+    }
+}
+
 pub(crate) fn model_ids(token: &str) -> Vec<String> {
     let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
     assert_eq!(s, 200, "model list failed: {body}");

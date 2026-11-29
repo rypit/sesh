@@ -100,12 +100,12 @@ enum Command {
         #[command(subcommand)]
         command: BrowserCommand,
     },
-    /// Connect or disconnect a user's (or the Household's) Google account.
+    /// Connect or disconnect a user's Google account.
     Google {
         #[command(subcommand)]
         command: GoogleCommand,
     },
-    /// Add, remove or list the feeds (RSS, Atom) a user or the Household follows.
+    /// Add, remove or list the feeds (RSS, Atom) a user follows.
     Feed {
         #[command(subcommand)]
         command: FeedCommand,
@@ -115,12 +115,12 @@ enum Command {
         #[command(subcommand)]
         command: SecretCommand,
     },
-    /// See or forget what agents remember for a user, or household.
+    /// See or forget what agents remember for a user.
     Memory {
         #[command(subcommand)]
         command: MemoryCommand,
     },
-    /// Manage household users (each has their own approval topic).
+    /// Manage users (each has their own approval topic and agents).
     User {
         #[command(subcommand)]
         command: UserCommand,
@@ -144,7 +144,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum GoogleCommand {
-    /// Print a one-time consent link for a user, or household.
+    /// Print a one-time consent link for a user.
     Connect { owner: String },
     /// Revoke and remove the grant.
     Disconnect { owner: String },
@@ -152,7 +152,7 @@ enum GoogleCommand {
 
 #[derive(Subcommand)]
 enum FeedCommand {
-    /// Add a feed for a user, or household (public http/https addresses only).
+    /// Add a feed for a user (public http/https addresses only).
     Add {
         owner: String,
         url: String,

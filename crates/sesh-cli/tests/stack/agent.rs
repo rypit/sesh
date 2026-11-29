@@ -2,7 +2,31 @@ use super::*;
 
 // ---- Feature 009: one agent end to end (specs/009-one-agent/tasks.md) ----
 
-pub(crate) const RT_AGENT: &str = "household-agent";
+pub(crate) const RT_AGENT: &str = "sam-agent";
+/// specs/016: a second person's agent, for the two-person checks.
+pub(crate) const BEN_AGENT: &str = "ben-agent";
+
+/// A chat straight to the gateway's chat listener, from inside Open WebUI's
+/// container, as Open WebUI sends it: the runtime's key and a signed user
+/// header for `sub`. Returns the HTTP status and the body.
+pub(crate) fn relay_chat(stack: &Stack, agent: &str, sub: &str, text: &str) -> (u16, String) {
+    let key = stack.secret(&format!(
+        "AGENT_{}_API_KEY",
+        agent.to_ascii_uppercase().replace('-', "_")
+    ));
+    let jwt = super::browser::webui_jwt(&stack.secret("WEBUI_JWT_SECRET"), sub);
+    let req = json!({"model": agent, "stream": false,
+        "messages": [{"role": "user", "content": text}]})
+    .to_string();
+    let (_, out) = stack.bash_in(
+        "open-webui",
+        &format!(
+            "curl -sS --max-time 120 -w '\\n%{{http_code}}' -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
+        ),
+    );
+    let (body, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));
+    (code.trim().parse().unwrap_or(0), body.to_string())
+}
 
 /// One chat turn through Open WebUI; returns the assistant's text.
 pub(crate) fn webui_chat(token: &str, model: &str, text: &str) -> String {
@@ -105,6 +129,9 @@ impl Stack {
 pub(crate) fn agent_stack() {
     let stack = Stack::new("agent-stack");
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
+    // specs/016: two people, each with their own agent.
+    stack.sesh_ok(&["user", "add", "sam"]);
+    stack.sesh_ok(&["user", "add", "ben"]);
     let added = stack.sesh_ok(&[
         "agent",
         "add",
@@ -113,11 +140,25 @@ pub(crate) fn agent_stack() {
         "search,geo,mail,docs,feeds",
         "--runtime",
         "hermes",
+        "--owner",
+        "sam",
     ]);
     assert!(
-        added.contains("hermes agent after the next `sesh up`"),
+        added.contains("hermes agent after the next `sesh up`")
+            && added.contains("sesh user link sam --email"),
         "{added}"
     );
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        BEN_AGENT,
+        "--connectors",
+        "search",
+        "--runtime",
+        "hermes",
+        "--owner",
+        "ben",
+    ]);
     let up = stack.sesh_env(&[("STUB_SCRIPT", "agent")], &["up"]);
     let up_out = String::from_utf8_lossy(&up.stdout).into_owned();
     assert!(
@@ -131,6 +172,17 @@ pub(crate) fn agent_stack() {
         )),
         "US4: {up_out}"
     );
+    assert!(
+        up_out.contains(&format!(
+            "{RT_AGENT}: nobody can chat with it until sam is linked"
+        )),
+        "specs/016 US2: {up_out}"
+    );
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-links"), "warn", "{checks}");
+    let env = [("STUB_SCRIPT", "agent")];
+    let users = stack.chat_users(&["sam", "ben"], &env);
+    let (sam, ben) = (users[0].clone(), users[1].clone());
     let rt = layout::runtime_service(RT_AGENT);
 
     // US4 (FR-008, FR-009): doctor reports the runtime and the layout.
@@ -139,15 +191,87 @@ pub(crate) fn agent_stack() {
     assert_eq!(status_of(&checks, "network-layout"), "pass", "{checks}");
     assert!(ok, "doctor: {checks}");
 
-    // US1 (FR-006): Open WebUI lists the agent.
-    let admin = signin("admin@sesh.test", &stack.secret("WEBUI_ADMIN_PASSWORD"));
-    let models = model_ids(&admin);
-    assert!(models.contains(&RT_AGENT.to_string()), "US1: {models:?}");
+    assert_eq!(status_of(&checks, "webui-links"), "pass", "{checks}");
+
+    // US1 (FR-006; specs/016 FR-005, SC-002): each person sees their own
+    // agent and agent-main; the admin sees neither agent.
+    let admin = stack.webui_admin();
+    let mut models = model_ids(&sam);
+    models.sort();
+    assert_eq!(models, vec!["agent-main", RT_AGENT], "US1: sam's list");
+    let mut models = model_ids(&ben);
+    models.sort();
+    assert_eq!(models, vec!["agent-main", BEN_AGENT], "ben's list");
+    assert_eq!(
+        model_ids(&admin),
+        vec!["agent-main"],
+        "SC-003: the admin's list"
+    );
+    assert!(
+        webui_chat(&ben, BEN_AGENT, "[agent:search] the varden beacon?").contains("Varden"),
+        "SC-001: ben chats with his own"
+    );
+
+    // specs/016 US1 (FR-003, SC-001, SC-003): another person, or the
+    // admin, naming sam's agent is refused before the runtime; audited.
+    // A runtime's requests are the ones offering the gateway's tools.
+    let runtime_requests = || {
+        stack
+            .stub_requests()
+            .iter()
+            .filter(|r| {
+                r["tools"]
+                    .as_array()
+                    .is_some_and(|t| t.iter().any(|x| x.as_str().unwrap_or("").contains("sesh")))
+            })
+            .count()
+    };
+    let stub_before = runtime_requests();
+    let (s, _) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(&ben),
+        Some(json!({"model": RT_AGENT, "stream": false,
+            "messages": [{"role": "user", "content": "[agent:mail] sam's power bill?"}]})),
+    );
+    assert_ne!(s, 200, "ben chatted with sam's agent through Open WebUI");
+    for (who, sub) in [
+        ("ben", stack.webui_id("ben")),
+        ("the admin", "the-admins-account".to_string()),
+    ] {
+        let (code, body) = relay_chat(&stack, RT_AGENT, &sub, "[agent:mail] sam's power bill?");
+        assert_eq!(code, 403, "{who}: {body}");
+        assert!(body.contains("belongs to someone else"), "{who}: {body}");
+    }
+    assert_eq!(
+        runtime_requests(),
+        stub_before,
+        "SC-001: a refused chat reached the runtime"
+    );
+    assert_eq!(
+        stack.audit_count(&format!(
+            "agent = '{RT_AGENT}' AND connector = 'chat' AND outcome = 'refused' AND reason = 'not the owner (ben)'"
+        )),
+        1,
+        "FR-003: ben's refusal is audited"
+    );
+    assert_eq!(
+        stack.audit_count("connector = 'chat' AND audit::text LIKE '%power bill%'"),
+        0,
+        "no chat content in the audit log"
+    );
+    let (code, _) = relay_chat(
+        &stack,
+        RT_AGENT,
+        &stack.webui_id("sam"),
+        "[agent:weather] hi",
+    );
+    assert_eq!(code, 200, "sam's own chat, straight to the relay");
 
     // US1 (SC-001): weather and search answers come from the gateway.
     let before = stack.audit_count(&format!("agent = '{RT_AGENT}'"));
     let a = webui_chat(
-        &admin,
+        &sam,
         RT_AGENT,
         "[agent:weather] what's the weather tomorrow?",
     );
@@ -159,7 +283,7 @@ pub(crate) fn agent_stack() {
         1,
         "US1: one geo.forecast call"
     );
-    let a = webui_chat(&admin, RT_AGENT, "[agent:search] the varden beacon?");
+    let a = webui_chat(&sam, RT_AGENT, "[agent:search] the varden beacon?");
     assert!(a.contains("Varden beacon"), "US1: {a}");
     assert_eq!(
         stack.audit_count(&format!(
@@ -170,7 +294,7 @@ pub(crate) fn agent_stack() {
     // Streaming (US1 scenario 4).
     let mut r = agent()
         .post(&format!("{WEBUI}/api/chat/completions"))
-        .header("Authorization", &format!("Bearer {admin}"))
+        .header("Authorization", &format!("Bearer {sam}"))
         .send_json(json!({"model": RT_AGENT, "stream": true,
             "messages": [{"role": "user", "content": "[agent:weather] stream it"}]}))
         .unwrap();
@@ -240,7 +364,7 @@ pub(crate) fn agent_stack() {
 
     // US3 (scenario 2): a built-in tool call is refused; nothing runs.
     let before_terminal = stack.audit_count(&format!("agent = '{RT_AGENT}'"));
-    let a = webui_chat(&admin, RT_AGENT, "[agent:terminal] run id");
+    let a = webui_chat(&sam, RT_AGENT, "[agent:terminal] run id");
     assert!(
         a.contains("Terminal: ") && a.contains("does not exist"),
         "US3: {a}"
@@ -252,26 +376,26 @@ pub(crate) fn agent_stack() {
     );
     assert!(before_terminal > before);
 
-    // US2 (SC-004): the household's mail and feeds, and a gated send.
+    // US2 (SC-004): sam's mail and feeds, and a gated send.
     stack.fill_credential("google", "CLIENT_ID", "fake-client-id");
     stack.fill_credential("google", "CLIENT_SECRET", "fake-client-secret");
-    assert_eq!(stack.connect_google("household", "household"), 200);
-    let a = webui_chat(&admin, RT_AGENT, "[agent:mail] the power bill?");
+    assert_eq!(stack.connect_google("sam", "sam"), 200);
+    let a = webui_chat(&sam, RT_AGENT, "[agent:mail] the power bill?");
     assert!(a.contains("412 kroner"), "US2: {a}");
     stack.sesh_ok(&[
         "feed",
         "add",
-        "household",
+        "sam",
         &format!("{FAKE_FEEDS}/harbour.xml"),
         "--name",
         "harbour",
     ]);
     assert!(
-        retry(|| webui_chat(&admin, RT_AGENT, "[agent:feeds] what's new?").contains("Marrow Quay")),
+        retry(|| webui_chat(&sam, RT_AGENT, "[agent:feeds] what's new?").contains("Marrow Quay")),
         "US2: the feed item"
     );
     let notes = stack.notifications().len();
-    let a = webui_chat(&admin, RT_AGENT, "[agent:send] tell the utility");
+    let a = webui_chat(&sam, RT_AGENT, "[agent:send] tell the utility");
     assert!(a.contains("approval_pending"), "US2: {a}");
     assert_eq!(
         stack.notifications().len(),
@@ -279,7 +403,7 @@ pub(crate) fn agent_stack() {
         "SC-004: one approval request"
     );
     assert!(
-        stack.fake_google()["sent"].get("household").is_none(),
+        stack.fake_google()["sent"].get("sam").is_none(),
         "SC-004: nothing sent before approval"
     );
 
@@ -290,7 +414,7 @@ pub(crate) fn agent_stack() {
         &rt,
         true,
         &layout::Install {
-            runtimes: &[RT_AGENT],
+            runtimes: &[RT_AGENT, BEN_AGENT],
             browsers: &[],
         },
     )
@@ -334,19 +458,42 @@ pub(crate) fn agent_stack() {
     stack.rotate_each(
         &[("STUB_SCRIPT", "agent")],
         &[
-            "AGENT_HOUSEHOLD_AGENT_ROUTER_KEY",
-            "AGENT_HOUSEHOLD_AGENT_API_KEY",
+            "AGENT_SAM_AGENT_ROUTER_KEY",
+            "AGENT_SAM_AGENT_API_KEY",
             "WEBUI_JWT_SECRET",
         ],
         |name| {
-            let admin = signin("admin@sesh.test", &stack.secret("WEBUI_ADMIN_PASSWORD"));
-            let a = webui_chat(&admin, RT_AGENT, "[agent:weather] after a rotation");
+            let a = webui_chat(&sam, RT_AGENT, "[agent:weather] after a rotation");
             assert!(
                 a.starts_with("Forecast: "),
                 "the runtime after rotating {name}: {a}"
             );
         },
     );
+
+    // specs/016 (US3, edge cases): unlinked, sam can't see or reach the
+    // agent; the doctor names the fix.
+    stack.sesh_ok(&["user", "unlink", "sam"]);
+    let up = stack.sesh_env(&env, &["up"]);
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    assert!(
+        !model_ids(&sam).contains(&RT_AGENT.to_string()),
+        "hidden once unlinked"
+    );
+    let (s, _) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(&sam),
+        Some(json!({"model": RT_AGENT, "stream": false,
+            "messages": [{"role": "user", "content": "[agent:weather] still there?"}]})),
+    );
+    assert_ne!(s, 200, "an unlinked owner's chat went through");
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-links"), "warn", "{checks}");
 
     // US4 (FR-008, SC-005): removing the agent removes all of it.
     let token = stack.token(RT_AGENT);
@@ -360,8 +507,7 @@ pub(crate) fn agent_stack() {
     for n in layout::agent_nets(RT_AGENT) {
         assert!(!stack.network_exists(&n.name), "{} is gone", n.name);
     }
-    let admin = signin("admin@sesh.test", &stack.secret("WEBUI_ADMIN_PASSWORD"));
-    assert!(!model_ids(&admin).contains(&RT_AGENT.to_string()));
+    assert!(!model_ids(&stack.webui_admin()).contains(&RT_AGENT.to_string()));
     assert!(Mcp::connect(&token).is_err(), "its token no longer works");
     let (ok, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "network-layout"), "pass", "{checks}");

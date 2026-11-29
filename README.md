@@ -3,17 +3,17 @@
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
 
 A local-first AI agent platform for one household, being built: the
-aim is an always-on agent for each person, plus a shared Household
-agent, that can handle email, calendar, documents, browsing and errands.
+aim is always-on agents for each person, each agent one person's, that
+can handle email, calendar, documents, browsing and errands.
 Every agent reaches the world through **one trusted gateway**, so no
 agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
 
-- **Assistant mode**: today, the Household agent (Hermes, in Open
-  WebUI) uses search (SearXNG, Kiwix), weather and maps, Google mail,
-  calendar and contacts, documents (Paperless-ngx) and feeds (Miniflux),
-  a sandboxed browser and memory, all through the gateway. Planned:
-  each person's own agents and Telegram.
+- **Assistant mode**: each person chats with their own agents (Hermes,
+  in Open WebUI), and nobody else can. Agents use search (SearXNG,
+  Kiwix), weather and maps, their owner's Google mail, calendar and
+  contacts, documents (Paperless-ngx), feeds (Miniflux), a sandboxed
+  browser and memory, all through the gateway. Planned: Telegram.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
   agents and credentials, and rotates any secret (`sesh secret rotate`). Planned: backups and
   Claude Code operator skills. No agent can reach them.
@@ -64,14 +64,16 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours
 - [x] 009 One agent end to end ([`specs/009-one-agent/`](specs/009-one-agent/)): a Hermes agent in Open WebUI, using everything through the gateway
 - [x] 010 Browser ([`specs/010-browser/`](specs/010-browser/)): reading pages, logging in for you, downloads and uploads, with a live view and takeover inside the chat
-- [x] 011 Memory ([`specs/011-memory/`](specs/011-memory/)): facts recalled across chats, per person and for the household, never anyone else's
+- [x] 011 Memory ([`specs/011-memory/`](specs/011-memory/)): facts recalled across chats, per person, never anyone else's
 - [x] 012 Approvals redesign ([`specs/012-approvals-redesign/`](specs/012-approvals-redesign/)): you see the whole action, in full, and approving carries it out
 - [x] 013 Review fixes ([`specs/013-review-fixes/`](specs/013-review-fixes/)): nothing changes without an audit record, an adversarial eval for every connector, and the production settings tested too
-- [ ] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
+- [x] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
+- [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
+- [ ] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
 
 Planned, in no fixed order:
 
-- [ ] Multi-user and household: everyone's agents, the Household agent, Telegram, backups, operator skills
+- [ ] Telegram, backups, operator skills
 - [ ] Google Docs (read-only): search and read your Google Docs
 
 ## Try it
@@ -82,7 +84,8 @@ With Docker and Rust installed, no model needed:
 make images IMAGES="stub gateway executor"   # make images builds all five
 cargo install --path crates/sesh-cli
 sesh init --stub --home 59.91,10.75
-sesh agent add test --connectors search,geo
+sesh user add me
+sesh agent add test --connectors search,geo --owner me
 sesh up
 sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
@@ -100,7 +103,8 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
 
 **Approvals and credentials:**
 - **Approvals:** a side effect waits for a yes. The gateway sends an ntfy
-  notification to your private topic, `ntfy_topic` in `sesh.toml`.
+  notification to the agent's owner's private topic (`sesh user list`
+  shows it).
   Tapping it opens a page that shows exactly what will run. Approve, and
   the agent's identical call runs once.
 - **Credentials:** they reach the secret store, Infisical, only through
@@ -109,13 +113,13 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   read them.
 - **Your phone:** run `tailscale serve` for ports 7002 (approvals) and
   8090 (ntfy), and set `approvals_base_url` in `sesh.toml`. Then
-  subscribe in the ntfy app as `person`, with `NTFY_PERSON_PASSWORD` from
-  `secrets.env`. See
+  subscribe in the ntfy app as `u-<user>`, with `NTFY_PASSWORD_<USER>`
+  from `secrets.env`. See
   [004's quickstart](specs/004-secrets-approvals/quickstart.md).
 
 `sesh eval` runs a fixed set of tasks against a model through its alias.
 Each run uses its own short-lived gateway with fake resources, so it
-needs no internet and leaves the household's gateway and audit log
+needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.

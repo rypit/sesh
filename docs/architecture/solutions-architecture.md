@@ -17,15 +17,15 @@ sesh runs in two modes on the same stack:
 - **Operator mode:** the admin sets up and maintains sesh (adding users,
   rotating secrets, updates) with Claude Code skills that drive a `sesh`
   admin CLI. No agent can reach this tooling.
-- **Assistant mode:** always-on agents for each household user, plus a
-  shared Household agent. People reach them through Open WebUI or
+- **Assistant mode:** always-on agents for each household user, each
+  agent one person's (ADR 0022). People reach them through Open WebUI or
   Telegram, for Muse-style tasks: email, calendar, browsing, documents,
   errands.
 
 **Goals**
 
-- Each user gets an isolated agent. Shared accounts are used only by the
-  Household agent.
+- Each user gets isolated agents. Nothing is shared between users: no
+  shared agent, account or data pool (ADR 0022).
 - Agents can use a browser and log in to sites without ever seeing
   credentials.
 - Inference engines can be swapped without touching clients.
@@ -53,9 +53,9 @@ implementation choice conflicts with one, the rule wins.
 3. **Agents are untrusted.** Any agent can be manipulated by an email, a
    web page or another agent. Isolation and approvals are enforced in the
    control plane, never in prompts.
-4. **Per-user isolation.** Each user's agent can reach only that user's
-   accounts, memory and documents. Shared accounts belong to the
-   Household agent alone.
+4. **Per-user isolation.** Each agent belongs to one user and can reach
+   only that user's accounts, memory and documents; only that user may
+   chat with it or approve what it does. Nothing is shared.
 5. **Side effects need approval.** Purchases, sends, deletes and other
    external changes pause for a human yes, delivered through ntfy by the
    gateway.
@@ -95,21 +95,21 @@ sesh has 20 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for household agents | Open WebUI | Container | Built-in Memory off; raw models hidden from users; admin chat access off; task model = `agent-main` |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on, admin included: `sesh up` shows each agent only to its owner's linked account and `agent-main` to everyone (ADR 0022); admin chat access off; task model = `agent-main` |
 | Telegram | Channels | Convenience chat channel | Telegram bot per agent | Hermes gateway | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
-| Hermes | Agents | Agent runtime for each user and Household | Hermes Agent | Container per profile | Built-in terminal, file and web tools off; gateway is the only MCP tool; skills in git |
+| Hermes | Agents | Agent runtime for each user's agents | Hermes Agent | Container per profile | Built-in terminal, file and web tools off; gateway is the only MCP tool; skills in git |
 | Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
-| Gmail + Calendar + Contacts | Resources | Personal and household Google data | Google APIs, called by the gateway (ADR 0008) | Gateway connectors | One Google Cloud project, app in production; read-only + compose scopes; send behind approval |
+| Gmail + Calendar + Contacts | Resources | Each user's Google data | Google APIs, called by the gateway (ADR 0008) | Gateway connectors | One Google Cloud project, app in production; read-only + compose scopes; send behind approval |
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
 | Weather + maps | Resources | Forecasts, geocoding, places | Open-Meteo, OpenStreetMap | Gateway connector | No keys; home location fixed in the gateway |
-| Miniflux | Resources | Feeds (RSS, Atom) the household follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
-| Paperless-ngx | Resources | Household documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a mail rule imports a Gmail "To file" label; embeddings on CPU |
+| Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
+| Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a mail rule imports a Gmail "To file" label; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Memory | Resources | Long-term facts per user + household | The gateway's `memory` connector over a `memories` table (pgvector + full-text) in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; hybrid search by reciprocal rank fusion; near-duplicates update; a personal agent's Household write needs approval |
+| Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table (pgvector + full-text) in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; hybrid search by reciprocal rank fusion; near-duplicates update |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` |
 | embed | Inference | Embeddings for memory | text-embeddings-inference (CPU) with `intfloat/multilingual-e5-small`, baked into the image | Container | On the internal `embed` network with the gateway only; no outbound access; never swapped without re-embedding; stub mode uses the stub's embeddings |
@@ -127,7 +127,7 @@ and the audit log.
 
 **Agent tokens and scoping**
 
-- Each agent (one per user, plus Household) has one gateway token,
+- Each agent (each one user's) has one gateway token,
   injected into its container or sandbox at start.
 - The gateway maps each token to an allowlist of connectors and to that
   user's identities: Infisical project, Google tokens, Paperless user,
@@ -179,8 +179,8 @@ and the audit log.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
-- Household actions notify both users. Personal actions notify only the
-  owner.
+- Every action notifies only the agent's owner, on their own topic;
+  there is no shared topic (ADR 0022).
 
 **Untrusted content**
 
@@ -262,37 +262,32 @@ and the audit log.
   network outside its row, when the old shared network exists, or when
   the database login rules don't match the networks' ranges.
 
-## Users, agents and household model
+## Users and agents
 
-Each user gets one personal agent, and the household gets one shared
-agent. Adding a user means adding one profile, one Infisical project, one
-memory owner and one Paperless user, all created by one operator command
-(see Build vs adopt, item 4).
+Every agent belongs to exactly one user (ADR 0022). Adding a user means
+adding one approval topic, and on first use one memory owner, one
+Paperless user and one Miniflux user; `sesh user add` and `sesh agent
+add … --owner <user>` do it (see Build vs adopt, item 4). There is no
+Household: no shared agent, account, memory, document, feed or topic.
 
 | Agent | Who uses it | Accounts it can use | Memory scope | Channels |
 | --- | --- | --- | --- | --- |
-| `<user>` (one per user) | That user | That user's Google, site logins, Paperless docs | `<user>` | Open WebUI, Telegram bot |
-| Household | All users | Shared accounts only (household Google account, shared logins) | `household` (others read it) | Open WebUI (visible to all), Telegram bot |
+| `<agent>` (any number per user) | Its owner only | The owner's Google, site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner), Telegram bot (later) |
 
 **Rules**
 
-- A personal agent never uses another user's accounts, memory or
-  documents.
-- Shared accounts are separate items in the Household Infisical project,
-  never copies of personal logins.
-- Open WebUI model access: each user sees only their own agent and
-  Household. Raw models are hidden.
-
-**Agent-to-agent: `ask_household(task)`**
-
-- A user can say "tell the household agent to do X", and the personal
-  agent calls `ask_household`.
-- The gateway allows personal → Household only, never personal →
-  personal. It logs the request and forwards it over Hermes A2A.
-- The Household agent runs the task with its own tools, and side effects
-  still need approval. The reply returns to the chat that asked.
-- Hermes's own outbound A2A tools stay off; the gateway is the only
-  route.
+- An agent never uses another user's accounts, memory or documents.
+- **Chat:** each user is linked to their Open WebUI account by email
+  (`sesh user link`); `sesh up` resolves the account id into
+  `users.toml`. The chat relay forwards a chat only when Open WebUI's
+  signed user header maps to the agent's owner; anything else, the Open
+  WebUI admin included, is refused before the runtime and audited, with
+  no content (ADR 0022).
+- **Model list:** `sesh up` grants each agent to its owner's account and
+  `agent-main` to everyone. The list is a convenience; the relay is the
+  boundary.
+- **Sharing** between people, if it ever comes, is an explicit grant
+  from one person to another, never a shared owner.
 
 ## Memory, knowledge and skills
 
@@ -304,12 +299,12 @@ Each store has one job:
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users and the household | Owner per user + `household`, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; Hermes memory provider plugin → gateway (recall before each turn) |
+| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; Hermes memory provider plugin → gateway (recall before each turn) |
 | Paperless-ngx | Original documents, OCR text, semantic index | Paperless user per agent scope | Gateway (search, read, upload) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Hermes `USER.md` | Basics per user (name, time zone, reply style) | Per profile | Hermes only; maintained by people, read-only to the agent |
 | Hermes `MEMORY.md` | Agent working notes, no facts about people | Per profile | Hermes only; off (Hermes's built-in memory is disabled) |
-| Hermes skills | Self-learned procedures | Per profile; household skills read-only to all | Hermes only |
+| Hermes skills | Self-learned procedures | Per profile | Hermes only |
 
 **Memory store** (ADR 0015 replaced Mem0)
 
@@ -339,8 +334,8 @@ Each store has one job:
 - Each profile's skills folder is a git repository. A scheduled job
   commits changes hourly, and the repositories are backed up with the
   server (ADR 0003).
-- Household skills live in a separate repository mounted read-only.
-  Promotion is by human copy or an approved pull request only.
+- Skills move between profiles by human copy or an approved pull
+  request only.
 - Review the commit log for skills that add new recipients, addresses or
   actions.
 
@@ -422,7 +417,8 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   pair networks and nothing else: `agent-<agent>` (with the gateway) and
   `agent-<agent>-model` (with LiteLLM). It has no edge network, so no
   route out and no published port. Open WebUI reaches it only through
-  the gateway's chat listener, on the `chat` pair network (ADR 0014).
+  the gateway's chat listener, on the `chat` pair network (ADR 0014),
+  which forwards a chat only from the agent's owner (ADR 0022).
 - The embedding service (`embed`, ADR 0015) is on one internal pair
   network, `embed`, with the gateway, and nothing else: no route out.
 - Each agent's browser (`browser-<agent>`, ADR 0013) is on one internal
@@ -483,13 +479,12 @@ configuration.
 | Connector | Methods | Side effects → approval |
 | --- | --- | --- |
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
-| `memory` | `recall(query, {includeHousehold})`, `remember(fact)`, `forget(id)` | writes to `household` |
-| `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | uploads to household documents notify both users |
+| `memory` | `recall(query)`, `remember(fact)`, `forget(id)` | none (the owner's own memory) |
+| `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |
 | `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
 | `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
-| `household` | `ask_household(task)` | as the Household agent decides |
 | `secrets` | `request_credential(site)` | the user fills the form |
 
 **Document ingestion**
@@ -503,15 +498,14 @@ configuration.
     browser download, or a file the user sent in Open WebUI or Telegram.
   - The gateway fetches the bytes itself, so file contents never enter
     model context.
-- **Ownership** comes from the agent's token: personal agents file to
-  their user, and Household files to shared documents.
+- **Ownership** comes from the agent's token: an agent files to its
+  owner's documents only.
 - **Downloads:** browser `download()` keeps the file inside the browser
   sandbox and returns only a download ID.
 - **Limits:**
   - PDF, image and Office types only, with a size cap;
   - every upload is audited;
-  - personal uploads need no approval, and household uploads notify both
-    users via ntfy.
+  - uploads to the owner's own documents need no approval.
 
 **Other gateway parts**
 
@@ -660,8 +654,8 @@ is a feature under `specs/`.
    a Miniflux user per owner; feeds added by people with `sesh feed
    add`, or by an agent with approval (ADR 0009).
    - Accept:
-     - each agent reads its owner's and the Household's feeds, never
-       another user's (negative tests);
+     - each agent reads its owner's feeds, never another user's
+       (negative tests);
      - Miniflux can't reach the gateway or Postgres on `default` (the
        shared network then; phase 8 removed it), and no executor can
        reach Miniflux;
@@ -690,7 +684,8 @@ is a feature under `specs/`.
 9. **One agent end to end:** one Hermes profile in a container, with
    built-in tools off and the gateway as its only MCP server; Open WebUI
    connected to it. Memory comes in phase 11. Done in specs/009
-   (ADR 0012): the Household agent, `sesh agent add … --runtime hermes`.
+   (ADR 0012): `sesh agent add … --runtime hermes`; since specs/016 any
+   user's agent (ADR 0022).
    - Accept: chatting in Open WebUI, the agent answers a weather and a
      search question, and uses mail, documents and feeds via the
      gateway; attempts to use terminal or file tools fail.
@@ -722,13 +717,15 @@ is a feature under `specs/`.
    - Accept: a fact saved in one session is recalled in a later one;
      user A's agent can't recall user B's facts or documents (negative
      tests).
-12. **Multi-user and household:** profiles for each user and Household,
-   Telegram bots, `ask_household`, skills repositories with hourly
-   commits, backups, health alerts, and the operator CLI with its Claude
-   Code skills.
+12. **Multi-user:** personal agents in the chat (done, specs/016, ADR
+   0022): users linked to their Open WebUI accounts, the relay's owner
+   check, each agent shown to its owner only, and no Household. Later:
+   Telegram bots, skills repositories with hourly commits, backups,
+   health alerts, and the operator CLI with its Claude Code skills.
    - Accept:
-     - "tell the household agent to add milk" works from either user;
-     - personal → personal requests are refused;
+     - each person chats with their own agents, and a chat naming another
+       person's agent, or the Open WebUI admin's, is refused before the
+       runtime;
      - restore from backup succeeds on a clean machine;
      - `sesh user add` provisions a test user end to end, and `sesh user
        remove` revokes every credential.

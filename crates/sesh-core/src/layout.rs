@@ -506,7 +506,7 @@ mod tests {
         assert!(!USED.contains(&("litellm", "open-webui", 8080)));
     }
 
-    const AGENTS: &[&str] = &["household-agent", "ana-agent"];
+    const AGENTS: &[&str] = &["sam-agent", "ana-agent"];
     const I: Install = Install {
         runtimes: AGENTS,
         browsers: AGENTS,
@@ -542,8 +542,8 @@ mod tests {
 
     #[test]
     fn a_runtime_reaches_its_destinations_and_nothing_else_that_matters() {
-        let rt = runtime_service("household-agent");
-        for (f, t, p) in used_by_agent("household-agent") {
+        let rt = runtime_service("sam-agent");
+        for (f, t, p) in used_by_agent("sam-agent") {
             assert!(reachable_with(&f, &t, p, true, &I), "{f} -> {t}:{p}");
         }
         for (to, port) in [
@@ -568,7 +568,7 @@ mod tests {
         let other = runtime_service("ana-agent");
         assert!(!reachable_with(&rt, &other, RUNTIME_PORT, true, &I));
         assert!(
-            !reachable_with(&rt, &browser_service("household-agent"), CDP_PORT, true, &I),
+            !reachable_with(&rt, &browser_service("sam-agent"), CDP_PORT, true, &I),
             "only the gateway drives the browser"
         );
         assert!(
@@ -601,8 +601,8 @@ mod tests {
 
     #[test]
     fn a_browser_reaches_only_the_egress_proxy() {
-        let br = browser_service("household-agent");
-        for (f, t, p) in used_by_browser("household-agent") {
+        let br = browser_service("sam-agent");
+        for (f, t, p) in used_by_browser("sam-agent") {
             assert!(reachable_with(&f, &t, p, true, &I), "{f} -> {t}:{p}");
         }
         for to in services_with(true, &I) {

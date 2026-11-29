@@ -733,11 +733,11 @@ mod tests {
         let ok = json!({"state": "ok", "feeds": [
             {"owner": "ana", "name": "a", "error": null},
             {"owner": "ana", "name": "b", "error": null},
-            {"owner": "household", "name": "h", "error": null}
+            {"owner": "sam", "name": "h", "error": null}
         ]});
         let c = feeds_check(&s, &reply(ok));
         assert_eq!(c.status, Status::Pass);
-        assert_eq!(c.detail, "feeds: ana 2, household 1");
+        assert_eq!(c.detail, "feeds: ana 2, sam 1");
         let bad = json!({"state": "ok", "feeds": [{"owner": "ana", "name": "big", "error": "the feed answered 500"}]});
         let c = feeds_check(&s, &reply(bad));
         assert_eq!(c.status, Status::Warn);

@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn only_the_gateways_toolset_is_offered_and_every_builtin_is_off() {
-        let c = config("household-agent");
+        let c = config("sam-agent");
         assert_eq!(c["platform_toolsets"]["api_server"], json!(["mcp-sesh"]));
         assert_eq!(
             c["platform_toolsets"].as_object().unwrap().len(),
