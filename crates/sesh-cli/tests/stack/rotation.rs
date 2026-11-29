@@ -139,19 +139,30 @@ pub(crate) fn rotation_stack() {
         works(name);
     }
 
-    // SC-005: no value in any service's log.
-    let values: Vec<String> = std::fs::read_to_string(stack.dir.join("secrets.env"))
+    // SC-005: no secret in any service's log. Setup-only values are ids
+    // and an email (Infisical logs its own ids), not secrets.
+    let setup_only: Vec<String> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["class"] == "setup only")
+        .map(|r| r["name"].as_str().unwrap().to_string())
+        .collect();
+    let values: Vec<(String, String)> = std::fs::read_to_string(stack.dir.join("secrets.env"))
         .unwrap()
         .lines()
-        .filter_map(|l| l.split_once('=').map(|(_, v)| v.to_string()))
-        .filter(|v| v.len() >= 16)
+        .filter_map(|l| {
+            l.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .filter(|(k, v)| v.len() >= 16 && !setup_only.contains(k))
         .collect();
     let logs = stack.compose(&[], &[], &["logs", "--no-color"]);
     let logs = String::from_utf8_lossy(&logs.stdout);
-    for v in &values {
+    for (k, v) in &values {
         assert!(
             !logs.contains(v.as_str()),
-            "SC-005: a secret in the services' logs"
+            "SC-005: {k}'s value in the services' logs"
         );
     }
 
