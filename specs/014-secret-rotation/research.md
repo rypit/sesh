@@ -43,10 +43,13 @@
 ## R2. `sesh up` never regenerates a key whose data exists
 
 **Decision**:
-- **When the stack already has data, `sesh up` generates no missing key at all.** It stops and lists the missing names. For each one it names:
+- **A key record tells a lost key from a new one.** `secrets-meta.toml` lists every key the install has, with when it was made and last rotated, never a value. `Secrets::save` keeps it in step with the file, so a key sesh removes on purpose (`user remove`, `agent remove`, `reset-store`) leaves the record too. A key missing from `secrets.env` but still in the record was lost. A key in neither was added by a newer sesh, and is generated as today (specs/007 FR-007: upgrading is `sesh up` alone).
+  - An install from before 014 has no record. Its first `sesh up` writes one from the keys the file has, before anything is generated.
+- **When the stack already has data, `sesh up` generates no lost key.** It stops and lists the missing names. For each one it names:
   - the newest backup of the secrets file that holds it;
   - for a **rotate** key, `sesh secret rotate <NAME>`, which can set a new value without the old one where the service allows (R6);
   - for a **keep** key, only the backup, and what is lost without it.
+- **A keep key is guarded whenever the stack has data,** even if the record is gone too.
 - **The stack has data when** either of these is true:
   - `secrets.env` holds any Infisical setup value (`INFISICAL_ORG_ID` and after);
   - Docker has the project's Postgres volume.
@@ -62,6 +65,7 @@
 - Stopping is always recoverable; guessing isn't.
 
 **Alternatives considered**:
+- **Refusing every missing key on a stack with data:** rejected while implementing. It would block every upgrade that adds a password, which `sesh up` generates today by design.
 - **Refusing only the keep keys:** rejected. A regenerated admin password breaks sign-in in a way that looks unrelated.
 
 ## R3. The router's master key also encrypts
@@ -93,7 +97,8 @@
 - **A missing admin token after setup** (an org id saved, no token) stops `sesh up` with the recovery paths. So does a bootstrap that Infisical refuses as already done.
   - **Restore:** the newest secrets backup that holds the token.
   - **Reset:** `sesh secret reset-store`, which removes Infisical's database and volume, says plainly that every stored credential is deleted, and needs `--yes`.
-- **The exact Infisical routes for the lookups are pinned to the stack's Infisical version,** and checked by the stack test:
+- **Lookups are by saved id first.** A value is saved the moment it arrives, so a rerun skips every step whose result is saved. The only window left is a crash between Infisical creating something and the save, which is a moment, not a failed step. Universal auth is read before it is enabled, and an "already a member" reply counts as done, since those two can be repeated after a reply is lost.
+- **The exact Infisical routes are pinned to the stack's Infisical version,** and checked by the stack test:
   - list projects: `GET /api/v1/projects`;
   - the organisation's identities: `GET /api/v2/organizations/{org}/identity-memberships`;
   - the identity's universal auth: `GET /api/v1/auth/universal-auth/identities/{id}`;
@@ -127,7 +132,7 @@
   7. Check each reader:
      - **every reader:** Compose health;
      - **where it applies:** a sign-in with the new value, and a refusal of the old one.
-  8. Record the time in `secrets-rotated.toml`, which holds names and times, never values.
+  8. Record the time in `secrets-meta.toml`, which holds names and times, never values.
 - **Undo:**
   - **If step 4 fails,** nothing is saved. The old value still works everywhere.
   - **If step 6 or 7 fails,** the command reports each reader's state, and the two ways out:

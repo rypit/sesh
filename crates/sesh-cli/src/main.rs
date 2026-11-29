@@ -526,6 +526,11 @@ fn eval_command(dir: &Path, command: Option<EvalCommand>, opts: eval::Options) -
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(code) => code,
+        // A refusal that changed nothing (specs/014 contracts/cli.md).
+        Err(e) if e.downcast_ref::<secrets::Refusal>().is_some() => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::from(1)

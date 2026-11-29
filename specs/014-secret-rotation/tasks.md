@@ -24,7 +24,7 @@ description: "Task list for feature 014: durable secret-store setup and secret r
 - [ ] T003 [P] Unit tests first, then secrets backups and the rotation record in `crates/sesh-cli/src/secrets.rs`:
   - `backup(dir)` writes the file at data-model.md's `Secrets backup` path, with its modes, and keeps the newest ten;
   - `newest_backup_with(dir, key)` finds the newest backup that holds a key;
-  - the rotated-times file follows data-model.md's `Rotation record`;
+  - the key record follows data-model.md's `Key record`: `Secrets::save` keeps it in step with the file, and an install without one gets one from its current keys;
   - the lock follows data-model.md's `Rotation lock`, including a stale lock being taken over.
 - [ ] T004 Unit tests first, then `LITELLM_SALT_KEY` (research R3):
   - in `SECRETS`, as keep;
@@ -74,6 +74,7 @@ description: "Task list for feature 014: durable secret-store setup and secret r
 
   Tests:
   - a new install still generates everything;
+  - an upgrade's new key (in neither the file nor the record) is generated;
   - a stack with data and a missing keep key stops;
   - a missing rotate key stops and names `sesh secret rotate`;
   - a missing derived key is filled, not refused (T004);

@@ -115,7 +115,7 @@ The operator never sees the value. When it finishes, the command says which serv
   - setup only: used once at setup, or changed only inside the service itself, so `sesh secret list` says where to change it.
 
   A test MUST fail when a generated secret has no class.
-- **FR-007**: On a stack that already has data, `sesh up` MUST NOT generate a value for any missing key. It MUST stop before changing any service, name each missing key, point to the newest backup that holds it, and, for a rotatable key, name `sesh secret rotate`. The one exception is a derived key, one that `sesh up` fills from a value already in the file (such as a new salt key taken from the key that encrypted until now). That is filled, not refused.
+- **FR-007**: On a stack that already has data, `sesh up` MUST NOT generate a value for a key the install already had and has lost. A key a newer sesh adds is still generated, so upgrading stays `sesh up` alone; sesh tells the two apart from its record of the install's keys (names and times only). A never-rotatable key is guarded whenever the stack has data, record or not. For a lost key, `sesh up` MUST stop before changing any service, name each missing key, point to the newest backup that holds it, and, for a rotatable key, name `sesh secret rotate`. The one exception is a derived key, one that `sesh up` fills from a value already in the file (such as a new salt key taken from the key that encrypted until now). That is filled, not refused.
 - **FR-008**: `sesh secret rotate` MUST refuse a never-rotatable key, explaining what it protects, and change nothing.
 
 **Rotation**

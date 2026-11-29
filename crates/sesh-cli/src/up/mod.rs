@@ -95,6 +95,10 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
     up.finish()
 }
 
+/// Postgres's data volume in `deploy/compose.yaml`: when it exists, the
+/// stack has data (specs/014 data-model.md).
+pub const POSTGRES_VOLUME: &str = "postgres-data";
+
 /// One `sesh up` run's state, passed from stage to stage.
 struct Up<'a> {
     dir: &'a Path,
@@ -128,10 +132,15 @@ impl<'a> Up<'a> {
         };
         let gateway_pw = gateway_pw.to_string();
         let mut report = Vec::new();
+        // A key this stack already uses is never made again (specs/014
+        // FR-007, ADR 0021): the guard refuses before anything changes.
+        let has_data = secrets.get(secrets::INFISICAL_ORG_ID).is_some()
+            || compose.volume_exists(POSTGRES_VOLUME)?;
+        report.extend(secrets::guard(dir, &mut secrets, has_data)?);
         // An install from before a feature lacks that feature's passwords
         // (specs/007 FR-007): make them, so upgrading is `sesh up` alone.
         let made = secrets.fill_missing()?;
-        if !made.is_empty() {
+        if !made.is_empty() || !report.is_empty() {
             secrets.save(dir)?;
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
@@ -741,17 +750,17 @@ mod tests {
     #[test]
     fn every_service_password_is_generated() {
         for (_, key) in SERVICE_DATABASES {
-            assert!(secrets::GENERATED.contains(&key), "{key}");
+            assert!(secrets::generated().any(|g| g == key), "{key}");
         }
         for key in [
             "REDIS_OPENWEBUI_PASSWORD",
             "REDIS_INFISICAL_PASSWORD",
             "REDIS_PAPERLESS_PASSWORD",
         ] {
-            assert!(secrets::GENERATED.contains(&key), "{key}");
+            assert!(secrets::generated().any(|g| g == key), "{key}");
         }
         assert!(
-            !secrets::GENERATED.contains(&"REDIS_PASSWORD"),
+            !secrets::generated().any(|g| g == "REDIS_PASSWORD"),
             "the shared Redis is gone"
         );
     }
@@ -1129,6 +1138,78 @@ mod tests {
                 .insert(net.to_string(), vec![format!("172.{}.0.0/16", 40 + i)]);
         }
         f
+    }
+
+    #[test]
+    fn the_postgres_volume_is_the_one_the_compose_file_mounts() {
+        let yaml = COMPOSE_YAML;
+        assert!(
+            yaml.contains(&format!("\n  {POSTGRES_VOLUME}:")),
+            "a top-level volume"
+        );
+        assert!(
+            yaml.contains(&format!("- {POSTGRES_VOLUME}:/var/lib/postgresql")),
+            "postgres mounts it"
+        );
+    }
+
+    #[test]
+    fn up_refuses_a_lost_key_before_touching_the_stack() {
+        // specs/014 FR-007, SC-002.
+        let dir = ready("guard");
+        let mut s = Secrets::load(&dir).unwrap();
+        s.set(secrets::INFISICAL_ORG_ID, "org");
+        s.save(&dir).unwrap();
+        let text = std::fs::read_to_string(dir.join("secrets.env")).unwrap();
+        let without: String = text
+            .lines()
+            .filter(|l| !l.starts_with("INFISICAL_ENCRYPTION_KEY="))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(dir.join("secrets.env"), without).unwrap();
+        let compose = fake();
+        let e = run(&dir, &compose, &router()).unwrap_err();
+        assert!(e.downcast_ref::<secrets::Refusal>().is_some(), "{e}");
+        assert!(
+            e.to_string().contains("INFISICAL_ENCRYPTION_KEY (keep)"),
+            "{e}"
+        );
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+        assert!(
+            !Secrets::load(&dir)
+                .unwrap()
+                .get("INFISICAL_ENCRYPTION_KEY")
+                .is_some(),
+            "not regenerated"
+        );
+    }
+
+    #[test]
+    fn an_existing_install_gets_its_salt_key_from_the_master_key() {
+        // specs/014 research.md R3: an install from before 014 has data,
+        // no salt key and no key record.
+        let dir = ready("salt");
+        let mut s = Secrets::load(&dir).unwrap();
+        s.remove("LITELLM_SALT_KEY");
+        s.save(&dir).unwrap();
+        std::fs::remove_file(dir.join(secrets::META_FILE)).unwrap();
+        let compose = fake();
+        compose.volumes.borrow_mut().push(POSTGRES_VOLUME.into());
+        let report = run(&dir, &compose, &router()).unwrap();
+        let s = Secrets::load(&dir).unwrap();
+        assert_eq!(s.get("LITELLM_SALT_KEY"), s.get("LITELLM_MASTER_KEY"));
+        assert!(
+            report.iter().any(|l| l.starts_with("set LITELLM_SALT_KEY")),
+            "{report:?}"
+        );
+        assert!(
+            dir.join(secrets::META_FILE).exists(),
+            "the record is started"
+        );
     }
 
     #[test]

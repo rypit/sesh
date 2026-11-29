@@ -55,6 +55,16 @@ pub trait Compose {
     /// Runs a command in a running service's container and returns its
     /// standard output (the doctor's runtime check: specs/009).
     fn exec(&self, service: &str, args: &[&str]) -> Result<String>;
+    /// Whether the project's volume (`<project>_<volume>`) exists: the up
+    /// guard's "the stack has data" (specs/014 data-model.md).
+    fn volume_exists(&self, volume: &str) -> Result<bool>;
+    /// Runs a command in a running service's container with `input` on
+    /// stdin, so a value never appears in a process list (specs/014).
+    fn exec_stdin(&self, service: &str, args: &[&str], input: &str) -> Result<String>;
+    /// Stops services, leaving their containers and volumes.
+    fn stop(&self, services: &[&str]) -> Result<()>;
+    /// Removes a stopped service's containers and the project volume.
+    fn remove_volume(&self, service: &str, volume: &str) -> Result<()>;
 }
 
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
@@ -105,6 +115,58 @@ impl DockerCompose {
 }
 
 impl Compose for DockerCompose {
+    fn volume_exists(&self, volume: &str) -> Result<bool> {
+        let name = format!("{}_{volume}", self.project);
+        Ok(self
+            .docker(&["volume", "inspect", "--format", "{{.Name}}", &name])?
+            .status
+            .success())
+    }
+
+    fn exec_stdin(&self, service: &str, args: &[&str], input: &str) -> Result<String> {
+        use std::io::Write;
+        let mut child = self
+            .command()
+            .args(["exec", "-T", service])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .context("can't run `docker compose exec`")?;
+        child
+            .stdin
+            .take()
+            .context("no stdin")?
+            .write_all(input.as_bytes())?;
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            // Never the input: only the first line of the error.
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("{service}: {}", err.lines().next().unwrap_or("").trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["stop"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
+        self.run(&["rm", "-f", "-s", service])?;
+        let name = format!("{}_{volume}", self.project);
+        let out = self.docker(&["volume", "rm", &name])?;
+        if !out.status.success() {
+            bail!(
+                "can't remove {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+
     fn up(&self, services: &[&str]) -> Result<()> {
         let mut args = vec!["up", "-d", "--wait", "--remove-orphans"];
         args.extend_from_slice(services);

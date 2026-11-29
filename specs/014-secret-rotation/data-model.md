@@ -24,11 +24,12 @@ Validation:
 - **When:** written before each rotation and each `reset-store`.
 - **Pruning:** only the newest ten are kept.
 
-## Rotation record
+## Key record
 
-- **Path:** `$SESH_DATA_DIR/secrets-rotated.toml`, mode 0600.
-- **Contents:** `NAME = <UTC seconds>`, for names only; never a value.
-- **When:** written after a rotation's checks pass.
+- **Path:** `$SESH_DATA_DIR/secrets-meta.toml`, mode 0600.
+- **Contents:** for each key in the install, `created` and `rotated` (UTC seconds), names only, never a value.
+- **When:** `Secrets::save` keeps the key set in step with the file. A rotation sets `rotated` once its checks pass. An install without the file gets one from its current keys on the next `sesh up`.
+- **Use:** the up guard's "lost or new" test (research R2), and `sesh secret list`'s last-rotated column.
 
 ## Rotation lock
 

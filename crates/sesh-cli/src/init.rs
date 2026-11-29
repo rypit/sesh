@@ -92,6 +92,10 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
 
     let mut secrets = Secrets::load(dir)?;
     let before = secrets.clone();
+    // A key a set-up stack already uses is never made again (specs/014
+    // FR-007); `sesh up` also checks the stack's volumes.
+    let has_data = secrets.get(secrets::INFISICAL_ORG_ID).is_some();
+    report.extend(secrets::guard(dir, &mut secrets, has_data)?);
     for key in secrets.fill_missing()? {
         report.push(format!("generated {key}"));
     }
@@ -146,7 +150,7 @@ mod tests {
         let secrets = Secrets::load(&dir).unwrap();
         assert_eq!(secrets.get("WEBUI_ADMIN_EMAIL"), Some(DEFAULT_ADMIN_EMAIL));
         // No secret value ever reaches the report.
-        for key in crate::secrets::GENERATED {
+        for key in crate::secrets::generated() {
             let value = secrets.get(key).unwrap();
             assert!(first.iter().all(|l| !l.contains(value)));
         }

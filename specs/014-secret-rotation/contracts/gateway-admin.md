@@ -4,7 +4,7 @@ All three routes sit on the admin listener (`:7002`, loopback and Tailscale), be
 
 ## `GET /admin/secret-store`
 
-- **What it does:** forces a fresh universal-auth login with the gateway's client id and secret, then reads the project's secret list. It reads only names, and returns none.
+- **What it does:** forces a fresh universal-auth login with the gateway's client id and secret, then looks up a probe name that is never set, so the project membership is checked too. It reads no value and returns none.
 - **200:** `{"ok": true}`, or `{"ok": false, "reason": "<why, at most 120 characters>"}`.
 - **Audit:** none. This is an operator health check, and touches no credential.
 

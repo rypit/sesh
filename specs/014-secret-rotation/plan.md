@@ -30,7 +30,7 @@
 
 **Storage**:
 - **`secrets.env`:** gains `LITELLM_SALT_KEY`, `INFISICAL_GATEWAY_IDENTITY_ID` and `INFISICAL_GATEWAY_CLIENT_SECRET_ID`.
-- **New files:** `backups/secrets/secrets.env.<stamp>`, `secrets-rotated.toml` and `.rotate.lock`.
+- **New files:** `backups/secrets/secrets.env.<stamp>`, `secrets-meta.toml` and `.rotate.lock`.
 - **No database schema changes.**
 
 **Testing**:
