@@ -12,5 +12,8 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "workerd": "1.20261125.1"
+  },
+  "engines": {
+    "node": ">=26 <27"
   }
 }

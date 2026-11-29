@@ -1,14 +1,23 @@
-# The untrusted per-agent executor: the adopted Code Mode runtime in workerd,
-# run by a small supervisor that restarts it when a script overruns its
-# deadline (ADR 0004). It holds no secrets and its only route is the gateway.
-# Build from the repository root:
-#   docker build -f deploy/executor.Dockerfile -t sesh-executor:dev .
-FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS supervisor
+# sesh's own images, one target each (issue #37):
+#   gateway   the trusted MCP server agents talk to (ADR 0004)
+#   stub      the stub model server, for development and CI only (never a
+#             household deployment)
+#   executor  the untrusted per-agent executor: the adopted Code Mode
+#             runtime in workerd, run by a small supervisor that restarts it
+#             when a script overruns its deadline (ADR 0004). It holds no
+#             secrets and its only route is the gateway.
+# They share one Rust build, so the workspace's dependencies compile once.
+# Build from the repository root (or `make images`):
+#   docker build -f deploy/sesh.Dockerfile --target gateway -t sesh-gateway:dev .
+
+FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest
 # or Cargo.lock changes, so a code change rebuilds only sesh's own crates.
 # Every workspace member's manifest is needed; placeholder sources stand in.
+# All three binaries build in one cargo run, so every build here resolves
+# the same dependency features and nothing compiles twice.
 COPY crates/sesh-cli/Cargo.toml crates/sesh-cli/
 COPY crates/sesh-core/Cargo.toml crates/sesh-core/
 COPY crates/sesh-executor-supervisor/Cargo.toml crates/sesh-executor-supervisor/
@@ -19,17 +28,20 @@ COPY crates/sesh-stub-llm/Cargo.toml crates/sesh-stub-llm/
 RUN --mount=type=secret,id=proxy_ca,required=false \
     if [ -f /run/secrets/proxy_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/proxy_ca; fi; \
     for d in crates/*/; do mkdir -p "$d/src" && echo 'fn main() {}' > "$d/src/main.rs" && : > "$d/src/lib.rs"; done \
- && cargo build --locked --release -p sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor \
  && rm -rf crates/*/src
 COPY crates ./crates
 # COPY keeps the context's file times, which can be older than the
 # placeholders: touch them so cargo rebuilds sesh's crates. Keep only the
-# binary in this layer.
+# binaries in this layer.
 RUN find crates -name '*.rs' -exec touch {} + \
- && cargo build --locked --release -p sesh-executor-supervisor \
- && cp target/release/sesh-executor-supervisor /sesh-executor-supervisor \
+ && cargo build --locked --release -p sesh-gateway -p sesh-stub-llm -p sesh-executor-supervisor \
+ && mkdir /out \
+ && cp target/release/sesh-gateway target/release/sesh-stub-llm \
+       target/release/sesh-executor-supervisor /out/ \
  && rm -rf target
 
+# The executor's script runtime: the Code Mode bundle and workerd.
 FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
@@ -40,7 +52,30 @@ COPY executor/src ./src
 RUN npm run build \
  && cp "$(node -p 'require.resolve("@cloudflare/workerd-linux-" + (process.arch === "x64" ? "64" : "arm64") + "/bin/workerd")')" /workerd
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS stub
+COPY --from=rust /out/sesh-stub-llm /usr/local/bin/sesh-stub-llm
+USER 65534:65534
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/sesh-stub-llm"]
+
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS gateway
+# Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
+# proxy's CA, for this step only; CI passes none and nothing changes.
+RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
+    if [ -f /run/secrets/proxy_ca ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+      echo 'Acquire::https::CAInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99-proxy-ca; \
+    fi; \
+    apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
+ && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+COPY --from=rust /out/sesh-gateway /usr/local/bin/sesh-gateway
+USER 65534:65534
+EXPOSE 7000 7001
+ENTRYPOINT ["/usr/local/bin/sesh-gateway"]
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS executor
 # workerd refuses to start without a system CA store, even though the
 # executor has no route to the internet.
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
@@ -55,7 +90,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=bundle /workerd /usr/local/bin/workerd
-COPY --from=supervisor /sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
+COPY --from=rust /out/sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
 COPY --from=bundle /src/dist /opt/sesh-executor/dist
 COPY executor/workerd.capnp.template /opt/sesh-executor/workerd.capnp.template
 USER 65534:65534

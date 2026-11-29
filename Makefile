@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml
 
-.PHONY: check fmt clippy test deny diagram compose-config no-instance-data stack-test images
+.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data stack-test images
 
-check: fmt clippy test deny diagram compose-config no-instance-data
+check: fmt clippy test deny npm-check diagram compose-config no-instance-data
 
 fmt:
 	cargo fmt --all --check
@@ -19,6 +19,11 @@ test:
 
 deny:
 	cargo deny check
+
+# The executor's npm packages: licences, the Node version and advisories,
+# like cargo-deny for the Rust side (#38).
+npm-check:
+	python3 -I scripts/npm-check.py
 
 diagram:
 	python3 scripts/render-architecture.py --check

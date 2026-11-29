@@ -1,0 +1,8 @@
+# Advisories `scripts/npm-check.py` (make check) lets through, like
+# cargo-deny's ignore list: only one with no fix yet, each with a reason
+# and an expiry date, after which the check fails again. For example:
+#
+#   [[ignore]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   reason = "workerd's fix isn't released; the executor has no route out"
+#   until = 2027-01-31
