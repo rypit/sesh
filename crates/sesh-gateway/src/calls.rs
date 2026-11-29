@@ -266,8 +266,12 @@ async fn gate(
     // checks the world again: an approved feed now exists, yet the agent
     // still collects its outcome. A browser click or upload is identified
     // by the page target it acts on, so the browser reads the page first.
-    let browser = connector == "browser";
-    let can_ask = r.desc.requires_approval || connector == "memory";
+    // A login names a site, not an element, so it looks up first like any
+    // other call.
+    let browser = connector == "browser" && method != "login";
+    let can_ask = r.desc.requires_approval
+        || connector == "memory"
+        || (connector == "browser" && method == "login");
     if can_ask && !browser {
         let probe = Ask {
             agent: &r.agent,
