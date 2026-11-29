@@ -139,6 +139,7 @@ pub fn run_with(
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(audit_check(compose));
+    checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
     if !runtimes.is_empty() {
@@ -203,6 +204,40 @@ fn audit_check(compose: &dyn Compose) -> Check {
         ),
         Err(e) => Check::warn(
             "audit-refusals",
+            format!("can't read the audit log: {e}"),
+            "run `sesh up`",
+        ),
+    }
+}
+
+/// An attempt this old with no outcome row is reported (specs/013 R3).
+pub const UNFINISHED_MINUTES: u32 = 10;
+
+/// Warns about a change recorded as attempted with no outcome after
+/// `UNFINISHED_MINUTES`: the gateway stopped between its two rows, or
+/// couldn't write the second (ADR 0020). Its outcome is unknown.
+fn unfinished_check(compose: &dyn Compose) -> Check {
+    const ID: &str = "audit-unfinished";
+    let sql = format!(
+        "SELECT a.agent || ' ' || coalesce(a.connector, '?') || '.' || coalesce(a.method, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
+         FROM audit a WHERE a.outcome = 'attempted' AND a.at < now() - interval '{UNFINISHED_MINUTES} minutes' \
+         AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.call_id = a.call_id AND o.outcome <> 'attempted') \
+         ORDER BY a.at DESC LIMIT 20;"
+    );
+    match compose.exec_sql("gateway", &sql) {
+        Ok(out) if out.trim().is_empty() => {
+            Check::pass(ID, "every recorded change has its outcome")
+        }
+        Ok(out) => Check::warn(
+            ID,
+            format!(
+                "changes with no recorded outcome (unknown whether they finished): {}",
+                out.trim().replace('\n', "; ")
+            ),
+            "check each one by hand; the gateway stopped or couldn't write the outcome",
+        ),
+        Err(e) => Check::warn(
+            ID,
             format!("can't read the audit log: {e}"),
             "run `sesh up`",
         ),
@@ -490,6 +525,37 @@ mod tests {
         assert_eq!(a.status, Status::Warn);
         assert!(a.detail.contains("mallory 12"));
         assert_eq!(status(&checks, "executors-healthy"), Status::Pass);
+    }
+
+    #[test]
+    fn a_change_with_no_outcome_is_reported() {
+        // specs/013 FR-005.
+        let (c, s) = setup(false);
+        let stack = healthy_stack();
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(status(&checks, "audit-unfinished"), Status::Pass);
+        stack.sql_by_query.borrow_mut().push((
+            "outcome = 'attempted'".into(),
+            "alice mail.draft at 2026-11-29 10:00\n".into(),
+        ));
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        let u = checks.iter().find(|c| c.id == "audit-unfinished").unwrap();
+        assert_eq!(u.status, Status::Warn);
+        assert!(u.detail.contains("alice mail.draft"), "{}", u.detail);
     }
 
     #[test]

@@ -34,7 +34,7 @@ description: "Task list for feature 013: review fixes"
 
   Reads, refusals and delivered outcomes are unchanged. Tests use the memory audit sink, failing on the first or the second write. They cover a read, an ungated change (`memory.remember`) and a gated one (SC-002), and check that the eval's scorer doesn't count an `attempted` row as a run (FR-005).
 - [x] T006 [US1] Unit tests first, then `calls::run_approved`: decision row, attempt row, outcome row. If the attempt write fails, the outcome is "Refused: the audit log is unavailable; nothing was done", and nothing runs.
-- [ ] T007 [US1] Unit tests first, then `sesh doctor`'s `audit-unfinished` check in `crates/sesh-cli/src/doctor/mod.rs`. It warns about attempts older than ten minutes with no outcome, using contracts/audit.md's query, and is tested with `FakeCompose`.
+- [x] T007 [US1] Unit tests first, then `sesh doctor`'s `audit-unfinished` check in `crates/sesh-cli/src/doctor/mod.rs`. It warns about attempts older than ten minutes with no outcome, using contracts/audit.md's query, and is tested with `FakeCompose`.
 - [ ] T008 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/gateway.rs` (`gateway_stack`):
   - a change leaves an `attempted` row and an outcome row with the same `call_id`. The change is alice's `testgate.act`, approved through the page; since 012 it runs on approval, through `run_approved`;
   - ungated changes are covered by T005's unit tests, since none of `gateway_stack`'s agents holds a connector with an ungated change;
