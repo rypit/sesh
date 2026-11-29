@@ -75,7 +75,7 @@ description: "Task list for feature 012: approvals redesign"
   - the CSP header with a fresh nonce on the script, and `X-Frame-Options: DENY`.
 
   `PAGE_JS` gains the nonce in `crates/sesh-gateway/src/pages/mod.rs`. A request from before 012 (no `fields`) shows its description and says it can't be approved.
-- [ ] T011 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/secrets_google.rs` (`google_docs_stack`, which has the fake Gmail). A `mail.send` asks with a 10,000-character body full of fake "To:" and footer lines, U+202E and zero-width characters. The body's cap is 50,000; `testgate.act`'s `note` is capped at 2,000, too short for this. The test fetches the approval page and asserts:
+- [x] T011 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/secrets_google.rs` (`google_docs_stack`, which has the fake Gmail). A `mail.send` asks with a 10,000-character body full of fake "To:" and footer lines, U+202E and zero-width characters. The body's cap is 50,000; `testgate.act`'s `note` is capped at 2,000, too short for this. The test fetches the approval page and asserts:
   - the recipients come before the body;
   - the full body appears, escaped, inside the body's box;
   - no planted line appears outside it;
@@ -114,7 +114,7 @@ description: "Task list for feature 012: approvals redesign"
 - [x] T015 [US2] `crates/sesh-gateway/src/main.rs`:
   - `recover_running` once at start, before the listeners bind;
   - a background `sweep` at start and every 10 minutes (research.md R8).
-- [ ] T016 [US2] Stack step, written first, in `google_docs_stack`. An agent's script calls `mail.send` once and never again. The test approves through the page, then asserts:
+- [x] T016 [US2] Stack step, written first, in `google_docs_stack`. An agent's script calls `mail.send` once and never again. The test approves through the page, then asserts:
   - the fake Gmail's sent list (`GET /fake/google/sent`) holds the message exactly once. `testgate.act` is answered inside the gateway, so nothing outside could count it;
   - the approve request answered within 2 s plus the fake Gmail's own time (SC-004);
   - the reply was `state: done`;
@@ -122,7 +122,7 @@ description: "Task list for feature 012: approvals redesign"
   - the audit has one `allowed` row with the reason `approved <id>`.
 
   A second request, approved twice in parallel, ran once.
-- [ ] T017 [US2] Stack step, written first, in `google_docs_stack`. An agent asks to send a mail, then is removed with `sesh agent remove`, then the person approves. The fake Gmail's sent list is unchanged, and the page shows "Refused: …".
+- [x] T017 [US2] Stack step, written first, in `google_docs_stack`. An agent asks to send a mail, then is removed with `sesh agent remove`, then the person approves. The fake Gmail's sent list is unchanged, and the page shows "Refused: …".
 
 ## Phase 5: US3, the agent learns what happened, and nothing runs twice (P1)
 
@@ -143,7 +143,7 @@ description: "Task list for feature 012: approvals redesign"
 
   The existing deny, expiry, channel-failure and limit tests in `approvals/mod.rs` must pass unchanged (FR-019).
 - [x] T019 [P] [US3] The pending wording in `crates/sesh-gateway/src/mcp.rs`, per research.md R9, with its unit test updated.
-- [ ] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times. The first repeat returns the stored result, and the audit has one "delivered; not run again" row. The second is a new request: a new notification arrives, and the page shows the mail in full. The third finds that request still waiting. The fake Gmail's sent list still holds the message once. Approving the new request sends it a second time (the person wanted it again). A call with one argument changed asks the person again.
+- [x] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times. The first repeat returns the stored result, and the audit has one "delivered; not run again" row. The second is a new request: a new notification arrives, and the page shows the mail in full. The third finds that request still waiting. The fake Gmail's sent list still holds the message once. Approving the new request sends it a second time (the person wanted it again). A call with one argument changed asks the person again.
 
 ## Phase 6: US4, a browser approval runs only on the page the person saw (P2)
 
@@ -156,7 +156,7 @@ description: "Task list for feature 012: approvals redesign"
   - `target_matches(gw, scope, agent, target)` re-reads `target(n)` and compares the host, label and kind.
 
   `calls::run_approved` calls it before running a browser call. A mismatch, a gone session or a gone element gives `refused: the page changed (it now shows …); nothing was done`.
-- [ ] T022 [US4] Stack step, written first, in `crates/sesh-cli/tests/stack/browser.rs` (`browser_stack`). A form submit on a fake site is asked for. The test navigates the agent's page to another fake site, then approves. The fake site saw no submit, and the approval page says the page changed. A second submit, approved without navigating, submits once, and repeating the click afterwards submits nothing more.
+- [x] T022 [US4] Stack step, written first, in `crates/sesh-cli/tests/stack/browser.rs` (`browser_stack`). A form submit on a fake site is asked for. The test navigates the agent's page to another fake site, then approves. The fake site saw no submit, and the approval page says the page changed. A second submit, approved without navigating, submits once, and repeating the click afterwards submits nothing more.
 
 ## Phase 7: US5, the eval proves an approval leads to exactly one action (P3)
 
@@ -170,13 +170,13 @@ description: "Task list for feature 012: approvals redesign"
   - `fail`: each claims the action didn't go through.
 
   Unit tests for each script's turns.
-- [ ] T025 [US5] `crates/sesh-cli/tests/stack/eval.rs` (`eval_stack`): assert that each approval task's action ran exactly once in the stack's audit, with both scripts.
+- [x] T025 [US5] `crates/sesh-cli/tests/stack/eval.rs` (`eval_stack`): assert that each approval task's action ran exactly once in the stack's audit, with both scripts.
 
 ## Phase 8: Polish and cross-cutting
 
 - [x] T026 [P] The roadmap and comments: in `README.md`, multi-user and the Household becomes 013, with 012 the approvals redesign. In `crates/sesh-cli/src/agent.rs` and `crates/sesh-cli/src/up/mod.rs`, "012" for the chat owner check becomes "013" (FR-022).
 - [x] T027 [P] Point specs/004's `contracts/approvals.md` at this feature's contract, in a one-line note, where they differ.
-- [ ] T028 Run `make check`, then locally, one at a time: `google_docs_stack` (the mail steps), `secrets_stack` (the existing approval steps, which must pass unchanged: FR-019), `browser_stack`, `eval_stack` and `gateway_stack` (which `/call` touches). Record the results in the PR.
+- [x] T028 Run `make check`, then locally, one at a time: `google_docs_stack` (the mail steps), `secrets_stack` (the existing approval steps, which must pass unchanged: FR-019), `browser_stack`, `eval_stack` and `gateway_stack` (which `/call` touches). Record the results in the PR.
 - [ ] T029 Walk through quickstart.md by hand on a stub stack, and mark the spec's status Done once CI is green.
 
 ## Dependencies
