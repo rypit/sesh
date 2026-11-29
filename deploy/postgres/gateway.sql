@@ -116,6 +116,25 @@ CREATE TABLE IF NOT EXISTS approvals (
   used_at       bigint
 );
 CREATE INDEX IF NOT EXISTS approvals_agent_fp ON approvals (agent, fingerprint, created_at);
+-- specs/012 (ADR 0018): the request stores the call it runs on approval,
+-- and its outcome, delivered to the agent once. Requests from before 012
+-- keep NULLs here and their old states.
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS execution    text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS args         jsonb;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS fields       jsonb;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS target       jsonb;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS ran_at       bigint;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome      text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome_text text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS result       jsonb;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS hold_until   bigint;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS delivered_at bigint;
+ALTER TABLE approvals DROP CONSTRAINT IF EXISTS approvals_state_check;
+ALTER TABLE approvals ADD CONSTRAINT approvals_state_check
+  CHECK (state IN ('pending', 'running', 'done', 'denied', 'expired', 'approved', 'used'));
+ALTER TABLE approvals DROP CONSTRAINT IF EXISTS approvals_outcome_check;
+ALTER TABLE approvals ADD CONSTRAINT approvals_outcome_check
+  CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown'));
 
 CREATE TABLE IF NOT EXISTS credential_forms (
   id            text PRIMARY KEY,

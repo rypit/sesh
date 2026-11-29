@@ -1,5 +1,7 @@
 # Contract: approvals
 
+> Since specs/012 (ADR 0018), the agent's replies, the approval page and its answers follow [specs/012's contract](../../012-approvals-redesign/contracts/approvals.md) where the two differ: the gateway runs the stored call on approval, and an identical call collects its outcome once.
+
 ## To the agent (MCP `execute` result)
 
 ```json

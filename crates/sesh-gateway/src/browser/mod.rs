@@ -11,6 +11,7 @@ pub mod sites;
 pub mod totp;
 
 use crate::Gateway;
+use crate::approvals::fields::{Asked, Shown};
 use crate::owners::Scope;
 use base64::Engine;
 use serde_json::{Value, json};
@@ -211,31 +212,46 @@ fn human_size(n: u64) -> String {
     }
 }
 
-/// Whether this call needs the person's approval, and what they are
-/// told (FR-006, FR-007, FR-019). Asked before every browser call.
+/// Whether this call needs the person's approval, what they are told and
+/// shown (FR-006, FR-007, FR-019), and for a click or upload the page's
+/// target as shown (specs/012 FR-018). Asked before every browser call.
 pub async fn gate_reason(
     gw: &Gateway,
     scope: &Scope,
     agent: &str,
     method: &str,
     args: &Value,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Asked>, String> {
+    use sesh_core::FieldKind::{Address, Other};
+    let shown =
+        |label: &str, v: &Value, kind| Shown::gateway(label, v.as_str().unwrap_or(""), kind);
     match method {
         "click" => {
             let s = gw.browser.session(gw, agent, &scope.owner).await?;
             let t = s.run("target", json!({"n": args["n"]})).await?;
-            Ok((t["submits"] == true).then(|| {
-                format!(
+            if t["submits"] != true {
+                return Ok(None);
+            }
+            Ok(Some(Asked {
+                description: format!(
                     "Submit a form on {} by clicking \"{}\".",
                     t["host"].as_str().unwrap_or("?"),
                     t["label"].as_str().unwrap_or("")
-                )
+                ),
+                read: vec![
+                    shown("Site", &t["host"], Address),
+                    shown("Button", &t["label"], Other),
+                ],
+                target: Some(target_of(&t, &args["n"])),
             }))
         }
         "login" => {
             let site = args["site"].as_str().unwrap_or("");
-            Ok((!gw.browser.site_approved(&scope.owner, site))
-                .then(|| format!("Log in to {site} with your stored login, for the first time.")))
+            Ok((!gw.browser.site_approved(&scope.owner, site)).then(|| {
+                Asked::plain(format!(
+                    "Log in to {site} with your stored login, for the first time."
+                ))
+            }))
         }
         "upload" => {
             let Some(a) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), agent) else {
@@ -246,16 +262,72 @@ pub async fn gate_reason(
             if t["kind"] != "file field" {
                 return Err(format!("element {} isn't a file field", args["n"]));
             }
-            Ok(Some(format!(
-                "Upload the file \"{}\" ({}, {}) to {}, into the field \"{}\".",
-                a.filename,
-                a.mime,
-                human_size(a.size),
-                t["host"].as_str().unwrap_or("?"),
-                t["label"].as_str().unwrap_or("")
-            )))
+            Ok(Some(Asked {
+                description: format!(
+                    "Upload the file \"{}\" ({}, {}) to {}, into the field \"{}\".",
+                    a.filename,
+                    a.mime,
+                    human_size(a.size),
+                    t["host"].as_str().unwrap_or("?"),
+                    t["label"].as_str().unwrap_or("")
+                ),
+                read: vec![
+                    Shown::gateway("File", a.filename.as_str(), Other),
+                    Shown::gateway("Type", a.mime.as_str(), Other),
+                    Shown::gateway("Size", human_size(a.size), Other),
+                    shown("Site", &t["host"], Address),
+                    shown("Field", &t["label"], Other),
+                ],
+                target: Some(target_of(&t, &args["n"])),
+            }))
         }
         _ => Ok(None),
+    }
+}
+
+/// What an approval records of a page's element (data-model.md
+/// `Approval request.target`).
+fn target_of(t: &Value, n: &Value) -> Value {
+    json!({"host": t["host"], "label": t["label"], "kind": t["kind"], "n": n})
+}
+
+/// Whether two readings name the same element: the same site, label and
+/// kind (research.md R5).
+fn same_target(shown: &Value, now: &Value) -> bool {
+    ["host", "label", "kind"].iter().all(|k| shown[k] == now[k])
+}
+
+/// Before an approved click or upload runs: the live page must still show
+/// the element the person approved, on the same site (specs/012 FR-018).
+pub async fn target_matches(
+    gw: &Gateway,
+    scope: &Scope,
+    agent: &str,
+    shown: &Value,
+) -> Result<(), String> {
+    const CHANGED: &str = "the page changed since the person was asked";
+    let s = gw
+        .browser
+        .session(gw, agent, &scope.owner)
+        .await
+        .map_err(|_| format!("{CHANGED} (the browser session is gone)"))?;
+    let now = s
+        .run("target", json!({"n": shown["n"]}))
+        .await
+        .map_err(|_| format!("{CHANGED} (that element isn't on the page any more)"))?;
+    if now.get("error").is_some() {
+        return Err(format!(
+            "{CHANGED} (that element isn't on the page any more)"
+        ));
+    }
+    if same_target(shown, &now) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{CHANGED} (it now shows \"{}\" on {})",
+            now["label"].as_str().unwrap_or(""),
+            now["host"].as_str().unwrap_or("?")
+        ))
     }
 }
 
@@ -455,6 +527,25 @@ async fn login(gw: &Gateway, scope: &Scope, s: &Session, site: &str) -> Result<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_target_matches_on_site_label_and_kind() {
+        // specs/012 FR-018: the element the person approved, on the site
+        // they saw; the element number alone isn't enough.
+        let shown = json!({"host": "shop.test", "label": "Pay now", "kind": "button", "n": 7});
+        let same = json!({"host": "shop.test", "label": "Pay now", "kind": "button", "submits": true, "x": 1});
+        assert!(same_target(&shown, &same));
+        for (k, v) in [
+            ("host", "evil.test"),
+            ("label", "Delete account"),
+            ("kind", "link"),
+        ] {
+            let mut other = same.clone();
+            other[k] = json!(v);
+            assert!(!same_target(&shown, &other), "{k}");
+        }
+        assert_eq!(target_of(&same, &json!(7)), shown);
+    }
+
     use super::*;
 
     #[test]

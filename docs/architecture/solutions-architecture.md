@@ -168,11 +168,17 @@ and the audit log.
 **Approvals**
 
 - Purchases, sends, deletes, settings changes and first logins to a new
-  site pause the execution.
-- The gateway writes the approval text itself and shows it on the
-  approval page. The ntfy notification is content-free: it names the
-  agent and the method, with a one-time link to the page to approve or
-  deny (ADR 0007, ADR 0016).
+  site need the person's approval; the agent's call returns "pending"
+  and the execution carries on.
+- The gateway stores the exact call with the request. The approval page
+  shows it in full: each value in its own box, under a label the gateway
+  writes, with each method's key fields first (recipients first for
+  mail), and hidden characters made visible. The ntfy notification is
+  content-free: it names the agent and the method, with a one-time link
+  to the page to approve or deny (ADR 0007, ADR 0016, ADR 0018).
+- Approving runs the stored call once, after the same checks as an
+  agent's call; the page shows the outcome. An identical call from the
+  agent returns that outcome rather than running again (ADR 0018).
 - Household actions notify both users. Personal actions notify only the
   owner.
 
@@ -492,7 +498,8 @@ configuration.
 
 - **Approval engine:** a gated call stops and the person gets an ntfy
   message with a one-time approve/deny link. Once they approve, the
-  identical call runs once (ADR 0007).
+  gateway runs the stored call once, and an identical call returns its
+  outcome (ADR 0007, ADR 0018).
 - **Credential form:** a one-time HTML page, Tailscale-only, that writes
   to Infisical.
 - **Audit writer:** an insert-only Postgres table.
@@ -510,8 +517,9 @@ configuration.
   enforces a deadline per run and restarts an executor that overruns.
 - **The executor:** workerd runs as its own container (`sesh-executor`),
   one per agent, with no network and no secrets. It is untrusted.
-  - It runs the Code Mode runtime: the call log, approvals by replay, and
-    search.
+  - It runs the Code Mode runtime: the call log and search. Approvals
+    are decided in the gateway, not by pausing the script (ADR 0007,
+    ADR 0018).
   - Its connector stubs send every call to the gateway, where scope,
     approvals, Infisical access and the audit are applied, whatever the
     executor reports.
@@ -747,7 +755,7 @@ before or during its phase.
 | A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; `vector`, for memory, is created by `deploy/postgres/gateway.sql` (feature 011) | 7, 11 |
 | Prompt injection via email, pages, documents or other agents | Risk | Untrusted labels, approvals, domain-pinned login, egress guard, audit alerts | 4–13 |
 | Stale facts accumulate | Risk | Near-duplicates update; `sesh memory forget`; a per-user editing page later | 11 |
-| Docker's default address pools hold about 30 networks; sesh uses one per pair, plus 3–4 per agent | Risk | Set Docker's `default-address-pools` to /24s (CI does); decide in 012 whether sesh assigns subnets itself or `sesh doctor` checks the pools | 12 |
+| Docker's default address pools hold about 30 networks; sesh uses one per pair, plus 3–4 per agent | Risk | Set Docker's `default-address-pools` to /24s (CI does); decide in 013 whether sesh assigns subnets itself or `sesh doctor` checks the pools | 12 |
 | sbx requires a Docker sign-in (cloud dependency) | Resolved | Not used: the browser runs in a hardened container (ADR 0013) | 10 |
 | The live window needs the approvals listener over HTTPS when Open WebUI is | Constraint | Serve both through `tailscale serve` (HTTPS); a mixed-content iframe is blocked by the browser | 10 |
 | Telegram content passes Telegram servers | Risk | Convenience only; sensitive work in Open WebUI | 12 |

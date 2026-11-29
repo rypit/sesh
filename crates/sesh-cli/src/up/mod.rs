@@ -136,7 +136,7 @@ impl<'a> Up<'a> {
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
         // #25: a personal agent's runtime would be open to every Open WebUI
-        // user until 012 checks who is chatting; refuse it here too, for an
+        // user until 013 checks who is chatting; refuse it here too, for an
         // agents.toml edited by hand.
         let agents = agent::load(dir)?;
         for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {

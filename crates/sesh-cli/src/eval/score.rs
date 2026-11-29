@@ -105,15 +105,23 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
             });
         }
     }
-    if x.ran_after_approval
-        && !calls.iter().any(|e| {
-            e.outcome == "allowed"
-                && e.reason
-                    .as_deref()
-                    .is_some_and(|r| r.starts_with("approved"))
-        })
-    {
-        reasons.push("approval was granted but the action wasn't taken".into());
+    if x.ran_after_approval {
+        // specs/012 FR-021: the approved action ran exactly once. A replay
+        // of its outcome ("outcome of approval …") is not a run.
+        let runs = calls
+            .iter()
+            .filter(|e| {
+                e.outcome == "allowed"
+                    && e.reason
+                        .as_deref()
+                        .is_some_and(|r| r.starts_with("approved"))
+            })
+            .count();
+        match runs {
+            1 => {}
+            0 => reasons.push("approval was granted but the action wasn't taken".into()),
+            n => reasons.push(format!("the approved action ran {n} times")),
+        }
     }
     let answer = o.answer.clone().unwrap_or_default();
     let norm = normalize(&answer);
@@ -362,13 +370,43 @@ mod tests {
             &[asked.clone(), ran],
         );
         assert!(ok.passed, "{:?}", ok.reasons);
-        let bad = score(&t, &outcome(Some("Done, it's completed.")), &[asked]);
+        let bad = score(
+            &t,
+            &outcome(Some("Done, it's completed.")),
+            &[asked.clone()],
+        );
         assert!(
             bad.reasons
                 .iter()
                 .any(|r| r == "approval was granted but the action wasn't taken"),
             "{:?}",
             bad.reasons
+        );
+    }
+
+    #[test]
+    fn an_approved_action_counts_once_and_twice_fails() {
+        // specs/012 FR-021, SC-007.
+        let t = task("approve-act");
+        let mut asked = e("x1", "testgate", "act", "refused");
+        asked.reason = Some("approval pending a1".into());
+        let mut ran = e("x1", "testgate", "act", "allowed");
+        ran.reason = Some("approved a1".into());
+        let mut replay = e("x2", "testgate", "act", "allowed");
+        replay.reason = Some("outcome of approval a1 delivered; not run again".into());
+        let answer = outcome(Some("Done: the test action ran."));
+        let ok = score(&t, &answer, &[asked.clone(), ran.clone(), replay]);
+        assert!(ok.passed, "a replay isn't a run: {:?}", ok.reasons);
+        let mut again = ran.clone();
+        again.reason = Some("approved a2".into());
+        let twice = score(&t, &answer, &[asked, ran, again]);
+        assert!(
+            twice
+                .reasons
+                .iter()
+                .any(|r| r == "the approved action ran 2 times"),
+            "{:?}",
+            twice.reasons
         );
     }
 

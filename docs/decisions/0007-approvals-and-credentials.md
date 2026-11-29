@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-27
 - **Feature**: specs/004-secrets-approvals
+- **Amended by**: ADR 0016 (the notification is content-free); ADR 0018 (the gateway runs the stored call on approval)
 
 ## Context
 

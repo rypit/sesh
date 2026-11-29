@@ -220,6 +220,60 @@ pub struct MethodDescriptor {
     pub input: Value,
     #[serde(default)]
     pub requires_approval: bool,
+    /// For a gated method: the arguments the approval page shows first, in
+    /// order, under the gateway's labels (specs/012 research.md R3). Only
+    /// the gateway uses them; agents never receive them.
+    #[serde(default, skip_serializing)]
+    pub key_fields: Vec<KeyField>,
+    /// The word an approved run's outcome uses, such as "sent".
+    #[serde(default, skip_serializing)]
+    pub done_word: Option<String>,
+}
+
+/// One argument an approval page shows first (specs/012 data-model.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyField {
+    pub arg: String,
+    pub label: String,
+    pub kind: FieldKind,
+}
+
+/// How the approval page shows a value (specs/012 research.md R4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldKind {
+    /// Free text: keeps its line breaks and tabs.
+    Text,
+    /// One address: non-ASCII characters are flagged.
+    Address,
+    /// A list of addresses, each flagged like `Address`.
+    Addresses,
+    /// A date or time, on one line.
+    Time,
+    /// Anything else, on one line.
+    Other,
+}
+
+impl FieldKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FieldKind::Text => "text",
+            FieldKind::Address => "address",
+            FieldKind::Addresses => "addresses",
+            FieldKind::Time => "time",
+            FieldKind::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> FieldKind {
+        match s {
+            "text" => FieldKind::Text,
+            "address" => FieldKind::Address,
+            "addresses" => FieldKind::Addresses,
+            "time" => FieldKind::Time,
+            _ => FieldKind::Other,
+        }
+    }
 }
 
 /// A connector: a namespace of methods, as the executor and agents see it.
@@ -388,7 +442,21 @@ mod tests {
             ..GatewaySettings::default()
         };
         assert!(bad.validate().is_err());
+        // specs/012: an undelivered outcome is kept a day, never less than
+        // a request lives.
+        assert_eq!(s.approval_outcome_hold_secs, 86_400);
+        let bad = GatewaySettings {
+            approval_outcome_hold_secs: 600,
+            ..GatewaySettings::default()
+        };
+        assert!(bad.validate().is_err(), "shorter than approval_ttl_secs");
+        let bad = GatewaySettings {
+            approval_outcome_hold_secs: 8 * 86_400,
+            ..GatewaySettings::default()
+        };
+        assert!(bad.validate().is_err(), "longer than a week");
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(old.approval_outcome_hold_secs, 86_400);
         assert_eq!(
             old.approval_ttl_secs, 900,
             "older gateway.toml files still load"
@@ -422,6 +490,10 @@ pub struct GatewaySettings {
     pub approvals_pending_max: u32,
     #[serde(default = "d_per_hour")]
     pub approvals_per_hour: u32,
+    /// How long an approved call's outcome waits for the agent to collect
+    /// it, once (specs/012 FR-016).
+    #[serde(default = "d_outcome_hold")]
+    pub approval_outcome_hold_secs: u64,
     /// The person's ntfy topic; empty until `sesh init` generates one.
     #[serde(default)]
     pub ntfy_topic: String,
@@ -625,6 +697,9 @@ fn d_approvals_base() -> String {
 fn d_approval_ttl() -> u64 {
     900
 }
+fn d_outcome_hold() -> u64 {
+    86_400
+}
 fn d_form_ttl() -> u64 {
     1800
 }
@@ -683,6 +758,7 @@ impl Default for GatewaySettings {
             form_ttl_secs: d_form_ttl(),
             approvals_pending_max: d_pending_max(),
             approvals_per_hour: d_per_hour(),
+            approval_outcome_hold_secs: d_outcome_hold(),
             ntfy_topic: String::new(),
             mail_results_max: d_mail_max(),
             upload_max_bytes: d_upload_max(),
@@ -716,6 +792,13 @@ impl GatewaySettings {
             || !(10..=86_400).contains(&self.form_ttl_secs)
         {
             bail!("gateway.approval_ttl_secs and form_ttl_secs must be 10 s-1 day");
+        }
+        if self.approval_outcome_hold_secs < self.approval_ttl_secs
+            || self.approval_outcome_hold_secs > 7 * 86_400
+        {
+            bail!(
+                "gateway.approval_outcome_hold_secs must be at least approval_ttl_secs and at most a week"
+            );
         }
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");

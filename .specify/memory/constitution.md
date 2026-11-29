@@ -1,5 +1,15 @@
 <!--
 Sync Impact Report
+- Version: 1.4.0 → 1.4.1 (PATCH: wording only).
+- Modified: V. Side effects need approval. "Pause for a human yes" becomes
+  "wait for a human yes": since ADR 0007 nothing pauses; the side effect
+  waits for the person's decision, and since ADR 0018 the gateway runs it
+  on that decision (feature 012). The principle is unchanged.
+- Added or removed sections: none. Templates: no change. Checks:
+  unchanged (the approval tests of specs/004 and specs/012).
+- Follow-up: none.
+
+Previous amendment
 - Version: 1.3.0 → 1.4.0 (MINOR: a technology constraint is replaced,
   following an accepted ADR; no principle changes).
 - Modified: Technology constraints and the reference test tier. Untrusted
@@ -81,7 +91,7 @@ user or scope.
 ### V. Side effects need approval
 
 Purchases, sends, deletes, settings changes and first logins to a site
-pause for a human yes. The gateway writes the approval text itself and
+wait for a human yes. The gateway writes the approval text itself and
 delivers it on a channel no agent can use.
 
 *Rationale*: the cost of a wrong action is bounded by a person who reads
@@ -201,4 +211,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 1.4.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-28
+**Version**: 1.4.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29

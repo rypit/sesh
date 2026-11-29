@@ -302,6 +302,65 @@ pub(crate) fn browser_stack() {
         !stack.sites_seen().iter().any(|s| s["kind"] == "order"),
         "FR-007"
     );
+    // specs/012 US4 / T022 (FR-018, SC-006): the page moves on before the
+    // person approves, so nothing is submitted.
+    let orders = || {
+        stack
+            .sites_seen()
+            .iter()
+            .filter(|s| s["kind"] == "order")
+            .count()
+    };
+    house.execute(&format!(
+        "async () => await browser.open({{ url: \"{SHOP}/upload\" }})"
+    ));
+    let (page_link, secret) = stack.newest_link();
+    let (status, reply) = decide_reply(&page_link, &secret, "approve");
+    assert_eq!(status, 200);
+    assert_eq!(reply["outcome"], "refused", "{reply}");
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .contains("the page changed"),
+        "{reply}"
+    );
+    assert_eq!(orders(), 0, "SC-006: nothing was submitted");
+    assert!(
+        page_text(&page_link).contains("the page changed"),
+        "the approval page says why"
+    );
+    // Approved while the page still shows it: submitted once.
+    let page = house.execute(&format!(
+        "async () => await browser.open({{ url: \"{SHOP}/order\" }})"
+    ));
+    let name = element(&page, "text field", "Name");
+    house.execute(&format!(
+        "async () => await browser.type({{ n: {name}, text: \"secret-order-name\" }})"
+    ));
+    let place = element(&page, "submit button", "Place order");
+    let click_place = format!("async () => await browser.click({{ n: {place} }})");
+    // The same target as the refused request: this click collects its
+    // outcome, once (specs/012 FR-015); the next one asks again.
+    let out = house.execute(&click_place);
+    assert!(
+        out.contains("the page changed"),
+        "the agent learns why: {out}"
+    );
+    assert!(house.execute(&click_place).contains("\"approval_pending\""));
+    let shown = page_text(&stack.newest_link().0);
+    assert!(
+        shown.contains("<dt>Site</dt>")
+            && shown.contains("<dt>Button</dt>")
+            && shown.contains("Place order"),
+        "FR-004: {shown}"
+    );
+    stack.approve_newest();
+    assert_eq!(orders(), 1, "submitted on approval");
+    // The submit moved the page on, so the same click now acts on whatever
+    // is there: never a second order without a new yes.
+    house.execute(&click_place);
+    assert_eq!(orders(), 1, "no second order");
 
     // US2 (FR-008, ADR 0014): the chat listener adds the live window.
     let jwt_secret = stack.secret("WEBUI_JWT_SECRET");
