@@ -81,9 +81,28 @@ async fn main() -> anyhow::Result<()> {
     };
     settings.validate()?;
     let gw = build(settings)?;
+    // A run cut off by a restart is never repeated (specs/012 FR-020).
+    match gw.approvals.recover_running(approvals::now()).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!("{n} approved calls were cut off by a restart; marked unknown"),
+        Err(e) => tracing::warn!("couldn't check for cut-off approved calls yet: {e}"),
+    }
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
+    tokio::spawn(sweep_approvals(gw.clone()));
     serve(gw, listeners).await
+}
+
+/// Expires stale requests and erases outcomes nobody collected, at start
+/// and every 10 minutes (specs/012 research.md R8).
+async fn sweep_approvals(gw: Arc<Gateway>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+    loop {
+        tick.tick().await;
+        if let Err(e) = gw.approvals.sweep(approvals::now()).await {
+            tracing::warn!("approvals sweep: {e}");
+        }
+    }
 }
 
 /// The gateway, from its settings and the environment (see the module

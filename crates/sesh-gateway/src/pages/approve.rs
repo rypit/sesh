@@ -8,19 +8,54 @@ pub(super) async fn approve_page(
     Path(id): Path<String>,
 ) -> Response {
     match gw.approvals.get(&id).await {
-        Ok(Some(r)) => page(
-            "Approve this action?",
-            &format!(
-                "<pre>{}</pre><p>State: {}</p><button onclick='send({{decision:\"approve\"}})'>Approve</button>\
-<button onclick='send({{decision:\"deny\"}})'>Deny</button>",
-                escape(&r.shown_text),
-                escape(&r.state)
-            ),
-        )
-        .into_response(),
+        Ok(Some(r)) => strict_page("Approve this action?", &approval_body(&r, approvals::now())),
         Ok(None) => (StatusCode::NOT_FOUND, "no such request").into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "approvals unavailable").into_response(),
     }
+}
+
+/// The page for one request (specs/012 contracts/approvals.md): the
+/// gateway's heading, the stored call field by field, then the buttons
+/// while it waits, or what became of it.
+pub(super) fn approval_body(r: &approvals::Request, now: u64) -> String {
+    use crate::approvals::{fields, render};
+    let mut b = format!("<p>{}</p>", escape(&r.shown_text));
+    let shown = r.fields.as_ref().map(fields::from_json);
+    if let Some(f) = &shown {
+        b.push_str(&render::fields_html(f));
+        b.push_str(
+            "<p class=note>Each value is exactly what the agent sent, shown in full. Hidden characters appear as ⟦U+…⟧.</p>",
+        );
+    }
+    match r.state.as_str() {
+        "pending" if r.expires_at > now && shown.is_some() => b.push_str(&format!(
+            "<p><b>Approving carries this out now, once.</b> It expires in {} minutes.</p>\
+<button data-decision=approve>Approve</button><button data-decision=deny>Deny</button>",
+            r.expires_at.saturating_sub(now).div_ceil(60)
+        )),
+        "pending" if shown.is_none() => b.push_str(
+            "<p>This request was made before an update, and can't be approved here. Ask the agent to try again.</p>",
+        ),
+        "pending" | "expired" => b.push_str("<p>This request expired; nothing was done.</p>"),
+        "denied" => b.push_str(&format!(
+            "<p>Denied ({}); nothing was done.</p>",
+            escape(r.reason.as_deref().unwrap_or("denied by the person"))
+        )),
+        "running" => b.push_str("<p>Approved, and running now.</p>"),
+        "done" => {
+            b.push_str(&format!(
+                "<p><b>{}</b></p>",
+                escape(r.outcome_text.as_deref().unwrap_or("Done."))
+            ));
+            b.push_str(if r.delivered_at.is_some() {
+                "<p class=note>The agent has been told.</p>"
+            } else {
+                "<p class=note>The agent hasn't collected the outcome yet.</p>"
+            });
+        }
+        other => b.push_str(&format!("<p>State: {}</p>", escape(other))),
+    }
+    b
 }
 
 pub(super) async fn approve(
@@ -46,22 +81,62 @@ pub(super) async fn approve(
         })
         .unwrap_or(("unknown".into(), None, None));
     let (c, m) = (c.as_deref(), m.as_deref());
-    match approvals::decide(&gw.approvals, &id, secret, approve, approvals::now()).await {
-        Ok(Decided::Done(state)) => {
-            let outcome = if state == "approved" {
-                "allowed"
-            } else {
-                "refused"
-            };
-            audit(&gw, &agent, c, m, outcome, format!("approval {id} {state}")).await;
-            msg(
-                StatusCode::OK,
-                if approve {
-                    "Approved. The agent can now run it once."
-                } else {
-                    "Denied. It won't run."
-                },
+    let now = approvals::now();
+    match approvals::decide(&gw.approvals, &id, secret, approve, now).await {
+        Ok(Decided::Approved(r)) => {
+            // The decision is recorded before anything runs: if it can't
+            // be, nothing runs (specs/012 research.md R6).
+            if !audit(
+                &gw,
+                &agent,
+                c,
+                m,
+                "allowed",
+                format!("approval {id} approved"),
             )
+            .await
+            {
+                return msg(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The audit log is unavailable; nothing was done.",
+                );
+            }
+            match gw.approvals.start_run(&id, now).await {
+                Ok(true) => {}
+                Ok(false) => return msg(StatusCode::CONFLICT, "Already decided."),
+                Err(_) => {
+                    return msg(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Approvals are unavailable; nothing was done.",
+                    );
+                }
+            }
+            let o = crate::calls::run_approved(&gw, &r).await;
+            let hold = now + gw.settings.approval_outcome_hold_secs;
+            // If this fails, the request stays running, and the next start
+            // marks its outcome unknown; it never runs again.
+            let _ = gw.approvals.finish_run(&id, &o, hold).await;
+            (
+                StatusCode::OK,
+                Json(json!({"state": "done", "outcome": o.kind, "message": o.text})),
+            )
+                .into_response()
+        }
+        Ok(Decided::Denied) => {
+            audit(
+                &gw,
+                &agent,
+                c,
+                m,
+                "refused",
+                format!("approval {id} denied"),
+            )
+            .await;
+            (
+                StatusCode::OK,
+                Json(json!({"state": "denied", "message": "Denied. It won't run."})),
+            )
+                .into_response()
         }
         Ok(Decided::Forbidden) => {
             audit(

@@ -3,7 +3,7 @@
 //! is untrusted, so everything is checked again here.
 
 use crate::Gateway;
-use crate::approvals::{self, Ask, Gate};
+use crate::approvals::{self, Ask, Gate, Outcome, fields};
 use crate::audit::Entry;
 use crate::capability::Refusal;
 use crate::redact::summarize;
@@ -83,9 +83,15 @@ pub async fn handle_from(
 
     let outcome = async {
         let r = resolve(gw, peer, capability, &call, &mut entry).await?;
-        let approved = gate(gw, &r, &call).await?;
+        // An identical call after an approved run collects its outcome,
+        // once, without running again (specs/012 FR-015).
+        if let Some((id, result)) = gate(gw, &r, &call).await? {
+            entry.outcome = "allowed";
+            entry.reason = Some(format!("outcome of approval {id} delivered; not run again"));
+            return Ok(result);
+        }
         let result = execute(gw, &r, &call).await;
-        record(&mut entry, &r, &call, approved, result)
+        record(&mut entry, &r, &call, None, result)
     }
     .await
     .map_err(|stop: Stop| {
@@ -132,15 +138,16 @@ fn refused(status: u16, reason: &str) -> Stop {
 
 /// Everything a checked call runs with.
 struct Resolved<'g> {
-    grant: crate::capability::Grant,
+    agent: String,
+    execution: String,
     scope: crate::owners::Scope,
     desc: &'g sesh_core::MethodDescriptor,
     creds: std::collections::BTreeMap<String, String>,
 }
 
-/// The capability, the calling executor, the agent and its scope, the
-/// method and its arguments, and the connector's credentials. Records the
-/// agent and execution in `entry` once the capability names them.
+/// The capability and the calling executor, then `check_agent_call`.
+/// Records the agent and execution in `entry` once the capability names
+/// them.
 async fn resolve<'g>(
     gw: &'g Gateway,
     peer: Option<std::net::IpAddr>,
@@ -148,11 +155,6 @@ async fn resolve<'g>(
     call: &Call,
     entry: &mut Entry,
 ) -> Result<Resolved<'g>, Stop> {
-    let Call {
-        connector,
-        method,
-        args,
-    } = call;
     let Some(cap) = capability.filter(|c| !c.is_empty()) else {
         return Err(refused(403, "missing capability"));
     };
@@ -169,7 +171,25 @@ async fn resolve<'g>(
     if gw.executor_peer_check && !from_own_executor(gw, &grant.agent, peer).await {
         return Err(refused(403, "call from outside the agent's executor"));
     }
-    let Some(agent) = gw.agents.get(&grant.agent) else {
+    check_agent_call(gw, &grant.agent, &grant.execution, call).await
+}
+
+/// The checks every call passes, from an agent's script or run on the
+/// person's approval (specs/012 FR-010): the agent, its connector, the
+/// scope from its current owner, the method, the arguments, the feeds
+/// pre-check, and the connector's credentials.
+async fn check_agent_call<'g>(
+    gw: &'g Gateway,
+    agent_name: &str,
+    execution: &str,
+    call: &Call,
+) -> Result<Resolved<'g>, Stop> {
+    let Call {
+        connector,
+        method,
+        args,
+    } = call;
+    let Some(agent) = gw.agents.get(agent_name) else {
         return Err(refused(403, "agent no longer exists"));
     };
     let scope = crate::owners::scope(gw, &agent).map_err(|why| refused(403, &why))?;
@@ -183,13 +203,6 @@ async fn resolve<'g>(
         return Err(refused(404, "no such method"));
     };
     schema::validate(&desc.input, args).map_err(|problem| refused(400, &problem))?;
-    // A request that can't be granted never reaches a person
-    // (specs/006 research.md R8).
-    if connector == "feeds" {
-        crate::connectors::feeds::precheck(gw, &scope, method, args)
-            .await
-            .map_err(|why| refused(400, &why))?;
-    }
     // Credentials the connector declares, read only here (FR-011).
     let mut creds = std::collections::BTreeMap::new();
     for name in &cdesc.credentials {
@@ -211,65 +224,237 @@ async fn resolve<'g>(
         }
     }
     Ok(Resolved {
-        grant,
+        agent: agent.name.clone(),
+        execution: execution.into(),
         scope,
         desc,
         creds,
     })
 }
 
+/// For a gate that decides per call: whether this call asks the person,
+/// and what it read for them (specs/010 FR-006/7/19, specs/011 FR-005).
+async fn asked(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Option<fields::Asked>, Stop> {
+    Ok(match call.connector.as_str() {
+        "browser" => crate::browser::gate_reason(gw, &r.scope, &r.agent, &call.method, &call.args)
+            .await
+            .map_err(|why| refused(400, &why))?,
+        "memory" => crate::connectors::memory::gate_reason(&r.scope, &call.method, &call.args)
+            .map(fields::Asked::plain),
+        _ => None,
+    })
+}
+
 /// Approval-gated methods: the gateway decides, whatever the executor
-/// claims (ADR 0007). The browser decides per call: a click that submits
-/// a form, a first login, an upload (specs/010 FR-006/7/19). Returns the
-/// approved request's id, if the call needed one.
-async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Option<String>, Stop> {
+/// claims (ADRs 0007, 0018). A call that needs the person becomes a
+/// request storing the call, which runs when they approve. An identical
+/// call later gets the request's state, or collects its outcome once:
+/// `Some((request, result))` when it ran and was done.
+async fn gate(
+    gw: &Gateway,
+    r: &Resolved<'_>,
+    call: &Call,
+) -> Result<Option<(String, Value)>, Stop> {
     let Call {
         connector,
         method,
         args,
     } = call;
-    let agent = &r.grant.agent;
-    let dynamic = match connector.as_str() {
-        "browser" => crate::browser::gate_reason(gw, &r.scope, agent, method, args)
-            .await
-            .map_err(|why| refused(400, &why))?,
-        "memory" => crate::connectors::memory::gate_reason(&r.scope, method, args),
-        _ => None,
-    };
+    let limits = gw.approval_limits();
+    let now = approvals::now();
+    // An earlier identical request answers first, before anything that
+    // reads the world again: an approved feed now exists, a clicked page
+    // has moved on, yet the agent still collects its outcome.
+    let can_ask = r.desc.requires_approval || matches!(connector.as_str(), "browser" | "memory");
+    if can_ask {
+        let probe = Ask {
+            agent: &r.agent,
+            execution: &r.execution,
+            topic: &r.scope.topic,
+            connector,
+            method,
+            description: "",
+            args,
+            fields: Value::Null,
+            target: None,
+        };
+        if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
+            return answer(gw, r, call, g);
+        }
+    }
+    let dynamic = asked(gw, r, call).await?;
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(None);
     }
+    precheck(gw, r, call).await?;
+    let (description, read, target) = match dynamic {
+        Some(a) => (a.description, a.read, a.target),
+        None => (r.desc.description.clone(), vec![], None),
+    };
     let ask = Ask {
-        agent,
+        agent: &r.agent,
+        execution: &r.execution,
         topic: &r.scope.topic,
         connector,
         method,
-        description: dynamic.as_deref().unwrap_or(&r.desc.description),
+        description: &description,
         args,
+        fields: fields::to_json(&fields::shown_fields(r.desc, &read, args)),
+        target,
     };
-    match approvals::gate(
-        &gw.approvals,
-        &gw.notifier,
-        &gw.approval_limits(),
-        &ask,
-        approvals::now(),
-    )
-    .await
-    {
-        Gate::Run(req) => Ok(Some(req.id)),
+    let g = approvals::ask_person(&gw.approvals, &gw.notifier, &limits, &ask, now).await;
+    answer(gw, r, call, g)
+}
+
+/// A request that can't be granted never reaches a person (specs/006
+/// research.md R8); checked again when the approved call runs.
+async fn precheck(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<(), Stop> {
+    if call.connector == "feeds" {
+        crate::connectors::feeds::precheck(gw, &r.scope, &call.method, &call.args)
+            .await
+            .map_err(|why| refused(400, &why))?;
+    }
+    Ok(())
+}
+
+/// What the gate's answer means for this call.
+fn answer(
+    gw: &Gateway,
+    r: &Resolved<'_>,
+    call: &Call,
+    g: Gate,
+) -> Result<Option<(String, Value)>, Stop> {
+    let name = format!("{}.{}", call.connector, call.method);
+    match g {
         Gate::Pending(req) => {
-            gw.note_pending(&r.grant.execution, &req);
+            gw.note_pending(&r.execution, &req);
             Err(Stop {
                 status: 202,
                 message: format!(
-                    "{connector}.{method} needs the person's approval; they have been asked (request {})",
+                    "{name} needs the person's approval; they have been asked (request {})",
                     req.id
                 ),
                 audit: format!("approval pending {}", req.id),
             })
         }
+        Gate::Waiting(req) => {
+            gw.note_pending(&r.execution, &req);
+            Err(Stop {
+                status: 202,
+                message: format!(
+                    "{name} is still waiting for the person's approval (request {})",
+                    req.id
+                ),
+                audit: format!("approval pending {} (still waiting)", req.id),
+            })
+        }
+        Gate::Running(req) => Err(Stop {
+            status: 202,
+            message: format!(
+                "{name} was approved and is running now (request {})",
+                req.id
+            ),
+            audit: format!("approval {} running", req.id),
+        }),
+        Gate::Outcome(req) if req.outcome.as_deref() == Some("done") => {
+            Ok(Some((req.id, req.result.unwrap_or(Value::Null))))
+        }
+        Gate::Outcome(req) => Err(Stop {
+            status: 409,
+            message: format!(
+                "{name} was approved, but {} (request {}). It wasn't done; making the call again asks the person again.",
+                req.outcome_text
+                    .as_deref()
+                    .unwrap_or("its outcome is unknown")
+                    .to_lowercase()
+                    .trim_end_matches('.'),
+                req.id
+            ),
+            audit: format!("outcome of approval {} delivered; not run again", req.id),
+        }),
         Gate::Refused(why) => Err(refused(403, &why)),
     }
+}
+
+/// Runs a request the person just approved (specs/012 research.md R6):
+/// the same checks as an agent's call, the browser's page re-check, the
+/// connector, and the audit entry, under the execution that asked. Never
+/// runs a request twice: the caller has won `start_run`.
+pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
+    let refused_outcome = |why: &str| Outcome {
+        kind: "refused",
+        text: format!("Refused: {why}; nothing was done."),
+        result: None,
+    };
+    let Some(args) = req.args.clone() else {
+        return refused_outcome(
+            "this request was made before sesh stored approved calls; ask again",
+        );
+    };
+    let call = Call {
+        connector: req.connector.clone(),
+        method: req.method.clone(),
+        args,
+    };
+    let execution = req.execution.clone().unwrap_or_default();
+    let mut entry = Entry {
+        agent: req.agent.clone(),
+        execution: Some(execution.clone()).filter(|e| !e.is_empty()),
+        connector: Some(call.connector.clone()),
+        method: Some(call.method.clone()),
+        args_summary: summarize(&call.args),
+        outcome: "refused",
+        reason: None,
+    };
+    let mut word = "done".to_string();
+    let res = async {
+        let r = check_agent_call(gw, &req.agent, &execution, &call).await?;
+        word = r.desc.done_word.clone().unwrap_or(word.clone());
+        precheck(gw, &r, &call).await?;
+        if call.connector == "browser"
+            && let Some(t) = &req.target
+        {
+            crate::browser::target_matches(gw, &r.scope, &r.agent, t)
+                .await
+                .map_err(|why| refused(409, &why))?;
+        }
+        let result = execute(gw, &r, &call).await;
+        record(&mut entry, &r, &call, Some(req.id.clone()), result)
+    }
+    .await;
+    let outcome = match &res {
+        Ok(v) => Outcome {
+            kind: "done",
+            text: format!("Done: {word}."),
+            result: Some(if v.to_string().len() > gw.settings.max_result_bytes {
+                json!({"note": "the result was too large to keep"})
+            } else {
+                v.clone()
+            }),
+        },
+        Err(stop) if entry.outcome == "failed" => Outcome {
+            kind: "failed",
+            text: format!("Failed: {}; it wasn't retried.", stop.audit),
+            result: None,
+        },
+        Err(stop) => refused_outcome(&stop.message),
+    };
+    if let Err(stop) = &res {
+        entry.reason = Some(match entry.outcome {
+            "failed" => format!("approved {}, failed: {}", req.id, stop.audit),
+            _ => format!("approved {}, not run: {}", req.id, stop.audit),
+        });
+    }
+    if gw.audit.write(&entry).await.is_err() {
+        // FR-011: a run that can't be recorded is never reported as done.
+        return Outcome {
+            kind: "unknown",
+            text: "Unknown: the gateway couldn't record the call; check before trying again."
+                .into(),
+            result: None,
+        };
+    }
+    outcome
 }
 
 /// Runs the call in its connector.
@@ -279,7 +464,7 @@ async fn execute(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Value, S
         method,
         args,
     } = call;
-    let (scope, agent) = (&r.scope, r.grant.agent.as_str());
+    let (scope, agent) = (&r.scope, r.agent.as_str());
     match connector.as_str() {
         "mail" | "calendar" | "contacts" => {
             crate::connectors::google::call(gw, scope, agent, connector, method, args).await
@@ -587,8 +772,37 @@ pub mod tests {
         assert!(r.body.get("result").is_none());
     }
 
+    /// Approves request `id` the way the approval page does: decide, win
+    /// the run, run it, store the outcome.
+    pub async fn approve_as_the_page_does(gw: &Gateway, id: &str, secret: &str) -> Outcome {
+        let now = crate::approvals::now();
+        let crate::approvals::Decided::Approved(r) =
+            crate::approvals::decide(&gw.approvals, id, secret, true, now)
+                .await
+                .unwrap()
+        else {
+            panic!("not approvable")
+        };
+        assert!(gw.approvals.start_run(id, now).await.unwrap());
+        let o = run_approved(gw, &r).await;
+        gw.approvals.finish_run(id, &o, now + 86_400).await.unwrap();
+        o
+    }
+
+    pub fn last_secret(gw: &Gateway) -> String {
+        gw.notifier
+            .sent()
+            .last()
+            .unwrap()
+            .link
+            .rsplit('#')
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
     #[tokio::test]
-    async fn gated_calls_wait_then_run_once() {
+    async fn approving_runs_the_call_and_the_agent_collects_the_outcome_once() {
         let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
         let cap = gw.caps.issue("alice", "exec_g", Duration::from_secs(30));
         let act = call("testgate", "act", json!({"note": "hi"}));
@@ -598,30 +812,100 @@ pub mod tests {
         let pending = gw.take_pending("exec_g");
         assert_eq!(pending.len(), 1);
         let id = pending[0].id.clone();
-        let secret = gw.notifier.sent()[0]
-            .link
-            .rsplit('#')
-            .next()
-            .unwrap()
-            .to_string();
-        crate::approvals::decide(&gw.approvals, &id, &secret, true, crate::approvals::now())
+        // An identical call while it waits: still waiting, nobody asked again.
+        let r = handle(&gw, Some(&cap), &act).await;
+        assert_eq!(r.status, 202);
+        assert!(
+            r.body["error"].as_str().unwrap().contains("still waiting"),
+            "{:?}",
+            r.body
+        );
+        assert_eq!(gw.notifier.sent().len(), 1);
+        let secret = last_secret(&gw);
+        // The person approves: the gateway runs it (FR-009), audited under
+        // the execution that asked (FR-011).
+        let o = approve_as_the_page_does(&gw, &id, &secret).await;
+        assert_eq!((o.kind, o.text.as_str()), ("done", "Done: done."));
+        let runs = |gw: &Gateway| {
+            gw.audit
+                .entries()
+                .iter()
+                .filter(|e| {
+                    e.outcome == "allowed"
+                        && e.reason
+                            .as_deref()
+                            .is_some_and(|r| r.starts_with(&format!("approved {id}")))
+                })
+                .count()
+        };
+        assert_eq!(runs(&gw), 1);
+        let e = gw.audit.entries();
+        let run = e
+            .iter()
+            .find(|e| e.reason.as_deref() == Some(&format!("approved {id}")))
+            .unwrap();
+        assert_eq!(run.execution.as_deref(), Some("exec_g"));
+        // The agent's next identical call collects the outcome, once.
+        let r = handle(&gw, Some(&cap), &act).await;
+        assert_eq!(r.body, json!({"ok": true, "result": {"done": true}}));
+        assert!(gw.audit.entries().iter().any(|e| e.reason.as_deref()
+            == Some(&format!(
+                "outcome of approval {id} delivered; not run again"
+            ))));
+        // After that it is a new request: the person is asked again.
+        let r = handle(&gw, Some(&cap), &act).await;
+        assert_eq!(r.status, 202);
+        assert!(
+            r.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("needs the person's approval")
+        );
+        assert_eq!(gw.notifier.sent().len(), 2);
+        assert_eq!(runs(&gw), 1, "it ran once");
+        assert!(!format!("{:?}", gw.audit.entries()).contains(&secret));
+    }
+
+    #[tokio::test]
+    async fn a_failed_outcome_is_reported_once_then_asks_again() {
+        let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        let cap = gw.caps.issue("bob", "exec_f", Duration::from_secs(30));
+        // bob lacks testgate, so the ask itself is refused, never gated:
+        let act = call("testgate", "act", json!({"note": "x"}));
+        assert_eq!(handle(&gw, Some(&cap), &act).await.status, 403);
+        // alice's request, approved after she lost the connector:
+        let cap = gw.caps.issue("alice", "exec_f", Duration::from_secs(30));
+        let r = handle(&gw, Some(&cap), &act).await;
+        assert_eq!(r.status, 202);
+        let id = gw.take_pending("exec_f")[0].id.clone();
+        let now = crate::approvals::now();
+        let crate::approvals::Decided::Approved(mut req) =
+            crate::approvals::decide(&gw.approvals, &id, &last_secret(&gw), true, now)
+                .await
+                .unwrap()
+        else {
+            panic!()
+        };
+        gw.approvals.start_run(&id, now).await.unwrap();
+        req.agent = "bob".into(); // as if the grant had gone
+        let o = run_approved(&gw, &req).await;
+        gw.approvals
+            .finish_run(&id, &o, now + 86_400)
             .await
             .unwrap();
+        assert_eq!(o.kind, "refused");
         let r = handle(&gw, Some(&cap), &act).await;
-        assert_eq!(r.body["result"]["done"], true, "{:?}", r.body);
-        let r = handle(&gw, Some(&cap), &act).await;
-        assert_eq!(r.status, 202, "an approval runs once");
-        let e = gw.audit.entries();
-        assert_eq!(
-            e[0].reason.as_deref(),
-            Some(format!("approval pending {id}").as_str())
+        assert_eq!(r.status, 409, "{:?}", r.body);
+        let msg = r.body["error"].as_str().unwrap();
+        assert!(
+            msg.contains("was approved, but refused") && msg.contains("asks the person again"),
+            "{msg}"
         );
-        assert_eq!(e[1].outcome, "allowed");
         assert_eq!(
-            e[1].reason.as_deref(),
-            Some(format!("approved {id}").as_str())
+            handle(&gw, Some(&cap), &act).await.status,
+            202,
+            "then a new request"
         );
-        assert!(!format!("{e:?}").contains(&secret));
     }
 
     #[tokio::test]

@@ -1120,15 +1120,9 @@ pub mod tests {
         assert!(sent[0].message.contains("feeds.add") && !sent[0].message.contains("ferry"));
         let pending = gw.take_pending("exec-anabot");
         let secret = sent[0].link.rsplit('#').next().unwrap().to_string();
-        crate::approvals::decide(
-            &gw.approvals,
-            &pending[0].id,
-            &secret,
-            true,
-            crate::approvals::now(),
-        )
-        .await
-        .unwrap();
+        // specs/012: approving adds it; the agent then collects the outcome.
+        let o = crate::calls::tests::approve_as_the_page_does(&gw, &pending[0].id, &secret).await;
+        assert_eq!(o.text, "Done: added.");
         let r = as_agent(&gw, "anabot", "add", add.clone()).await;
         assert_eq!(r.body["result"]["added"], "ferry", "{:?}", r.body);
         {

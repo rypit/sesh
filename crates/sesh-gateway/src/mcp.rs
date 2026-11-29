@@ -162,7 +162,7 @@ impl Tools {
             let body = json!({
                 "status": "approval_pending",
                 "approval": {"id": r.id, "expires_in_secs": r.expires_at.saturating_sub(crate::approvals::now())},
-                "error": format!("{call} needs the person's approval. They have been asked. Once they approve, run the same call again with the same arguments."),
+                "error": format!("{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."),
             });
             let out = format!("{UNTRUSTED_HEADER}\n{body}");
             return (true, cap_text(out, gw.settings.max_result_bytes));

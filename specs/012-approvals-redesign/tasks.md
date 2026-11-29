@@ -10,29 +10,29 @@ description: "Task list for feature 012: approvals redesign"
 
 ## Phase 1: Setup
 
-- [ ] T001 Migration in `deploy/postgres/gateway.sql`:
+- [x] T001 Migration in `deploy/postgres/gateway.sql`:
   - add the new `approvals` columns per data-model.md `Approval request.execution`, `.args`, `.fields`, `.target`, `.ran_at`, `.outcome`, `.outcome_text`, `.result`, `.hold_until` and `.delivered_at` (`ADD COLUMN IF NOT EXISTS`);
   - replace the `state` check with data-model.md `Approval request.state` (`DROP CONSTRAINT IF EXISTS`, then add the new one);
   - add an `outcome` check per data-model.md `Approval request.outcome`.
 
   Grants are unchanged: no DELETE.
-- [ ] T002 [P] Settings, unit test first: `approval_outcome_hold_secs` in `crates/sesh-core/src/lib.rs` `GatewaySettings`, per data-model.md `Gateway settings.approval_outcome_hold_secs`. Default 86,400; `validate()` refuses a value below `approval_ttl_secs`.
-- [ ] T003 [P] Turn `crates/sesh-gateway/src/approvals.rs` into `approvals/mod.rs`, a move only, with empty `approvals/fields.rs` and `approvals/render.rs`.
+- [x] T002 [P] Settings, unit test first: `approval_outcome_hold_secs` in `crates/sesh-core/src/lib.rs` `GatewaySettings`, per data-model.md `Gateway settings.approval_outcome_hold_secs`. Default 86,400; `validate()` refuses a value below `approval_ttl_secs`.
+- [x] T003 [P] Turn `crates/sesh-gateway/src/approvals.rs` into `approvals/mod.rs`, a move only, with empty `approvals/fields.rs` and `approvals/render.rs`.
 
 ## Phase 2: Foundational (the stored call and its states)
 
-- [ ] T004 Unit tests, then `Request` in `crates/sesh-gateway/src/approvals/mod.rs`:
+- [x] T004 Unit tests, then `Request` in `crates/sesh-gateway/src/approvals/mod.rs`:
   - gains the fields in data-model.md `Approval request` (`execution`, `args`, `fields`, `target`, `ran_at`, `outcome`, `outcome_text`, `result`, `hold_until`, `delivered_at`);
   - `can_move` allows exactly the transitions in data-model.md "State transitions";
   - the Postgres and memory stores read and write the new columns.
-- [ ] T005 Unit tests, then the store's new operations in `approvals/mod.rs`:
+- [x] T005 Unit tests, then the store's new operations in `approvals/mod.rs`:
   - `start_run(id, at)`: a compare-and-set from `pending` to `running`; true only for the winner. Tested with two concurrent callers.
   - `finish_run(id, outcome, text, result, hold_until)`: `running → done`.
   - `deliver(id, at)`: a compare-and-set on data-model.md `Approval request.delivered_at` (set only where it is NULL). True only for the winner. The same update erases `args`, `fields`, `target` and `result`. Tested with two concurrent callers.
   - `recover_running(at)`: every `running` row becomes `done` with outcome `unknown` and the text "the gateway restarted while it ran" (research.md R2).
   - `sweep(at)`: `pending` rows past expiry become `expired`. `args`, `fields`, `target` and `result` are set to NULL on rows that are done, undelivered, with `hold_until` passed (research.md R8). Nothing is deleted.
   - Every move to `denied` or `expired`, in `transition`, the gate, `decide` or the sweep, erases `args`, `fields`, `target` and `result` in the same update (data-model.md "State transitions"). A unit test checks each path.
-- [ ] T006 Unit tests, then `key_fields` and `done_word` on `MethodDescriptor` in `crates/sesh-core/src/lib.rs`, per data-model.md `Key field.arg`, `.label` and `.kind`, and `MethodDescriptor.done_word` (serde defaults: empty, and none). `crates/sesh-gateway/src/connectors/mod.rs` `method()` gains a variant that takes them. Every gated method declares its key fields per the table in research.md R3:
+- [x] T006 Unit tests, then `key_fields` and `done_word` on `MethodDescriptor` in `crates/sesh-core/src/lib.rs`, per data-model.md `Key field.arg`, `.label` and `.kind`, and `MethodDescriptor.done_word` (serde defaults: empty, and none). `crates/sesh-gateway/src/connectors/mod.rs` `method()` gains a variant that takes them. Every gated method declares its key fields per the table in research.md R3:
   - `crates/sesh-gateway/src/connectors/google.rs`: mail send, calendar create;
   - `feeds.rs`: add;
   - `memory.rs`: remember;
@@ -47,13 +47,13 @@ description: "Task list for feature 012: approvals redesign"
 
 **Independent test**: A gated mail with a long, booby-trapped body shows the real recipients first and the whole body in its own box, with none of the planted lines outside it.
 
-- [ ] T007 [P] [US1] Unit tests, then `approvals/fields.rs` `shown_fields(desc, dynamic, args)`. It builds `[[label, value, kind]]` in research.md R3's order:
+- [x] T007 [P] [US1] Unit tests, then `approvals/fields.rs` `shown_fields(desc, dynamic, args)`. It builds `[[label, value, kind]]` in research.md R3's order:
   1. the dynamic gate's fields;
   2. the key fields under the gateway's labels;
   3. the remaining arguments, sorted and labelled by name.
 
   Values are kept in full (data-model.md `Approval request.fields`). Tests cover every gated method's order, a missing optional key field, and an extra argument whose name looks like a label.
-- [ ] T008 [P] [US1] Unit tests, then `approvals/render.rs` `value_html(value, kind)` and `fields_html(fields)`, per research.md R4:
+- [x] T008 [P] [US1] Unit tests, then `approvals/render.rs` `value_html(value, kind)` and `fields_html(fields)`, per research.md R4:
   - HTML entities for HTML specials;
   - line breaks and tabs kept only in `text` fields;
   - `⟦U+XXXX⟧` markers for the listed control, bidirectional and invisible ranges;
@@ -61,12 +61,12 @@ description: "Task list for feature 012: approvals redesign"
   - each value in a bordered, scrolling, `dir=auto`, `unicode-bidi:isolate` box.
 
   The test corpus has at least 20 crafted values (research.md R11). Each is asserted to stay inside its box: no `<` reaches the output unescaped, and every marker is present.
-- [ ] T009 [US1] Unit tests, then `approvals::gate` in `approvals/mod.rs`:
+- [x] T009 [US1] Unit tests, then `approvals::gate` in `approvals/mod.rs`:
   - stores `execution`, `args` and `fields` on a new request, plus `target` when the dynamic gate returns one;
   - sets `shown_text` to the gateway's one-line description only.
 
   `Ask` gains `execution`, `key_fields` and the dynamic fields and target. The caller is `crates/sesh-gateway/src/calls.rs` `gate`. The notification text is unchanged, and a test asserts it holds no value (ADR 0016).
-- [ ] T010 [US1] Unit tests, then `crates/sesh-gateway/src/pages/approve.rs` `approve_page`, per contracts/approvals.md `GET /approve/<id>`:
+- [x] T010 [US1] Unit tests, then `crates/sesh-gateway/src/pages/approve.rs` `approve_page`, per contracts/approvals.md `GET /approve/<id>`:
   - the gateway's heading;
   - `fields_html`;
   - "Approving carries this out now, once. It expires in N minutes.";
@@ -88,8 +88,8 @@ description: "Task list for feature 012: approvals redesign"
 
 **Independent test**: The agent never repeats the call. The person approves, the action runs once, the page says Done, and the audit links the run to the approval.
 
-- [ ] T012 [US2] Unit tests, then split `crates/sesh-gateway/src/calls.rs` `resolve` into the capability step and `check_agent_call(gw, agent, call)`. The latter covers the agent, the connector grant, the scope from the current owner, the method, the schema, the feeds pre-check and the credentials. `/call` behaves exactly as before, and the existing tests pass unchanged.
-- [ ] T013 [US2] Unit tests, then `calls::run_approved(gw, req) -> (outcome, text, result)`, per research.md R6:
+- [x] T012 [US2] Unit tests, then split `crates/sesh-gateway/src/calls.rs` `resolve` into the capability step and `check_agent_call(gw, agent, call)`. The latter covers the agent, the connector grant, the scope from the current owner, the method, the schema, the feeds pre-check and the credentials. `/call` behaves exactly as before, and the existing tests pass unchanged.
+- [x] T013 [US2] Unit tests, then `calls::run_approved(gw, req) -> (outcome, text, result)`, per research.md R6:
   - `check_agent_call`;
   - then `execute`;
   - then `record`, with the stored `execution` and the reason `approved <id>`.
@@ -101,7 +101,7 @@ description: "Task list for feature 012: approvals redesign"
   - the method gone;
   - an argument invalid;
   - a credential missing.
-- [ ] T014 [US2] Unit tests, then `pages/approve.rs` `approve`, per contracts/approvals.md `POST /approve/<id>`:
+- [x] T014 [US2] Unit tests, then `pages/approve.rs` `approve`, per contracts/approvals.md `POST /approve/<id>`:
   - the decision's audit entry ("approval <id> approved") is written *before* `start_run`. If that write fails, the answer is 503: nothing runs, and the request stays pending (research.md R6);
   - `decide` approves through `start_run`, and only the winner runs `run_approved`;
   - then `finish_run`, with `hold_until` set to `ran_at` plus `approval_outcome_hold_secs`;
@@ -111,7 +111,7 @@ description: "Task list for feature 012: approvals redesign"
   - an unavailable store, or an audit log that refuses the decision entry, gets 503 with nothing run. Each has a unit test.
 
   The decision's own audit entry is unchanged.
-- [ ] T015 [US2] `crates/sesh-gateway/src/main.rs`:
+- [x] T015 [US2] `crates/sesh-gateway/src/main.rs`:
   - `recover_running` once at start, before the listeners bind;
   - a background `sweep` at start and every 10 minutes (research.md R8).
 - [ ] T016 [US2] Stack step, written first, in `google_docs_stack`. An agent's script calls `mail.send` once and never again. The test approves through the page, then asserts:
@@ -130,7 +130,7 @@ description: "Task list for feature 012: approvals redesign"
 
 **Independent test**: After an approved run, the first identical call returns the stored result, the next asks the person again, and the mail was sent once until they approve again.
 
-- [ ] T018 [US3] Unit tests, then `approvals::gate`'s replies for an identical call, per contracts/approvals.md "An identical call later" and research.md R7:
+- [x] T018 [US3] Unit tests, then `approvals::gate`'s replies for an identical call, per contracts/approvals.md "An identical call later" and research.md R7:
   - pending: "still waiting", and no new notification;
   - running: "running now";
   - done, outcome `done`, not yet delivered: `deliver` wins, and the stored result is returned;
@@ -142,7 +142,7 @@ description: "Task list for feature 012: approvals redesign"
   `Gate` gains `Outcome(Request)`, and `calls.rs` `gate` turns it into the reply, with the audit reason `outcome of approval <id> delivered; not run again` (data-model.md "Audit entry").
 
   The existing deny, expiry, channel-failure and limit tests in `approvals/mod.rs` must pass unchanged (FR-019).
-- [ ] T019 [P] [US3] The pending wording in `crates/sesh-gateway/src/mcp.rs`, per research.md R9, with its unit test updated.
+- [x] T019 [P] [US3] The pending wording in `crates/sesh-gateway/src/mcp.rs`, per research.md R9, with its unit test updated.
 - [ ] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times. The first repeat returns the stored result, and the audit has one "delivered; not run again" row. The second is a new request: a new notification arrives, and the page shows the mail in full. The third finds that request still waiting. The fake Gmail's sent list still holds the message once. Approving the new request sends it a second time (the person wanted it again). A call with one argument changed asks the person again.
 
 ## Phase 6: US4, a browser approval runs only on the page the person saw (P2)
@@ -151,7 +151,7 @@ description: "Task list for feature 012: approvals redesign"
 
 **Independent test**: A submit asked on a fake site, with the page navigated away before approval, submits nothing.
 
-- [ ] T021 [US4] Unit tests, then `crates/sesh-gateway/src/browser/mod.rs`:
+- [x] T021 [US4] Unit tests, then `crates/sesh-gateway/src/browser/mod.rs`:
   - `gate_reason` returns the description, the shown fields and the target (data-model.md `Approval request.target`) for a click submit, an upload and a first login;
   - `target_matches(gw, scope, agent, target)` re-reads `target(n)` and compares the host, label and kind.
 

@@ -9,7 +9,7 @@ pub mod memory;
 pub mod search;
 
 use serde_json::{Value, json};
-use sesh_core::{ConnectorDescriptor, GatewaySettings, MethodDescriptor};
+use sesh_core::{ConnectorDescriptor, FieldKind, GatewaySettings, KeyField, MethodDescriptor};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -41,8 +41,110 @@ pub(crate) fn method(
             description: description.into(),
             input,
             requires_approval,
+            key_fields: vec![],
+            done_word: None,
         },
     )
+}
+
+/// What the approval page shows first for each method that can ask the
+/// person (specs/012 research.md R3), and the word its outcome uses. The
+/// labels are the gateway's; a value is always shown under its own label.
+/// Browser clicks and uploads name only an element: the site, button and
+/// file come from the page, as the gate reads it.
+type Display = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str, FieldKind)],
+    &'static str,
+);
+const APPROVAL_DISPLAY: &[Display] = {
+    use FieldKind::*;
+    &[
+        (
+            "mail",
+            "send",
+            &[
+                ("to", "To", Addresses),
+                ("cc", "Cc", Addresses),
+                ("subject", "Subject", Other),
+                ("body", "Body", Text),
+            ],
+            "sent",
+        ),
+        (
+            "calendar",
+            "create",
+            &[
+                ("title", "Title", Other),
+                ("start", "Start", Time),
+                ("end", "End", Time),
+                ("location", "Location", Other),
+                ("guests", "Guests", Addresses),
+            ],
+            "created",
+        ),
+        (
+            "feeds",
+            "add",
+            &[("url", "Address", Address), ("name", "Name", Other)],
+            "added",
+        ),
+        (
+            "memory",
+            "remember",
+            &[
+                ("fact", "Fact", Text),
+                ("household", "For the household", Other),
+            ],
+            "saved",
+        ),
+        (
+            "browser",
+            "click",
+            &[("n", "Element number", Other)],
+            "submitted",
+        ),
+        (
+            "browser",
+            "upload",
+            &[
+                ("n", "Element number", Other),
+                ("ref", "File reference", Other),
+            ],
+            "uploaded",
+        ),
+        (
+            "browser",
+            "login",
+            &[("site", "Site", Address)],
+            "logged in",
+        ),
+        ("testgate", "act", &[("note", "Note", Text)], "done"),
+    ]
+};
+
+/// Puts `APPROVAL_DISPLAY` on the descriptors.
+fn with_display(mut out: Vec<ConnectorDescriptor>) -> Vec<ConnectorDescriptor> {
+    for c in &mut out {
+        for (name, m) in &mut c.methods {
+            if let Some((_, _, keys, word)) = APPROVAL_DISPLAY
+                .iter()
+                .find(|(cn, mn, ..)| *cn == c.name && mn == name)
+            {
+                m.key_fields = keys
+                    .iter()
+                    .map(|(arg, label, kind)| KeyField {
+                        arg: (*arg).into(),
+                        label: (*label).into(),
+                        kind: *kind,
+                    })
+                    .collect();
+                m.done_word = Some((*word).into());
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn connector(
@@ -166,7 +268,7 @@ pub fn all(test_connectors: bool) -> Vec<ConnectorDescriptor> {
         c.credentials = vec!["TOKEN".into()];
         out.push(c);
     }
-    out
+    with_display(out)
 }
 
 pub struct Upstream {
@@ -304,5 +406,70 @@ impl Upstream {
             }
             _ => Err(format!("{connector}.{method} has no upstream")),
         }
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn every_method_that_can_ask_has_its_display() {
+        // specs/012 FR-004: a method that is gated, or whose gate decides
+        // per call (browser, memory), shows its key fields first.
+        let dynamic = [
+            ("browser", "click"),
+            ("browser", "login"),
+            ("memory", "remember"),
+        ];
+        let mut seen = 0;
+        for c in all(true) {
+            for (name, m) in &c.methods {
+                let asks =
+                    m.requires_approval || dynamic.contains(&(c.name.as_str(), name.as_str()));
+                if asks {
+                    seen += 1;
+                    assert!(
+                        !m.key_fields.is_empty(),
+                        "{}.{name} has no key fields",
+                        c.name
+                    );
+                    assert!(m.done_word.is_some(), "{}.{name} has no done word", c.name);
+                    let props = m.input["properties"]
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default();
+                    for k in &m.key_fields {
+                        assert!(
+                            props.contains_key(&k.arg),
+                            "{}.{name}: {} isn't an argument",
+                            c.name,
+                            k.arg
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen >= 8, "{seen}");
+        // Every entry names a real method.
+        let all = all(true);
+        for (c, m, ..) in APPROVAL_DISPLAY {
+            assert!(
+                all.iter()
+                    .any(|d| d.name == *c && d.methods.contains_key(*m)),
+                "{c}.{m} doesn't exist"
+            );
+        }
+    }
+
+    #[test]
+    fn the_display_never_reaches_agents() {
+        let send = &all(false)
+            .into_iter()
+            .find(|c| c.name == "mail")
+            .unwrap()
+            .methods["send"];
+        let v = serde_json::to_value(send).unwrap();
+        assert!(v.get("key_fields").is_none() && v.get("done_word").is_none());
     }
 }

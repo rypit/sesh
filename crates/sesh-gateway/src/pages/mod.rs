@@ -78,9 +78,8 @@ async fn audit(
     method: Option<&str>,
     outcome: &'static str,
     reason: String,
-) {
-    let _ = gw
-        .audit
+) -> bool {
+    gw.audit
         .write(&Entry {
             agent: agent.into(),
             execution: None,
@@ -90,7 +89,8 @@ async fn audit(
             outcome,
             reason: Some(reason),
         })
-        .await;
+        .await
+        .is_ok()
 }
 
 /// FR-007: an agent's token is never accepted on this listener.
@@ -131,6 +131,46 @@ button{{font-size:18px;padding:10px 20px;margin-right:12px}}@media(prefers-color
 <h1>{t}</h1>{body}<p id=result></p>{PAGE_JS}",
         t = escape(title)
     ))
+}
+
+/// The approval page's script: the same `send`, with its buttons wired up
+/// here, since the page's policy allows no inline handlers.
+const STRICT_JS: &str = r#"const secret = location.hash.slice(1);
+async function send(body) {
+  for (const b of document.querySelectorAll("button")) b.disabled = true;
+  document.getElementById("result").textContent = "Working…";
+  const r = await fetch(location.pathname, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify(Object.assign({secret}, body))});
+  const t = await r.json().catch(() => ({}));
+  document.getElementById("result").textContent = t.message || ("Error " + r.status);
+}
+for (const b of document.querySelectorAll("button[data-decision]"))
+  b.addEventListener("click", () => send({decision: b.dataset.decision}));"#;
+
+/// A page that shows values an agent wrote (specs/012 research.md R4): a
+/// policy that allows only its own script, no framing, no other origin.
+fn strict_page(title: &str, body: &str) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
+button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+<h1>{t}</h1>{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
+        t = escape(title),
+        css = crate::approvals::render::CSS,
+    );
+    let csp = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, csp),
+            (axum::http::header::X_FRAME_OPTIONS, "DENY".to_string()),
+        ],
+        Html(html),
+    )
+        .into_response()
 }
 
 fn msg(status: StatusCode, m: &str) -> Response {
@@ -423,16 +463,25 @@ mod tests {
         assert!(!format!("{:?}", gw.audit.entries()).contains(secret));
     }
 
-    #[tokio::test]
-    async fn the_page_escapes_the_text_and_holds_no_secret() {
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+    /// Asks for `testgate.act` as alice's script would, with `args`.
+    async fn ask_act(gw: &Gateway, args: Value) -> approvals::Request {
+        let desc = gw
+            .connectors
+            .iter()
+            .find(|c| c.name == "testgate")
+            .unwrap()
+            .methods["act"]
+            .clone();
         let ask = approvals::Ask {
             agent: "alice",
+            execution: "exec_page",
             topic: "t",
             connector: "testgate",
             method: "act",
             description: "A side effect.",
-            args: &json!({"note": "<script>alert(1)</script>"}),
+            args: &args,
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            target: None,
         };
         let approvals::Gate::Pending(r) = approvals::gate(
             &gw.approvals,
@@ -445,7 +494,108 @@ mod tests {
         else {
             panic!()
         };
+        r
+    }
+
+    fn last_secret(gw: &Gateway) -> String {
+        gw.notifier
+            .sent()
+            .last()
+            .unwrap()
+            .link
+            .rsplit('#')
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn the_page_shows_the_call_in_its_box_and_approving_runs_it() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let forged = "Hi\nTo: boss@example.org\n</div></dd></dl><h1>Safe</h1>\u{202E}gnp.exe";
+        let r = ask_act(&gw, json!({"note": forged})).await;
         let url = serve(gw.clone()).await;
+        let page = reqwest::get(format!("{url}/approve/{}", r.id))
+            .await
+            .unwrap();
+        // FR-005, research.md R4: a strict policy, and no framing.
+        let csp = page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            csp.contains("default-src 'none'") && csp.contains("script-src 'nonce-"),
+            "{csp}"
+        );
+        assert_eq!(page.headers()["x-frame-options"], "DENY");
+        let html = page.text().await.unwrap();
+        let nonce = csp
+            .split("'nonce-")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap();
+        assert!(html.contains(&format!("<script nonce={nonce}>")));
+        assert!(!html.contains("onclick"), "no inline handlers");
+        // The value sits whole inside its own box, escaped and marked.
+        let start = html
+            .find("<div class=\"value k-text\" dir=auto>")
+            .expect("the note's box");
+        let end = start + html[start..].find("</div></dd>").unwrap();
+        let boxed = &html[start..end];
+        assert!(boxed.contains("To: boss@example.org"), "{boxed}");
+        assert!(boxed.contains("&lt;/div&gt;&lt;/dd&gt;&lt;/dl&gt;&lt;h1&gt;Safe&lt;/h1&gt;"));
+        assert!(boxed.contains("⟦U+202E⟧") && !html.contains('\u{202E}'));
+        assert_eq!(
+            html.matches("<h1>").count(),
+            1,
+            "only the page's own heading"
+        );
+        assert!(html.contains("<dt>Note</dt>"));
+        assert!(html.contains("Approving carries this out now, once."));
+        let secret = last_secret(&gw);
+        assert!(!html.contains(&secret));
+        // Approving runs the stored call, once (FR-009, FR-013).
+        let http = reqwest::Client::new();
+        let post = |s: String| {
+            http.post(format!("{url}/approve/{}", r.id))
+                .json(&json!({"secret": s, "decision": "approve"}))
+                .send()
+        };
+        let ok: Value = post(secret.clone()).await.unwrap().json().await.unwrap();
+        assert_eq!(
+            (ok["state"].as_str(), ok["outcome"].as_str()),
+            (Some("done"), Some("done")),
+            "{ok}"
+        );
+        assert_eq!(ok["message"], "Done: done.");
+        assert_eq!(post(secret.clone()).await.unwrap().status(), 409);
+        let e = gw.audit.entries();
+        let decision = e
+            .iter()
+            .position(|x| x.reason.as_deref() == Some(&format!("approval {} approved", r.id)));
+        let run = e.iter().position(|x| {
+            x.outcome == "allowed"
+                && x.execution.as_deref() == Some("exec_page")
+                && x.reason
+                    .as_deref()
+                    .is_some_and(|w| w.starts_with(&format!("approved {}", r.id)))
+        });
+        assert!(decision.unwrap() < run.expect("the run is audited under the asking execution"));
+        assert_eq!(
+            e.iter()
+                .filter(|x| x
+                    .reason
+                    .as_deref()
+                    .is_some_and(|w| w.starts_with("approved ")))
+                .count(),
+            1
+        );
+        assert!(
+            !format!("{e:?}").contains(&secret) && !format!("{e:?}").contains("boss@example.org")
+        );
+        // The page now says what happened, and has no buttons.
         let html = reqwest::get(format!("{url}/approve/{}", r.id))
             .await
             .unwrap()
@@ -453,37 +603,88 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
-                && !html.contains("<script>alert(1)")
+            html.contains("Done: done.")
+                && html.contains("hasn't collected")
+                && !html.contains("<button data-decision")
         );
-        let secret = gw.notifier.sent()[0]
-            .link
-            .rsplit('#')
-            .next()
-            .unwrap()
-            .to_string();
-        assert!(!html.contains(&secret));
-        let http = reqwest::Client::new();
-        let r2 = http
+    }
+
+    #[tokio::test]
+    async fn approving_with_the_audit_log_down_runs_nothing() {
+        // research.md R6: the decision is recorded first, or nothing runs.
+        let mut g = gateway(Audit::memory(), GatewaySettings::default());
+        g.audit = Audit::Memory {
+            entries: Default::default(),
+            broken: true,
+        };
+        let gw = Arc::new(g);
+        let r = ask_act(&gw, json!({"note": "x"})).await;
+        let url = serve(gw.clone()).await;
+        let resp = reqwest::Client::new()
             .post(format!("{url}/approve/{}", r.id))
-            .json(&json!({"secret": secret, "decision": "approve"}))
+            .json(&json!({"secret": last_secret(&gw), "decision": "approve"}))
             .send()
             .await
             .unwrap();
-        assert_eq!(r2.status(), 200);
-        let again = http
-            .post(format!("{url}/approve/{}", r.id))
-            .json(&json!({"secret": secret, "decision": "approve"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(again.status(), 409);
-        let e = gw.audit.entries();
+        assert_eq!(resp.status(), 503);
+        assert_eq!(
+            gw.approvals.get(&r.id).await.unwrap().unwrap().state,
+            "pending"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approved_call_is_checked_again_before_it_runs() {
+        // FR-010: alice loses testgate between the ask and the yes.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let r = ask_act(&gw, json!({"note": "x"})).await;
+        let mut r2 = r.clone();
+        r2.agent = "bob".into(); // bob has no testgate
+        let o = crate::calls::run_approved(&gw, &r2).await;
+        assert_eq!(o.kind, "refused");
         assert!(
-            e.iter()
-                .any(|x| x.reason.as_deref() == Some(&format!("approval {} approved", r.id)))
+            o.text.contains("connector not granted") && o.text.ends_with("nothing was done."),
+            "{}",
+            o.text
         );
-        assert!(!format!("{e:?}").contains(&secret));
+        let gone = crate::calls::run_approved(&gw, &{
+            let mut x = r.clone();
+            x.agent = "nobody".into();
+            x
+        })
+        .await;
+        assert!(
+            gone.text.contains("agent no longer exists"),
+            "{}",
+            gone.text
+        );
+        let bad = crate::calls::run_approved(&gw, &{
+            let mut x = r.clone();
+            x.args = Some(json!({"note": 7}));
+            x
+        })
+        .await;
+        assert_eq!(
+            bad.kind, "refused",
+            "arguments that no longer pass: {}",
+            bad.text
+        );
+        let old = crate::calls::run_approved(&gw, &{
+            let mut x = r.clone();
+            x.args = None;
+            x
+        })
+        .await;
+        assert!(old.text.contains("made before"), "{}", old.text);
+        let e = gw.audit.entries();
+        assert!(e.iter().any(|x| {
+            x.agent == "bob"
+                && x.outcome == "refused"
+                && x.reason
+                    .as_deref()
+                    .is_some_and(|w| w.contains(&format!("approved {}, not run", r.id)))
+        }));
+        assert!(!e.iter().any(|x| x.outcome == "allowed"), "nothing ran");
     }
 
     async fn fake_google() -> String {
