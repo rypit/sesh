@@ -37,7 +37,7 @@ description: "Task list for feature 013: review fixes"
 - [ ] T007 [US1] Unit tests first, then `sesh doctor`'s `audit-unfinished` check in `crates/sesh-cli/src/doctor/mod.rs`. It warns about attempts older than ten minutes with no outcome, using contracts/audit.md's query, and is tested with `FakeCompose`.
 - [ ] T008 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/gateway.rs` (`gateway_stack`):
   - a change leaves an `attempted` row and an outcome row with the same `call_id`. The change is alice's `testgate.act`, approved through the page; since 012 it runs on approval, through `run_approved`;
-  - an ungated change, the `geo`-free `testgate`-free path, is covered by T005's unit tests, because `gateway_stack`'s agents hold no ungated changing connector;
+  - ungated changes are covered by T005's unit tests, since none of `gateway_stack`'s agents holds a connector with an ungated change;
   - a `search.web` leaves one row with no `call_id`;
   - `audit-unfinished` passes.
 
