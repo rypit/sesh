@@ -154,15 +154,26 @@ impl Tools {
         )
         .await;
         gw.caps.revoke(&cap);
-        // A gated call waiting for the person (ADR 0007): whatever the script
-        // did with the refusal, the agent is told to re-run after approval.
+        // A gated call waiting for the person (ADRs 0007, 0018): whatever the
+        // script did with the refusal, the agent is told the gateway carries
+        // it out on approval. A request an earlier execution made is one the
+        // person was already asked about: it is still waiting.
         let pending = gw.take_pending(&execution);
         if let Some(r) = pending.first() {
             let call = format!("{}.{}", r.connector, r.method);
+            let error = if r.execution.as_deref() == Some(execution.as_str()) {
+                format!(
+                    "{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."
+                )
+            } else {
+                format!(
+                    "{call} is still waiting for the person's approval; they were asked earlier and haven't decided. If they approve, the gateway carries it out for you."
+                )
+            };
             let body = json!({
                 "status": "approval_pending",
                 "approval": {"id": r.id, "expires_in_secs": r.expires_at.saturating_sub(crate::approvals::now())},
-                "error": format!("{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."),
+                "error": error,
             });
             let out = format!("{UNTRUSTED_HEADER}\n{body}");
             return (true, cap_text(out, gw.settings.max_result_bytes));

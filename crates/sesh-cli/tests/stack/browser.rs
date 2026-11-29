@@ -340,6 +340,13 @@ pub(crate) fn browser_stack() {
     ));
     let place = element(&page, "submit button", "Place order");
     let click_place = format!("async () => await browser.click({{ n: {place} }})");
+    // The same target as the refused request: this click collects its
+    // outcome, once (specs/012 FR-015); the next one asks again.
+    let out = house.execute(&click_place);
+    assert!(
+        out.contains("the page changed"),
+        "the agent learns why: {out}"
+    );
     assert!(house.execute(&click_place).contains("\"approval_pending\""));
     let shown = page_text(&stack.newest_link().0);
     assert!(
