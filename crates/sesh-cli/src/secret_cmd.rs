@@ -138,12 +138,8 @@ fn healthy(ctx: &Ctx, service: &str) -> bool {
 }
 
 fn file_hash(dir: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
     let text = std::fs::read(dir.join(secrets::FILE_NAME)).context("no secrets.env")?;
-    Ok(Sha256::digest(&text)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(sesh_core::util::sha256_hex(&text))
 }
 
 fn gateway_post(ctx: &Ctx, s: &Secrets, path: &str, body: &Value) -> Result<Value> {
@@ -178,7 +174,24 @@ fn gateway_get(ctx: &Ctx, token: &str, path: &str) -> Result<(u16, Value)> {
 fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<String> {
     let old = s.get(key);
     match row.apply {
-        Apply::Settings | Apply::RouterKey | Apply::Nothing => Ok(format!("made a new {key}")),
+        Apply::Settings | Apply::Nothing => Ok(format!("made a new {key}")),
+        Apply::RouterKey => {
+            // The old key leaves its alias, so `sesh up` can make the new
+            // one under it; the old one keeps working until it's deleted.
+            if let Some(old) = old {
+                let url = crate::up::router_url(&Config::load(ctx.dir)?);
+                let master = s.get("LITELLM_MASTER_KEY").unwrap_or_default();
+                let alias = format!(
+                    "retired-{}-{}",
+                    key.to_ascii_lowercase(),
+                    secrets::now_secs()
+                );
+                crate::up::retire_client_key(ctx.http, &url, master, old, &alias)?;
+            }
+            Ok(format!(
+                "moved the old {key} aside; the new one is made next"
+            ))
+        }
         Apply::PostgresSuperuser => {
             // On stdin as a psql variable, never on a command line.
             ctx.compose.exec_sql(

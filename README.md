@@ -15,7 +15,7 @@ person's yes. See [Status](#status) for what works today.
   a sandboxed browser and memory, all through the gateway. Planned:
   each person's own agents and Telegram.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
-  agents and credentials. Planned: backups, secret rotation and
+  agents and credentials, and rotates any secret (`sesh secret rotate`). Planned: backups and
   Claude Code operator skills. No agent can reach them.
 - **Local-first**: models run on the home server, on any
   OpenAI-compatible inference server (oMLX, Ollama, llama.cpp, vLLM…);
@@ -66,11 +66,12 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 010 Browser ([`specs/010-browser/`](specs/010-browser/)): reading pages, logging in for you, downloads and uploads, with a live view and takeover inside the chat
 - [x] 011 Memory ([`specs/011-memory/`](specs/011-memory/)): facts recalled across chats, per person and for the household, never anyone else's
 - [x] 012 Approvals redesign ([`specs/012-approvals-redesign/`](specs/012-approvals-redesign/)): you see the whole action, in full, and approving carries it out
-- [ ] 013 Review fixes ([`specs/013-review-fixes/`](specs/013-review-fixes/)): nothing changes without an audit record, an adversarial eval for every connector, and the production settings tested too
+- [x] 013 Review fixes ([`specs/013-review-fixes/`](specs/013-review-fixes/)): nothing changes without an audit record, an adversarial eval for every connector, and the production settings tested too
+- [ ] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
 
 Planned, in no fixed order:
 
-- [ ] Multi-user and household: everyone's agents, the Household agent, Telegram, backups, secret rotation, operator skills
+- [ ] Multi-user and household: everyone's agents, the Household agent, Telegram, backups, operator skills
 - [ ] Google Docs (read-only): search and read your Google Docs
 
 ## Try it

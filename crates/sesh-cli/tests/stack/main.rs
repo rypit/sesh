@@ -1,4 +1,4 @@
-//! Stack tests for features 001–013, one module per feature; `support`
+//! Stack tests for features 001–014, one module per feature; `support`
 //! holds the shared `Stack` harness. Each feature's spec (`specs/NNN-*/`)
 //! names the requirements its steps check.
 //!
@@ -29,6 +29,7 @@ mod isolation;
 mod memory;
 mod network;
 mod production;
+mod rotation;
 mod secrets_google;
 mod support;
 
@@ -52,6 +53,7 @@ const SOURCES: &[&str] = &[
     include_str!("browser.rs"),
     include_str!("memory.rs"),
     include_str!("production.rs"),
+    include_str!("rotation.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

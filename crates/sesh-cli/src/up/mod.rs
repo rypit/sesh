@@ -513,6 +513,27 @@ fn create_client_key(
         .context("router's key response had no key")
 }
 
+/// Moves a key off its alias, so a new key can take it (aliases are
+/// unique on the router); the key keeps working until it's deleted
+/// (specs/014: a router key's rotation).
+pub(crate) fn retire_client_key(
+    http: &dyn Http,
+    url: &str,
+    master: &str,
+    key: &str,
+    alias: &str,
+) -> Result<()> {
+    let r = http.post(
+        &format!("{url}/key/update"),
+        Some(master),
+        &json!({"key": key, "key_alias": alias}),
+    )?;
+    if r.status != 200 {
+        bail!("router refused to rename a key ({}): {}", r.status, r.body);
+    }
+    Ok(())
+}
+
 pub(crate) fn delete_client_key(http: &dyn Http, url: &str, master: &str, key: &str) -> Result<()> {
     let r = http.post(
         &format!("{url}/key/delete"),
