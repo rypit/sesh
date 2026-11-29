@@ -1,0 +1,54 @@
+# Data model: Durable secret-store setup and secret rotation
+
+## Secret (the `SECRETS` table, `crates/sesh-cli/src/secrets.rs`)
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | text | A `secrets.env` key, or a pattern such as `AGENT_*_ROUTER_KEY` or `NTFY_PASSWORD_*`. |
+| `class` | `Rotate`, `RotateSignsOut`, `Keep` or `SetupOnly` | Research R1. |
+| `readers` | list of Compose services | The services recreated after a rotation. Empty for values only the CLI uses. |
+| `apply` | how | One of: environment only; `Migration` (a Postgres role); `RedisPair`; `NtfyConfig`; `RouterKey`; `RuntimeFiles`; `ServiceAdmin(OpenWebUI \| Paperless \| Miniflux)`; `InfisicalClientSecret`; `PostgresSuperuser`. |
+| `generated` | bool | Whether `sesh init` and `up` make it. `GENERATED` is derived from this. |
+| `purpose` | text | One line for `sesh secret list`. |
+| `where_to_change` | text, for `SetupOnly` | For example "Infisical's settings, as admin@sesh.local". |
+
+Validation:
+- Every `${VAR}` in `deploy/compose.yaml` that names a `secrets.env` key matches a row.
+- Every reader is a Compose service.
+- Every key sesh writes matches a row.
+
+## Secrets backup
+
+- **Path:** `$SESH_DATA_DIR/backups/secrets/secrets.env.<YYYYMMDDTHHMMSSZ>`. The file is 0600, in a 0700 directory.
+- **When:** written before each rotation and each `reset-store`.
+- **Pruning:** only the newest ten are kept.
+
+## Rotation record
+
+- **Path:** `$SESH_DATA_DIR/secrets-rotated.toml`, mode 0600.
+- **Contents:** `NAME = <UTC seconds>`, for names only; never a value.
+- **When:** written after a rotation's checks pass.
+
+## Rotation lock
+
+- **Path:** `$SESH_DATA_DIR/.rotate.lock`, created exclusively, holding the process id.
+- **Stale locks:** a lock whose process is gone is taken over, and the command says so.
+
+## Setup progress
+
+These are the values in `secrets.env`, in the order they are saved:
+
+1. `INFISICAL_ADMIN_TOKEN` and `INFISICAL_ORG_ID`, from the bootstrap;
+2. `INFISICAL_PROJECT_ID`;
+3. `INFISICAL_GATEWAY_IDENTITY_ID`, which is new;
+4. `INFISICAL_GATEWAY_CLIENT_ID`, once universal auth is enabled;
+5. `INFISICAL_GATEWAY_CLIENT_SECRET` and `INFISICAL_GATEWAY_CLIENT_SECRET_ID` (new);
+6. the project membership, which saves no value (only "done" is implied, by the next run finding it).
+
+Setup is complete when step 5's values exist and the membership was confirmed. Every step is resumable from the values saved before it.
+
+## Stack has data (the up guard)
+
+The stack has data when either of these is true:
+- `INFISICAL_ORG_ID` is in `secrets.env`;
+- Docker has the project's Postgres volume (`sesh_postgres-data`).

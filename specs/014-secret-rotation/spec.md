@@ -111,7 +111,8 @@ The operator never sees the value. When it finishes, the command says which serv
 - **FR-006**: Every generated secret MUST be classified as one of:
   - rotatable;
   - rotatable, but signs people out;
-  - never rotatable, because it encrypts stored data.
+  - never rotatable, because it encrypts stored data;
+  - setup only: used once at setup, or changed only inside the service itself, so `sesh secret list` says where to change it.
 
   A test MUST fail when a generated secret has no class.
 - **FR-007**: `sesh up` MUST NOT generate a value for a never-rotatable key whose data already exists. It MUST stop before changing any service, name the key, and point to the newest backup.
@@ -141,7 +142,7 @@ The operator never sees the value. When it finishes, the command says which serv
 
 ### Key Entities
 
-- **Secret**: a named value in the secrets file. It has a class (FR-006), the services that read it, where it is applied (a service's settings, a database login, a cache, a notification account, an admin account, or the secret store's identity), and when it was last rotated.
+- **Secret**: a named value in the secrets file. It has one of four classes (FR-006), the services that read it, where it is applied (a service's settings, a database login, a cache, a notification account, an admin account, or the secret store's identity), and when it was last rotated.
 - **Secrets backup**: a timestamped, private copy of the secrets file, written before each rotation. The newest ten are kept.
 - **Setup progress**: the setup values saved so far (admin token, organisation, project, gateway identity, its login). Together they show which setup step comes next.
 
