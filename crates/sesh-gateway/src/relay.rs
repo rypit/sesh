@@ -362,7 +362,11 @@ mod tests {
             webui_id: id.map(String::from),
         };
         UsersFile {
-            users: vec![u("ana", Some("id-ana")), u("ben", Some("id-ben")), u("cy", None)],
+            users: vec![
+                u("ana", Some("id-ana")),
+                u("ben", Some("id-ben")),
+                u("cy", None),
+            ],
         }
     }
 
@@ -401,7 +405,10 @@ mod tests {
             "no Household: an ownerless agent reaches no one"
         );
         assert!(
-            matches!(chat_access(&ana, Some("id-ana"), &UsersFile::default()), Access::Refuse(_)),
+            matches!(
+                chat_access(&ana, Some("id-ana"), &UsersFile::default()),
+                Access::Refuse(_)
+            ),
             "an unreadable users file refuses everyone"
         );
     }
@@ -452,7 +459,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 404);
-        assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing reached the runtime");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "nothing reached the runtime"
+        );
         let e = gw.audit.entries();
         assert_eq!(e.len(), 2);
         for x in &e {
@@ -462,7 +473,10 @@ mod tests {
             );
             assert_eq!(x.reason.as_deref(), Some("no verified user"));
         }
-        assert!(!format!("{e:?}").contains("mail"), "no content in the audit");
+        assert!(
+            !format!("{e:?}").contains("mail"),
+            "no content in the audit"
+        );
     }
 
     #[test]

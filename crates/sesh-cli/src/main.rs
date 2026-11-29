@@ -211,10 +211,23 @@ enum MemoryCommand {
 #[derive(Subcommand)]
 enum UserCommand {
     /// Add a user and their approval topic.
-    Add { name: String },
-    /// Remove a user; their agents stop working.
+    Add {
+        name: String,
+        /// The email of their Open WebUI account, to link it (specs/016).
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Link a user to their Open WebUI account, by its email.
+    Link {
+        name: String,
+        #[arg(long)]
+        email: String,
+    },
+    /// Forget a user's Open WebUI link; nobody can chat with their agents.
+    Unlink { name: String },
+    /// Remove a user who owns no agents.
     Remove { name: String },
-    /// List users.
+    /// List users and their Open WebUI links.
     List,
 }
 
@@ -257,9 +270,9 @@ enum AgentCommand {
         /// Connectors the agent may use, comma-separated (search, geo, mail, calendar, contacts, docs, feeds, browser, memory).
         #[arg(long, value_delimiter = ',', required = true)]
         connectors: Vec<String>,
-        /// Whose agent this is: a user (`sesh user add`), or household.
-        #[arg(long, default_value = "household")]
-        owner: String,
+        /// Whose agent this is: a user (`sesh user add`). Required.
+        #[arg(long)]
+        owner: Option<String>,
         /// Also run an agent runtime for it (hermes), chatting in Open WebUI.
         #[arg(long)]
         runtime: Option<String>,
@@ -466,7 +479,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::User { command } => {
             let lines = match command {
-                UserCommand::Add { name } => user::add(&dir, &name)?,
+                UserCommand::Add { name, email } => user::add(&dir, &name, email.as_deref())?,
+                UserCommand::Link { name, email } => vec![user::link(&dir, &name, &email)?],
+                UserCommand::Unlink { name } => vec![user::unlink(&dir, &name)?],
                 UserCommand::Remove { name } => vec![user::remove(&dir, &name)?],
                 UserCommand::List => user::list(&dir)?,
             };
@@ -482,7 +497,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 runtime,
             } => println!(
                 "{}",
-                agent::add(&dir, &name, &connectors, &owner, runtime.as_deref())?
+                agent::add(
+                    &dir,
+                    &name,
+                    &connectors,
+                    owner.as_deref().unwrap_or(""),
+                    runtime.as_deref()
+                )?
             ),
             AgentCommand::Remove { name } => println!("{}", agent::remove(&dir, &name)?),
             AgentCommand::List => {
@@ -507,7 +528,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .filter(|a| a.connectors.iter().any(|c| c == "browser"))
                 .map(|a| a.name.clone())
                 .collect();
+            let runtime_owners: Vec<String> = all
+                .iter()
+                .filter(|a| a.runtime.is_some())
+                .map(|a| a.owner.clone())
+                .collect();
             let agents: Vec<String> = all.into_iter().map(|a| a.name).collect();
+            let users = user::load(&dir)?;
             let checks = doctor::run_with(
                 &config,
                 &secrets,
@@ -515,6 +542,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     all: &agents,
                     runtimes: &runtimes,
                     browsers: &browsers,
+                    users: Some(&users),
+                    runtime_owners: &runtime_owners,
                 },
                 &compose_for(&dir)?,
                 &http,

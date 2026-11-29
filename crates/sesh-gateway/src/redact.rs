@@ -128,11 +128,7 @@ mod tests {
         assert_eq!(s["name"], "ferry");
         assert_eq!(s["since"], "2026-11-01");
         assert_eq!(
-            (
-                s["limit"].as_u64(),
-                s["flag"].as_bool(),
-                s["n"].as_u64()
-            ),
+            (s["limit"].as_u64(), s["flag"].as_bool(), s["n"].as_u64()),
             (Some(5), Some(true), Some(3))
         );
     }

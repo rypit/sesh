@@ -350,11 +350,6 @@ pub const SECRETS: &[Secret] = &[
         &["ntfy", "gateway"],
         "the gateway's account on the approval channel",
     ),
-    signs_out(
-        "NTFY_PERSON_PASSWORD",
-        &["ntfy"],
-        "the household's account on the approval channel (in the ntfy app)",
-    ),
     Secret {
         generated: false,
         ..signs_out(

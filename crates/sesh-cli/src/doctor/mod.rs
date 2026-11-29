@@ -14,11 +14,13 @@ use serde_json::{Value, json};
 mod agents;
 mod connectors;
 mod isolation;
+mod links;
 mod network;
 
 use agents::*;
 use connectors::*;
 use isolation::*;
+use links::*;
 use network::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,8 +100,7 @@ pub fn run(
         secrets,
         Agents {
             all: agents,
-            runtimes: &[],
-            browsers: &[],
+            ..Default::default()
         },
         compose,
         http,
@@ -108,12 +109,15 @@ pub fn run(
 }
 
 /// The agents a doctor run checks: all of them, those with a runtime
-/// (specs/009) and those with a browser (specs/010), by name.
+/// (specs/009) and those with a browser (specs/010), by name; and, for
+/// the Open WebUI links (specs/016), the users and the runtimes' owners.
 #[derive(Clone, Copy, Default)]
 pub struct Agents<'a> {
     pub all: &'a [String],
     pub runtimes: &'a [String],
     pub browsers: &'a [String],
+    pub users: Option<&'a sesh_core::UsersFile>,
+    pub runtime_owners: &'a [String],
 }
 
 /// [`run`] for a stack with agent runtimes and browsers.
@@ -129,6 +133,8 @@ pub fn run_with(
         all: agents,
         runtimes,
         browsers,
+        users,
+        runtime_owners,
     } = agents;
     let mut checks = alias_checks(config, secrets, http);
     checks.extend(stack_checks(config, agents, compose));
@@ -145,6 +151,9 @@ pub fn run_with(
     checks.push(network_check_with(config, compose, runtimes, browsers));
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
+        if let Some(users) = users {
+            checks.push(links_check(config, secrets, http, users, runtime_owners));
+        }
     }
     if !browsers.is_empty() {
         checks.push(browser_check(browsers, compose));

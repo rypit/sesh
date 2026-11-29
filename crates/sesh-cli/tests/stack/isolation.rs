@@ -190,7 +190,16 @@ pub(crate) fn isolation_stack() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
-    stack.sesh_ok(&["agent", "add", "alice", "--connectors", "testcred"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "alice",
+        "--connectors",
+        "testcred",
+        "--owner",
+        "sam",
+    ]);
     up("a fresh install");
 
     // US1 on a fresh install.

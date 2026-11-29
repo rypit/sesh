@@ -75,7 +75,7 @@ pub fn site_login(dir: &Path, http: &dyn Http, owner: &str, site: &str) -> Resul
         200 => {}
         400 => bail!("give the site as a plain domain name, like example.org"),
         404 => {
-            bail!("no user named {owner}; add them with `sesh user add {owner}` (or use household)")
+            bail!("no user named {owner}; add them with `sesh user add {owner}`")
         }
         s => bail!("the gateway answered {s}"),
     }

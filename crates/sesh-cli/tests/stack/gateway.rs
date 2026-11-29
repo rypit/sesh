@@ -155,8 +155,32 @@ impl Stack {
 pub(crate) fn gateway_stack() {
     let stack = Stack::new("gw-stack");
     stack.sesh_ok(&["init", "--stub", "--home", "59.91,10.75"]);
-    stack.sesh_ok(&["agent", "add", "alice", "--connectors", "search,geo"]);
-    stack.sesh_ok(&["agent", "add", "bob", "--connectors", "search"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "alice",
+        "--connectors",
+        "search,geo",
+        "--owner",
+        "sam",
+    ]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "bob",
+        "--connectors",
+        "search",
+        "--owner",
+        "sam",
+    ]);
+    // specs/016: every agent is a user's.
+    let none = stack.sesh(&["agent", "add", "carl", "--connectors", "search"]);
+    assert!(
+        !none.status.success()
+            && String::from_utf8_lossy(&none.stderr).contains("agents are personal"),
+        "an agent with no owner was accepted"
+    );
     let listed = stack.sesh_ok(&["agent", "list"]);
     assert!(
         listed.contains("alice") && listed.contains("bob"),

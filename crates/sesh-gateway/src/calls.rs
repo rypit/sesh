@@ -1061,11 +1061,7 @@ pub mod tests {
                     .unwrap()
                     .contains("nothing was done")
         );
-        let saved = gw
-            .memory
-            .list("ana", 10)
-            .await
-            .unwrap_or_default();
+        let saved = gw.memory.list("ana", 10).await.unwrap_or_default();
         assert!(saved.is_empty(), "SC-001: nothing was saved: {saved:?}");
     }
 

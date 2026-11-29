@@ -155,7 +155,7 @@ mod tests {
                 200,
                 json!({"state": "ok", "feeds": [
                     {"owner": "ana", "name": "garden", "url": "https://example.org/g", "error": null},
-                    {"owner": "household", "name": "harbour", "url": "https://example.org/h", "error": "the feed answered 500"}
+                    {"owner": "sam", "name": "harbour", "url": "https://example.org/h", "error": "the feed answered 500"}
                 ]}),
             )
         });

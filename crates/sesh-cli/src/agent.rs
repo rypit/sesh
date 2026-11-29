@@ -36,18 +36,46 @@ pub fn load(dir: &Path) -> Result<AgentsFile> {
     AgentsFile::load(&gateway_dir(dir))
 }
 
-/// Until the multi-user feature (#25), only Household agents run a runtime: the chat relay
-/// doesn't yet check that the Open WebUI user chatting is the agent's
-/// owner, so a personal agent's chats and live browser would be open to
-/// every Open WebUI user.
-pub fn personal_runtime_guard(name: &str, owner: &str) -> Result<()> {
-    if owner != sesh_core::HOUSEHOLD {
-        bail!(
-            "only Household agents can have a runtime for now: {name} belongs to {owner}, and \
-             the chat relay doesn't yet check who is chatting (issue #25)"
-        );
+/// Why `owner` can't own an agent, listing the users (specs/016: every
+/// agent is one user's; there is no Household).
+fn not_a_user(owner: &str, users: &sesh_core::UsersFile) -> String {
+    let names: Vec<&str> = users.users.iter().map(|u| u.name.as_str()).collect();
+    let known = if names.is_empty() {
+        "there are no users yet".to_string()
+    } else {
+        format!("users: {}", names.join(", "))
+    };
+    if owner.is_empty() {
+        format!(
+            "agents are personal: pass --owner <user> ({known}; add one with `sesh user add <name>`)"
+        )
+    } else {
+        format!(
+            "agents are personal: pass --owner <user>, and {owner:?} isn't one ({known}; add one with `sesh user add <name>`)"
+        )
     }
-    Ok(())
+}
+
+/// Agents whose owner isn't a user (from before specs/016, or whose user
+/// was removed by hand), each with the fix; `sesh up` stops on any.
+pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
+    let users = sesh_core::UsersFile::load(&gateway_dir(dir))?;
+    Ok(load(dir)?
+        .agents
+        .iter()
+        .filter(|a| !users.knows(&a.owner))
+        .map(|a| {
+            let had = if a.owner.is_empty() {
+                "no owner".to_string()
+            } else {
+                format!("owner {:?}, which isn't a user", a.owner)
+            };
+            format!(
+                "agent {} has {had} (sesh no longer has a Household): `sesh agent remove {}`, then add it again with `--owner <user>`",
+                a.name, a.name
+            )
+        })
+        .collect())
 }
 
 pub fn add(
@@ -64,10 +92,7 @@ pub fn add(
     }
     let users = sesh_core::UsersFile::load(&gateway_dir(dir))?;
     if !users.knows(owner) {
-        bail!("no user named {owner}; add them with `sesh user add {owner}` (or use household)");
-    }
-    if runtime.is_some() {
-        personal_runtime_guard(name, owner)?;
+        bail!("{}", not_a_user(owner, &users));
     }
     if !valid_agent_name(name) {
         bail!("agent names are 1-32 characters of a-z, 0-9 and - (not starting with -)");
@@ -124,6 +149,11 @@ pub fn add(
         msg.push_str(&format!(
             "\nit will run as a {r} agent after the next `sesh up`"
         ));
+        if users.get(owner).is_some_and(|u| u.email.is_none()) {
+            msg.push_str(&format!(
+                "\n{owner} isn't linked to an Open WebUI account yet, so nobody can chat with it: `sesh user link {owner} --email …`"
+            ));
+        }
     }
     Ok(msg)
 }
@@ -184,21 +214,19 @@ fn restrict(_path: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// A fresh data dir with the user ana.
     fn tempdir(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("sesh-agent-{name}-{}", std::process::id()))
+        let d = std::env::temp_dir().join(format!("sesh-agent-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::secrets::ensure_private_dir(&d).unwrap();
+        crate::user::add(&d, "ana", None).unwrap();
+        d
     }
 
     #[test]
     fn add_stores_only_the_hash_for_the_gateway() {
         let dir = tempdir("add");
-        let msg = add(
-            &dir,
-            "alice",
-            &["search".into(), "geo".into()],
-            "household",
-            None,
-        )
-        .unwrap();
+        let msg = add(&dir, "alice", &["search".into(), "geo".into()], "ana", None).unwrap();
         let token = std::fs::read_to_string(token_path(&dir, "alice")).unwrap();
         assert!(!msg.contains(&token), "the token must never be printed");
         let gw = std::fs::read_to_string(gateway_dir(&dir).join("agents.toml")).unwrap();
@@ -214,36 +242,54 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         assert!(
-            add(&dir, "alice", &["search".into()], "household", None).is_err(),
+            add(&dir, "alice", &["search".into()], "ana", None).is_err(),
             "duplicate"
         );
     }
 
     #[test]
-    fn a_personal_agent_gets_no_runtime_yet() {
-        // #25: the chat relay doesn't yet check which person is chatting,
-        // so only Household agents get a runtime until the multi-user feature (#25).
+    fn every_agent_is_a_users_and_may_have_a_runtime() {
+        // specs/016: the relay checks the owner, so personal runtimes are
+        // fine; there is no Household to own an agent.
         let dir = tempdir("personal-rt");
-        crate::user::add(&dir, "ana").unwrap();
-        let e = add(&dir, "anabot", &["search".into()], "ana", Some("hermes")).unwrap_err();
-        assert!(e.to_string().contains("only Household agents"), "{e}");
-        assert!(load(&dir).unwrap().get("anabot").is_none(), "nothing saved");
-        assert!(add(&dir, "anabot", &["search".into()], "ana", None).is_ok());
+        let msg = add(&dir, "anabot", &["search".into()], "ana", Some("hermes")).unwrap();
+        assert!(msg.contains("sesh user link ana --email"), "{msg}");
+        for owner in ["household", "ben", ""] {
+            let e = add(&dir, "x", &["search".into()], owner, None).unwrap_err();
+            let e = e.to_string();
+            assert!(
+                e.contains("agents are personal") && e.contains("users: ana"),
+                "{e}"
+            );
+        }
+        assert!(ownerless(&dir).unwrap().is_empty());
+        let mut f = load(&dir).unwrap();
+        f.agents[0].owner = "household".into();
+        f.agents.push(Agent {
+            owner: String::new(),
+            name: "old".into(),
+            ..f.agents[0].clone()
+        });
+        f.save(&gateway_dir(&dir)).unwrap();
+        let o = ownerless(&dir).unwrap();
+        assert_eq!(o.len(), 2, "{o:?}");
+        assert!(o[0].contains("anabot") && o[0].contains("sesh agent remove anabot"));
+        assert!(o[1].contains("has no owner"));
     }
 
     #[test]
     fn validates_names_and_connectors() {
         let dir = tempdir("val");
-        assert!(add(&dir, "Bad Name", &["search".into()], "household", None).is_err());
-        assert!(add(&dir, "bob", &[], "household", None).is_err());
-        assert!(add(&dir, "bob", &["email".into()], "household", None).is_err());
+        assert!(add(&dir, "Bad Name", &["search".into()], "ana", None).is_err());
+        assert!(add(&dir, "bob", &[], "ana", None).is_err());
+        assert!(add(&dir, "bob", &["email".into()], "ana", None).is_err());
     }
 
     #[test]
     fn a_runtime_agent_gets_an_api_key_and_loses_it_on_removal() {
         let dir = tempdir("rt");
         assert!(
-            add(&dir, "h", &["search".into()], "household", Some("other"))
+            add(&dir, "h", &["search".into()], "ana", Some("other"))
                 .unwrap_err()
                 .to_string()
                 .contains("the only one is hermes")
@@ -252,7 +298,7 @@ mod tests {
             &dir,
             "house-hold",
             &["search".into()],
-            "household",
+            "ana",
             Some("hermes"),
         )
         .unwrap();
@@ -280,7 +326,7 @@ mod tests {
     #[test]
     fn remove_revokes() {
         let dir = tempdir("rm");
-        add(&dir, "bob", &["search".into()], "household", None).unwrap();
+        add(&dir, "bob", &["search".into()], "ana", None).unwrap();
         let token = std::fs::read_to_string(token_path(&dir, "bob")).unwrap();
         remove(&dir, "bob").unwrap();
         assert!(load(&dir).unwrap().by_token(&token).is_none());

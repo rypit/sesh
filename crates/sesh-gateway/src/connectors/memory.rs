@@ -6,8 +6,8 @@ use crate::Gateway;
 use crate::embed::{self, Embedder, Kind};
 use crate::owners::Scope;
 use serde_json::{Value, json};
-use sesh_core::util::Locked;
 use sesh_core::ConnectorDescriptor;
+use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Mutex;
 

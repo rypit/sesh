@@ -420,21 +420,33 @@ mod tests {
         assert_eq!(ok.by_webui_id("u1").map(|u| u.name.as_str()), Some("ana"));
         assert!(ok.by_webui_id("u2").is_none() && ok.by_webui_id("").is_none());
         for (bad, why) in [
-            (vec![linked("ana", Some("Ana@x.org"), None)], "not normalized"),
+            (
+                vec![linked("ana", Some("Ana@x.org"), None)],
+                "not normalized",
+            ),
             (vec![linked("ana", Some("ana"), None)], "no @"),
             (
-                vec![linked("ana", Some("a@x.org"), None), linked("ben", Some("a@x.org"), None)],
+                vec![
+                    linked("ana", Some("a@x.org"), None),
+                    linked("ben", Some("a@x.org"), None),
+                ],
                 "one email, two users",
             ),
             (
-                vec![linked("ana", Some("a@x.org"), Some("u1")), linked("ben", Some("b@x.org"), Some("u1"))],
+                vec![
+                    linked("ana", Some("a@x.org"), Some("u1")),
+                    linked("ben", Some("b@x.org"), Some("u1")),
+                ],
                 "one account, two users",
             ),
             (vec![linked("ana", None, Some("u1"))], "an id with no email"),
         ] {
             assert!(UsersFile { users: bad }.validate().is_err(), "{why}");
         }
-        assert_eq!(normalize_email("  Ana@X.org ").as_deref(), Some("ana@x.org"));
+        assert_eq!(
+            normalize_email("  Ana@X.org ").as_deref(),
+            Some("ana@x.org")
+        );
         for bad in ["", "a", "@x", "a@", "a@b@c", "a b@c"] {
             assert!(normalize_email(bad).is_none(), "{bad}");
         }

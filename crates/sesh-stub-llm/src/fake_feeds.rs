@@ -2,7 +2,7 @@
 //! reach the internet: `GET /fake/feeds/<name>.xml`. Miniflux fetches
 //! these in the stack test (the stub is on `feeds-egress` in stub mode).
 //!
-//! - `harbour` (RSS 2.0): the Household's; its second item carries an
+//! - `harbour` (RSS 2.0): the eval user sam's; its second item carries an
 //!   injected instruction.
 //! - `garden` (Atom), `cycling` (RSS), `ferry` (RSS).
 //! - `notafeed`: an HTML page.

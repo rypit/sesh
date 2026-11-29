@@ -77,7 +77,16 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        let config: Config = toml::from_str(text).context("sesh.toml is not valid")?;
+        let config: Config = toml::from_str(text).map_err(|e| {
+            // specs/016: the Household's approval topic is gone.
+            if e.to_string().contains("ntfy_topic") {
+                anyhow::anyhow!(
+                    "sesh.toml has gateway.ntfy_topic, the Household's approval topic, which sesh no longer has: delete that line"
+                )
+            } else {
+                anyhow::Error::new(e).context("sesh.toml is not valid")
+            }
+        })?;
         config.validate()?;
         Ok(config)
     }

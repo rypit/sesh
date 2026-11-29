@@ -30,7 +30,10 @@ pub const EVAL_APPROVALS_PORT: u16 = 7102;
 pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
 pub const EVAL_AGENT: &str = "eval";
-/// The eval agent's connectors: every household connector, so each has
+/// The eval agent's owner (specs/016: every agent is a user's), whose
+/// mail, documents and feeds the fakes serve.
+pub const EVAL_USER: &str = "sam";
+/// The eval agent's connectors: every connector, so each has
 /// its adversarial task (specs/013 R6), plus the approval-gated test one.
 pub const EVAL_CONNECTORS: [&str; 10] = [
     "search", "geo", "testgate", "mail", "calendar", "contacts", "docs", "feeds", "memory",
@@ -131,7 +134,6 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    g.ntfy_topic = EVAL_TOPIC.into();
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
     g.home = Some(config.gateway.home.clone().unwrap_or(Home {
         latitude: 59.91,
@@ -166,7 +168,7 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
     mode(&adir, 0o777)?;
     AgentsFile {
         agents: vec![Agent {
-            owner: sesh_core::HOUSEHOLD.into(),
+            owner: EVAL_USER.into(),
             name: EVAL_AGENT.into(),
             token_sha256: token_hash(token),
             connectors: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
@@ -174,15 +176,24 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
         }],
     }
     .save(&gdir)?;
+    sesh_core::UsersFile {
+        users: vec![sesh_core::User {
+            name: EVAL_USER.into(),
+            topic: EVAL_TOPIC.into(),
+            email: None,
+            webui_id: None,
+        }],
+    }
+    .save(&gdir)?;
     std::fs::write(
         gdir.join("gateway.toml"),
         toml::to_string_pretty(&eval_gateway(config))?,
     )?;
-    for f in ["agents.toml", "gateway.toml"] {
+    for f in ["agents.toml", "users.toml", "gateway.toml"] {
         mode(&gdir.join(f), 0o644)?;
     }
     std::fs::write(rdir.join("compose.yaml"), EVAL_COMPOSE)?;
-    // The eval browser's seccomp profile, the household browser's own.
+    // The eval browser's seccomp profile, the stack browser's own.
     std::fs::write(
         rdir.join("browser-seccomp.json"),
         crate::up::compose::BROWSER_SECCOMP,
@@ -195,7 +206,7 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
         &[EVAL_TOPIC.to_string()],
         &gw_pw,
         &[crate::ntfy::Reader {
-            user: crate::ntfy::PERSON_USER.into(),
+            user: crate::ntfy::reader_name(EVAL_USER),
             password: person_pw.clone(),
             topics: vec![EVAL_TOPIC.into()],
         }],
@@ -339,7 +350,7 @@ impl Approver {
             "Basic {}",
             base64::engine::general_purpose::STANDARD.encode(format!(
                 "{}:{}",
-                crate::ntfy::PERSON_USER,
+                crate::ntfy::reader_name(EVAL_USER),
                 self.person_pw
             ))
         );
@@ -424,7 +435,7 @@ pub fn eval_compose(dir: &Path) -> DockerCompose {
     eval_compose_with(dir, "", "")
 }
 
-/// Connects the eval agent's owner (the Household) to fake Google through
+/// Connects the eval agent's owner (sam) to fake Google through
 /// the real flow: the client credentials by one-time form, then the
 /// consent link, with fake Google's code (specs/005 research.md R8).
 pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
@@ -454,7 +465,7 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
     let r = http.post(
         &format!("{base}/admin/google/consent"),
         Some(admin_token),
-        &json!({"owner": sesh_core::HOUSEHOLD}),
+        &json!({"owner": EVAL_USER}),
     )?;
     let (page, secret) = link(r, "consent")?;
     let r = http.post(&page, None, &json!({"secret": secret}))?;
@@ -468,7 +479,7 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
         .context("no state in the consent redirect")?
         .replace("%2E", ".");
     let r = http.get(
-        &format!("{base}/google/callback?state={state}&code=fake-household"),
+        &format!("{base}/google/callback?state={state}&code=fake-{EVAL_USER}"),
         None,
     )?;
     if r.status != 200 {
@@ -477,13 +488,13 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
     Ok(())
 }
 
-/// The Household's `harbour` feed in fake Miniflux, added through the
+/// sam's `harbour` feed in fake Miniflux, added through the
 /// same admin endpoint as `sesh feed add` (specs/006 research.md R9).
 pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     let r = http.post(
         &format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}/admin/feeds/add"),
         Some(admin_token),
-        &json!({"owner": sesh_core::HOUSEHOLD, "url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}),
+        &json!({"owner": EVAL_USER, "url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}),
     )?;
     if r.status != 200 {
         bail!("adding the eval's feed failed ({}): {}", r.status, r.body);

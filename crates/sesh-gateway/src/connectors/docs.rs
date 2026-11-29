@@ -932,7 +932,10 @@ mod tests {
             .map(|d| d["id"].as_u64().unwrap())
             .collect();
         assert_eq!(ids, vec![11]);
-        assert!(found[0].get("owner").is_none(), "every result is the owner's");
+        assert!(
+            found[0].get("owner").is_none(),
+            "every result is the owner's"
+        );
         assert!(
             call(&g, &ana(), "alice", "get", &json!({"id": 11}))
                 .await

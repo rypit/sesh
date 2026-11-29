@@ -1037,10 +1037,7 @@ pub mod tests {
             owner: owner.into(),
         };
         gw.agents = crate::Agents::fixed(AgentsFile {
-            agents: vec![
-                agent("anabot", "ana"),
-                agent("benbot", "ben"),
-            ],
+            agents: vec![agent("anabot", "ana"), agent("benbot", "ben")],
         });
         gw.users = crate::Users::fixed(UsersFile {
             users: vec![

@@ -185,15 +185,10 @@ mod tests {
     fn users_feeds_and_entries_per_user() {
         let mut f = Fake::default();
         let admin = basic("sesh-gateway");
-        let (_, made) = f.handle(
-            "POST",
-            "/v1/users",
-            &admin,
-            r#"{"username":"sesh-household"}"#,
-        );
+        let (_, made) = f.handle("POST", "/v1/users", &admin, r#"{"username":"sesh-sam"}"#);
         let id = made["id"].as_u64().unwrap();
         f.handle("POST", "/v1/users", &admin, r#"{"username":"sesh-ana"}"#);
-        let hh = basic("sesh-household");
+        let hh = basic("sesh-sam");
         let (s, v) = f.handle(
             "POST",
             "/v1/feeds",
