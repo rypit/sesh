@@ -311,6 +311,24 @@ impl Miniflux {
         Ok(v)
     }
 
+    /// Sets the admin account's own password (specs/014 research.md R5).
+    pub async fn set_admin_password(&self, base: &str, new: &str) -> Result<(), String> {
+        let me = self
+            .admin(base, reqwest::Method::GET, "/v1/me", None)
+            .await?;
+        let id = me["id"]
+            .as_u64()
+            .ok_or("the feed service has no admin account")?;
+        self.admin(
+            base,
+            reqwest::Method::PUT,
+            &format!("/v1/users/{id}"),
+            Some(json!({"password": new})),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Doctor: the gateway can sign in as the admin.
     pub async fn check(&self, base: &str) -> Result<(), String> {
         self.admin(base, reqwest::Method::GET, "/v1/me", None)
@@ -966,6 +984,19 @@ pub mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn the_admin_sets_its_own_password() {
+        // specs/014 research.md R5: /v1/me, then its own user.
+        let url = fake_miniflux(seeded()).await;
+        let m = Miniflux::new("sesh-gateway", "old");
+        assert_eq!(
+            m.set_admin_password(&url, "n".repeat(43).as_str()).await,
+            Ok(())
+        );
+        let unset = Miniflux::new("", "");
+        assert!(unset.set_admin_password(&url, "x").await.is_err());
     }
 
     /// Users ana (101), ben (102) and the household (103) with a feed and

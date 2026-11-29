@@ -304,8 +304,10 @@ impl<'a> Up<'a> {
         // The secret store: bootstrap once, then the gateway restarts with its
         // own credentials (specs/004 research.md R5).
         let mut gateway_restarted = false;
-        if crate::infisical::ensure(self.http, &mut self.secrets)? {
-            self.secrets.save(dir)?;
+        // Each value is saved as it arrives, so a failed step resumes
+        // (specs/014 FR-001).
+        let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
+        if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))? {
             compose.restart("gateway")?;
             gateway_restarted = true;
             self.report

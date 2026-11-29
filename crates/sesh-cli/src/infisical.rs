@@ -34,9 +34,27 @@ fn field(v: &Value, path: &str, what: &str) -> Result<String> {
         .with_context(|| format!("Infisical's {what} reply had no {path}"))
 }
 
-/// Bootstraps Infisical once. Returns true if it did (the gateway must
-/// then restart to pick up its credentials).
-pub fn ensure(http: &dyn Http, secrets: &mut Secrets) -> Result<bool> {
+/// The recovery paths when the admin token is gone (contracts/cli.md).
+fn lost_token(dir_hint: &str, why: &str) -> anyhow::Error {
+    secrets::refuse(format!(
+        "{why}, but INFISICAL_ADMIN_TOKEN is missing from secrets.env. {dir_hint}, or start the store again with: sesh secret reset-store --yes (deletes every stored credential)."
+    ))
+}
+
+fn already(r: &crate::host::http::Reply) -> bool {
+    matches!(r.status, 400 | 409 | 422) && r.body.to_string().to_lowercase().contains("already")
+}
+
+/// Sets up Infisical, resuming where an earlier run stopped (specs/014
+/// research.md R4): each value is saved by `save` before the next call,
+/// and each step is skipped when its value is saved. Returns true if it
+/// finished a setup (the gateway must then restart for its credentials).
+pub fn ensure(
+    http: &dyn Http,
+    secrets: &mut Secrets,
+    backup_hint: &str,
+    save: &mut dyn FnMut(&Secrets) -> Result<()>,
+) -> Result<bool> {
     if secrets
         .get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET)
         .is_some()
@@ -50,24 +68,34 @@ pub fn ensure(http: &dyn Http, secrets: &mut Secrets) -> Result<bool> {
             .map(str::to_string)
             .with_context(|| format!("{k} missing; run `sesh init`"))
     }
+    // 1. The bootstrap, which Infisical answers only once.
     let admin = match secrets.get(secrets::INFISICAL_ADMIN_TOKEN) {
         Some(t) => t.to_string(),
+        None if secrets.get(secrets::INFISICAL_ORG_ID).is_some() => {
+            return Err(lost_token(backup_hint, "the secret store was set up"));
+        }
         None => {
             let body = json!({"email": ADMIN_EMAIL, "password": get(secrets, "INFISICAL_ADMIN_PASSWORD")?,
                 "organization": "sesh", "setupToken": get(secrets, "INFISICAL_SETUP_TOKEN")?});
-            let b = ok(
-                http.post(&format!("{url}/api/v1/admin/bootstrap"), None, &body)?,
-                "bootstrap",
-            )?;
+            let r = http.post(&format!("{url}/api/v1/admin/bootstrap"), None, &body)?;
+            if already(&r) {
+                return Err(lost_token(
+                    backup_hint,
+                    "the secret store was bootstrapped earlier",
+                ));
+            }
+            let b = ok(r, "bootstrap")?;
             let token = field(&b, "/identity/credentials/token", "bootstrap")?;
             let org = field(&b, "/organization/id", "bootstrap")?;
             secrets.set(secrets::INFISICAL_ADMIN_TOKEN, &token);
-            secrets.set("INFISICAL_ORG_ID", &org);
+            secrets.set(secrets::INFISICAL_ORG_ID, &org);
+            save(secrets)?;
             token
         }
     };
-    let org = get(secrets, "INFISICAL_ORG_ID")?;
+    let org = get(secrets, secrets::INFISICAL_ORG_ID)?;
     let auth = Some(admin.as_str());
+    // 2. The project.
     let project = match secrets.get(secrets::INFISICAL_PROJECT_ID) {
         Some(p) => p.to_string(),
         None => {
@@ -81,47 +109,95 @@ pub fn ensure(http: &dyn Http, secrets: &mut Secrets) -> Result<bool> {
             )?;
             let id = field(&b, "/project/id", "project")?;
             secrets.set(secrets::INFISICAL_PROJECT_ID, &id);
+            save(secrets)?;
             id
         }
     };
-    let b = ok(
-        http.post(
-            &format!("{url}/api/v1/identities"),
-            auth,
-            &json!({"name": "sesh-gateway", "organizationId": org, "role": "no-access"}),
-        )?,
-        "create the gateway identity",
+    // 3. The gateway's identity.
+    let identity = match secrets.get(secrets::INFISICAL_GATEWAY_IDENTITY_ID) {
+        Some(i) => i.to_string(),
+        None => {
+            let b = ok(
+                http.post(
+                    &format!("{url}/api/v1/identities"),
+                    auth,
+                    &json!({"name": "sesh-gateway", "organizationId": org, "role": "no-access"}),
+                )?,
+                "create the gateway identity",
+            )?;
+            let id = field(&b, "/identity/id", "identity")?;
+            secrets.set(secrets::INFISICAL_GATEWAY_IDENTITY_ID, &id);
+            save(secrets)?;
+            id
+        }
+    };
+    // 4. Its membership of the project: repeatable.
+    let r = http.post(
+        &format!("{url}/api/v1/projects/{project}/memberships/identities/{identity}"),
+        auth,
+        &json!({"role": "member"}),
     )?;
-    let identity = field(&b, "/identity/id", "identity")?;
+    if !already(&r) {
+        ok(r, "give the gateway access to the project")?;
+    }
+    // 5. Universal auth: read first, enabled only if it isn't.
+    let client_id = match secrets.get(secrets::INFISICAL_GATEWAY_CLIENT_ID) {
+        Some(c) => c.to_string(),
+        None => {
+            let ua = format!("{url}/api/v1/auth/universal-auth/identities/{identity}");
+            let found = http
+                .get(&ua, auth)?
+                .body
+                .pointer("/identityUniversalAuth/clientId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let id = match found {
+                Some(id) => id,
+                None => field(
+                    &ok(http.post(&ua, auth, &json!({}))?, "enable universal auth")?,
+                    "/identityUniversalAuth/clientId",
+                    "universal auth",
+                )?,
+            };
+            secrets.set(secrets::INFISICAL_GATEWAY_CLIENT_ID, &id);
+            save(secrets)?;
+            id
+        }
+    };
+    let _ = client_id;
+    // 6. The gateway's client secret, last: setup is complete once it's saved.
+    let (client_secret, secret_id) = new_client_secret(http, &admin, &identity)?;
+    secrets.set(secrets::INFISICAL_GATEWAY_CLIENT_SECRET, &client_secret);
+    if let Some(id) = secret_id {
+        secrets.set(secrets::INFISICAL_GATEWAY_CLIENT_SECRET_ID, &id);
+    }
+    save(secrets)?;
+    Ok(true)
+}
+
+/// A new client secret for the gateway's identity, and its id.
+pub fn new_client_secret(
+    http: &dyn Http,
+    admin: &str,
+    identity: &str,
+) -> Result<(String, Option<String>)> {
     let b = ok(
         http.post(
-            &format!("{url}/api/v1/auth/universal-auth/identities/{identity}"),
-            auth,
-            &json!({}),
-        )?,
-        "enable universal auth",
-    )?;
-    let client_id = field(&b, "/identityUniversalAuth/clientId", "universal auth")?;
-    let b = ok(
-        http.post(
-            &format!("{url}/api/v1/auth/universal-auth/identities/{identity}/client-secrets"),
-            auth,
+            &format!(
+                "{}/api/v1/auth/universal-auth/identities/{identity}/client-secrets",
+                base_url()
+            ),
+            Some(admin),
             &json!({"description": "sesh gateway"}),
         )?,
         "create the gateway's client secret",
     )?;
-    let client_secret = field(&b, "/clientSecret", "client secret")?;
-    ok(
-        http.post(
-            &format!("{url}/api/v1/projects/{project}/memberships/identities/{identity}"),
-            auth,
-            &json!({"role": "member"}),
-        )?,
-        "give the gateway access to the project",
-    )?;
-    secrets.set(secrets::INFISICAL_GATEWAY_CLIENT_ID, &client_id);
-    secrets.set(secrets::INFISICAL_GATEWAY_CLIENT_SECRET, &client_secret);
-    Ok(true)
+    let secret = field(&b, "/clientSecret", "client secret")?;
+    let id = b
+        .pointer("/clientSecretData/id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Ok((secret, id))
 }
 
 #[cfg(test)]
@@ -147,7 +223,7 @@ pub mod tests {
                     json!({"identityUniversalAuth": {"clientId": "cid"}})
                 }
                 "/api/v1/auth/universal-auth/identities/ident1/client-secrets" => {
-                    json!({"clientSecret": "csec"})
+                    json!({"clientSecret": "csec", "clientSecretData": {"id": "cs1"}})
                 }
                 "/api/v1/projects/proj1/memberships/identities/ident1" => {
                     json!({"identityMembership": {}})
@@ -158,22 +234,163 @@ pub mod tests {
         }
     }
 
+    fn run(http: &FakeHttp, s: &mut Secrets, saves: &mut Vec<Secrets>) -> Result<bool> {
+        ensure(http, s, "Restore it from a backup", &mut |x| {
+            saves.push(x.clone());
+            Ok(())
+        })
+    }
+
     #[test]
     fn bootstraps_once_and_records_only_what_the_gateway_needs() {
         let mut s = Secrets::default();
         s.fill_missing().unwrap();
         let http = fake();
-        assert!(ensure(&http, &mut s).unwrap());
+        let mut saves = vec![];
+        assert!(run(&http, &mut s, &mut saves).unwrap());
         assert_eq!(s.get(secrets::INFISICAL_PROJECT_ID), Some("proj1"));
+        assert_eq!(
+            s.get(secrets::INFISICAL_GATEWAY_IDENTITY_ID),
+            Some("ident1")
+        );
         assert_eq!(s.get(secrets::INFISICAL_GATEWAY_CLIENT_ID), Some("cid"));
         assert_eq!(
             s.get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET),
             Some("csec")
         );
+        assert_eq!(
+            s.get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET_ID),
+            Some("cs1")
+        );
         assert_eq!(s.get(secrets::INFISICAL_ADMIN_TOKEN), Some("admin-tok"));
+        // FR-001: the admin token was saved before anything else was asked.
+        assert_eq!(
+            saves[0].get(secrets::INFISICAL_ADMIN_TOKEN),
+            Some("admin-tok")
+        );
+        assert!(saves[0].get(secrets::INFISICAL_PROJECT_ID).is_none());
         let calls = http.calls.borrow().len();
-        assert!(!ensure(&http, &mut s).unwrap(), "already done");
-        assert_eq!(http.calls.borrow().len(), calls, "no calls the second time");
+        assert!(!run(&http, &mut s, &mut saves).unwrap(), "already done");
+        assert_eq!(
+            http.calls.borrow().len(),
+            calls,
+            "FR-003: no calls the second time"
+        );
+    }
+
+    #[test]
+    fn a_failure_at_any_step_resumes_without_creating_twice() {
+        // specs/014 FR-001, FR-002, SC-001: fail at each creating call in
+        // turn, keep only what was saved, and run again.
+        let steps = [
+            "/api/v1/admin/bootstrap",
+            "/api/v1/projects",
+            "/api/v1/identities",
+            "/memberships/identities/ident1",
+            "/universal-auth/identities/ident1",
+            "/client-secrets",
+        ];
+        for (i, failing) in steps.iter().enumerate() {
+            let mut s = Secrets::default();
+            s.fill_missing().unwrap();
+            let fail = std::cell::Cell::new(true);
+            let failing = failing.to_string();
+            let http = FakeHttp::new(move |m, url, _| {
+                // Universal auth isn't enabled until its POST succeeds.
+                if m == "GET" && url.ends_with("/universal-auth/identities/ident1") {
+                    return (404, json!({}));
+                }
+                if fail.get() && m == "POST" && url.ends_with(failing.as_str()) {
+                    fail.set(false);
+                    return (503, json!({"message": "unavailable"}));
+                }
+                reply(url).unwrap_or((404, json!({})))
+            });
+            let mut saves = vec![];
+            assert!(run(&http, &mut s, &mut saves).is_err(), "step {i} fails");
+            // Only what was saved survives the failure.
+            let mut s = saves.last().cloned().unwrap_or_else(|| {
+                let mut x = Secrets::default();
+                x.fill_missing().unwrap();
+                x
+            });
+            assert!(run(&http, &mut s, &mut vec![]).unwrap(), "step {i} resumes");
+            let calls = http.calls.borrow();
+            let creates = |p: &str| {
+                calls
+                    .iter()
+                    .filter(|c| c.starts_with("POST") && c.ends_with(p))
+                    .count()
+            };
+            assert!(creates("/api/v1/admin/bootstrap") <= 2 && creates("/api/v1/projects") <= 2);
+            // Each successful create happened once.
+            for (p, want) in [
+                ("/api/v1/admin/bootstrap", 0),
+                ("/api/v1/projects", 1),
+                ("/api/v1/identities", 2),
+            ] {
+                let n = creates(p);
+                assert_eq!(
+                    n,
+                    if i == want { 2 } else { 1 },
+                    "step {i}: {p} made {n} times"
+                );
+            }
+            assert_eq!(
+                s.get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET),
+                Some("csec")
+            );
+        }
+    }
+
+    #[test]
+    fn universal_auth_already_enabled_is_read_not_enabled_again() {
+        let mut s = Secrets::default();
+        s.fill_missing().unwrap();
+        for (k, v) in [
+            (secrets::INFISICAL_ADMIN_TOKEN, "admin-tok"),
+            (secrets::INFISICAL_ORG_ID, "org1"),
+            (secrets::INFISICAL_PROJECT_ID, "proj1"),
+            (secrets::INFISICAL_GATEWAY_IDENTITY_ID, "ident1"),
+        ] {
+            s.set(k, v);
+        }
+        let http = FakeHttp::new(|m, url, _| {
+            if url.ends_with("/memberships/identities/ident1") {
+                return (
+                    400,
+                    json!({"message": "Identity is already a member of the project"}),
+                );
+            }
+            assert!(
+                !(m == "POST" && url.ends_with("/universal-auth/identities/ident1")),
+                "enabled twice"
+            );
+            reply(url).unwrap_or((404, json!({})))
+        });
+        assert!(run(&http, &mut s, &mut vec![]).unwrap());
+        assert_eq!(s.get(secrets::INFISICAL_GATEWAY_CLIENT_ID), Some("cid"));
+    }
+
+    #[test]
+    fn a_lost_admin_token_stops_with_the_recovery_paths() {
+        // specs/014 FR-004.
+        let mut s = Secrets::default();
+        s.fill_missing().unwrap();
+        s.set(secrets::INFISICAL_ORG_ID, "org1");
+        let http = fake();
+        let e = run(&http, &mut s, &mut vec![]).unwrap_err();
+        let msg = e.downcast_ref::<secrets::Refusal>().unwrap().to_string();
+        assert!(msg.contains("INFISICAL_ADMIN_TOKEN is missing"), "{msg}");
+        assert!(msg.contains("sesh secret reset-store --yes"), "{msg}");
+        assert!(http.calls.borrow().is_empty(), "nothing asked of Infisical");
+        // Infisical says it was bootstrapped before.
+        let mut s = Secrets::default();
+        s.fill_missing().unwrap();
+        let http =
+            FakeHttp::new(|_, _, _| (400, json!({"message": "Instance has already been set up"})));
+        let msg = run(&http, &mut s, &mut vec![]).unwrap_err().to_string();
+        assert!(msg.contains("bootstrapped earlier"), "{msg}");
     }
 
     #[test]
@@ -181,7 +398,7 @@ pub mod tests {
         let mut s = Secrets::default();
         s.fill_missing().unwrap();
         let http = FakeHttp::new(|_, _, _| (403, json!({"message": "nope"})));
-        let e = ensure(&http, &mut s).unwrap_err().to_string();
+        let e = run(&http, &mut s, &mut vec![]).unwrap_err().to_string();
         assert!(e.contains("bootstrap") && e.contains("403"), "{e}");
     }
 }

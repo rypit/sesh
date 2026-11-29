@@ -20,12 +20,14 @@ use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod admin;
 mod approve;
 mod credentials;
 mod feeds;
 mod google;
 mod memory;
 
+use admin::*;
 use approve::*;
 use credentials::*;
 use feeds::*;
@@ -43,6 +45,12 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/admin/google/disconnect", post(google_disconnect))
         .route("/admin/google/status", get(google_status))
         .route("/admin/paperless", get(paperless_status))
+        .route(
+            "/admin/paperless/admin-password",
+            post(paperless_admin_password),
+        )
+        .route("/admin/feeds/admin-password", post(feeds_admin_password))
+        .route("/admin/secret-store", get(secret_store_status))
         .route("/admin/feeds", get(feeds_list))
         .route("/admin/feeds/add", post(feeds_add))
         .route("/admin/feeds/remove", post(feeds_remove))

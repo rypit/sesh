@@ -108,6 +108,22 @@ impl SecretStore {
         Ok(tok)
     }
 
+    /// The doctor's check (specs/014 contracts/gateway-admin.md): a fresh
+    /// login, then a lookup of a name that's never set, so the project
+    /// membership is checked too. No value is read or returned.
+    pub async fn check(&self) -> Result<(), String> {
+        let cut = |e: anyhow::Error| sesh_core::util::truncate(&format!("{e:#}"), 120, "…");
+        match self {
+            SecretStore::None => Err("no secret store is configured".into()),
+            SecretStore::Memory { broken: true, .. } => Err("credential store unavailable".into()),
+            SecretStore::Memory { .. } => Ok(()),
+            SecretStore::Infisical { .. } => {
+                self.access_token(true).await.map_err(cut)?;
+                self.get("SESH_STORE_CHECK").await.map(|_| ()).map_err(cut)
+            }
+        }
+    }
+
     /// A credential's value; `Ok(None)` when it isn't set.
     pub async fn get(&self, key: &str) -> Result<Option<String>> {
         match self {

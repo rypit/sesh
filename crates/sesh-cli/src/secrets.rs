@@ -610,7 +610,7 @@ fn self_healing(row: &Secret) -> bool {
     row.apply == Apply::RouterKey || row.name == "AGENT_*_API_KEY"
 }
 
-fn backup_hint(dir: &Path, key: &str) -> String {
+pub fn backup_hint(dir: &Path, key: &str) -> String {
     match newest_backup_with(dir, key) {
         Some(p) => format!(
             "Restore it from {}",
