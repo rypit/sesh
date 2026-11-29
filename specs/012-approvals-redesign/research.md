@@ -122,19 +122,25 @@ If the audit write fails, the outcome is `unknown: couldn't record the call`, an
 **Decision**: `approvals::gate` looks up the latest request for the fingerprint:
 - **`pending` and live:** "still waiting for the person (request <id>)". The status is 202, and no new notification is sent.
 - **`running`:** "the person approved it; it is running now". The status is 202.
-- **`done` within `hold_until`:**
-  - *outcome `done`:* the stored result, as the call's normal result, so a script sees what a direct call would have returned. The audit entry has outcome `allowed` and the reason "outcome of approval <id>; not run again".
+- **`done`, not yet delivered, within `hold_until`:** the gateway claims delivery with a compare-and-set (`UPDATE … SET delivered_at = $2 WHERE id = $1 AND delivered_at IS NULL`). Only the call that wins gets the outcome; any other identical call goes on as if the request were closed. The same update erases `args`, `fields`, `target` and `result` (FR-002).
+  - *outcome `done`:* the stored result, as the call's normal result, so a script sees what a direct call would have returned. The audit entry has outcome `allowed` and the reason "outcome of approval <id> delivered; not run again".
   - *`failed`, `refused` or `unknown`:* an error with the outcome text, status 409, audited as `refused` with the same reason form.
 - **`denied` within the TTL:** "denied", as today.
-- **Anything else** (expired, outside the window, or no request): a new request.
+- **Anything else** (delivered, expired, past `hold_until`, or no request): a new request, and the person is asked again.
 
-**Rationale**: FR-015 and FR-016. Returning the stored result unchanged keeps agents' code working. The audit reason keeps the eval and the household able to tell a replay from a run.
+**Rationale**: FR-015 and FR-016. Delivering once means a yes is never silently reused or silently refused: each action is either the one the person approved, or put in front of them again. Returning the stored result unchanged keeps agents' code working. The audit reason keeps the eval and the household able to tell a replay from a run.
 
-## R8. The outcome window and erasing
+**Alternatives**:
+- *Return the outcome to every identical call for 24 hours.* It protects against a model that re-checks in a loop, but a deliberate second send within the day is refused with "already done", and the person is never shown it.
+- *Tie the replay to the execution or the conversation.* Every turn is a new execution, so an execution id can't tell a check from a deliberate repeat. No conversation id reaches the gateway (the chat relay passes only the signed user; Hermes keeps one MCP connection).
 
-**Decision**: A new setting, `approval_outcome_hold_secs`, defaults to 86,400. The gateway runs a sweep at start and every 10 minutes:
+## R8. Keeping an undelivered outcome, and erasing
+
+**Decision**: A new setting, `approval_outcome_hold_secs`, defaults to 86,400: how long an outcome nobody has collected is kept. The gateway runs a sweep at start and every 10 minutes:
 - `pending` rows past `expires_at` become `expired`;
-- `args`, `fields`, `target` and `result` are set to NULL on rows that are `done` with `hold_until` passed.
+- `args`, `fields`, `target` and `result` are set to NULL on rows that are `done`, undelivered, with `hold_until` passed.
+
+Delivery (R7) erases them at once.
 
 A deny or an expiry (by the gate, by `decide` or by the sweep) erases those columns in the same update that changes the state.
 
@@ -146,7 +152,7 @@ The page of an erased request still shows the description, its state and the out
 
 **Decision**: The pending reply in `mcp.rs` reads:
 
-> "{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call again with the same arguments: it returns the result, and doesn't do it twice."
+> "{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."
 
 **Rationale**: FR-014. It also tells a small model it doesn't have to retry.
 
@@ -175,7 +181,7 @@ The page of an erased request still shows the description, its state and the out
 - **Stack tests:**
   - `google_docs_stack`, which has the fake Gmail, whose sent list counts sends independently of the gateway:
     - approve without the agent repeating, and the mail is sent once;
-    - three repeats, and it still ran once, with the stored result returned;
+    - three repeats: the first gets the stored result, the second is a new request (a new notification), the third finds it still waiting; the mail was sent once;
     - a forged body shows no planted text outside its box;
     - an agent removed before approval: nothing runs.
   - `secrets_stack`: the existing approval steps pass unchanged (FR-019).
@@ -185,6 +191,6 @@ The page of an erased request still shows the description, its state and the out
 ## R12. The ADR
 
 **Decision**: ADR 0018, "Approvals run the stored call", amends ADR 0007's decision 1. It moves "the gateway re-runs the call itself" from Alternatives to the decision, and answers ADR 0007's objection: the agent sees the result through a replay of the identical call. It records three limits:
-- deliberately sending the same message twice within the window is refused as "already done";
+- a model that keeps repeating a call after it has the outcome asks the person again each time, capped by the per-agent limits;
 - the browser target is matched on host, label and kind;
 - a small window remains between the browser check and the click.

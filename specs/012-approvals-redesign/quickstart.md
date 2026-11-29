@@ -20,7 +20,7 @@ In stub mode, the test:
 1. makes an agent ask to send a mail, and then never repeat it;
 2. approves on the page, the way a phone would;
 3. sees the fake Gmail receive the mail once, with the page reporting "Done: sent";
-4. repeats the identical call three times, and gets the stored result each time, with no new run in the audit log;
+4. repeats the identical call three times: the first repeat gets the stored result; the second is a new request, with a new notification; the third finds it still waiting. The fake Gmail still holds the mail once;
 5. asks with a mail body full of fake recipient lines and direction overrides, and finds the page shows none of them outside the body's box;
 6. removes an agent before approving its request, and sees nothing sent, with the page saying why.
 

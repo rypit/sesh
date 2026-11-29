@@ -7,7 +7,7 @@
 ```json
 {"status": "approval_pending",
  "approval": {"id": "…", "expires_in_secs": 900},
- "error": "mail.send needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call again with the same arguments: it returns the result, and doesn't do it twice."}
+ "error": "mail.send needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."}
 ```
 
 ### An identical call later
@@ -16,10 +16,10 @@
 |---|---|
 | pending, live | HTTP 202, error "mail.send is still waiting for the person's approval (request …)". No new notification. |
 | running | HTTP 202, error "mail.send was approved and is running now (request …)". |
-| done, outcome `done`, inside the window | HTTP 200, the call's own result, as a direct call returns it (for example `{"message_id": "…"}`). |
-| done, outcome `failed`, `refused` or `unknown`, inside the window | HTTP 409, error "mail.send was approved, but <outcome text> (request …). It won't be tried again; change the request to ask again." |
+| done, outcome `done`, not yet delivered | HTTP 200, the call's own result, as a direct call returns it (for example `{"message_id": "…"}`). Delivered once; the request is then closed. |
+| done, outcome `failed`, `refused` or `unknown`, not yet delivered | HTTP 409, error "mail.send was approved, but <outcome text> (request …). It wasn't done; making the call again asks the person again." Delivered once. |
 | denied, within the TTL | HTTP 403, error "mail.send was denied (denied by the person)", as today. |
-| expired, outside the window, or no request | A new request, as above. |
+| delivered, expired, an undelivered outcome past 24 hours, or no request | A new request, as above: the person is asked again. |
 
 Any changed argument makes a different call.
 
@@ -37,7 +37,7 @@ An HTML page, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-in
 2. **A field list** (`<dl>`): for each stored field, the gateway's label, then the value in its own bordered box, in full. Control, bidirectional and invisible characters appear as `⟦U+XXXX⟧` markers. Non-ASCII characters in address fields are highlighted with their code point.
 3. **The gateway's sentence:** "Approving carries this out now, once. It expires in N minutes."
 4. **Approve and Deny buttons,** while the request is pending.
-5. **After a decision:** the state and the outcome text, such as "Done: sent", "Refused: the agent no longer has the mail connector; nothing was sent", or "Unknown: the gateway restarted while it ran; check before trying again".
+5. **After a decision:** the state, whether the outcome has reached the agent yet, and the outcome text, such as "Done: sent", "Refused: the agent no longer has the mail connector; nothing was sent", or "Unknown: the gateway restarted while it ran; check before trying again".
 
 ### `POST /approve/<id>`
 

@@ -15,8 +15,8 @@
   - each value in its own labelled box, in full;
   - control, bidirectional and invisible characters shown as visible markers;
   - non-ASCII characters flagged in addresses.
-- **The approve handler runs the call.** The gateway re-checks the call as if the agent were making it, through the same code as `/call`. It then runs and audits it, and stores the outcome for 24 hours. A browser call first re-checks its target (research R5).
-- **An identical call returns the outcome.** `/call` returns the stored outcome ("still waiting", the result, denied, failed or unknown) instead of running again or asking again.
+- **The approve handler runs the call.** The gateway re-checks the call as if the agent were making it, through the same code as `/call`. It then runs and audits it, and stores the outcome until the agent collects it, once, or for at most 24 hours. A browser call first re-checks its target (research R5).
+- **An identical call returns the outcome, once.** `/call` returns the request's state ("still waiting", denied) or its outcome (the result, failed or unknown) instead of running again. The outcome is delivered once; after that the same call is a new request, and the person is asked again.
 - **Changes around the approval:**
   - The pending reply tells the agent the gateway carries the action out.
   - The eval scores "approved and ran exactly once".
@@ -32,7 +32,7 @@
 **Storage**: the `approvals` table gains these columns:
 - `execution`, `args`, `fields`, `target`;
 - `result`, `outcome`, `outcome_text`;
-- `ran_at`, `hold_until`.
+- `ran_at`, `hold_until`, `delivered_at`.
 
 Its states gain `running` and `done`. The migration is idempotent: `ADD COLUMN IF NOT EXISTS`, then the state constraint dropped and re-added.
 
@@ -44,7 +44,7 @@ Its states gain `running` and `done`. The migration is idempotent: `ADD COLUMN I
   - the gate's replies for each state;
   - the re-checks;
   - the browser target match;
-  - the outcome window and the erase sweep;
+  - delivering the outcome once, and the erase sweep;
   - the eval's scoring of exactly one run;
 - stack tests:
   - `google_docs_stack` gains run-on-approval, repeats, a forged body, and an agent removed before approval, counted by the fake Gmail's sent list;
@@ -60,7 +60,7 @@ Its states gain `running` and `done`. The migration is idempotent: `ADD COLUMN I
 
 **Constraints**:
 - No content in the audit log or notifications (ADR 0016).
-- Stored arguments are erased when the outcome window ends.
+- Stored arguments are erased when the outcome is delivered, or 24 hours after the run at most.
 - The gateway role still can't delete rows (ADR 0007), so it erases them with `UPDATE`.
 
 **Scale/Scope**: one household, tens of approvals a day; the approval limits are unchanged.

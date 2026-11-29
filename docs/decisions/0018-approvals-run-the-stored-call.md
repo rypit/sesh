@@ -24,30 +24,31 @@ ADR 0007 rejected having the gateway run the call itself, because "it would act 
    - The gateway then checks the call again, through the same code as `/call`: the agent exists and holds the connector, the scope comes from its current owner, and the method, schema, feeds pre-check and credentials all pass. Then it runs the call and audits it as an approved call ("approved <id>").
    - The outcome (done, refused, failed or unknown) is stored and shown on the page.
    - A request still *running* when the gateway starts becomes *unknown*. It is never re-run.
-4. **The agent sees the outcome by repeating the call.** An identical call returns the request's state, with no second run and no second notification:
+4. **The agent sees the outcome by repeating the call, once.** An identical call returns the request's state, with no second run and no second notification:
    - waiting, or running;
-   - the stored result, or the failure;
-   - denied.
+   - denied;
+   - the stored result, or the failure, delivered once.
 
-   It does so for 24 hours after the run (`approval_outcome_hold_secs`). The audit records the reply as "outcome of approval <id>; not run again".
+   Delivery is a compare-and-set, so only one call gets the outcome. After that the request is closed: an identical call is a new request, and the person is asked again. An outcome nobody collects is kept for at most 24 hours (`approval_outcome_hold_secs`). The audit records the delivery as "outcome of approval <id> delivered; not run again". An execution id can't do this job: every turn is a new execution, and no conversation id reaches the gateway.
 5. **A browser approval runs only on the page the person saw.** The live page's target must have the same site, label and kind at the same element number. Otherwise nothing runs, and the outcome says the page changed.
-6. **Stored arguments, fields, targets and results are erased** once the outcome window ends, or on denial or expiry. The gateway role still has no DELETE, so this is an `UPDATE`.
+6. **Stored arguments, fields, targets and results are erased** when the outcome is delivered, on denial or expiry, or when an undelivered outcome's 24 hours end. The gateway role still has no DELETE, so this is an `UPDATE`.
 
 ## Alternatives
 
 - **Keep the agent's repeat, and only fix the display.** The display fix alone stops the forgery. But a yes would still do nothing unless the model repeats the call exactly in time, which is the failure seen with small models.
+- **Return the outcome to every identical call for 24 hours.** It shields the person from a model that re-checks in a loop, but a deliberate second send that day is answered "already done", and the person is never shown it.
 - **Run on approval, and push the result to the agent.** sesh has no channel back into a finished execution or a closed chat turn. Returning the outcome on an identical call needs no new channel, and keeps scripts that already re-run working.
 - **Re-derive the shown text when the page loads.** The page could then drift from what was asked, and a browser target can't be re-derived once the page has changed.
 - **Strip invisible and direction characters, instead of marking them.** The person would then approve text different from what runs.
 
 ## Consequences
 
-- **What the person approves is what runs,** in full, and it runs on their yes. Agents no longer need to retry. Retries that do happen are answered, not repeated.
+- **What the person approves is what runs,** in full, and it runs on their yes. Agents no longer need to retry. A retry gets the outcome once; after that, the same call is put in front of the person again.
 - **The gateway now acts after the agent's execution has ended.** It does so only on the person's decision, and only after the same checks as `/call`. Scope and credentials are re-read at that moment. A request made before an owner change runs under the new owner's scope, or not at all.
 - **Accepted limits:**
-  - Deliberately sending the identical message twice within 24 hours is answered "already done". The agent must change it, or wait.
+  - A model that keeps repeating a call after it has the outcome asks the person again each time. Nothing runs without their yes, and the per-agent request limits cap it.
   - The browser match is on site, label and kind. A form whose fields changed under an unchanged button still counts as the same target.
   - A short window remains between the target check and the click, as it does for a direct call.
-- **Content stays longer than before.** The gateway's approvals table now holds the full arguments until the window ends. That table was already gateway-only (ADR 0007), and nothing new reaches the audit log or the notification.
+- **Content stays longer than before.** The gateway's approvals table now holds the full arguments until the outcome is delivered, or for at most 24 hours after the run. That table was already gateway-only (ADR 0007), and nothing new reaches the audit log or the notification.
 - **Unchanged:** the approval-before-effect ordering of the audit (issue #17's next item), which methods are gated, the approval page's listener, its secret and its limits.
 - **Documents:** the architecture's approvals section changes; the diagram doesn't, because no component or connection changes.

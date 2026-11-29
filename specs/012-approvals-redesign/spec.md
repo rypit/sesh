@@ -53,19 +53,20 @@ The person taps Approve, and the action happens then. The gateway runs the store
 
 ### User Story 3 - The agent learns what happened, and nothing runs twice (Priority: P1)
 
-When an agent asks for a gated action, it is told that the person has been asked, and that the gateway will carry the action out if they approve. If the agent later makes the same call, it gets the stored outcome ("sent", "denied", "failed: …", or "still waiting") rather than a second action or a second request to the person.
+When an agent asks for a gated action, it is told that the person has been asked, and that the gateway will carry the action out if they approve. If the agent later makes the same call, it gets the request's state ("still waiting", "denied") or, once, the outcome ("sent", "failed: …"), never a second action. Once the agent has been given the outcome, the request is closed: the same call after that is a new request, and the person is asked again.
 
 **Why this priority**: Running the call in the gateway must not let the old retry habit send a mail twice. The agent also needs a way to report the outcome truthfully. ADR 0007 rejected having the gateway run calls itself because the agent would never see the result; this closes that gap.
 
-**Independent Test**: In stub mode, an agent asks for a gated action, the person approves it and it runs, then the agent repeats the identical call three times. The action has happened once, and each repeat returns the stored outcome.
+**Independent Test**: In stub mode, an agent asks for a gated action, the person approves it and it runs, then the agent repeats the identical call three times. The first repeat returns the stored outcome. The second is a new request that the person is asked about, and the third finds it still waiting. The action has happened once.
 
 **Acceptance Scenarios**:
 
 1. **Given** a new gated call, **When** the agent makes it, **Then** it is told the action needs the person's approval, that the person has been asked, that the gateway carries it out on approval, and that making the same call again returns the outcome.
-2. **Given** an approved call that has run, **When** the agent makes the identical call again while the outcome is held, **Then** it receives the stored outcome and nothing runs again.
+2. **Given** an approved call that has run, **When** the agent makes the identical call again, **Then** it receives the stored outcome, once, and nothing runs again.
+6. **Given** an outcome already delivered to the agent, **When** the agent makes the identical call again (later that day, say, because the person wants it done again), **Then** it is a new request: the person is asked again, sees it in full, and only their new yes runs it.
 3. **Given** a pending request, **When** the agent makes the identical call again, **Then** it is told the request is still waiting, and the person is not asked again.
 4. **Given** a denied request, **When** the agent makes the identical call again, **Then** it is told the person denied it, as today.
-5. **Given** a held outcome, **When** the agent makes the same call with any argument changed, **Then** that is a new action, and the person is asked again.
+5. **Given** any earlier request, **When** the agent makes the same call with any argument changed, **Then** that is a new action, and the person is asked again.
 
 ---
 
@@ -106,11 +107,14 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 - **The agent is removed, or loses the connector, before approval:** nothing runs. The outcome says why, and the person sees it on the page.
 - **The agent's owner changes before approval:** the scope comes from the owner at run time. A call that the new scope doesn't allow is refused, not run under the old scope.
 - **Credentials are removed before approval:** nothing runs, and the outcome says the connector isn't set up.
-- **The upstream fails during the run** (mail server down): the outcome records the failure without the secret or the content. The gateway doesn't retry. A new identical call while the outcome is held returns the failure; after the outcome is gone, it asks the person again.
+- **The upstream fails during the run** (mail server down): the outcome records the failure without the secret or the content. The gateway doesn't retry. The next identical call returns the failure, once; a call after that asks the person again.
 - **The person approves after the request expired:** nothing runs, and the page says it expired, as today.
 - **The gateway restarts while a call is running:** the call is never run again. Its outcome reads "unknown: the gateway restarted while it ran". The person and the agent see that and can check the result themselves.
 - **The gateway restarts with a request approved but not yet run:** approving and running happen together, so this can't occur. Pending requests stay pending, as today.
-- **The person wants the same mail sent twice:** a second identical call within the outcome window returns "already sent". The agent must change something, such as the body, or wait until the window ends. This is recorded as an accepted limitation.
+- **The person wants the same mail sent twice:** once the agent has been told the first one was sent, the identical call is a new request. The person is asked again, and approving sends it again.
+- **A model that keeps repeating the call to check:** after it has been given the outcome once, each repeat is a new request, and the person is asked again. Nothing runs without their yes, and the per-agent request limits cap how often this happens (specs/004). This is recorded as an accepted cost.
+- **Two identical calls at the same moment, after a run:** exactly one receives the outcome; the other is a new request. Nothing runs twice.
+- **The agent never comes back for the outcome:** it is kept at most 24 hours, then erased; the page still shows it was done.
 - **A very large value:** methods already cap their argument sizes. The page shows everything up to those caps, scrolling within the value's box.
 - **The page itself fails to render a value** (an unexpected type, such as a nested object): it is shown as structured text in its own box, never interpreted.
 - **The approvals store or audit log is unavailable when the person approves:** the decision is recorded in the audit log before anything runs, so if either is unavailable, nothing runs. The page says the approval couldn't be carried out, and the request stays pending. (If the audit log fails only after the run, the outcome reads as unknown: FR-011.)
@@ -121,7 +125,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 
 **Storing the call**
 - **FR-001**: An approval request MUST hold the exact call: the agent, the connector, the method and every argument value. On approval, the call that runs MUST be the stored one, never one re-sent by the agent.
-- **FR-002**: Stored argument values MUST stay only in the gateway's approvals store. They MUST NOT go into notifications or the audit log (ADR 0016). They MUST be erased in the same step that denies or expires a request, and within 10 minutes of its outcome window ending.
+- **FR-002**: Stored argument values MUST stay only in the gateway's approvals store. They MUST NOT go into notifications or the audit log (ADR 0016). They MUST be erased in the same step that denies or expires a request, in the same step that delivers its outcome to the agent, and within 10 minutes of an undelivered outcome's window ending.
 
 **Showing the call**
 - **FR-003**: The approval page MUST show every argument value in full, with no truncation, up to the method's own size limits.
@@ -142,9 +146,9 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 - **FR-014**: A new gated call MUST return "approval pending", with the request id and wording that says the gateway carries the action out if the person approves, and that making the same call again returns the outcome.
 - **FR-015**: An identical call (same agent, connector, method and arguments) MUST return, without running anything or asking the person again:
   - "still waiting" while the request is pending;
-  - the stored outcome once it ran;
+  - the stored outcome, to the first identical call after the run only;
   - "denied" once denied, as today.
-- **FR-016**: The outcome of a run MUST be held for 24 hours by default (operator-configurable). After that, an identical call is a new request.
+- **FR-016**: Once the outcome has been delivered, an identical call MUST be a new request, and the person MUST be asked again. Delivery MUST happen at most once per request, even for simultaneous calls. An outcome not yet delivered MUST be kept for at most 24 hours by default (operator-configurable); after that it is erased, and an identical call is a new request.
 - **FR-017**: A call with any argument changed MUST be treated as a new request, as today.
 
 **Browser approvals**
@@ -167,7 +171,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
   - for a browser call, the target as shown;
   - the outcome (done, refused, failed or unknown) and its text;
   - the time it ran;
-  - how long the outcome is held.
+  - whether and when the outcome was delivered to the agent, and until when an undelivered outcome is kept.
 
   States gain *running* and *done*. Approving moves a request straight from *pending* to *running*; *approved* and *used* remain only on requests made before this feature.
 - **Key fields** (new): per gated method, which arguments are shown first and how each is labelled.
@@ -179,7 +183,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 
 - **SC-001**: For every gated method, a value at the method's size limit is shown in full on the approval page: 100% of its characters, 0 cut.
 - **SC-002**: In a set of at least 20 crafted values (fake headers, fake footers, markup, line-break tricks, direction overrides, invisible characters), no agent-supplied text appears outside its own value's area, and none is interpreted as markup.
-- **SC-003**: An approved action happens exactly once in 100% of test runs where the agent repeats the call 0, 1 or 3 times.
+- **SC-003**: An approved action happens exactly once per yes in 100% of test runs where the agent repeats the call 0, 1 or 3 times. No repeat runs it without a fresh approval.
 - **SC-004**: After the person taps Approve, the action starts within 2 seconds, not counting the upstream service's own time.
 - **SC-005**: An approved call whose agent, connector, scope, method, arguments or credentials no longer pass the checks never runs, in 100% of the negative tests.
 - **SC-006**: A browser approval whose page changed never runs, in 100% of the negative tests.
@@ -188,7 +192,8 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 ## Assumptions
 
 - **Running on approval is safe because the gateway re-checks everything.** The same checks gate the run as gate an agent's call, so this adds no new path around the gateway's scoping (constitution II and IV). The ADR records it as an amendment to ADR 0007.
-- **The outcome window is 24 hours.** It is long enough for a slow conversation to come back to the action, and short enough that stored content doesn't linger. Its length is a setting.
+- **The outcome goes to the agent once, then the request closes.** That keeps every action behind a yes, with no silent "already done", at the cost of a repeated check asking the person again. An undelivered outcome is kept up to 24 hours: long enough for a slow conversation to come back, short enough that content doesn't linger. Its length is a setting.
+- **The browser's remembered first-login approval is unchanged** (specs/010): once the person approves logging in to a site with their stored login, later logins to that site don't ask again until the gateway restarts. It covers only the login, never a submit or an upload.
 - **The browser check uses what the page already reports:** the site, the element's label and kind, and its number on the page. A form whose fields changed but whose button kept its label still counts as the same target. That limit is recorded in the ADR.
 - **The approval page is still the person's only control** (specs/004). Approve stays a tap on the page, never in the notification.
 - **The audit-before-effect change is separate** (#17's second item). This feature audits the run in the same order as today: after the call.

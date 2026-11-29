@@ -17,14 +17,15 @@ The `approvals` table in the gateway database (specs/004, extended):
 | decided_at | bigint | When the person decided. |
 | used_at | bigint | Old rows only. |
 | **execution** | text, nullable | The execution that asked. The run's audit entry uses it. |
-| **args** | jsonb, nullable | The exact arguments. Erased at the end of the window (R8). |
+| **args** | jsonb, nullable | The exact arguments. Erased on delivery, denial or expiry, or when an undelivered outcome's `hold_until` passes (R7, R8). |
 | **fields** | jsonb, nullable | `[[label, value, kind], …]`, as shown to the person. Erased with `args`. |
 | **target** | jsonb, nullable | Browser only: `{host, label, kind, n}` or `{site}`. Erased with `args`. |
 | **ran_at** | bigint, nullable | When the run started. |
 | **outcome** | text, nullable | `done`, `refused`, `failed` or `unknown`. |
 | **outcome_text** | text, nullable | What the person and the agent read, with no secret and no content beyond the connector's own confirmation. |
 | **result** | jsonb, nullable | The run's result, cut to `max_result_bytes`. Erased with `args`. |
-| **hold_until** | bigint, nullable | `ran_at` plus `approval_outcome_hold_secs`. |
+| **hold_until** | bigint, nullable | `ran_at` plus `approval_outcome_hold_secs`: until when an undelivered outcome is kept. |
+| **delivered_at** | bigint, nullable | When the outcome was given to the agent. Set once, by a compare-and-set; the request is closed from then on. |
 
 ### State transitions
 
@@ -37,6 +38,7 @@ pending ──approve (compare-and-set)──▶ running ──run finished─�
 ```
 
 - Only `pending → running` starts a run, and only the update that wins starts it.
+- A `done` request's outcome is delivered at most once: setting `delivered_at` is a compare-and-set. A delivered request answers no identical call; that call is a new request.
 - `done`, `denied` and `expired` are final.
 - The sweep never changes a state, apart from `pending → expired`. It only erases `args`, `fields`, `target` and `result`.
 - Every move to `denied` or `expired` erases those columns in the same update.
@@ -63,7 +65,7 @@ Each gated method declares its key fields, and a unit test checks every gated me
 
 | Setting | Default | Notes |
 |---|---|---|
-| `approval_outcome_hold_secs` | 86400 | How long an outcome answers an identical call. It must be at least `approval_ttl_secs`. |
+| `approval_outcome_hold_secs` | 86400 | How long an outcome nobody has collected is kept. It must be at least `approval_ttl_secs`. |
 
 ## Audit entry (unchanged form)
 
@@ -72,4 +74,4 @@ Each gated method declares its key fields, and a unit test checks every gated me
 | The person's decision | as today | as today: `approval <id> approved` or `approval <id> denied` |
 | The approved run | `allowed`, or `failed` | `approved <id>; credential …; owner …`, as an approved re-run's today |
 | A run refused by the re-check | `refused` | `approved <id>, not run: <check>` |
-| A replay of the outcome | `allowed` or `refused` | `outcome of approval <id>; not run again` |
+| The outcome delivered to an identical call | `allowed` or `refused` | `outcome of approval <id> delivered; not run again` |

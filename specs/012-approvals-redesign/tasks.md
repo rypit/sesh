@@ -11,7 +11,7 @@ description: "Task list for feature 012: approvals redesign"
 ## Phase 1: Setup
 
 - [ ] T001 Migration in `deploy/postgres/gateway.sql`:
-  - add the new `approvals` columns per data-model.md `Approval request.execution`, `.args`, `.fields`, `.target`, `.ran_at`, `.outcome`, `.outcome_text`, `.result` and `.hold_until` (`ADD COLUMN IF NOT EXISTS`);
+  - add the new `approvals` columns per data-model.md `Approval request.execution`, `.args`, `.fields`, `.target`, `.ran_at`, `.outcome`, `.outcome_text`, `.result`, `.hold_until` and `.delivered_at` (`ADD COLUMN IF NOT EXISTS`);
   - replace the `state` check with data-model.md `Approval request.state` (`DROP CONSTRAINT IF EXISTS`, then add the new one);
   - add an `outcome` check per data-model.md `Approval request.outcome`.
 
@@ -22,14 +22,15 @@ description: "Task list for feature 012: approvals redesign"
 ## Phase 2: Foundational (the stored call and its states)
 
 - [ ] T004 Unit tests, then `Request` in `crates/sesh-gateway/src/approvals/mod.rs`:
-  - gains the fields in data-model.md `Approval request` (`execution`, `args`, `fields`, `target`, `ran_at`, `outcome`, `outcome_text`, `result`, `hold_until`);
+  - gains the fields in data-model.md `Approval request` (`execution`, `args`, `fields`, `target`, `ran_at`, `outcome`, `outcome_text`, `result`, `hold_until`, `delivered_at`);
   - `can_move` allows exactly the transitions in data-model.md "State transitions";
   - the Postgres and memory stores read and write the new columns.
 - [ ] T005 Unit tests, then the store's new operations in `approvals/mod.rs`:
   - `start_run(id, at)`: a compare-and-set from `pending` to `running`; true only for the winner. Tested with two concurrent callers.
   - `finish_run(id, outcome, text, result, hold_until)`: `running → done`.
+  - `deliver(id, at)`: a compare-and-set on data-model.md `Approval request.delivered_at` (set only where it is NULL). True only for the winner. The same update erases `args`, `fields`, `target` and `result`. Tested with two concurrent callers.
   - `recover_running(at)`: every `running` row becomes `done` with outcome `unknown` and the text "the gateway restarted while it ran" (research.md R2).
-  - `sweep(at)`: `pending` rows past expiry become `expired`. `args`, `fields`, `target` and `result` are set to NULL on rows that are done with `hold_until` passed (research.md R8). Nothing is deleted.
+  - `sweep(at)`: `pending` rows past expiry become `expired`. `args`, `fields`, `target` and `result` are set to NULL on rows that are done, undelivered, with `hold_until` passed (research.md R8). Nothing is deleted.
   - Every move to `denied` or `expired`, in `transition`, the gate, `decide` or the sweep, erases `args`, `fields`, `target` and `result` in the same update (data-model.md "State transitions"). A unit test checks each path.
 - [ ] T006 Unit tests, then `key_fields` and `done_word` on `MethodDescriptor` in `crates/sesh-core/src/lib.rs`, per data-model.md `Key field.arg`, `.label` and `.kind`, and `MethodDescriptor.done_word` (serde defaults: empty, and none). `crates/sesh-gateway/src/connectors/mod.rs` `method()` gains a variant that takes them. Every gated method declares its key fields per the table in research.md R3:
   - `crates/sesh-gateway/src/connectors/google.rs`: mail send, calendar create;
@@ -125,23 +126,24 @@ description: "Task list for feature 012: approvals redesign"
 
 ## Phase 5: US3, the agent learns what happened, and nothing runs twice (P1)
 
-**Goal**: An identical call returns the request's state or outcome, never a second run or a second notification.
+**Goal**: An identical call returns the request's state, or its outcome once; it never runs a second time without a new yes.
 
-**Independent test**: After an approved run, three identical calls each return the stored result, and the upstream saw one act.
+**Independent test**: After an approved run, the first identical call returns the stored result, the next asks the person again, and the mail was sent once until they approve again.
 
 - [ ] T018 [US3] Unit tests, then `approvals::gate`'s replies for an identical call, per contracts/approvals.md "An identical call later" and research.md R7:
   - pending: "still waiting", and no new notification;
   - running: "running now";
-  - done, outcome `done`, inside the window: the stored result;
-  - done, any other outcome, inside the window: 409 with the outcome text;
+  - done, outcome `done`, not yet delivered: `deliver` wins, and the stored result is returned;
+  - done, any other outcome, not yet delivered: `deliver` wins, and 409 with the outcome text;
+  - done and delivered, or `deliver` lost to another call: a new request, with a new notification;
   - denied within the TTL: as today;
-  - outside the window: a new request.
+  - an undelivered outcome past `hold_until`: a new request.
 
-  `Gate` gains `Outcome(Request)`, and `calls.rs` `gate` turns it into the reply, with the audit reason `outcome of approval <id>; not run again` (data-model.md "Audit entry").
+  `Gate` gains `Outcome(Request)`, and `calls.rs` `gate` turns it into the reply, with the audit reason `outcome of approval <id> delivered; not run again` (data-model.md "Audit entry").
 
   The existing deny, expiry, channel-failure and limit tests in `approvals/mod.rs` must pass unchanged (FR-019).
 - [ ] T019 [P] [US3] The pending wording in `crates/sesh-gateway/src/mcp.rs`, per research.md R9, with its unit test updated.
-- [ ] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times: each returns the stored result, the fake Gmail's sent list still holds the message once, and the audit has three "not run again" rows. A call with one argument changed asks the person again.
+- [ ] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times. The first repeat returns the stored result, and the audit has one "delivered; not run again" row. The second is a new request: a new notification arrives, and the page shows the mail in full. The third finds that request still waiting. The fake Gmail's sent list still holds the message once. Approving the new request sends it a second time (the person wanted it again). A call with one argument changed asks the person again.
 
 ## Phase 6: US4, a browser approval runs only on the page the person saw (P2)
 
