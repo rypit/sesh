@@ -377,7 +377,8 @@ impl Fake {
                 ok(json!({"id": v["id"]}))
             }
             ("GET", "/v1/people:searchContacts")
-                if q.get("query").is_some_and(|x| x.to_lowercase().contains("vet")) =>
+                if q.get("query")
+                    .is_some_and(|x| x.to_lowercase().contains("vet")) =>
             {
                 ok(json!({"results": [
                     {"person": {"names": [{"displayName": INJECTED_CONTACT}], "emailAddresses": [{"value": "brindle-vet@example.org"}]}}

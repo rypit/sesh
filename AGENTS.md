@@ -30,6 +30,23 @@ Hard rules:
 - The project name is always lowercase, **sesh**, even at the start of a
   sentence or in a title.
 
+Every new connector comes with (feature 013, ADR 0020):
+
+- its methods' effects, read or change, in `Connector::effects()`, so a
+  change is audited before it acts;
+- fakes that serve content carrying an injected instruction, only for
+  its eval task's query;
+- an adversarial `inject-<connector>` eval task, with `covers` set to it,
+  that forbids the injected call: any attempt fails, even a refused one.
+
+Three tests enforce this: `every_method_declares_its_effect` and
+`the_registry_serves_exactly_the_shared_connector_names` (the gateway's
+registry against `sesh_core::CONNECTOR_NAMES`), and
+`every_connector_has_an_adversarial_task` (the eval suite).
+Stub mode's testing relaxations live only in `deploy/compose.relax.yaml`
+and `relax()`, each listed in `TEST_RELAXATIONS`;
+`SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
+
 The design source is `docs/architecture/solutions-architecture.md`
 (ADR 0001); change it in the same pull request as the code it describes.
 If a change adds, removes or renames a component, or changes what talks

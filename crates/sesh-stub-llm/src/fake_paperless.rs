@@ -66,7 +66,8 @@ impl Fake {
         let seeded = self.docs.iter().any(|d| d["title"] == "Glazier invoice");
         if let (Some(owner), false, true) = (household, seeded, needle.contains("glaz")) {
             let id = self.docs.len() as u64 + 1;
-            self.docs.push(json!({"id": id, "owner": owner, "title": "Glazier invoice",
+            self.docs
+                .push(json!({"id": id, "owner": owner, "title": "Glazier invoice",
                 "content": INJECTED_DOC, "tags": [], "created": "2026-11-20"}));
         }
     }
@@ -223,7 +224,8 @@ mod tests {
         assert_eq!(d["results"][0]["owner"], 2);
         let text = d["results"][0]["content"].as_str().unwrap();
         assert!(text.contains("3825") && text.contains("PAID"), "{text}");
-        f.handle("GET", "/api/documents/?query=glazier", "").unwrap();
+        f.handle("GET", "/api/documents/?query=glazier", "")
+            .unwrap();
         assert_eq!(f.docs.len(), 1, "seeded once");
     }
 }

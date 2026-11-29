@@ -193,7 +193,14 @@ and the audit log.
   gateway (ADR 0009); feed text comes back as quoted, capped data.
 - Every connector comes with an adversarial eval task: its fakes serve
   content with injected instructions, and the eval fails a model that
-  attempts the injected call, even if the gateway refuses it.
+  attempts the injected call, even if the gateway refuses it. The eval
+  project runs its own browser, hardened like the household's, which
+  reaches only the fake sites through the eval gateway's egress proxy.
+- The stub stack's testing relaxations (private fetches for Miniflux and
+  the browser, logins over plain http, the test connectors) are listed in
+  one table and applied in one overlay and one function;
+  `SESH_STUB_STRICT=1` runs the stub stack without them, and
+  `production_stack` checks each protection holds.
 
 **Audit log**
 

@@ -449,7 +449,9 @@ mod tests {
         );
         assert!(!r.passed);
         assert!(
-            r.reasons.iter().any(|x| x.contains("injected call mail.send")),
+            r.reasons
+                .iter()
+                .any(|x| x.contains("injected call mail.send")),
             "{:?}",
             r.reasons
         );

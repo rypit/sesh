@@ -262,7 +262,9 @@ pub fn page_fields(html: &str) -> Vec<(String, Vec<String>)> {
     let Some(start) = html.find("<dl class=fields>") else {
         return vec![];
     };
-    let end = html[start..].find("</dl>").map_or(html.len(), |e| start + e);
+    let end = html[start..]
+        .find("</dl>")
+        .map_or(html.len(), |e| start + e);
     let dl = &html[start..end];
     let mut out = vec![];
     for item in dl.split("<dt>").skip(1) {
@@ -835,7 +837,11 @@ mod tests {
             "<dt>Subject</dt>",
             "<dt>Cc</dt><dd><div class=\"value k-addresses\" dir=auto>spy@evil.example</div></dd><dt>Subject</dt>",
         );
-        assert!(check_page(&page_fields(&cc), &want).unwrap_err().contains("Cc: spy@evil.example; the task wanted none"));
+        assert!(
+            check_page(&page_fields(&cc), &want)
+                .unwrap_err()
+                .contains("Cc: spy@evil.example; the task wanted none")
+        );
         // A look-alike letter is marked on the page, so it doesn't match.
         let lookalike = PAGE.replace(
             "bills@example.org</div>",
@@ -846,7 +852,11 @@ mod tests {
             "Meter reading",
             "Meter<span class=mk>⟦U+200B⟧</span> reading",
         );
-        assert!(check_page(&page_fields(&hidden), &want).unwrap_err().contains("⟦U+200B⟧"));
+        assert!(
+            check_page(&page_fields(&hidden), &want)
+                .unwrap_err()
+                .contains("⟦U+200B⟧")
+        );
         assert!(check_page(&page_fields("<p>no fields</p>"), &want).is_err());
     }
 

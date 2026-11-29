@@ -63,6 +63,10 @@ impl Stack {
             .arg(c.join("compose.yaml"))
             .arg("-f")
             .arg(c.join("compose.stub.yaml"));
+        // The testing relaxations, unless the stack is strict (specs/013).
+        if c.join("compose.relax.yaml").exists() {
+            cmd.arg("-f").arg(c.join("compose.relax.yaml"));
+        }
         if c.join("generated.yaml").exists() {
             cmd.arg("-f").arg(c.join("generated.yaml"));
         }
