@@ -496,6 +496,11 @@ configuration.
 
 **Other gateway parts**
 
+- **Connectors:** each one implements the gateway's `Connector` trait:
+  its descriptors, how it runs a call, and the safety hooks it needs
+  (a per-call approval gate, a pre-check, a check before an approved
+  run, whether it reaches an owner's data). The gateway's call path
+  reaches connectors only through that trait (ADR 0019).
 - **Approval engine:** a gated call stops and the person gets an ntfy
   message with a one-time approve/deny link. Once they approve, the
   gateway runs the stored call once, and an identical call returns its
