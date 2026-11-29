@@ -23,7 +23,7 @@
 | `WEBUI_JWT_SECRET` | Open WebUI (signs the user header) and the gateway's chat listener | Both are recreated. Chats in flight are cut. | rotate, signs out |
 | `WEBUI_ADMIN_PASSWORD` | Open WebUI's admin account (set from the environment only when the account is first made) | Changed through Open WebUI's own password-change call, signed in with the old value, then saved. The call goes through a new module, `crates/sesh-cli/src/webui.rs`, the CLI's only route to Open WebUI's API (R5). | rotate |
 | `INFISICAL_ENCRYPTION_KEY` | Infisical (its root encryption key) | Never rotated. | keep |
-| `INFISICAL_AUTH_SECRET` | Infisical (signs sessions, machine tokens and the bootstrap's admin token) | Never rotated: a new value makes `INFISICAL_ADMIN_TOKEN` unusable, and Infisical can't issue that again. `rotation_stack` found this; the plan first had it as rotate, signs out. | keep |
+| `INFISICAL_AUTH_SECRET` | Infisical (signs sessions, machine tokens and the bootstrap's admin token) | Infisical is recreated, and the gateway signs in again. A new value voids the bootstrap's admin token, which can't be issued again (`rotation_stack` found this), so sesh signs in as the admin with its own login (R4a) and the rotation refuses until it has one. | rotate, signs out |
 | `INFISICAL_SETUP_TOKEN`, `INFISICAL_ADMIN_PASSWORD`, `INFISICAL_ADMIN_TOKEN` | Infisical's one-time bootstrap, and its admin account | Not rotated by sesh: the admin's password is changed in Infisical's own UI, and the admin token isn't reissued by the bootstrap. | setup only |
 | `INFISICAL_GATEWAY_CLIENT_SECRET` (and its id, R4) | the gateway | Infisical issues a new client secret, the gateway is recreated with it and checked, then the old one is revoked (FR-012). | rotate |
 | `NTFY_GATEWAY_PASSWORD` | ntfy (hashed in its config) and the gateway | The ntfy config is rewritten, then ntfy and the gateway are recreated. | rotate |
@@ -105,6 +105,17 @@
   - its client secrets: `GET` and `POST …/client-secrets`, and `POST …/client-secrets/{id}/revoke`.
 
 **Rationale**: FR-001 to FR-004. With every value saved as it arrives, and every step able to find what it would create, any failure point resumes cleanly.
+
+## R4a. sesh's own admin login for the secret store
+
+**Decision**:
+- **The problem:** the bootstrap's admin token is signed with `INFISICAL_AUTH_SECRET`, so a new auth secret makes it unusable, and Infisical won't issue another.
+- **What sesh does:** while that token still works, `sesh up` gives the bootstrap's admin identity a universal-auth login and saves it (`INFISICAL_ADMIN_IDENTITY_ID`, `INFISICAL_ADMIN_CLIENT_ID`, `INFISICAL_ADMIN_CLIENT_SECRET`). Infisical keeps the client secret hashed in its database, so a new auth secret leaves it valid.
+- **Every admin call** fetches a fresh token with that login, and falls back to the bootstrap token only on an install that doesn't have the login yet.
+- **Existing installs** get the login on their next `sesh up`, finding the admin identity among the organisation's identities. No data changes, and nothing is migrated.
+- **If the login can't be made,** `sesh up` warns, and rotating `INFISICAL_AUTH_SECRET` refuses until it has been made.
+
+**Rationale**: it makes the auth secret rotatable. Only the encryption key, which encrypts stored data, stays keep.
 
 ## R5. Admin passwords of adopted services go through their one module
 

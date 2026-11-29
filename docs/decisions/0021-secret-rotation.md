@@ -19,7 +19,7 @@ Changing a password by hand is also error-prone. Several services keep their adm
 1. **One table, `SECRETS`, names every secret sesh writes:** its class, the services that read it, how a new value is applied, and its purpose. Tests tie it to the Compose files and to every key sesh writes. There are four classes:
    - **rotate:** sesh changes it everywhere and recreates its readers;
    - **rotate, signs out:** the same, but sessions or a phone must sign in again, so the operator confirms with `--yes`;
-   - **keep:** never rotated, because it encrypts stored data (`INFISICAL_ENCRYPTION_KEY` and `LITELLM_SALT_KEY`), or signs something that can't be issued again (`INFISICAL_AUTH_SECRET`, which signs the admin token);
+   - **keep:** never rotated, because it encrypts stored data (`INFISICAL_ENCRYPTION_KEY` and `LITELLM_SALT_KEY`);
    - **setup only:** used once at setup, or changed only in the service's own settings.
 2. **The router's master key is split.** `LITELLM_SALT_KEY` (keep) now encrypts what LiteLLM stores, so the master key can be rotated. An existing install's salt key is set to its current master key, so nothing it encrypted is lost. A key filled this way is a **derived** key.
 3. **`sesh up` never regenerates a lost key.** `secrets-meta.toml` records every key an install has, as names and times, never values. On a stack with data:
@@ -29,6 +29,7 @@ Changing a password by hand is also error-prone. Several services keep their adm
 4. **Setup resumes.** Each value Infisical returns is saved before the next call. A rerun skips each saved step, reads universal auth before enabling it, and treats "already a member" as done. A lost admin token stops `sesh up` with two ways out:
    - restore the newest backup;
    - `sesh secret reset-store --yes`, which deletes every stored credential and says so.
+4a. **sesh has its own admin login for the secret store.** It is universal auth on the setup's admin identity, made by `sesh up` while the setup's token still works. Admin tokens are fetched with it on demand. A new `INFISICAL_AUTH_SECRET` voids the setup's token but not this login, so the auth secret can be rotated. Only the encryption key can't, and nothing is migrated.
 5. **Rotation is one secret, end to end:** `sesh secret rotate <NAME>`.
    1. Refuse unless the stack is up.
    2. Take the lock.

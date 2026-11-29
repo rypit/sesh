@@ -47,6 +47,11 @@ These are the values in `secrets.env`, in the order they are saved:
 5. `INFISICAL_GATEWAY_CLIENT_SECRET` and `INFISICAL_GATEWAY_CLIENT_SECRET_ID` (new);
 6. the project membership, which saves no value (only "done" is implied, by the next run finding it).
 
+Then, on every `sesh up` until it exists, sesh's own admin login (research R4a):
+
+7. `INFISICAL_ADMIN_IDENTITY_ID`, from the bootstrap (or the organisation's identities, on an older install);
+8. `INFISICAL_ADMIN_CLIENT_ID` and `INFISICAL_ADMIN_CLIENT_SECRET`.
+
 Setup is complete when step 5's values exist and the membership was confirmed. Every step is resumable from the values saved before it.
 
 ## Stack has data (the up guard)

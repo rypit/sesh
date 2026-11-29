@@ -106,6 +106,9 @@ fn signs_out_whom(key: &str) -> String {
         }
         "WEBUI_SECRET_KEY" => "everyone signed in to the chat".into(),
         "WEBUI_JWT_SECRET" => "chats in progress".into(),
+        "INFISICAL_AUTH_SECRET" => {
+            "the secret store's sessions (sesh and the gateway sign in again)".into()
+        }
         "PAPERLESS_SECRET_KEY" => "Paperless's web sessions".into(),
         _ => "current sessions".into(),
     }
@@ -295,6 +298,11 @@ fn check(
                 );
             }
             lines.push("checked gateway: still signs in to the secret store".into());
+            // And sesh still signs in as the admin, with its own login.
+            if s.get(secrets::INFISICAL_ADMIN_CLIENT_SECRET).is_some() {
+                crate::infisical::admin_token(ctx.http, s)?;
+                lines.push("checked infisical: sesh still signs in as the admin".into());
+            }
         }
         _ => {}
     }
@@ -326,9 +334,8 @@ fn retire(
             Ok(Some(format!("deleted the old {key} from the router")))
         }
         Apply::InfisicalClientSecret => {
-            let admin = s
-                .get(secrets::INFISICAL_ADMIN_TOKEN)
-                .context("INFISICAL_ADMIN_TOKEN is missing; the old login can't be revoked")?;
+            let admin = crate::infisical::admin_token(ctx.http, s)?;
+            let admin = admin.as_str();
             let identity = crate::infisical::gateway_identity(ctx.http, s)?;
             let keep = s
                 .get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET_ID)
@@ -383,6 +390,13 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
         }
         _ => {}
     }
+    // A new auth secret voids the setup's admin token: only safe once
+    // sesh has its own admin login, which `sesh up` makes.
+    if key == "INFISICAL_AUTH_SECRET" && s.get(secrets::INFISICAL_ADMIN_CLIENT_SECRET).is_none() {
+        return Err(refuse(
+            "INFISICAL_AUTH_SECRET can't be rotated until sesh has its own admin login for the secret store; run sesh up first",
+        ));
+    }
     if row.name.contains('*') && s.get(key).is_none() {
         return Err(refuse(format!("there's no {key} in secrets.env")));
     }
@@ -410,9 +424,8 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
         // Apply first; nothing is saved until it worked.
         let (new, extra) = match row.apply {
             Apply::InfisicalClientSecret => {
-                let admin = s
-                    .get(secrets::INFISICAL_ADMIN_TOKEN)
-                    .context("INFISICAL_ADMIN_TOKEN is missing; a new login can't be issued")?;
+                let admin = crate::infisical::admin_token(ctx.http, &s)?;
+                let admin = admin.as_str();
                 let identity = crate::infisical::gateway_identity(ctx.http, &s)?;
                 let (secret, id) = crate::infisical::new_client_secret(ctx.http, admin, &identity)?;
                 (
@@ -492,8 +505,11 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
 }
 
 /// The Infisical setup values `reset-store` clears.
-const STORE_SETUP_KEYS: [&str; 7] = [
+const STORE_SETUP_KEYS: [&str; 10] = [
     secrets::INFISICAL_ADMIN_TOKEN,
+    secrets::INFISICAL_ADMIN_IDENTITY_ID,
+    secrets::INFISICAL_ADMIN_CLIENT_ID,
+    secrets::INFISICAL_ADMIN_CLIENT_SECRET,
     secrets::INFISICAL_ORG_ID,
     secrets::INFISICAL_PROJECT_ID,
     secrets::INFISICAL_GATEWAY_IDENTITY_ID,
@@ -635,6 +651,8 @@ mod tests {
             !dir.join(secrets::LOCK_FILE).exists(),
             "refused before the lock"
         );
+        let m = refusal(rotate(&ctx, "INFISICAL_AUTH_SECRET", true, false).unwrap_err());
+        assert!(m.contains("until sesh has its own admin login"), "{m}");
         let m = refusal(rotate(&ctx, "NTFY_PASSWORD_ZED", true, false).unwrap_err());
         assert!(m.contains("no NTFY_PASSWORD_ZED"), "{m}");
     }

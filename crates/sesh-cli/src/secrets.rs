@@ -260,17 +260,14 @@ pub const SECRETS: &[Secret] = &[
             "encrypts every credential in the secret store",
         )
     },
-    // Keep, not signs-out: it also signs the admin token, which the
-    // store's setup can't issue again (found by rotation_stack).
-    Secret {
-        class: Class::Keep,
-        apply: Apply::Nothing,
-        ..rotate(
-            "INFISICAL_AUTH_SECRET",
-            &["infisical"],
-            "signs the secret store's admin token, which can't be issued again",
-        )
-    },
+    // It also signs the setup's admin token, so sesh signs in as the
+    // admin with its own login instead (INFISICAL_ADMIN_CLIENT_*), which
+    // a new value doesn't touch.
+    signs_out(
+        "INFISICAL_AUTH_SECRET",
+        &["infisical"],
+        "signs the secret store's sessions and tokens",
+    ),
     Secret {
         generated: true,
         readers: &["infisical"],
@@ -297,6 +294,21 @@ pub const SECRETS: &[Secret] = &[
         "INFISICAL_ORG_ID",
         "the secret store's organisation",
         SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_IDENTITY_ID",
+        "the secret store's admin identity",
+        SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_CLIENT_ID",
+        "sesh's own admin login id for the secret store",
+        SET_BY_SETUP,
+    ),
+    setup_only(
+        "INFISICAL_ADMIN_CLIENT_SECRET",
+        "sesh's own admin login for the secret store, which survives a new INFISICAL_AUTH_SECRET",
+        "nowhere: setup makes it; `sesh secret reset-store --yes` starts again",
     ),
     Secret {
         readers: &["gateway"],
@@ -413,6 +425,12 @@ pub const INFISICAL_PROJECT_ID: &str = "INFISICAL_PROJECT_ID";
 pub const INFISICAL_GATEWAY_CLIENT_ID: &str = "INFISICAL_GATEWAY_CLIENT_ID";
 pub const INFISICAL_GATEWAY_CLIENT_SECRET: &str = "INFISICAL_GATEWAY_CLIENT_SECRET";
 pub const INFISICAL_ORG_ID: &str = "INFISICAL_ORG_ID";
+/// sesh's own admin login (universal auth on the setup's admin identity):
+/// its tokens are fetched on demand, so a new `INFISICAL_AUTH_SECRET`,
+/// which voids the setup's admin token, leaves admin access working.
+pub const INFISICAL_ADMIN_IDENTITY_ID: &str = "INFISICAL_ADMIN_IDENTITY_ID";
+pub const INFISICAL_ADMIN_CLIENT_ID: &str = "INFISICAL_ADMIN_CLIENT_ID";
+pub const INFISICAL_ADMIN_CLIENT_SECRET: &str = "INFISICAL_ADMIN_CLIENT_SECRET";
 /// Saved since specs/014, so setup resumes and rotation can revoke.
 pub const INFISICAL_GATEWAY_IDENTITY_ID: &str = "INFISICAL_GATEWAY_IDENTITY_ID";
 pub const INFISICAL_GATEWAY_CLIENT_SECRET_ID: &str = "INFISICAL_GATEWAY_CLIENT_SECRET_ID";
@@ -1049,6 +1067,9 @@ mod tests {
                 INFISICAL_ORG_ID,
                 INFISICAL_GATEWAY_IDENTITY_ID,
                 INFISICAL_GATEWAY_CLIENT_SECRET_ID,
+                INFISICAL_ADMIN_IDENTITY_ID,
+                INFISICAL_ADMIN_CLIENT_ID,
+                INFISICAL_ADMIN_CLIENT_SECRET,
             ]
             .map(str::to_string),
         );

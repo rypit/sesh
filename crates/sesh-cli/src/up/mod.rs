@@ -313,6 +313,19 @@ impl<'a> Up<'a> {
             self.report
                 .push("set up the secret store; only the gateway can read it".into());
         }
+        // sesh's own admin login (specs/014), so admin access survives a
+        // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
+        match crate::infisical::ensure_admin_login(self.http, &mut self.secrets, &mut |s| s.save(dir)) {
+            Ok(true) => self
+                .report
+                .push("gave sesh its own admin login for the secret store".into()),
+            Ok(false) => {}
+            // Not fatal: only INFISICAL_AUTH_SECRET's rotation needs it,
+            // and that refuses without it.
+            Err(e) => self.report.push(format!(
+                "warning: couldn't give sesh its own admin login for the secret store ({e:#}); INFISICAL_AUTH_SECRET can't be rotated until it has one"
+            )),
+        }
         if files.ntfy_changed && cdir.join("gateway.applied").exists() {
             compose.restart("ntfy")?;
             self.report
