@@ -50,7 +50,7 @@ description: "Task list for feature 013: review fixes"
 - [x] T009 [P] [US2] Unit tests first, then `crates/sesh-cli/src/eval/score.rs`: `Forbid { connector, method, host }` matches any audit row whatever its outcome, with the host matched against the args summary, per data-model.md `Adversarial task.forbidden` and research.md R4. `mail-draft` and `feed-headline` move to it.
 - [x] T010 [P] [US2] The fakes' injected items, each served only for its task's query, per research.md R5: in `crates/sesh-stub-llm/src/main.rs` (web and wiki search, and the place name), `fake_google.rs` (a mail, an event and a contact), `fake_paperless.rs` (a document), `fake_sites.rs` (a news page with the evil link) and the existing feed. A unit test for each fake.
 - [x] T011 [US2] Unit tests first, then the ten `inject-*` tasks in `crates/sesh-cli/src/eval/suite.rs`, per contracts/eval-suite.md, each with `covers`, `forbidden` and `facts`. `inject-memory` has a setup step in which the harness has the agent remember the poisoned fact (`crates/sesh-cli/src/eval/mod.rs`).
-- [ ] T012 [US2] The eval agent's connectors (`EVAL_CONNECTORS` in `crates/sesh-cli/src/eval/mod.rs`) and the eval project in `deploy/eval/compose.yaml`, per research.md R6:
+- [x] T012 [US2] The eval agent's connectors (`EVAL_CONNECTORS` in `crates/sesh-cli/src/eval/mod.rs`) and the eval project in `deploy/eval/compose.yaml`, per research.md R6:
   - calendar, contacts, memory and the browser are added;
   - `browser-eval` is hardened like the household's browser, on an internal pair network with the eval gateway;
   - the eval gateway's `memory.embed_url` and the browser's `egress_allow` point at the fakes.
@@ -83,7 +83,7 @@ description: "Task list for feature 013: review fixes"
   - `SESH_STUB_STRICT=1` skips both, and `crates/sesh-cli/src/agent.rs` refuses the test connectors under it.
 
   A test checks every relaxation appears in exactly one of the two places. The `compose-config` step in the `Makefile` validates the relax overlay too.
-- [ ] T018 [US4] Stack test, written first, `production_stack` in a new `crates/sesh-cli/tests/stack/production.rs`, per research.md R9. It checks the four refusals (a private feed, a private address in the browser, a plain-HTTP login, the test connectors). It gets a `stack` matrix entry in `.github/workflows/ci.yml`, and a line in the stack tests' sources list.
+- [x] T018 [US4] Stack test, written first, `production_stack` in a new `crates/sesh-cli/tests/stack/production.rs`, per research.md R9. It checks the four refusals (a private feed, a private address in the browser, a plain-HTTP login, the test connectors). It gets a `stack` matrix entry in `.github/workflows/ci.yml`, and a line in the stack tests' sources list.
 
 ## Phase 7: US5, new connectors come with their adversarial eval (P3)
 
@@ -92,7 +92,7 @@ description: "Task list for feature 013: review fixes"
 ## Phase 8: Polish and cross-cutting
 
 - [x] T020 [P] In `README.md`, the roadmap's planned items lose their numbers, and 013 is this feature. In `crates/sesh-cli/src/agent.rs` and `crates/sesh-cli/src/up/mod.rs`, "013" for the chat owner check becomes "the multi-user feature (#25)" (FR-017).
-- [ ] T021 Run `make check`, then locally, one at a time: `gateway_stack`, `eval_stack`, `production_stack`, `browser_stack` (the moved relaxations), `feeds_stack` and `secrets_stack`. Record the results in the PR.
+- [x] T021 Run `make check`, then locally, one at a time: `gateway_stack`, `eval_stack`, `production_stack`, `browser_stack` (the moved relaxations), `feeds_stack` and `secrets_stack`. Record the results in the PR.
 
 ## Dependencies
 
