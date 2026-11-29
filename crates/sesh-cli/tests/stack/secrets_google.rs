@@ -335,6 +335,13 @@ pub(crate) fn secrets_stack() {
     // approval request reaches the person, and the store check passes.
     let cred_hash = sha256_hex(&value);
     let env = [("STUB_TESTCRED_SHA256", cred_hash.as_str())];
+    // The store was restarted above (the store-down case): wait for it.
+    let up = stack.compose(&[], &[], &["up", "-d", "--wait", "infisical"]);
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
     stack.fill_credential("testcred", "TOKEN", &value);
     stack.rotate_each(
         &env,
