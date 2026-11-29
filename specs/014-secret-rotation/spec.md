@@ -85,7 +85,7 @@ The operator never sees the value. When it finishes, the command says which serv
 
 ### Edge Cases
 
-- **The stack is down:** rotation needs the services that hold the secret running, so it starts them, or refuses and says why.
+- **The stack is down:** rotation refuses, naming the services that aren't running and saying to run `sesh up` first. A rotation doesn't start the stack itself, so it never runs against a half-started stack.
 - **Two rotations at once:** the second is refused while the first runs.
 - **The secrets file was edited by hand mid-rotation:** the rotation detects that it changed since the backup, and stops without overwriting it.
 - **A disk full while writing the secrets file:** the old file stays whole (writes are atomic, as today), and the rotation stops before changing any service.
@@ -115,7 +115,7 @@ The operator never sees the value. When it finishes, the command says which serv
   - setup only: used once at setup, or changed only inside the service itself, so `sesh secret list` says where to change it.
 
   A test MUST fail when a generated secret has no class.
-- **FR-007**: `sesh up` MUST NOT generate a value for a never-rotatable key whose data already exists. It MUST stop before changing any service, name the key, and point to the newest backup.
+- **FR-007**: On a stack that already has data, `sesh up` MUST NOT generate a value for any missing key. It MUST stop before changing any service, name each missing key, point to the newest backup that holds it, and, for a rotatable key, name `sesh secret rotate`. The one exception is a derived key, one that `sesh up` fills from a value already in the file (such as a new salt key taken from the key that encrypted until now). That is filled, not refused.
 - **FR-008**: `sesh secret rotate` MUST refuse a never-rotatable key, explaining what it protects, and change nothing.
 
 **Rotation**
@@ -137,6 +137,8 @@ The operator never sees the value. When it finishes, the command says which serv
 
   It MUST show no value.
 - **FR-015**: Only one rotation MUST run at a time. A rotation MUST stop, rather than overwrite, if the secrets file changed since its backup.
+- **FR-018**: `sesh secret reset-store --yes` MUST rebuild a secret store that can't be recovered. It MUST say plainly that every stored credential is deleted, back up the secrets file first, set the store up again, and list what has to be connected again. Without `--yes` it MUST refuse and change nothing.
+- **FR-019**: A rotation MUST refuse when any service that reads the secret isn't running, naming those services and `sesh up`, and change nothing.
 - **FR-016**: No value MUST be printed, logged, written to the audit log, or put in a test fixture by setup, rotation, listing or the doctor (constitution III).
 - **FR-017**: Every place a rotatable secret is used MUST be recorded once, in one table that rotation, the listing and the tests all read. A test MUST fail when a secret is used somewhere the table doesn't list.
 
@@ -153,7 +155,7 @@ The operator never sees the value. When it finishes, the command says which serv
 - **SC-001**: For each setup step, a run that fails at that step followed by a rerun leaves exactly one project and one gateway identity, and a gateway that signs in.
 - **SC-002**: With the secret store's encryption key removed on a stack holding a credential, `sesh up` stops with no service changed. With the key restored, the credential reads back unchanged.
 - **SC-003**: Every rotatable secret can be rotated on a running stack. Afterwards every service that uses it passes its health check, and the old value is refused wherever a refusal can be checked.
-- **SC-004**: A rotation of one secret takes under two minutes on the household server, and restarts only the services that read it.
+- **SC-004**: A rotation of one secret takes under two minutes on the household server, and restarts only the services that read it: every other container keeps its start time.
 - **SC-005**: No secret value appears in any command's output, any service log sesh writes, the audit log, or any saved backup's name, in any test.
 - **SC-006**: The doctor's secret-store check fails within one run when the gateway's login is revoked, and passes again after a rotation.
 

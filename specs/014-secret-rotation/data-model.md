@@ -11,6 +11,7 @@
 | `generated` | bool | Whether `sesh init` and `up` make it. `GENERATED` is derived from this. |
 | `purpose` | text | One line for `sesh secret list`. |
 | `where_to_change` | text, for `SetupOnly` | For example "Infisical's settings, as admin@sesh.local". |
+| `derived_from` | key name, optional | A key `up` fills from this one's current value when it's missing, instead of refusing (research R2). Today only `LITELLM_SALT_KEY`, from `LITELLM_MASTER_KEY`. |
 
 Validation:
 - Every `${VAR}` in `deploy/compose.yaml` that names a `secrets.env` key matches a row.
@@ -51,4 +52,4 @@ Setup is complete when step 5's values exist and the membership was confirmed. E
 
 The stack has data when either of these is true:
 - `INFISICAL_ORG_ID` is in `secrets.env`;
-- Docker has the project's Postgres volume (`sesh_postgres-data`).
+- Docker has the project's Postgres volume: the project name `sesh` plus the `postgres-data` volume in `deploy/compose.yaml`, read from the file rather than written as a literal.

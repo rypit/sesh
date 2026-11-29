@@ -53,7 +53,7 @@
 - **No value is ever on a command line,** in output or in a log (FR-016). Values go to containers by environment, stdin or a request body on the loopback admin port.
 - **Each adopted service is reached through its one module.**
 
-**Scale/Scope**: about 30 named secrets, plus per-agent and per-user ones; 3 gateway admin routes; 3 new CLI commands.
+**Scale/Scope**: about 30 named secrets, plus per-agent and per-user ones; 3 gateway admin routes; 3 new CLI commands (`list`, `rotate`, `reset-store`).
 
 ## Constitution Check
 
@@ -88,6 +88,7 @@ specs/014-secret-rotation/
 ```text
 crates/sesh-cli/src/secrets.rs           # SECRETS table, classes, backups, rotated-times, the lock
 crates/sesh-cli/src/secret_cmd.rs        # new: sesh secret list | rotate | reset-store
+crates/sesh-cli/src/webui.rs             # new: the CLI's one route to Open WebUI's API (admin password)
 crates/sesh-cli/src/infisical.rs         # durable, idempotent ensure; rotate the gateway's client secret
 crates/sesh-cli/src/up/mod.rs            # the up guard; LITELLM_SALT_KEY for existing installs
 crates/sesh-cli/src/doctor/mod.rs        # secret-store check
@@ -100,7 +101,7 @@ crates/sesh-cli/tests/stack/rotation.rs, .github/workflows/ci.yml
 docs/decisions/0021-secret-rotation.md, docs/architecture/solutions-architecture.md, README.md, AGENTS.md
 ```
 
-**Structure Decision**: The new CLI module is `secret_cmd.rs`. Everything else extends existing modules.
+**Structure Decision**: The new CLI modules are `secret_cmd.rs`, and `webui.rs`, the CLI's one route to Open WebUI. Everything else extends existing modules.
 
 ## Complexity Tracking
 

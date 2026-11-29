@@ -10,7 +10,7 @@ All three routes sit on the admin listener (`:7002`, loopback and Tailscale), be
 
 ## `POST /admin/paperless/admin-password`
 
-- **Body:** `{"password": "<new>"}`, 24 to 128 characters of `[A-Za-z0-9_-]`.
+- **Body:** `{"password": "<new>"}`, 24 to 128 characters of `[A-Za-z0-9_-]`. Every value sesh generates (`random_token`, 43 base64url characters) meets this.
 - **What it does:** through `connectors/docs.rs`, signs in to Paperless with the gateway's current admin login, then sets the admin user's password.
 - **200:** `{"ok": true}`.
 - **Refusals:** 502 `{"ok": false, "reason": …}` when Paperless refuses; 400 when the value is out of range.

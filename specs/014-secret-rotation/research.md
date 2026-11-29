@@ -21,7 +21,7 @@
 | `AGENT_<NAME>_API_KEY` | the agent runtime, and the gateway's chat listener that calls it | The runtime's files are rewritten, then the runtime and the gateway are recreated. | rotate |
 | `WEBUI_SECRET_KEY` | Open WebUI (signs its session tokens) | Open WebUI is recreated, and everyone signs in again. sesh stores no Open WebUI connection secrets of its own; models come from LiteLLM by environment. | rotate, signs out |
 | `WEBUI_JWT_SECRET` | Open WebUI (signs the user header) and the gateway's chat listener | Both are recreated. Chats in flight are cut. | rotate, signs out |
-| `WEBUI_ADMIN_PASSWORD` | Open WebUI's admin account (set from the environment only when the account is first made) | Changed through Open WebUI's own password-change call, signed in with the old value, then saved. | rotate |
+| `WEBUI_ADMIN_PASSWORD` | Open WebUI's admin account (set from the environment only when the account is first made) | Changed through Open WebUI's own password-change call, signed in with the old value, then saved. The call goes through a new module, `crates/sesh-cli/src/webui.rs`, the CLI's only route to Open WebUI's API (R5). | rotate |
 | `INFISICAL_ENCRYPTION_KEY` | Infisical (its root encryption key) | Never rotated. | keep |
 | `INFISICAL_AUTH_SECRET` | Infisical (signs sessions and machine tokens) | Infisical is recreated. The gateway logs in again on its next 401, as it already does (`sesh-gateway/src/secrets.rs`). | rotate, signs out |
 | `INFISICAL_SETUP_TOKEN`, `INFISICAL_ADMIN_PASSWORD`, `INFISICAL_ADMIN_TOKEN` | Infisical's one-time bootstrap, and its admin account | Not rotated by sesh: the admin's password is changed in Infisical's own UI, and the admin token isn't reissued by the bootstrap. | setup only |
@@ -52,6 +52,9 @@
   - Docker has the project's Postgres volume.
 
   `sesh init` on a new machine still generates everything.
+
+- **Derived keys are filled, not refused.** A key whose `SECRETS` row names a source key is set from the source's current value when it's missing. Today that's only `LITELLM_SALT_KEY`, from `LITELLM_MASTER_KEY` (R3). It happens before the guard runs, so an existing install upgrades without stopping.
+- **The Postgres volume's name** is taken from `deploy/compose.yaml` (`postgres-data`) and the project name (`sesh`), not written as a literal. A test checks both agree.
 
 **Rationale**:
 - Generating a missing `INFISICAL_ENCRYPTION_KEY` destroys every stored credential.
@@ -106,13 +109,14 @@
   - `POST /admin/feeds/admin-password`.
 
   Each takes the new value in the request body, sets it through the service's API (`connectors/docs.rs` and `connectors/feeds.rs`, the only modules that reach them), and answers ok or the service's refusal. The CLI then saves the value and recreates the gateway, so it signs in with the new one.
-- **Open WebUI** is already reached by the CLI for its admin set-up. Its password change goes through the same CLI module.
+- **Open WebUI:** the CLI has had no call to Open WebUI's API until now. Its admin-password change goes through a new module, `crates/sesh-cli/src/webui.rs`, over Open WebUI's loopback port. That module is the CLI's only route to it, and it handles only sign-in and the password change.
 
 **Rationale**: "Each adopted component is reached through exactly one module" (AGENTS.md). The CLI has no route to Paperless or Miniflux of its own.
 
 ## R6. Rotation steps, failure and undo
 
 **Decision**:
+- **A rotation refuses when the stack is down:** any reader that isn't running is named, with `sesh up`, and nothing changes (FR-019).
 - **A rotation runs these steps:**
   1. Take the lock (`.rotate.lock`, created exclusively).
   2. Back up `secrets.env` to `backups/secrets/secrets.env.<UTC stamp>`: 0600 files in a 0700 directory, keeping the newest ten.

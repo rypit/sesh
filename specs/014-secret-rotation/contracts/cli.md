@@ -31,6 +31,7 @@ rotated GATEWAY_DB_PASSWORD
 ```
 
 **Refusals,** each exit 2 with nothing changed:
+- **the stack is down:** `NAME is read by gateway, postgres, which aren't running; run sesh up first`;
 - **an unknown name:** `unknown secret NAME; known: …`;
 - **keep:** `NAME can't be rotated: it encrypts <what>. A new value would make that unreadable. Keep it, and keep a backup of secrets.env.`;
 - **setup only:** `NAME isn't rotated by sesh; change it in <where>.`;
