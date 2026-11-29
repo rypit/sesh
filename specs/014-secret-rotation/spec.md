@@ -164,7 +164,7 @@ The operator never sees the value. When it finishes, the command says which serv
 - **Infisical stays the secret store** (ADR 0007). This feature makes its setup durable and adds rotation; it doesn't change what the store holds or who reads it.
 - **Classes, to confirm while planning:**
   - The secret store's encryption key is never rotatable.
-  - Session-signing keys (the chat's, Infisical's auth secret, Paperless's, Open WebUI's header-signing secret) are rotatable but sign people out.
+  - Session-signing keys (the chat's, Paperless's, Open WebUI's header-signing secret) are rotatable but sign people out. Infisical's auth secret is kept instead: it also signs the store's admin token, which can't be issued again (found by `rotation_stack`).
   - Database, cache, notification and admin passwords, the gateway's admin token, and router keys are rotatable.
   - If the router's master key also encrypts stored data, it gets a separate encryption key first, so the master key can be rotated.
 - **The admin token can't be reissued** by the secret store without its other recovery mechanisms, so losing it after setup is reported, not repaired. The recovery paths are restoring the secrets-file backup, or resetting the store (which deletes stored credentials, and says so).

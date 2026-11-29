@@ -23,7 +23,7 @@
 | `WEBUI_JWT_SECRET` | Open WebUI (signs the user header) and the gateway's chat listener | Both are recreated. Chats in flight are cut. | rotate, signs out |
 | `WEBUI_ADMIN_PASSWORD` | Open WebUI's admin account (set from the environment only when the account is first made) | Changed through Open WebUI's own password-change call, signed in with the old value, then saved. The call goes through a new module, `crates/sesh-cli/src/webui.rs`, the CLI's only route to Open WebUI's API (R5). | rotate |
 | `INFISICAL_ENCRYPTION_KEY` | Infisical (its root encryption key) | Never rotated. | keep |
-| `INFISICAL_AUTH_SECRET` | Infisical (signs sessions and machine tokens) | Infisical is recreated. The gateway logs in again on its next 401, as it already does (`sesh-gateway/src/secrets.rs`). | rotate, signs out |
+| `INFISICAL_AUTH_SECRET` | Infisical (signs sessions, machine tokens and the bootstrap's admin token) | Never rotated: a new value makes `INFISICAL_ADMIN_TOKEN` unusable, and Infisical can't issue that again. `rotation_stack` found this; the plan first had it as rotate, signs out. | keep |
 | `INFISICAL_SETUP_TOKEN`, `INFISICAL_ADMIN_PASSWORD`, `INFISICAL_ADMIN_TOKEN` | Infisical's one-time bootstrap, and its admin account | Not rotated by sesh: the admin's password is changed in Infisical's own UI, and the admin token isn't reissued by the bootstrap. | setup only |
 | `INFISICAL_GATEWAY_CLIENT_SECRET` (and its id, R4) | the gateway | Infisical issues a new client secret, the gateway is recreated with it and checked, then the old one is revoked (FR-012). | rotate |
 | `NTFY_GATEWAY_PASSWORD` | ntfy (hashed in its config) and the gateway | The ntfy config is rewritten, then ntfy and the gateway are recreated. | rotate |

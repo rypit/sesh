@@ -9,6 +9,29 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// One more try after a transport error: a pooled connection to a store
+/// that was just recreated (a rotation, specs/014) fails once, then a new
+/// connection reaches it.
+trait SendOnceMore {
+    async fn send_once_more(self) -> reqwest::Result<reqwest::Response>;
+}
+
+impl SendOnceMore for reqwest::RequestBuilder {
+    async fn send_once_more(self) -> reqwest::Result<reqwest::Response> {
+        let again = self.try_clone();
+        match self.send().await {
+            Err(e) if !e.is_timeout() => match again {
+                Some(rb) => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    rb.send().await
+                }
+                None => Err(e),
+            },
+            r => r,
+        }
+    }
+}
+
 pub enum SecretStore {
     Infisical {
         url: String,
@@ -85,7 +108,7 @@ impl SecretStore {
         let r = http
             .post(format!("{url}/api/v1/auth/universal-auth/login"))
             .json(&json!({"clientId": client_id, "clientSecret": client_secret}))
-            .send()
+            .send_once_more()
             .await
             .context("credential store unavailable")?;
         if !r.status().is_success() {
@@ -153,7 +176,7 @@ impl SecretStore {
                             ("viewSecretValue", "true"),
                             ("expandSecretReferences", "false"),
                         ])
-                        .send()
+                        .send_once_more()
                         .await
                         .context("credential store unavailable")?;
                     match r.status().as_u16() {
@@ -194,7 +217,7 @@ impl SecretStore {
                     .delete(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&json!({"projectId": project_id, "environment": environment, "secretPath": "/", "type": "shared"}))
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if !(r.status().is_success() || r.status().as_u16() == 404) {
@@ -230,7 +253,7 @@ impl SecretStore {
                     .patch(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&body)
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if r.status().is_success() {
@@ -240,7 +263,7 @@ impl SecretStore {
                     .post(format!("{url}/api/v4/secrets/{key}"))
                     .bearer_auth(&tok)
                     .json(&body)
-                    .send()
+                    .send_once_more()
                     .await
                     .context("credential store unavailable")?;
                 if !r.status().is_success() {

@@ -106,9 +106,6 @@ fn signs_out_whom(key: &str) -> String {
         }
         "WEBUI_SECRET_KEY" => "everyone signed in to the chat".into(),
         "WEBUI_JWT_SECRET" => "chats in progress".into(),
-        "INFISICAL_AUTH_SECRET" => {
-            "the secret store's sessions (the gateway signs in again)".into()
-        }
         "PAPERLESS_SECRET_KEY" => "Paperless's web sessions".into(),
         _ => "current sessions".into(),
     }
@@ -287,6 +284,18 @@ fn check(
             }
             lines.push("checked gateway: signs in to the secret store with its new login".into());
         }
+        _ if readers.iter().any(|r| r == "infisical") => {
+            // The store was recreated: the gateway must still sign in.
+            let token = s.get("SESH_GATEWAY_ADMIN_TOKEN").unwrap_or_default();
+            let (_, v) = gateway_get(ctx, token, "/secret-store")?;
+            if v["ok"] != true {
+                bail!(
+                    "the gateway can't sign in to the recreated secret store: {}",
+                    v["reason"].as_str().unwrap_or("")
+                );
+            }
+            lines.push("checked gateway: still signs in to the secret store".into());
+        }
         _ => {}
     }
     lines.push(format!(
@@ -356,7 +365,7 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
     match row.class {
         Class::Keep => {
             return Err(refuse(format!(
-                "{key} can't be rotated: it {}. A new value would make that unreadable. Keep it, and keep a backup of secrets.env.",
+                "{key} can't be rotated: it {}. A new value would make that unusable. Keep it, and keep a backup of secrets.env.",
                 row.purpose
             )));
         }

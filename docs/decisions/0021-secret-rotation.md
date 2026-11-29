@@ -19,7 +19,7 @@ Changing a password by hand is also error-prone. Several services keep their adm
 1. **One table, `SECRETS`, names every secret sesh writes:** its class, the services that read it, how a new value is applied, and its purpose. Tests tie it to the Compose files and to every key sesh writes. There are four classes:
    - **rotate:** sesh changes it everywhere and recreates its readers;
    - **rotate, signs out:** the same, but sessions or a phone must sign in again, so the operator confirms with `--yes`;
-   - **keep:** never rotated, because it encrypts stored data (`INFISICAL_ENCRYPTION_KEY` and `LITELLM_SALT_KEY`);
+   - **keep:** never rotated, because it encrypts stored data (`INFISICAL_ENCRYPTION_KEY` and `LITELLM_SALT_KEY`), or signs something that can't be issued again (`INFISICAL_AUTH_SECRET`, which signs the admin token);
    - **setup only:** used once at setup, or changed only in the service's own settings.
 2. **The router's master key is split.** `LITELLM_SALT_KEY` (keep) now encrypts what LiteLLM stores, so the master key can be rotated. An existing install's salt key is set to its current master key, so nothing it encrypted is lost. A key filled this way is a **derived** key.
 3. **`sesh up` never regenerates a lost key.** `secrets-meta.toml` records every key an install has, as names and times, never values. On a stack with data:

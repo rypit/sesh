@@ -260,11 +260,17 @@ pub const SECRETS: &[Secret] = &[
             "encrypts every credential in the secret store",
         )
     },
-    signs_out(
-        "INFISICAL_AUTH_SECRET",
-        &["infisical"],
-        "signs the secret store's sessions and machine tokens",
-    ),
+    // Keep, not signs-out: it also signs the admin token, which the
+    // store's setup can't issue again (found by rotation_stack).
+    Secret {
+        class: Class::Keep,
+        apply: Apply::Nothing,
+        ..rotate(
+            "INFISICAL_AUTH_SECRET",
+            &["infisical"],
+            "signs the secret store's admin token, which can't be issued again",
+        )
+    },
     Secret {
         generated: true,
         readers: &["infisical"],
