@@ -47,7 +47,8 @@ Its states gain `running` and `done`. The migration is idempotent: `ADD COLUMN I
   - the outcome window and the erase sweep;
   - the eval's scoring of exactly one run;
 - stack tests:
-  - `secrets_stack` gains run-on-approval, repeats, a forged body, and an agent removed before approval;
+  - `google_docs_stack` gains run-on-approval, repeats, a forged body, and an agent removed before approval, counted by the fake Gmail's sent list;
+  - `secrets_stack`'s existing approval steps pass unchanged;
   - `browser_stack` gains a changed page;
   - `eval_stack` checks the new scoring against the stub scripts.
 

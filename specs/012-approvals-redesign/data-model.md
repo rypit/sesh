@@ -39,6 +39,7 @@ pending ──approve (compare-and-set)──▶ running ──run finished─�
 - Only `pending → running` starts a run, and only the update that wins starts it.
 - `done`, `denied` and `expired` are final.
 - The sweep never changes a state, apart from `pending → expired`. It only erases `args`, `fields`, `target` and `result`.
+- Every move to `denied` or `expired` erases those columns in the same update.
 
 ### Validation
 
@@ -52,7 +53,9 @@ pending ──approve (compare-and-set)──▶ running ──run finished─�
 |---|---|---|
 | arg | string | The argument's name in the method's schema. |
 | label | string | The gateway's label, such as "To". |
-| kind | `text`, `address`, `addresses`, `time` or `other` | Controls line breaks (`text` only) and look-alike marking (`address` and `addresses`). |
+| kind | `text`, `address`, `addresses`, `time` or `other` | `text` keeps line breaks and tabs; `address` and `addresses` flag non-ASCII characters; `time` and `other` are one line, with line breaks shown as markers. |
+
+`MethodDescriptor` also gains `done_word` (string, optional): the word the outcome text uses, such as "sent". Without it the outcome says "done".
 
 Each gated method declares its key fields, and a unit test checks every gated method has them.
 

@@ -45,12 +45,12 @@ The body is `{"secret": "…", "decision": "approve"|"deny"}`.
 
 | Case | Answer |
 |---|---|
-| Approved, and it ran | `200 {"state": "done", "outcome": "done", "message": "Done: <connector's confirmation>."}` |
+| Approved, and it ran | `200 {"state": "done", "outcome": "done", "message": "Done: <the method's word, such as sent>."}` |
 | Approved, but refused at run time or failed | `200 {"state": "done", "outcome": "refused" or "failed", "message": "…; nothing was done"}` |
 | Denied | `200 {"state": "denied", "message": "Denied. It won't run."}` |
 | Wrong secret | `403` |
 | Already decided, or the other device won | `409 {"message": "Already <state>."}` |
 | Expired | `410` |
-| Store or audit unavailable before the run | `503`. Nothing ran, and the request stays pending. |
+| Store or audit unavailable before the run (the decision's audit entry is written first) | `503`. Nothing ran, and the request stays pending. |
 
 Each answer is audited, as today. An agent token on this listener is refused, as today.

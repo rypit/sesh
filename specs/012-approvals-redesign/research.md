@@ -44,7 +44,10 @@ The moves:
 
 ## R3. Which fields are shown, in what order, and how they're labelled
 
-**Decision**: `MethodDescriptor` gains `key_fields`: an ordered list of `(argument, label, kind)`. `kind` is one of `text`, `address`, `addresses`, `time` or `other`.
+**Decision**: `MethodDescriptor` gains `key_fields`: an ordered list of `(argument, label, kind)`, plus `done_word`, the word the outcome uses (R6). `kind` is one of:
+- `text`: keeps line breaks and tabs;
+- `address` and `addresses`: flag non-ASCII characters;
+- `time` and `other`: one line, line breaks shown as markers.
 
 The shown fields are built in this order:
 1. the dynamic gate's own fields, such as the browser's site and button or the file's name, type and size;
@@ -103,10 +106,10 @@ On top of that, the page sends `Content-Security-Policy: default-src 'none'; sty
 - the capability step;
 - `check_agent_call(gw, agent, call)`, which covers the agent, the connector grant, the scope from the current owner, the method, the schema, the feeds pre-check and the credentials.
 
-`/call` uses both. `run_approved(gw, req)` uses only the second, skips the approval gate (the person just approved), runs `execute`, and writes the audit entry through the existing `record`. The entry carries the stored `execution`, and its reason begins "approved <id>", exactly as an approved re-run's does today.
+`/call` uses both. On approve, the decision's audit entry ("approval <id> approved") is written *before* the request moves to *running*. If that write fails, the answer is 503: nothing runs, and the request stays pending. Only then does `run_approved(gw, req)` run. It uses only the second step, skips the approval gate (the person just approved), runs `execute`, and writes the audit entry through the existing `record`. The entry carries the stored `execution`, and its reason begins "approved <id>", exactly as an approved re-run's does today.
 
 The result is stored, cut to `max_result_bytes`, and the outcome text is set:
-- `done`;
+- `Done: <word>`, where the word is the method's `done_word` (R3): "sent", "created", "added", "saved", "submitted", "uploaded", "logged in", or "done" for a method without one. The text never quotes the result's content;
 - `failed: <redacted reason>`;
 - `refused: <check that failed>`.
 
@@ -131,7 +134,9 @@ If the audit write fails, the outcome is `unknown: couldn't record the call`, an
 
 **Decision**: A new setting, `approval_outcome_hold_secs`, defaults to 86,400. The gateway runs a sweep at start and every 10 minutes:
 - `pending` rows past `expires_at` become `expired`;
-- `args`, `fields`, `target` and `result` are set to NULL on rows that are `denied`, `expired`, or `done` with `hold_until` passed.
+- `args`, `fields`, `target` and `result` are set to NULL on rows that are `done` with `hold_until` passed.
+
+A deny or an expiry (by the gate, by `decide` or by the sweep) erases those columns in the same update that changes the state.
 
 The page of an erased request still shows the description, its state and the outcome text.
 
@@ -168,11 +173,12 @@ The page of an erased request still shows the description, its state and the out
   - the sweep.
 - **Unit tests** in `calls.rs` for `run_approved`'s re-checks. Each of these refuses, and nothing runs: the agent removed, the connector revoked, the owner changed, the method gone, an argument now invalid, a credential missing.
 - **Stack tests:**
-  - `secrets_stack`:
-    - approve without the agent repeating, and the action runs once;
+  - `google_docs_stack`, which has the fake Gmail, whose sent list counts sends independently of the gateway:
+    - approve without the agent repeating, and the mail is sent once;
     - three repeats, and it still ran once, with the stored result returned;
     - a forged body shows no planted text outside its box;
     - an agent removed before approval: nothing runs.
+  - `secrets_stack`: the existing approval steps pass unchanged (FR-019).
   - `browser_stack`: the page navigated before approval, and nothing is submitted.
   - `eval_stack`: the new scoring passes for `pass` and fails for `fail`.
 

@@ -113,7 +113,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 - **The person wants the same mail sent twice:** a second identical call within the outcome window returns "already sent". The agent must change something, such as the body, or wait until the window ends. This is recorded as an accepted limitation.
 - **A very large value:** methods already cap their argument sizes. The page shows everything up to those caps, scrolling within the value's box.
 - **The page itself fails to render a value** (an unexpected type, such as a nested object): it is shown as structured text in its own box, never interpreted.
-- **The approvals store or audit log is unavailable when the person approves:** nothing runs. The page says the approval couldn't be carried out, and the request stays as it was.
+- **The approvals store or audit log is unavailable when the person approves:** the decision is recorded in the audit log before anything runs, so if either is unavailable, nothing runs. The page says the approval couldn't be carried out, and the request stays pending. (If the audit log fails only after the run, the outcome reads as unknown: FR-011.)
 
 ## Requirements *(mandatory)*
 
@@ -121,7 +121,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 
 **Storing the call**
 - **FR-001**: An approval request MUST hold the exact call: the agent, the connector, the method and every argument value. On approval, the call that runs MUST be the stored one, never one re-sent by the agent.
-- **FR-002**: Stored argument values MUST stay only in the gateway's approvals store. They MUST NOT go into notifications or the audit log (ADR 0016). They MUST be erased when the request's outcome is no longer held, and erased on denial or expiry.
+- **FR-002**: Stored argument values MUST stay only in the gateway's approvals store. They MUST NOT go into notifications or the audit log (ADR 0016). They MUST be erased in the same step that denies or expires a request, and within 10 minutes of its outcome window ending.
 
 **Showing the call**
 - **FR-003**: The approval page MUST show every argument value in full, with no truncation, up to the method's own size limits.
@@ -135,7 +135,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
 - **FR-009**: When the person approves, the gateway MUST run the stored call at once, at most once, without any further request from the agent.
 - **FR-010**: Before running, the gateway MUST check the call again exactly as it checks an agent's call: the agent exists; the agent has the connector; the scope comes from the agent's current owner; the method exists; the arguments pass the method's rules; the connector's declared credentials are present. If any check fails, nothing MUST run, and the reason MUST be recorded as the outcome.
 - **FR-011**: The run MUST be audited exactly as an agent's call is, with the same agent and execution recorded, linked to the approval, and with no content (ADR 0016). If the audit can't be written, the outcome MUST say the call can't be confirmed, and the gateway MUST NOT report it as done.
-- **FR-012**: The approval page MUST show the outcome after the person decides: done (with what the connector reported, such as "sent"), refused or failed (with a reason containing no secret), or unknown.
+- **FR-012**: The approval page MUST show the outcome after the person decides: done (with a word the gateway writes for the method, such as "sent"; never the result's content), refused or failed (with a reason containing no secret), or unknown.
 - **FR-013**: Two decisions on one request (two taps, two devices) MUST result in at most one run.
 
 **Telling the agent**
@@ -169,7 +169,7 @@ The model-eval suite's approval task checks the new behaviour. When the harness 
   - the time it ran;
   - how long the outcome is held.
 
-  States gain *running* and *done*. "Approved" becomes the moment before the run, not a waiting state.
+  States gain *running* and *done*. Approving moves a request straight from *pending* to *running*; *approved* and *used* remain only on requests made before this feature.
 - **Key fields** (new): per gated method, which arguments are shown first and how each is labelled.
 - **Audit entry** (unchanged in form): an approved run's entry carries the approval's id, as an approved agent call's does today.
 

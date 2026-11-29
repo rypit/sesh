@@ -29,8 +29,9 @@ description: "Task list for feature 012: approvals redesign"
   - `start_run(id, at)`: a compare-and-set from `pending` to `running`; true only for the winner. Tested with two concurrent callers.
   - `finish_run(id, outcome, text, result, hold_until)`: `running → done`.
   - `recover_running(at)`: every `running` row becomes `done` with outcome `unknown` and the text "the gateway restarted while it ran" (research.md R2).
-  - `sweep(at)`: `pending` rows past expiry become `expired`. `args`, `fields`, `target` and `result` are set to NULL on rows that are denied, expired, or done with `hold_until` passed (research.md R8). Nothing is deleted.
-- [ ] T006 Unit tests, then `key_fields` on `MethodDescriptor` in `crates/sesh-core/src/lib.rs`, per data-model.md `Key field.arg`, `.label` and `.kind` (serde default empty). `crates/sesh-gateway/src/connectors/mod.rs` `method()` gains a variant that takes them. Every gated method declares its key fields per the table in research.md R3:
+  - `sweep(at)`: `pending` rows past expiry become `expired`. `args`, `fields`, `target` and `result` are set to NULL on rows that are done with `hold_until` passed (research.md R8). Nothing is deleted.
+  - Every move to `denied` or `expired`, in `transition`, the gate, `decide` or the sweep, erases `args`, `fields`, `target` and `result` in the same update (data-model.md "State transitions"). A unit test checks each path.
+- [ ] T006 Unit tests, then `key_fields` and `done_word` on `MethodDescriptor` in `crates/sesh-core/src/lib.rs`, per data-model.md `Key field.arg`, `.label` and `.kind`, and `MethodDescriptor.done_word` (serde defaults: empty, and none). `crates/sesh-gateway/src/connectors/mod.rs` `method()` gains a variant that takes them. Every gated method declares its key fields per the table in research.md R3:
   - `crates/sesh-gateway/src/connectors/google.rs`: mail send, calendar create;
   - `feeds.rs`: add;
   - `memory.rs`: remember;
@@ -73,7 +74,7 @@ description: "Task list for feature 012: approvals redesign"
   - the CSP header with a fresh nonce on the script, and `X-Frame-Options: DENY`.
 
   `PAGE_JS` gains the nonce in `crates/sesh-gateway/src/pages/mod.rs`. A request from before 012 (no `fields`) shows its description and says it can't be approved.
-- [ ] T011 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/secrets_google.rs` (`secrets_stack`). A `mail.send` (or `testgate.act`) asks with a 10,000-character body full of fake "To:" and footer lines, U+202E and zero-width characters. The test fetches the approval page and asserts:
+- [ ] T011 [US1] Stack step, written first, in `crates/sesh-cli/tests/stack/secrets_google.rs` (`google_docs_stack`, which has the fake Gmail). A `mail.send` asks with a 10,000-character body full of fake "To:" and footer lines, U+202E and zero-width characters. The body's cap is 50,000; `testgate.act`'s `note` is capped at 2,000, too short for this. The test fetches the approval page and asserts:
   - the recipients come before the body;
   - the full body appears, escaped, inside the body's box;
   - no planted line appears outside it;
@@ -92,7 +93,7 @@ description: "Task list for feature 012: approvals redesign"
   - then `execute`;
   - then `record`, with the stored `execution` and the reason `approved <id>`.
 
-  A failed check gives `refused`, with the audit reason `approved <id>, not run: <check>` per data-model.md "Audit entry". A failed call gives `failed`, through `redact::reason`. A failed audit write gives `unknown: couldn't record the call`. The result is cut to `max_result_bytes`. A request without `args` (from before 012) is refused. Tests cover each check failing, and nothing running when one fails:
+  A run gives `Done: <done_word>` (research.md R6), never the result's content. A failed check gives `refused`, with the audit reason `approved <id>, not run: <check>` per data-model.md "Audit entry". A failed call gives `failed`, through `redact::reason`. A failed audit write gives `unknown: couldn't record the call`. The result is cut to `max_result_bytes`. A request without `args` (from before 012) is refused. Tests cover each check failing, and nothing running when one fails:
   - the agent removed;
   - the connector revoked;
   - the owner changed;
@@ -100,25 +101,27 @@ description: "Task list for feature 012: approvals redesign"
   - an argument invalid;
   - a credential missing.
 - [ ] T014 [US2] Unit tests, then `pages/approve.rs` `approve`, per contracts/approvals.md `POST /approve/<id>`:
+  - the decision's audit entry ("approval <id> approved") is written *before* `start_run`. If that write fails, the answer is 503: nothing runs, and the request stays pending (research.md R6);
   - `decide` approves through `start_run`, and only the winner runs `run_approved`;
   - then `finish_run`, with `hold_until` set to `ran_at` plus `approval_outcome_hold_secs`;
   - the reply is `{state, outcome, message}`;
   - a deny is unchanged;
   - a second decision gets 409;
-  - an unavailable store gets 503 with nothing run.
+  - an unavailable store, or an audit log that refuses the decision entry, gets 503 with nothing run. Each has a unit test.
 
   The decision's own audit entry is unchanged.
 - [ ] T015 [US2] `crates/sesh-gateway/src/main.rs`:
   - `recover_running` once at start, before the listeners bind;
   - a background `sweep` at start and every 10 minutes (research.md R8).
-- [ ] T016 [US2] Stack step, written first, in `secrets_stack`. An agent's script calls `testgate.act` once and never again. The test approves through the page, then asserts:
-  - the stub's upstream received the act exactly once;
+- [ ] T016 [US2] Stack step, written first, in `google_docs_stack`. An agent's script calls `mail.send` once and never again. The test approves through the page, then asserts:
+  - the fake Gmail's sent list (`GET /fake/google/sent`) holds the message exactly once. `testgate.act` is answered inside the gateway, so nothing outside could count it;
+  - the approve request answered within 2 s plus the fake Gmail's own time (SC-004);
   - the reply was `state: done`;
-  - the page now shows "Done";
+  - the page now shows "Done: sent";
   - the audit has one `allowed` row with the reason `approved <id>`.
 
   A second request, approved twice in parallel, ran once.
-- [ ] T017 [US2] Stack step, written first, in `secrets_stack`. An agent asks, then is removed with `sesh agent remove`, then the person approves. Nothing reaches the upstream, and the page shows "Refused: …".
+- [ ] T017 [US2] Stack step, written first, in `google_docs_stack`. An agent asks to send a mail, then is removed with `sesh agent remove`, then the person approves. The fake Gmail's sent list is unchanged, and the page shows "Refused: …".
 
 ## Phase 5: US3, the agent learns what happened, and nothing runs twice (P1)
 
@@ -135,8 +138,10 @@ description: "Task list for feature 012: approvals redesign"
   - outside the window: a new request.
 
   `Gate` gains `Outcome(Request)`, and `calls.rs` `gate` turns it into the reply, with the audit reason `outcome of approval <id>; not run again` (data-model.md "Audit entry").
+
+  The existing deny, expiry, channel-failure and limit tests in `approvals/mod.rs` must pass unchanged (FR-019).
 - [ ] T019 [P] [US3] The pending wording in `crates/sesh-gateway/src/mcp.rs`, per research.md R9, with its unit test updated.
-- [ ] T020 [US3] Stack step, written first, in `secrets_stack`, after T016. The agent repeats the identical call three times: each returns the stored result, the upstream still saw one act, and the audit has three "not run again" rows. A call with one argument changed asks the person again.
+- [ ] T020 [US3] Stack step, written first, in `google_docs_stack`, after T016. The agent repeats the identical call three times: each returns the stored result, the fake Gmail's sent list still holds the message once, and the audit has three "not run again" rows. A call with one argument changed asks the person again.
 
 ## Phase 6: US4, a browser approval runs only on the page the person saw (P2)
 
@@ -169,7 +174,7 @@ description: "Task list for feature 012: approvals redesign"
 
 - [ ] T026 [P] The roadmap and comments: in `README.md`, multi-user and the Household becomes 013, with 012 the approvals redesign. In `crates/sesh-cli/src/agent.rs` and `crates/sesh-cli/src/up/mod.rs`, "012" for the chat owner check becomes "013" (FR-022).
 - [ ] T027 [P] Point specs/004's `contracts/approvals.md` at this feature's contract, in a one-line note, where they differ.
-- [ ] T028 Run `make check`, then locally, one at a time: `secrets_stack`, `browser_stack`, `eval_stack`, `gateway_stack` (which `/call` touches) and `google_docs_stack` (mail send). Record the results in the PR.
+- [ ] T028 Run `make check`, then locally, one at a time: `google_docs_stack` (the mail steps), `secrets_stack` (the existing approval steps, which must pass unchanged: FR-019), `browser_stack`, `eval_stack` and `gateway_stack` (which `/call` touches). Record the results in the PR.
 - [ ] T029 Walk through quickstart.md by hand on a stub stack, and mark the spec's status Done once CI is green.
 
 ## Dependencies

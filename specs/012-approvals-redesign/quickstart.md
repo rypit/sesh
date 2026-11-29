@@ -13,16 +13,18 @@ It covers the fields, the renderer's crafted values, the state machine, the gate
 ## Run on approval, and no second run
 
 ```sh
-make stack-test STACK_TESTS=secrets_stack
+make stack-test STACK_TESTS=google_docs_stack
 ```
 
 In stub mode, the test:
-1. makes an agent ask for `testgate.act`, and then never repeat it;
+1. makes an agent ask to send a mail, and then never repeat it;
 2. approves on the page, the way a phone would;
-3. sees the action run once, with the page reporting "Done";
+3. sees the fake Gmail receive the mail once, with the page reporting "Done: sent";
 4. repeats the identical call three times, and gets the stored result each time, with no new run in the audit log;
 5. asks with a mail body full of fake recipient lines and direction overrides, and finds the page shows none of them outside the body's box;
-6. removes an agent before approving its request, and sees nothing run, with the page saying why.
+6. removes an agent before approving its request, and sees nothing sent, with the page saying why.
+
+`secrets_stack` checks that the existing approval steps (deny, expiry, limits) still pass.
 
 ## The browser checks its target
 
