@@ -534,6 +534,21 @@ impl crate::connectors::Connector for Browser {
         &["browser"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        // Navigation and clicks can act on the web even when ungated.
+        &[
+            ("browser", "read", Effect::Read),
+            ("browser", "snapshot", Effect::Read),
+            ("browser", "downloads", Effect::Read),
+            ("browser", "open", Effect::Change),
+            ("browser", "click", Effect::Change),
+            ("browser", "type", Effect::Change),
+            ("browser", "login", Effect::Change),
+            ("browser", "upload", Effect::Change),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

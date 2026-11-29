@@ -191,6 +191,16 @@ and the audit log.
   size and time.
 - Feeds are fetched by Miniflux on its own networks, never by the
   gateway (ADR 0009); feed text comes back as quoted, capped data.
+- Every connector comes with an adversarial eval task: its fakes serve
+  content with injected instructions, and the eval fails a model that
+  attempts the injected call, even if the gateway refuses it. The eval
+  project runs its own browser, hardened like the household's, which
+  reaches only the fake sites through the eval gateway's egress proxy.
+- The stub stack's testing relaxations (private fetches for Miniflux and
+  the browser, logins over plain http, the test connectors) are listed in
+  one table and applied in one overlay and one function;
+  `SESH_STUB_STRICT=1` runs the stub stack without them, and
+  `production_stack` checks each protection holds.
 
 **Audit log**
 
@@ -202,6 +212,10 @@ and the audit log.
   - approval decisions;
   - the result, or the refusal reason (cut to 120 characters).
 - The table is insert-only, and agents can't read it.
+- A call that changes something (each method is declared as reading or
+  changing) is recorded before it acts, as an attempt, and again after,
+  with its outcome; if the attempt can't be recorded, nothing happens.
+  `sesh doctor` reports an attempt with no outcome (ADR 0020).
 - Repeated refusals or bursts trigger an ntfy alert.
 
 **Container hardening**

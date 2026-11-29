@@ -1,0 +1,15 @@
+# Development and CI only (specs/013 research.md R8): the testing
+# relaxations Compose applies in stub mode, each listed in
+# `TEST_RELAXATIONS` (crates/sesh-cli/src/up/compose.rs) with the
+# protection it weakens. `SESH_STUB_STRICT=1 sesh up` leaves this file
+# out, so the stub stack runs with the household's protections
+# (`production_stack`).
+services:
+  # The fake publisher is on a private address: let Miniflux fetch it.
+  miniflux:
+    environment:
+      FETCHER_ALLOW_PRIVATE_NETWORKS: "1"
+  # The test-only connectors (testgate, testcred), for negative tests.
+  gateway:
+    environment:
+      SESH_GATEWAY_TEST_CONNECTORS: "1"

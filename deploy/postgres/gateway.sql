@@ -90,6 +90,14 @@ CREATE TABLE IF NOT EXISTS audit (
   reason       text
 );
 CREATE INDEX IF NOT EXISTS audit_agent_at ON audit (agent, at);
+-- specs/013 (ADR 0020): a call that changes something is written as an
+-- attempt before it acts and again with its outcome, linked by a call id
+-- the gateway makes (it can't read this table back).
+ALTER TABLE audit ADD COLUMN IF NOT EXISTS call_id text;
+ALTER TABLE audit DROP CONSTRAINT IF EXISTS audit_outcome_check;
+ALTER TABLE audit ADD CONSTRAINT audit_outcome_check
+  CHECK (outcome IN ('allowed', 'refused', 'failed', 'attempted'));
+CREATE INDEX IF NOT EXISTS audit_call_id ON audit (call_id) WHERE call_id IS NOT NULL;
 
 REVOKE ALL ON audit FROM PUBLIC;
 REVOKE ALL ON audit FROM sesh_gateway;
@@ -146,9 +154,16 @@ CREATE TABLE IF NOT EXISTS credential_forms (
   used_at       bigint
 );
 
+-- The order requests were made in: `created_at` is whole seconds, so two
+-- identical requests made in the same second tied, and the lookup could
+-- pick the older, already collected one (specs/013, found in CI).
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS seq bigserial;
+CREATE INDEX IF NOT EXISTS approvals_agent_fp_seq ON approvals (agent, fingerprint, seq);
+
 REVOKE ALL ON approvals, credential_forms FROM PUBLIC;
 REVOKE ALL ON approvals, credential_forms FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;
+GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;
 
 -- Memory (specs/011, ADR 0015): facts agents saved, one owner each, taken
 -- from the agent's token. pgvector is in the Postgres image; creating the

@@ -717,6 +717,15 @@ impl super::Connector for Memory {
         &["memory"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("memory", "recall", Effect::Read),
+            ("memory", "remember", Effect::Change),
+            ("memory", "forget", Effect::Change),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

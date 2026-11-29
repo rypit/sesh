@@ -6,6 +6,61 @@ use super::*;
 
 pub const COMPOSE_YAML: &str = include_str!("../../../../deploy/compose.yaml");
 pub const COMPOSE_STUB_YAML: &str = include_str!("../../../../deploy/compose.stub.yaml");
+pub const COMPOSE_RELAX_YAML: &str = include_str!("../../../../deploy/compose.relax.yaml");
+
+/// Where a testing relaxation is applied (specs/013 research.md R8).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// `deploy/compose.relax.yaml`.
+    ComposeRelax,
+    /// [`relax`], on the gateway's settings.
+    Relax,
+}
+
+/// Every setting stub mode relaxes for testing, with the protection it
+/// weakens. `SESH_STUB_STRICT=1` applies none of them.
+pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
+    (
+        "FETCHER_ALLOW_PRIVATE_NETWORKS",
+        Place::ComposeRelax,
+        "Miniflux's refusal to fetch private addresses (ADR 0009)",
+    ),
+    (
+        "SESH_GATEWAY_TEST_CONNECTORS",
+        Place::ComposeRelax,
+        "the gateway's refusal of the test-only connectors",
+    ),
+    (
+        "egress_allow",
+        Place::Relax,
+        "the browser egress proxy's refusal of private addresses (ADR 0013)",
+    ),
+    (
+        "allow_http_login",
+        Place::Relax,
+        "the refusal to fill a stored login over plain http",
+    ),
+    (
+        "wait_secs",
+        Place::Relax,
+        "nothing: tests wait less for a takeover to time out",
+    ),
+];
+
+/// `SESH_STUB_STRICT=1`: stub mode with the household's protections, so
+/// they're tested too (`production_stack`).
+pub fn strict() -> bool {
+    std::env::var("SESH_STUB_STRICT").is_ok_and(|v| v == "1")
+}
+
+/// The gateway's testing relaxations (`TEST_RELAXATIONS`, `Place::Relax`).
+pub fn relax(g: &mut GatewaySettings) {
+    // The stub's fake sites are on a private address (specs/010 R8).
+    g.browser.egress_allow = STUB_SITES.iter().map(|s| s.to_string()).collect();
+    g.browser.allow_http_login = true;
+    // Tests wait for a takeover to time out; the household keeps 60 s.
+    g.browser.wait_secs = 5;
+}
 pub const POSTGRES_INIT_SQL: &str = include_str!("../../../../deploy/postgres/init.sql");
 
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");
@@ -193,12 +248,9 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
         ] {
             *u = format!("{STUB_UPSTREAM}/fake/google");
         }
-        // The stub's fake sites (specs/010 R8): their private address is
-        // allowed by the browser's egress proxy, in stub mode only.
-        g.browser.egress_allow = STUB_SITES.iter().map(|s| s.to_string()).collect();
-        g.browser.allow_http_login = true;
-        // Tests wait for a takeover to time out; the household keeps 60 s.
-        g.browser.wait_secs = 5;
+        if !strict() {
+            relax(&mut g);
+        }
         // The stub's hashed embeddings, unless the real model is asked for
         // (specs/011 research.md R4).
         if !real_embed() {
@@ -267,6 +319,13 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     if is_stub(config) {
         std::fs::write(cdir.join("compose.stub.yaml"), COMPOSE_STUB_YAML)?;
         files.push(cdir.join("compose.stub.yaml"));
+        let relax_file = cdir.join("compose.relax.yaml");
+        if strict() {
+            let _ = std::fs::remove_file(&relax_file);
+        } else {
+            std::fs::write(&relax_file, COMPOSE_RELAX_YAML)?;
+            files.push(relax_file);
+        }
     }
     std::fs::write(
         cdir.join("generated.yaml"),

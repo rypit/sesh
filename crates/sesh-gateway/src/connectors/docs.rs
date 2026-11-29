@@ -803,6 +803,16 @@ impl super::Connector for Docs {
         &["docs"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("docs", "search", Effect::Read),
+            ("docs", "get", Effect::Read),
+            ("docs", "ref", Effect::Read),
+            ("docs", "upload", Effect::Change),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

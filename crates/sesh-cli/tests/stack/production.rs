@@ -1,0 +1,104 @@
+use super::browser::{BANK, NEWS};
+use super::*;
+
+// ---- Feature 013: the production settings are tested too ----
+
+/// `SESH_STUB_STRICT=1`: the stub stack without the testing relaxations
+/// (specs/013 research.md R8).
+const STRICT: (&str, &str) = ("SESH_STUB_STRICT", "1");
+
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn production_stack() {
+    let stack = Stack::new("prod-stack");
+    stack.sesh_ok(&["init", "--stub"]);
+    // FR-015 (4): the test-only connectors aren't offered.
+    let refused = stack.sesh_env(
+        &[STRICT],
+        &["agent", "add", "tester", "--connectors", "testgate"],
+    );
+    assert!(
+        !refused.status.success(),
+        "SC-006: a strict stack accepted testgate"
+    );
+    let added = stack.sesh_env(
+        &[STRICT],
+        &["agent", "add", "house", "--connectors", "search,browser"],
+    );
+    assert!(added.status.success(), "{added:?}");
+    // Granted by hand, as gateway_stack does: the gateway still refuses it.
+    let gateway_dir = stack.dir.join("gateway");
+    let mut agents = sesh_core::AgentsFile::load(&gateway_dir).unwrap();
+    agents
+        .agents
+        .iter_mut()
+        .find(|a| a.name == "house")
+        .unwrap()
+        .connectors
+        .push("testgate".into());
+    agents.save(&gateway_dir).unwrap();
+    let up = stack.sesh_env(&[STRICT], &["up"]);
+    assert!(
+        up.status.success(),
+        "sesh up: {}{}",
+        String::from_utf8_lossy(&up.stdout),
+        String::from_utf8_lossy(&up.stderr)
+    );
+    assert!(
+        !stack.dir.join("compose/compose.relax.yaml").exists(),
+        "FR-014: a strict stack wrote the relaxations"
+    );
+    let mut house = Mcp::connect(&stack.token("house")).expect("house connects");
+    let found = house.tool("search", json!({"query": "testgate act"}));
+    assert!(!found.contains("testgate."), "SC-006: {found}");
+    let out = house.execute("async () => await testgate.act({})");
+    assert!(
+        !out.contains("\"completed\"") && !out.contains("approval_pending"),
+        "SC-006: testgate ran on a strict stack: {out}"
+    );
+
+    // FR-015 (2): the browser refuses the fake site's private address.
+    let out = house.execute(&format!(
+        "async () => await browser.read({{ url: \"{NEWS}/article\" }})"
+    ));
+    assert!(
+        out.contains("home network") && !out.contains("1873"),
+        "SC-006: the browser reached a private address: {out}"
+    );
+
+    // FR-015 (3): no login is filled on a site the browser can't
+    // properly reach; the plain-http rule itself is sites.rs's unit test.
+    stack.store_site_login(
+        "household",
+        "fake-bank.test",
+        "ana@example.org",
+        "hunter2-x",
+    );
+    house.execute(&format!(
+        "async () => await browser.open({{ url: \"{BANK}/login\" }})"
+    ));
+    let out = house.execute("async () => await browser.login({ site: \"fake-bank.test\" })");
+    assert!(!out.contains("\"ok\":true"), "SC-006: {out}");
+    assert!(
+        !stack.sites_seen().iter().any(|s| s["kind"] == "login"),
+        "SC-006: a login was filled on a strict stack"
+    );
+
+    // FR-015 (1): Miniflux refuses the fake publisher's private address.
+    let out = stack.sesh_env(
+        &[STRICT],
+        &[
+            "feed",
+            "add",
+            "household",
+            &format!("{FAKE_FEEDS}/ferry.xml"),
+            "--name",
+            "ferry",
+        ],
+    );
+    assert!(
+        !out.status.success(),
+        "SC-006: Miniflux fetched a private address: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

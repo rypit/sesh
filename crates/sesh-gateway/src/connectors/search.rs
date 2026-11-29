@@ -161,6 +161,15 @@ impl super::Connector for Search {
         &["search"]
     }
 
+    fn effects(&self) -> &'static [(&'static str, &'static str, sesh_core::Effect)] {
+        use sesh_core::Effect;
+        &[
+            ("search", "web", Effect::Read),
+            ("search", "wiki", Effect::Read),
+            ("search", "article", Effect::Read),
+        ]
+    }
+
     fn descriptors(&self) -> Vec<sesh_core::ConnectorDescriptor> {
         let query = json!({"type": "string", "minLength": 1, "maxLength": 300});
         let limit = json!({"type": "integer", "minimum": 1, "maximum": 20});

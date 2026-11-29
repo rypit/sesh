@@ -53,6 +53,7 @@ pub async fn require_agent(
                         }
                         .into(),
                     ),
+                    call_id: None,
                 })
                 .await;
             Err(StatusCode::UNAUTHORIZED)

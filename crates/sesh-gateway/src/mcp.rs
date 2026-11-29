@@ -205,6 +205,7 @@ impl Tools {
                         args_summary: json!({}),
                         outcome: "refused",
                         reason: Some("approval required; approvals are unavailable".into()),
+                        call_id: None,
                     })
                     .await;
                 (

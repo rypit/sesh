@@ -80,8 +80,11 @@ pub async fn handle_from(
         args_summary: summarize(&call.args),
         outcome: "refused",
         reason: None,
+        call_id: None,
     };
 
+    // Whether the call acted, and if so whether it succeeded.
+    let mut acted: Option<bool> = None;
     let outcome = async {
         let r = resolve(gw, peer, capability, &call, &mut entry).await?;
         // An identical call after an approved run collects its outcome,
@@ -91,7 +94,9 @@ pub async fn handle_from(
             entry.reason = Some(format!("outcome of approval {id} delivered; not run again"));
             return Ok(result);
         }
+        attempt(gw, &call, &mut entry).await?;
         let result = execute(gw, &r, &call).await;
+        acted = Some(result.is_ok());
         record(&mut entry, &r, &call, None, result)
     }
     .await
@@ -101,8 +106,23 @@ pub async fn handle_from(
     });
 
     if gw.audit.write(&entry).await.is_err() {
-        // Never hand back a result that wasn't recorded (FR-010).
-        return refuse(503, "audit log unavailable; call not completed");
+        let name = format!("{}.{}", call.connector, call.method);
+        return match (entry.call_id.is_some(), acted) {
+            // A change that acted (specs/013 FR-003): say so, so the agent
+            // doesn't repeat it, and still hand back nothing unrecorded.
+            (true, Some(true)) => refuse(
+                500,
+                &format!(
+                    "{name} was done, but the audit log couldn't record it; don't do it again"
+                ),
+            ),
+            (true, Some(false)) => refuse(
+                500,
+                &format!("{name} failed, and the audit log couldn't record it"),
+            ),
+            // Never hand back a result that wasn't recorded (specs/002 FR-010).
+            _ => refuse(503, "audit log unavailable; call not completed"),
+        };
     }
     match outcome {
         Ok(result) => Reply {
@@ -436,8 +456,10 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
         args_summary: summarize(&call.args),
         outcome: "refused",
         reason: None,
+        call_id: None,
     };
     let mut word = "done".to_string();
+    let mut attempt_failed = false;
     let res = async {
         let r = check_agent_call(gw, &req.agent, &execution, &call).await?;
         word = r.desc.done_word.clone().unwrap_or(word.clone());
@@ -448,10 +470,18 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
                 .await
                 .map_err(|why| refused(409, &why))?;
         }
+        if let Err(stop) = attempt(gw, &call, &mut entry).await {
+            attempt_failed = true;
+            return Err(stop);
+        }
         let result = execute(gw, &r, &call).await;
         record(&mut entry, &r, &call, Some(req.id.clone()), result)
     }
     .await;
+    if attempt_failed {
+        // Nothing ran, and the audit log can't take the refusal either.
+        return refused_outcome("the audit log is unavailable");
+    }
     let outcome = match &res {
         Ok(v) => Outcome {
             kind: "done",
@@ -485,6 +515,31 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
         };
     }
     outcome
+}
+
+/// Before a call that changes something acts (specs/013 FR-002, ADR 0020):
+/// its attempt row, under a call id its outcome row will carry. If the row
+/// can't be written, nothing acts. Reads write no attempt.
+async fn attempt(gw: &Gateway, call: &Call, entry: &mut Entry) -> Result<(), Stop> {
+    if connectors::effect(&call.connector, &call.method) != Some(sesh_core::Effect::Change) {
+        return Ok(());
+    }
+    let id = approvals::new_id();
+    let row = Entry {
+        outcome: "attempted",
+        reason: Some("attempt".into()),
+        call_id: Some(id.clone()),
+        ..entry.clone()
+    };
+    if gw.audit.write(&row).await.is_err() {
+        return Err(Stop {
+            status: 503,
+            message: "the audit log is unavailable; nothing was done".into(),
+            audit: "not run: the attempt couldn't be recorded".into(),
+        });
+    }
+    entry.call_id = Some(id);
+    Ok(())
 }
 
 /// Runs the call in its connector.
@@ -778,6 +833,7 @@ pub mod tests {
             audit: Audit::Memory {
                 entries: Default::default(),
                 broken: true,
+                fails_after: None,
             },
             ..gateway(Audit::memory(), s)
         };
@@ -920,6 +976,163 @@ pub mod tests {
             handle(&gw, Some(&cap), &act).await.status,
             202,
             "then a new request"
+        );
+    }
+
+    /// alice with memory too: a Household agent's `memory.remember` is an
+    /// ungated change.
+    fn with_memory(mut gw: Gateway) -> Gateway {
+        gw.agents = Agents::fixed(AgentsFile {
+            agents: vec![Agent {
+                owner: sesh_core::HOUSEHOLD.into(),
+                name: "alice".into(),
+                token_sha256: token_hash("tok-alice"),
+                connectors: vec!["memory".into(), "testcred".into(), "testgate".into()],
+                runtime: None,
+            }],
+        });
+        gw
+    }
+
+    #[tokio::test]
+    async fn a_change_is_recorded_before_it_acts_and_after() {
+        // specs/013 FR-002/FR-003, ADR 0020.
+        let gw = with_memory(gateway(
+            Audit::memory(),
+            settings_with(&fake_upstream().await),
+        ));
+        let cap = gw.caps.issue("alice", "exec_m", Duration::from_secs(30));
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call(
+                "memory",
+                "remember",
+                json!({"fact": "The boat is at pier 7"}),
+            ),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{:?}", r.body);
+        let e = gw.audit.entries();
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert_eq!(
+            (e[0].outcome, e[0].reason.as_deref()),
+            ("attempted", Some("attempt"))
+        );
+        assert_eq!(e[1].outcome, "allowed");
+        assert!(
+            e[0].call_id.is_some() && e[0].call_id == e[1].call_id,
+            "linked"
+        );
+        assert!(!format!("{e:?}").contains("pier 7"), "ADR 0016: no content");
+        // A read: one row, no call id.
+        let r = handle(&gw, Some(&cap), &call("testcred", "check", json!({}))).await;
+        assert_ne!(r.status, 503);
+        let e = gw.audit.entries();
+        assert_eq!(e.len(), 3);
+        assert!(e[2].call_id.is_none() && e[2].outcome != "attempted");
+    }
+
+    #[tokio::test]
+    async fn no_attempt_row_means_nothing_acts() {
+        let gw = with_memory(gateway(
+            Audit::failing_after(0),
+            settings_with(&fake_upstream().await),
+        ));
+        let cap = gw.caps.issue("alice", "exec_m", Duration::from_secs(30));
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("memory", "remember", json!({"fact": "never saved"})),
+        )
+        .await;
+        assert_eq!(r.status, 503, "{:?}", r.body);
+        assert!(
+            r.body["error"].as_str().unwrap().contains("not completed")
+                || r.body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("nothing was done")
+        );
+        let saved = gw
+            .memory
+            .list(sesh_core::HOUSEHOLD, 10)
+            .await
+            .unwrap_or_default();
+        assert!(saved.is_empty(), "SC-001: nothing was saved: {saved:?}");
+    }
+
+    #[tokio::test]
+    async fn a_change_whose_outcome_cant_be_recorded_says_it_was_done() {
+        // The attempt is written, the outcome isn't (FR-003).
+        let gw = with_memory(gateway(
+            Audit::failing_after(1),
+            settings_with(&fake_upstream().await),
+        ));
+        let cap = gw.caps.issue("alice", "exec_m", Duration::from_secs(30));
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("memory", "remember", json!({"fact": "saved anyway"})),
+        )
+        .await;
+        assert_eq!(r.status, 500, "{:?}", r.body);
+        let msg = r.body["error"].as_str().unwrap();
+        assert!(
+            msg.contains("memory.remember was done") && msg.contains("don't do it again"),
+            "{msg}"
+        );
+        assert!(r.body.get("result").is_none(), "no unrecorded result");
+        // A read whose row can't be written still hands back nothing.
+        let r = handle(&gw, Some(&cap), &call("testcred", "check", json!({}))).await;
+        assert_eq!(r.status, 503);
+        assert!(r.body["error"].as_str().unwrap().contains("not completed"));
+    }
+
+    #[tokio::test]
+    async fn an_approved_run_is_recorded_before_and_after_or_not_run() {
+        // specs/013 FR-006: decision row (the page's), attempt, outcome.
+        let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        let cap = gw.caps.issue("alice", "exec_a", Duration::from_secs(30));
+        let act = call("testgate", "act", json!({"note": "n"}));
+        assert_eq!(handle(&gw, Some(&cap), &act).await.status, 202);
+        let id = gw.take_pending("exec_a")[0].id.clone();
+        let o = approve_as_the_page_does(&gw, &id, &last_secret(&gw)).await;
+        assert_eq!(o.kind, "done");
+        let e = gw.audit.entries();
+        let attempt = e
+            .iter()
+            .position(|x| x.outcome == "attempted")
+            .expect("an attempt row");
+        let run = e
+            .iter()
+            .position(|x| x.reason.as_deref() == Some(&format!("approved {id}")))
+            .unwrap();
+        assert!(attempt < run && e[attempt].call_id == e[run].call_id);
+        // With the audit log gone before the attempt, nothing runs.
+        let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        let cap = gw.caps.issue("alice", "exec_b", Duration::from_secs(30));
+        assert_eq!(handle(&gw, Some(&cap), &act).await.status, 202);
+        let id = gw.take_pending("exec_b")[0].id.clone();
+        let now = crate::approvals::now();
+        let crate::approvals::Decided::Approved(req) =
+            crate::approvals::decide(&gw.approvals, &id, &last_secret(&gw), true, now)
+                .await
+                .unwrap()
+        else {
+            panic!()
+        };
+        let mut broken = gateway(
+            Audit::failing_after(0),
+            settings_with(&fake_upstream().await),
+        );
+        broken.approvals = gw.approvals;
+        let o = run_approved(&broken, &req).await;
+        assert_eq!(o.kind, "refused");
+        assert!(
+            o.text.contains("audit log is unavailable") && o.text.contains("nothing was done"),
+            "{}",
+            o.text
         );
     }
 

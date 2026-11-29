@@ -10,7 +10,11 @@ services:
   # from the eval gateway.
   fakes:
     image: ${SESH_STUB_IMAGE:-sesh-stub-llm:dev}
-    networks: [eval-fakes]
+    networks:
+      eval-fakes:
+        # The fake sites the eval browser opens (specs/013 R6), reached
+        # only through the eval gateway's egress proxy.
+        aliases: [fake-news.test, fake-bank.test, fake-shop.test]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -49,7 +53,12 @@ services:
     ports:
       - "127.0.0.1:${SESH_EVAL_PORT:-7100}:7000"
       - "127.0.0.1:${SESH_EVAL_APPROVALS_PORT:-7102}:7002"
-    networks: [eval-edge, eval-exec, eval-fakes]
+    networks:
+      eval-edge: {}
+      eval-exec: {}
+      eval-fakes: {}
+      browser-eval:
+        aliases: [gateway-browser-eval]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -98,10 +107,41 @@ services:
       timeout: 5s
       retries: 30
 
+  # The eval agent's browser (specs/013 R6): the household browser's
+  # image and hardening, on one internal network with the eval gateway,
+  # whose egress proxy allows only the fake sites.
+  browser-eval:
+    image: ${SESH_BROWSER_IMAGE:-sesh-browser:dev}
+    environment:
+      SESH_PROXY: http://gateway-browser-eval:7004
+    volumes:
+      - browser-eval-profile:/profile
+    networks: [browser-eval]
+    read_only: true
+    tmpfs: [/tmp, "/home/browser:uid=10001,gid=10001"]
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true", "seccomp=${SESH_EVAL_DIR:?}/browser-seccomp.json"]
+    mem_limit: 1536m
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      gateway-eval:
+        condition: service_healthy
+
+volumes:
+  browser-eval-profile: {}
+
 networks:
   # Only the gateway: so its agent port can be published on loopback.
   eval-edge: {}
   eval-exec:
     internal: true
   eval-fakes:
+    internal: true
+  browser-eval:
     internal: true

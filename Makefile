@@ -2,7 +2,7 @@
 # running stack; `make stack-test` starts the stack with the stub model
 # server and runs the stack tests (needs Docker).
 
-COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml
+COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
 .PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data stack-test images
 

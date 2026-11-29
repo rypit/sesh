@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sesh_core::{AgentsFile, GatewaySettings, Home};
 use std::path::{Path, PathBuf};
 
-mod compose;
+pub(crate) mod compose;
 
 pub use compose::*;
 
@@ -136,7 +136,7 @@ impl<'a> Up<'a> {
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
         // #25: a personal agent's runtime would be open to every Open WebUI
-        // user until 013 checks who is chatting; refuse it here too, for an
+        // user until the multi-user feature (#25) checks who is chatting; refuse it here too, for an
         // agents.toml edited by hand.
         let agents = agent::load(dir)?;
         for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
@@ -272,6 +272,17 @@ impl<'a> Up<'a> {
         base.extend(browsers.iter().map(String::as_str));
         if is_stub(&self.config) {
             base.push("stub-llm");
+            // Say what stub mode relaxes, so it's never a surprise
+            // (specs/013 research.md R8).
+            self.report.push(if compose::strict() {
+                "stub mode, strict: no testing relaxations".to_string()
+            } else {
+                let names: Vec<&str> = TEST_RELAXATIONS.iter().map(|(n, _, _)| *n).collect();
+                format!(
+                    "stub mode, with testing relaxations ({}); SESH_STUB_STRICT=1 leaves them off",
+                    names.join(", ")
+                )
+            });
         }
         if !is_stub(&self.config) || real_embed() {
             base.push("embed");
@@ -554,7 +565,68 @@ mod tests {
         // ADR 0009: the household stack keeps Miniflux's default refusal
         // of private, loopback and link-local addresses.
         assert!(!super::COMPOSE_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
-        assert!(super::COMPOSE_STUB_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        assert!(super::COMPOSE_RELAX_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+    }
+
+    #[test]
+    fn each_relaxation_is_in_exactly_one_place() {
+        // specs/013 FR-014, research.md R8.
+        use super::compose::{Place, TEST_RELAXATIONS, relax};
+        let source = include_str!("compose.rs");
+        let relax_body = source
+            .split("pub fn relax(")
+            .nth(1)
+            .and_then(|r| r.split("\n}\n").next())
+            .unwrap();
+        for (name, place, weakens) in TEST_RELAXATIONS {
+            assert!(!weakens.is_empty());
+            assert!(
+                !super::COMPOSE_STUB_YAML.contains(name),
+                "{name} in the stub file"
+            );
+            assert!(
+                !super::COMPOSE_YAML.contains(&format!("{name}: \"1\"")),
+                "{name} relaxed in compose.yaml"
+            );
+            let in_yaml = super::COMPOSE_RELAX_YAML.contains(name);
+            let assigned = format!(".{name} =");
+            let in_relax = relax_body.contains(&assigned);
+            assert_eq!(
+                source.matches(&assigned).count(),
+                usize::from(in_relax),
+                "{name}"
+            );
+            match place {
+                Place::ComposeRelax => assert!(in_yaml && !in_relax, "{name}"),
+                Place::Relax => assert!(in_relax && !in_yaml, "{name}"),
+            }
+        }
+        // Nothing else is relaxed: every setting relax() changes is listed.
+        let (mut a, b) = (GatewaySettings::default(), GatewaySettings::default());
+        relax(&mut a);
+        let (a, b) = (toml::to_string(&a).unwrap(), toml::to_string(&b).unwrap());
+        let changed: Vec<&str> = a
+            .lines()
+            .filter(|l| !b.lines().any(|x| x == *l))
+            .filter_map(|l| l.split(" =").next())
+            .collect();
+        for c in &changed {
+            assert!(
+                TEST_RELAXATIONS
+                    .iter()
+                    .any(|(n, p, _)| n == c && *p == Place::Relax),
+                "relax() changes {c}, which TEST_RELAXATIONS doesn't list"
+            );
+        }
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        let yaml_names = super::COMPOSE_RELAX_YAML
+            .lines()
+            .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_uppercase()))
+            .count();
+        assert_eq!(
+            yaml_names, 2,
+            "compose.relax.yaml sets a variable TEST_RELAXATIONS doesn't list"
+        );
     }
 
     #[test]
@@ -623,6 +695,7 @@ mod tests {
                 "GRANT INSERT ON audit TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;",
+                "GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
             ]
         );
