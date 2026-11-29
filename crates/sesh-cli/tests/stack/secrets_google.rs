@@ -413,7 +413,10 @@ pub(crate) fn secrets_stack() {
         "{}",
         String::from_utf8_lossy(&up.stderr)
     );
-    let out = alice.execute("async () => await testcred.check({})");
+    // A new session: the rotations recreated the gateway.
+    let out = Mcp::connect(&alice_t)
+        .expect("alice connects")
+        .execute("async () => await testcred.check({})");
     assert!(
         out.contains("\"ok\":true"),
         "the credential after restoring the key: {out}"
