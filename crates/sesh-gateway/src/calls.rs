@@ -6,6 +6,7 @@ use crate::Gateway;
 use crate::approvals::{self, Ask, Gate, Outcome, fields};
 use crate::audit::Entry;
 use crate::capability::Refusal;
+use crate::connectors::{self, CallCx, Connector};
 use crate::redact::summarize;
 use crate::schema;
 use serde_json::{Value, json};
@@ -141,8 +142,24 @@ struct Resolved<'g> {
     agent: String,
     execution: String,
     scope: crate::owners::Scope,
+    /// The connector that serves this call (#31).
+    conn: &'static dyn Connector,
     desc: &'g sesh_core::MethodDescriptor,
     creds: std::collections::BTreeMap<String, String>,
+}
+
+impl Resolved<'_> {
+    /// The call as its connector sees it.
+    fn cx<'a>(&'a self, call: &'a Call) -> CallCx<'a> {
+        CallCx {
+            scope: &self.scope,
+            agent: &self.agent,
+            connector: &call.connector,
+            method: &call.method,
+            args: &call.args,
+            creds: &self.creds,
+        }
+    }
 }
 
 /// The capability and the calling executor, then `check_agent_call`.
@@ -196,7 +213,10 @@ async fn check_agent_call<'g>(
     if !agent.connectors.contains(connector) {
         return Err(refused(403, "connector not granted to this agent"));
     }
-    let Some(cdesc) = gw.connectors.iter().find(|c| &c.name == connector) else {
+    let (Some(cdesc), Some(conn)) = (
+        gw.connectors.iter().find(|c| &c.name == connector),
+        connectors::of(connector),
+    ) else {
         return Err(refused(404, "no such method"));
     };
     let Some(desc) = cdesc.methods.get(method) else {
@@ -226,22 +246,10 @@ async fn check_agent_call<'g>(
     Ok(Resolved {
         agent: agent.name.clone(),
         execution: execution.into(),
+        conn,
         scope,
         desc,
         creds,
-    })
-}
-
-/// For a gate that decides per call: whether this call asks the person,
-/// and what it read for them (specs/010 FR-006/7/19, specs/011 FR-005).
-async fn asked(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Option<fields::Asked>, Stop> {
-    Ok(match call.connector.as_str() {
-        "browser" => crate::browser::gate_reason(gw, &r.scope, &r.agent, &call.method, &call.args)
-            .await
-            .map_err(|why| refused(400, &why))?,
-        "memory" => crate::connectors::memory::gate_reason(&r.scope, &call.method, &call.args)
-            .map(fields::Asked::plain),
-        _ => None,
     })
 }
 
@@ -266,13 +274,9 @@ async fn gate(
     // checks the world again: an approved feed now exists, yet the agent
     // still collects its outcome. A browser click or upload is identified
     // by the page target it acts on, so the browser reads the page first.
-    // A login names a site, not an element, so it looks up first like any
-    // other call.
-    let browser = connector == "browser" && method != "login";
-    let can_ask = r.desc.requires_approval
-        || connector == "memory"
-        || (connector == "browser" && method == "login");
-    if can_ask && !browser {
+    let reads_first = r.conn.identified_by_what_it_reads(method);
+    let can_ask = r.desc.requires_approval || r.conn.may_ask(method);
+    if can_ask && !reads_first {
         let probe = Ask {
             agent: &r.agent,
             execution: &r.execution,
@@ -288,7 +292,14 @@ async fn gate(
             return answer(gw, r, call, g);
         }
     }
-    let dynamic = asked(gw, r, call).await?;
+    let dynamic = if r.conn.may_ask(method) {
+        r.conn
+            .asked(gw, &r.cx(call))
+            .await
+            .map_err(|why| refused(400, &why))?
+    } else {
+        None
+    };
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(None);
     }
@@ -296,7 +307,7 @@ async fn gate(
         Some(a) => (a.description, a.read, a.target),
         None => (r.desc.description.clone(), vec![], None),
     };
-    if browser {
+    if reads_first {
         let probe = Ask {
             agent: &r.agent,
             execution: &r.execution,
@@ -331,12 +342,10 @@ async fn gate(
 /// A request that can't be granted never reaches a person (specs/006
 /// research.md R8); checked again when the approved call runs.
 async fn precheck(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<(), Stop> {
-    if call.connector == "feeds" {
-        crate::connectors::feeds::precheck(gw, &r.scope, &call.method, &call.args)
-            .await
-            .map_err(|why| refused(400, &why))?;
-    }
-    Ok(())
+    r.conn
+        .precheck(gw, &r.cx(call))
+        .await
+        .map_err(|why| refused(400, &why))
 }
 
 /// What the gate's answer means for this call.
@@ -433,10 +442,9 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
         let r = check_agent_call(gw, &req.agent, &execution, &call).await?;
         word = r.desc.done_word.clone().unwrap_or(word.clone());
         precheck(gw, &r, &call).await?;
-        if call.connector == "browser"
-            && let Some(t) = &req.target
-        {
-            crate::browser::target_matches(gw, &r.scope, &r.agent, t)
+        if let Some(t) = &req.target {
+            r.conn
+                .still_as_shown(gw, &r.cx(&call), t)
                 .await
                 .map_err(|why| refused(409, &why))?;
         }
@@ -481,22 +489,7 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
 
 /// Runs the call in its connector.
 async fn execute(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Value, String> {
-    let Call {
-        connector,
-        method,
-        args,
-    } = call;
-    let (scope, agent) = (&r.scope, r.agent.as_str());
-    match connector.as_str() {
-        "mail" | "calendar" | "contacts" => {
-            crate::connectors::google::call(gw, scope, agent, connector, method, args).await
-        }
-        "docs" => crate::connectors::docs::call(gw, scope, agent, method, args).await,
-        "feeds" => crate::connectors::feeds::call(gw, scope, agent, method, args).await,
-        "browser" => crate::browser::call(gw, scope, agent, method, args).await,
-        "memory" => crate::connectors::memory::call(gw, scope, agent, method, args).await,
-        _ => gw.upstream.call(connector, method, args, &r.creds).await,
-    }
+    r.conn.call(gw, &r.cx(call)).await
 }
 
 /// The audit entry's outcome and notes for a call that ran: its approval,
@@ -519,7 +512,7 @@ fn record(
             for name in r.creds.keys() {
                 notes.push(format!("credential {connector}/{name}"));
             }
-            if ["mail", "calendar", "contacts", "docs", "feeds"].contains(&connector.as_str()) {
+            if r.conn.reaches_owner_data() {
                 notes.push(format!("owner {}", r.scope.owner));
             }
             entry.reason = (!notes.is_empty()).then(|| notes.join("; "));

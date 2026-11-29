@@ -708,6 +708,37 @@ pub async fn backfill(gw: std::sync::Arc<Gateway>) {
     }
 }
 
+/// Facts agents remember, per owner and for the household (ADR 0015).
+pub struct Memory;
+
+#[async_trait::async_trait]
+impl super::Connector for Memory {
+    fn names(&self) -> &'static [&'static str] {
+        &["memory"]
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        vec![descriptor()]
+    }
+
+    async fn call(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
+        call(gw, cx.scope, cx.agent, cx.method, cx.args).await
+    }
+
+    /// A personal agent saving to the household's memory asks (FR-005).
+    fn may_ask(&self, method: &str) -> bool {
+        method == "remember"
+    }
+
+    async fn asked(
+        &self,
+        _gw: &Gateway,
+        cx: &super::CallCx<'_>,
+    ) -> Result<Option<crate::approvals::fields::Asked>, String> {
+        Ok(gate_reason(cx.scope, cx.method, cx.args).map(crate::approvals::fields::Asked::plain))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

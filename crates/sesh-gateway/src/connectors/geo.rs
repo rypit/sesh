@@ -115,6 +115,61 @@ pub fn parse_places(body: &Value, max: usize) -> Value {
     )
 }
 
+/// Weather, geocoding and nearby places (Open-Meteo and Nominatim),
+/// through the gateway's own HTTP client.
+pub struct Geo;
+
+#[async_trait::async_trait]
+impl super::Connector for Geo {
+    fn names(&self) -> &'static [&'static str] {
+        &["geo"]
+    }
+
+    fn descriptors(&self) -> Vec<sesh_core::ConnectorDescriptor> {
+        vec![super::connector(
+            "geo",
+            "Weather forecasts, geocoding and nearby places. Without coordinates, forecasts and nearby searches use the household's home.",
+            vec![
+                (
+                    "forecast",
+                    super::method(
+                        "Daily forecast: date, max/min °C, precipitation mm, summary.",
+                        json!({"type": "object", "properties": {
+                        "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+                        "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+                        "days": {"type": "integer", "minimum": 1, "maximum": 7}}}),
+                        false,
+                    ),
+                ),
+                (
+                    "geocode",
+                    super::method(
+                        "Find coordinates for a place name (up to 5 matches).",
+                        json!({"type": "object", "required": ["query"], "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}}}),
+                        false,
+                    ),
+                ),
+                (
+                    "nearby",
+                    super::method(
+                        "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10).",
+                        json!({"type": "object", "required": ["kind"], "properties": {
+                        "kind": {"type": "string", "minLength": 1, "maxLength": 50},
+                        "radius_km": {"type": "number", "minimum": 0.1, "maximum": 20}}}),
+                        false,
+                    ),
+                ),
+            ],
+        )]
+    }
+
+    async fn call(&self, gw: &crate::Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
+        gw.upstream
+            .call(cx.connector, cx.method, cx.args, cx.creds)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -502,6 +502,28 @@ pub async fn attachment_bytes(
     decode(v["data"].as_str().unwrap_or("")).map_err(|e| e.to_string())
 }
 
+/// The owner's Google mail, calendar and contacts (ADR 0008).
+pub struct Google;
+
+#[async_trait::async_trait]
+impl super::Connector for Google {
+    fn names(&self) -> &'static [&'static str] {
+        &["mail", "calendar", "contacts"]
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        descriptors()
+    }
+
+    async fn call(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
+        call(gw, cx.scope, cx.agent, cx.connector, cx.method, cx.args).await
+    }
+
+    fn reaches_owner_data(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

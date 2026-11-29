@@ -754,6 +754,32 @@ pub async fn call(
     }
 }
 
+/// The owner's feeds, in Miniflux (ADR 0009).
+pub struct Feeds;
+
+#[async_trait::async_trait]
+impl super::Connector for Feeds {
+    fn names(&self) -> &'static [&'static str] {
+        &["feeds"]
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        vec![descriptor()]
+    }
+
+    async fn call(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
+        call(gw, cx.scope, cx.agent, cx.method, cx.args).await
+    }
+
+    async fn precheck(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<(), String> {
+        precheck(gw, cx.scope, cx.method, cx.args).await
+    }
+
+    fn reaches_owner_data(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

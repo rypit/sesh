@@ -794,6 +794,28 @@ async fn document_ref(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     Ok(json!({"ref": r, "filename": filename, "mime": mime, "size": size}))
 }
 
+/// The owner's and the household's documents, in Paperless-ngx (ADR 0007).
+pub struct Docs;
+
+#[async_trait::async_trait]
+impl super::Connector for Docs {
+    fn names(&self) -> &'static [&'static str] {
+        &["docs"]
+    }
+
+    fn descriptors(&self) -> Vec<ConnectorDescriptor> {
+        vec![descriptor()]
+    }
+
+    async fn call(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
+        call(gw, cx.scope, cx.agent, cx.method, cx.args).await
+    }
+
+    fn reaches_owner_data(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
