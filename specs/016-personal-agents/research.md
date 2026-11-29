@@ -1,4 +1,4 @@
-# Research: Personal agents in the chat
+# Research: Personal agents only
 
 All findings were checked against Open WebUI v0.13.5 (the pinned image) in a live stack, with an admin and two users, ana and ben.
 
@@ -11,7 +11,6 @@ All findings were checked against Open WebUI v0.13.5 (the pinned image) in a liv
 | Model | Grants |
 |---|---|
 | `agent-main` | `[{"principal_type": "user", "principal_id": "*", "permission": "read"}]` (everyone) |
-| a Household agent (deferred, today's behaviour) | everyone, as above |
 | a personal agent whose owner is linked and found | `[{"principal_type": "user", "principal_id": "<owner's account id>", "permission": "read"}]` |
 | a personal agent whose owner has no account | `[]` (nobody) |
 
@@ -54,14 +53,13 @@ All findings were checked against Open WebUI v0.13.5 (the pinned image) in a liv
 **Decision**: in `relay.rs` `chat()`, before forwarding:
 
 1. Look up the agent. If it is unknown or has no runtime: 404, as today.
-2. **A Household agent:** unchanged (FR-005).
-3. **A personal agent:**
+2. **Then:**
    - verify `X-OpenWebUI-User-Jwt` (as today);
    - find the user whose `webui_id` equals its `sub`;
    - forward only if that user is the agent's owner.
 
    Otherwise answer `403` with `{"error": "this agent belongs to someone else"}`, write one audit row, and forward nothing.
-4. **The live view** (`browser.live.issue`) is issued as today, now only on a forwarded personal chat, so its user is the owner.
+3. **The live view** (`browser.live.issue`) is issued as today, now only on a forwarded chat, so its user is the owner.
 
 A pure `fn chat_access(agent, verified_sub, users) -> Access` holds the rule, so the unit tests cover every case without a server: missing, forged or expired header; another user's id; the admin's id; an unlinked owner; a stale id.
 
@@ -72,18 +70,18 @@ A pure `fn chat_access(agent, verified_sub, users) -> Access` holds the rule, so
 - `outcome`: `refused`;
 - `reason`: one of `no verified user`, `not linked`, `not the owner (<user or "unknown account">)`.
 
-It holds no content. The Open WebUI account id is not written; the household user name is written when the id maps to one.
+It holds no content. The Open WebUI account id is not written; the user's name is written when the id maps to one.
 
 **`/v1/models` stays open.** It returns only the runtime's model name, and Open WebUI calls it without a user header.
 
 **Rationale**: the relay is the only route from Open WebUI to a runtime (ADR 0014), so one check there covers every client of Open WebUI's API.
 
-## R4. Removing the personal-runtime guard, and requiring `--owner`
+## R4. Removing the runtime guard, and requiring `--owner`
 
 **Decision**:
 - Delete `personal_runtime_guard` and its two call sites (`agent::add`, `up` preflight).
 - `sesh agent add` gets `--owner` as a required clap argument. Without it, the CLI fails, listing the users: "agents are personal: pass --owner <user> (users: ana, ben; add one with `sesh user add <name>`)".
-- `--owner household` stays accepted. The eval's own agent and the stack fixtures use it.
+- The owner must be a user (R9): `household` is just a name, accepted only if a user has it.
 - Every test and doc that adds an agent passes `--owner`.
 
 ## R5. The doctor check
@@ -126,16 +124,63 @@ A failure stops `sesh up` with the reason and no value. The gateway starts befor
 - the stub saw no request from either refusal;
 - the audit log has both refusals and no content;
 - unlinking ana and running `sesh up` hides her agent from her and refuses her chat;
-- the existing Household agent's chat (`RT_AGENT`) still works for the admin.
+- the admin, with no agent of its own, sees only `agent-main`.
 
-The live view's owner binding follows from `chat_access`, which a unit test covers. `browser_stack` keeps its Household agent, with `--owner household` added. Every other stack test that adds an agent adds `--owner household` and is otherwise unchanged (SC-004).
+The live view's owner binding follows from `chat_access`, which a unit test covers. Every stack test that used a Household agent or Household data moves it to a user (R9). The existing chat steps in `agent_stack` run as that user's Open WebUI account, not the admin's (SC-005).
 
 ## R8. ADR
 
-ADR 0022 "Personal agents in the chat" records:
+ADR 0022 "Personal agents only" records:
 - the relay's owner check, as the gateway's scoping rule for chat;
 - links by email, resolved to account ids by `sesh up`;
 - Open WebUI's grants as a convenience, not the boundary;
-- Household agents deferred.
+- the Household removed (R9), and the constitution amended to 2.0.0 (MAJOR: the product's scope changes; principle IV loses "shared accounts belong to the Household agent").
 
-015's standing-rules ADR becomes 0023.
+015's standing-rules ADR becomes 0023, and its constitution change becomes 2.1.0.
+
+## R9. Removing the Household
+
+**Decision**: no built-in owner. Every place sesh names the Household changes as follows.
+
+**`sesh-core`:**
+- `HOUSEHOLD` goes, and `RESERVED_USER_NAMES` is just `gateway`.
+- `Agent.owner` has no default. An agent with a missing owner, or an owner who isn't a user, makes `sesh up` stop (FR-008): "agent house has no owner (sesh no longer has a Household): `sesh agent remove house`, then add it with `--owner <user>`".
+
+**Gateway scopes** (`owners.rs`): a scope is the user's alone, with `readable = [owner]`. An agent whose owner isn't a user has no scope ("this agent's owner was removed"), so it fails closed.
+
+**Connectors:**
+- **memory:** `remember`'s `household` field, its approval gate, and the Household recall go. Recall covers the owner only.
+- **docs:** search, get, ref and download read the owner's documents only. The Household upload notice goes.
+- **feeds:** an agent reads its owner's feeds only, and results lose the `owner` label (always "you").
+- **google:** consent, status and refresh tokens are per user only.
+
+**Admin pages:** every owner check (`known_owner`, `owners`, credentials, Google status) accepts users only.
+
+**ntfy:**
+- the Household topic (`gateway.ntfy_topic`) goes;
+- the shared `person` account and its secret `NTFY_PERSON_PASSWORD` go (the `SECRETS` row, `sesh init`, `sesh secret rotate`);
+- each user's reader reads only their own topic.
+
+An old `sesh.toml` with `gateway.ntfy_topic` is refused with a hint to delete the line.
+
+**Eval:**
+- the eval gateway gets one user, `eval`, with the eval topic;
+- its agent is owned by `eval`;
+- the fake Google, Paperless and Miniflux data keyed by `household` move to `eval`;
+- the eval tasks' wording is unchanged where it doesn't name the Household.
+
+**Stack tests:**
+- Household agents move to a test user;
+- Household-data steps become per-user steps, or go where they tested only the shared pool. `memory_stack`'s household save and recall go; `isolation_stack` and `secrets_google`'s "ana reads the household's documents" becomes "ana never reads ben's".
+
+**Docs:**
+- the constitution's Assistant mode and principle IV;
+- the architecture text and diagram labels ("one per user + Household", "per user + household");
+- AGENTS.md and README.md;
+- 015's spec, plan, research and contracts, whose Household exceptions go.
+
+**Data from before:** not migrated (spec assumptions). sesh is pre-release.
+
+**Alternatives considered**:
+- **Keep the Household as a data space only:** a shared pool still has no single person who approves writes to it, or who is accountable for them.
+- **Keep `household` reserved:** it would keep the concept alive for no use.

@@ -1,4 +1,8 @@
-# Data model: Personal agents in the chat
+# Data model: Personal agents only
+
+## Agent (`gateway/agents.toml`)
+
+`owner` is required and must name a user. There is no default and no built-in owner (research R9).
 
 ## User (`gateway/users.toml`, extends specs/005)
 
@@ -24,7 +28,6 @@ fn chat_access(agent: &Agent, sub: Option<&str>, users: &UsersFile) -> Access
 
 | Agent owner | `sub` | Maps to | Decision | Reason |
 |---|---|---|---|---|
-| household | any | — | Forward | (FR-005, unchanged) |
 | ana | none or invalid | — | Refuse | `no verified user` |
 | ana | an id | no user | Refuse | `not the owner (unknown account)` |
 | ana | an id | ben | Refuse | `not the owner (ben)` |
@@ -36,7 +39,6 @@ fn chat_access(agent: &Agent, sub: Option<&str>, users: &UsersFile) -> Access
 | Model id | Grants |
 |---|---|
 | `agent-main` | everyone (`user`, `*`, `read`) |
-| a runtime agent owned by `household` | everyone |
 | a runtime agent owned by a linked and found user | that user's `webui_id`, `read` |
 | a runtime agent owned by anyone else | none |
 

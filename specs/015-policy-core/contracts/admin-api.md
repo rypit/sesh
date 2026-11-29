@@ -12,7 +12,7 @@ The routes are on the gateway's admin listener, behind the admin token. Agent to
     - the action isn't a `standing` row;
     - a field isn't declared;
     - a value is invalid for its kind;
-    - the owner isn't a household user (Household agents are deferred);
+    - the owner isn't a user;
     - the agent isn't the owner's.
   - Each success is audited.
 - **`POST /admin/policy/revoke`** takes `{id}` and returns `{"revoked": true}`. A rule that is already revoked is accepted, and the change is audited.

@@ -1,4 +1,4 @@
-# Quickstart: Personal agents in the chat
+# Quickstart: Personal agents only
 
 1. **Make the Open WebUI accounts.** In Open WebUI, sign in as the admin (`WEBUI_ADMIN_EMAIL`) and add ana and ben under Admin, Users.
 2. **Add and link the users:**

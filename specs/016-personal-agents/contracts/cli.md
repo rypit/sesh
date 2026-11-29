@@ -5,7 +5,7 @@ sesh user add <name> [--email <email>]
 sesh user link <name> --email <email>
 sesh user unlink <name>
 sesh user list
-sesh agent add <name> --owner <user|household> --connectors <list> [--runtime hermes]
+sesh agent add <name> --owner <user> --connectors <list> [--runtime hermes]
 ```
 
 ## `sesh user add` and `sesh user link`
