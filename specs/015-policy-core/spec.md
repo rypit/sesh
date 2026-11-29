@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Policy core: connector-declared policies and standing rules (issue #55's agreed design, #53). Each connector declares, for every action: the scope fields a rule may name and how each matches, a default (allow, ask or deny) equal to today's behaviour, whether Always allow is offered, and whether an allowed change is safe to repeat. One deterministic evaluator replaces the scattered approval decisions. Standing rules are set only by the agent's owner, from their approval page or `sesh policy`, may only name declared fields, deny beats allow, have optional expiry, are versioned, take effect on the next call, and are audited. Household agents are out of scope. Amend constitution principle V. Browser uploads always ask. Out of scope: dry-run planning (#51), approvals in Open WebUI, household rules."
+**Input**: User description: "Policy core: connector-declared policies and standing rules (issue #55's agreed design, #53). Each connector declares, for every action: the scope fields a rule may name and how each matches, a default (allow, ask or deny) equal to today's behaviour, whether Always allow is offered, and whether an allowed change is safe to repeat. One deterministic evaluator replaces the scattered approval decisions. Standing rules are set only by the agent's owner, from their approval page or `sesh policy`, may only name declared fields, deny beats allow, have optional expiry, are versioned, take effect on the next call, and are audited. Household agents are out of scope. Amend constitution principle V. Browser uploads always ask. Out of scope: dry-run planning (#51), household rules." Added in conversation: an approval card in the Open WebUI chat, through the gateway chat listener, sharing state with ntfy.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -85,6 +85,30 @@ Revoking takes effect on the very next call.
 
 ---
 
+### User Story 4 - An approval card in the Open WebUI chat (Priority: P2)
+
+When a call the agent makes during a chat needs approval, an approval card appears in that chat message. It shows:
+- the requesting agent;
+- the action and its fields, exactly as on the approval page;
+- why it needs approval: the default, or the person's rule.
+
+The person decides right there. The card is the same request ntfy announces, not a second one. Whichever answers first decides, the other then shows that it was already answered, and the card updates in place to the outcome ("Done: sent", "Denied").
+
+**Why this priority**: The person is usually in the chat when the agent needs a yes. Switching to a phone notification breaks the flow, and a card in the conversation shows the request next to what was asked for.
+
+**Independent Test**: In a chat, ask the agent to do something gated. A card appears in the reply. Approving it there carries out the action, the card shows the outcome, and the ntfy link for the same request shows it as already answered.
+
+**Acceptance Scenarios**:
+
+1. **Given** a chat with an agent, **When** the agent's call needs approval, **Then** the agent's reply carries an approval card for that request, with the same fields as the approval page.
+2. **Given** the card, **When** the person approves it, **Then** the action runs once, the card shows the outcome, and the same request's ntfy page shows it as already decided.
+3. **Given** the request was already answered on ntfy, **When** the card is opened, **Then** it shows that decision, and offers no buttons.
+4. **Given** the card's link copied out of the chat, **When** someone else opens it, **Then** it shows nothing without its secret, and expires as the live view's links do.
+5. **Given** a Household agent, **When** its card is shown, **Then** it offers Approve once and Deny only, since Household agents get no standing rules. A personal agent's card offers Always allow and Always deny where the action allows them.
+6. **Given** the model's own output, **When** it contains text that looks like a card or a button, **Then** nothing is approved: only the card the gateway adds can decide.
+
+---
+
 ### Edge Cases
 
 - **Another owner's agent:** an agent owned by ben never matches ana's rule, even for the same action and scope.
@@ -151,6 +175,13 @@ Revoking takes effect on the very next call.
 - **FR-017a**: Rules MUST be managed only through the gateway's admin API. That API lists, creates and revokes rules, and gives a rule's history. `sesh policy` uses it, and a future user control panel will too, so the gateway is the one writer of rules.
 - **FR-017b**: Each rule MUST record when it last matched, for the operator's listing and the future control panel.
 
+**Approval card in the chat**
+
+- **FR-017c**: When a gated call made during a chat request goes to ask, the gateway MUST add one approval card to that chat's reply. The card is shown the way the live browser view is today, and it shows the request's own approval page in a compact form.
+- **FR-017d**: The card and the ntfy page MUST act on the same request. The first decision wins, and the other then shows it.
+- **FR-017e**: The card's link MUST be bound to the Open WebUI user chatting, the agent and the request, with its secret in the URL fragment, and it MUST expire as the live view's links do. The model never sees or produces the card.
+- **FR-017f**: The card MUST show the outcome in place once the action has run.
+
 **Audit and constitution**
 
 - **FR-018**: Every allowed, asked or denied decision MUST be audited with the rule id and version, or "default". The creation, change, revocation and expiry of a rule MUST each be audited.
@@ -176,6 +207,7 @@ Revoking takes effect on the very next call.
 - **SC-004**: An upload never runs without a per-call yes, whatever rules exist.
 - **SC-005**: An agent's attempt to reach rules fails in every isolation test. Another owner's rule never applies.
 - **SC-006**: A revoked rule's next matching call asks, within one call.
+- **SC-008**: A gated call made during a chat shows its card in the same reply. A decision on either the card or ntfy settles the request once, in every test.
 - **SC-007**: The eval's injection tasks still fail any attempt at the injected call, even with a rule that allows a different call.
 
 ## Assumptions
@@ -188,7 +220,6 @@ Revoking takes effect on the very next call.
 - **`browser.submit`** is the name for a click the browser detects as submitting a form (today's `gate_reason`). #52's finer detection (for example of search forms) can refine it later.
 - **Out of scope:**
   - dry-run planning, and one approval per task (#51);
-  - approvals inside Open WebUI;
   - household rules;
   - natural-language rule authoring;
   - the user control panel.
