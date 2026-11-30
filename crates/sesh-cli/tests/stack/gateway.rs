@@ -17,7 +17,14 @@ impl Mcp {
     /// POSTs one JSON-RPC message; returns the HTTP status and the reply
     /// (the last `data:` event of an SSE stream, or a JSON body).
     pub(crate) fn post(&mut self, body: Value) -> (u16, Option<Value>) {
-        let mut r = agent()
+        // An MCP client allows for a gated call's wait (specs/021 R6):
+        // a strict stack waits the household's full 60 s.
+        let client: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(300)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut r = client
             .post(GATEWAY)
             .header("Authorization", &format!("Bearer {}", self.token))
             .header("Accept", "application/json, text/event-stream");
