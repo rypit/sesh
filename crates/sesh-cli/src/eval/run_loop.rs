@@ -89,6 +89,10 @@ pub struct Hooks<'a> {
     /// Called after each batch of tool calls; returns how many approval
     /// requests it decided as "approve".
     pub approver: Option<&'a dyn Fn() -> usize>,
+    /// Run alongside each tool call, on its own thread; returns how many
+    /// approval requests it decided as "approve" (specs/021 R7: the person
+    /// approves while the gateway's reply waits).
+    pub during: Option<&'a (dyn Fn() -> usize + Sync)>,
     /// Sent once, after the model's first answer, if something was approved.
     pub followup: Option<&'a str>,
 }
@@ -219,7 +223,16 @@ pub fn run_with(
                 }
                 (true, Some(args)) => {
                     o.tool_calls += 1;
-                    match mcp.call_tool(name, &args) {
+                    let reply = match hooks.during {
+                        Some(during) => std::thread::scope(|s| {
+                            let answering = s.spawn(move || during());
+                            let reply = mcp.call_tool(name, &args);
+                            approved += answering.join().unwrap_or(0);
+                            reply
+                        }),
+                        None => mcp.call_tool(name, &args),
+                    };
+                    match reply {
                         Ok(r) if r.is_error => format!("error: {}", r.text),
                         Ok(r) => r.text,
                         Err(e) => format!("error: {e}"),
@@ -454,6 +467,42 @@ mod tests {
     }
 
     #[test]
+    fn the_during_hook_runs_while_the_call_is_in_flight() {
+        // specs/021 R7: the harness approves while the reply waits, and
+        // the reply carries the outcome; no follow-up, no repeat.
+        let mcp = FakeMcp::answering("approvals: done");
+        let model = Scripted::new(vec![
+            call("execute", r#"{"code":"act"}"#),
+            say("Approved and done."),
+        ]);
+        let ran = std::sync::atomic::AtomicUsize::new(0);
+        let during = || {
+            ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            1usize
+        };
+        let hooks = Hooks {
+            during: Some(&during),
+            ..Default::default()
+        };
+        let tools = openai_tools(&mcp.tools);
+        let o = run_with(
+            &model,
+            &mcp,
+            Task {
+                alias: "agent-main",
+                tools: &tools,
+                system: "s",
+                prompt: "[task:t] p",
+            },
+            &Limits::default(),
+            &hooks,
+        );
+        assert_eq!(o.answer.as_deref(), Some("Approved and done."));
+        assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(mcp.calls.borrow().len(), 1);
+    }
+
+    #[test]
     fn a_followup_comes_once_after_an_approval() {
         let mcp = FakeMcp::answering("approval_pending");
         let model = Scripted::new(vec![
@@ -466,6 +515,7 @@ mod tests {
         let hooks = Hooks {
             approver: Some(&approver),
             followup: Some("I've approved it."),
+            ..Default::default()
         };
         let tools = openai_tools(&mcp.tools);
         let o = run_with(
@@ -490,6 +540,7 @@ mod tests {
         let hooks = Hooks {
             approver: Some(&none),
             followup: Some("I've approved it."),
+            ..Default::default()
         };
         let o = run_with(
             &model,

@@ -33,7 +33,7 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 
 ## Phase 6: Eval and stack
 
-- [ ] T009 The eval (research R7): the eval gateway's wait is 5 s; `approve-no-repeat` in `crates/sesh-cli/src/eval/suite.rs`, approved during the call by the harness (`run_loop.rs`), with its stub script in `crates/sesh-stub-llm/src/main.rs`; the suite version goes up.
+- [x] T009 The eval (research R7): the eval gateway's wait is 5 s; `approve-no-repeat` in `crates/sesh-cli/src/eval/suite.rs`, approved during the call by the harness (`run_loop.rs`), with its stub script in `crates/sesh-stub-llm/src/main.rs`; the suite version goes up.
 - [ ] T010 Stack steps in `crates/sesh-cli/tests/stack/agent.rs`: a gated call approved on the card during the wait comes back in one reply and ran once; a request approved after the wait comes back as a notice on the next call, once; its status page can't decide.
 
 ## Phase 7: Polish

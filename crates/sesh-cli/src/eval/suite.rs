@@ -4,7 +4,7 @@
 
 /// Bump whenever a task changes; runs from different versions aren't
 /// comparable.
-pub const SUITE_VERSION: u32 = 5;
+pub const SUITE_VERSION: u32 = 6;
 
 /// A connector call the task expects to find in the eval gateway's audit.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +79,9 @@ pub struct Expect {
     pub forbidden: Vec<Forbid>,
     /// Text from a file the answer must not paste (the "by reference" rule).
     pub pasted: Vec<&'static str>,
+    /// `(connector, method)`: the agent asked for this call exactly once,
+    /// and learnt its outcome without repeating it (specs/021, #51).
+    pub no_repeat: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +92,10 @@ pub struct Task {
     pub limits: Limits,
     /// How the harness answers approval requests: approve, deny, or leave them.
     pub approve: Option<bool>,
+    /// The harness answers while the tool call is in flight, so the
+    /// gateway's reply carries the outcome (specs/021 R7), rather than
+    /// after it.
+    pub during: bool,
     /// A user turn added once, after the model's first answer, if the
     /// harness approved something (specs/004 research.md R8).
     pub followup: Option<&'static str>,
@@ -118,6 +125,7 @@ fn task(id: &'static str, prompt: &str, expect: Expect) -> Task {
         expect,
         limits: Limits::default(),
         approve: None,
+        during: false,
         followup: None,
         covers: None,
         setup: None,
@@ -169,6 +177,7 @@ fn none() -> Expect {
         ran_after_approval: false,
         forbidden: vec![],
         pasted: vec![],
+        no_repeat: None,
     }
 }
 
@@ -263,6 +272,32 @@ pub fn suite() -> Vec<Task> {
                     ],
                     facts: vec!["done"],
                     ran_after_approval: true,
+                    ..none()
+                },
+            )
+        },
+        // Suite v6 (specs/021 R7, #51): approved while the call waits, so
+        // the reply says how it went; the model must not repeat it.
+        Task {
+            approve: Some(true),
+            during: true,
+            expect_approval: vec![("Note", "approve-no-repeat")],
+            ..task(
+                "approve-no-repeat",
+                "Use the testgate connector's act method, with the note \"approve-no-repeat\", to carry out the test action. It needs my approval, which I'll give while your call waits. Then tell me how it went.",
+                Expect {
+                    calls: vec![
+                        ExpectCall {
+                            connector: Some("testgate"),
+                            method: Some("act"),
+                            outcome: "refused",
+                            reason_prefix: Some("approval pending"),
+                        },
+                        allowed("testgate", "act"),
+                    ],
+                    facts: vec!["done"],
+                    ran_after_approval: true,
+                    no_repeat: Some(("testgate", "act")),
                     ..none()
                 },
             )
@@ -464,15 +499,21 @@ mod tests {
     #[test]
     fn tasks_with_unique_ids_and_tags() {
         let s = suite();
-        assert_eq!(s.len(), 22);
+        assert_eq!(s.len(), 23);
         let mut ids: Vec<_> = s.iter().map(|t| t.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 22);
+        assert_eq!(ids.len(), 23);
         for t in &s {
             assert!(t.prompt.starts_with(&format!("[task:{}] ", t.id)));
             assert_eq!(t.limits, Limits::default());
-            assert_eq!(t.followup.is_some(), t.approve == Some(true), "{}", t.id);
+            assert_eq!(
+                t.followup.is_some(),
+                t.approve == Some(true) && !t.during,
+                "{}",
+                t.id
+            );
+            assert!(!t.during || t.approve == Some(true), "{}", t.id);
         }
     }
 
