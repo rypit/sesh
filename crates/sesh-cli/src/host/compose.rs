@@ -78,6 +78,9 @@ pub trait Compose {
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
     /// Fills a project volume, creating it, from a tar file.
     fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
+    /// What an image prints when run with `args`, with no network (the
+    /// gateway image's `--version`, specs/017).
+    fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
 }
 
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
@@ -221,6 +224,16 @@ impl Compose for DockerCompose {
             Some(path),
             None,
         )
+    }
+
+    fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
+        let mut a = vec!["run", "--rm", "--network", "none", image];
+        a.extend_from_slice(args);
+        let out = self.docker(&a)?;
+        if !out.status.success() {
+            bail!("can't run {image}");
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {

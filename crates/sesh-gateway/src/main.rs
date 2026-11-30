@@ -92,6 +92,20 @@ async fn main() -> anyhow::Result<()> {
         None => GatewaySettings::default(),
     };
     settings.validate()?;
+    // Never against data newer than this gateway (specs/017 FR-009).
+    if let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) {
+        // Only a schema known to be newer stops it; an unreachable
+        // database is the stores' concern, as before.
+        match sesh_gateway::db::Db::new(url).stored_schema().await {
+            Ok(stored) => {
+                if let Err(why) = sesh_gateway::db::schema_ok(stored) {
+                    tracing::error!("{why}");
+                    anyhow::bail!(why);
+                }
+            }
+            Err(e) => tracing::warn!("couldn't read the stored schema version yet: {e}"),
+        }
+    }
     let gw = build(settings)?;
     // A run cut off by a restart is never repeated (specs/012 FR-020).
     match gw.approvals.recover_running(approvals::now()).await {

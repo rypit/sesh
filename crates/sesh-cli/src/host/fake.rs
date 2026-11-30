@@ -27,6 +27,8 @@ pub struct FakeCompose {
     pub exec_output: RefCell<Vec<(String, String)>>,
     /// The project volumes that exist.
     pub volumes: RefCell<Vec<String>>,
+    /// What the gateway image's `--version` prints; this build's by default.
+    pub image_version: RefCell<Option<String>>,
 }
 
 impl FakeCompose {
@@ -181,6 +183,19 @@ impl Compose for FakeCompose {
 
     fn project_volumes(&self) -> Result<Vec<String>> {
         Ok(self.volumes.borrow().clone())
+    }
+
+    fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
+        self.calls
+            .borrow_mut()
+            .push(format!("image_output {image} {}", args.join(" ")));
+        Ok(self.image_version.borrow().clone().unwrap_or_else(|| {
+            format!(
+                "sesh-gateway {} schema {}\n",
+                sesh_core::VERSION,
+                sesh_core::SCHEMA_VERSION
+            )
+        }))
     }
 
     fn volume_to_file(&self, volume: &str, _image: &str, path: &std::path::Path) -> Result<()> {

@@ -225,6 +225,12 @@ pub fn backup(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Written>
     backup_locked(dir, compose, label)
 }
 
+/// A backup by a command that already holds the lock, or runs within one
+/// (`sesh up` before a schema step, which `sesh secret rotate` may run).
+pub fn backup_unlocked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Written> {
+    backup_locked(dir, compose, label)
+}
+
 fn backup_locked(dir: &Path, compose: &dyn Compose, label: &str) -> Result<Written> {
     secrets::ensure_private_dir(&dir.join(DIR))?;
     let stage = Staging::new(dir, "backup")?;
