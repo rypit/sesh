@@ -207,7 +207,8 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         secrets,
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
         pending: Default::default(),
-        google: Default::default(),
+        google: sesh_gateway::google::Google::default()
+            .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),
         browser: Default::default(),
         memory,
@@ -217,10 +218,15 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         miniflux: connectors::feeds::Miniflux::new(
             &env("SESH_MINIFLUX_USER").unwrap_or_default(),
             &env("SESH_MINIFLUX_PASSWORD").unwrap_or_default(),
-        ),
+        )
+        .with_reply_limit(settings.reply_limits.default_bytes),
         paperless: sesh_gateway::connectors::docs::Paperless::new(
             &env("SESH_PAPERLESS_USER").unwrap_or_default(),
             &env("SESH_PAPERLESS_PASSWORD").unwrap_or_default(),
+        )
+        .with_reply_limits(
+            settings.reply_limits.docs_bytes,
+            settings.upload_max_bytes as usize,
         ),
         upstream: connectors::Upstream::new(settings.clone())?,
         settings,

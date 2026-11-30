@@ -16,7 +16,7 @@
 
 ## `sesh.toml`
 
-`[audit]` with `retention_days`, `alert_refusals` and `alert_window_minutes`, copied into the gateway's settings. Validation refuses `retention_days < 30` and zeros.
+`[gateway.audit]`, `[gateway.reply_limits]`, `gateway.feed_allow` and `gateway.login_failures_per_minute`: `sesh.toml`'s `[gateway]` table is the gateway's settings, rendered into `gateway.toml` by `sesh up`. Validation refuses `retention_days < 30` and zeros, so every command names a bad value.
 
 ## Database (`gateway`)
 

@@ -21,10 +21,10 @@ description: "Task list for feature 019: hardening"
 
 ## Phase 2: Foundational
 
-- [ ] T002 Unit tests first, then in `sesh_core::GatewaySettings`:
+- [x] T002 Unit tests first, then in `sesh_core::GatewaySettings`:
   - `reply_limits`, `feed_allow`, `login_failures_per_minute` and `audit` (data-model.md), with defaults;
   - validation refuses `retention_days < 30` and zero limits.
-- [ ] T003 Unit tests first, then `[audit]` in `crates/sesh-cli/src/config.rs`, copied into the gateway's settings by `sesh up`.
+- [x] T003 `[gateway.audit]` in `sesh.toml`: `[gateway]` is already the gateway's settings, validated on load (`config.rs` calls `GatewaySettings::validate`), so T002's validation covers it.
 
 ## Phase 3: User Story 1 — reply limits (P1) 🎯 MVP
 
@@ -71,7 +71,7 @@ description: "Task list for feature 019: hardening"
   - `sesh up` prints how to subscribe, once.
 
   Unit tests for the config and the secret row.
-- [ ] T016 [US3] The doctor's `audit-refusals` reads `[audit]`.
+- [ ] T016 [US3] The doctor's `audit-refusals` reads `[gateway.audit]`.
 - [ ] T017 [US3] Stack steps in `hardening_stack`:
   - `sesh audit` with each filter;
   - refusals to the threshold, giving one push on `sesh_operator`, and none for more refusals in the window;

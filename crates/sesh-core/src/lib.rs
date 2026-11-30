@@ -586,6 +586,59 @@ mod tests {
             "older gateway.toml files still load"
         );
     }
+
+    #[test]
+    fn hardening_settings_default_and_validate() {
+        // specs/019 data-model.md.
+        let s = GatewaySettings::default();
+        assert_eq!(s.reply_limits.default_bytes, 2 << 20);
+        assert_eq!(s.reply_limits.docs_bytes, 16 << 20);
+        assert_eq!(s.reply_limits.google_bytes, 8 << 20);
+        assert!(s.feed_allow.is_empty(), "no relaxation by default");
+        assert_eq!(s.login_failures_per_minute, 20);
+        assert_eq!(s.audit.retention_days, 365);
+        assert_eq!((s.audit.alert_refusals, s.audit.alert_window_minutes), (10, 60));
+        assert_eq!(s.audit.operator_topic, OPERATOR_TOPIC);
+        assert!(s.validate().is_ok());
+        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(old.reply_limits, ReplyLimits::default(), "older files load");
+        for bad in [
+            GatewaySettings {
+                audit: AuditSettings {
+                    retention_days: 29,
+                    ..AuditSettings::default()
+                },
+                ..GatewaySettings::default()
+            },
+            GatewaySettings {
+                audit: AuditSettings {
+                    alert_refusals: 0,
+                    ..AuditSettings::default()
+                },
+                ..GatewaySettings::default()
+            },
+            GatewaySettings {
+                audit: AuditSettings {
+                    alert_window_minutes: 0,
+                    ..AuditSettings::default()
+                },
+                ..GatewaySettings::default()
+            },
+            GatewaySettings {
+                reply_limits: ReplyLimits {
+                    default_bytes: 0,
+                    ..ReplyLimits::default()
+                },
+                ..GatewaySettings::default()
+            },
+            GatewaySettings {
+                login_failures_per_minute: 0,
+                ..GatewaySettings::default()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+    }
 }
 
 /// Gateway settings (data-model.md, Gateway settings). The CLI keeps them in
@@ -644,6 +697,76 @@ pub struct GatewaySettings {
     /// Memory (specs/011 data-model.md).
     #[serde(default)]
     pub memory: MemorySettings,
+    /// The most a connector reads of an outside reply (specs/019 R1).
+    #[serde(default)]
+    pub reply_limits: ReplyLimits,
+    /// Stub mode only: hosts whose private addresses a feed may use
+    /// (specs/019 R2, a testing relaxation).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feed_allow: Vec<String>,
+    /// Failed agent logins per source per minute before 429 (specs/019 R6).
+    #[serde(default = "d_login_failures")]
+    pub login_failures_per_minute: u32,
+    /// The audit log's retention and alerts (specs/019 R4, R5).
+    #[serde(default)]
+    pub audit: AuditSettings,
+}
+
+/// The operator's ntfy topic for alerts (specs/019 R5). User topics are
+/// `sesh-<name>-<hex>` and user names have no `_`, so it can't collide.
+pub const OPERATOR_TOPIC: &str = "sesh_operator";
+
+/// Reply size limits (specs/019 R1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReplyLimits {
+    pub default_bytes: usize,
+    /// Paperless's JSON, which carries a document's text.
+    pub docs_bytes: usize,
+    pub google_bytes: usize,
+}
+
+impl Default for ReplyLimits {
+    fn default() -> Self {
+        ReplyLimits {
+            default_bytes: 2 << 20,
+            docs_bytes: 16 << 20,
+            google_bytes: 8 << 20,
+        }
+    }
+}
+
+/// The audit log's retention and refusal alerts (specs/019 R4, R5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AuditSettings {
+    /// Rows older than this are deleted daily; never under
+    /// [`AuditSettings::MIN_RETENTION_DAYS`].
+    pub retention_days: u32,
+    /// Refusals of one agent within the window that push an alert.
+    pub alert_refusals: u32,
+    pub alert_window_minutes: u32,
+    pub operator_topic: String,
+}
+
+impl AuditSettings {
+    /// The database function refuses less, so recent rows can't be deleted.
+    pub const MIN_RETENTION_DAYS: u32 = 30;
+}
+
+impl Default for AuditSettings {
+    fn default() -> Self {
+        AuditSettings {
+            retention_days: 365,
+            alert_refusals: 10,
+            alert_window_minutes: 60,
+            operator_topic: OPERATOR_TOPIC.into(),
+        }
+    }
+}
+
+fn d_login_failures() -> u32 {
+    20
 }
 
 /// Memory's settings (specs/011).
@@ -888,6 +1011,10 @@ impl Default for GatewaySettings {
             executor_listen: None,
             browser: BrowserSettings::default(),
             memory: MemorySettings::default(),
+            reply_limits: ReplyLimits::default(),
+            feed_allow: vec![],
+            login_failures_per_minute: d_login_failures(),
+            audit: AuditSettings::default(),
         }
     }
 }
@@ -930,6 +1057,29 @@ impl GatewaySettings {
         }
         if !(1..=1000).contains(&self.feeds_max_per_owner) {
             bail!("gateway.feeds_max_per_owner must be 1-1000");
+        }
+        let r = &self.reply_limits;
+        if [r.default_bytes, r.docs_bytes, r.google_bytes]
+            .iter()
+            .any(|b| !(1024..=(1usize << 30)).contains(b))
+        {
+            bail!("gateway.reply_limits must be 1 KiB-1 GiB each");
+        }
+        if !(1..=10_000).contains(&self.login_failures_per_minute) {
+            bail!("gateway.login_failures_per_minute must be 1-10000");
+        }
+        let a = &self.audit;
+        if a.retention_days < AuditSettings::MIN_RETENTION_DAYS {
+            bail!(
+                "audit.retention_days must be at least {}",
+                AuditSettings::MIN_RETENTION_DAYS
+            );
+        }
+        if a.alert_refusals == 0 || !(1..=7 * 24 * 60).contains(&a.alert_window_minutes) {
+            bail!("audit.alert_refusals must be at least 1, and alert_window_minutes 1 minute-1 week");
+        }
+        if a.operator_topic.is_empty() {
+            bail!("audit.operator_topic can't be empty");
         }
         Ok(())
     }

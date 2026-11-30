@@ -48,7 +48,7 @@ The review's remaining open items (#17), in five parts:
 - 1 SQL function;
 - 1 secret;
 - 1 testing relaxation;
-- 2 settings tables (`[audit]` in `sesh.toml`, and the gateway's `reply_limits` and `audit` blocks);
+- 2 settings tables (`[gateway.audit]` in `sesh.toml`, and the gateway's `reply_limits` and `audit` blocks);
 - 1 ADR (0026);
 - 1 new stack test.
 
@@ -80,11 +80,11 @@ crates/sesh-gateway/src/
 crates/sesh-core/src/lib.rs        ReplyLimits, AuditSettings, feed_allow, login_failures_per_minute
 crates/sesh-cli/src/
   audit.rs           new: `sesh audit` and `sesh audit prune` (R3, R4)
-  config.rs          [audit] in sesh.toml
+  config.rs          [gateway.audit] in sesh.toml (already the gateway table)
   secrets.rs         NTFY_OPERATOR_PASSWORD
   ntfy.rs, up/mod.rs the operator topic and reader
   up/compose.rs      feed_allow relaxation; STEPS gains 2
-  doctor/mod.rs      audit-refusals from [audit]; the retention minimum
+  doctor/mod.rs      audit-refusals from [gateway.audit]; the retention minimum
 crates/sesh-cli/tests/principles.rs   new: VI and VIII checks (R7, R8)
 crates/sesh-cli/tests/stack/hardening.rs   new: hardening_stack
 crates/sesh-stub-llm/src/main.rs   a fake search reply larger than the limit

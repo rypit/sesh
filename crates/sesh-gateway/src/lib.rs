@@ -16,6 +16,7 @@ pub mod db;
 pub mod embed;
 pub mod executor;
 pub mod google;
+pub mod limits;
 pub mod listen;
 pub mod mcp;
 pub mod notify;

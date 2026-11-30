@@ -19,7 +19,7 @@ sesh audit [--owner <user>] [--agent <agent>] [--connector <c>] [--outcome allow
 
 ## `sesh audit prune`
 
-- Deletes rows older than `[audit] retention_days` through `audit_prune()`, in batches.
+- Deletes rows older than `[gateway.audit] retention_days` through `audit_prune()`, in batches.
 - Prints "deleted N audit rows older than D days".
 - Writes one row with agent `operator` when it deleted any.
 
@@ -29,5 +29,5 @@ When the operator's ntfy password is new, `sesh up` prints: "operator alerts go 
 
 ## `sesh doctor`
 
-- `audit-refusals` uses `[audit] alert_refusals` and `alert_window_minutes`.
+- `audit-refusals` uses `[gateway.audit] alert_refusals` and `alert_window_minutes`.
 - A `retention_days` under 30 is refused when `sesh.toml` is loaded, so every command names it.

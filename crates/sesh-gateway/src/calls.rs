@@ -610,6 +610,15 @@ fn record(
             entry.reason = (!notes.is_empty()).then(|| notes.join("; "));
             Ok(v)
         }
+        // A reply over its limit is refused, never cut (specs/019 FR-003).
+        Err(e) if crate::limits::is_too_large(&e) => {
+            entry.outcome = "refused";
+            Err(Stop {
+                status: 502,
+                audit: crate::limits::AUDIT_REASON.into(),
+                message: e,
+            })
+        }
         Err(e) => {
             entry.outcome = "failed";
             Err(Stop {
@@ -780,6 +789,37 @@ pub mod tests {
         assert_eq!(e.len(), 2);
         assert_eq!((e[0].agent.as_str(), e[0].outcome), ("alice", "allowed"));
         assert_eq!(e[0].execution.as_deref(), Some("exec_1"));
+    }
+
+    #[tokio::test]
+    async fn a_reply_over_its_limit_is_refused_and_audited() {
+        // specs/019 US1: the fake search answers 1 KiB+; the limit is 1 KiB.
+        use axum::{Router, routing::get};
+        let app = Router::new().route("/search", get(|| async { vec![b' '; 4096] }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let mut s = settings_with(&base);
+        s.reply_limits.default_bytes = 1024;
+        let gw = gateway(Audit::memory(), s);
+        let cap = gw.caps.issue("alice", "exec_1", Duration::from_secs(30));
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("search", "web", json!({"query": "x"})),
+        )
+        .await;
+        assert_eq!(r.status, 502, "{:?}", r.body);
+        assert_eq!(
+            r.body["error"],
+            "the reply from the search service was larger than 1 KB"
+        );
+        let e = gw.audit.entries();
+        let last = e.last().unwrap();
+        assert_eq!(
+            (last.outcome, last.reason.as_deref()),
+            ("refused", Some("reply too large"))
+        );
     }
 
     #[tokio::test]

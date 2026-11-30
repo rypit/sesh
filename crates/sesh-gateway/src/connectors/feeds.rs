@@ -226,6 +226,8 @@ pub struct Miniflux {
     admin_password: String,
     /// owner → (Miniflux user id, this process's password for it).
     users: tokio::sync::Mutex<HashMap<String, (u64, String)>>,
+    /// The most of a reply it reads (specs/019 R1).
+    reply_limit: usize,
 }
 
 fn user_name(owner: &str) -> String {
@@ -244,7 +246,14 @@ impl Miniflux {
             admin_user: admin_user.into(),
             admin_password: admin_password.into(),
             users: Default::default(),
+            reply_limit: sesh_core::ReplyLimits::default().default_bytes,
         }
+    }
+
+    /// The same client, reading at most `bytes` of a reply.
+    pub fn with_reply_limit(mut self, bytes: usize) -> Self {
+        self.reply_limit = bytes;
+        self
     }
 
     async fn send(
@@ -278,11 +287,16 @@ impl Miniflux {
             format!("{UNAVAILABLE} ({how})")
         })?;
         let status = resp.status().as_u16();
-        let text = resp
-            .text()
+        let body = crate::limits::read(resp, self.reply_limit, "the feed service")
             .await
-            .map_err(|_| format!("{UNAVAILABLE} (unreadable reply)"))?;
-        Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+            .map_err(|e| {
+                if crate::limits::is_too_large(&e) {
+                    e
+                } else {
+                    format!("{UNAVAILABLE} (unreadable reply)")
+                }
+            })?;
+        Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
     }
 
     async fn admin(

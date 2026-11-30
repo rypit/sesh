@@ -53,7 +53,16 @@ pub async fn run(
     if resp.status().as_u16() == 504 {
         return Outcome::Timeout;
     }
-    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    // A result is at most 1 MiB (`max_result_bytes`), plus its logs.
+    let v = match crate::limits::json(resp, 2 << 20, "the executor").await {
+        Err(e) if crate::limits::is_too_large(&e) => {
+            return Outcome::Error {
+                error: e,
+                logs: json!([]),
+            };
+        }
+        v => v.unwrap_or(Value::Null),
+    };
     interpret(&v)
 }
 

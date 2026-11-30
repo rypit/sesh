@@ -88,7 +88,7 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
   - It calls the function until it returns 0, yielding between batches.
   - When rows went, it writes one audit row: agent `gateway`, outcome `allowed`, reason `retention: deleted N rows older than D days`.
 - `sesh audit prune` runs the same loop as the superuser, and prints and records the count.
-- **Settings** (`[audit]` in `sesh.toml`): `retention_days`, 365 by default. `sesh.toml` validation refuses values under 30, and the doctor names that as an error too.
+- **Settings** (`[gateway.audit]` in `sesh.toml`): `retention_days`, 365 by default. `sesh.toml` validation refuses values under 30, and the doctor names that as an error too.
 - **Schema**: the function is new, so this is schema version 2.
   - Step 2 is empty, because `gateway.sql` (run by every `sesh up`) creates the function idempotently.
   - The step exists so `sesh up` backs up before the upgrade, and so an older gateway image is refused (017 R6).
@@ -110,7 +110,7 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
   - `sesh up` reports once that the operator subscribes as `sesh_operator`, with the password under that name in `secrets.env` (not shown), as `sesh user add` does for people.
 - **Failures.** A failed push is logged by the gateway and doesn't affect the call.
 - **Restarts.** The state is in memory and bounded: agents are a known set, and the map is keyed by agent name, capped at 1,024 entries with the oldest evicted. A restart resets it.
-- **The doctor.** `audit-refusals` keeps its role, and reads its threshold from `[audit] alert_refusals` and its window from `alert_window_minutes` (FR-016).
+- **The doctor.** `audit-refusals` keeps its role, and reads its threshold from `[gateway.audit] alert_refusals` and its window from `alert_window_minutes` (FR-016).
 
 ## R6. Login floods
 
