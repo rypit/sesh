@@ -388,6 +388,8 @@ pub struct Checked {
 /// Unpacks `archive` into a private staging folder and checks every
 /// checksum and both versions, changing nothing else (FR-004).
 pub fn check(dir: &Path, archive: &Path) -> Result<Checked> {
+    // On a clean machine the data folder is made here, private, as `sesh init` makes it.
+    secrets::ensure_private_dir(dir)?;
     secrets::ensure_private_dir(&dir.join(DIR))?;
     let stage = Staging::new(dir, "restore")?;
     let damaged = |what: &str| {
