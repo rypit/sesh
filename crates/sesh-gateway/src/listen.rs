@@ -35,6 +35,9 @@ pub const CHAT_PORT: u16 = 7003;
 /// The browsers' egress proxy (specs/010 R4), on each `browser-<agent>`
 /// network only.
 pub const EGRESS_PORT: u16 = 7004;
+/// The operator's admin API (specs/017, ADR 0024): bound like the approvals
+/// listener, published on the host's loopback only.
+pub const ADMIN_PORT: u16 = 7005;
 
 /// The resolved aliases' usable addresses on `port` (the same rule as the
 /// agent networks: never a wildcard or loopback; an alias without an

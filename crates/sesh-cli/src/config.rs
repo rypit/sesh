@@ -38,6 +38,9 @@ pub struct Ports {
     pub webui: u16,
     #[serde(default = "default_router_port")]
     pub router: u16,
+    /// The gateway's admin API, on this host's loopback only (specs/017).
+    #[serde(default = "default_admin_port")]
+    pub admin: u16,
 }
 
 impl Default for Ports {
@@ -45,6 +48,7 @@ impl Default for Ports {
         Ports {
             webui: default_webui_port(),
             router: default_router_port(),
+            admin: default_admin_port(),
         }
     }
 }
@@ -57,6 +61,10 @@ fn default_webui_port() -> u16 {
 }
 fn default_router_port() -> u16 {
     4000
+}
+
+fn default_admin_port() -> u16 {
+    7005
 }
 
 impl Config {

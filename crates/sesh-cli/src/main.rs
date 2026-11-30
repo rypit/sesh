@@ -352,6 +352,10 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             "SESH_ROUTER_PORT".to_string(),
             config.ports.router.to_string(),
         ),
+        (
+            "SESH_ADMIN_PORT".to_string(),
+            config.ports.admin.to_string(),
+        ),
     ];
     for var in [
         "SESH_GATEWAY_PORT",

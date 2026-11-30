@@ -143,7 +143,7 @@ pub(crate) fn secrets_stack() {
     assert_eq!(decide(&page, "guessed-secret", "approve"), 403);
     let (s, _) = call(
         "GET",
-        "http://127.0.0.1:7002/admin/credentials",
+        "http://127.0.0.1:7005/admin/credentials",
         Some(&alice_t),
         None,
     );

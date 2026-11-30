@@ -223,9 +223,12 @@ services:
       - ${SESH_DATA_DIR:?}/gateway:/etc/sesh:ro
     ports:
       - "127.0.0.1:${SESH_GATEWAY_PORT:-7000}:7000"
-      # Approval pages and credential forms; reach them from a phone with
-      # `tailscale serve` (specs/004 quickstart.md).
+      # Approval pages, cards and one-time forms; reach them from a phone
+      # with `tailscale serve` (specs/004 quickstart.md).
       - "127.0.0.1:${SESH_APPROVALS_PORT:-7002}:7002"
+      # The operator's admin API: this host's loopback only, never served
+      # to the tailnet (specs/017, ADR 0024).
+      - "127.0.0.1:${SESH_ADMIN_PORT:-7005}:7005"
     # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
     # networks, and its edge for its ports and Google, weather and maps.
     # Executor networks come from the generated overlay (specs/008).

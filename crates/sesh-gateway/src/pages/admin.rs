@@ -140,7 +140,7 @@ mod tests {
     async fn serve(gw: Arc<Gateway>) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(l, router(gw)).await });
+        tokio::spawn(async move { axum::serve(l, admin_router(gw)).await });
         url
     }
 

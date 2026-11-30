@@ -148,6 +148,59 @@ impl Compose for FakeCompose {
         self.volumes.borrow_mut().retain(|v| v != volume);
         Ok(())
     }
+
+    fn exec_to_file(&self, service: &str, args: &[&str], path: &std::path::Path) -> Result<()> {
+        let call = format!("{service} {}", args.join(" "));
+        self.calls.borrow_mut().push(format!("exec_to_file {call}"));
+        std::fs::write(path, format!("output of {call}"))?;
+        Ok(())
+    }
+
+    fn exec_from_file(&self, service: &str, args: &[&str], path: &std::path::Path) -> Result<()> {
+        let call = format!("{service} {}", args.join(" "));
+        let input = std::fs::read_to_string(path).unwrap_or_default();
+        self.calls
+            .borrow_mut()
+            .push(format!("exec_from_file {call} <- {input}"));
+        Ok(())
+    }
+
+    fn pause(&self, services: &[&str]) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("pause {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn unpause(&self, services: &[&str]) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("unpause {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn project_volumes(&self) -> Result<Vec<String>> {
+        Ok(self.volumes.borrow().clone())
+    }
+
+    fn volume_to_file(&self, volume: &str, _image: &str, path: &std::path::Path) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("volume_to_file {volume}"));
+        std::fs::write(path, format!("files of {volume}"))?;
+        Ok(())
+    }
+
+    fn volume_from_file(&self, volume: &str, _image: &str, path: &std::path::Path) -> Result<()> {
+        let input = std::fs::read_to_string(path).unwrap_or_default();
+        self.calls
+            .borrow_mut()
+            .push(format!("volume_from_file {volume} <- {input}"));
+        if !self.volumes.borrow().iter().any(|v| v == volume) {
+            self.volumes.borrow_mut().push(volume.to_string());
+        }
+        Ok(())
+    }
 }
 
 type Responder = Box<dyn Fn(&str, &str, Option<&Value>) -> (u16, Value)>;

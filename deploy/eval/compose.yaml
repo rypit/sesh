@@ -53,6 +53,8 @@ services:
     ports:
       - "127.0.0.1:${SESH_EVAL_PORT:-7100}:7000"
       - "127.0.0.1:${SESH_EVAL_APPROVALS_PORT:-7102}:7002"
+      # Its admin API, loopback only (specs/017, ADR 0024).
+      - "127.0.0.1:${SESH_EVAL_ADMIN_PORT:-7105}:7005"
     networks:
       eval-edge: {}
       eval-exec: {}

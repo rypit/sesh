@@ -204,11 +204,21 @@ pub(crate) fn isolation_stack() {
     // specs/015 SC-005: an agent's token never reaches the rules.
     let (s, _) = call(
         "GET",
-        "http://127.0.0.1:7002/admin/policy",
+        "http://127.0.0.1:7005/admin/policy",
         Some(&stack.token("alice")),
         None,
     );
     assert_eq!(s, 403, "SC-005: an agent token on /admin/policy");
+    // specs/017 FR-011, SC-004: the phone's port serves no admin route,
+    // even with the admin token.
+    let admin = stack.secret("SESH_GATEWAY_ADMIN_TOKEN");
+    for path in ["/admin/policy", "/admin/credentials", "/admin/version"] {
+        let (s, _) = call("GET", &format!("http://127.0.0.1:7002{path}"), Some(&admin), None);
+        assert_eq!(s, 404, "SC-004: {path} on the approvals port");
+    }
+    let (s, v) = call("GET", "http://127.0.0.1:7005/admin/version", Some(&admin), None);
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["schema"], sesh_core::SCHEMA_VERSION);
 
     // US1 on a fresh install.
     stack.assert_logins_isolated("fresh install");
