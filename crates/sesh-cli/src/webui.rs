@@ -156,7 +156,48 @@ pub fn base_url(port: u16) -> String {
 /// A session token for `email`, or an error naming the refusal (never a value).
 /// Open WebUI limits sign-ins per account; `sesh up` and the doctor sign
 /// in each time, so a burst of them waits for the limit rather than fail.
-const RATE_LIMITED_WAITS: [std::time::Duration; 18] = [std::time::Duration::from_secs(10); 18];
+/// Open WebUI counts every attempt in a rolling 3-minute window of
+/// one-minute buckets (15 per account), so the waits are a minute apart.
+const RATE_LIMITED_WAITS: [std::time::Duration; 4] = [std::time::Duration::from_secs(60); 4];
+
+/// The file recording the last sync: its fingerprint and when.
+pub const SYNC_STAMP: &str = ".webui-sync";
+
+/// How long a sync with the same users and agents is trusted: `sesh up`
+/// in a burst (rotations) skips the sign-in; later runs re-check the
+/// accounts (a deleted or recreated one).
+pub const SYNC_FRESH_SECS: u64 = 600;
+
+/// What a sync depends on: the users (with their links) and which agent
+/// with a runtime each user owns.
+pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
+    let mut s = toml::to_string(users).unwrap_or_default();
+    for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
+        s.push_str(&format!("\n{}={}", a.name, a.owner));
+    }
+    sesh_core::util::sha256_hex(s.as_bytes())
+}
+
+/// Whether the stamp at `path` shows the same fingerprint, synced less
+/// than [`SYNC_FRESH_SECS`] before `now`.
+pub fn recently_synced(path: &std::path::Path, fingerprint: &str, now: u64) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let mut parts = text.split_whitespace();
+    match (
+        parts.next(),
+        parts.next().and_then(|t| t.parse::<u64>().ok()),
+    ) {
+        (Some(fp), Some(at)) => fp == fingerprint && now >= at && now - at < SYNC_FRESH_SECS,
+        _ => false,
+    }
+}
+
+pub fn record_sync(path: &std::path::Path, fingerprint: &str, now: u64) -> Result<()> {
+    std::fs::write(path, format!("{fingerprint} {now}\n"))?;
+    Ok(())
+}
 
 pub fn sign_in(http: &dyn Http, base: &str, email: &str, password: &str) -> Result<String> {
     sign_in_waiting(http, base, email, password, &RATE_LIMITED_WAITS)
@@ -334,6 +375,30 @@ mod tests {
         let (_, lines) = resolve(&mut users, &accounts);
         assert_eq!(users.users[0].webui_id, None);
         assert!(lines[0].contains("more than one"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_sync_is_skipped_only_when_nothing_changed_lately() {
+        let d = std::env::temp_dir().join(format!("sesh-webui-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(SYNC_STAMP);
+        let _ = std::fs::remove_file(&p);
+        let mut users = UsersFile {
+            users: vec![user("ana", Some("ana@x.org"))],
+        };
+        let agents = AgentsFile::default();
+        let fp = sync_fingerprint(&users, &agents);
+        assert!(!recently_synced(&p, &fp, 1000), "never synced");
+        record_sync(&p, &fp, 1000).unwrap();
+        assert!(recently_synced(&p, &fp, 1000 + SYNC_FRESH_SECS - 1));
+        assert!(!recently_synced(&p, &fp, 1000 + SYNC_FRESH_SECS), "stale");
+        users.users[0].email = Some("ana2@x.org".into());
+        assert!(
+            !recently_synced(&p, &sync_fingerprint(&users, &agents), 1001),
+            "a changed link syncs again"
+        );
+        std::fs::write(&p, "garbage").unwrap();
+        assert!(!recently_synced(&p, &fp, 1001));
     }
 
     #[test]

@@ -238,10 +238,11 @@ pub(crate) fn signin(email: &str, password: &str) -> String {
             Some(json!({"email": email, "password": password})),
         );
         tries += 1;
-        if r.0 != 429 || tries > 18 {
+        // Every attempt counts in its 3-minute window of 1-minute buckets.
+        if r.0 != 429 || tries > 4 {
             break r;
         }
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(60));
     };
     assert_eq!(s, 200, "sign-in failed: {body}");
     body["token"].as_str().expect("token").to_string()

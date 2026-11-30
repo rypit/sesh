@@ -105,7 +105,7 @@ A refused Open WebUI sign-in fails the check, as the secret-store check does.
 3. saves `users.toml` if it changed;
 4. sets the grants for `agent-main` and each runtime agent.
 
-A failure stops `sesh up` with the reason and no value. The gateway starts before Open WebUI, so a personal chat is refused until the link is written: fail closed.
+A failure stops `sesh up` with the reason and no value. Open WebUI allows 15 sign-ins per account per 3 minutes, so `sesh up` skips the sync when the users and runtime agents are unchanged since a sync less than 10 minutes ago (`.webui-sync` in the data directory), and a refused sign-in (429) is retried a minute apart. The gateway starts before Open WebUI, so a personal chat is refused until the link is written: fail closed.
 
 **Stale entries:** an entry for a removed agent keeps its grants, which is harmless, since the relay answers 404 for an unknown agent.
 

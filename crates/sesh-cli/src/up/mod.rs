@@ -469,18 +469,33 @@ impl<'a> Up<'a> {
                 .context("WEBUI_ADMIN_PASSWORD missing; run `sesh init`")?
                 .to_string(),
         );
-        let (changed, lines) = crate::webui::sync(
-            self.http,
-            &crate::webui::base_url(self.config.ports.webui),
-            (&admin.0, &admin.1),
-            &mut users,
-            &self.agents,
-        )
-        .context("couldn't set up who sees which agent in Open WebUI")?;
-        if changed {
-            users.save(&agent::gateway_dir(self.dir))?;
+        // Open WebUI limits sign-ins, so a burst of `sesh up` (rotations)
+        // reuses a recent sync of the same users and agents.
+        let stamp = self.dir.join(crate::webui::SYNC_STAMP);
+        let now = secrets::now_secs();
+        if !crate::webui::recently_synced(
+            &stamp,
+            &crate::webui::sync_fingerprint(&users, &self.agents),
+            now,
+        ) {
+            let (changed, lines) = crate::webui::sync(
+                self.http,
+                &crate::webui::base_url(self.config.ports.webui),
+                (&admin.0, &admin.1),
+                &mut users,
+                &self.agents,
+            )
+            .context("couldn't set up who sees which agent in Open WebUI")?;
+            if changed {
+                users.save(&agent::gateway_dir(self.dir))?;
+            }
+            crate::webui::record_sync(
+                &stamp,
+                &crate::webui::sync_fingerprint(&users, &self.agents),
+                now,
+            )?;
+            self.report.extend(lines);
         }
-        self.report.extend(lines);
         // A removed agent's networks: Compose doesn't remove a network it no
         // longer declares.
         let wanted: Vec<String> = self
