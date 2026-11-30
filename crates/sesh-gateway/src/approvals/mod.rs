@@ -9,6 +9,7 @@
 pub mod cards;
 pub mod fields;
 pub mod render;
+pub mod wait;
 
 use crate::notify::{Note, Notifier};
 use anyhow::Result;
@@ -519,6 +520,76 @@ impl Store {
             Store::Postgres { db } => Ok(Self::pg(
                 db,
                 &format!("UPDATE approvals SET delivered_at = $2, {ERASE} WHERE id = $1 AND state = 'done' AND delivered_at IS NULL"),
+                &[&id, &(at as i64)],
+            )
+            .await?
+                == 1),
+        }
+    }
+
+    /// specs/021 R3: `agent`'s requests decided (done, denied or expired)
+    /// and not yet delivered, created at or after `since`, oldest first.
+    pub async fn undelivered(&self, agent: &str, since: u64) -> Result<Vec<Request>> {
+        match self {
+            Store::Memory {
+                requests, broken, ..
+            } => {
+                anyhow::ensure!(!broken, "approvals store unavailable");
+                Ok(requests
+                    .locked()
+                    .iter()
+                    .filter(|r| {
+                        r.agent == agent
+                            && r.delivered_at.is_none()
+                            && r.created_at >= since
+                            && matches!(r.state.as_str(), "done" | "denied" | "expired")
+                    })
+                    .cloned()
+                    .collect())
+            }
+            Store::Postgres { db } => {
+                let mut g = db.lock().await?;
+                let res = {
+                    let c = g.as_ref().expect("connected");
+                    c.query(
+                        &format!("SELECT {REQ_COLS} FROM approvals WHERE agent = $1 AND delivered_at IS NULL AND created_at >= $2 AND state IN ('done', 'denied', 'expired') ORDER BY seq"),
+                        &[&agent, &(since as i64)],
+                    )
+                    .await
+                };
+                Ok(crate::db::Db::done(&mut g, res)?
+                    .iter()
+                    .map(row_req)
+                    .collect())
+            }
+        }
+    }
+
+    /// specs/021 R3: hands a decided request's outcome to its agent as a
+    /// notice, once: a compare-and-set on `delivered_at` for done, denied
+    /// and expired requests, erasing the stored call. True only for the
+    /// one reply that wins.
+    pub async fn deliver_notice(&self, id: &str, at: u64) -> Result<bool> {
+        match self {
+            Store::Memory { requests, broken, .. } => {
+                anyhow::ensure!(!broken, "approvals store unavailable");
+                let mut rs = requests.locked();
+                match rs.iter_mut().find(|r| {
+                    r.id == id
+                        && r.delivered_at.is_none()
+                        && matches!(r.state.as_str(), "done" | "denied" | "expired")
+                }) {
+                    Some(r) => {
+                        r.delivered_at = Some(at);
+                        r.erase();
+                        Ok(true)
+                    }
+                    None => Ok(false),
+                }
+            }
+            Store::Postgres { db } => Ok(Self::pg(
+                db,
+                &format!("UPDATE approvals SET delivered_at = $2, {ERASE} WHERE id = $1 AND delivered_at IS NULL AND state IN ('done', 'denied', 'expired')"),
                 &[&id, &(at as i64)],
             )
             .await?
@@ -1127,6 +1198,50 @@ mod tests {
                 Gate::Pending(_)
             ),
             "another page's element 5 is a new request"
+        );
+    }
+
+    #[tokio::test]
+    async fn notices_are_an_agents_own_decided_requests_delivered_once() {
+        // specs/021 R3.
+        let s = Store::memory();
+        let mk = |id: &str, agent: &str, state: &str, at: u64| {
+            let mut r = Request::pending(id.into(), agent, "testgate", "act", at);
+            r.state = state.into();
+            r
+        };
+        for r in [
+            mk("done1", "alice", "done", 1000),
+            mk("den1", "alice", "denied", 1001),
+            mk("exp1", "alice", "expired", 1002),
+            mk("pend1", "alice", "pending", 1003),
+            mk("run1", "alice", "running", 1004),
+            mk("old1", "alice", "done", 10),
+            mk("bob1", "bob", "done", 1005),
+        ] {
+            s.insert(&r).await.unwrap();
+        }
+        let ids = |v: Vec<Request>| v.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(s.undelivered("alice", 500).await.unwrap()),
+            vec!["done1", "den1", "exp1"],
+            "decided, the agent's own, not too old"
+        );
+        assert_eq!(ids(s.undelivered("bob", 500).await.unwrap()), vec!["bob1"]);
+        let (a, b) = tokio::join!(
+            s.deliver_notice("den1", 2000),
+            s.deliver_notice("den1", 2000)
+        );
+        assert!(a.unwrap() ^ b.unwrap(), "exactly one reply carries it");
+        assert!(!s.deliver_notice("pend1", 2000).await.unwrap(), "undecided");
+        assert!(s.deliver_notice("done1", 2000).await.unwrap());
+        assert_eq!(
+            ids(s.undelivered("alice", 500).await.unwrap()),
+            vec!["exp1"]
+        );
+        assert!(
+            !s.deliver("done1", 2001).await.unwrap(),
+            "a noticed outcome isn't collected again by an identical call"
         );
     }
 

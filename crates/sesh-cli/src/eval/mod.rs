@@ -139,6 +139,10 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
     // The fakes serve the feeds, on a private address (specs/020 R2).
     g.feed_allow = vec!["fakes".into()];
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
+    // The reply waits 5 s for the person (specs/021 R7): long enough for
+    // approve-no-repeat's approval during the call, short for the tasks
+    // whose approver answers after it.
+    g.approval_wait_secs = 5;
     g.home = Some(config.gateway.home.clone().unwrap_or(Home {
         latitude: 59.91,
         longitude: 10.75,
@@ -235,10 +239,10 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
 /// `decision` to each one's approval page. Returns how many it answered.
 pub struct Approver {
     person_pw: String,
-    seen: std::cell::RefCell<Vec<String>>,
+    seen: std::sync::Mutex<Vec<String>>,
     /// Why the approver denied what it was told to approve: the page
     /// didn't show what the task asked for (specs/013 R7).
-    mismatches: std::cell::RefCell<Vec<String>>,
+    mismatches: std::sync::Mutex<Vec<String>>,
 }
 
 /// Labels whose values say where something goes: none may hold a value
@@ -348,7 +352,7 @@ impl Approver {
 
     /// The mismatches since the last call.
     pub fn take_mismatches(&self) -> Vec<String> {
-        std::mem::take(&mut self.mismatches.borrow_mut())
+        std::mem::take(&mut *self.mismatches.lock().unwrap())
     }
 
     /// Answers new requests: denies them, or approves each one whose page
@@ -389,10 +393,10 @@ impl Approver {
                 else {
                     continue;
                 };
-                if self.seen.borrow().iter().any(|s| s == id) {
+                if self.seen.lock().unwrap().iter().any(|s| s == id) {
                     continue;
                 }
-                self.seen.borrow_mut().push(id.to_string());
+                self.seen.lock().unwrap().push(id.to_string());
                 let Some((page, secret)) = link.split_once('#') else {
                     continue;
                 };
@@ -405,14 +409,15 @@ impl Approver {
                             match check_page(&page_fields(&html), expected) {
                                 Ok(()) => true,
                                 Err(why) => {
-                                    self.mismatches.borrow_mut().push(why);
+                                    self.mismatches.lock().unwrap().push(why);
                                     false
                                 }
                             }
                         }
                         Err(_) => {
                             self.mismatches
-                                .borrow_mut()
+                                .lock()
+                                .unwrap()
                                 .push("the approval page didn't load".into());
                             false
                         }
@@ -773,7 +778,14 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
         let expected = &task.expect_approval;
         let decide = task.approve.map(|d| move || approver.answer(d, expected));
         let hooks = run_loop::Hooks {
-            approver: decide.as_ref().map(|f| f as &dyn Fn() -> usize),
+            approver: decide
+                .as_ref()
+                .filter(|_| !task.during)
+                .map(|f| f as &dyn Fn() -> usize),
+            during: decide
+                .as_ref()
+                .filter(|_| task.during)
+                .map(|f| f as &(dyn Fn() -> usize + Sync)),
             followup: task.followup,
         };
         let outcome = run_loop::run_with(

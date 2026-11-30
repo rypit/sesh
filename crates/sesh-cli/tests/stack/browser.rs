@@ -355,20 +355,23 @@ pub(crate) fn browser_stack() {
     let page = house.execute(&format!(
         "async () => await browser.open({{ url: \"{SHOP}/order\" }})"
     ));
+    // specs/021 FR-006: the agent's next reply, whatever it ran, tells it
+    // why, once.
+    assert!(
+        page.contains("\"notices\"") && page.contains("the page changed"),
+        "the agent learns why: {page}"
+    );
     let name = element(&page, "text field", "Name");
     house.execute(&format!(
         "async () => await browser.type({{ n: {name}, text: \"secret-order-name\" }})"
     ));
     let place = element(&page, "submit button", "Place order");
     let click_place = format!("async () => await browser.click({{ n: {place} }})");
-    // The same target as the refused request: this click collects its
-    // outcome, once (specs/012 FR-015); the next one asks again.
+    // The notice was the delivery, so the same click asks again
+    // (specs/021 FR-006, ADR 0028).
     let out = house.execute(&click_place);
-    assert!(
-        out.contains("the page changed"),
-        "the agent learns why: {out}"
-    );
-    assert!(house.execute(&click_place).contains("\"approval_pending\""));
+    assert!(out.contains("\"approval_pending\""), "{out}");
+    assert!(!out.contains("\"notices\""), "once: {out}");
     let shown = page_text(&stack.newest_link().0);
     assert!(
         shown.contains("<dt>Site</dt>")

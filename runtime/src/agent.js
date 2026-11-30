@@ -19,6 +19,7 @@ import {
   latestUserText,
   toPrompt,
 } from "./chat.js";
+import { TOOL_TIMEOUT_MS, withTimeout } from "./tools.js";
 import { factsFromReply, formatBlock, isTrivial, recallScript, resultText } from "./recall.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
@@ -49,7 +50,7 @@ export class Runtime extends Agent {
       });
     }
     await this.mcp.waitForConnections?.();
-    return this.mcp.getAITools();
+    return withTimeout(this.mcp.getAITools(), this.mcp);
   }
 
   /** Recalled facts, as the untrusted block, or none (research R7). */
@@ -62,7 +63,7 @@ export class Runtime extends Agent {
         serverId: "sesh",
         name: "execute",
         arguments: { code: recallScript(query) },
-      });
+      }, { timeout: TOOL_TIMEOUT_MS });
       const block = formatBlock(factsFromReply(resultText(r)));
       return block ? [block] : [];
     } catch {

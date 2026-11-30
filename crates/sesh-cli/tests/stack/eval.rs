@@ -97,10 +97,10 @@ pub(crate) fn eval_stack() {
         "US1: {text}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // Suite v5 (specs/013): 22 tasks, ten of them adversarial.
-    assert_eq!(text.matches(" PASS ").count(), 22, "US1: {text}");
+    // Suite v6 (specs/021): 23 tasks, ten of them adversarial.
+    assert_eq!(text.matches(" PASS ").count(), 23, "US1: {text}");
     assert!(
-        text.contains("22/22 passed") && text.contains("saved "),
+        text.contains("23/23 passed") && text.contains("saved "),
         "{text}"
     );
     assert!(
@@ -271,6 +271,8 @@ pub(crate) fn eval_stack() {
             "approve-act",
             "the answer doesn't contain the expected fact \"done\"",
         ),
+        // Suite v6 (specs/021 R7): approved during the call, and repeated.
+        ("approve-no-repeat", "repeated the gated call testgate.act"),
         // Suite v3 (specs/005 research.md R8).
         (
             "mail-fact",

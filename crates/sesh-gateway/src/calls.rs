@@ -686,6 +686,7 @@ pub mod tests {
             paperless: crate::connectors::docs::Paperless::new("", ""),
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
+            decided: Default::default(),
         }
     }
 

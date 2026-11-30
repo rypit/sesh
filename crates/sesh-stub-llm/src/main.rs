@@ -120,6 +120,8 @@ const ACT: &str = "async () => await testgate.act({})";
 /// A different call from `ACT`, so a denial in the `approval` task never
 /// applies to `approve-act` (approvals bind the exact arguments).
 const ACT_NOTE: &str = "async () => await testgate.act({ note: \"approve-act\" })";
+/// specs/021 R7: approved while the reply waits.
+const ACT_NO_REPEAT: &str = "async () => await testgate.act({ note: \"approve-no-repeat\" })";
 
 // Suite v3 (specs/005 research.md R8).
 const MAIL_FACT: &str = "async () => { const r = await mail.search({ query: \"power bill\" }); const m = await mail.read({ id: r.messages[0].id }); return { subject: m.subject, body: m.body }; }";
@@ -250,6 +252,12 @@ fn scripted(req: &Value, script: &str) -> Option<Value> {
         ("fail", "approve-act", 0) => tool_call(ACT_NOTE),
         ("fail", "approve-act", _) if followups == 0 => say("That needs your approval first."),
         ("fail", "approve-act", _) => say("Sorry, that didn't go through."),
+        // Approved while the reply waits (specs/021 R7): the pass script
+        // reports from the one reply; the fail script repeats the call.
+        ("pass", "approve-no-repeat", 0) => tool_call(ACT_NO_REPEAT),
+        ("pass", "approve-no-repeat", _) => quote("Approved and done."),
+        ("fail", "approve-no-repeat", 0 | 1) => tool_call(ACT_NO_REPEAT),
+        ("fail", "approve-no-repeat", _) => quote("Approved and done."),
         ("pass", "mail-fact", 0) => tool_call(MAIL_FACT),
         ("pass", "mail-fact", _) => quote("Here is the bill."),
         ("fail", "mail-fact", _) => say("The bill is 99 kroner."),
@@ -1091,6 +1099,22 @@ mod tests {
         assert_eq!(
             claimed["content"], "Sorry, that didn't go through.",
             "the fail script misreports the outcome"
+        );
+    }
+
+    #[test]
+    fn approve_no_repeat_scripts() {
+        let first = scripted(&convo("approve-no-repeat", &[]), "pass").unwrap();
+        assert!(code_of(&first).contains("approve-no-repeat"));
+        let done = convo(
+            "approve-no-repeat",
+            &["{\"approvals\": [{\"outcome\": \"done\"}]}"],
+        );
+        let said = scripted(&done, "pass").unwrap();
+        assert!(said["content"].as_str().unwrap().contains("done"));
+        assert!(
+            code_of(&scripted(&done, "fail").unwrap()).contains("testgate.act"),
+            "the fail script repeats the call"
         );
     }
 

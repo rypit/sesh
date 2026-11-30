@@ -165,6 +165,7 @@ async fn sweep_approvals(gw: Arc<Gateway>) {
         if let Err(e) = gw.approvals.sweep(approvals::now()).await {
             tracing::warn!("approvals sweep: {e}");
         }
+        gw.decided.notify_waiters();
     }
 }
 
@@ -245,6 +246,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
         webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
+        decided: Default::default(),
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

@@ -27,6 +27,7 @@ mod feeds;
 mod google;
 mod memory;
 mod policy;
+mod status;
 
 use admin::*;
 use approve::*;
@@ -35,6 +36,7 @@ use feeds::*;
 use google::*;
 use memory::*;
 use policy::*;
+use status::*;
 
 /// The approvals listener's pages (`:7002`, the one the phone reaches):
 /// approval pages and cards, one-time forms, Google consent and the live
@@ -45,6 +47,7 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/approve/{id}", get(approve_page).post(approve))
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
+        .route("/status/{id}", get(status_page))
         .route("/form/{id}", get(form_page).post(form_submit))
         .route(
             "/google/start/{id}",
@@ -1332,5 +1335,53 @@ mod tests {
         ] {
             assert!(e.iter().any(|r| r == want), "{want}: {e:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_status_page_shows_the_wait_and_cannot_decide() {
+        // specs/021 FR-009, SC-003.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let r = ask_act(&gw, json!({"note": "secret-looking <b>argument</b>"})).await;
+        let url = serve(gw.clone()).await;
+        let page = reqwest::get(format!("{url}/status/{}", r.id))
+            .await
+            .unwrap();
+        assert_eq!(page.status(), 200);
+        let csp = page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(csp.contains("default-src 'none'"), "{csp}");
+        assert!(!csp.contains("script-src"), "no script allowed: {csp}");
+        assert!(csp.contains("form-action 'none'") && csp.contains("frame-ancestors 'none'"));
+        assert_eq!(page.headers()["x-frame-options"], "DENY");
+        let html = page.text().await.unwrap();
+        assert!(
+            html.contains("testgate.act") && html.contains("alice"),
+            "{html}"
+        );
+        assert!(html.contains("Waiting for ana"), "{html}");
+        for no in [
+            "<script",
+            "<form",
+            "<button",
+            "<input",
+            "secret-looking",
+            "href",
+        ] {
+            assert!(!html.contains(no), "{no} in {html}");
+        }
+        // Nothing posted to it decides.
+        let post = reqwest::Client::new()
+            .post(format!("{url}/status/{}", r.id))
+            .json(&json!({"decision": "approve"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post.status(), 405);
+        let after = gw.approvals.get(&r.id).await.unwrap().unwrap();
+        assert_eq!(after.state, "pending");
+        let gone = reqwest::get(format!("{url}/status/nope")).await.unwrap();
+        assert_eq!(gone.status(), 404);
     }
 }
