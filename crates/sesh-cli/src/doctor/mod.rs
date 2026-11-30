@@ -83,9 +83,6 @@ const SERVICES: [&str; 12] = [
     "open-webui",
 ];
 
-/// Refusals per agent per hour that `audit-refusals` warns about.
-pub const REFUSAL_WARN: u64 = 10;
-
 #[cfg(test)]
 pub fn run(
     config: &Config,
@@ -146,7 +143,7 @@ pub fn run_with(
     checks.push(memory_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
     checks.push(versions_check(secrets, http));
-    checks.push(audit_check(compose));
+    checks.push(audit_check(compose, &config.gateway.audit));
     checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
@@ -245,23 +242,25 @@ pub fn render_text(checks: &[Check]) -> String {
     out
 }
 
-/// Warns when an agent had many refusals in the last hour (FR-016).
-fn audit_check(compose: &dyn Compose) -> Check {
+/// Warns when an agent had many refusals in the alert's window: the same
+/// threshold the gateway pushes at (specs/019 FR-016).
+fn audit_check(compose: &dyn Compose, a: &sesh_core::AuditSettings) -> Check {
+    let (n, m) = (a.alert_refusals, a.alert_window_minutes);
     let sql = format!(
-        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND at > now() - interval '1 hour' GROUP BY agent HAVING count(*) >= {REFUSAL_WARN};"
+        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND agent NOT IN ('unknown', 'operator', 'gateway') AND at > now() - interval '{m} minutes' GROUP BY agent HAVING count(*) >= {n};"
     );
     match compose.exec_sql("gateway", &sql) {
         Ok(out) if out.trim().is_empty() => Check::pass(
             "audit-refusals",
-            "no agent had repeated refusals in the last hour",
+            format!("no agent had {n} refusals in the last {m} minutes"),
         ),
         Ok(out) => Check::warn(
             "audit-refusals",
             format!(
-                "repeated refusals in the last hour: {}",
+                "repeated refusals in the last {m} minutes: {}",
                 out.trim().replace('\n', "; ")
             ),
-            "review the audit log: docker compose -p sesh exec postgres psql -U sesh -d gateway -c 'select * from audit order by at desc limit 50'",
+            "review them: sesh audit --outcome refused --since 1d",
         ),
         Err(e) => Check::warn(
             "audit-refusals",
@@ -585,6 +584,14 @@ mod tests {
         let a = checks.iter().find(|c| c.id == "audit-refusals").unwrap();
         assert_eq!(a.status, Status::Warn);
         assert!(a.detail.contains("mallory 12"));
+        assert!(
+            a.detail.contains("60 minutes")
+                && a.fix.as_deref().is_some_and(|f| f.contains("sesh audit"))
+        );
+        assert!(
+            stack.calls.borrow().iter().any(|x| x == "sql gateway"),
+            "read as the admin"
+        );
         assert_eq!(status(&checks, "executors-healthy"), Status::Pass);
     }
 

@@ -4,6 +4,7 @@
 //! (from clap); 3 a prerequisite is missing.
 
 mod agent;
+mod audit;
 mod backup;
 mod config;
 mod credential;
@@ -107,6 +108,34 @@ enum Command {
         #[command(subcommand)]
         command: GoogleCommand,
     },
+    /// Read the audit log (what agents did, and what was refused), or prune it.
+    #[command(args_conflicts_with_subcommands = true)]
+    Audit {
+        #[command(subcommand)]
+        command: Option<AuditCommand>,
+        /// One user's agents.
+        #[arg(long)]
+        owner: Option<String>,
+        /// One agent (or `unknown`: failed logins).
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        connector: Option<String>,
+        /// allowed, refused, failed or attempted.
+        #[arg(long)]
+        outcome: Option<String>,
+        /// From: 2026-11-30, 2026-11-30T08:00:00Z, or 30m, 24h, 7d ago.
+        #[arg(long)]
+        since: Option<String>,
+        /// Until, in the same forms.
+        #[arg(long)]
+        until: Option<String>,
+        /// At most this many rows, newest first.
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// Add, remove or list the feeds (RSS, Atom) a user follows.
     Feed {
         #[command(subcommand)]
@@ -164,6 +193,13 @@ enum GoogleCommand {
     Connect { owner: String },
     /// Revoke and remove the grant.
     Disconnect { owner: String },
+}
+
+#[derive(Subcommand)]
+enum AuditCommand {
+    /// Delete rows older than gateway.audit.retention_days now (the gateway
+    /// also does this daily).
+    Prune,
 }
 
 #[derive(Subcommand)]
@@ -475,6 +511,41 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             for line in lines {
                 println!("{line}");
+            }
+        }
+        Command::Audit {
+            command,
+            owner,
+            agent,
+            connector,
+            outcome,
+            since,
+            until,
+            limit,
+            json,
+        } => {
+            let compose = compose_for(&dir)?;
+            if let Some(AuditCommand::Prune) = command {
+                let days = config::Config::load(&dir)?.gateway.audit.retention_days;
+                println!("{}", audit::prune(&compose, days)?);
+            } else {
+                let f = audit::Filter {
+                    owner,
+                    agent,
+                    connector,
+                    outcome,
+                    since,
+                    until,
+                    limit,
+                };
+                let rows = audit::rows(&dir, &compose, &f)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rows)?);
+                } else {
+                    for line in audit::lines(&rows) {
+                        println!("{line}");
+                    }
+                }
             }
         }
         Command::Feed { command } => {
