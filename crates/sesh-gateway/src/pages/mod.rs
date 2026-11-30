@@ -26,6 +26,7 @@ mod credentials;
 mod feeds;
 mod google;
 mod memory;
+mod policy;
 
 use admin::*;
 use approve::*;
@@ -33,6 +34,7 @@ use credentials::*;
 use feeds::*;
 use google::*;
 use memory::*;
+use policy::*;
 
 pub fn router(gw: Arc<Gateway>) -> Router {
     Router::new()
@@ -57,6 +59,8 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory", get(memory_list))
         .route("/admin/memory/forget", post(memory_forget))
         .route("/admin/memory/status", get(memory_status))
+        .route("/admin/policy", get(policy_list).post(policy_create))
+        .route("/admin/policy/revoke", post(policy_revoke))
         .route(
             "/google/start/{id}",
             get(google_start_page).post(google_start),
@@ -522,6 +526,66 @@ mod tests {
             .next()
             .unwrap()
             .to_string()
+    }
+
+    #[tokio::test]
+    async fn the_operator_lists_makes_and_revokes_rules() {
+        // specs/015 US3, contracts/admin-api.md.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: &str, tok: &str, body: Value| {
+            http.post(format!("{url}{path}")).bearer_auth(tok).json(&body).send()
+        };
+        let ok = json!({"owner": "ana", "agent": "alice", "action": "testgate.act",
+            "scope": {"note": ["water the plants"]}, "effect": "allow"});
+        assert_eq!(post("/admin/policy", "tok-alice", ok.clone()).await.unwrap().status(), 403, "SC-005: never an agent");
+        assert_eq!(post("/admin/policy", "wrong", ok.clone()).await.unwrap().status(), 401);
+        for (patch, why) in [
+            (json!({"action": "browser.upload", "scope": {"site": ["x.org"]}}), "uploads never stand"),
+            (json!({"action": "mail.draft"}), "not a standing row"),
+            (json!({"scope": {"site": ["x.org"]}}), "an undeclared field"),
+            (json!({"owner": "zed"}), "no such user"),
+            (json!({"agent": "nobody"}), "not the owner's agent"),
+            (json!({"effect": "maybe"}), "bad effect"),
+        ] {
+            let mut b = ok.clone();
+            for (k, v) in patch.as_object().unwrap() {
+                b[k] = v.clone();
+            }
+            let r = post("/admin/policy", "admin-token", b).await.unwrap();
+            assert_eq!(r.status(), 400, "{why}");
+        }
+        let made: Value = post("/admin/policy", "admin-token", ok).await.unwrap().json().await.unwrap();
+        let id = made["rule"]["id"].as_str().unwrap().to_string();
+        assert_eq!(made["rule"]["state"], "active");
+        let list: Value = http
+            .get(format!("{url}/admin/policy?owner=ana"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list["rules"][0]["id"], id.as_str());
+        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id})).await.unwrap();
+        assert_eq!(r.status(), 200);
+        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id})).await.unwrap();
+        assert_eq!(r.status(), 200, "revoking twice is fine");
+        let list: Value = http
+            .get(format!("{url}/admin/policy?owner=ana"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(list["rules"].as_array().unwrap().is_empty(), "only active rules");
+        let e = format!("{:?}", gw.audit.entries());
+        assert!(e.contains(&format!("policy.rule {id} created")) && e.contains(&format!("policy.rule {id} revoked")));
+        assert!(!e.contains("water the plants"));
     }
 
     #[tokio::test]
