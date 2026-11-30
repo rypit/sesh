@@ -147,8 +147,8 @@ Two principles get automated checks that fail the build when they're broken:
 **The audit log (US3)**
 
 - **FR-011**: `sesh audit` MUST list audit rows newest first, filtered by any mix of owner, agent, connector, outcome, a start time and an end time, with a row limit (50 by default) and a JSON form.
-- **FR-012**: `sesh audit` MUST read through the gateway's admin API on its admin listener, never the database directly, and MUST show only what the audit log stores. That is never a secret value, because the log never holds one.
-- **FR-013**: Rows older than the retention age (`[audit] retention_days`, 365 by default, never below 30) MUST be deleted at least daily by the gateway, in batches. `sesh audit prune` MUST run the same deletion on demand. Each prune MUST record a row with its count.
+- **FR-012**: The gateway MUST stay unable to read, change or delete audit rows, so a compromised gateway can't hide its tracks. `sesh audit` therefore reads as the operator, on the server, with the database's admin login over the container's local socket (as `sesh doctor` does). It MUST show only what the audit log stores, which never includes a secret value. Filter values are checked before they reach the database.
+- **FR-013**: Rows older than the retention age (`[audit] retention_days`, 365 by default, never below 30) MUST be deleted at least daily, in batches. The gateway does this through one narrow database function that deletes only rows older than its argument, and refuses an age under 30 days, so the gateway still can't delete recent rows. `sesh audit prune` MUST run the same function on demand. Each prune that deletes rows MUST record a row with its count.
 - **FR-014**: When an agent's refusals reach a threshold within a window (`[audit] alert_refusals`, 10 by default, in `alert_window_minutes`, 60 by default), the gateway MUST send one content-free push to the operator's ntfy topic, naming the agent and the count. It MUST send at most one push per agent per window.
 - **FR-015**: The operator's topic MUST be separate from every person's topic, and MUST be subscribable only by the operator.
 - **FR-016**: The doctor's refusal warning MUST stay, and MUST use the same threshold and window as the alert.
@@ -204,7 +204,8 @@ Two principles get automated checks that fail the build when they're broken:
   - login limit 20 failures a minute per source.
 
   These follow common practice for a small home server, and each is configurable in `sesh.toml`.
-- **The gateway does retention** (a daily task at start-up and every 24 hours), so it needs no new scheduler.
+- **The gateway does retention** (a daily task at start-up and every 24 hours), so it needs no new scheduler. It calls one database function that can't delete rows younger than 30 days, so the gateway's write-only hold on the audit log is kept.
+- **Refusal alerts are counted by the gateway as it writes refusals**, not by reading the log, which it can't do. A gateway restart resets the counts.
 - **Feed redirects and DNS rebinding** after a feed is added are left to Miniflux's own private-address refusal, which stays on in production. Checking the add is the gateway's layer. A host-level egress filter remains a recorded follow-up.
 - **The source address** for login limits is the peer address the gateway sees. Agents reach it over their own networks, so a runtime and a stranger don't share a source unless they're on the same network.
 - **Hermes and the Agents SDK.** The one-module check treats an agent runtime as a component reached through its configuring module. When #64's follow-up replaces Hermes, the map changes in that change.
