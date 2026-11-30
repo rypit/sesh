@@ -28,6 +28,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "que
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
 sesh-core = { path = "crates/sesh-core", version = "0.1.0" }
 sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+flate2 = "1.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal"] }
 tokio-postgres = "0.7"
 tracing = "0.1"

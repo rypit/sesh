@@ -209,3 +209,15 @@ REVOKE ALL ON policy_rules FROM PUBLIC;
 REVOKE ALL ON policy_rules FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;
 GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;
+
+-- The version of this schema (specs/017, ADR 0024): one row per version
+-- applied, recorded by `sesh up`. The gateway reads it at start and refuses
+-- a version newer than its own; only the superuser writes it.
+CREATE TABLE IF NOT EXISTS schema_version (
+  version     int PRIMARY KEY,
+  applied_at  timestamptz NOT NULL DEFAULT now(),
+  sesh        text NOT NULL
+);
+REVOKE ALL ON schema_version FROM PUBLIC;
+REVOKE ALL ON schema_version FROM sesh_gateway;
+GRANT SELECT ON schema_version TO sesh_gateway;
