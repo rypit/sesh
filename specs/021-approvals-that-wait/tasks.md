@@ -29,7 +29,7 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 ## Phase 5: User Story 3 - told it's waiting, can't decide (P2)
 
 - [x] T007 [US3] Tests first, then `crates/sesh-gateway/src/pages/status.rs` (`GET /status/{id}` on the approvals listener, research R5): state and call only, no form, button or script, strict policy, 404 for unknown ids.
-- [ ] T008 [US3] Tests first (an rmcp client in the test that declares URL mode, and one that doesn't), then the elicitation in `mcp.rs` (research R4): one URL elicitation per waiting request, its answer ignored, `notifications/elicitation/complete` on the decision, none for a client without URL mode, never form mode.
+- [x] T008 [US3] Tests first (an rmcp client in the test that declares URL mode, and one that doesn't), then the elicitation in `mcp.rs` (research R4): one URL elicitation per waiting request, its answer ignored, `notifications/elicitation/complete` on the decision, none for a client without URL mode, never form mode.
 
 ## Phase 6: Eval and stack
 

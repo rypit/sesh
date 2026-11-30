@@ -58,3 +58,6 @@ answer that comes back through it can never be the person's decision
 - The eval suite gains `approve-no-repeat`; its gateway waits 5 s so the
   older approval tasks keep their shape.
 - `rmcp`'s `elicitation` feature is on (it adds the `url` crate).
+- MCP 2026-07-28 forbids server-to-client requests; a client on it gets no
+  elicitation (the send fails and is ignored), and the wait works the same.
+  The runtime speaks 2025-11-25.
