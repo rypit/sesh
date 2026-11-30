@@ -96,7 +96,7 @@ pub(crate) fn browser_stack() {
         "--connectors",
         "search,docs,browser",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "sam",
     ]);
@@ -487,7 +487,7 @@ pub(crate) fn browser_stack() {
         ("1.1.1.1".into(), 443),
         ("stub-llm".into(), 8000),
         ("open-webui".into(), 8080),
-        ("hermes-house".into(), 8642),
+        ("runtime-house".into(), 8642),
         ("postgres".into(), 5432),
     ];
     let got = stack.probe_many(&br, &targets);

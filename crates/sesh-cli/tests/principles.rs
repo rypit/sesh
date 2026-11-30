@@ -138,6 +138,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["webui.rs"],
     },
+    // specs/019: the agent runtime is configured only by `runtime.rs`
+    // (its image, its service, its environment).
+    Component {
+        name: "the agent runtime",
+        markers: &["SESH_RUNTIME_IMAGE", "sesh-runtime:dev", "SESH_API_KEY={"],
+        gateway: &[],
+        cli: &["runtime.rs"],
+    },
 ];
 
 fn allowed(file: &str, modules: &[&str]) -> bool {

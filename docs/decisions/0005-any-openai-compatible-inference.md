@@ -8,7 +8,7 @@
 
 Households will run different inference servers: oMLX or LM Studio on a
 Mac, Ollama, llama.cpp or vLLM on other hardware. sesh should work with
-whichever one is available, and its components (Hermes, Open WebUI,
+whichever one is available, and its components (the agent runtime, Open WebUI,
 Paperless-AI, Mem0) should not need changes when it changes.
 
 ## Decision

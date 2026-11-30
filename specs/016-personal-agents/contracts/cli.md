@@ -5,7 +5,7 @@ sesh user add <name> [--email <email>]
 sesh user link <name> --email <email>
 sesh user unlink <name>
 sesh user list
-sesh agent add <name> --owner <user> --connectors <list> [--runtime hermes]
+sesh agent add <name> --owner <user> --connectors <list> [--runtime <runtime>]
 ```
 
 ## `sesh user add` and `sesh user link`
@@ -39,7 +39,7 @@ cy   sesh-cy-9c0d1e2f   not linked (`sesh user link cy --email …`)
 ## `sesh agent add`
 
 - **`--owner` is required.** Without it, clap's error is followed by: `agents are personal: pass --owner <user> (users: ana, ben; add one with `sesh user add <name>`)`.
-- **`--runtime hermes`** is accepted for any owner.
+- **`--runtime <runtime>`** is accepted for any owner.
 - **An owner with no link:** the reply adds `ana isn't linked to an Open WebUI account yet: `sesh user link ana --email …``.
 
 ## `sesh up`

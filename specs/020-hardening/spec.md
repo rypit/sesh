@@ -208,5 +208,5 @@ Two principles get automated checks that fail the build when they're broken:
 - **Refusal alerts are counted by the gateway as it writes refusals**, not by reading the log, which it can't do. A gateway restart resets the counts.
 - **Feed redirects and DNS rebinding** after a feed is added are left to Miniflux's own private-address refusal, which stays on in production. Checking the add is the gateway's layer. A host-level egress filter remains a recorded follow-up.
 - **The source address** for login limits is the peer address the gateway sees. Agents reach it over their own networks, so a runtime and a stranger don't share a source unless they're on the same network.
-- **Hermes and the Agents SDK.** The one-module check treats an agent runtime as a component reached through its configuring module. When #64's follow-up replaces Hermes, the map changes in that change.
+- **The agent runtime.** The one-module check treats an agent runtime as a component reached through its configuring module. When #64's follow-up replaced the runtime (specs/019), the map changed in that change.
 - **The audit reader is read-only.** It offers no edit or delete apart from `prune`, which follows the retention rule.

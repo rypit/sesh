@@ -143,6 +143,14 @@ impl Compose for FakeCompose {
         Ok(())
     }
 
+    fn remove_project_volume(&self, volume: &str) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("remove_project_volume {volume}"));
+        self.volumes.borrow_mut().retain(|v| v != volume);
+        Ok(())
+    }
+
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
         self.calls
             .borrow_mut()

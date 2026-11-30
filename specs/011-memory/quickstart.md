@@ -7,7 +7,7 @@ untrusted. Embeddings come from a local CPU model (`embed`).
 ```sh
 scripts/dev-images.sh embed             # the embedding image, once
 sesh agent add household-agent --owner household \
-  --connectors search,memory --runtime hermes
+  --connectors search,memory --runtime <runtime>
 sesh up
 sesh doctor            # memory: ok
 ```

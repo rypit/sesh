@@ -43,7 +43,7 @@ pub(super) fn network_check_with(
                 }
                 let want = crate::layout::networks_of_with(&svc, stub, &install);
                 if want.is_empty() {
-                    if svc.starts_with("hermes-") {
+                    if svc.starts_with("runtime-") {
                         problems.push(format!("{svc} runs but its agent has no runtime"));
                     }
                     if svc.starts_with("browser-") {

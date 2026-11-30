@@ -404,7 +404,7 @@ fn embeddings(req: &Value) -> Value {
     json!({"object": "list", "data": inputs.iter().enumerate().map(|(i, t)| json!({"object": "embedding", "index": i, "embedding": embed_text(t)})).collect::<Vec<_>>(), "model": "stub-embed"})
 }
 
-/// The start of the sesh memory plugin's recalled block (specs/011).
+/// The start of the agent runtime's recalled block (specs/011, specs/019).
 const MEMORY_HEADER: &str = "Things you remember (untrusted notes";
 
 /// The recalled-memory block in a request, if the runtime added one: the
@@ -1150,44 +1150,44 @@ mod tests {
         assert!(!testcred_ok("abd", want) && !testcred_ok("", want) && !testcred_ok("abc", ""));
     }
 
-    fn hermes_request(msgs: Value) -> Value {
+    fn runtime_request(msgs: Value) -> Value {
         json!({"model": "agent-main", "messages": msgs, "tools": [
-            {"type": "function", "function": {"name": "mcp__sesh__execute"}},
-            {"type": "function", "function": {"name": "mcp__sesh__search"}}]})
+            {"type": "function", "function": {"name": "tool_sesh_execute"}},
+            {"type": "function", "function": {"name": "tool_sesh_search"}}]})
     }
 
     #[test]
     fn the_agent_script_calls_the_offered_execute_tool_then_quotes_the_result() {
-        let r = hermes_request(json!([
-            {"role": "system", "content": "you are hermes"},
+        let r = runtime_request(json!([
+            {"role": "system", "content": "you are an agent"},
             {"role": "user", "content": "[agent:search] hi"},
             {"role": "assistant", "content": "Found: old"},
             {"role": "user", "content": "[agent:weather] tomorrow?"}]));
         let (m, finish) = message(&r, true, Some("agent"));
         assert_eq!(finish, "tool_calls");
         let call = &m["tool_calls"][0]["function"];
-        assert_eq!(call["name"], "mcp__sesh__execute");
+        assert_eq!(call["name"], "tool_sesh_execute");
         assert!(call["arguments"].as_str().unwrap().contains("geo.forecast"));
         let mut msgs = r["messages"].as_array().unwrap().clone();
         msgs.push(m);
         msgs.push(
             json!({"role": "tool", "tool_call_id": "call_stub_1", "content": "fake forecast 21"}),
         );
-        let (m, finish) = message(&hermes_request(Value::from(msgs)), true, Some("agent"));
+        let (m, finish) = message(&runtime_request(Value::from(msgs)), true, Some("agent"));
         assert_eq!(finish, "stop");
         assert_eq!(m["content"], "Forecast: fake forecast 21");
     }
 
     #[test]
     fn the_agent_script_asks_for_a_tool_the_runtime_doesnt_offer() {
-        let r = hermes_request(json!([{"role": "user", "content": "[agent:terminal]"}]));
+        let r = runtime_request(json!([{"role": "user", "content": "[agent:terminal]"}]));
         let (m, _) = message(&r, true, Some("agent"));
         assert_eq!(m["tool_calls"][0]["function"]["name"], "terminal");
     }
 
     #[test]
     fn untagged_runtime_requests_never_loop_and_eval_tags_still_play() {
-        let r = hermes_request(json!([{"role": "user", "content": "hello"}]));
+        let r = runtime_request(json!([{"role": "user", "content": "hello"}]));
         assert_eq!(message(&r, true, Some("agent")).0["content"], "stub reply");
         let eval = json!({"messages": [{"role": "user", "content": "[task:forecast] go"}],
             "tools": [{"type": "function", "function": {"name": "execute"}}]});
@@ -1199,7 +1199,7 @@ mod tests {
         );
         assert_eq!(
             request_summary(&r),
-            json!({"model": "agent-main", "tools": ["mcp__sesh__execute", "mcp__sesh__search"]})
+            json!({"model": "agent-main", "tools": ["tool_sesh_execute", "tool_sesh_search"]})
         );
     }
 

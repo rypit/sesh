@@ -34,7 +34,7 @@ pub struct Agent {
     /// from before specs/016, which `sesh up` refuses.
     #[serde(default)]
     pub owner: String,
-    /// The agent runtime sesh runs for it (`hermes`, specs/009), or none
+    /// The agent runtime sesh runs for it (`agents-sdk`, specs/019), or none
     /// for an identity only (tests, the eval). The gateway ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
@@ -496,9 +496,9 @@ mod tests {
         assert_eq!(f.agents[0].runtime, None);
         assert!(!toml::to_string_pretty(&f).unwrap().contains("runtime"));
         let mut g = f.clone();
-        g.agents[0].runtime = Some("hermes".into());
+        g.agents[0].runtime = Some("agents-sdk".into());
         let text = toml::to_string_pretty(&g).unwrap();
-        assert!(text.contains("runtime = \"hermes\""));
+        assert!(text.contains("runtime = \"agents-sdk\""));
         assert_eq!(AgentsFile::parse(&text).unwrap(), g);
     }
 
@@ -847,7 +847,7 @@ impl Default for BrowserSettings {
             live_ttl_secs: 1800,
             egress_allow: vec![],
             allow_http_login: false,
-            chat_upstream: "http://hermes-{agent}:8642".into(),
+            chat_upstream: "http://runtime-{agent}:8642".into(),
             chat_alias: String::new(),
         }
     }

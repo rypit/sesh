@@ -7,7 +7,7 @@
 | Part | What | How it's read |
 |---|---|---|
 | `db/<name>.dump` | Each Postgres database: `gateway`, `openwebui`, `litellm`, `infisical`, `paperless`, `miniflux` | `pg_dump -Fc` inside the Postgres container, as the superuser (R2) |
-| `volumes/<volume>.tar` | Every volume that holds data: `open-webui-data`, `paperless-data`, `paperless-media`, `ntfy-data`, and each agent's `hermes-<agent>-data` and `browser-<agent>-profile` | A throwaway container with the volume mounted read-only runs `tar` (R3) |
+| `volumes/<volume>.tar` | Every volume that holds data: `open-webui-data`, `paperless-data`, `paperless-media`, `ntfy-data`, and each agent's `browser-<agent>-profile` | A throwaway container with the volume mounted read-only runs `tar` (R3) |
 | `files/` | From the data directory: `sesh.toml`, `secrets.env`, `secrets-meta.toml`, `gateway/` (agents, users, gateway settings) and `agents/` (tokens, env files, runtime config) | Read by the CLI |
 | `manifest.json` | sesh version, schema version, time, the database and volume names, and a SHA-256 for every other entry | Written last |
 

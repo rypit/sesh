@@ -7,7 +7,7 @@ gateway over CDP and online only through the gateway's egress proxy
 ```sh
 scripts/dev-images.sh browser           # the browser image, once
 sesh agent add household-agent --owner household \
-  --connectors search,docs,browser --runtime hermes
+  --connectors search,docs,browser --runtime <runtime>
 sesh up
 sesh doctor            # browsers: ok
 ```

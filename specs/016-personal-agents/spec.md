@@ -21,7 +21,7 @@ Today sesh has two kinds of owner: users, and a built-in shared Household. Only 
 
 The operator adds ana and links her to her Open WebUI account, then adds an agent for her that runs in the chat:
 - `sesh user add ana --email ana@example.org`
-- `sesh agent add ana-bot --owner ana --connectors mail,docs,browser --runtime hermes`
+- `sesh agent add ana-bot --owner ana --connectors mail,docs,browser --runtime <runtime>`
 
 When ana signs in to Open WebUI, she sees ana-bot in her model list and chats with it. ben signs in and doesn't see it. Even if ben sends a chat request naming ana-bot directly, it is refused, and the refusal is audited. The agent's live browser view goes only to ana.
 
@@ -50,13 +50,13 @@ sesh has no Household:
 **Why this priority**: Every action has a person behind it, who sees it, approves it and is named in the audit. It also removes a second kind of owner from every connector, page and test.
 
 **Independent Test**:
-- `sesh agent add bot --connectors search` without `--owner` is refused, naming the users. With `--owner ana --runtime hermes`, it is accepted, and `sesh up` starts its runtime.
+- `sesh agent add bot --connectors search` without `--owner` is refused, naming the users. With `--owner ana --runtime <runtime>`, it is accepted, and `sesh up` starts its runtime.
 - ana's agent recalls, searches and lists only ana's memories, documents and feeds.
 
 **Acceptance Scenarios**:
 
 1. **Given** no `--owner`, or an owner who isn't a user, **When** the operator adds an agent, **Then** it is refused, and the message lists the users and how to add one.
-2. **Given** `--owner ana --runtime hermes`, **When** the operator adds it, **Then** it is accepted, and `sesh up` starts its runtime.
+2. **Given** `--owner ana --runtime <runtime>`, **When** the operator adds it, **Then** it is accepted, and `sesh up` starts its runtime.
 3. **Given** an agent with a runtime whose owner has no Open WebUI account linked, **When** `sesh up` runs, **Then** the runtime starts, nobody can chat with it until the link exists, and the report says how to link.
 4. **Given** an `agents.toml` from before this feature with an agent owned by the Household (or with no owner), **When** the operator runs `sesh up`, **Then** it stops before changing anything, names each such agent, and gives the fix: remove it and add it again with `--owner`.
 5. **Given** ana's agent, **When** it remembers a fact, files a document or reads feeds, **Then** only ana's own memories, documents and feeds are involved. The agent is offered no shared or household option.

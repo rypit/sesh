@@ -188,6 +188,8 @@ struct Up<'a> {
     config: Config,
     secrets: Secrets,
     agents: AgentsFile,
+    /// Agents moved from an older runtime this run (specs/019 FR-014).
+    moved: Vec<String>,
     report: Vec<String>,
 }
 
@@ -234,6 +236,7 @@ impl<'a> Up<'a> {
         if !ownerless.is_empty() {
             bail!("{}", ownerless.join("\n"));
         }
+        let moved = agent::move_to_current_runtime(dir)?;
         let agents = agent::load(dir)?;
         Ok(Up {
             dir,
@@ -242,6 +245,7 @@ impl<'a> Up<'a> {
             config,
             secrets,
             agents,
+            moved,
             report,
         })
     }
@@ -606,11 +610,11 @@ impl<'a> Up<'a> {
         if !runtimes.is_empty() {
             let svcs: Vec<String> = runtimes
                 .iter()
-                .map(|a| crate::hermes::service(&a.name))
+                .map(|a| crate::runtime::service(&a.name))
                 .collect();
             compose.up(&svcs.iter().map(String::as_str).collect::<Vec<_>>())?;
-            // Hermes parks its MCP connection if the gateway goes away
-            // (research.md R12), so a restarted gateway restarts the runtimes.
+            // A runtime's MCP connection to the gateway doesn't outlive
+            // the gateway, so a restarted gateway restarts the runtimes.
             if gateway_restarted {
                 for s in &svcs {
                     compose.restart(s)?;
@@ -623,6 +627,44 @@ impl<'a> Up<'a> {
                     a.runtime.as_deref().unwrap_or_default()
                 ));
             }
+        }
+        self.remove_old_runtimes()?;
+        Ok(())
+    }
+
+    /// specs/019 FR-014: once the moved agents run on the current runtime
+    /// (Compose removed the old containers as orphans), their old data
+    /// volumes go, after a backup that still holds them.
+    fn remove_old_runtimes(&mut self) -> Result<()> {
+        if self.moved.is_empty() {
+            return Ok(());
+        }
+        let volumes = self.compose.project_volumes()?;
+        let old: Vec<(String, Vec<String>)> = self
+            .moved
+            .iter()
+            .map(|a| (a.clone(), agent::old_runtime_volumes(a, &volumes)))
+            .collect();
+        if old.iter().any(|(_, v)| !v.is_empty()) {
+            let w =
+                crate::backup::backup_unlocked(self.dir, self.compose, crate::backup::PRE_UPGRADE)?;
+            self.report.push(format!(
+                "backed up to {} before removing the old runtimes' data",
+                w.path.strip_prefix(self.dir).unwrap_or(&w.path).display()
+            ));
+        }
+        for (a, vols) in old {
+            for v in &vols {
+                self.compose.remove_project_volume(v)?;
+            }
+            self.report.push(match vols.as_slice() {
+                [] => format!("agent {a} moved to the {} runtime", crate::runtime::NAME),
+                _ => format!(
+                    "agent {a} moved to the {} runtime (its old runtime's data volume {} was removed after the backup)",
+                    crate::runtime::NAME,
+                    vols.join(", ")
+                ),
+            });
         }
         Ok(())
     }
@@ -678,7 +720,7 @@ impl<'a> Up<'a> {
             .agents
             .iter()
             .filter(|a| a.runtime.is_some())
-            .flat_map(|a| crate::hermes::networks(&a.name))
+            .flat_map(|a| crate::runtime::networks(&a.name))
             .collect();
         for n in compose.project_networks()? {
             if n.starts_with("agent-") && !wanted.contains(&n) {
@@ -1755,9 +1797,67 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_on_an_older_runtime_moves_and_its_old_volume_goes_after_a_backup() {
+        // specs/019 FR-014 and contracts/cli.md.
+        let dir = ready("move-runtime");
+        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        let mut f = crate::agent::load(&dir).unwrap();
+        f.agents[0].runtime = Some("older".into());
+        f.save(&crate::agent::gateway_dir(&dir)).unwrap();
+        let compose = fake();
+        compose.volumes.borrow_mut().extend([
+            "older-house-data".to_string(),
+            "open-webui-data".to_string(),
+        ]);
+        let http = router();
+        let report = run(&dir, &compose, &http).unwrap();
+        let calls = compose.calls.borrow().clone();
+        let at = |c: &str| {
+            calls
+                .iter()
+                .position(|x| x.starts_with(c))
+                .unwrap_or_else(|| panic!("{c}: {calls:?}"))
+        };
+        assert!(
+            at("up runtime-house") < at("remove_project_volume older-house-data"),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("volume_to_file older-house-data")),
+            "the backup holds the old volume: {calls:?}"
+        );
+        assert!(
+            at("volume_to_file older-house-data") < at("remove_project_volume older-house-data")
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|c| c == "remove_project_volume open-webui-data"),
+            "{calls:?}"
+        );
+        assert!(
+            report.iter().any(|l| l
+                == "agent house moved to the agents-sdk runtime (its old runtime's data volume older-house-data was removed after the backup)"),
+            "{report:?}"
+        );
+        assert_eq!(
+            crate::agent::load(&dir).unwrap().agents[0]
+                .runtime
+                .as_deref(),
+            Some("agents-sdk")
+        );
+        // The next `sesh up` has nothing to move.
+        let compose = fake();
+        let report = run(&dir, &compose, &router()).unwrap();
+        assert!(!report.iter().any(|l| l.contains("moved")), "{report:?}");
+    }
+
+    #[test]
     fn a_runtime_agent_is_started_after_its_keys_and_removed_cleanly() {
         let dir = ready("runtime");
-        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("hermes")).unwrap();
+        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
         let compose = fake();
         let http = router();
         let report = run(&dir, &compose, &http).unwrap();
@@ -1768,7 +1868,7 @@ mod tests {
                 .position(|x| x == c)
                 .unwrap_or_else(|| panic!("{c}: {calls:?}"))
         };
-        assert!(at("up hermes-house") < at("up open-webui"), "{calls:?}");
+        assert!(at("up runtime-house") < at("up open-webui"), "{calls:?}");
         assert!(
             report
                 .iter()
@@ -1778,11 +1878,11 @@ mod tests {
         assert!(
             report
                 .iter()
-                .any(|l| l == "agent house is up (hermes, tools: the gateway's only)")
+                .any(|l| l == "agent house is up (agents-sdk, tools: the gateway's only)")
         );
         let s = Secrets::load(&dir).unwrap();
         assert_eq!(s.get("AGENT_HOUSE_ROUTER_KEY"), Some("sk-client"));
-        let env = std::fs::read_to_string(crate::hermes::env_path(&dir, "house")).unwrap();
+        let env = std::fs::read_to_string(crate::runtime::env_path(&dir, "house")).unwrap();
         assert!(
             env.contains("SESH_ROUTER_KEY=sk-client\n"),
             "the env file has the new key"
@@ -1790,25 +1890,24 @@ mod tests {
         let token = std::fs::read_to_string(crate::agent::token_path(&dir, "house")).unwrap();
         assert!(env.contains(&format!("SESH_GATEWAY_TOKEN={}\n", token.trim())));
         assert!(env.contains(&format!(
-            "API_SERVER_KEY={}\n",
+            "SESH_API_KEY={}\n",
             s.get("AGENT_HOUSE_API_KEY").unwrap()
         )));
+        assert!(env.contains("SESH_AGENT=house\n"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let m = std::fs::metadata(crate::hermes::env_path(&dir, "house"))
+            let m = std::fs::metadata(crate::runtime::env_path(&dir, "house"))
                 .unwrap()
                 .permissions()
                 .mode();
             assert_eq!(m & 0o777, 0o600);
         }
-        let cfg = std::fs::read_to_string(crate::hermes::config_path(&dir, "house")).unwrap();
         for v in [
             token.trim(),
             "sk-client",
             s.get("AGENT_HOUSE_API_KEY").unwrap(),
         ] {
-            assert!(!cfg.contains(v), "no secret value in config.yaml");
             assert!(!report.iter().any(|l| l.contains(v)), "never printed");
         }
         let g = std::fs::read_to_string(dir.join("gateway/gateway.toml")).unwrap();
@@ -1826,7 +1925,7 @@ mod tests {
         // Remove: the key is deleted in the router, the networks go.
         crate::agent::remove(&dir, "house").unwrap();
         let compose = fake();
-        for n in crate::hermes::networks("house") {
+        for n in crate::runtime::networks("house") {
             compose.networks.borrow_mut().insert(n, vec![]);
         }
         let http = router();
@@ -1849,7 +1948,7 @@ mod tests {
                 .get("AGENT_HOUSE_ROUTER_KEY")
                 .is_none()
         );
-        for n in crate::hermes::networks("house") {
+        for n in crate::runtime::networks("house") {
             assert!(
                 compose.calls.borrow().contains(&format!("rm network {n}")),
                 "{n}"
@@ -1860,9 +1959,9 @@ mod tests {
                 .calls
                 .borrow()
                 .iter()
-                .any(|c| c.contains("hermes-house"))
+                .any(|c| c.contains("runtime-house"))
         );
-        assert!(!crate::hermes::env_path(&dir, "house").exists());
+        assert!(!crate::runtime::env_path(&dir, "house").exists());
     }
 
     #[test]
@@ -2084,9 +2183,14 @@ mod tests {
         .flat_map(|y| mounts(y))
         .collect();
         let agent_plane = |s: &str| {
-            s.starts_with("hermes-") || s.starts_with("executor-") || s.starts_with("browser-")
+            s.starts_with("runtime-") || s.starts_with("executor-") || s.starts_with("browser-")
         };
-        assert!(all.iter().any(|(s, _)| s.starts_with("hermes-")), "{all:?}");
+        // specs/019: an agent runtime mounts nothing at all (stateless,
+        // its credentials in its environment).
+        assert!(
+            !all.iter().any(|(s, _)| s.starts_with("runtime-")),
+            "{all:?}"
+        );
         assert!(
             all.iter().any(|(s, _)| s.starts_with("browser-")),
             "{all:?}"
@@ -2113,11 +2217,11 @@ mod tests {
             );
         }
         // The check itself catches a writable mount.
-        let bad = "services:\n  hermes-x:\n    volumes:\n      - ${SESH_DATA_DIR:?}/gateway:/opt/gateway\n";
+        let bad = "services:\n  runtime-x:\n    volumes:\n      - ${SESH_DATA_DIR:?}/gateway:/opt/gateway\n";
         assert_eq!(
             mounts(bad),
             vec![(
-                "hermes-x".to_string(),
+                "runtime-x".to_string(),
                 "${SESH_DATA_DIR:?}/gateway:/opt/gateway".to_string()
             )]
         );
@@ -2125,7 +2229,7 @@ mod tests {
 
     fn runtime_agents() -> AgentsFile {
         let mut f = AgentsFile::default();
-        for (n, rt) in [("house", Some("hermes")), ("bob", None)] {
+        for (n, rt) in [("house", Some("agents-sdk")), ("bob", None)] {
             f.agents.push(sesh_core::Agent {
                 owner: "ana".into(),
                 name: n.into(),
@@ -2140,13 +2244,13 @@ mod tests {
     #[test]
     fn a_runtime_agent_gets_its_container_and_is_reached_through_the_gateway() {
         let y = generated_overlay(&runtime_agents(), false);
-        let h = block(&y, "hermes-house");
+        let h = block(&y, "runtime-house");
         assert!(
             h.contains("networks: [agent-house, agent-house-model]"),
             "{h}"
         );
         assert!(
-            !y.contains("hermes-bob"),
+            !y.contains("runtime-bob"),
             "an identity-only agent gets no runtime"
         );
         // The gateway is on the agent's own network and on `chat`, with its
@@ -2188,7 +2292,8 @@ mod tests {
             );
         }
         assert!(!y.contains("agent-house-chat"));
-        assert!(y.contains("\nvolumes:\n  hermes-house-data: {}\n"));
+        // specs/019: a runtime keeps nothing, so it has no volume.
+        assert!(!y.contains("runtime-house-data"), "{y}");
         // Without runtimes, Open WebUI and LiteLLM aren't touched.
         let mut f = runtime_agents();
         f.agents[0].runtime = None;

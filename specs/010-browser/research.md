@@ -55,7 +55,7 @@ Open WebUI is not modified and holds no sesh code (constitution VI).
 **Decision**: Open WebUI's connection for each agent runtime points at
 the gateway's new **chat listener** (`:7003`), which checks the
 per-agent API key and forwards the request, unchanged, to
-`hermes-<agent>:8642` over `agent-<agent>`, streaming the reply back.
+`runtime-<agent>:8642` over `agent-<agent>`, streaming the reply back.
 - It adds the live window's embed (R1) when that agent's browser
   session is in use during the request.
 - It reads the Open WebUI user from a signed header: Open WebUI sends
@@ -201,7 +201,7 @@ gateway's database, keyed by owner and site.
 - **`browser_stack`**: every acceptance scenario, run through MCP like
   `gateway_stack`, plus the live view over its WebSocket, checked from
   the test.
-- **`agent_stack`** gains one step: the stub script makes Hermes open
+- **`agent_stack`** gains one step: the stub script makes the runtime open
   the browser, and the Open WebUI message has an embed.
 
 ## R9. Downloads and uploads without the bytes reaching the model

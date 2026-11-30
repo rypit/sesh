@@ -1,21 +1,21 @@
-# Feature Specification: Agents SDK runtime (Hermes removed)
+# Feature Specification: Agents SDK runtime (the previous runtime removed)
 
-**Feature Branch**: to be decided (see the completion report)
+**Feature Branch**: `claude/inspiring-mccarthy-0cn860`
 
 **Created**: 2026-11-30
 
 **Status**: Draft
 
-**Input**: User description: "Agents SDK runtime: replace Hermes Agent (ADR 0012) with an agent runtime built on the Cloudflare Agents SDK, running under standalone workerd in one container per agent, and remove every trace of Hermes in the same change, including past specs and ADRs. Builds on the spike in docs/research/agents-sdk-runtime.md. The runtime meets a runtime contract: it serves /v1/chat/completions (streamed and not) behind the gateway's chat relay, which since specs/018 passes on only a plain reply; it gets its tools only from the gateway's MCP endpoint (no built-in tools; a build-time check refuses any opt-in SDK module); it calls models only through LiteLLM by alias; it has no route out: an egress worker forwards only the gateway's and LiteLLM's host names, on top of the Compose pair networks. Credentials live only in the egress worker, so the agent's isolate never holds them and the SDK never persists them; a negative test checks no credential is in the runtime's data directory. Memory recall before each turn moves into the runtime, presenting facts as untrusted data. Build-time shims replace platform-only imports. The runtime's npm dependencies go through scripts/npm-check.py; postal-mime (MIT-0) and caniuse-lite (CC-BY-4.0) need a licence decision. MCP URL-mode elicitation (#60) is advertised but answers are never trusted; form mode is not offered. Scheduling stays out (#62). Every guarantee keeps a negative test: agent_stack, browser_stack and memory_stack move to the new runtime. Needs a new ADR superseding ADR 0012 and amending ADRs 0002 and 0015, a constitution amendment, SECRETS rows, the network layout, the architecture doc and diagram."
+**Input**: User description: "Agents SDK runtime: replace the previous agent runtime (ADR 0012) with an agent runtime built on the Cloudflare Agents SDK, running under standalone workerd in one container per agent, and remove every trace of the previous runtime in the same change, including past specs and ADRs. Builds on the spike in docs/research/agents-sdk-runtime.md. The runtime meets a runtime contract: it serves /v1/chat/completions (streamed and not) behind the gateway's chat relay, which since specs/018 passes on only a plain reply; it gets its tools only from the gateway's MCP endpoint (no built-in tools; a build-time check refuses any opt-in SDK module); it calls models only through LiteLLM by alias; it has no route out: an egress worker forwards only the gateway's and LiteLLM's host names, on top of the Compose pair networks. Credentials live only in the egress worker, so the agent's isolate never holds them and the SDK never persists them; a negative test checks no credential is in the runtime's data directory. Memory recall before each turn moves into the runtime, presenting facts as untrusted data. Build-time shims replace platform-only imports. The runtime's npm dependencies go through scripts/npm-check.py; postal-mime (MIT-0) and caniuse-lite (CC-BY-4.0) need a licence decision. MCP URL-mode elicitation (#60) is advertised but answers are never trusted; form mode is not offered. Scheduling stays out (#62). Every guarantee keeps a negative test: agent_stack, browser_stack and memory_stack move to the new runtime. Needs a new ADR superseding ADR 0012 and amending ADRs 0002 and 0015, a constitution amendment, SECRETS rows, the network layout, the architecture doc and diagram."
 
 ## Context
 
 Each person chats with their own agents in Open WebUI. Behind each
-agent with a runtime sits **Hermes Agent** (ADR 0012), configured so that
-its only tools are the gateway's. Hermes ships with dozens of built-in
+agent with a runtime sits **an adopted open-source agent** (ADR 0012), configured so that
+its only tools are the gateway's. The previous runtime ships with dozens of built-in
 tools (a terminal, files, a browser, code execution, messaging), which
 sesh switches off one by one and then checks stay off. Its memory hook
-needs a Python plugin (specs/011). sesh uses little of what Hermes offers.
+needs a Python plugin (specs/011). sesh uses little of what the previous runtime offers.
 
 The household has chosen a runtime built on the **Cloudflare Agents
 SDK**, run on the open-source Workers runtime on the home server, with
@@ -27,8 +27,8 @@ code gives it. The spike also found that the SDK saves any credential
 passed to it in plain text, so credentials have to be kept out of its
 reach.
 
-The new runtime replaces Hermes in one change, so sesh always has a
-working runtime, and Hermes then disappears from the repository
+The new runtime replaces the previous runtime in one change, so sesh always has a
+working runtime, and the previous runtime then disappears from the repository
 entirely.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -124,7 +124,7 @@ agent's credentials: none.
 
 The admin adds an agent with a runtime and runs `sesh up`. The runtime
 starts with the agent's credentials and nothing else, and `sesh doctor`
-reports it healthy and isolated. Existing agents that ran on Hermes move
+reports it healthy and isolated. Existing agents that ran on the previous runtime move
 to the new runtime on the next `sesh up`, with a note saying so.
 
 **Why this priority**: The operator path must stay as simple as it is,
@@ -141,10 +141,10 @@ one works.
    **When** the admin runs `sesh up`, **Then** the agent's runtime
    starts, reachable only through the chat relay, and `sesh up` reports
    it up with the gateway's tools only.
-2. **Given** an agent recorded with the Hermes runtime, **When** the
+2. **Given** an agent recorded with an older runtime, **When** the
    admin runs `sesh up`, **Then** it runs on the new runtime instead, the
    old container and its stored data are removed, and the report says
-   what moved and that past Hermes sessions are not carried over.
+   what moved and that the old runtime's sessions are not carried over.
 3. **Given** a running stack, **When** the admin runs `sesh doctor`,
    **Then** it checks each runtime's offered tools, its network and that
    no credential is stored in it, and passes.
@@ -154,9 +154,9 @@ one works.
 
 ---
 
-### User Story 4 - Hermes is gone (Priority: P3)
+### User Story 4 - The previous runtime is gone (Priority: P3)
 
-Nothing in the repository mentions Hermes any more: not the code, the
+Nothing in the repository mentions the previous runtime any more: not the code, the
 configuration, the tests, the constitution, the architecture document
 and diagram, `AGENTS.md`, the README, nor the past specs and ADRs.
 
@@ -164,7 +164,7 @@ and diagram, `AGENTS.md`, the README, nor the past specs and ADRs.
 It's clean-up, so it follows the working runtime.
 
 **Independent Test**: A case-insensitive search of the repository for
-"hermes" finds nothing, and a check in `make check` keeps it that way.
+The previous runtime's name finds nothing, and a check in `make check` keeps it that way.
 
 **Acceptance Scenarios**:
 
@@ -172,7 +172,7 @@ It's clean-up, so it follows the working runtime.
    repository for the name, **Then** there are no matches.
 2. **Given** a later change reintroduces it, **When** `make check` runs,
    **Then** it fails, naming the file.
-3. **Given** past specs and ADRs that described Hermes, **When** they are
+3. **Given** past specs and ADRs that described the previous runtime, **When** they are
    read, **Then** they describe "the agent runtime" in neutral terms,
    and the new ADR records the decision that replaced ADR 0012.
 
@@ -196,7 +196,7 @@ It's clean-up, so it follows the working runtime.
   sees the other's conversation.
 - **Memory unavailable**: the chat goes on without recalled facts, and
   the gap is not shown as an instruction to the model.
-- **An upgrade from Hermes with chats in progress**: the old runtime is
+- **An upgrade from the previous runtime with chats in progress**: the old runtime is
   replaced; Open WebUI keeps the chat history and sends it each turn, so
   conversations carry on.
 
@@ -252,8 +252,7 @@ It's clean-up, so it follows the working runtime.
 - **FR-013**: `sesh agent add … --runtime` MUST accept the new runtime,
   and `sesh up` MUST start one runtime per agent that has one, with its
   credentials, and report it up with the gateway's tools only.
-- **FR-014**: `sesh up` MUST move an agent recorded with the Hermes
-  runtime to the new runtime, remove the old container and its stored
+- **FR-014**: `sesh up` MUST move an agent recorded with an older runtime to the new runtime, remove the old container and its stored
   data, and say so.
 - **FR-015**: `sesh doctor` MUST check, for each runtime: the tools its
   model is offered, its network layout, and that no credential is in its
@@ -263,7 +262,7 @@ It's clean-up, so it follows the working runtime.
 
 **Removal**
 
-- **FR-017**: Hermes MUST be removed from the repository: code,
+- **FR-017**: the previous runtime MUST be removed from the repository: code,
   configuration, the memory plugin, tests, documentation, the
   constitution, the architecture document and diagram, `AGENTS.md`, the
   README, and the past specs and ADRs, which are reworded in neutral
@@ -307,11 +306,11 @@ It's clean-up, so it follows the working runtime.
   and the model router.
 - **SC-003**: 0 occurrences of the agent's credentials in the runtime's
   stored data after chats and a restart.
-- **SC-004**: A search of the repository for "hermes" (any case) finds 0
+- **SC-004**: A search of the repository for the previous runtime's name (any case) finds 0
   matches.
-- **SC-005**: Each runtime uses at most a tenth of the disk Hermes's
-  image did (about 1.4 GB), and no more memory than Hermes at rest.
-- **SC-006**: An existing install with Hermes agents upgrades with one
+- **SC-005**: Each runtime uses at most a tenth of the disk the previous runtime's
+  image did (about 1.4 GB), and no more memory than the previous runtime at rest.
+- **SC-006**: An existing install with agents on the previous runtime upgrades with one
   `sesh up`, and `sesh doctor` then passes.
 
 ## Assumptions
@@ -327,23 +326,23 @@ It's clean-up, so it follows the working runtime.
   plain reply, so the runtime can't add status lines or sources to the
   chat; any such display would be gateway-written, in a later feature.
 - **Open WebUI keeps the chat history** it has today, so people keep
-  their past chats; only Hermes's own session records are dropped.
+  their past chats; only the previous runtime's own session records are dropped.
 - **Telegram and other messaging channels** are out of scope (the SDK's
   channel modules are excluded by FR-006).
 - **Scheduling** stays out (#62), even though the SDK can schedule.
 - **Model quality** on a real model is judged in real use on the
-  reference Mac; there is no side-by-side comparison with Hermes
+  reference Mac; there is no side-by-side comparison with the previous runtime
   (Clarifications).
 
 ## Clarifications
 
 ### Session 2026-11-30
 
-- Q: Should a real-model comparison with Hermes happen before Hermes is
+- Q: Should a real-model comparison with the previous runtime happen before the previous runtime is
   removed? → A: No. The stub-model stack tests are the acceptance check,
   and the new runtime is judged in real use on the reference Mac. There
   is no runtime eval driver in this feature.
 - Q: Should the runtime keep each chat's state between turns? → A: No,
   it is stateless: Open WebUI sends the whole history with each request,
-  as with Hermes today, and the runtime stores nothing per chat
+  as with the previous runtime today, and the runtime stores nothing per chat
   (FR-020).

@@ -102,12 +102,19 @@ login is accepted only from its own database network.
 `sesh feed add <owner> <url> [--name <name>]`, `remove` and `list`
 manage feeds (feature 006) in Miniflux, which the gateway reaches only
 through `connectors/feeds.rs` (ADR 0009).
-`sesh agent add … --runtime hermes` also runs a Hermes Agent container
-for the agent (feature 009, ADR 0012), configured only by
-`crates/sesh-cli/src/hermes.rs`: the gateway's MCP tools and nothing
-else, on two internal pair networks (with the gateway and LiteLLM) and
-no route out. `STUB_SCRIPT=agent sesh up` makes the
-stub play the runtime's scripted chat; `agent_stack` tests it.
+`sesh agent add … --runtime agents-sdk` also runs an agent runtime for
+the agent (feature 019, ADR 0027): the Agents SDK in workerd
+(`runtime/`, image `sesh-runtime:dev`), configured only by
+`crates/sesh-cli/src/runtime.rs`. Its three workers keep the agent's
+code away from every credential: `ingress` holds the API key, `agent`
+holds no secret, and `egress`, its only way out, reaches just the
+gateway's agent port and the model router and adds their credentials
+itself. It is stateless, on two internal pair networks and no route out;
+its tools are the gateway's MCP tools and nothing else, and
+`scripts/npm-check.py` and the image build refuse the SDK's optional
+modules. `STUB_SCRIPT=agent sesh up` makes the stub play the runtime's
+scripted chat; `agent_stack` tests it. The runtime ADR 0012 adopted is
+named nowhere in the repository (`make check`'s `no-old-runtime`).
 `sesh backup` writes one archive of everything (each service's database,
 the data volumes, `sesh.toml`, the secrets and the gateway's files) to
 `backups/`, mode 0600; `sesh restore <archive> [--replace]` checks it

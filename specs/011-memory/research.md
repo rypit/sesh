@@ -3,7 +3,7 @@
 Sources:
 - Mem0's repository (mem0ai/mem0, `server/`, `pyproject.toml`, mem0ai 2.2.1);
 - Docker Hub's `mem0/mem0-api-server` tags;
-- Hermes Agent v0.23.4's source in its image (`agent/memory_provider.py`, `plugins/memory/__init__.py`);
+- The agent runtime's source in its image (v0.23.4) (`agent/memory_provider.py`, `plugins/memory/__init__.py`);
 - the GitHub container registry's tags for `huggingface/text-embeddings-inference`;
 - the Hugging Face Hub entry for `intfloat/multilingual-e5-small`.
 
@@ -63,24 +63,24 @@ and checked on every build, so a changed upstream file fails the build
 instead of entering the image. `model.safetensors` is
 `1a55775f…c98477` (470,641,600 bytes).
 
-## R5. Automatic recall: a Hermes memory provider plugin
+## R5. Automatic recall: a memory provider plugin in the agent runtime
 
-**Finding** (Hermes v0.23.4, `plugins/memory/__init__.py`):
-- **Loading**: memory providers are found in `$HERMES_HOME/plugins/<name>/`, with a `MemoryProvider` subclass or a `register_memory_provider` call in `__init__.py`, and activated by `memory.provider`.
+**Finding** (the runtime (v0.23.4), `plugins/memory/__init__.py`):
+- **Loading**: memory providers are found in the runtime's plugin folder, with a `MemoryProvider` subclass or a `register_memory_provider` call in `__init__.py`, and activated by `memory.provider`.
 - **The interface** (`agent/memory_provider.py`):
   - `name`, `is_available`, `initialize` and `get_tool_schemas` are abstract;
   - `prefetch(query) -> str` returns text added to the turn's context;
   - `sync_turn` and `on_memory_write` mirror writes.
 
 **Decision**:
-- **The plugin**: `deploy/hermes/plugins/sesh_memory/__init__.py` (Python, inside the untrusted runtime: ADR 0002), mounted read-only at `/opt/data/plugins/sesh_memory`.
+- **The plugin**: the recall plugin (replaced by the runtime's own recall in specs/019) (Python, inside the untrusted runtime: ADR 0002), mounted read-only at `/opt/data/plugins/sesh_memory`.
 - **`prefetch`**:
   - skips trivial messages;
   - calls the gateway's MCP `execute` with `memory.recall({query, limit: 5, includeHousehold: true})`, using the agent's own token from its environment, with a 3-second budget;
   - returns the facts in a block headed as untrusted, agent-written data.
 - **The rest**: it offers no tools (`get_tool_schemas` returns `[]`). Saving and forgetting go through `memory.remember` and `memory.forget` in code mode, so they are gated and audited like every other call.
-- **Hermes's own memory**: `MEMORY.md`, `USER.md` and the `memory` toolset stay off.
-- **To verify in the stack test**: Hermes runs the provider with its built-in memory off. If it doesn't, the configuration turns on the provider alone and the `memory` toolset stays disabled.
+- **The runtime's own memory**: `MEMORY.md`, `USER.md` and the `memory` toolset stay off.
+- **To verify in the stack test**: The runtime runs the provider with its built-in memory off. If it doesn't, the configuration turns on the provider alone and the `memory` toolset stays disabled.
 
 ## R6. Writing to the Household
 
@@ -107,7 +107,7 @@ instead of entering the image. `model.safetensors` is
 | Infisical | 0.78 GiB |
 | Open WebUI | 0.71 GiB |
 | Paperless | 0.58 GiB |
-| Hermes (one agent) | 0.27 GiB |
+| The agent runtime (one agent) | 0.27 GiB |
 | Postgres | 0.19 GiB |
 | SearXNG | 0.10 GiB |
 | Gateway, three executors, ntfy, Miniflux, three Redis | about 0.1 GiB together |

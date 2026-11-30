@@ -16,7 +16,7 @@ to cloud model providers. The design is set out in the
 
 sesh is the platform that document describes:
 
-- **Assistant mode**: Hermes agents, one per user plus a Household
+- **Assistant mode**: agents with a runtime, one per user plus a Household
   agent, reached through Open WebUI and Telegram.
 - **Control plane**: the gateway, Infisical for secrets, ntfy for
   approvals, an append-only audit log.

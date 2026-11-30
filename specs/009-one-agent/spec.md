@@ -6,7 +6,7 @@
 
 **Status**: Done
 
-**Input**: User description: "Proceed with 009 (one agent end to end): one Hermes profile in a container, with built-in tools off and the gateway as its only MCP server; Open WebUI connected to it. Accept: chatting in Open WebUI, the agent answers a weather and a search question, and uses mail, documents and feeds via the gateway; attempts to use terminal or file tools fail. Memory comes in phase 11. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
+**Input**: User description: "Proceed with 009 (one agent end to end): one agent runtime profile in a container, with built-in tools off and the gateway as its only MCP server; Open WebUI connected to it. Accept: chatting in Open WebUI, the agent answers a weather and a search question, and uses mail, documents and feeds via the gateway; attempts to use terminal or file tools fail. Memory comes in phase 11. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -128,7 +128,7 @@ and removes it from Open WebUI.
 **Why this priority**: Provisioning must stay one step (the
 architecture's operator model), and it is the base 012 builds on.
 
-**Independent Test**: `sesh agent add household-agent --runtime hermes
+**Independent Test**: `sesh agent add household-agent --runtime <runtime>
 …` then `sesh up`: the agent's container is running and healthy, it is
 listed in Open WebUI, and doctor's checks pass; `sesh agent remove`
 then `sesh up`: the container is gone and the model no longer listed.
@@ -190,7 +190,7 @@ then `sesh up`: the container is gone and the model no longer listed.
 - **FR-007**: The gateway's agent endpoint MUST be reachable on each
   agent's network and still MUST NOT be reachable on any executor,
   resource, database or pair network.
-- **FR-008**: `sesh agent add … --runtime hermes` and `sesh agent
+- **FR-008**: `sesh agent add … --runtime <runtime>` and `sesh agent
   remove` MUST provision and remove the runtime container, its network,
   its keys and its Open WebUI connection, applied by `sesh up`.
 - **FR-009**: `sesh doctor` MUST check each agent runtime's health and
@@ -238,7 +238,7 @@ then `sesh up`: the container is gone and the model no longer listed.
 
 ## Assumptions
 
-- **The agent runtime is Hermes Agent** (Nous Research, MIT), as the
+- **The agent runtime is an adopted open-source agent** (MIT licence), as the
   architecture names it, run from its official image.
 - **Only the Household agent** is provisioned in this feature, visible
   to every Open WebUI user; per-user agents and visibility come with

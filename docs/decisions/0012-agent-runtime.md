@@ -1,6 +1,6 @@
-# 0012. Hermes as the agent runtime, reaching only the gateway
+# 0012. An agent runtime reaching only the gateway
 
-- **Status**: Accepted
+- **Status**: Superseded by 0027
 - **Date**: 2026-11-27
 - **Feature**: specs/009-one-agent
 
@@ -8,8 +8,8 @@
 
 Until now sesh's agents were identities: test clients and the stub
 model called the gateway with an agent's token. The architecture names
-Hermes Agent as the runtime household members chat with through Open
-WebUI. Hermes ships with many built-in tools (a terminal, files, a web
+an adopted open-source agent as the runtime household members chat with through Open
+WebUI. That runtime ships with many built-in tools (a terminal, files, a web
 fetcher, a browser, code execution, image generation, memory), any of
 which would be a way out around the gateway (constitution II). And
 since ADR 0011 the gateway's agent listener (`:7000`) reaches no
@@ -17,8 +17,8 @@ container at all.
 
 ## Decision
 
-1. **Hermes Agent, from its official image pinned by digest**, one
-   container per agent that has a runtime (`hermes-<agent>`), configured
+1. **The adopted agent runtime, from its official image pinned by digest**, one
+   container per agent that has a runtime (`runtime-<agent>`), configured
    entirely by sesh. Agents without a runtime stay identities.
 2. **Only the gateway's tools.** The API server platform's toolsets are
    exactly the gateway's MCP server (`mcp-sesh`), and every built-in
@@ -65,7 +65,7 @@ container at all.
   Pair networks leave reverse paths (the runtime to Open WebUI's
   `:8080` and to the gateway's `:7001`); the first needs a login, the
   second refuses every caller but the agent's own executor (ADR 0009).
-- Hermes's own update checks and hosted services can't be reached.
+- the runtime's own update checks and hosted services can't be reached.
 - Each runtime adds about 1.4 GB of image (shared) and a few hundred MB
   of memory.
-- Adding a runtime is `sesh agent add … --runtime hermes` and `sesh up`.
+- Adding a runtime is `sesh agent add … --runtime <runtime>` and `sesh up`.

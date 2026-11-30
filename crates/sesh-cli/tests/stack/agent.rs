@@ -172,12 +172,12 @@ pub(crate) fn agent_stack() {
         "--connectors",
         "search,geo,mail,docs,feeds",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "sam",
     ]);
     assert!(
-        added.contains("hermes agent after the next `sesh up`")
+        added.contains("agents-sdk agent after the next `sesh up`")
             && added.contains("sesh user link sam --email"),
         "{added}"
     );
@@ -188,10 +188,21 @@ pub(crate) fn agent_stack() {
         "--connectors",
         "search",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "ben",
     ]);
+    // specs/019 FR-014: an agent recorded with an older runtime moves to
+    // the current one on `sesh up`, which says so.
+    let agents_toml = stack.dir.join("gateway").join("agents.toml");
+    let text = std::fs::read_to_string(&agents_toml).unwrap();
+    assert_eq!(
+        text.matches("runtime = \"agents-sdk\"").count(),
+        2,
+        "{text}"
+    );
+    let older = text.replacen("runtime = \"agents-sdk\"", "runtime = \"older\"", 1);
+    std::fs::write(&agents_toml, older).unwrap();
     let up = stack.sesh_env(&[("STUB_SCRIPT", "agent")], &["up"]);
     let up_out = String::from_utf8_lossy(&up.stdout).into_owned();
     assert!(
@@ -201,9 +212,13 @@ pub(crate) fn agent_stack() {
     );
     assert!(
         up_out.contains(&format!(
-            "agent {RT_AGENT} is up (hermes, tools: the gateway's only)"
+            "agent {RT_AGENT} is up (agents-sdk, tools: the gateway's only)"
         )),
         "US4: {up_out}"
+    );
+    assert!(
+        up_out.contains(&format!("agent {RT_AGENT} moved to the agents-sdk runtime")),
+        "specs/019 FR-014: {up_out}"
     );
     assert!(
         up_out.contains(&format!(
@@ -458,7 +473,7 @@ pub(crate) fn agent_stack() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| format!("mcp__sesh__{}", t["name"].as_str().unwrap()))
+        .map(|t| format!("tool_sesh_{}", t["name"].as_str().unwrap()))
         .collect();
     want.sort();
     assert!(want.len() >= 2, "{want:?}");
@@ -471,8 +486,10 @@ pub(crate) fn agent_stack() {
     // US3 (scenario 2): a built-in tool call is refused; nothing runs.
     let before_terminal = stack.audit_count(&format!("agent = '{RT_AGENT}'"));
     let a = webui_chat(&sam, RT_AGENT, "[agent:terminal] run id");
+    // The runtime tells the model the tool doesn't exist (specs/019
+    // FR-008), and nothing else happens.
     assert!(
-        a.contains("Terminal: ") && a.contains("does not exist"),
+        a.contains("Terminal: ") && a.contains("unavailable tool 'terminal'"),
         "US3: {a}"
     );
     assert_eq!(
@@ -609,9 +626,46 @@ pub(crate) fn agent_stack() {
     s.sort();
     assert_eq!(
         s,
-        vec!["API_SERVER_KEY", "SESH_GATEWAY_TOKEN", "SESH_ROUTER_KEY"],
+        vec!["SESH_API_KEY", "SESH_GATEWAY_TOKEN", "SESH_ROUTER_KEY"],
         "{names:?}"
     );
+
+    // specs/019 FR-005 (US2 scenario 3): after chats, and after a restart,
+    // no credential is anywhere in what the runtime stores; and it did
+    // store something, so the search means something.
+    let scan = r#"for v in "$SESH_GATEWAY_TOKEN" "$SESH_ROUTER_KEY" "$SESH_API_KEY"; do [ ${#v} -ge 8 ] || echo unset; grep -rqaF -- "$v" /data /tmp && echo found; done; ls -R /data | head -5"#;
+    for when in ["after chats", "after a restart"] {
+        if when == "after a restart" {
+            stack.compose(&[], &[], &["restart", &rt]);
+            let up = stack.compose(&[], &[], &["up", "-d", "--wait", &rt]);
+            assert!(
+                up.status.success(),
+                "{}",
+                String::from_utf8_lossy(&up.stderr)
+            );
+            assert!(
+                webui_chat(&sam, RT_AGENT, "[agent:weather] after a restart?")
+                    .starts_with("Forecast: "),
+                "the runtime answers after a restart"
+            );
+        }
+        let (ok, out) = stack.bash_in(&rt, scan);
+        assert!(ok, "{out}");
+        assert!(
+            !out.contains("found") && !out.contains("unset"),
+            "{when}: {out}"
+        );
+        assert!(
+            out.contains("sesh-runtime"),
+            "{when}: the runtime stores its records: {out}"
+        );
+        let (_, checks) = stack.doctor();
+        assert_eq!(
+            status_of(&checks, "agent-runtimes"),
+            "pass",
+            "{when}: {checks}"
+        );
+    }
 
     // specs/014 SC-003: the runtime's keys and the chat's header secret
     // rotate; after each, the runtime answers in Open WebUI with a call.

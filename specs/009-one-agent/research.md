@@ -1,6 +1,6 @@
 # Research: One agent end to end
 
-Sources: Hermes Agent's repository (NousResearch/hermes-agent, MIT): its
+Sources: the runtime's repository (MIT licence): its
 README, Dockerfile, `docker-compose.yml`, `cli-config.yaml.example`, and
 the API server, configuration, MCP, tools, toolsets and Docker pages of
 its documentation, read from raw GitHub on 2026-11-27 (the docs site is
@@ -8,11 +8,11 @@ not reachable from the build environment).
 
 ## R1. The runtime and its image
 
-**Decision**: Hermes Agent from its official image,
-`nousresearch/hermes-agent:v0.23.4@sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f`
+**Decision**: the agent runtime from its official image, pinned by
+digest
 (multi-arch index, released 2026-11-24, about 1.4 GB).
 
-**Rationale**: The architecture names Hermes as the agent runtime. The
+**Rationale**: The architecture names an adopted agent runtime. The
 official image is maintained upstream and multi-arch (the Mac mini is
 arm64). Pinning version and digest follows every other adopted image.
 
@@ -22,9 +22,9 @@ no gain); an older release (v0.23.3 `sha256:3e9fe4c6…`, v0.23.2
 
 **Container facts**: all state is under `/opt/data` (`config.yaml`,
 `.env`, sessions); the entrypoint is s6-overlay's `/init` (PID 1, must
-stay so); the process runs as the non-root `hermes` user
-(`HERMES_UID`/`HERMES_GID`, default 10000) after s6's setup as root;
-`/opt/hermes` is root-owned and read-only to that user.
+stay so); the process runs as a non-root user
+(its user and group ids, default 10000) after s6's setup as root;
+The runtime's install folder is root-owned and read-only to that user.
 
 ## R2. Turning every built-in tool off
 
@@ -50,7 +50,7 @@ terminal, file, browser, vision, image_gen, video_gen, skills, tts,
 todo, memory, session_search, cronjob, code_execution, delegation,
 clarify, messaging, connections, computer_use, kanban, x_search,
 catalog and the rest); a unit test pins it against the reference copy
-in `crates/sesh-cli/src/hermes/toolsets.txt`.
+in the runtime's toolset reference list (removed in specs/019).
 
 **Verification**: the runtime's `GET /v1/toolsets` returns the toolsets
 resolved for the `api_server` platform, with their tools. The doctor
@@ -77,10 +77,10 @@ like Open WebUI's and the eval's.
 per agent: `OPENAI_API_BASE_URLS` and `OPENAI_API_KEYS`
 (semicolon-separated), replacing the single `OPENAI_API_BASE_URL`. The
 first connection stays the router (its aliases); the runtime's
-connection is `http://hermes-<agent>:8642/v1` with the agent's own API
+connection is `http://runtime-<agent>:8642/v1` with the agent's own API
 key. `ENABLE_PERSISTENT_CONFIG` is already `False`, so the environment
 wins on every start. The runtime's `/v1/models` lists one model, named
-after the profile (`hermes-agent` for the default profile); sesh sets
+after the profile (a default name for the default profile); sesh sets
 the profile name to the agent's name so it is listed as, for example,
 `household-agent`.
 
@@ -167,7 +167,7 @@ credential. Nothing prints a value.
 **Decision**: `config.yaml` is written by sesh to
 `agents/<name>/config.yaml` and bind-mounted read-only at
 `/opt/data/config.yaml`; the rest of `/opt/data` is a per-agent named
-volume (`hermes-<name>-data`). The runtime has no tool that could write
+volume (`runtime-<name> data`). The runtime has no tool that could write
 anything (R2), and its configuration file isn't writable even if it had.
 If the runtime refuses to start with a read-only `config.yaml`, the
 fallback is to copy it in on each start (s6 `cont-init` is not ours to
@@ -177,7 +177,7 @@ doctor; recorded here if needed.
 ## R9. Hardening
 
 **Decision**: `cap_drop: [ALL]` plus the capabilities s6's setup needs
-to drop to the `hermes` user (`CHOWN`, `SETUID`, `SETGID`,
+to drop to its user (`CHOWN`, `SETUID`, `SETGID`,
 `DAC_OVERRIDE`, `FOWNER`), `no-new-privileges`, `mem_limit: 2g`,
 `pids_limit: 512`; `read_only` root filesystem with `tmpfs` for `/run`
 and `/tmp` if s6 allows it, else recorded as a follow-up. The healthcheck
@@ -216,9 +216,9 @@ runner, as the other adopted images are.
 ## R12. Findings from running v0.23.4 (2026-11-28)
 
 Run locally on an internal network with a fake gateway (MCP over HTTP)
-and a fake model, using the configuration `hermes.rs` writes:
+and a fake model, using the configuration the runtime module writes:
 
-- **Tool search bridge.** By default Hermes hides MCP tools behind three
+- **Tool search bridge.** By default the runtime hides MCP tools behind three
   bridge tools (`tool_search`, `tool_describe`, `tool_call`).
   `tools.tool_search.enabled: off` makes the model see exactly the
   gateway's tools, named `mcp__sesh__<tool>` (the fake gateway offered
@@ -239,26 +239,26 @@ and a fake model, using the configuration `hermes.rs` writes:
   `no-key-required`; LiteLLM's `sk-…` keys are used as given.
 - **The MCP token** is interpolated in `mcp_servers.sesh.headers` from the
   environment, as documented. If the gateway is unreachable at start,
-  Hermes parks the server until a reconnect; `depends_on: gateway:
+  The runtime parks the server until a reconnect; `depends_on: gateway:
   service_healthy` keeps that from happening at `sesh up`.
-- **Read-only `config.yaml` works.** Hermes's start-up schema migration
+- **Read-only `config.yaml` works.** The runtime's start-up schema migration
   fails to write it, logs the error, and continues; the configuration
   is used as written (R8 holds, no fallback needed).
 - **Hardening works** (R9): a read-only root filesystem with tmpfs
   `/run` (exec) and `/tmp`, `cap_drop: ALL` plus `CHOWN`,
   `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, and `no-new-privileges`.
-  The agent runs as `hermes`; only s6's init runs as root.
+  The agent runs as a non-root user; only s6's init runs as root.
 - **Listeners**: `0.0.0.0:8642` (the API server, 401 without its key) and
-  one loopback-only port (Hermes's internal); nothing else.
+  one loopback-only port (the runtime's internal); nothing else.
 - **Model name**: `API_SERVER_MODEL_NAME` sets the `/v1/models` id.
-- Hermes couldn't determine the alias's context length and assumes
+- The runtime couldn't determine the alias's context length and assumes
   256k tokens. Follow-up: set `model.context_length` from the router's
   model info once real hardware is in use.
 
 ## R13. CI results (T019)
 
 - PR #16's final run (`a29434b`) passed every job: `check`, `images` and
-  every stack group, including `agent_stack` on the real Hermes
+  every stack group, including `agent_stack` on the real runtime
   image with containers' internet blocked.
 - Two test fixes were needed on the way, both in the test, not the
   runtime: the stub also serves the doctor's `ping` probe, and the real

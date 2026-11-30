@@ -20,7 +20,7 @@ which person is chatting.
 1. **Open WebUI talks to each agent runtime through the gateway.**
    - Open WebUI connects to the gateway's chat listener (`:7003`, on a
      new `chat` pair network), with the agent's API key.
-   - The gateway forwards requests to `hermes-<agent>:8642` unchanged
+   - The gateway forwards requests to `runtime-<agent>:8642` unchanged
      and streams the reply back.
    - Open WebUI no longer reaches any runtime directly (the
      `agent-<agent>-chat` network is removed).

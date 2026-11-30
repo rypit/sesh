@@ -25,7 +25,7 @@ pub(crate) fn ops_stack() {
         "--connectors",
         "memory,docs,feeds,testcred",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "sam",
     ]);

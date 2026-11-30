@@ -19,8 +19,8 @@
     0002). Each would also need its own MCP-to-tools bridge, and their
     scorers are mostly model-graded, which FR-005 rules out. The parts we
     need are under a few hundred lines.
-  - *Wait for Hermes (Phase 4) and evaluate through it.* That would test
-    Hermes and the model together. The point is to know the model is fit
+  - *Wait for the agent runtime (Phase 4) and evaluate through it.* That would test
+    the runtime and the model together. The point is to know the model is fit
     before an agent is built on it.
 
 ## R2. A separate eval gateway per run

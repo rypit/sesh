@@ -1,5 +1,18 @@
 <!--
 Sync Impact Report
+- Version: 2.1.0 → 2.2.0 (MINOR: a technology constraint is replaced,
+  following an accepted ADR; no principle changes).
+- Modified: Technology constraints, Languages. The agent runtime is the
+  Agents SDK in workerd (feature 019, ADR 0027): JavaScript inside the
+  untrusted runtime replaces the Python memory plugin inside the
+  previous runtime (ADR 0012, superseded).
+- Added or removed sections: none. Templates: no change.
+- Checks: the runtime's unit tests (in its image build), its bundle
+  guard, `scripts/npm-check.py`'s import check, `agent_stack`'s
+  credential scan, and `make check`'s `no-old-runtime`.
+- Follow-up: none.
+
+Previous amendment
 - Version: 2.0.0 → 2.1.0 (MINOR: a principle's meaning widened).
 - Modified: V. Side effects need approval. A standing rule the person
   created, for a scope the action's connector declares, counts as their
@@ -187,10 +200,11 @@ must update this constitution in the same change.
   the admin CLI, shared types) is **Rust** (stable, toolchain pinned,
   `unsafe` forbidden). Code that runs **inside an untrusted runtime** uses
   what that runtime requires: the adopted Code Mode runtime and thin
-  connector stubs (JavaScript) inside the script executor, the Python
-  memory plugin inside Hermes, and only the gateway-served page scripts
+  connector stubs (JavaScript) inside the script executor, the agent
+  runtime's glue on the adopted Agents SDK (JavaScript, in workerd)
+  inside each agent runtime, and only the gateway-served page scripts
   inside the browser, which the gateway drives over CDP (ADR 0002, ADR
-  0004, ADR 0013). Minimal dependencies;
+  0004, ADR 0013, ADR 0027). Minimal dependencies;
   anything heavier needs justification in a plan.
 - **Repository boundaries**: this repository is the project monorepo:
   code, deployment templates, operator skills, specs and decisions. It
@@ -239,4 +253,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.1.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29
+**Version**: 2.2.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-30

@@ -100,7 +100,7 @@ web search and more (`tools/builtin.py`; categories in `utils/tools.py`).
 `deploy/compose.yaml` lists them; a unit test checks it against the
 table, as the network layout's tests do. A reference copy of the
 switches read in v0.13.5 sits beside it (`webui/switches.txt`), as
-`hermes/toolsets.txt` does for Hermes.
+the previous runtime's toolset list did (specs/009).
 
 **Alternatives.** Write them only in the generated overlay: the overlay
 is only written when an agent has a runtime, and `agent-main` alone

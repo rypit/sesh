@@ -6,6 +6,9 @@
 #             runtime in workerd, run by a small supervisor that restarts it
 #             when a script overruns its deadline (ADR 0004). It holds no
 #             secrets and its only route is the gateway.
+#   runtime   the untrusted agent runtime, one per agent with a runtime:
+#             the Agents SDK in workerd (specs/019, ADR 0027). Its only
+#             routes are the gateway's agent port and the model router.
 # They share one Rust build, so the workspace's dependencies compile once.
 # Build from the repository root (or `make images`):
 #   docker build -f deploy/sesh.Dockerfile --target gateway -t sesh-gateway:dev .
@@ -52,6 +55,19 @@ COPY executor/src ./src
 RUN npm run build \
  && cp "$(node -p 'require.resolve("@cloudflare/workerd-linux-" + (process.arch === "x64" ? "64" : "arm64") + "/bin/workerd")')" /workerd
 
+# The agent runtime's bundle (specs/019): its tests and its bundle guard
+# run here, so a failing test or an optional SDK module fails the build.
+FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime-bundle
+WORKDIR /src
+COPY runtime/package.json runtime/package-lock.json ./
+RUN --mount=type=secret,id=proxy_ca,required=false \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm ci --no-audit --no-fund
+COPY runtime/build.mjs runtime/guard.mjs ./
+COPY runtime/src ./src
+COPY runtime/test ./test
+RUN npm test && npm run build
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS stub
 COPY --from=rust /out/sesh-stub-llm /usr/local/bin/sesh-stub-llm
 USER 65534:65534
@@ -75,9 +91,11 @@ USER 65534:65534
 EXPOSE 7000 7001
 ENTRYPOINT ["/usr/local/bin/sesh-gateway"]
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS executor
-# workerd refuses to start without a system CA store, even though the
-# executor has no route to the internet.
+# What the executor and the agent runtime share: Debian with a CA store
+# and workerd, so each runtime adds only its bundle (specs/019 R9).
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS workerd-base
+# workerd refuses to start without a system CA store, even though
+# neither the executor nor a runtime has a route to the internet.
 # Behind a proxy (scripts/dev-images.sh), apt goes over HTTPS with the
 # proxy's CA, for this step only; CI passes none and nothing changes.
 RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
@@ -90,9 +108,20 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 COPY --from=bundle /workerd /usr/local/bin/workerd
+
+FROM workerd-base AS executor
 COPY --from=rust /out/sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
 COPY --from=bundle /src/dist /opt/sesh-executor/dist
 COPY executor/workerd.capnp.template /opt/sesh-executor/workerd.capnp.template
 USER 65534:65534
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/sesh-executor-supervisor"]
+
+# The agent runtime (specs/019, ADR 0027): three workers in one workerd,
+# stateless, its only way out the gateway and the model router.
+FROM workerd-base AS runtime
+COPY runtime/workerd.capnp /opt/sesh-runtime/workerd.capnp
+COPY --from=runtime-bundle /src/dist /opt/sesh-runtime/dist
+USER 65534:65534
+EXPOSE 8642
+ENTRYPOINT ["/usr/local/bin/workerd", "serve", "/opt/sesh-runtime/workerd.capnp", "--experimental"]

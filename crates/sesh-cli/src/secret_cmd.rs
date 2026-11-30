@@ -31,7 +31,7 @@ pub struct Listed {
 }
 
 /// The services a key's row names, with `{name}` filled from the key
-/// (`AGENT_HOUSE_BOT_ROUTER_KEY` → `hermes-house-bot`).
+/// (`AGENT_HOUSE_BOT_ROUTER_KEY` → `runtime-house-bot`).
 pub fn readers_of(row: &Secret, key: &str) -> Vec<String> {
     let name = secrets::wildcard_part(row.name, key)
         .map(|n| n.to_ascii_lowercase().replace('_', "-"))
@@ -807,7 +807,7 @@ mod tests {
         let row = secret("AGENT_HOUSE_BOT_ROUTER_KEY").unwrap();
         assert_eq!(
             readers_of(row, "AGENT_HOUSE_BOT_ROUTER_KEY"),
-            vec!["hermes-house-bot"]
+            vec!["runtime-house-bot"]
         );
     }
 

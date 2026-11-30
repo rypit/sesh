@@ -134,7 +134,7 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
 - memory rows;
 - Paperless documents;
 - Miniflux feeds and entries (through `feeds.add`);
-- an agent runtime's data volume (`hermes-<agent>-data`);
+- an agent runtime's data volume (`runtime-<agent>-data`; since specs/019 a runtime has none);
 - browser profiles;
 - the executor's scratch space;
 - model output.
@@ -147,8 +147,8 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
 - the gateway's `policy_rules` table, written only by the admin API and the person's approval page.
 
 **Checks**:
-1. **Static, in `make check`:** a test over the rendered Compose files (base, stub, relax and a generated overlay with a Hermes agent and a browser agent).
-   - Every bind mount from `${SESH_DATA_DIR}` into an agent-plane service (`hermes-*`, `executor-*`, `browser-*`) must be `:ro`.
+1. **Static, in `make check`:** a test over the rendered Compose files (base, stub, relax and a generated overlay with an agent runtime and a browser agent).
+   - Every bind mount from `${SESH_DATA_DIR}` into an agent-plane service (`runtime-*`, `executor-*`, `browser-*`) must be `:ro`.
    - No volume mounted by an agent-plane service may be mounted by the gateway or another trusted service.
 2. **Source scan, in `make check`:** in the gateway's non-test code, configuration types (`GatewaySettings`, `AgentsFile`, `UsersFile`) are deserialized only in their loaders (`main.rs`, `lib.rs`, `owners.rs`, `sesh-core`). `policy_rules` is written only by `policy.rs`'s store, called from `pages/policy.rs`, `pages/approve.rs` and `pages/admin.rs`, never from a connector module.
 3. **Stack, in `ops_stack`:**

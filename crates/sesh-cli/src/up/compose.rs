@@ -120,18 +120,17 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     // through the gateway's chat listener (specs/010 R2).
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let n = &a.name;
-        services.push_str(&crate::hermes::compose_service(n));
-        let [own, model] = crate::hermes::networks(n);
+        services.push_str(&crate::runtime::compose_service(n));
+        let [own, model] = crate::runtime::networks(n);
         for net in [&own, &model] {
             networks.push_str(&format!("  {net}:\n    internal: true\n"));
         }
         gateway_nets.push(format!(
             "      {own}:\n        aliases: [{}]\n",
-            crate::hermes::gateway_alias(n)
+            crate::runtime::gateway_alias(n)
         ));
         litellm_nets.push(model);
-        volumes.push_str(&format!("  {}-data: {{}}\n", crate::hermes::service(n)));
-        urls.push(crate::hermes::chat_url(n));
+        urls.push(crate::runtime::chat_url(n));
         keys.push(format!(
             "${{{}:-pending}}",
             secrets::agent_key(n, secrets::API_KEY)
@@ -140,7 +139,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     if !litellm_nets.is_empty() {
         gateway_nets.push(format!(
             "      chat:\n        aliases: [{}]\n",
-            crate::hermes::CHAT_ALIAS
+            crate::runtime::CHAT_ALIAS
         ));
         services.push_str(&format!(
             "  litellm:\n    networks: [{}]\n",
@@ -235,7 +234,7 @@ pub fn agent_listen(agents: &AgentsFile) -> Vec<String> {
         .agents
         .iter()
         .filter(|a| a.runtime.is_some())
-        .map(|a| crate::hermes::gateway_alias(&a.name))
+        .map(|a| crate::runtime::gateway_alias(&a.name))
         .collect()
 }
 
@@ -332,7 +331,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
         .map(|a| a.name.clone())
         .collect();
     if agents.agents.iter().any(|a| a.runtime.is_some()) {
-        gw.browser.chat_alias = crate::hermes::CHAT_ALIAS.into();
+        gw.browser.chat_alias = crate::runtime::CHAT_ALIAS.into();
     }
     std::fs::write(gdir.join("gateway.toml"), toml::to_string_pretty(&gw)?)?;
     let mut files = vec![cdir.join("compose.yaml")];
@@ -355,43 +354,15 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     Ok(files)
 }
 
-/// Each agent runtime's `config.yaml` and credentials file (specs/009
-/// research.md R7, R8), written only when they change. The router key is
-/// `pending` until `sesh up` has created it; the runtime is recreated
-/// when its credentials change. Returns the runtimes whose files changed.
+/// Each agent runtime's credentials file (specs/019 data-model.md),
+/// written only when it changes. The router key is `pending` until `sesh
+/// up` has created it; the runtime is recreated when its file changes.
+/// Returns the runtimes whose files changed.
 pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String>> {
     let secrets = Secrets::load(dir)?;
     let mut changed = vec![];
-    // sesh's memory plugin, shared read-only by every runtime (specs/011).
-    if agents.agents.iter().any(|a| a.runtime.is_some()) {
-        let pd = crate::hermes::plugin_dir(dir);
-        let a = crate::hermes::write_if_changed(
-            &pd.join("__init__.py"),
-            crate::hermes::PLUGIN_INIT,
-            false,
-        )?;
-        let b = crate::hermes::write_if_changed(
-            &pd.join("plugin.yaml"),
-            crate::hermes::PLUGIN_YAML,
-            false,
-        )?;
-        if a || b {
-            changed.extend(
-                agents
-                    .agents
-                    .iter()
-                    .filter(|x| x.runtime.is_some())
-                    .map(|x| crate::hermes::service(&x.name)),
-            );
-        }
-    }
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let n = &a.name;
-        let cfg = crate::hermes::write_if_changed(
-            &crate::hermes::config_path(dir, n),
-            &crate::hermes::config_text(n),
-            false,
-        )?;
         let token = std::fs::read_to_string(agent::token_path(dir, n))
             .with_context(|| format!("agent {n} has no token; remove and add it again"))?;
         let get = |what: &str| {
@@ -400,9 +371,10 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
                 .unwrap_or("pending")
                 .to_string()
         };
-        let env = crate::hermes::write_if_changed(
-            &crate::hermes::env_path(dir, n),
-            &crate::hermes::env_text(
+        let env = crate::runtime::write_if_changed(
+            &crate::runtime::env_path(dir, n),
+            &crate::runtime::env_text(
+                n,
                 token.trim(),
                 &get(secrets::ROUTER_KEY),
                 &get(secrets::API_KEY),
@@ -410,8 +382,8 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
             ),
             true,
         )?;
-        if cfg || env {
-            changed.push(crate::hermes::service(n));
+        if env {
+            changed.push(crate::runtime::service(n));
         }
     }
     Ok(changed)

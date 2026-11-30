@@ -102,7 +102,7 @@ pub(crate) fn memory_stack() {
         "--connectors",
         "memory",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "sam",
     ]);

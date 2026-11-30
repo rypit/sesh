@@ -2,7 +2,7 @@
 
 ```sh
 sesh agent add household-agent --owner household \
-  --connectors search,geo,mail,calendar,contacts,docs,feeds --runtime hermes
+  --connectors search,geo,mail,calendar,contacts,docs,feeds --runtime <runtime>
 sesh up
 sesh doctor            # agent-runtimes: ok
 ```

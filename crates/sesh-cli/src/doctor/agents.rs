@@ -38,12 +38,17 @@ pub(super) fn browser_check(browsers: &[String], compose: &dyn Compose) -> Check
 
 /// specs/009 contracts/cli.md: each agent runtime is running and healthy,
 /// has no built-in toolset enabled, and runs the configuration sesh wrote.
+/// What runs inside a runtime to look for its own credentials in its
+/// storage (specs/019 contracts/cli.md). The values are expanded inside the
+/// container and never printed: it answers `clean`, `found` or `unset`.
+pub const CREDENTIAL_SCAN: &str = r#"for v in "$SESH_GATEWAY_TOKEN" "$SESH_ROUTER_KEY" "$SESH_API_KEY"; do [ ${#v} -ge 8 ] || { echo unset; exit 0; }; if grep -rqaF -- "$v" /data /tmp; then echo found; exit 0; fi; done; echo clean"#;
+
 pub(super) fn runtime_check(runtimes: &[String], compose: &dyn Compose) -> Check {
     const ID: &str = "agent-runtimes";
     let states = compose.ps().unwrap_or_default();
     let mut problems = vec![];
     for a in runtimes {
-        let svc = crate::hermes::service(a);
+        let svc = crate::runtime::service(a);
         match states.iter().find(|s| s.service == svc) {
             Some(s) if s.state == "running" && s.health == "healthy" => {}
             Some(s) => {
@@ -55,49 +60,26 @@ pub(super) fn runtime_check(runtimes: &[String], compose: &dyn Compose) -> Check
                 continue;
             }
         }
-        // The key stays inside the container: it's expanded there.
-        let toolsets = compose.exec(
-            &svc,
-            &[
-                "sh",
-                "-c",
-                "curl -fsS -H \"Authorization: Bearer $API_SERVER_KEY\" http://127.0.0.1:8642/v1/toolsets",
-            ],
-        );
-        match toolsets
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        // specs/019 FR-005: no credential in what the runtime stores.
+        match compose
+            .exec(&svc, &["bash", "-c", CREDENTIAL_SCAN])
+            .map(|o| o.trim().to_string())
         {
-            Some(v) => {
-                let on: Vec<String> = v["data"]
-                    .as_array()
-                    .map(|d| {
-                        d.iter()
-                            .filter(|t| t["enabled"] == true)
-                            .filter_map(|t| t["name"].as_str().map(String::from))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !on.is_empty() {
-                    problems.push(format!(
-                        "{a} has built-in toolsets enabled: {}",
-                        on.join(", ")
-                    ));
-                }
+            Ok(o) if o == "clean" => {}
+            Ok(o) if o == "found" => problems.push(format!(
+                "{a} has a credential in its stored data (restart it with `sesh up`, and report it: the runtime must never write one)"
+            )),
+            Ok(o) if o == "unset" => {
+                problems.push(format!("{a}'s credentials aren't set (run `sesh up`)"))
             }
-            None => problems.push(format!("can't read {a}'s toolsets")),
-        }
-        match compose.exec(&svc, &["cat", "/opt/data/config.yaml"]) {
-            Ok(c) if c == crate::hermes::config_text(a) => {}
-            Ok(_) => problems.push(format!("{a}'s config.yaml isn't the one sesh writes")),
-            Err(_) => problems.push(format!("can't read {a}'s config.yaml")),
+            _ => problems.push(format!("can't check {a}'s stored data")),
         }
     }
     if problems.is_empty() {
         Check::pass(
             ID,
             format!(
-                "{} agent runtime(s) healthy, tools: the gateway's only",
+                "{} agent runtime(s) healthy, no credential stored, tools: the gateway's only",
                 runtimes.len()
             ),
         )

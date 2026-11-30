@@ -20,7 +20,7 @@ All findings were checked against Open WebUI v0.13.5 (the pinned image) in a liv
 - `principal_id: "*"` with `principal_type: "user"` is the public grant.
 - Measured: after granting `house` to ana and `agent-main` to everyone, ana's `GET /api/models` listed `agent-main, house`; ben's listed `agent-main`.
 - The admin bypasses grants unless `BYPASS_ADMIN_ACCESS_CONTROL=False`. Even with it, the admin's list shows every agent: `sesh up` creates each model entry as the admin, and Open WebUI always shows an entry to its creator (seen in `agent_stack`). The relay's check is what stops the admin (R3). The admin's list is the operator's own view.
-- Open WebUI shows a connection's model under the id its `/v1/models` returns, which for a Hermes runtime is the agent's name (`house` above). `sesh up` grants by that id; the stack test checks it.
+- Open WebUI shows a connection's model under the id its `/v1/models` returns, which for an agent runtime is the agent's name (`house` above). `sesh up` grants by that id; the stack test checks it.
 
 **Alternatives considered**:
 - **Groups per user:** one more object per user, with nothing gained over a user grant.

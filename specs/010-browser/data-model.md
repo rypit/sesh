@@ -43,7 +43,7 @@ read only by the gateway.
 | `browser_takeover_max_secs` | 900 | |
 | `live_grant_ttl_secs` | 1800 | |
 | `egress_allow` | `[]` | stub mode only: the stub's addresses |
-| `chat_upstreams` | | agent → `http://hermes-<agent>:8642` |
+| `chat_upstreams` | | agent → `http://runtime-<agent>:8642` |
 
 ## Networks (layout.rs)
 

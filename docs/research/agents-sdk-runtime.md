@@ -1,7 +1,7 @@
 # Cloudflare Agents SDK as the agent runtime: spike findings
 
 Spike run on 2026-11-30 in a Linux container, to see whether the
-Cloudflare Agents SDK could replace Hermes Agent (ADR 0012) as the runtime
+Cloudflare Agents SDK could replace the previous agent runtime (ADR 0012) as the runtime
 each agent runs in. Versions: `agents` 0.33.0, `ai` 7.0.168,
 `@ai-sdk/openai-compatible` 3.0.89 and `workerd` 1.20261125.1 (the
 executor's pin), bundled with esbuild 0.28.2. No Cloudflare account was
@@ -32,11 +32,11 @@ spike code is not in this repository.
 | No route out | **Holds, by configuration.** `globalOutbound` is an egress Worker that forwards only the gateway's and LiteLLM's host names to two `external` services and refuses everything else with 403 (that Worker's own outbound is a deny Worker). `fetch` to `127.0.0.1:9999`, `example.com` and `canary:9999` was refused; the canary was never reached. |
 | Where credentials live | **Problem, then fixed.** With the bearer token in `addMcpServer`'s `transport.headers`, the SDK **persists it in plain text** in `cf_agents_mcp_servers` (the token was found in the SQLite WAL). Moving both credentials into the egress Worker's bindings, which sets `Authorization` per host, fixes it: the agent's `env` holds only its Durable Object binding, and neither value is on disk. |
 | Opt-in tools stay out | **Yes.** The package ships `agents/browser`, `webfetch`, `websearch`, `skills`, `harness/container`, Telegram and Slack channels and more, but only as subpath exports. The bundle's 30 `agents` modules include none of them, only `email.js` and `email-send.js` (pulled in by the main entry, and stubbed). |
-| Size | 2.8 MB bundle (zod 0.85 MB, `ai` 0.81 MB, `agents` 0.68 MB, `@modelcontextprotocol/client` 0.62 MB) from 140 installed packages, against Hermes's ~1.4 GB image. |
+| Size | 2.8 MB bundle (zod 0.85 MB, `ai` 0.81 MB, `agents` 0.68 MB, `@modelcontextprotocol/client` 0.62 MB) from 140 installed packages, against the previous runtime's ~1.4 GB image. |
 
 ## What this means for sesh
 
-- **One way out holds by construction.** Hermes needs every built-in
+- **One way out holds by construction.** the previous runtime needs every built-in
   toolset switched off, plus checks that it stays off. Here the only tools
   are the ones sesh's code adds. A build-time check on the esbuild
   metafile, refusing any `agents/{browser,webfetch,websearch,skills,harness}`
@@ -44,7 +44,7 @@ spike code is not in this repository.
   `agent_stack`.
 - **The egress Worker is a third guard**, on top of the Compose pair
   networks: an allow-list of two host names, inside the runtime's process.
-- **It is a stronger credential posture than today's.** Hermes reads its
+- **It is a stronger credential posture than today's.** the previous runtime reads its
   token and keys from its environment. Here the agent's isolate never holds
   them; only the egress Worker does, in a separate isolate in the same
   process and container. This is a change to where secrets live, so it
@@ -72,18 +72,18 @@ spike code is not in this repository.
 
 ## Decision so far (2026-11-30)
 
-The household chose the Agents SDK runtime. **Hermes is removed in the
+The household chose the Agents SDK runtime. **The previous runtime is removed in the
 same change that adds the new runtime**, so sesh always has a working
 runtime, and every trace goes: code, configuration, tests, the
 constitution, the architecture doc and diagram, `AGENTS.md`, and the
 past specs and ADRs too. The chat relay already forwards nothing
-Hermes-specific (specs/018).
+runtime-specific (specs/018).
 
 ## Not yet answered
 
 1. **Real models.** The fake router returned well-formed `tool_calls`.
    Whether the AI SDK path holds up on a local model through LiteLLM, as
-   well as Hermes's tool-call handling does, needs `sesh eval` (feature
+   well as the previous runtime's tool-call handling does, needs `sesh eval` (feature
    003) against both runtimes on the reference Mac.
 2. **The chat relay and Open WebUI.** The SSE shape is standard, but the
    relay (`crates/sesh-gateway/src/relay.rs`) adds the live browser
@@ -91,7 +91,6 @@ Hermes-specific (specs/018).
    This needs a stack test with the real gateway.
 3. **Conversation history.** The spike sent the whole history each turn,
    as Open WebUI does. Whether the runtime should keep its own (the SDK's
-   `AIChatAgent`/sessions), or stay stateless per request as Hermes's API
-   server is used today, is a design choice.
+   `AIChatAgent`/sessions), or stay stateless per request as the previous runtime's API server is used today, is a design choice.
 4. **The real gateway's MCP endpoint**, including its session handling
    and errors, as opposed to the fake's stateless JSON responses.

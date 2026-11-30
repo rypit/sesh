@@ -187,7 +187,7 @@ pub(crate) fn every_rotatable_secret_is_rotated_by_a_stack_test() {
         "--connectors",
         "search",
         "--runtime",
-        "hermes",
+        "agents-sdk",
         "--owner",
         "guarduser",
     ]);

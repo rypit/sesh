@@ -9,8 +9,8 @@ Every agent reaches the world through **one trusted gateway**, so no
 agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
 
-- **Assistant mode**: each person chats with their own agents (Hermes,
-  in Open WebUI), and nobody else can. Agents use search (SearXNG,
+- **Assistant mode**: each person chats with their own agents (an
+  Agents SDK runtime per agent, in Open WebUI), and nobody else can. Agents use search (SearXNG,
   Kiwix), weather and maps, their owner's Google mail, calendar and
   contacts, documents (Paperless-ngx), feeds (Miniflux), a sandboxed
   browser and memory, all through the gateway. Planned: Telegram.
@@ -25,7 +25,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach Hermes agents through Open WebUI or Telegram; agents, and the per-agent code executor that runs their scripts, reach Google, search, weather and maps, Paperless-ngx, a sandboxed browser and their memory only through the Code Mode gateway, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI or Telegram; agents, and the per-agent code executor that runs their scripts, reach Google, search, weather and maps, Paperless-ngx, a sandboxed browser and their memory only through the Code Mode gateway, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -63,7 +63,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 006 RSS feeds (Miniflux) ([`specs/006-rss-feeds/`](specs/006-rss-feeds/)): feeds per person, added with approval
 - [x] 007 Service isolation ([`specs/007-service-isolation/`](specs/007-service-isolation/)): a database login and a Redis per service
 - [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours
-- [x] 009 One agent end to end ([`specs/009-one-agent/`](specs/009-one-agent/)): a Hermes agent in Open WebUI, using everything through the gateway
+- [x] 009 One agent end to end ([`specs/009-one-agent/`](specs/009-one-agent/)): an agent in Open WebUI, using everything through the gateway
 - [x] 010 Browser ([`specs/010-browser/`](specs/010-browser/)): reading pages, logging in for you, downloads and uploads, with a live view and takeover inside the chat
 - [x] 011 Memory ([`specs/011-memory/`](specs/011-memory/)): facts recalled across chats, per person, never anyone else's
 - [x] 012 Approvals redesign ([`specs/012-approvals-redesign/`](specs/012-approvals-redesign/)): you see the whole action, in full, and approving carries it out
@@ -72,6 +72,8 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
 - [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
 - [x] 017 Operations ([`specs/017-operations/`](specs/017-operations/)): one-archive backup and restore, schema versions checked on upgrade, the admin API off the phone's port, and a doctor check of the phone path
+- [x] 018 Open WebUI hardening ([`specs/018-webui-hardening/`](specs/018-webui-hardening/)): the chat carries only plain replies, Open WebUI's own ways out are off, and replies can't load outside content
+- [x] 019 Agents SDK runtime ([`specs/019-agents-sdk-runtime/`](specs/019-agents-sdk-runtime/)): each agent runs on the Agents SDK, holding no credential, with only the gateway and the model router to reach
 - [x] 020 Hardening ([`specs/020-hardening/`](specs/020-hardening/)): size limits on every outside reply, feeds kept off the home network by the gateway, `sesh audit` with retention and refusal alerts, login flood limits, and checks for two principles
 
 Planned, in no fixed order:

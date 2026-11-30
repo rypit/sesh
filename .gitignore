@@ -6,3 +6,4 @@
 
 # Local agent worktrees: copies of this repository.
 .claude/worktrees/
+node_modules/
