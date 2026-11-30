@@ -1367,7 +1367,7 @@ mod tests {
             "<button",
             "<input",
             "secret-looking",
-            "#",
+            "href",
         ] {
             assert!(!html.contains(no), "{no} in {html}");
         }
