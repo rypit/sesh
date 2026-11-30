@@ -473,7 +473,7 @@ pub(crate) fn agent_stack() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| format!("mcp__sesh__{}", t["name"].as_str().unwrap()))
+        .map(|t| format!("tool_sesh_{}", t["name"].as_str().unwrap()))
         .collect();
     want.sort();
     assert!(want.len() >= 2, "{want:?}");
@@ -486,8 +486,10 @@ pub(crate) fn agent_stack() {
     // US3 (scenario 2): a built-in tool call is refused; nothing runs.
     let before_terminal = stack.audit_count(&format!("agent = '{RT_AGENT}'"));
     let a = webui_chat(&sam, RT_AGENT, "[agent:terminal] run id");
+    // The runtime tells the model the tool doesn't exist (specs/019
+    // FR-008), and nothing else happens.
     assert!(
-        a.contains("Terminal: ") && a.contains("does not exist"),
+        a.contains("Terminal: ") && a.contains("unavailable tool 'terminal'"),
         "US3: {a}"
     );
     assert_eq!(

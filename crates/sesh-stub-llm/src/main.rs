@@ -1141,8 +1141,8 @@ mod tests {
 
     fn runtime_request(msgs: Value) -> Value {
         json!({"model": "agent-main", "messages": msgs, "tools": [
-            {"type": "function", "function": {"name": "mcp__sesh__execute"}},
-            {"type": "function", "function": {"name": "mcp__sesh__search"}}]})
+            {"type": "function", "function": {"name": "tool_sesh_execute"}},
+            {"type": "function", "function": {"name": "tool_sesh_search"}}]})
     }
 
     #[test]
@@ -1155,7 +1155,7 @@ mod tests {
         let (m, finish) = message(&r, true, Some("agent"));
         assert_eq!(finish, "tool_calls");
         let call = &m["tool_calls"][0]["function"];
-        assert_eq!(call["name"], "mcp__sesh__execute");
+        assert_eq!(call["name"], "tool_sesh_execute");
         assert!(call["arguments"].as_str().unwrap().contains("geo.forecast"));
         let mut msgs = r["messages"].as_array().unwrap().clone();
         msgs.push(m);
@@ -1188,7 +1188,7 @@ mod tests {
         );
         assert_eq!(
             request_summary(&r),
-            json!({"model": "agent-main", "tools": ["mcp__sesh__execute", "mcp__sesh__search"]})
+            json!({"model": "agent-main", "tools": ["tool_sesh_execute", "tool_sesh_search"]})
         );
     }
 
