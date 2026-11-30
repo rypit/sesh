@@ -16,7 +16,7 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// (specs/017 research.md R6, ADR 0024). Step N is
 /// `deploy/postgres/steps/N.sql`; version 1 is the schema `gateway.sql`
 /// makes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

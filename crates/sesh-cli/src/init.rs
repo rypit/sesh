@@ -93,6 +93,9 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     report.extend(secrets::guard(dir, &mut secrets, has_data)?);
     for key in secrets.fill_missing()? {
         report.push(format!("generated {key}"));
+        if key == crate::ntfy::OPERATOR_PASSWORD {
+            report.push(crate::ntfy::operator_hint(sesh_core::OPERATOR_TOPIC));
+        }
     }
     match (&opts.admin_email, secrets.get(secrets::WEBUI_ADMIN_EMAIL)) {
         (Some(email), _) => secrets.set(secrets::WEBUI_ADMIN_EMAIL, email),

@@ -66,9 +66,14 @@ fn apply_if_changed(
 /// sesh's own schema version, from `sesh_core` (specs/017).
 pub use sesh_core::SCHEMA_VERSION;
 
-/// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
-/// applied in order in one transaction each. None yet.
-pub const STEPS: &[(u32, &str)] = &[];
+/// Schema steps after version 1, applied in order, each in one
+/// transaction, before the idempotent migration (`gateway.sql`) runs.
+pub const STEPS: &[(u32, &str)] = &[
+    // specs/019: `audit_prune()` and the `audit (at)` index, which
+    // `gateway.sql` makes; the step marks the version, so `sesh up` backs
+    // up first and an older gateway image is refused.
+    (2, "SELECT 1;"),
+];
 
 /// What the gateway database says about its schema.
 #[derive(Debug, PartialEq)]
@@ -220,6 +225,11 @@ impl<'a> Up<'a> {
             secrets.save(dir)?;
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
+        if made.contains(&crate::ntfy::OPERATOR_PASSWORD) {
+            report.push(crate::ntfy::operator_hint(
+                &config.gateway.audit.operator_topic,
+            ));
+        }
         // specs/016 FR-008: every agent is a user's. An agent from before
         // (a Household agent) stops `sesh up` before anything changes.
         let ownerless = agent::ownerless(dir)?;
@@ -264,6 +274,19 @@ impl<'a> Up<'a> {
                 topics: vec![u.topic.clone()],
             });
         }
+        // The operator's refusal alerts (specs/019 R5): its own topic,
+        // read only by its own account.
+        let operator_topic = self.config.gateway.audit.operator_topic.clone();
+        topics.push(operator_topic.clone());
+        readers.push(crate::ntfy::Reader {
+            user: crate::ntfy::OPERATOR_READER.into(),
+            password: self
+                .secrets
+                .get(crate::ntfy::OPERATOR_PASSWORD)
+                .context("NTFY_OPERATOR_PASSWORD missing; run `sesh up` again")?
+                .to_string(),
+            topics: vec![operator_topic],
+        });
         let ntfy_changed = crate::ntfy::write_config(
             &dir.join("compose"),
             &topics,
@@ -924,6 +947,7 @@ mod tests {
                 "GRANT CONNECT ON DATABASE gateway TO sesh_gateway;",
                 "GRANT INSERT ON audit TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;",
+                "GRANT EXECUTE ON FUNCTION audit_prune(int) TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
@@ -1644,6 +1668,53 @@ mod tests {
         assert!(!sqls(&c).iter().any(|x| x.starts_with("up redis")));
         assert_eq!(image_schema("sesh-gateway 0.1.0 schema 3\n"), Some(3));
         assert_eq!(image_schema("garbage"), None);
+    }
+
+    #[test]
+    fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
+        // specs/019 R4: schema 2 (`audit_prune`) is a step from 017's 1.
+        assert_eq!(SCHEMA_VERSION, 2);
+        let dir = ready("step2");
+        let c = schema_fake(true, Some(1));
+        let out = run(&dir, &c, &router()).unwrap();
+        let calls = c.calls.borrow().clone();
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup first");
+        let step = (backup..calls.len())
+            .find(|i| calls[*i] == "sql gateway")
+            .expect("the step after the backup");
+        let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
+        assert!(backup < step && step < migrate, "{calls:?}");
+        assert!(out.iter().any(|l| l == "schema 1 → 2"), "{out:?}");
+        assert!(STEPS.iter().all(|(n, _)| (2..=SCHEMA_VERSION).contains(n)));
+        assert!(
+            GATEWAY_SQL.contains("FUNCTION audit_prune(keep_days int)")
+                && GATEWAY_SQL.contains("SECURITY DEFINER")
+                && GATEWAY_SQL.contains("keep_days < 30"),
+            "the function the step marks"
+        );
+    }
+
+    #[test]
+    fn the_operator_reads_only_the_alert_topic_which_the_gateway_writes() {
+        // specs/019 R5: ntfy's access, and how to subscribe, no value shown.
+        let dir = ready("operator-topic");
+        run(&dir, &fake(), &router()).unwrap();
+        let y = std::fs::read_to_string(dir.join("compose").join(crate::ntfy::FILE)).unwrap();
+        assert!(y.contains("\"sesh-gateway:sesh_operator:wo\""), "{y}");
+        assert!(y.contains("\"sesh_operator:sesh_operator:ro\""), "{y}");
+        assert_eq!(
+            y.matches("sesh_operator:ro").count(),
+            1,
+            "nobody else reads it"
+        );
+        let pw = Secrets::load(&dir).unwrap();
+        let pw = pw.get(crate::ntfy::OPERATOR_PASSWORD).unwrap();
+        assert!(!y.contains(pw), "only a hash");
+        let hint = crate::ntfy::operator_hint("sesh_operator");
+        assert!(hint.contains("NTFY_OPERATOR_PASSWORD") && !hint.contains(pw));
     }
 
     #[test]

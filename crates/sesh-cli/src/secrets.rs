@@ -358,6 +358,11 @@ pub const SECRETS: &[Secret] = &[
             "a person's account on the approval channel (in the ntfy app)",
         )
     },
+    signs_out(
+        "NTFY_OPERATOR_PASSWORD",
+        &["ntfy"],
+        "the operator's account on the approval channel, for refusal alerts (in the ntfy app)",
+    ),
     rotate(
         "SESH_GATEWAY_ADMIN_TOKEN",
         &["gateway"],

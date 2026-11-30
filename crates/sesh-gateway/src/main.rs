@@ -116,7 +116,33 @@ async fn main() -> anyhow::Result<()> {
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
+    // The audit log's retention and refusal alerts (specs/019 R4, R5).
+    tokio::spawn(retention(gw.clone()));
+    if let Some(refused) = sesh_gateway::audit::tap_refusals() {
+        tokio::spawn(sesh_gateway::alerts::run(gw.clone(), refused));
+    }
     serve(gw, listeners).await
+}
+
+/// Deletes audit rows past the retention age, at start and daily, through
+/// the one function the gateway may run (specs/019 R4).
+async fn retention(gw: Arc<Gateway>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    loop {
+        tick.tick().await;
+        let days = gw.settings.audit.retention_days;
+        match gw.audit.prune(days).await {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!("audit retention: deleted {n} rows older than {days} days");
+                let row = sesh_gateway::audit::pruned("gateway", n, days);
+                if let Err(e) = gw.audit.write(&row).await {
+                    tracing::warn!("couldn't record the audit retention run: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("audit retention: {e}"),
+        }
+    }
 }
 
 /// Expires stale requests and erases outcomes nobody collected, at start

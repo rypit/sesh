@@ -94,7 +94,17 @@ impl Audit {
         }
     }
 
+    /// Writes `e`; then, for a refused agent, tells the refusal alerts
+    /// (specs/019 R5).
     pub async fn write(&self, e: &Entry) -> anyhow::Result<()> {
+        self.write_entry(e).await?;
+        if let (Some(tap), Some(agent)) = (TAP.get(), refused_agent(e)) {
+            let _ = tap.send(agent.to_string());
+        }
+        Ok(())
+    }
+
+    async fn write_entry(&self, e: &Entry) -> anyhow::Result<()> {
         match self {
             Audit::File { path, lock } => {
                 let _held = lock.lock().await;
@@ -168,11 +178,134 @@ impl Audit {
         }
     }
 
+    /// Deletes rows older than `keep_days` through `audit_prune()`, batch
+    /// by batch (specs/019 R4); the gateway can do nothing else to old rows.
+    /// The memory and file stores keep no ages: nothing to delete.
+    pub async fn prune(&self, keep_days: u32) -> anyhow::Result<u64> {
+        let Audit::Postgres { db } = self else {
+            return Ok(0);
+        };
+        let days = i32::try_from(keep_days)?;
+        prune_batches(|| async {
+            let mut guard = db.lock().await?;
+            let c = guard.as_ref().expect("connected");
+            let r = c.query_one("SELECT audit_prune($1)", &[&days]).await;
+            let row = crate::db::Db::done(&mut guard, r)?;
+            Ok(row.get::<_, i64>(0).max(0) as u64)
+        })
+        .await
+    }
+
     #[cfg(test)]
     pub fn entries(&self) -> Vec<Entry> {
         match self {
             Audit::Memory { entries, .. } => entries.locked().clone(),
             Audit::Postgres { .. } | Audit::File { .. } => Vec::new(),
+        }
+    }
+}
+
+/// Where refused agents' names go once written: the gateway process's one
+/// refusal-alert task (`alerts::run`), set at start. Unset (tests, the eval
+/// gateway's file store), nothing is sent.
+static TAP: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<String>> =
+    std::sync::OnceLock::new();
+
+/// The refused agents' names, for the alert task; `None` if already taken.
+pub fn tap_refusals() -> Option<tokio::sync::mpsc::UnboundedReceiver<String>> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    TAP.set(tx).ok().map(|_| rx)
+}
+
+/// The agent a written row counts against: a refusal of a known agent,
+/// not a failed login (`unknown`) or the operator's or gateway's own rows.
+pub fn refused_agent(e: &Entry) -> Option<&str> {
+    (e.outcome == "refused" && !["unknown", "operator", "gateway"].contains(&e.agent.as_str()))
+        .then_some(e.agent.as_str())
+}
+
+/// Runs `batch` until it deletes nothing; the total. Yields between
+/// batches so other writes keep moving.
+pub async fn prune_batches<F, Fut>(mut batch: F) -> anyhow::Result<u64>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<u64>>,
+{
+    let mut total = 0;
+    loop {
+        let n = batch().await?;
+        if n == 0 {
+            return Ok(total);
+        }
+        total += n;
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The row a prune that deleted rows leaves (specs/019 FR-013).
+pub fn pruned(by: &str, n: u64, keep_days: u32) -> Entry {
+    Entry {
+        agent: by.into(),
+        execution: None,
+        connector: None,
+        method: None,
+        args_summary: json!({"deleted": n, "older_than_days": keep_days}),
+        outcome: "allowed",
+        reason: Some(format!(
+            "retention: deleted {n} rows older than {keep_days} days"
+        )),
+        call_id: None,
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retention_runs_batches_until_none_are_left() {
+        let left = std::sync::Mutex::new(vec![0u64, 5, 10_000, 10_000]);
+        let total = prune_batches(|| {
+            let n = left.lock().unwrap().pop().unwrap();
+            async move { Ok(n) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(total, 20_005);
+        assert!(left.lock().unwrap().is_empty());
+        let e = pruned("gateway", 20_005, 365);
+        assert_eq!(
+            e.reason.as_deref(),
+            Some("retention: deleted 20005 rows older than 365 days")
+        );
+        assert_eq!(e.outcome, "allowed");
+        // A failing batch stops it, with the error.
+        let r = prune_batches(|| async { anyhow::bail!("audit store unavailable") }).await;
+        assert!(r.is_err());
+        assert_eq!(Audit::memory().prune(365).await.unwrap(), 0);
+    }
+
+    #[test]
+    fn only_an_agents_refusals_are_counted() {
+        let row = |agent: &str, outcome: &'static str| Entry {
+            agent: agent.into(),
+            execution: None,
+            connector: None,
+            method: None,
+            args_summary: json!({}),
+            outcome,
+            reason: None,
+            call_id: None,
+        };
+        assert_eq!(refused_agent(&row("alice", "refused")), Some("alice"));
+        for (a, o) in [
+            ("alice", "allowed"),
+            ("alice", "failed"),
+            ("unknown", "refused"),
+            ("operator", "refused"),
+            ("gateway", "refused"),
+        ] {
+            assert_eq!(refused_agent(&row(a, o)), None, "{a} {o}");
         }
     }
 }

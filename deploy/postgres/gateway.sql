@@ -103,6 +103,29 @@ REVOKE ALL ON audit FROM PUBLIC;
 REVOKE ALL ON audit FROM sesh_gateway;
 GRANT INSERT ON audit TO sesh_gateway;
 GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;
+-- Retention (specs/019 R4, ADR 0026): the gateway still can't read or
+-- delete rows; it may only run this function, which deletes rows older
+-- than its argument and refuses under 30 days, so recent rows can't go.
+-- Batches of 10,000 keep other writes moving; callers loop until 0.
+CREATE INDEX IF NOT EXISTS audit_at ON audit (at);
+CREATE OR REPLACE FUNCTION audit_prune(keep_days int) RETURNS bigint
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  n bigint;
+BEGIN
+  IF keep_days IS NULL OR keep_days < 30 THEN
+    RAISE EXCEPTION 'audit rows are kept at least 30 days';
+  END IF;
+  DELETE FROM public.audit WHERE id IN (
+    SELECT id FROM public.audit
+    WHERE at < now() - make_interval(days => keep_days)
+    ORDER BY at LIMIT 10000);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$$;
+REVOKE ALL ON FUNCTION audit_prune(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit_prune(int) TO sesh_gateway;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 -- Approvals and one-time credential forms (specs/004 data-model.md). The

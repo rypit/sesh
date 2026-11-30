@@ -18,6 +18,20 @@ pub struct Reader {
 }
 
 /// The ntfy user for a sesh user.
+/// The operator's ntfy account, which reads only the alert topic
+/// (specs/019 R5); people's accounts are `u-<name>`.
+pub const OPERATOR_READER: &str = "sesh_operator";
+
+/// `secrets.env` key for the operator's ntfy password.
+pub const OPERATOR_PASSWORD: &str = "NTFY_OPERATOR_PASSWORD";
+
+/// How the operator subscribes to alerts; no value shown.
+pub fn operator_hint(topic: &str) -> String {
+    format!(
+        "operator alerts go to ntfy topic {topic}; subscribe as {OPERATOR_READER} with the password {OPERATOR_PASSWORD} in secrets.env (not shown)"
+    )
+}
+
 pub fn reader_name(user: &str) -> String {
     format!("u-{user}")
 }
