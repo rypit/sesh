@@ -147,11 +147,12 @@ pub fn run_with(
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
+    checks.push(versions_check(secrets, http));
     checks.push(audit_check(compose));
     checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
-    // specs/017: Open WebUI's ways out, its model entries and its policy.
+    // specs/018: Open WebUI's ways out, its model entries and its policy.
     let models: Vec<String> = std::iter::once(crate::webui::PLAIN_MODEL.to_string())
         .chain(runtimes.iter().cloned())
         .collect();
@@ -165,6 +166,7 @@ pub fn run_with(
     if !browsers.is_empty() {
         checks.push(browser_check(browsers, compose));
     }
+    checks.push(phone_check(config, tailscale));
     checks.push(match tailscale.serves_port(config.ports.webui) {
         Ok(Some(true)) => Check::pass("tailscale-serve", "Open WebUI is served on the tailnet"),
         Ok(Some(false)) => Check::warn(
@@ -179,6 +181,55 @@ pub fn run_with(
         ),
     });
     checks
+}
+
+/// Whether approvals can reach a phone (specs/017 research.md R9): links a
+/// phone can open, Tailscale serving the approvals and ntfy ports, and an
+/// iOS upstream. Warnings only: a server without phones is valid.
+pub fn phone_check(config: &Config, tailscale: &dyn Tailscale) -> Check {
+    let port = |var: &str, default: u16| {
+        std::env::var(var)
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(default)
+    };
+    let (approvals, ntfy) = (
+        port("SESH_APPROVALS_PORT", 7002),
+        port("SESH_NTFY_PORT", 8090),
+    );
+    let mut problems = vec![];
+    let mut fixes = vec![];
+    if crate::config::is_loopback_url(&config.gateway.approvals_base_url) {
+        problems.push(
+            "approval links point at this server's loopback, which a phone can't open".to_string(),
+        );
+        fixes.push(format!(
+            "set gateway.approvals_base_url in sesh.toml to this server's tailnet address (https://<name>.<tailnet>.ts.net:{approvals})"
+        ));
+    }
+    if crate::config::is_loopback_url(&config.ntfy.base_url) {
+        problems.push("ntfy's address is this server's loopback".to_string());
+        fixes.push(format!(
+            "set ntfy.base_url in sesh.toml to https://<name>.<tailnet>.ts.net:{ntfy}"
+        ));
+    }
+    if config.ntfy.upstream_base_url.is_empty() {
+        problems.push("ntfy has no upstream, so iOS push arrives late or not at all".to_string());
+        fixes.push("set ntfy.upstream_base_url = \"https://ntfy.sh\" in sesh.toml".to_string());
+    }
+    for (p, what) in [(approvals, "the approval pages"), (ntfy, "ntfy")] {
+        if let Ok(Some(false)) = tailscale.serves_port(p) {
+            problems.push(format!("Tailscale doesn't serve {what} (port {p})"));
+            fixes.push(format!(
+                "tailscale serve --bg --https={p} http://127.0.0.1:{p}"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Check::pass("phone", "approvals can reach a phone")
+    } else {
+        Check::warn("phone", problems.join("; "), fixes.join("; "))
+    }
 }
 
 pub fn failed(checks: &[Check]) -> bool {
@@ -464,7 +515,7 @@ mod tests {
 
     fn good_router(tools: bool) -> FakeHttp {
         FakeHttp::new(move |method, url, body| {
-            // specs/017: a pinned Open WebUI on its own port.
+            // specs/018: a pinned Open WebUI on its own port.
             if url.starts_with("http://127.0.0.1:3000/")
                 && let Some(r) = webui::tests::pinned_webui(method, url)
             {
@@ -675,6 +726,74 @@ mod tests {
         let a = checks.iter().find(|c| c.id == "alias-answers").unwrap();
         assert_eq!(a.status, Status::Fail);
         assert_eq!(a.fix.as_deref(), Some("run `sesh up`"));
+    }
+
+    struct Serves(Vec<u16>);
+    impl Tailscale for Serves {
+        fn serves_port(&self, port: u16) -> anyhow::Result<Option<bool>> {
+            Ok(Some(self.0.contains(&port)))
+        }
+    }
+
+    #[test]
+    fn the_phone_check_names_every_gap_and_its_fix() {
+        // specs/017 US4, SC-006.
+        let mut c = Config::new("http://m", "m");
+        let ch = phone_check(&c, &Serves(vec![]));
+        assert_eq!(ch.status, Status::Warn);
+        assert!(
+            ch.detail
+                .contains("approval links point at this server's loopback"),
+            "{}",
+            ch.detail
+        );
+        assert!(
+            ch.detail
+                .contains("ntfy's address is this server's loopback")
+        );
+        assert!(ch.detail.contains("port 7002") && ch.detail.contains("port 8090"));
+        let fix = ch.fix.clone().unwrap();
+        assert!(
+            fix.contains("tailscale serve --bg --https=7002")
+                && fix.contains("gateway.approvals_base_url"),
+            "{fix}"
+        );
+        c.gateway.approvals_base_url = "https://box.tail1.ts.net:7002".into();
+        c.ntfy.base_url = "https://box.tail1.ts.net:8090".into();
+        let ok = phone_check(&c, &Serves(vec![7002, 8090]));
+        assert_eq!(ok.status, Status::Pass, "{}", ok.detail);
+        c.ntfy.upstream_base_url.clear();
+        let ch = phone_check(&c, &Serves(vec![7002, 8090]));
+        assert!(ch.detail.contains("iOS push"), "{}", ch.detail);
+        assert!(crate::config::is_loopback_url("http://localhost:7002/x"));
+        assert!(crate::config::is_loopback_url("http://[::1]:7002"));
+        assert!(!crate::config::is_loopback_url("https://box.ts.net"));
+    }
+
+    #[test]
+    fn versions_must_match_and_the_schema_be_read() {
+        let mut s = Secrets::default();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
+        let reply = |body: Value| {
+            FakeHttp::new(move |_, url, _| {
+                assert!(url.ends_with("/admin/version"));
+                (200, body.clone())
+            })
+        };
+        let v = sesh_core::VERSION;
+        let n = sesh_core::SCHEMA_VERSION;
+        let same = reply(json!({"version": v, "schema": n}));
+        assert_eq!(versions_check(&s, &same).status, Status::Pass);
+        let other = reply(json!({"version": "0.0.9", "schema": n}));
+        let c = versions_check(&s, &other);
+        assert_eq!(c.status, Status::Warn);
+        assert!(
+            c.detail.contains("0.0.9") && c.detail.contains(v),
+            "{}",
+            c.detail
+        );
+        let old = reply(json!({"version": v, "schema": n - 1}));
+        assert_eq!(versions_check(&s, &old).status, Status::Fail);
     }
 
     #[test]

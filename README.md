@@ -15,8 +15,9 @@ person's yes. See [Status](#status) for what works today.
   contacts, documents (Paperless-ngx), feeds (Miniflux), a sandboxed
   browser and memory, all through the gateway. Planned: Telegram.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
-  agents and credentials, and rotates any secret (`sesh secret rotate`). Planned: backups and
-  Claude Code operator skills. No agent can reach them.
+  agents and credentials, rotates any secret (`sesh secret rotate`), and
+  backs up and restores everything (`sesh backup`, `sesh restore`).
+  Planned: Claude Code operator skills. No agent can reach them.
 - **Local-first**: models run on the home server, on any
   OpenAI-compatible inference server (oMLX, Ollama, llama.cpp, vLLM…);
   household data stays there.
@@ -70,10 +71,12 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
 - [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
 - [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
+- [x] 017 Operations ([`specs/017-operations/`](specs/017-operations/)): one-archive backup and restore, schema versions checked on upgrade, the admin API off the phone's port, and a doctor check of the phone path
 
 Planned, in no fixed order:
 
-- [ ] Telegram, backups, operator skills
+- [ ] Telegram, operator skills
+- [ ] Hardening: reply size limits, an audit reader and retention, login flood limits
 - [ ] Google Docs (read-only): search and read your Google Docs
 
 ## Try it

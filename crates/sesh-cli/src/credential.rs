@@ -8,8 +8,20 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The gateway's admin API: its own listener on this host's loopback
+/// (specs/017, ADR 0024), at `ports.admin` in `sesh.toml`, or
+/// `SESH_ADMIN_PORT`.
 pub fn admin_url() -> String {
-    let port = std::env::var("SESH_APPROVALS_PORT").unwrap_or_else(|_| "7002".into());
+    let port = std::env::var("SESH_ADMIN_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+        .or_else(|| {
+            crate::init::data_dir()
+                .ok()
+                .and_then(|d| crate::config::Config::load(&d).ok())
+                .map(|c| c.ports.admin)
+        })
+        .unwrap_or(7005);
     format!("http://127.0.0.1:{port}/admin")
 }
 

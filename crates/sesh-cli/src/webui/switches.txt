@@ -1,5 +1,5 @@
 # Open WebUI v0.13.5's switches for features that reach resources, run
-# code or share between people (specs/017 research.md R3), read from its
+# code or share between people (specs/018 research.md R3), read from its
 # env.py, config.py and main.py. Each is pinned (in webui::PINS) or left
 # alone with a reason. Re-check this list on every Open WebUI upgrade.
 #
@@ -29,6 +29,6 @@ ENABLE_WEB_SEARCH                                    left  off by default, and h
 ENABLE_IMAGE_GENERATION                              left  off by default, and has no engine configured
 ENABLE_VIDEO_GENERATION                              left  off by default, and has no engine configured
 ENABLE_SUBAGENTS                                     left  off by default; sesh's model entries have built-in tools off
-ENABLE_NOTES                                         left  a person's own writing (specs/017 Assumptions)
-ENABLE_CALENDAR                                      left  a person's own calendar (specs/017 Assumptions)
+ENABLE_NOTES                                         left  a person's own writing (specs/018 Assumptions)
+ENABLE_CALENDAR                                      left  a person's own calendar (specs/018 Assumptions)
 ENABLE_DIRECT_CONNECTIONS                            left  replaced by Tether in v0.13 and no longer read

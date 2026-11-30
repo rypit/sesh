@@ -4,6 +4,7 @@
 //! (from clap); 3 a prerequisite is missing.
 
 mod agent;
+mod backup;
 mod config;
 mod credential;
 mod doctor;
@@ -29,10 +30,10 @@ mod webui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use host::compose::DockerCompose;
+use host::compose::{Compose, DockerCompose};
 use host::http::UreqHttp;
 use host::tailscale::TailscaleCli;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -140,6 +141,15 @@ enum Command {
     Up,
     /// Stop the stack (data is kept).
     Down,
+    /// Write one archive of everything sesh holds (operator-only; it holds every secret).
+    Backup,
+    /// Rebuild a stack from an archive on this machine, then run `sesh up`.
+    Restore {
+        archive: PathBuf,
+        /// Restore over existing data, backing it up first.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Check that the stack is healthy and safe.
     Doctor {
         /// Print the checks as JSON.
@@ -352,7 +362,11 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             "SESH_ROUTER_PORT".to_string(),
             config.ports.router.to_string(),
         ),
-        // specs/017 R5: depends on where the gateway's live window is.
+        (
+            "SESH_ADMIN_PORT".to_string(),
+            config.ports.admin.to_string(),
+        ),
+        // specs/018 R5: depends on where the gateway's live window is.
         (
             "SESH_WEBUI_CSP".to_string(),
             webui::content_security_policy(&config.gateway.approvals_base_url),
@@ -581,6 +595,43 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         },
         Command::Down => up::down(&compose_for(&dir)?)?,
+        Command::Backup => {
+            let w = backup::backup(&dir, &compose_for(&dir)?, "")?;
+            for line in w.report(&dir) {
+                println!("{line}");
+            }
+        }
+        Command::Restore { archive, replace } => {
+            // Everything is checked before anything changes (FR-004).
+            let checked = backup::check(&dir, &archive)?;
+            let probe = DockerCompose {
+                project: "sesh".into(),
+                files: vec![],
+                env_file: dir.join(secrets::FILE_NAME),
+                vars: vec![],
+            };
+            if backup::has_data(&dir, &probe)? {
+                if !replace {
+                    return Err(backup::existing_data());
+                }
+                if !dir.join(config::FILE_NAME).exists() {
+                    return Err(secrets::refuse(
+                        "the stack's volumes exist but its data folder doesn't, so they can't be backed up first; remove them (`docker volume ls -q --filter label=com.docker.compose.project=sesh`) and restore again",
+                    ));
+                }
+                let compose = compose_for(&dir)?;
+                for line in backup::backup(&dir, &compose, "-before-restore")?.report(&dir) {
+                    println!("{line}");
+                }
+                compose.down(true)?;
+            }
+            let _lock = secrets::RotationLock::take(&dir)?;
+            backup::restore_files(&dir, &checked)?;
+            backup::restore_data(&dir, &compose_for(&dir)?, &checked)?;
+            for line in backup::restored(&archive, &checked) {
+                println!("{line}");
+            }
+        }
         Command::Doctor { json } => {
             let config = config::Config::load(&dir)?;
             let secrets = secrets::Secrets::load(&dir)?;

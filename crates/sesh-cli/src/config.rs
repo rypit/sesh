@@ -19,6 +19,50 @@ pub struct Config {
     /// The gateway's limits, home location and upstreams (feature 002).
     #[serde(default)]
     pub gateway: sesh_core::GatewaySettings,
+    /// How phones reach the approval channel (specs/017 research.md R9).
+    #[serde(default)]
+    pub ntfy: Ntfy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ntfy {
+    /// The address phones open ntfy at: the server's tailnet name.
+    #[serde(default = "default_ntfy_base")]
+    pub base_url: String,
+    /// Where ntfy asks Apple to wake iOS phones (only a message id and a
+    /// hashed topic go there); empty for none. Stub stacks never use it.
+    #[serde(default = "default_ntfy_upstream")]
+    pub upstream_base_url: String,
+}
+
+impl Default for Ntfy {
+    fn default() -> Self {
+        Ntfy {
+            base_url: default_ntfy_base(),
+            upstream_base_url: default_ntfy_upstream(),
+        }
+    }
+}
+
+fn default_ntfy_base() -> String {
+    "http://127.0.0.1:8090".into()
+}
+
+fn default_ntfy_upstream() -> String {
+    "https://ntfy.sh".into()
+}
+
+/// Whether a URL's host is this machine (a phone can't open it).
+pub fn is_loopback_url(url: &str) -> bool {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(h) = host.strip_prefix('[') {
+        h.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host)
+    };
+    host == "localhost" || host == "::1" || host.starts_with("127.")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +82,9 @@ pub struct Ports {
     pub webui: u16,
     #[serde(default = "default_router_port")]
     pub router: u16,
+    /// The gateway's admin API, on this host's loopback only (specs/017).
+    #[serde(default = "default_admin_port")]
+    pub admin: u16,
 }
 
 impl Default for Ports {
@@ -45,6 +92,7 @@ impl Default for Ports {
         Ports {
             webui: default_webui_port(),
             router: default_router_port(),
+            admin: default_admin_port(),
         }
     }
 }
@@ -57,6 +105,10 @@ fn default_webui_port() -> u16 {
 }
 fn default_router_port() -> u16 {
     4000
+}
+
+fn default_admin_port() -> u16 {
+    7005
 }
 
 impl Config {
@@ -73,6 +125,7 @@ impl Config {
             aliases,
             ports: Ports::default(),
             gateway: sesh_core::GatewaySettings::default(),
+            ntfy: Ntfy::default(),
         }
     }
 
@@ -109,6 +162,20 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        // Written into ntfy's config: a plain URL, nothing that could end a line or a quote.
+        for (key, v, may_be_empty) in [
+            ("ntfy.base_url", &self.ntfy.base_url, false),
+            ("ntfy.upstream_base_url", &self.ntfy.upstream_base_url, true),
+        ] {
+            let ok = (v.is_empty() && may_be_empty)
+                || ((v.starts_with("http://") || v.starts_with("https://"))
+                    && !v
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\'));
+            if !ok {
+                bail!("{key} must be an http:// or https:// address");
+            }
+        }
         let url = &self.inference.base_url;
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             bail!("inference.base_url must start with http:// or https:// (got {url:?})");

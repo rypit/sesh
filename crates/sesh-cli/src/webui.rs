@@ -177,7 +177,7 @@ pub const SYNC_FRESH_SECS: u64 = 600;
 /// with a runtime each user owns.
 pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
     let mut s = toml::to_string(users).unwrap_or_default();
-    // What each entry is written with (specs/017): a change re-syncs.
+    // What each entry is written with (specs/018): a change re-syncs.
     s.push_str(&entry_meta().to_string());
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         s.push_str(&format!("\n{}={}", a.name, a.owner));
@@ -259,7 +259,7 @@ pub fn change_admin_password(
     Ok(())
 }
 
-/// Where `sesh doctor` reads a pinned setting back (specs/017 R6).
+/// Where `sesh doctor` reads a pinned setting back (specs/018 R6).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Source {
     /// A flag under `features` in `/api/config`.
@@ -271,7 +271,7 @@ pub enum Source {
     Connections(&'static str, &'static str),
 }
 
-/// One Open WebUI setting sesh pins (specs/017 data-model.md "Pin").
+/// One Open WebUI setting sesh pins (specs/018 data-model.md "Pin").
 #[derive(Debug, Clone, Copy)]
 pub struct Pin {
     pub env: &'static str,
@@ -297,8 +297,8 @@ const fn pin(
     }
 }
 
-/// Every Open WebUI v0.13.5 setting sesh pins off (specs/017 research.md
-/// R3, ADR 0024). `deploy/compose.yaml` sets each; `sesh doctor` reads
+/// Every Open WebUI v0.13.5 setting sesh pins off (specs/018 research.md
+/// R3, ADR 0025). `deploy/compose.yaml` sets each; `sesh doctor` reads
 /// each back from the running Open WebUI.
 pub const PINS: &[Pin] = &[
     pin(
@@ -447,7 +447,7 @@ pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
     "web_search",
 ];
 
-/// The `meta` of every model entry sesh makes (specs/017 R4): no built-in
+/// The `meta` of every model entry sesh makes (specs/018 R4): no built-in
 /// tools, so no model can write a skill or an automation. A person's own
 /// skills still reach the model, as text.
 pub fn entry_meta() -> Value {
@@ -492,7 +492,7 @@ pub fn set_model_entry(
 }
 
 /// What the running Open WebUI reports about its pinned settings, read as
-/// the admin (specs/017 R6). `None` for what it wouldn't say.
+/// the admin (specs/018 R6). `None` for what it wouldn't say.
 #[derive(Debug, Clone)]
 pub struct Features {
     /// `/api/config`, with its `features`.
@@ -545,7 +545,7 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
     })
 }
 
-/// Open WebUI's content-security policy (specs/017 R5): a reply can load
+/// Open WebUI's content-security policy (specs/018 R5): a reply can load
 /// images, media and frames only from Open WebUI itself and the gateway's
 /// live window, at the origin of `approvals_base_url`.
 pub fn content_security_policy(approvals_base_url: &str) -> String {
@@ -592,7 +592,7 @@ mod tests {
             }
             if url.ends_with("/model/update") {
                 let b = body.unwrap();
-                // specs/017 R4: the same grants, built-in tools off.
+                // specs/018 R4: the same grants, built-in tools off.
                 assert!(builtin_tools_off(&b["meta"]), "{b}");
                 let last = grants.borrow().last().cloned().unwrap();
                 assert_eq!(

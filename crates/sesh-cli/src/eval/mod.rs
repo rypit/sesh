@@ -27,6 +27,8 @@ pub const EVAL_COMPOSE: &str = include_str!("../../../../deploy/eval/compose.yam
 pub const EVAL_PROJECT: &str = "sesh-eval";
 pub const EVAL_PORT: u16 = 7100;
 pub const EVAL_APPROVALS_PORT: u16 = 7102;
+/// The eval gateway's admin listener (specs/017, ADR 0024).
+pub const EVAL_ADMIN_PORT: u16 = 7105;
 pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
 pub const EVAL_AGENT: &str = "eval";
@@ -210,6 +212,11 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
             password: person_pw.clone(),
             topics: vec![EVAL_TOPIC.into()],
         }],
+        // The eval runs offline: no iOS upstream.
+        &crate::ntfy::Urls {
+            base: "http://127.0.0.1:8090",
+            upstream: "",
+        },
     )?;
     std::fs::rename(rdir.join(crate::ntfy::FILE), rdir.join("ntfy-server.yml"))?;
     mode(&rdir.join("ntfy-server.yml"), 0o644)?;
@@ -440,6 +447,7 @@ pub fn eval_compose(dir: &Path) -> DockerCompose {
 /// consent link, with fake Google's code (specs/005 research.md R8).
 pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
     let base = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
+    let admin = format!("http://127.0.0.1:{EVAL_ADMIN_PORT}");
     let link = |r: crate::host::http::Reply, what: &str| -> Result<(String, String)> {
         let url = r.body["url"]
             .as_str()
@@ -452,7 +460,7 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
         ("CLIENT_SECRET", "eval-client-secret"),
     ] {
         let r = http.post(
-            &format!("{base}/admin/forms"),
+            &format!("{admin}/admin/forms"),
             Some(admin_token),
             &json!({"connector": "google", "name": name}),
         )?;
@@ -463,7 +471,7 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
         }
     }
     let r = http.post(
-        &format!("{base}/admin/google/consent"),
+        &format!("{admin}/admin/google/consent"),
         Some(admin_token),
         &json!({"owner": EVAL_USER}),
     )?;
@@ -492,7 +500,7 @@ pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
 /// same admin endpoint as `sesh feed add` (specs/006 research.md R9).
 pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     let r = http.post(
-        &format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}/admin/feeds/add"),
+        &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/feeds/add"),
         Some(admin_token),
         &json!({"owner": EVAL_USER, "url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}),
     )?;
@@ -516,6 +524,10 @@ pub fn eval_compose_with(dir: &Path, ntfy_gateway_pw: &str, admin_token: &str) -
         (
             "SESH_EVAL_APPROVALS_PORT".to_string(),
             EVAL_APPROVALS_PORT.to_string(),
+        ),
+        (
+            "SESH_EVAL_ADMIN_PORT".to_string(),
+            EVAL_ADMIN_PORT.to_string(),
         ),
         (
             "SESH_EVAL_NTFY_PORT".to_string(),

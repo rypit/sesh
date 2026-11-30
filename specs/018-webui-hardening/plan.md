@@ -75,7 +75,7 @@ check; Compose settings; 1 ADR; architecture doc rows.
 | IX. Swappable inference | Unchanged. |
 | X. Every guarantee is executable | Unit tests for each dropped kind, each pin, each doctor failure; `agent_stack` for the running stack. The browser enforcing the policy is checked by hand once per upgrade (research.md R7). |
 
-**Gate**: passes. No principle changes, so no amendment. ADR 0024
+**Gate**: passes. No principle changes, so no amendment. ADR 0025
 records the relay's allowlist and the pinned settings, amending ADR 0014
 (what the relay passes) and ADR 0012 (Open WebUI's role). Post-design
 re-check: passes.
@@ -85,7 +85,7 @@ re-check: passes.
 ### Documentation
 
 ```text
-specs/017-webui-hardening/
+specs/018-webui-hardening/
 ├── spec.md, plan.md, research.md, data-model.md, quickstart.md
 ├── contracts/
 │   ├── relay.md     # what the relay forwards, both ways
@@ -110,7 +110,7 @@ crates/sesh-cli/src/
 crates/sesh-cli/tests/stack/agent.rs   # agent_stack extended
 
 deploy/compose.yaml                     # open-webui: the pins
-docs/decisions/0024-open-webui-hardening.md
+docs/decisions/0025-open-webui-hardening.md
 docs/architecture/solutions-architecture.md   # Open WebUI row, security model
 ```
 

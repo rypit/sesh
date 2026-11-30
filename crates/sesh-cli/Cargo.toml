@@ -22,10 +22,12 @@ toml.workspace = true
 ureq.workspace = true
 ctrlc.workspace = true
 bcrypt.workspace = true
+tar.workspace = true
+flate2.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 tiny_http.workspace = true
-sha2.workspace = true
 tungstenite.workspace = true
 hmac.workspace = true
 

@@ -1,8 +1,8 @@
-# 0024. Open WebUI gets plain replies, and its own ways out are pinned off
+# 0025. Open WebUI gets plain replies, and its own ways out are pinned off
 
 - **Status**: Accepted
 - **Date**: 2026-11-30
-- **Feature**: specs/017-webui-hardening
+- **Feature**: specs/018-webui-hardening
 - **Supersedes / Amends**: ADR 0012 (Open WebUI's role next to the runtime); ADR 0014 (what the chat relay forwards)
 
 ## Context
@@ -10,7 +10,7 @@
 Open WebUI is to become sesh's primary interface, and the place where
 people approve what their agents do (specs/015's approval card). Reading
 Open WebUI v0.13.5, the version sesh pins, found three gaps
-(specs/017 research.md):
+(specs/018 research.md):
 
 - **The relay passes the runtime's reply unchanged** (ADR 0014). Open
   WebUI acts on much more than its text: any `event` (embeds, files,
@@ -94,8 +94,11 @@ Open WebUI v0.13.5, the version sesh pins, found three gaps
   machines, code execution, automations, channels, community sharing,
   outside images and YouTube embeds in replies. Automations may come
   back as the scheduler (issue #62) through a later decision.
+- **Schema 2:** the audit gains a `dropped` outcome (step
+  `deploy/postgres/steps/2.sql`, ADR 0024's schema versions), so an older
+  sesh refuses a database that holds such rows.
 - **Upgrades:** each Open WebUI upgrade re-checks the switches
   (`webui/switches.txt`) and, by hand, that the browser enforces the
-  policy (specs/017 quickstart.md).
+  policy (specs/018 quickstart.md).
 - **Groups:** Open WebUI's group permissions can grant more than the
   defaults; sesh creates no groups, and the doctor checks the defaults.

@@ -93,7 +93,7 @@ CREATE INDEX IF NOT EXISTS audit_agent_at ON audit (agent, at);
 -- specs/013 (ADR 0020): a call that changes something is written as an
 -- attempt before it acts and again with its outcome, linked by a call id
 -- the gateway makes (it can't read this table back).
--- specs/017 (ADR 0024) adds 'dropped': content the chat relay kept from
+-- specs/018 (ADR 0025) adds 'dropped': content the chat relay kept from
 -- Open WebUI, by kind and count; not a refusal of the agent's calls.
 -- One statement, so re-running this file never narrows the list.
 ALTER TABLE audit ADD COLUMN IF NOT EXISTS call_id text;
@@ -212,3 +212,15 @@ REVOKE ALL ON policy_rules FROM PUBLIC;
 REVOKE ALL ON policy_rules FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;
 GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;
+
+-- The version of this schema (specs/017, ADR 0024): one row per version
+-- applied, recorded by `sesh up`. The gateway reads it at start and refuses
+-- a version newer than its own; only the superuser writes it.
+CREATE TABLE IF NOT EXISTS schema_version (
+  version     int PRIMARY KEY,
+  applied_at  timestamptz NOT NULL DEFAULT now(),
+  sesh        text NOT NULL
+);
+REVOKE ALL ON schema_version FROM PUBLIC;
+REVOKE ALL ON schema_version FROM sesh_gateway;
+GRANT SELECT ON schema_version TO sesh_gateway;

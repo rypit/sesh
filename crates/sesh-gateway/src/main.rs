@@ -13,8 +13,10 @@
 //! - `SESH_EXECUTOR_LISTEN`: executor listener when `gateway.toml` has no
 //!   `executor_listen` (the eval stack), default `0.0.0.0:7001`; otherwise
 //!   it binds on each listed alias's address only (#25)
-//! - `SESH_APPROVALS_LISTEN`: approval pages and `/admin` (comma separated);
-//!   default loopback and the default-route address on 7002
+//! - `SESH_APPROVALS_LISTEN`: approval pages, cards, forms and the live view
+//!   (comma separated); default loopback and the default-route address on 7002
+//! - `SESH_ADMIN_LISTEN`: the operator's `/admin` API, the same way on 7005;
+//!   Compose publishes it on the host's loopback only (specs/017, ADR 0024)
 //! - `SESH_APPROVALS_DATABASE_URL`: approvals store; default the audit URL
 //!   when that is Postgres, else in memory
 //! - `SESH_NTFY_URL`, `SESH_NTFY_USER`, `SESH_NTFY_PASSWORD`: the approval
@@ -74,12 +76,36 @@ async fn call_handler(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `sesh up` asks the image which schema it supports before starting it
+    // (specs/017 research.md R6).
+    if std::env::args().any(|a| a == "--version") {
+        println!(
+            "sesh-gateway {} schema {}",
+            sesh_core::VERSION,
+            sesh_core::SCHEMA_VERSION
+        );
+        return Ok(());
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let settings: GatewaySettings = match env("SESH_GATEWAY_CONFIG") {
         Some(p) => toml::from_str(&std::fs::read_to_string(&p)?)?,
         None => GatewaySettings::default(),
     };
     settings.validate()?;
+    // Never against data newer than this gateway (specs/017 FR-009).
+    if let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) {
+        // Only a schema known to be newer stops it; an unreachable
+        // database is the stores' concern, as before.
+        match sesh_gateway::db::Db::new(url).stored_schema().await {
+            Ok(stored) => {
+                if let Err(why) = sesh_gateway::db::schema_ok(stored) {
+                    tracing::error!("{why}");
+                    anyhow::bail!(why);
+                }
+            }
+            Err(e) => tracing::warn!("couldn't read the stored schema version yet: {e}"),
+        }
+    }
     let gw = build(settings)?;
     // A run cut off by a restart is never repeated (specs/012 FR-020).
     match gw.approvals.recover_running(approvals::now()).await {
@@ -210,6 +236,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
 struct Listeners {
     agent: Vec<TcpListener>,
     approvals: Vec<TcpListener>,
+    admin: Vec<TcpListener>,
     chat: Vec<TcpListener>,
     /// One egress proxy per agent browser, by agent.
     egress: Vec<(String, TcpListener)>,
@@ -247,6 +274,13 @@ impl Listeners {
         )
         .map_err(anyhow::Error::msg)?;
         let approvals = bind_all(&approval_addrs).await?;
+        let admin_addrs = listen::addrs_on(
+            listen::ADMIN_PORT,
+            env("SESH_ADMIN_LISTEN").as_deref(),
+            listen::default_route_ip(),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let admin = bind_all(&admin_addrs).await?;
         // The chat listener (specs/010 R2) on the `chat` network only, and one
         // egress proxy per agent browser on that browser's network only.
         let mut chat = Vec::new();
@@ -284,14 +318,16 @@ impl Listeners {
         };
         let executor = bind_all(&exec_addrs).await?;
         tracing::info!(
-            "sesh-gateway listening: agents {:?}, approvals {:?}, executors {:?}",
+            "sesh-gateway listening: agents {:?}, approvals {:?}, admin {:?}, executors {:?}",
             agent_addrs,
             approval_addrs,
+            admin_addrs,
             exec_addrs
         );
         Ok(Listeners {
             agent,
             approvals,
+            admin,
             chat,
             egress,
             executor,
@@ -346,6 +382,11 @@ async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
     }
     for l in l.approvals {
         let app = approvals_app.clone();
+        servers.spawn(async move { axum::serve(l, app).await });
+    }
+    let admin_app = pages::admin_router(gw.clone());
+    for l in l.admin {
+        let app = admin_app.clone();
         servers.spawn(async move { axum::serve(l, app).await });
     }
     for l in l.chat {

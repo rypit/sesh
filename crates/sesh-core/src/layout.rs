@@ -83,6 +83,7 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("gateway", 7002),
     ("gateway", 7003),
     ("gateway", 7004),
+    ("gateway", ADMIN_PORT),
     ("infisical", 8080),
     ("ntfy", 80),
     ("paperless", 8000),
@@ -107,7 +108,12 @@ pub const EDGE_ONLY: &[(&str, u16)] = &[
     ("gateway", 7002),
     ("gateway", 7003),
     ("gateway", 7004),
+    ("gateway", ADMIN_PORT),
 ];
+
+/// The gateway's admin listener (specs/017, ADR 0024): edge-only like the
+/// approvals listener, and published on the host's loopback only.
+pub const ADMIN_PORT: u16 = 7005;
 
 /// The paths the stack uses (contracts/networks.md "Allowed paths").
 /// Every other reachable pair is a `reverse` path: open because a network
@@ -491,7 +497,7 @@ mod tests {
     #[test]
     fn the_gateways_agent_and_approval_ports_reach_no_container() {
         for s in services(true) {
-            for p in [7000, 7002] {
+            for p in [7000, 7002, ADMIN_PORT] {
                 assert!(!reachable(s, "gateway", p, true), "{s} -> gateway:{p}");
             }
         }

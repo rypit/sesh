@@ -318,6 +318,36 @@ pub(super) fn secret_store_check(secrets: &Secrets, http: &dyn Http) -> Check {
     )
 }
 
+/// specs/017 research.md R7: the CLI and the running gateway are one
+/// version, and the gateway reads this sesh's schema.
+pub(super) fn versions_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    let body = match admin_status("versions", secrets, http, "/version") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    let gw = body["version"].as_str().unwrap_or("unknown");
+    let schema = body["schema"].as_u64().unwrap_or(0);
+    let (cli, want) = (sesh_core::VERSION, u64::from(sesh_core::SCHEMA_VERSION));
+    if schema < want {
+        return Check::fail(
+            "versions",
+            format!("the gateway reads schema {schema}; this sesh's data is schema {want}"),
+            "rebuild or pull the gateway image from this checkout, then `sesh up`",
+        );
+    }
+    if gw != cli {
+        return Check::warn(
+            "versions",
+            format!("the CLI is sesh {cli}, the gateway is sesh {gw}"),
+            "rebuild the images from this checkout (`make images`), then `sesh up`",
+        );
+    }
+    Check::pass(
+        "versions",
+        format!("sesh {cli}, schema {want}, CLI and gateway alike"),
+    )
+}
+
 /// specs/006 contracts/cli.md: feeds per owner, from Miniflux through the
 /// gateway; warns when Miniflux is unreachable or a feed's last update
 /// failed (Miniflux is not a safety component, like Paperless).

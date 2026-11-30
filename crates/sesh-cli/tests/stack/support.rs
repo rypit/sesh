@@ -77,7 +77,7 @@ impl Stack {
             .env("SESH_WEBUI_PORT", "3000")
             .env("SESH_ROUTER_PORT", "4000")
             // What `sesh up` passes for the default approvals address
-            // (specs/017); only interpolated here, never recreated.
+            // (specs/018); only interpolated here, never recreated.
             .env(
                 "SESH_WEBUI_CSP",
                 "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://127.0.0.1:7002; object-src 'none'",

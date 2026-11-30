@@ -226,7 +226,7 @@ pub(crate) fn agent_stack() {
 
     assert_eq!(status_of(&checks, "webui-links"), "pass", "{checks}");
 
-    // specs/017 US2, US3: Open WebUI's own ways out are off, sesh's model
+    // specs/018 US2, US3: Open WebUI's own ways out are off, sesh's model
     // entries have no built-in tools, and its pages carry the policy.
     assert_eq!(status_of(&checks, "webui-features"), "pass", "{checks}");
     let page = agent().get(&format!("{WEBUI}/")).call().unwrap();
@@ -294,7 +294,7 @@ pub(crate) fn agent_stack() {
         webui_chat(&ben, BEN_AGENT, "[agent:search] the varden beacon?").contains("Varden"),
         "SC-001: ben chats with his own"
     );
-    // specs/017 FR-006b: tools Open WebUI offers in a request never reach
+    // specs/018 FR-006b: tools Open WebUI offers in a request never reach
     // the runtime; it is offered the gateway's only.
     let (code, body) = relay_chat_body(
         &stack,
@@ -315,7 +315,7 @@ pub(crate) fn agent_stack() {
             .all(|r| !r["tools"].to_string().contains("create_skill")),
         "Open WebUI's tool reached the runtime's model"
     );
-    // What the relay kept from Open WebUI so far (specs/017), for the log.
+    // What the relay kept from Open WebUI so far (specs/018), for the log.
     eprintln!(
         "relay dropped from runtime replies: {}",
         stack.sql(

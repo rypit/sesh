@@ -108,6 +108,14 @@ for the agent (feature 009, ADR 0012), configured only by
 else, on two internal pair networks (with the gateway and LiteLLM) and
 no route out. `STUB_SCRIPT=agent sesh up` makes the
 stub play the runtime's scripted chat; `agent_stack` tests it.
+`sesh backup` writes one archive of everything (each service's database,
+the data volumes, `sesh.toml`, the secrets and the gateway's files) to
+`backups/`, mode 0600; `sesh restore <archive> [--replace]` checks it
+whole before changing anything (feature 017, ADR 0024). The admin API is
+only on the gateway's admin listener (`:7005`, host loopback); the phone's
+port (`:7002`) serves no `/admin` route. A change to the gateway database's
+schema bumps `sesh_core::SCHEMA_VERSION` and adds a step to `up::STEPS`;
+`sesh up` backs up first and refuses data newer than itself.
 The `browser` connector (feature 010, ADRs 0013 and 0014) is driven by
 the gateway over CDP from `crates/sesh-gateway/src/browser/`; the
 browser container (`deploy/browser.Dockerfile`, `sesh-browser:dev`)
@@ -115,7 +123,7 @@ reaches the web only through the gateway's egress proxy, and Open WebUI
 reaches agent runtimes only through the gateway's chat listener, which
 adds the live browser window. The relay passes a runtime's reply on as a
 plain reply only and strips Open WebUI's tools from requests
-(`relay/reply.rs`; feature 017, ADR 0024). Open WebUI's own ways out
+(`relay/reply.rs`; feature 018, ADR 0025). Open WebUI's own ways out
 (plugins, tool servers, machines, code execution, automations, channels,
 sharing) are pinned off in `webui::PINS`, which `deploy/compose.yaml`
 follows and `sesh doctor`'s `webui-features` checks; add a new Open WebUI

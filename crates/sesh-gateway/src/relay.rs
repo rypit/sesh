@@ -1,7 +1,7 @@
 //! The chat listener (specs/010 research.md R2, ADR 0014): Open WebUI
 //! talks to each agent runtime through the gateway, which forwards the
 //! request without Open WebUI's tools and streams the reply back as a
-//! plain reply only (specs/017, ADR 0024: `reply`), adding one `embeds`
+//! plain reply only (specs/018, ADR 0025: `reply`), adding one `embeds`
 //! event (the live browser window) when the agent uses its browser during
 //! the request. The runtime checks its own API key. The relay forwards a
 //! chat only from the agent's owner, verified from the signed
@@ -28,7 +28,7 @@ use std::time::Duration;
 pub mod reply;
 
 /// Request fields Open WebUI uses to offer its own tools; removed before a
-/// request reaches the runtime (specs/017 research.md R2).
+/// request reaches the runtime (specs/018 research.md R2).
 pub const TOOL_FIELDS: [&str; 5] = [
     "tools",
     "tool_choice",
@@ -236,7 +236,7 @@ fn client() -> reqwest::Client {
         .expect("http client")
 }
 
-/// The only request headers a runtime gets (specs/017): its API key and
+/// The only request headers a runtime gets (specs/018): its API key and
 /// the body's type. Nothing runtime-specific.
 fn forwarded(headers: &HeaderMap) -> reqwest::header::HeaderMap {
     let mut out = reqwest::header::HeaderMap::new();
@@ -375,7 +375,7 @@ async fn chat(
                     let Ok(chunk) = chunk else { break };
                     let mut gone = false;
                     for ev in events.push(&chunk) {
-                        // Only the plain reply goes on (specs/017 R1); the
+                        // Only the plain reply goes on (specs/018 R1); the
                         // gateway's own events are added after it.
                         let (ev, kinds) = reply::reduce_event(&ev);
                         tally(&mut counts, &kinds);
@@ -586,7 +586,7 @@ mod tests {
         );
     }
 
-    /// A runtime that sends everything Open WebUI would act on (specs/017
+    /// A runtime that sends everything Open WebUI would act on (specs/018
     /// US1), split into small chunks, and records what reached it.
     async fn hostile_runtime(
         in_use: tokio::sync::broadcast::Sender<String>,

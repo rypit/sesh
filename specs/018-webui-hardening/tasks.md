@@ -1,16 +1,16 @@
 ---
-description: "Task list for feature 017: Open WebUI hardening"
+description: "Task list for feature 018: Open WebUI hardening"
 ---
 
 # Tasks: Open WebUI hardening
 
-**Input**: `specs/017-webui-hardening/` (spec, plan, research, data-model, contracts, quickstart)
+**Input**: `specs/018-webui-hardening/` (spec, plan, research, data-model, contracts, quickstart)
 
 **Tests**: required (constitution X). Each unit test is written failing first, and each stack step before the code it checks.
 
 ## Phase 1: Setup
 
-- [x] T001 Write ADR `docs/decisions/0024-open-webui-hardening.md` (amends ADR 0012 and ADR 0014): the relay's plain-reply allowlist and request filter (research R1, R2), the pinned settings and why each (R3), built-in tools off on sesh's model entries (R4), the content-security policy (R5), the `webui-features` check (R6), and the alternatives rejected.
+- [x] T001 Write ADR `docs/decisions/0025-open-webui-hardening.md` (amends ADR 0012 and ADR 0014): the relay's plain-reply allowlist and request filter (research R1, R2), the pinned settings and why each (R3), built-in tools off on sesh's model entries (R4), the content-security policy (R5), the `webui-features` check (R6), and the alternatives rejected.
 
 ## Phase 2: Foundational
 
@@ -56,6 +56,8 @@ None: the three stories touch separate code.
 - [x] T010 Update `docs/architecture/solutions-architecture.md` (the Open WebUI row's key configuration, the security model's note on the relay) and `AGENTS.md` (one line: the relay passes only plain replies; Open WebUI's ways out are pinned in `webui::PINS`). Diagram unchanged.
 - [x] T011 Bring research.md R5/R6, contracts/doctor.md and spec FR-007 in line with what was built (the policy as a Compose variable; skill sharing checked as permissions, since the admin can't list other people's skills).
 - [x] T012 `make check`; then `make stack-test STACK_TESTS=agent_stack` where Docker is available.
+
+- [x] T013 After main's schema versions (specs/017, ADR 0024) merged: the `dropped` outcome becomes schema 2, `deploy/postgres/steps/2.sql`, with `SCHEMA_VERSION = 2` in `crates/sesh-core/src/lib.rs` and the step in `STEPS` (`crates/sesh-cli/src/up/mod.rs`); `gateway.sql` keeps making the newest schema.
 
 ## Dependencies
 

@@ -17,7 +17,7 @@ pub struct Entry {
     pub args_summary: Value,
     /// "allowed", "refused", "failed", or "attempted": a call that changes
     /// something, written before it acts (specs/013, ADR 0020); or
-    /// "dropped": content the chat relay kept from Open WebUI (specs/017).
+    /// "dropped": content the chat relay kept from Open WebUI (specs/018).
     pub outcome: &'static str,
     pub reason: Option<String>,
     /// Links a change's attempt row to its outcome row; made in the

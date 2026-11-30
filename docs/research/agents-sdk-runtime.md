@@ -77,7 +77,7 @@ same change that adds the new runtime**, so sesh always has a working
 runtime, and every trace goes: code, configuration, tests, the
 constitution, the architecture doc and diagram, `AGENTS.md`, and the
 past specs and ADRs too. The chat relay already forwards nothing
-Hermes-specific (specs/017).
+Hermes-specific (specs/018).
 
 ## Not yet answered
 
@@ -87,7 +87,7 @@ Hermes-specific (specs/017).
    003) against both runtimes on the reference Mac.
 2. **The chat relay and Open WebUI.** The SSE shape is standard, but the
    relay (`crates/sesh-gateway/src/relay.rs`) adds the live browser
-   embed mid-stream and, since specs/017, passes only a plain reply.
+   embed mid-stream and, since specs/018, passes only a plain reply.
    This needs a stack test with the real gateway.
 3. **Conversation history.** The spike sent the whole history each turn,
    as Open WebUI does. Whether the runtime should keep its own (the SDK's

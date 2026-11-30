@@ -143,11 +143,11 @@ pub(crate) fn secrets_stack() {
     assert_eq!(decide(&page, "guessed-secret", "approve"), 403);
     let (s, _) = call(
         "GET",
-        "http://127.0.0.1:7002/admin/credentials",
+        "http://127.0.0.1:7005/admin/credentials",
         Some(&alice_t),
         None,
     );
-    assert_eq!(s, 403, "FR-007: an agent token on the approvals listener");
+    assert_eq!(s, 403, "FR-007: an agent token on the admin listener");
     let (ok, _) = stack.bash_in(
         "executor-alice",
         "timeout 5 bash -c 'exec 3<>/dev/tcp/gateway/7002'",

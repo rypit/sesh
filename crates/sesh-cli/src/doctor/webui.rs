@@ -1,4 +1,4 @@
-//! `webui-features` (specs/017 research.md R6, contracts/doctor.md): the
+//! `webui-features` (specs/018 research.md R6, contracts/doctor.md): the
 //! running Open WebUI has every pinned way out off, no tool server or
 //! machine connection, no Tools, sesh's model entries without built-in
 //! tools, skill sharing off, and the content-security policy `sesh up`
