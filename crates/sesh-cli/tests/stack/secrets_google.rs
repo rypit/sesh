@@ -1024,6 +1024,9 @@ pub(crate) fn google_docs_stack() {
         }
     }
 
+    // specs/016 FR-008: `sesh up` would stop on benbot, whose owner is gone.
+    stack.sesh_ok(&["agent", "remove", "benbot"]);
+
     // specs/014 SC-003: Paperless's secrets and a user's approval-channel
     // password rotate; after each, documents are reachable, the
     // doctor reaches Paperless, and ana reads her topic.

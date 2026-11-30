@@ -65,13 +65,15 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .filter(|a| !users.knows(&a.owner))
         .map(|a| {
-            let had = if a.owner.is_empty() {
-                "no owner".to_string()
-            } else {
-                format!("owner {:?}, which isn't a user", a.owner)
+            let had = match a.owner.as_str() {
+                "" => "no owner (sesh no longer has a Household)".to_string(),
+                "household" => {
+                    "the Household as its owner, which sesh no longer has".to_string()
+                }
+                o => format!("owner {o:?}, which isn't a user"),
             };
             format!(
-                "agent {} has {had} (sesh no longer has a Household): `sesh agent remove {}`, then add it again with `--owner <user>`",
+                "agent {} has {had}: `sesh agent remove {}`, then add it again with `--owner <user>`",
                 a.name, a.name
             )
         })
