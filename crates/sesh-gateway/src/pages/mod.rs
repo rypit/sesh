@@ -153,8 +153,15 @@ async function send(body) {
   const t = await r.json().catch(() => ({}));
   document.getElementById("result").textContent = t.message || ("Error " + r.status);
 }
+const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
 for (const b of document.querySelectorAll("button[data-decision]"))
-  b.addEventListener("click", () => send({decision: b.dataset.decision}));"#;
+  b.addEventListener("click", () => {
+    const decision = b.dataset.decision, fs = document.getElementById("standing");
+    if (!decision.startsWith("always") || !fs) return send({decision});
+    const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
+    for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
+    send({decision, scope, agents: pick("agents", "this"), expires: pick("expires", "never")});
+  });"#;
 
 /// A page that shows values an agent wrote (specs/012 research.md R4): a
 /// policy that allows only its own script, no framing, no other origin.
@@ -515,6 +522,112 @@ mod tests {
             .next()
             .unwrap()
             .to_string()
+    }
+
+    #[tokio::test]
+    async fn always_allow_saves_the_rule_first_then_runs_the_request() {
+        // specs/015 US1, FR-013, FR-014, FR-018.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let r = ask_act(&gw, json!({"note": "water the plants"})).await;
+        let url = serve(gw.clone()).await;
+        let html = reqwest::get(format!("{url}/approve/{}", r.id))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            html.contains("data-decision=always_allow")
+                && html.contains("data-decision=always_deny"),
+            "{html}"
+        );
+        assert!(html.contains("water the plants") && html.contains("only alice"));
+        let secret = last_secret(&gw);
+        let http = reqwest::Client::new();
+        let post =
+            |id: String, body: Value| http.post(format!("{url}/approve/{id}")).json(&body).send();
+        // A wrong secret saves nothing.
+        let bad = post(
+            r.id.clone(),
+            json!({"secret": "nope", "decision": "always_allow", "scope": {"note": ["water the plants"]}, "agents": "this"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bad.status(), 403);
+        assert!(gw.rules.list(None, true, 0).await.unwrap().is_empty());
+        // A scope that doesn't cover the call is refused, and nothing is decided.
+        let wide = post(
+            r.id.clone(),
+            json!({"secret": secret, "decision": "always_allow", "scope": {"note": ["something else"]}, "agents": "this"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(wide.status(), 400);
+        assert_eq!(
+            gw.approvals.get(&r.id).await.unwrap().unwrap().state,
+            "pending"
+        );
+        let ok: Value = post(
+            r.id.clone(),
+            json!({"secret": secret, "decision": "always_allow", "scope": {"note": ["water the plants"]}, "agents": "this", "expires": "30d"}),
+        )
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(ok["state"], "done", "{ok}");
+        let rid = ok["rule"]["id"].as_str().unwrap().to_string();
+        let rules = gw
+            .rules
+            .active("ana", "testgate.act", approvals::now())
+            .await
+            .unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(
+            (
+                rules[0].id.as_str(),
+                rules[0].agent.as_deref(),
+                rules[0].created_via.as_str()
+            ),
+            (rid.as_str(), Some("alice"), "page")
+        );
+        assert!(rules[0].expires_at.is_some());
+        let e = gw.audit.entries();
+        let created = e.iter().position(|x| {
+            x.reason
+                .as_deref()
+                .is_some_and(|w| w.starts_with(&format!("policy.rule {rid} created")))
+        });
+        let decided = e
+            .iter()
+            .position(|x| x.reason.as_deref() == Some(&format!("approval {} approved", r.id)));
+        assert!(
+            created.unwrap() < decided.unwrap(),
+            "the rule is audited before the decision"
+        );
+        assert!(
+            !format!("{e:?}").contains("water the plants"),
+            "no scope values in the audit log"
+        );
+        // When rules can't be saved, nothing is decided.
+        let mut g2 = gateway(Audit::memory(), GatewaySettings::default());
+        g2.rules = crate::policy::Rules::broken();
+        let g2 = Arc::new(g2);
+        let r2 = ask_act(&g2, json!({"note": "x"})).await;
+        let s2 = last_secret(&g2);
+        let url2 = serve(g2.clone()).await;
+        let down = http
+            .post(format!("{url2}/approve/{}", r2.id))
+            .json(&json!({"secret": s2, "decision": "always_deny", "scope": {"note": ["x"]}, "agents": "all"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(down.status(), 503);
+        assert_eq!(
+            g2.approvals.get(&r2.id).await.unwrap().unwrap().state,
+            "pending"
+        );
     }
 
     #[tokio::test]

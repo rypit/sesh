@@ -93,6 +93,18 @@ pub fn row_for(rows: &'static [Policy], descriptor: &str, method: &str) -> Optio
     })
 }
 
+/// A stored call's row and scope, if its action has a row.
+pub fn for_request(
+    connector: &str,
+    method: &str,
+    args: &Value,
+    target: Option<&Value>,
+) -> Option<(&'static Policy, Scope)> {
+    let conn = crate::connectors::of(connector)?;
+    let row = row_for(conn.policies(), connector, method)?;
+    Some((row, scope_of(row, args, target)))
+}
+
 /// A value as matching compares it, or `None` when it isn't one.
 pub fn normalize(kind: Kind, v: &str) -> Option<String> {
     let v = v.trim();
