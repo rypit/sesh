@@ -109,10 +109,18 @@ pub(crate) fn ops_stack() {
         "{}",
         String::from_utf8_lossy(&up.stderr)
     );
-    stack.compose(&[], &[], &["restart", "gateway"]);
-    wait_until(90, "the gateway is back", || {
-        Mcp::connect(&stack.token(OPS_AGENT)).is_ok()
-    });
+    // The gateway starts again, reading its settings afresh; `--wait`
+    // returns once it's healthy, as `sesh up` restarts it.
+    let again = stack.compose(
+        &[],
+        &env,
+        &["up", "-d", "--wait", "--force-recreate", "gateway"],
+    );
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
     let mut bot = Mcp::connect(&stack.token(OPS_AGENT)).expect("the agent reconnects");
     assert!(
         recall(&mut bot, "operator note approvals")
