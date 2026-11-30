@@ -67,8 +67,8 @@ fn apply_if_changed(
 pub use sesh_core::SCHEMA_VERSION;
 
 /// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
-/// applied in order in one transaction each. None yet.
-pub const STEPS: &[(u32, &str)] = &[];
+/// applied in order in one transaction each.
+pub const STEPS: &[(u32, &str)] = &[(2, include_str!("../../../../deploy/postgres/steps/2.sql"))];
 
 /// What the gateway database says about its schema.
 #[derive(Debug, PartialEq)]

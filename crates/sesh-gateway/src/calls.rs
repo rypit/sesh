@@ -666,6 +666,7 @@ pub mod tests {
             notifier: crate::notify::Notifier::memory(),
             secrets: crate::secrets::SecretStore::memory(),
             admin_token: Some("admin-token".into()),
+            webui_jwt_secret: String::new(),
             google: Default::default(),
             refs: Default::default(),
             browser: Default::default(),

@@ -2,7 +2,8 @@
 #
 # Run through `sesh up`, which passes:
 #   --env-file $SESH_DATA_DIR/secrets.env   values used for interpolation only
-#   SESH_DATA_DIR, SESH_WEBUI_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY
+#   SESH_DATA_DIR, SESH_WEBUI_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY,
+#   SESH_WEBUI_CSP (Open WebUI's content-security policy, specs/018)
 # Each container receives only the variables listed for it.
 # Only open-webui, litellm and the gateway publish ports, all on loopback.
 # Executors (one per agent) come from the generated overlay `compose/generated.yaml`.
@@ -147,6 +148,30 @@ services:
       ENABLE_SIGNUP: "False"
       ENABLE_MEMORIES: "False"
       ENABLE_ADMIN_CHAT_ACCESS: "False"
+      # specs/018 (ADR 0025): Open WebUI's own ways out, pinned off. One
+      # table, webui::PINS, which `sesh doctor` checks against the running
+      # Open WebUI. ENABLE_PLUGINS also turns off Tools, Functions, tool
+      # servers and machines.
+      ENABLE_PLUGINS: "False"
+      ENABLE_TOOLS: "False"
+      ENABLE_FUNCTIONS: "False"
+      ENABLE_TOOL_SERVERS: "False"
+      TOOL_SERVER_CONNECTIONS: "[]"
+      MACHINE_CONNECTIONS: "[]"
+      ENABLE_CODE_EXECUTION: "False"
+      ENABLE_CODE_INTERPRETER: "False"
+      ENABLE_CHANNELS: "False"
+      ENABLE_AUTOMATIONS: "False"
+      ENABLE_AUTOMATION_WEBHOOKS: "False"
+      ENABLE_APPS: "False"
+      ENABLE_USER_WEBHOOKS: "False"
+      ENABLE_COMMUNITY_SHARING: "False"
+      USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
+      USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING: "False"
+      USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING: "False"
+      # A reply loads images, media and frames only from Open WebUI and the
+      # gateway's live window (specs/018 R5); `sesh up` computes it.
+      CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}
       # Model sources: the alias router (it lists only aliases) and, added
       # by the generated overlay, each agent runtime (specs/009).
       ENABLE_OLLAMA_API: "False"

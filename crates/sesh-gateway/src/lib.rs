@@ -153,6 +153,9 @@ pub struct Gateway {
     pub secrets: secrets::SecretStore,
     /// The operator's token for `/admin/*` on the approvals listener.
     pub admin_token: Option<String>,
+    /// The secret Open WebUI signs its user header with (specs/010 R2);
+    /// empty refuses every chat.
+    pub webui_jwt_secret: String,
     pub google: google::Google,
     pub refs: std::sync::Arc<refs::Refs>,
     /// The browser (specs/010): sessions, egress refusals, live grants.

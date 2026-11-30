@@ -206,6 +206,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         notifier,
         secrets,
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
+        webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
         google: Default::default(),
         refs: Default::default(),

@@ -14,9 +14,9 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// The version of sesh's own stored data (the gateway's database): the
 /// CLI applies steps up to it, and the gateway refuses anything newer
 /// (specs/017 research.md R6, ADR 0024). Step N is
-/// `deploy/postgres/steps/N.sql`; version 1 is the schema `gateway.sql`
-/// makes.
-pub const SCHEMA_VERSION: u32 = 1;
+/// `deploy/postgres/steps/N.sql`; `gateway.sql` always makes the newest
+/// schema. 2: the audit's `dropped` outcome (specs/018, ADR 0025).
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
