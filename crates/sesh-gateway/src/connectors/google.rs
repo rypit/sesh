@@ -524,6 +524,38 @@ impl super::Connector for Google {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        use crate::policy::*;
+        const ROWS: &[crate::policy::Policy] = &[
+            Policy {
+                action: "mail.send",
+                methods: &["send"],
+                scope: &[ScopeField {
+                    name: "recipient",
+                    kind: Kind::Address,
+                    source: Source::Args(&["to", "cc"]),
+                }],
+                default: Default::Ask,
+                standing: true,
+                repeat_safe: false,
+            },
+            allow("mail.draft", &["draft"]),
+            Policy {
+                action: "calendar.create",
+                methods: &["create"],
+                scope: &[ScopeField {
+                    name: "guest",
+                    kind: Kind::Address,
+                    source: Source::Args(&["guests"]),
+                }],
+                default: Default::Ask,
+                standing: true,
+                repeat_safe: false,
+            },
+        ];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         descriptors()
     }

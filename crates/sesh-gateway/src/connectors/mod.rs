@@ -52,6 +52,11 @@ pub trait Connector: Send + Sync {
     /// (specs/013 R1). No default: a connector declares each method.
     fn effects(&self) -> &'static [(&'static str, &'static str, Effect)];
 
+    /// The policy row of each action that changes something (specs/015
+    /// research.md R2): its scope, default, and whether standing rules are
+    /// offered. No default: every `Effect::Change` method is in one row.
+    fn policies(&self) -> &'static [crate::policy::Policy];
+
     /// Runs one method. Arguments are already validated against its schema.
     async fn call(&self, gw: &crate::Gateway, cx: &CallCx<'_>) -> Result<Value, String>;
 
@@ -305,6 +310,24 @@ impl Connector for TestConnectors {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        use crate::policy::*;
+        // A scope, so the stack tests exercise rules without Google.
+        const ROWS: &[crate::policy::Policy] = &[Policy {
+            action: "testgate.act",
+            methods: &["act"],
+            scope: &[ScopeField {
+                name: "note",
+                kind: Kind::Exact,
+                source: Source::Arg("note"),
+            }],
+            default: Default::Ask,
+            standing: true,
+            repeat_safe: false,
+        }];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         let gate = connector(
             "testgate",
@@ -543,6 +566,47 @@ mod display_tests {
 #[cfg(test)]
 mod registry_tests {
     use super::*;
+
+    #[test]
+    fn every_change_has_a_policy_row() {
+        // specs/015 FR-002: a change with no row fails here.
+        use crate::policy::Default as D;
+        for c in REGISTRY {
+            let descs = c.descriptors();
+            for (d, m, e) in c.effects() {
+                let rows: Vec<_> = c
+                    .policies()
+                    .iter()
+                    .filter(|p| crate::policy::row_for(std::slice::from_ref(p), d, m).is_some())
+                    .collect();
+                match e {
+                    Effect::Change => assert_eq!(rows.len(), 1, "{d}.{m}: rows {rows:?}"),
+                    Effect::Read => assert!(rows.is_empty(), "{d}.{m} is a read"),
+                }
+                let Some(row) = rows.first() else { continue };
+                // FR-003: the row's default is today's behaviour.
+                let gated = descs
+                    .iter()
+                    .find(|x| &x.name == d)
+                    .and_then(|x| x.methods.get(*m))
+                    .is_some_and(|x| x.requires_approval);
+                let want = match (gated, c.may_ask(m)) {
+                    (true, _) => D::Ask,
+                    (false, true) => D::AskDynamic,
+                    (false, false) => D::Allow,
+                };
+                assert_eq!(row.default, want, "{d}.{m}");
+                assert!(
+                    !row.standing || !row.scope.is_empty(),
+                    "{}: a standing row names its scope",
+                    row.action
+                );
+                assert!(row.action.starts_with(&format!("{d}.")), "{}", row.action);
+            }
+        }
+        let upload = crate::policy::row_for(of("browser").unwrap().policies(), "browser", "upload");
+        assert!(!upload.unwrap().standing, "FR-004: uploads always ask");
+    }
 
     #[test]
     fn every_descriptor_has_exactly_one_connector() {

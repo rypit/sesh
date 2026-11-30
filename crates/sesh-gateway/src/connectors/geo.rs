@@ -134,6 +134,11 @@ impl super::Connector for Geo {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        // Reads only: allowed, no rules (specs/015 research.md R2).
+        &[]
+    }
+
     fn descriptors(&self) -> Vec<sesh_core::ConnectorDescriptor> {
         vec![super::connector(
             "geo",

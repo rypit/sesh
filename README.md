@@ -69,7 +69,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 013 Review fixes ([`specs/013-review-fixes/`](specs/013-review-fixes/)): nothing changes without an audit record, an adversarial eval for every connector, and the production settings tested too
 - [x] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
 - [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
-- [ ] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
+- [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
 
 Planned, in no fixed order:
 

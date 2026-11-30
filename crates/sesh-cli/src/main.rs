@@ -15,6 +15,7 @@ mod host;
 mod infisical;
 mod init;
 mod memory;
+mod policy;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
 mod ntfy;
@@ -120,6 +121,11 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// List, make or revoke a person's standing rules (always allow, always deny).
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
+    },
     /// Manage users (each has their own approval topic and agents).
     User {
         #[command(subcommand)]
@@ -206,6 +212,49 @@ enum MemoryCommand {
         #[arg(long)]
         all: bool,
     },
+}
+
+/// A rule's action, owner, agent and scope (specs/015 contracts/admin-api.md).
+#[derive(clap::Args)]
+struct RuleArgs {
+    /// The action, such as mail.send, calendar.create, feeds.add,
+    /// browser.submit or browser.login.
+    action: String,
+    #[arg(long)]
+    owner: String,
+    /// One agent of the owner's; all their agents when left out.
+    #[arg(long)]
+    agent: Option<String>,
+    /// An address, or @domain (mail.send).
+    #[arg(long)]
+    recipient: Vec<String>,
+    /// An address, or @domain (calendar.create).
+    #[arg(long)]
+    guest: Vec<String>,
+    /// A host, or *.host (feeds.add, browser.submit, browser.login).
+    #[arg(long)]
+    site: Vec<String>,
+    #[arg(long, hide = true)]
+    note: Vec<String>,
+    /// Expire after this many days, like 30d.
+    #[arg(long)]
+    expires: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum PolicyCommand {
+    /// List the active rules, of one owner or everyone's (--all adds revoked and expired).
+    List {
+        owner: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Always allow a scope without asking.
+    Allow(RuleArgs),
+    /// Always refuse a scope without asking.
+    Deny(RuleArgs),
+    /// Revoke a rule: the next matching call asks again.
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]
@@ -465,6 +514,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{line}");
             }
         }
+        Command::Policy { command } => {
+            let http = UreqHttp::new(Duration::from_secs(15));
+            let lines = match command {
+                PolicyCommand::List { owner, all } => {
+                    policy::list(&dir, &http, owner.as_deref(), all)?
+                }
+                PolicyCommand::Allow(a) => vec![make_rule(&dir, &http, "allow", &a)?],
+                PolicyCommand::Deny(a) => vec![make_rule(&dir, &http, "deny", &a)?],
+                PolicyCommand::Revoke { id } => vec![policy::revoke(&dir, &http, &id)?],
+            };
+            for line in lines {
+                println!("{line}");
+            }
+        }
         Command::Memory { command } => {
             let http = UreqHttp::new(Duration::from_secs(15));
             let lines = match command {
@@ -631,4 +694,27 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn make_rule(
+    dir: &Path,
+    http: &dyn host::http::Http,
+    effect: &str,
+    a: &RuleArgs,
+) -> Result<String> {
+    policy::make(
+        dir,
+        http,
+        effect,
+        &a.action,
+        &a.owner,
+        a.agent.as_deref(),
+        &policy::ScopeArgs {
+            recipient: &a.recipient,
+            guest: &a.guest,
+            site: &a.site,
+            note: &a.note,
+        },
+        a.expires.as_deref(),
+    )
 }

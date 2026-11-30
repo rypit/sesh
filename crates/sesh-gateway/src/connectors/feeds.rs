@@ -781,6 +781,23 @@ impl super::Connector for Feeds {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        use crate::policy::*;
+        const ROWS: &[crate::policy::Policy] = &[Policy {
+            action: "feeds.add",
+            methods: &["add"],
+            scope: &[ScopeField {
+                name: "site",
+                kind: Kind::Host,
+                source: Source::UrlHost("url"),
+            }],
+            default: Default::Ask,
+            standing: true,
+            repeat_safe: false,
+        }];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }
