@@ -10,12 +10,12 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR `docs/decisions/0028-approvals-that-wait.md` (amends ADR 0007 and ADR 0018; research R1-R5); `approval_wait_secs` (default 60, 0-240) in `GatewaySettings` (`crates/sesh-core/src/lib.rs`) with its validation test; rmcp's `elicitation` feature in `Cargo.toml` (cargo-deny passes).
+- [x] T001 ADR `docs/decisions/0028-approvals-that-wait.md` (amends ADR 0007 and ADR 0018; research R1-R5); `approval_wait_secs` (default 60, 0-240) in `GatewaySettings` (`crates/sesh-core/src/lib.rs`) with its validation test; rmcp's `elicitation` feature in `Cargo.toml` (cargo-deny passes).
 
 ## Phase 2: Foundational
 
-- [ ] T002 Tests first, then in `crates/sesh-gateway/src/approvals/mod.rs`: `Store::undelivered(agent, at)` and `Store::deliver_notice(id, at)` (data-model.md), in memory and in Postgres; a `decided: Notify` on the `Gateway`, notified by every decision, finished run and sweep.
-- [ ] T003 Tests first, then `crates/sesh-gateway/src/approvals/wait.rs`: wait for a set of request ids until each is decided, the wait passes, or a cancellation token fires (research R1); returns each request as last read.
+- [x] T002 Tests first, then in `crates/sesh-gateway/src/approvals/mod.rs`: `Store::undelivered(agent, at)` and `Store::deliver_notice(id, at)` (data-model.md), in memory and in Postgres; a `decided: Notify` on the `Gateway`, notified by every decision, finished run and sweep.
+- [x] T003 Tests first, then `crates/sesh-gateway/src/approvals/wait.rs`: wait for a set of request ids until each is decided, the wait passes, or a cancellation token fires (research R1); returns each request as last read.
 
 ## Phase 3: User Story 1 - one request, one answer (P1)
 

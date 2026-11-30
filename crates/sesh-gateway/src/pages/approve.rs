@@ -353,6 +353,7 @@ pub(super) async fn decide_request(
             // If this fails, the request stays running, and the next start
             // marks its outcome unknown; it never runs again.
             let _ = gw.approvals.finish_run(&id, &o, hold).await;
+            gw.decided.notify_waiters();
             (
                 StatusCode::OK,
                 Json(json!({"state": "done", "outcome": o.kind, "message": o.text})),
@@ -360,6 +361,7 @@ pub(super) async fn decide_request(
                 .into_response()
         }
         Ok(Decided::Denied) => {
+            gw.decided.notify_waiters();
             audit(
                 &gw,
                 &agent,
@@ -412,6 +414,7 @@ pub(super) async fn decide_request(
             msg(StatusCode::CONFLICT, &format!("Already {state}."))
         }
         Ok(Decided::Gone) => {
+            gw.decided.notify_waiters();
             audit(
                 &gw,
                 &agent,

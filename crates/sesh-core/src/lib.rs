@@ -580,8 +580,18 @@ mod tests {
             ..GatewaySettings::default()
         };
         assert!(bad.validate().is_err(), "longer than a week");
+        // specs/021: the reply waits a minute by default, at most 4.
+        assert_eq!(s.approval_wait_secs, 60);
+        for (w, ok) in [(0, true), (240, true), (241, false)] {
+            let g = GatewaySettings {
+                approval_wait_secs: w,
+                ..GatewaySettings::default()
+            };
+            assert_eq!(g.validate().is_ok(), ok, "approval_wait_secs {w}");
+        }
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(old.approval_outcome_hold_secs, 86_400);
+        assert_eq!(old.approval_wait_secs, 60);
         assert_eq!(
             old.approval_ttl_secs, 900,
             "older gateway.toml files still load"
@@ -675,6 +685,10 @@ pub struct GatewaySettings {
     /// it, once (specs/012 FR-016).
     #[serde(default = "d_outcome_hold")]
     pub approval_outcome_hold_secs: u64,
+    /// How long an `execute` reply waits for the person to decide the
+    /// script's gated calls (specs/021): 0 turns the wait off.
+    #[serde(default = "d_approval_wait")]
+    pub approval_wait_secs: u64,
     /// Mail searches return at most this many (specs/005 data-model.md Limits).
     #[serde(default = "d_mail_max")]
     pub mail_results_max: u32,
@@ -942,6 +956,9 @@ fn d_people() -> String {
 fn d_approvals_base() -> String {
     "http://127.0.0.1:7002".into()
 }
+fn d_approval_wait() -> u64 {
+    60
+}
 fn d_approval_ttl() -> u64 {
     900
 }
@@ -1003,6 +1020,7 @@ impl Default for GatewaySettings {
             upstreams: Upstreams::default(),
             approvals_base_url: d_approvals_base(),
             approval_ttl_secs: d_approval_ttl(),
+            approval_wait_secs: d_approval_wait(),
             form_ttl_secs: d_form_ttl(),
             approvals_pending_max: d_pending_max(),
             approvals_per_hour: d_per_hour(),
@@ -1050,6 +1068,10 @@ impl GatewaySettings {
             bail!(
                 "gateway.approval_outcome_hold_secs must be at least approval_ttl_secs and at most a week"
             );
+        }
+        // specs/021 R6: the agent runtime waits up to 300 s for a reply.
+        if self.approval_wait_secs > 240 {
+            bail!("gateway.approval_wait_secs must be 0-240");
         }
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");

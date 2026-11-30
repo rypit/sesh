@@ -177,6 +177,9 @@ pub struct Gateway {
     pub miniflux: connectors::feeds::Miniflux,
     /// Approvals a running execution is waiting for, by execution id.
     pub pending: Mutex<std::collections::HashMap<String, Vec<approvals::Request>>>,
+    /// Woken whenever a request is decided, finishes running or expires,
+    /// so a waiting `execute` reply re-reads its requests (specs/021 R1).
+    pub decided: tokio::sync::Notify,
 }
 
 impl Gateway {
