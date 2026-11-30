@@ -37,10 +37,10 @@ None: the three stories touch separate code.
 
 **Independent test**: `sesh doctor` passes `webui-features` on a fresh stack and fails, naming it, when any pin is turned on.
 
-- [ ] T004 [P] [US2] Tests first, then `PINS` in `crates/sesh-cli/src/webui.rs` (data-model.md "Pin") and the reference list `crates/sesh-cli/src/webui/switches.txt`. Tests: every pin is set in `deploy/compose.yaml`'s `open-webui` environment with its value; every switch in the reference list is pinned or listed as left alone with a reason. Then add the pins to `deploy/compose.yaml`.
-- [ ] T005 [P] [US2] Tests first (`FakeHttp`), then in `crates/sesh-cli/src/webui.rs`: `sync` writes each model entry it grants (each agent with a runtime, and `agent-main`) through `/api/v1/models/model/update` with data-model.md "Model entry meta" and the same grants.
-- [ ] T006 [US2] Tests first (`FakeHttp`, one failing case per pin, per connection kind, per Tool, per model entry with built-in tools on, per sharing permission, for the policy, and for each unreadable endpoint), then the check in `crates/sesh-cli/src/doctor/webui.rs` per contracts/doctor.md, run by `run_with` in `crates/sesh-cli/src/doctor/mod.rs`. Add a `headers` field to `Reply` in `crates/sesh-cli/src/host/http.rs` (and `FakeHttp`) so the check can read the policy. Update the doctor's existing fakes so a healthy stack still passes.
-- [ ] T007 [US2] Stack test first, in `crates/sesh-cli/tests/stack/agent.rs` (`agent_stack`): `webui-features` passes after `sesh up`; turning Channels on through the admin API makes it fail naming `ENABLE_CHANNELS`, and restoring it passes; a chat through the relay whose request carries `tools` reaches the stub offering only the gateway's tools.
+- [x] T004 [P] [US2] Tests first, then `PINS` in `crates/sesh-cli/src/webui.rs` (data-model.md "Pin") and the reference list `crates/sesh-cli/src/webui/switches.txt`. Tests: every pin is set in `deploy/compose.yaml`'s `open-webui` environment with its value; every switch in the reference list is pinned or listed as left alone with a reason. Then add the pins to `deploy/compose.yaml`.
+- [x] T005 [P] [US2] Tests first (`FakeHttp`), then in `crates/sesh-cli/src/webui.rs`: `sync` writes each model entry it grants (each agent with a runtime, and `agent-main`) through `/api/v1/models/model/update` with data-model.md "Model entry meta" and the same grants.
+- [x] T006 [US2] Tests first (`FakeHttp`, one failing case per pin, per connection kind, per Tool, per model entry with built-in tools on, per sharing permission, for the policy, and for each unreadable endpoint), then the check in `crates/sesh-cli/src/doctor/webui.rs` per contracts/doctor.md, run by `run_with` in `crates/sesh-cli/src/doctor/mod.rs`. Add a `headers` field to `Reply` in `crates/sesh-cli/src/host/http.rs` (and `FakeHttp`) so the check can read the policy. Update the doctor's existing fakes so a healthy stack still passes.
+- [x] T007 [US2] Stack test first, in `crates/sesh-cli/tests/stack/agent.rs` (`agent_stack`): `webui-features` passes after `sesh up`; turning Channels on through the admin API makes it fail naming `ENABLE_CHANNELS`, and restoring it passes; a chat through the relay whose request carries `tools` reaches the stub offering only the gateway's tools.
 
 ## Phase 5: User Story 3 - a reply can't leak data through an image (P1)
 
@@ -48,13 +48,13 @@ None: the three stories touch separate code.
 
 **Independent test**: Open WebUI serves the policy; quickstart.md step 5 by hand.
 
-- [ ] T008 [US3] Tests first, then `content_security_policy(approvals_base_url)` in `crates/sesh-cli/src/webui.rs` (research R5: the approvals origin, not its path), passed to Compose as `SESH_WEBUI_CSP` by `compose_for` in `crates/sesh-cli/src/main.rs`, and set as `CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}` in `deploy/compose.yaml`. Add `SESH_WEBUI_CSP` to the known Compose variables in `crates/sesh-cli/src/secrets.rs`.
-- [ ] T009 [US3] Stack step in `agent_stack`: Open WebUI's `/` carries exactly the policy (the doctor's policy item from T006 covers it in every run).
+- [x] T008 [US3] Tests first, then `content_security_policy(approvals_base_url)` in `crates/sesh-cli/src/webui.rs` (research R5: the approvals origin, not its path), passed to Compose as `SESH_WEBUI_CSP` by `compose_for` in `crates/sesh-cli/src/main.rs`, and set as `CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}` in `deploy/compose.yaml`. Add `SESH_WEBUI_CSP` to the known Compose variables in `crates/sesh-cli/src/secrets.rs`.
+- [x] T009 [US3] Stack step in `agent_stack`: Open WebUI's `/` carries exactly the policy (the doctor's policy item from T006 covers it in every run).
 
 ## Phase 6: Polish
 
-- [ ] T010 Update `docs/architecture/solutions-architecture.md` (the Open WebUI row's key configuration, the security model's note on the relay) and `AGENTS.md` (one line: the relay passes only plain replies; Open WebUI's ways out are pinned in `webui::PINS`). Diagram unchanged.
-- [ ] T011 Bring research.md R5/R6, contracts/doctor.md and spec FR-007 in line with what was built (the policy as a Compose variable; skill sharing checked as permissions, since the admin can't list other people's skills).
+- [x] T010 Update `docs/architecture/solutions-architecture.md` (the Open WebUI row's key configuration, the security model's note on the relay) and `AGENTS.md` (one line: the relay passes only plain replies; Open WebUI's ways out are pinned in `webui::PINS`). Diagram unchanged.
+- [x] T011 Bring research.md R5/R6, contracts/doctor.md and spec FR-007 in line with what was built (the policy as a Compose variable; skill sharing checked as permissions, since the admin can't list other people's skills).
 - [ ] T012 `make check`; then `make stack-test STACK_TESTS=agent_stack` where Docker is available.
 
 ## Dependencies

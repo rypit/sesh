@@ -39,7 +39,7 @@
 
 **Testing**: unit tests in `sesh-gateway` (the reducer, the request
 stripper, a hermetic relay test with a fake upstream) and `sesh-cli`
-(pins against Compose, the overlay's policy, the doctor check against
+(pins against Compose, the policy, the doctor check against
 `FakeHttp`, the model-entry update); `agent_stack` extended (R7).
 
 **Target Platform**: the home server's stack.
@@ -57,7 +57,7 @@ latency beyond that.
 - **No content in the audit** (ADR 0016): kinds and counts only.
 
 **Scale/Scope**: 1 reducer and 1 request filter in the relay; 1 table
-of about 18 pins; 1 model-entry function; 1 overlay change; 1 doctor
+of 17 pins; 1 model-entry function; 1 Compose variable; 1 doctor
 check; Compose settings; 1 ADR; architecture doc rows.
 
 ## Constitution Check
@@ -103,7 +103,7 @@ crates/sesh-gateway/src/
 crates/sesh-cli/src/
 ├── webui.rs              # PINS; model entry meta (builtin tools off)
 ├── webui/switches.txt    # new: reference copy of the v0.13.5 switches
-├── up/compose.rs         # overlay always writes open-webui's policy
+├── main.rs               # passes the policy to Compose (SESH_WEBUI_CSP)
 ├── up/mod.rs             # calls the model-entry update
 └── doctor/webui.rs       # new: the webui-features check
 

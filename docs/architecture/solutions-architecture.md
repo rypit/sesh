@@ -95,7 +95,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main` |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0024) |
 | Telegram | Channels | Convenience chat channel | Telegram bot per agent | Hermes gateway | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Hermes | Agents | Agent runtime for each user's agents | Hermes Agent | Container per profile | Built-in terminal, file and web tools off; gateway is the only MCP tool; skills in git |
@@ -286,6 +286,11 @@ Household: no shared agent, account, memory, document, feed or topic.
 - **Model list:** `sesh up` grants each agent to its owner's account and
   `agent-main` to everyone. The list is a convenience; the relay is the
   boundary.
+- **What reaches the chat:** the relay forwards a runtime's reply as a
+  plain reply only (text, reasoning, finish reason, usage, error), and
+  Open WebUI's tools never reach a runtime. Events, tool calls, model
+  switches, images and annotations are dropped and audited by kind, so
+  only the gateway can put anything but text into a chat (ADR 0024).
 - **Sharing** between people, if it ever comes, is an explicit grant
   from one person to another, never a shared owner.
 

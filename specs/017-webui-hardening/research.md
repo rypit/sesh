@@ -92,6 +92,7 @@ web search and more (`tools/builtin.py`; categories in `utils/tools.py`).
 = false; `TOOL_SERVER_CONNECTIONS`, `MACHINE_CONNECTIONS` = `[]`;
 `ENABLE_CODE_EXECUTION`, `ENABLE_CODE_INTERPRETER`, `ENABLE_CHANNELS`,
 `ENABLE_AUTOMATIONS`, `ENABLE_AUTOMATION_WEBHOOKS`, `ENABLE_APPS`,
+`ENABLE_USER_WEBHOOKS` (chat events to any address),
 `ENABLE_COMMUNITY_SHARING` = false; and the user permissions
 `USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS`,
 `USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING`,
@@ -153,8 +154,10 @@ frame-src 'self' <approvals origin>; object-src 'none'
 
 `<approvals origin>` is the scheme, host and port of the gateway's
 `approvals_base_url`. Because it depends on the install, `sesh up`
-writes the policy into the generated overlay, which now always has an
-`open-webui` block. It covers `agent-main` too, which no relay sees.
+computes it and passes it to Compose as `SESH_WEBUI_CSP`, which
+`deploy/compose.yaml` sets as Open WebUI's `CONTENT_SECURITY_POLICY`
+(required: Compose refuses to start without it). It covers `agent-main`
+too, which no relay sees.
 
 **Rationale.** The browser enforces it whatever the markup, encoding or
 chunking, for every model.
@@ -177,12 +180,14 @@ show. Links still work, on a click.
 - `GET /api/config`: each pinned feature flag;
 - `GET /api/v1/configs/tool_servers` and `GET /api/v1/configs/machines`:
   both empty;
-- `GET /api/v1/tools/` and `GET /api/v1/functions/`: no rows. With plugins
-  off these may answer 404; that counts as none **only** when
-  `/api/config` also reports the feature off;
+- `GET /api/v1/tools/`: no rows. (Functions aren't listed: their list is
+  always empty while Functions are off, which `/api/config` reports.)
 - each sesh model entry (`GET /api/v1/models/model?id=…`): built-in tools
   off;
-- `GET /api/v1/skills/list`: no skill granted to anyone but its owner;
+- `GET /api/v1/users/default/permissions`: Tools access and skill
+  sharing off. The admin can't list other people's skills (with
+  `BYPASS_ADMIN_ACCESS_CONTROL=False`, as sesh runs it), so the check is
+  that nobody may share one, not that none is shared;
 - `GET /`: the `Content-Security-Policy` header equals what `sesh up`
   wrote.
 
@@ -197,9 +202,9 @@ failure that names it (spec FR-008).
   server in the test) emitting every kind, checking the bytes Open WebUI
   would get and the audit rows.
 - **Unit (sesh-cli):** `PINS` against `deploy/compose.yaml`; the
-  reference list against `PINS`; the overlay's policy for a few
-  `approvals_base_url` values; `webui-features` against `FakeHttp`, one
-  failing case per pin, connection, Tool, Function, shared skill, model
+  reference list against `PINS`; the policy for a few
+  `approvals_base_url` values; `webui-features` against fixed readings, one
+  failing case per pin, connection, Tool, sharing permission, model
   entry and policy; the model-entry update.
 - **Stack (`agent_stack`, extended):** after `sesh up`, `webui-features`
   passes and Open WebUI serves the policy; turning channels on through

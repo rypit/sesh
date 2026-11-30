@@ -135,9 +135,9 @@ doctor` fail with a message naming it.
 2. **Given** a running stack, **When** the admin runs `sesh doctor`,
    **Then** a check reports each pinned feature as off, and passes.
 3. **Given** the admin adds a tool server, a machine or terminal
-   connection, a Tool or a Function through Open WebUI's admin
-   settings, **When** they run `sesh doctor`, **Then** the check fails
-   and names what was added.
+   connection or a Tool through Open WebUI's admin settings (Functions
+   can't be added or run while they're off), **When** they run `sesh
+   doctor`, **Then** the check fails and names what was added.
 4. **Given** a pinned switch is turned back on in Open WebUI's
    environment, **When** the admin runs `sesh doctor`, **Then** the
    check fails and names the switch.
@@ -253,8 +253,8 @@ canary receives no request. The same holds for a chat with `agent-main`
 - **FR-007**: `sesh doctor` MUST have a check that reads Open WebUI's
   running configuration as the admin and fails, naming each, when any
   pinned switch is on, any tool server or machine or terminal connection
-  exists, any Tool or Function exists, a sesh model entry has built-in
-  skill tools on, or a skill is shared beyond its owner.
+  exists, any Tool exists, a sesh model entry has built-in tools on, or
+  people may share skills.
 - **FR-008**: The check MUST fail, not pass, when it can't read a value
   it expects (Open WebUI unreachable, or a switch missing after an
   upgrade).
@@ -274,11 +274,13 @@ canary receives no request. The same holds for a chat with `agent-main`
 
 - **FR-012**: Each guarantee MUST have a negative test: a runtime
   emitting each event type has it dropped (US1); `sesh doctor` fails for
-  each pinned switch turned on and for an added connection, Tool,
-  Function, shared skill or model entry with skill tools on, and a
-  request carrying Open WebUI's tools reaches the runtime without them
-  (US2); an outside image in a rendered reply makes no request
-  to a canary (US3).
+  each pinned switch turned on and for an added connection, Tool or
+  model entry with built-in tools on, and a request carrying Open
+  WebUI's tools reaches the runtime without them (US2); Open WebUI
+  serves the policy, and `sesh doctor` fails without it (US3). That a
+  browser enforces the policy is checked by hand once per Open WebUI
+  upgrade (quickstart.md), since the stack tests have no browser on
+  Open WebUI.
 
 ### Key Entities
 
@@ -305,8 +307,7 @@ canary receives no request. The same holds for a chat with `agent-main`
   channels or automations.
 - **SC-003**: `sesh doctor` fails for 100% of the pinned switches when
   each is turned on in turn, and for each added tool server, machine
-  connection, Tool or Function, shared skill, or model entry with skill
-  tools on.
+  connection or Tool, and each model entry with built-in tools on.
 - **SC-004**: Rendering a reply that holds an outside image sends 0
   requests to that image's address, for agents and for `agent-main`.
 - **SC-005**: The existing stack tests for chat, the live browser window

@@ -303,6 +303,11 @@ fn compose_for(dir: &Path) -> Result<DockerCompose> {
             "SESH_ROUTER_PORT".to_string(),
             config.ports.router.to_string(),
         ),
+        // specs/017 R5: depends on where the gateway's live window is.
+        (
+            "SESH_WEBUI_CSP".to_string(),
+            webui::content_security_policy(&config.gateway.approvals_base_url),
+        ),
     ];
     for var in [
         "SESH_GATEWAY_PORT",

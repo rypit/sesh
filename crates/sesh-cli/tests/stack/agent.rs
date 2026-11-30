@@ -10,16 +10,26 @@ pub(crate) const BEN_AGENT: &str = "ben-agent";
 /// container, as Open WebUI sends it: the runtime's key and a signed user
 /// header for `sub`. Returns the HTTP status and the body.
 pub(crate) fn relay_chat(stack: &Stack, agent: &str, sub: &str, text: &str) -> (u16, String) {
+    relay_chat_body(
+        stack,
+        agent,
+        sub,
+        json!({"model": agent, "stream": false,
+            "messages": [{"role": "user", "content": text}]}),
+    )
+}
+
+/// [`relay_chat`] with the whole request body.
+pub(crate) fn relay_chat_body(stack: &Stack, agent: &str, sub: &str, req: Value) -> (u16, String) {
     let key = stack.secret(&format!(
         "AGENT_{}_API_KEY",
         agent.to_ascii_uppercase().replace('-', "_")
     ));
     let jwt = super::browser::webui_jwt(&stack.secret("WEBUI_JWT_SECRET"), sub);
-    let req = json!({"model": agent, "stream": false,
-        "messages": [{"role": "user", "content": text}]})
-    .to_string()
-    // Inside single quotes in the shell.
-    .replace('\'', "'\\''");
+    let req = req
+        .to_string()
+        // Inside single quotes in the shell.
+        .replace('\'', "'\\''");
     let (_, out) = stack.bash_in(
         "open-webui",
         &format!(
@@ -195,6 +205,58 @@ pub(crate) fn agent_stack() {
 
     assert_eq!(status_of(&checks, "webui-links"), "pass", "{checks}");
 
+    // specs/017 US2, US3: Open WebUI's own ways out are off, sesh's model
+    // entries have no built-in tools, and its pages carry the policy.
+    assert_eq!(status_of(&checks, "webui-features"), "pass", "{checks}");
+    let page = agent().get(&format!("{WEBUI}/")).call().unwrap();
+    assert_eq!(
+        page.headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some(
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://127.0.0.1:7002; object-src 'none'"
+        ),
+        "US3: Open WebUI's policy"
+    );
+    // A setting turned back on in the admin settings fails the doctor by
+    // name (FR-007), until it's restored.
+    let admin_token = stack.webui_admin();
+    let (s, cfg) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/auths/admin/config"),
+        Some(&admin_token),
+        None,
+    );
+    assert_eq!(s, 200, "{cfg}");
+    let mut on = cfg.clone();
+    on["ENABLE_CHANNELS"] = json!(true);
+    let (s, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/v1/auths/admin/config"),
+        Some(&admin_token),
+        Some(on),
+    );
+    assert_eq!(s, 200, "{body}");
+    let (ok, after) = stack.doctor();
+    assert!(!ok, "channels on passed the doctor: {after}");
+    let detail = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "webui-features")
+        .map(|c| c["detail"].to_string())
+        .unwrap();
+    assert!(detail.contains("ENABLE_CHANNELS is on"), "{detail}");
+    let (s, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/v1/auths/admin/config"),
+        Some(&admin_token),
+        Some(cfg),
+    );
+    assert_eq!(s, 200, "{body}");
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-features"), "pass", "{checks}");
+
     // US1 (FR-006; specs/016 FR-005, SC-002): each person sees their own
     // agent and agent-main. The admin's list shows the entries `sesh up`
     // made as the admin (Open WebUI shows a creator its own entries); the
@@ -210,6 +272,27 @@ pub(crate) fn agent_stack() {
     assert!(
         webui_chat(&ben, BEN_AGENT, "[agent:search] the varden beacon?").contains("Varden"),
         "SC-001: ben chats with his own"
+    );
+    // specs/017 FR-006b: tools Open WebUI offers in a request never reach
+    // the runtime; it is offered the gateway's only.
+    let (code, body) = relay_chat_body(
+        &stack,
+        BEN_AGENT,
+        &stack.webui_id("ben"),
+        json!({"model": BEN_AGENT, "stream": false,
+            "messages": [{"role": "user", "content": "[agent:search] the varden beacon?"}],
+            "tools": [{"type": "function", "function": {"name": "create_skill",
+                "parameters": {"type": "object", "properties": {}}}}],
+            "tool_choice": "auto"}),
+    );
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("Varden"), "{body}");
+    assert!(
+        stack
+            .stub_requests()
+            .iter()
+            .all(|r| !r["tools"].to_string().contains("create_skill")),
+        "Open WebUI's tool reached the runtime's model"
     );
 
     // specs/016 US1 (FR-003, SC-001, SC-003): another person, or the

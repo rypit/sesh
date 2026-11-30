@@ -16,12 +16,14 @@ mod connectors;
 mod isolation;
 mod links;
 mod network;
+mod webui;
 
 use agents::*;
 use connectors::*;
 use isolation::*;
 use links::*;
 use network::*;
+use webui::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -149,6 +151,11 @@ pub fn run_with(
     checks.push(unfinished_check(compose));
     checks.push(isolation_check(compose));
     checks.push(network_check_with(config, compose, runtimes, browsers));
+    // specs/017: Open WebUI's ways out, its model entries and its policy.
+    let models: Vec<String> = std::iter::once(crate::webui::PLAIN_MODEL.to_string())
+        .chain(runtimes.iter().cloned())
+        .collect();
+    checks.push(webui_check(config, secrets, http, &models));
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
@@ -353,6 +360,8 @@ mod tests {
         };
         let mut s = Secrets::default();
         s.set("WEBUI_ROUTER_KEY", "sk-client");
+        s.set(secrets::WEBUI_ADMIN_EMAIL, "admin@sesh.test");
+        s.set("WEBUI_ADMIN_PASSWORD", "pw");
         (config, s)
     }
 
@@ -455,6 +464,12 @@ mod tests {
 
     fn good_router(tools: bool) -> FakeHttp {
         FakeHttp::new(move |method, url, body| {
+            // specs/017: a pinned Open WebUI on its own port.
+            if url.starts_with("http://127.0.0.1:3000/")
+                && let Some(r) = webui::tests::pinned_webui(method, url)
+            {
+                return r;
+            }
             if url.ends_with("/admin/credentials") {
                 return (
                     200,
@@ -476,6 +491,12 @@ mod tests {
                 (200, json!({"choices": [{"message": {"content": "ok"}}]}))
             }
         })
+        .with_header(
+            "content-security-policy",
+            &crate::webui::content_security_policy(
+                &sesh_core::GatewaySettings::default().approvals_base_url,
+            ),
+        )
     }
 
     fn status(checks: &[Check], id: &str) -> Status {

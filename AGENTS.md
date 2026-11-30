@@ -107,5 +107,11 @@ the gateway over CDP from `crates/sesh-gateway/src/browser/`; the
 browser container (`deploy/browser.Dockerfile`, `sesh-browser:dev`)
 reaches the web only through the gateway's egress proxy, and Open WebUI
 reaches agent runtimes only through the gateway's chat listener, which
-adds the live browser window. `sesh browser login <owner> <site>` prints
+adds the live browser window. The relay passes a runtime's reply on as a
+plain reply only and strips Open WebUI's tools from requests
+(`relay/reply.rs`; feature 017, ADR 0024). Open WebUI's own ways out
+(plugins, tool servers, machines, code execution, automations, channels,
+sharing) are pinned off in `webui::PINS`, which `deploy/compose.yaml`
+follows and `sesh doctor`'s `webui-features` checks; add a new Open WebUI
+switch there, and to `webui/switches.txt`, on every upgrade. `sesh browser login <owner> <site>` prints
 a one-time form for a site login.

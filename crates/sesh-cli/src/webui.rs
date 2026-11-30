@@ -53,6 +53,17 @@ pub fn list_users(http: &dyn Http, base: &str, token: &str) -> Result<Vec<Accoun
     Ok(out)
 }
 
+/// Open WebUI's access grants for `readers`.
+fn grants(readers: &Readers) -> Vec<Value> {
+    let grant =
+        |id: &str| json!({"principal_type": "user", "principal_id": id, "permission": "read"});
+    match readers {
+        Readers::Everyone => vec![grant("*")],
+        Readers::Account(id) => vec![grant(id)],
+        Readers::Nobody => vec![],
+    }
+}
+
 /// Replaces who may see `model`.
 pub fn set_model_grants(
     http: &dyn Http,
@@ -61,13 +72,7 @@ pub fn set_model_grants(
     model: &str,
     readers: &Readers,
 ) -> Result<()> {
-    let grant =
-        |id: &str| json!({"principal_type": "user", "principal_id": id, "permission": "read"});
-    let grants: Vec<Value> = match readers {
-        Readers::Everyone => vec![grant("*")],
-        Readers::Account(id) => vec![grant(id)],
-        Readers::Nobody => vec![],
-    };
+    let grants = grants(readers);
     let r = http.post(
         &format!("{base}/api/v1/models/model/access/update"),
         Some(token),
@@ -123,14 +128,14 @@ pub fn sync(
     let token = sign_in(http, base, admin.0, admin.1)?;
     let accounts = list_users(http, base, &token)?;
     let (changed, mut lines) = resolve(users, &accounts);
-    set_model_grants(http, base, &token, PLAIN_MODEL, &Readers::Everyone)?;
+    set_model_entry(http, base, &token, PLAIN_MODEL, &Readers::Everyone)?;
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let owner = users.get(&a.owner);
         let readers = match owner.and_then(|u| u.webui_id.clone()) {
             Some(id) => Readers::Account(id),
             None => Readers::Nobody,
         };
-        set_model_grants(http, base, &token, &a.name, &readers)?;
+        set_model_entry(http, base, &token, &a.name, &readers)?;
         match owner {
             Some(u) if u.webui_id.is_some() => {}
             Some(u) => lines.push(match &u.email {
@@ -172,6 +177,8 @@ pub const SYNC_FRESH_SECS: u64 = 600;
 /// with a runtime each user owns.
 pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
     let mut s = toml::to_string(users).unwrap_or_default();
+    // What each entry is written with (specs/017): a change re-syncs.
+    s.push_str(&entry_meta().to_string());
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         s.push_str(&format!("\n{}={}", a.name, a.owner));
     }
@@ -252,6 +259,304 @@ pub fn change_admin_password(
     Ok(())
 }
 
+/// Where `sesh doctor` reads a pinned setting back (specs/017 R6).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    /// A flag under `features` in `/api/config`.
+    Feature(&'static str),
+    /// A default user permission, `section.key`, from
+    /// `/api/v1/users/default/permissions`.
+    Permission(&'static str),
+    /// A connection list: the admin endpoint and its key.
+    Connections(&'static str, &'static str),
+}
+
+/// One Open WebUI setting sesh pins (specs/017 data-model.md "Pin").
+#[derive(Debug, Clone, Copy)]
+pub struct Pin {
+    pub env: &'static str,
+    pub value: &'static str,
+    pub source: Source,
+    pub principle: &'static str,
+    pub reason: &'static str,
+}
+
+const fn pin(
+    env: &'static str,
+    value: &'static str,
+    source: Source,
+    principle: &'static str,
+    reason: &'static str,
+) -> Pin {
+    Pin {
+        env,
+        value,
+        source,
+        principle,
+        reason,
+    }
+}
+
+/// Every Open WebUI v0.13.5 setting sesh pins off (specs/017 research.md
+/// R3, ADR 0024). `deploy/compose.yaml` sets each; `sesh doctor` reads
+/// each back from the running Open WebUI.
+pub const PINS: &[Pin] = &[
+    pin(
+        "ENABLE_PLUGINS",
+        "False",
+        Source::Feature("enable_plugins"),
+        "II",
+        "plugins (Tools, Functions, tool servers, machines) run outside the gateway",
+    ),
+    pin(
+        "ENABLE_TOOLS",
+        "False",
+        Source::Feature("enable_tools"),
+        "VI",
+        "Tools are code stored in Open WebUI's database",
+    ),
+    pin(
+        "ENABLE_FUNCTIONS",
+        "False",
+        Source::Feature("enable_functions"),
+        "VI",
+        "Functions are code stored in Open WebUI's database",
+    ),
+    pin(
+        "ENABLE_TOOL_SERVERS",
+        "False",
+        Source::Feature("enable_tool_servers"),
+        "II",
+        "tool servers and machines are routes around the gateway",
+    ),
+    pin(
+        "TOOL_SERVER_CONNECTIONS",
+        "[]",
+        Source::Connections("/api/v1/configs/tool_servers", "TOOL_SERVER_CONNECTIONS"),
+        "II",
+        "a tool server is a route around the gateway",
+    ),
+    pin(
+        "MACHINE_CONNECTIONS",
+        "[]",
+        Source::Connections("/api/v1/configs/machines", "MACHINE_CONNECTIONS"),
+        "II",
+        "a machine or Open Terminal server gives models a shell",
+    ),
+    pin(
+        "ENABLE_CODE_EXECUTION",
+        "False",
+        Source::Feature("enable_code_execution"),
+        "II",
+        "code execution runs model-written code outside the executor",
+    ),
+    pin(
+        "ENABLE_CODE_INTERPRETER",
+        "False",
+        Source::Feature("enable_code_interpreter"),
+        "II",
+        "the code interpreter runs model-written code outside the executor",
+    ),
+    pin(
+        "ENABLE_CHANNELS",
+        "False",
+        Source::Feature("enable_channels"),
+        "IV",
+        "channels are shared between people",
+    ),
+    pin(
+        "ENABLE_AUTOMATIONS",
+        "False",
+        Source::Feature("enable_automations"),
+        "VI",
+        "automations run prompts on a schedule outside the gateway",
+    ),
+    pin(
+        "ENABLE_AUTOMATION_WEBHOOKS",
+        "False",
+        Source::Feature("enable_automation_webhooks"),
+        "II",
+        "automation webhooks let outside services start chats",
+    ),
+    pin(
+        "ENABLE_APPS",
+        "False",
+        Source::Feature("enable_apps"),
+        "II",
+        "apps run third-party code in chats",
+    ),
+    pin(
+        "ENABLE_USER_WEBHOOKS",
+        "False",
+        Source::Feature("enable_user_webhooks"),
+        "VII",
+        "user webhooks send chat events to any address",
+    ),
+    pin(
+        "ENABLE_COMMUNITY_SHARING",
+        "False",
+        Source::Feature("enable_community_sharing"),
+        "VII",
+        "community sharing sends chats to an outside site",
+    ),
+    pin(
+        "USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS",
+        "False",
+        Source::Permission("workspace.tools"),
+        "VI",
+        "people could write Tools, which are code",
+    ),
+    pin(
+        "USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING",
+        "False",
+        Source::Permission("sharing.skills"),
+        "IV",
+        "a shared skill reaches another person's agent",
+    ),
+    pin(
+        "USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING",
+        "False",
+        Source::Permission("sharing.public_skills"),
+        "IV",
+        "a public skill reaches everyone's agents",
+    ),
+];
+
+/// Open WebUI v0.13.5's built-in tool categories (`utils/tools.py`).
+pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
+    "automations",
+    "calendar",
+    "channels",
+    "chats",
+    "code_interpreter",
+    "files",
+    "image_generation",
+    "knowledge",
+    "memory",
+    "notes",
+    "notifications",
+    "skills",
+    "subagents",
+    "tasks",
+    "time",
+    "tools",
+    "user_input",
+    "users",
+    "video_generation",
+    "visualizations",
+    "web_search",
+];
+
+/// The `meta` of every model entry sesh makes (specs/017 R4): no built-in
+/// tools, so no model can write a skill or an automation. A person's own
+/// skills still reach the model, as text.
+pub fn entry_meta() -> Value {
+    let cats: serde_json::Map<String, Value> = BUILTIN_TOOL_CATEGORIES
+        .iter()
+        .map(|c| (c.to_string(), json!(false)))
+        .collect();
+    json!({"capabilities": {"builtin_tools": false}, "builtinTools": cats})
+}
+
+/// Whether a model entry's meta has every built-in tool off.
+pub fn builtin_tools_off(meta: &Value) -> bool {
+    meta.pointer("/capabilities/builtin_tools") == Some(&json!(false))
+        && BUILTIN_TOOL_CATEGORIES
+            .iter()
+            .all(|c| meta["builtinTools"][c] == json!(false))
+}
+
+/// Shows `model` to `readers` and turns its built-in tools off.
+pub fn set_model_entry(
+    http: &dyn Http,
+    base: &str,
+    token: &str,
+    model: &str,
+    readers: &Readers,
+) -> Result<()> {
+    // Creates the entry when Open WebUI has none yet.
+    set_model_grants(http, base, token, model, readers)?;
+    let r = http.post(
+        &format!("{base}/api/v1/models/model/update"),
+        Some(token),
+        &json!({"id": model, "name": model, "meta": entry_meta(), "params": {},
+                "access_grants": grants(readers)}),
+    )?;
+    if r.status != 200 {
+        bail!(
+            "Open WebUI refused to turn off {model}'s built-in tools ({})",
+            r.status
+        );
+    }
+    Ok(())
+}
+
+/// What the running Open WebUI reports about its pinned settings, read as
+/// the admin (specs/017 R6). `None` for what it wouldn't say.
+#[derive(Debug, Clone)]
+pub struct Features {
+    /// `/api/config`, with its `features`.
+    pub config: Value,
+    /// The default user permissions.
+    pub permissions: Value,
+    /// Each connection list, by its key.
+    pub connections: Value,
+    pub tools: Option<Value>,
+    /// Each of sesh's model entries and its `meta`, if it has an entry.
+    pub models: Vec<(String, Option<Value>)>,
+    /// The `content-security-policy` header on Open WebUI's page.
+    pub policy: Option<String>,
+}
+
+/// Reads [`Features`] from the running Open WebUI.
+pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> Result<Features> {
+    let get = |path: &str| -> Result<Value> {
+        let r = http.get(&format!("{base}{path}"), Some(token))?;
+        if r.status != 200 {
+            bail!("{path} answered {}", r.status);
+        }
+        Ok(r.body)
+    };
+    let config = get("/api/config")?;
+    let permissions = get("/api/v1/users/default/permissions")?;
+    let mut connections = serde_json::Map::new();
+    for p in PINS {
+        if let Source::Connections(path, key) = p.source
+            && let Some(v) = get(path)?.get(key)
+        {
+            connections.insert(key.to_string(), v.clone());
+        }
+    }
+    let tools = get("/api/v1/tools/").ok();
+    let mut entries = vec![];
+    for m in models {
+        let r = http.get(&format!("{base}/api/v1/models/model?id={m}"), Some(token))?;
+        let meta = (r.status == 200 && r.body.is_object()).then(|| r.body["meta"].clone());
+        entries.push((m.clone(), meta));
+    }
+    let page = http.get(&format!("{base}/"), None)?;
+    Ok(Features {
+        config,
+        permissions,
+        connections: Value::Object(connections),
+        tools,
+        models: entries,
+        policy: page.header("content-security-policy").map(String::from),
+    })
+}
+
+/// Open WebUI's content-security policy (specs/017 R5): a reply can load
+/// images, media and frames only from Open WebUI itself and the gateway's
+/// live window, at the origin of `approvals_base_url`.
+pub fn content_security_policy(approvals_base_url: &str) -> String {
+    let url = approvals_base_url.trim();
+    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    format!(
+        "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' {scheme}://{host}; object-src 'none'"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +588,17 @@ mod tests {
             }
             if url.ends_with("/model/access/update") {
                 grants.borrow_mut().push(body.unwrap().clone());
+                return (200, json!({}));
+            }
+            if url.ends_with("/model/update") {
+                let b = body.unwrap();
+                // specs/017 R4: the same grants, built-in tools off.
+                assert!(builtin_tools_off(&b["meta"]), "{b}");
+                let last = grants.borrow().last().cloned().unwrap();
+                assert_eq!(
+                    (&b["id"], &b["access_grants"]),
+                    (&last["id"], &last["access_grants"])
+                );
                 return (200, json!({}));
             }
             (404, json!({}))
@@ -464,5 +780,125 @@ mod tests {
             "{e}"
         );
         assert!(!e.to_string().contains("wrong"), "no value in the error");
+    }
+
+    #[test]
+    fn the_policy_names_only_the_gateways_origin() {
+        let p = content_security_policy("http://sesh.tail1234.ts.net:7002/");
+        assert_eq!(
+            p,
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://sesh.tail1234.ts.net:7002; object-src 'none'"
+        );
+        assert!(
+            content_security_policy("https://h/base/path?x#y")
+                .contains("frame-src 'self' https://h;")
+        );
+        assert!(
+            !p.contains("default-src"),
+            "Open WebUI's own scripts are untouched"
+        );
+    }
+
+    #[test]
+    fn entries_have_every_built_in_tool_off() {
+        assert!(builtin_tools_off(&entry_meta()));
+        let mut m = entry_meta();
+        m["builtinTools"]["skills"] = json!(true);
+        assert!(!builtin_tools_off(&m), "one category on");
+        assert!(
+            !builtin_tools_off(&json!({})),
+            "Open WebUI's defaults are on"
+        );
+    }
+
+    /// The `open-webui` service's environment in `deploy/compose.yaml`.
+    fn webui_env() -> Vec<(String, String)> {
+        let yaml = crate::up::compose::COMPOSE_YAML;
+        let start = yaml.find("\n  open-webui:\n").expect("open-webui service");
+        let mut out = vec![];
+        let mut in_env = false;
+        for line in yaml[start + 1..].lines().skip(1) {
+            if line.starts_with("  ") && !line.starts_with("   ") {
+                break;
+            }
+            if line.trim() == "environment:" {
+                in_env = true;
+                continue;
+            }
+            if in_env {
+                if !line.starts_with("      ") {
+                    in_env = false;
+                    continue;
+                }
+                if let Some((k, v)) = line.trim().split_once(':') {
+                    out.push((
+                        k.to_string(),
+                        v.trim().trim_matches('"').trim_matches('\'').to_string(),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn compose_sets_every_pin() {
+        let env = webui_env();
+        for p in PINS {
+            let got = env
+                .iter()
+                .find(|(k, _)| k == p.env)
+                .map(|(_, v)| v.as_str());
+            assert_eq!(got, Some(p.value), "{} in deploy/compose.yaml", p.env);
+        }
+        assert_eq!(
+            env.iter()
+                .find(|(k, _)| k == "CONTENT_SECURITY_POLICY")
+                .map(|(_, v)| v.as_str()),
+            Some("${SESH_WEBUI_CSP:?run sesh up}")
+        );
+        assert_eq!(
+            env.iter()
+                .find(|(k, _)| k == "ENABLE_PERSISTENT_CONFIG")
+                .map(|(_, v)| v.as_str()),
+            Some("False"),
+            "the environment must win over stored settings"
+        );
+    }
+
+    #[test]
+    fn every_switch_read_in_open_webui_is_pinned_or_left_with_a_reason() {
+        let list = include_str!("webui/switches.txt");
+        let mut seen = vec![];
+        for line in list
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let mut parts = line.split_whitespace();
+            let (env, status) = (parts.next().unwrap(), parts.next().unwrap_or(""));
+            let rest = parts.collect::<Vec<_>>().join(" ");
+            match status {
+                "pinned" => assert!(
+                    PINS.iter().any(|p| p.env == env),
+                    "{env} is listed as pinned"
+                ),
+                "left" => assert!(!rest.is_empty(), "{env} is left alone without a reason"),
+                other => panic!("{env}: unknown status {other:?}"),
+            }
+            seen.push(env);
+        }
+        for p in PINS {
+            assert!(
+                seen.contains(&p.env),
+                "{} isn't in webui/switches.txt",
+                p.env
+            );
+            assert!(
+                ["II", "IV", "VI", "VII"].contains(&p.principle),
+                "{}",
+                p.env
+            );
+        }
     }
 }

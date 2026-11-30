@@ -156,6 +156,8 @@ type Responder = Box<dyn Fn(&str, &str, Option<&Value>) -> (u16, Value)>;
 pub struct FakeHttp {
     pub respond: Responder,
     pub calls: RefCell<Vec<String>>,
+    /// Headers on every reply.
+    pub headers: Vec<(String, String)>,
 }
 
 impl FakeHttp {
@@ -163,7 +165,13 @@ impl FakeHttp {
         FakeHttp {
             respond: Box::new(f),
             calls: RefCell::default(),
+            headers: vec![],
         }
+    }
+
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
     }
 }
 
@@ -171,12 +179,20 @@ impl Http for FakeHttp {
     fn get(&self, url: &str, _bearer: Option<&str>) -> Result<Reply> {
         self.calls.borrow_mut().push(format!("GET {url}"));
         let (status, body) = (self.respond)("GET", url, None);
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            body,
+            headers: self.headers.clone(),
+        })
     }
     fn post(&self, url: &str, _bearer: Option<&str>, body: &Value) -> Result<Reply> {
         self.calls.borrow_mut().push(format!("POST {url}"));
         let (status, body) = (self.respond)("POST", url, Some(body));
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            body,
+            headers: self.headers.clone(),
+        })
     }
 }
 

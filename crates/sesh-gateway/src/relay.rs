@@ -628,8 +628,10 @@ mod tests {
     #[tokio::test]
     async fn only_a_plain_reply_and_the_gateways_own_event_reach_open_webui() {
         let seen = Arc::new(std::sync::Mutex::new(vec![]));
-        let mut settings = sesh_core::GatewaySettings::default();
-        settings.approvals_base_url = "http://sesh.test:7002".into();
+        let settings = sesh_core::GatewaySettings {
+            approvals_base_url: "http://sesh.test:7002".into(),
+            ..Default::default()
+        };
         let mut gw = crate::calls::tests::gateway(crate::audit::Audit::memory(), settings);
         gw.settings.browser.chat_upstream =
             hostile_runtime(gw.browser.in_use.clone(), seen.clone()).await;

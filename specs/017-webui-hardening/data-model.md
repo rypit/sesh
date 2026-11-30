@@ -28,7 +28,7 @@ One row per kind dropped from one reply, written when the reply ends:
 |---|---|
 | `agent` | the agent |
 | `connector` / `method` | `chat` / `relay` |
-| `outcome` | `refused` |
+| `outcome` | `dropped` (a new value: not a refusal of the agent's calls, so the doctor's refusal warning doesn't count it) |
 | `reason` | `dropped runtime content` |
 | `args_summary` | `{"kind": "<kind>", "count": <n>}` |
 
