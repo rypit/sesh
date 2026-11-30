@@ -11,8 +11,10 @@
 ## Context
 
 Open WebUI is to become sesh's primary interface: the place each person
-chats with their agents and, in a later feature, approves what those
-agents do. Before anything with authority is shown there, three gaps
+chats with their agents and, with the approval card of specs/015,
+approves what those agents do. ntfy stays as the doorbell for when the
+person isn't in a chat: both reach the same request, and the first answer
+decides. Before anything with authority is shown there, three gaps
 found while planning that move have to close.
 
 1. **The agent can write into the chat's interface, not only its text.**
@@ -306,9 +308,10 @@ canary receives no request. The same holds for a chat with `agent-main`
 
 ## Assumptions
 
-- **Scope.** This feature does not move approvals into Open WebUI, drop
-  ntfy, add elicitation, or touch the agent runtime; those come later and
-  build on it. It changes no principle, so no constitution amendment; it
+- **Scope.** This feature does not add the approval card (specs/015) or
+  approvals that wait and URL elicitation (#60), and does not touch the
+  agent runtime; those come later and build on it. ntfy stays, as the
+  doorbell for approvals when the person isn't in a chat. It changes no principle, so no constitution amendment; it
   does change what Open WebUI may reach and what the relay passes, so it
   needs an ADR (amending ADR 0014).
 - **Automations stay off.** They may become sesh's scheduler later; that
