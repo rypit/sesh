@@ -6,8 +6,8 @@ use crate::Gateway;
 use crate::embed::{self, Embedder, Kind};
 use crate::owners::Scope;
 use serde_json::{Value, json};
+use sesh_core::ConnectorDescriptor;
 use sesh_core::util::Locked;
-use sesh_core::{ConnectorDescriptor, HOUSEHOLD};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -25,16 +25,16 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "remember",
                 super::method(
-                    "Save one fact (up to 500 characters). A fact that restates one you have replaces it. household: true saves it for the whole household (a personal agent asks the person first).",
-                    json!({"type": "object", "required": ["fact"], "properties": {"fact": s(1, 500), "household": {"type": "boolean"}}}),
+                    "Save one fact (up to 500 characters). A fact that restates one you have replaces it.",
+                    json!({"type": "object", "required": ["fact"], "properties": {"fact": s(1, 500)}}),
                     false,
                 ),
             ),
             (
                 "recall",
                 super::method(
-                    "Find the facts most related to a question (by meaning and words). includeHousehold adds the household's facts.",
-                    json!({"type": "object", "required": ["query"], "properties": {"query": s(1, 500), "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "includeHousehold": {"type": "boolean"}}}),
+                    "Find the facts most related to a question (by meaning and words).",
+                    json!({"type": "object", "required": ["query"], "properties": {"query": s(1, 500), "limit": {"type": "integer", "minimum": 1, "maximum": 20}}}),
                     false,
                 ),
             ),
@@ -583,31 +583,6 @@ fn now_text() -> String {
     format!("day {}", secs / 86_400)
 }
 
-/// The owners a recall covers: the agent's owner, plus the Household when
-/// asked (never another user: FR-004).
-pub fn recall_owners(scope: &Scope, include_household: bool) -> Vec<String> {
-    let mut v = vec![scope.owner.clone()];
-    if include_household && scope.owner != HOUSEHOLD {
-        v.push(HOUSEHOLD.into());
-    }
-    v
-}
-
-/// Whether this call needs the person's approval (FR-005): a personal
-/// agent saving to the Household's memory.
-pub fn gate_reason(scope: &Scope, method: &str, args: &Value) -> Option<String> {
-    if method == "remember" && args["household"] == true && scope.owner != HOUSEHOLD {
-        let fact: String = args["fact"]
-            .as_str()
-            .unwrap_or("")
-            .chars()
-            .take(200)
-            .collect();
-        return Some(format!("Save to the household's memory: \"{fact}\""));
-    }
-    None
-}
-
 /// Runs one `memory` method.
 pub async fn call(
     gw: &Gateway,
@@ -624,11 +599,7 @@ pub async fn call(
             if fact.is_empty() || fact.chars().count() > s.max_chars {
                 return Err(format!("a fact is at most {} characters", s.max_chars));
             }
-            let owner = if args["household"] == true {
-                HOUSEHOLD.to_string()
-            } else {
-                scope.owner.clone()
-            };
+            let owner = scope.owner.clone();
             let v = embedder.embed(Kind::Passage, fact).await.ok();
             let store = &gw.memory;
             if let Some(id) = store
@@ -647,12 +618,12 @@ pub async fn call(
         "recall" => {
             let query = args["query"].as_str().unwrap_or("");
             let limit = args["limit"].as_u64().unwrap_or(5).clamp(1, 20) as usize;
-            let owners = recall_owners(scope, args["includeHousehold"] == true);
+            let owners = std::slice::from_ref(&scope.owner);
             let v = embedder.embed(Kind::Query, query).await.ok();
             let found = gw
                 .memory
                 .search(
-                    &owners,
+                    owners,
                     query,
                     v.as_deref(),
                     limit,
@@ -666,7 +637,6 @@ pub async fn call(
                     .map(|f| json!({
                         "id": f.id,
                         "fact": f.fact,
-                        "owner": if f.owner == scope.owner { "you" } else { "household" },
                         "updated": f.updated,
                     }))
                     .collect::<Vec<_>>()
@@ -708,7 +678,7 @@ pub async fn backfill(gw: std::sync::Arc<Gateway>) {
     }
 }
 
-/// Facts agents remember, per owner and for the household (ADR 0015).
+/// Facts agents remember, per owner (ADR 0015).
 pub struct Memory;
 
 #[async_trait::async_trait]
@@ -733,32 +703,11 @@ impl super::Connector for Memory {
     async fn call(&self, gw: &Gateway, cx: &super::CallCx<'_>) -> Result<Value, String> {
         call(gw, cx.scope, cx.agent, cx.method, cx.args).await
     }
-
-    /// A personal agent saving to the household's memory asks (FR-005).
-    fn may_ask(&self, method: &str) -> bool {
-        method == "remember"
-    }
-
-    async fn asked(
-        &self,
-        _gw: &Gateway,
-        cx: &super::CallCx<'_>,
-    ) -> Result<Option<crate::approvals::fields::Asked>, String> {
-        Ok(gate_reason(cx.scope, cx.method, cx.args).map(crate::approvals::fields::Asked::plain))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scope(owner: &str) -> Scope {
-        Scope {
-            owner: owner.into(),
-            topic: "t".into(),
-            readable: vec![owner.into()],
-        }
-    }
 
     fn vec_for(seed: u8) -> Vec<f32> {
         let mut v = vec![0.0f32; embed::DIMENSIONS];
@@ -778,26 +727,6 @@ mod tests {
             vec!["x"],
             "words alone still work"
         );
-    }
-
-    #[test]
-    fn a_personal_agent_recalls_its_owner_and_optionally_the_household_never_others() {
-        assert_eq!(recall_owners(&scope("ana"), false), vec!["ana"]);
-        assert_eq!(recall_owners(&scope("ana"), true), vec!["ana", "household"]);
-        assert_eq!(recall_owners(&scope("household"), true), vec!["household"]);
-    }
-
-    #[test]
-    fn only_a_personal_agents_household_write_is_gated() {
-        let a = json!({"fact": "The bins go out on Tuesdays", "household": true});
-        assert!(
-            gate_reason(&scope("ana"), "remember", &a)
-                .unwrap()
-                .contains("bins go out")
-        );
-        assert!(gate_reason(&scope("household"), "remember", &a).is_none());
-        assert!(gate_reason(&scope("ana"), "remember", &json!({"fact": "x"})).is_none());
-        assert!(gate_reason(&scope("ana"), "recall", &a).is_none());
     }
 
     #[tokio::test]
@@ -821,8 +750,8 @@ mod tests {
         .await
         .unwrap();
         s.insert(
-            "household",
-            "house",
+            "cy",
+            "cy-bot",
             "The bins go out on Tuesdays",
             Some(&vec_for(3)),
         )
@@ -840,7 +769,7 @@ mod tests {
             .await
             .unwrap();
         assert!(r.iter().all(|f| f.owner == "ana"), "never ben's: {r:?}");
-        let both = vec!["ana".to_string(), "household".into()];
+        let both = vec!["ana".to_string(), "cy".into()];
         let r = s
             .search(&both, "bins tuesdays", None, 5, 0.8, 0.05)
             .await

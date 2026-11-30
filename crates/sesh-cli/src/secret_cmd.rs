@@ -100,10 +100,6 @@ fn signs_out_whom(key: &str) -> String {
         return format!("{u}'s ntfy app (they re-enter the new password: secrets.env {key})");
     }
     match key {
-        "NTFY_PERSON_PASSWORD" => {
-            "the household's ntfy app (re-enter the new password: secrets.env NTFY_PERSON_PASSWORD)"
-                .into()
-        }
         "WEBUI_SECRET_KEY" => "everyone signed in to the chat".into(),
         "WEBUI_JWT_SECRET" => "chats in progress".into(),
         "INFISICAL_AUTH_SECRET" => {

@@ -179,6 +179,7 @@ pub(crate) fn every_rotatable_secret_is_rotated_by_a_stack_test() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     sesh(&["init", "--stub"]);
+    sesh(&["user", "add", "guarduser"]);
     sesh(&[
         "agent",
         "add",
@@ -187,8 +188,9 @@ pub(crate) fn every_rotatable_secret_is_rotated_by_a_stack_test() {
         "search",
         "--runtime",
         "hermes",
+        "--owner",
+        "guarduser",
     ]);
-    sesh(&["user", "add", "guarduser"]);
     // The keys `sesh up` makes (router keys, a runtime's keys) aren't
     // written until it runs: name them as they would be.
     let mut names: Vec<String> = vec![

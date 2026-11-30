@@ -144,13 +144,13 @@ impl<'a> Up<'a> {
             secrets.save(dir)?;
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
-        // #25: a personal agent's runtime would be open to every Open WebUI
-        // user until the multi-user feature (#25) checks who is chatting; refuse it here too, for an
-        // agents.toml edited by hand.
-        let agents = agent::load(dir)?;
-        for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-            agent::personal_runtime_guard(&a.name, &a.owner)?;
+        // specs/016 FR-008: every agent is a user's. An agent from before
+        // (a Household agent) stops `sesh up` before anything changes.
+        let ownerless = agent::ownerless(dir)?;
+        if !ownerless.is_empty() {
+            bail!("{}", ownerless.join("\n"));
         }
+        let agents = agent::load(dir)?;
         Ok(Up {
             dir,
             compose,
@@ -170,20 +170,11 @@ impl<'a> Up<'a> {
         let litellm = render::litellm_config(&self.config);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
         write_compose_files(dir, &self.config)?;
-        // The approval channels (specs/004 R3, specs/005 R2): the Household's
-        // topic, read by `person` and every user, and each user's own.
+        // The approval channels (specs/004 R3, specs/005 R2, specs/016):
+        // each user's own topic, read only by them.
         let users = crate::user::load(dir)?;
-        let hh = self.config.gateway.ntfy_topic.clone();
-        let mut topics = vec![hh.clone()];
-        let mut readers = vec![crate::ntfy::Reader {
-            user: crate::ntfy::PERSON_USER.into(),
-            password: self
-                .secrets
-                .get("NTFY_PERSON_PASSWORD")
-                .context("NTFY_PERSON_PASSWORD missing; run `sesh init`")?
-                .to_string(),
-            topics: vec![hh.clone()],
-        }];
+        let mut topics = vec![];
+        let mut readers = vec![];
         for u in &users.users {
             topics.push(u.topic.clone());
             readers.push(crate::ntfy::Reader {
@@ -195,7 +186,7 @@ impl<'a> Up<'a> {
                         format!("no ntfy password for {}; run `sesh user add` again", u.name)
                     })?
                     .to_string(),
-                topics: vec![u.topic.clone(), hh.clone()],
+                topics: vec![u.topic.clone()],
             });
         }
         let ntfy_changed = crate::ntfy::write_config(
@@ -465,6 +456,46 @@ impl<'a> Up<'a> {
     fn finish(mut self) -> Result<Vec<String>> {
         let compose = self.compose;
         compose.up(&["open-webui"])?;
+        // specs/016 R6: link users to their accounts, and show each agent to
+        // its owner only. The gateway reads the links from users.toml.
+        let mut users = crate::user::load(self.dir)?;
+        let admin = (
+            self.secrets
+                .get(secrets::WEBUI_ADMIN_EMAIL)
+                .context("WEBUI_ADMIN_EMAIL missing; run `sesh init`")?
+                .to_string(),
+            self.secrets
+                .get("WEBUI_ADMIN_PASSWORD")
+                .context("WEBUI_ADMIN_PASSWORD missing; run `sesh init`")?
+                .to_string(),
+        );
+        // Open WebUI limits sign-ins, so a burst of `sesh up` (rotations)
+        // reuses a recent sync of the same users and agents.
+        let stamp = self.dir.join(crate::webui::SYNC_STAMP);
+        let now = secrets::now_secs();
+        if !crate::webui::recently_synced(
+            &stamp,
+            &crate::webui::sync_fingerprint(&users, &self.agents),
+            now,
+        ) {
+            let (changed, lines) = crate::webui::sync(
+                self.http,
+                &crate::webui::base_url(self.config.ports.webui),
+                (&admin.0, &admin.1),
+                &mut users,
+                &self.agents,
+            )
+            .context("couldn't set up who sees which agent in Open WebUI")?;
+            if changed {
+                users.save(&agent::gateway_dir(self.dir))?;
+            }
+            crate::webui::record_sync(
+                &stamp,
+                &crate::webui::sync_fingerprint(&users, &self.agents),
+                now,
+            )?;
+            self.report.extend(lines);
+        }
         // A removed agent's networks: Compose doesn't remove a network it no
         // longer declares.
         let wanted: Vec<String> = self
@@ -1148,6 +1179,8 @@ mod tests {
             },
         )
         .unwrap();
+        // Every agent is a user's (specs/016).
+        crate::user::add(&dir, "ana", None).unwrap();
         dir
     }
 
@@ -1159,6 +1192,10 @@ mod tests {
             if url.ends_with("/key/generate") {
                 assert_eq!(body.unwrap()["models"], json!(["agent-main"]));
                 (200, json!({"key": "sk-client"}))
+            } else if url.ends_with("/api/v1/auths/signin") {
+                (200, json!({"token": "webui-admin"}))
+            } else if url.contains("/api/v1/users/") {
+                (200, json!({"total": 0, "users": []}))
             } else {
                 (200, json!({}))
             }
@@ -1379,7 +1416,7 @@ mod tests {
     #[test]
     fn first_up_migrates_then_starts_services_and_webui_last() {
         let dir = ready("first");
-        crate::agent::add(&dir, "alice", &["search".into()], "household", None).unwrap();
+        crate::agent::add(&dir, "alice", &["search".into()], "ana", None).unwrap();
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         assert_eq!(
@@ -1412,14 +1449,7 @@ mod tests {
     #[test]
     fn a_runtime_agent_is_started_after_its_keys_and_removed_cleanly() {
         let dir = ready("runtime");
-        crate::agent::add(
-            &dir,
-            "house",
-            &["search".into()],
-            "household",
-            Some("hermes"),
-        )
-        .unwrap();
+        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("hermes")).unwrap();
         let compose = fake();
         let http = router();
         let report = run(&dir, &compose, &http).unwrap();
@@ -1574,7 +1604,7 @@ mod tests {
     #[test]
     fn up_starts_each_agents_browser_with_the_gateway() {
         let dir = ready("browser-up");
-        crate::agent::add(&dir, "bob", &["browser".into()], "household", None).unwrap();
+        crate::agent::add(&dir, "bob", &["browser".into()], "ana", None).unwrap();
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         let calls = compose.calls.borrow().clone();
@@ -1658,7 +1688,7 @@ mod tests {
         let mut f = AgentsFile::default();
         for n in ["alice", "bob"] {
             f.agents.push(sesh_core::Agent {
-                owner: sesh_core::HOUSEHOLD.into(),
+                owner: "ana".into(),
                 name: n.into(),
                 token_sha256: "0".repeat(64),
                 connectors: vec!["search".into()],
@@ -1703,7 +1733,7 @@ mod tests {
         let mut f = AgentsFile::default();
         for (n, rt) in [("house", Some("hermes")), ("bob", None)] {
             f.agents.push(sesh_core::Agent {
-                owner: sesh_core::HOUSEHOLD.into(),
+                owner: "ana".into(),
                 name: n.into(),
                 token_sha256: "0".repeat(64),
                 connectors: vec!["search".into()],

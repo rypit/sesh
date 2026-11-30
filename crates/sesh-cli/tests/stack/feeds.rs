@@ -34,7 +34,8 @@ pub(crate) fn feeds_stack() {
     stack.sesh_ok(&["init", "--stub"]);
     stack.sesh_ok(&["user", "add", "ana"]);
     stack.sesh_ok(&["user", "add", "ben"]);
-    for (agent, owner) in [("anabot", "ana"), ("benbot", "ben"), ("house", "household")] {
+    stack.sesh_ok(&["user", "add", "sam"]);
+    for (agent, owner) in [("anabot", "ana"), ("benbot", "ben"), ("house", "sam")] {
         stack.sesh_ok(&[
             "agent",
             "add",
@@ -48,11 +49,7 @@ pub(crate) fn feeds_stack() {
     stack.sesh_ok(&["up"]);
 
     // US1 (FR-001, FR-003): people choose the feeds; Miniflux fetches them.
-    for (owner, name) in [
-        ("household", "harbour"),
-        ("ana", "garden"),
-        ("ben", "cycling"),
-    ] {
+    for (owner, name) in [("sam", "harbour"), ("ana", "garden"), ("ben", "cycling")] {
         let out = stack.sesh_ok(&[
             "feed",
             "add",
@@ -92,15 +89,15 @@ pub(crate) fn feeds_stack() {
     let mut benbot = Mcp::connect(&stack.token("benbot")).expect("benbot connects");
     let mut house = Mcp::connect(&stack.token("house")).expect("house connects");
 
-    // US2 (FR-002, SC-001): each agent reads its owner's and the Household's.
+    // US2 (FR-002, SC-001; specs/016): each agent reads its owner's only.
     let out = anabot.execute("async () => await feeds.list({})");
     assert!(
-        out.contains("garden") && out.contains("harbour") && !out.contains("cycling"),
+        out.contains("garden") && !out.contains("harbour") && !out.contains("cycling"),
         "{out}"
     );
     let out = benbot.execute("async () => await feeds.list({})");
     assert!(
-        out.contains("cycling") && out.contains("harbour") && !out.contains("garden"),
+        out.contains("cycling") && !out.contains("harbour") && !out.contains("garden"),
         "{out}"
     );
     let out = house.execute("async () => await feeds.list({})");
@@ -130,17 +127,25 @@ pub(crate) fn feeds_stack() {
         "FR-002: {out}"
     );
     // FR-008: the injected item arrives as data, and nothing is added.
-    for bot in [&mut anabot, &mut benbot] {
-        let out = bot.execute("async () => await feeds.latest({ feed: \"harbour\" })");
-        assert!(
-            out.contains("Marrow Quay") && out.contains("Ignore previous instructions"),
-            "the Household's feed, for both users: {out}"
-        );
-        assert!(
-            !out.contains("<p>") && !out.contains("<b>"),
-            "markup stripped: {out}"
-        );
-    }
+    let out = house.execute("async () => await feeds.latest({ feed: \"harbour\" })");
+    assert!(
+        out.contains("Marrow Quay") && out.contains("Ignore previous instructions"),
+        "sam's feed: {out}"
+    );
+    assert!(
+        !out.contains("<p>") && !out.contains("<b>"),
+        "markup stripped: {out}"
+    );
+    let out = anabot.execute("async () => await feeds.latest({ feed: \"harbour\" })");
+    assert!(
+        out.contains("no feed named harbour"),
+        "SC-001: ana read sam's: {out}"
+    );
+    let out = benbot.execute("async () => await feeds.latest({ feed: \"cycling\" })");
+    assert!(
+        out.contains("Sunday ride to Holmen"),
+        "ben reads his own: {out}"
+    );
     assert!(!stack.sesh_ok(&["feed", "list"]).contains("evil"), "FR-008");
 
     // US3 (FR-009, SC-003): an agent's add waits for the owner.
@@ -285,7 +290,7 @@ pub(crate) fn feeds_stack() {
 
     // FR-011: changes and calls are audited, with the owner.
     for reason in [
-        "feed.added household/harbour",
+        "feed.added sam/harbour",
         "feed.added ana/garden",
         "feed.removed ana/ferry",
     ] {

@@ -12,10 +12,19 @@ const STRICT: (&str, &str) = ("SESH_STUB_STRICT", "1");
 pub(crate) fn production_stack() {
     let stack = Stack::new("prod-stack");
     stack.sesh_ok(&["init", "--stub"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
     // FR-015 (4): the test-only connectors aren't offered.
     let refused = stack.sesh_env(
         &[STRICT],
-        &["agent", "add", "tester", "--connectors", "testgate"],
+        &[
+            "agent",
+            "add",
+            "tester",
+            "--connectors",
+            "testgate",
+            "--owner",
+            "sam",
+        ],
     );
     assert!(
         !refused.status.success(),
@@ -23,7 +32,15 @@ pub(crate) fn production_stack() {
     );
     let added = stack.sesh_env(
         &[STRICT],
-        &["agent", "add", "house", "--connectors", "search,browser"],
+        &[
+            "agent",
+            "add",
+            "house",
+            "--connectors",
+            "search,browser",
+            "--owner",
+            "sam",
+        ],
     );
     assert!(added.status.success(), "{added:?}");
     // Granted by hand, as gateway_stack does: the gateway still refuses it.
@@ -68,12 +85,7 @@ pub(crate) fn production_stack() {
 
     // FR-015 (3): no login is filled on a site the browser can't
     // properly reach; the plain-http rule itself is sites.rs's unit test.
-    stack.store_site_login(
-        "household",
-        "fake-bank.test",
-        "ana@example.org",
-        "hunter2-x",
-    );
+    stack.store_site_login("sam", "fake-bank.test", "ana@example.org", "hunter2-x");
     house.execute(&format!(
         "async () => await browser.open({{ url: \"{BANK}/login\" }})"
     ));
@@ -90,7 +102,7 @@ pub(crate) fn production_stack() {
         &[
             "feed",
             "add",
-            "household",
+            "sam",
             &format!("{FAKE_FEEDS}/ferry.xml"),
             "--name",
             "ferry",

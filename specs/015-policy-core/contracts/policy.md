@@ -20,7 +20,6 @@ The steps are taken in order; the first that applies decides.
 
 1. **Is the call out of scope for rules?**
    - It doesn't ask today: allow, with no rule lookup.
-   - Its owner isn't a household user (a deferred Household agent): ask, with no standing choices.
 2. **Is the call one a rule can't help?** A pre-check failure is refused before any rule, as today.
 3. **Is a rule matching?**
    - A matching deny: deny.

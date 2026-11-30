@@ -36,8 +36,7 @@ impl Shown {
     }
 }
 
-/// What a gate that decides per call (the browser's, the Household memory
-/// write's) tells the approval: what the person is told, the fields it
+/// What a gate that decides per call (the browser's) tells the approval: what the person is told, the fields it
 /// read, and for a browser click or upload, the page's target as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
@@ -164,12 +163,6 @@ mod tests {
                 "add",
                 json!({"url": "https://x.org/feed", "name": "x"}),
                 &["Address", "Name"],
-            ),
-            (
-                "memory",
-                "remember",
-                json!({"fact": "f", "household": true}),
-                &["Fact", "For the household"],
             ),
             (
                 "browser",

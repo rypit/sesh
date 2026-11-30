@@ -9,11 +9,11 @@
 - **Rules:**
   - stored in Postgres, `policy_rules` (R4): immutable, versioned, revocable, with an optional expiry and a last-matched time;
   - made on the owner's approval page (Always allow, Always deny) or through the gateway's admin API, which `sesh policy` uses (R5);
-  - always the agent's owner's. Agents are personal; this feature comes after multi-user support (#25).
+  - always the agent's owner's. Agents are personal; this feature comes after multi-user support (specs/016).
 - **The approval card in Open WebUI:** the relay adds a card embed for each request asked during a chat reply. The card is the request's own page in compact form, through a grant bound to the user (R6).
-- **Constitution:** principle V amended (1.5.0), plus ADR 0022 (R8).
+- **Constitution:** principle V amended (2.1.0), plus ADR 0023 (R8).
 
-**Depends on**: multi-user support (#25): owners linked to Open WebUI accounts, the relay's owner check, and personal runtimes. Household agents are deferred.
+**Depends on**: multi-user support (specs/016): owners linked to Open WebUI accounts, the relay's owner check, personal runtimes, and no Household.
 
 ## Technical Context
 
@@ -25,7 +25,7 @@
 
 **Testing**: unit tests (the policy module, connectors, the approval page, the relay, the CLI); stack steps in `gateway_stack`, `google_docs_stack`, `browser_stack`, `agent_stack` and `isolation_stack` (R9).
 
-**Target Platform**: the household stack.
+**Target Platform**: the home server's stack.
 
 **Project Type**: gateway and CLI changes.
 
@@ -80,7 +80,7 @@ crates/sesh-gateway/src/relay.rs                # card embeds
 deploy/postgres/gateway.sql                     # policy_rules, approval_cards, grants
 crates/sesh-cli/src/policy.rs, main.rs          # sesh policy list|allow|deny|revoke
 crates/sesh-cli/tests/stack/{gateway,secrets_google,browser,agent,isolation}.rs
-.specify/memory/constitution.md, docs/decisions/0022-standing-rules.md
+.specify/memory/constitution.md, docs/decisions/0023-standing-rules.md
 docs/architecture/solutions-architecture.md, AGENTS.md, README.md
 ```
 

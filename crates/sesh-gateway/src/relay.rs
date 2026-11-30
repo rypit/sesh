@@ -2,9 +2,10 @@
 //! talks to each agent runtime through the gateway, which forwards the
 //! request unchanged and streams the reply back, adding one `embeds`
 //! event (the live browser window) when the agent uses its browser during
-//! the request. The runtime checks its own API key; the relay adds the
-//! window only to a successful reply, and only for an Open WebUI user it
-//! can verify from the signed `X-OpenWebUI-User-Jwt` header.
+//! the request. The runtime checks its own API key. The relay forwards a
+//! chat only from the agent's owner, verified from the signed
+//! `X-OpenWebUI-User-Jwt` header and the owner's linked account (specs/016,
+//! ADR 0022); anything else is refused and audited, and reaches nothing.
 
 use crate::Gateway;
 use axum::Router;
@@ -17,6 +18,7 @@ use base64::Engine;
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
+use sesh_core::{Agent, UsersFile};
 use sha2::Sha256;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +51,55 @@ pub fn verify_user(token: &str, secret: &str, now: u64) -> Option<String> {
         .as_str()
         .filter(|s| !s.is_empty())
         .map(String::from)
+}
+
+/// What the relay does with a chat request (specs/016 data-model.md).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Access {
+    Forward,
+    /// Refused, with the audit reason (no content, no account id).
+    Refuse(String),
+}
+
+/// Whether `sub` (the verified Open WebUI account, if any) may chat with
+/// `agent`: only when it is the account linked to the agent's owner.
+pub fn chat_access(agent: &Agent, sub: Option<&str>, users: &UsersFile) -> Access {
+    let Some(owner) = users.get(&agent.owner) else {
+        return Access::Refuse("the agent's owner was removed".into());
+    };
+    if owner.webui_id.is_none() {
+        return Access::Refuse("not linked".into());
+    }
+    let Some(sub) = sub else {
+        return Access::Refuse("no verified user".into());
+    };
+    match users.by_webui_id(sub) {
+        Some(u) if u.name == owner.name => Access::Forward,
+        Some(u) => Access::Refuse(format!("not the owner ({})", u.name)),
+        None => Access::Refuse("not the owner (unknown account)".into()),
+    }
+}
+
+/// The relay's refusal: 403, after one content-free audit row.
+async fn refuse(gw: &Gateway, agent: &str, reason: String) -> Response {
+    let _ = gw
+        .audit
+        .write(&crate::audit::Entry {
+            agent: agent.to_string(),
+            execution: None,
+            connector: Some("chat".into()),
+            method: Some("relay".into()),
+            args_summary: json!({}),
+            outcome: "refused",
+            reason: Some(reason),
+            call_id: None,
+        })
+        .await;
+    (
+        StatusCode::FORBIDDEN,
+        axum::Json(json!({"error": "this agent belongs to someone else"})),
+    )
+        .into_response()
 }
 
 /// Splits an SSE byte stream into whole events, so an injected event
@@ -167,7 +218,7 @@ async fn chat(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(up) = upstream(&gw, &agent) else {
+    let (Some(up), Some(record)) = (upstream(&gw, &agent), gw.agents.get(&agent)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let now = crate::approvals::now();
@@ -176,6 +227,10 @@ async fn chat(
         .get(USER_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(|t| verify_user(t, &secret, now));
+    // The owner check comes before anything reaches the runtime.
+    if let Access::Refuse(reason) = chat_access(&record, user.as_deref(), &gw.users.file()) {
+        return refuse(&gw, &agent, reason).await;
+    }
     // Listen before forwarding, so a browser call early in the turn counts.
     let mut in_use = gw.browser.in_use.subscribe();
     let r = match client()
@@ -196,7 +251,7 @@ async fn chat(
         .unwrap_or("application/json")
         .to_string();
     let streaming = ctype.starts_with("text/event-stream");
-    if !status.is_success() || !streaming || user.is_none() {
+    if !status.is_success() || !streaming {
         // Nothing to add: pass the reply through as it is.
         let stream = r.bytes_stream().map(|c| c.map_err(std::io::Error::other));
         return Response::builder()
@@ -297,6 +352,131 @@ mod tests {
         );
         assert_eq!(verify_user(&none, "s3cret", 1000), None, "alg none");
         assert_eq!(verify_user("garbage", "s3cret", 1000), None);
+    }
+
+    fn users() -> UsersFile {
+        let u = |name: &str, id: Option<&str>| sesh_core::User {
+            name: name.into(),
+            topic: format!("t-{name}"),
+            email: id.map(|_| format!("{name}@x.org")),
+            webui_id: id.map(String::from),
+        };
+        UsersFile {
+            users: vec![
+                u("ana", Some("id-ana")),
+                u("ben", Some("id-ben")),
+                u("cy", None),
+            ],
+        }
+    }
+
+    fn agent_of(owner: &str) -> Agent {
+        Agent {
+            name: format!("{owner}-bot"),
+            token_sha256: "0".repeat(64),
+            connectors: vec![],
+            owner: owner.into(),
+            runtime: Some("hermes".into()),
+        }
+    }
+
+    #[test]
+    fn only_the_owners_linked_account_may_chat() {
+        let u = users();
+        let ana = agent_of("ana");
+        assert_eq!(chat_access(&ana, Some("id-ana"), &u), Access::Forward);
+        let refused = |a: &Agent, sub: Option<&str>| match chat_access(a, sub, &u) {
+            Access::Refuse(r) => r,
+            Access::Forward => panic!("forwarded {sub:?} to {}", a.name),
+        };
+        assert_eq!(refused(&ana, Some("id-ben")), "not the owner (ben)");
+        assert_eq!(
+            refused(&ana, Some("id-admin")),
+            "not the owner (unknown account)",
+            "the Open WebUI admin is no one's owner"
+        );
+        assert_eq!(refused(&ana, None), "no verified user");
+        assert_eq!(refused(&ana, Some("")), "not the owner (unknown account)");
+        assert_eq!(refused(&agent_of("cy"), Some("id-ana")), "not linked");
+        assert_eq!(refused(&agent_of("cy"), None), "not linked");
+        assert_eq!(
+            refused(&agent_of("household"), Some("id-ana")),
+            "the agent's owner was removed",
+            "no Household: an ownerless agent reaches no one"
+        );
+        assert!(
+            matches!(
+                chat_access(&ana, Some("id-ana"), &UsersFile::default()),
+                Access::Refuse(_)
+            ),
+            "an unreadable users file refuses everyone"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_chat_reaches_nothing_and_is_audited_without_content() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let fake = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                h.fetch_add(1, Ordering::SeqCst);
+                async { "{}" }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let mut settings = sesh_core::GatewaySettings::default();
+        settings.browser.chat_upstream = up;
+        let mut gw = crate::calls::tests::gateway(crate::audit::Audit::memory(), settings);
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        let gw = Arc::new(gw);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let http = reqwest::Client::new();
+        for header in [None, Some("forged.jwt.value")] {
+            let mut req = http
+                .post(format!("{url}/agent/ana-bot/v1/chat/completions"))
+                .body(r#"{"messages":[{"role":"user","content":"read ana's mail"}]}"#);
+            if let Some(h) = header {
+                req = req.header(USER_HEADER, h);
+            }
+            let r = req.send().await.unwrap();
+            assert_eq!(r.status(), 403);
+            let v: Value = r.json().await.unwrap();
+            assert_eq!(v["error"], "this agent belongs to someone else");
+        }
+        let r = http
+            .post(format!("{url}/agent/nobody/v1/chat/completions"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404);
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "nothing reached the runtime"
+        );
+        let e = gw.audit.entries();
+        assert_eq!(e.len(), 2);
+        for x in &e {
+            assert_eq!(
+                (x.agent.as_str(), x.connector.as_deref(), x.outcome),
+                ("ana-bot", Some("chat"), "refused")
+            );
+            assert_eq!(x.reason.as_deref(), Some("no verified user"));
+        }
+        assert!(
+            !format!("{e:?}").contains("mail"),
+            "no content in the audit"
+        );
     }
 
     #[test]

@@ -142,7 +142,7 @@ Matching is byte comparison after normalisation. There's no Unicode folding, so 
 
 > Purchases, sends, deletes, settings changes and first logins to a site wait for a human yes: for the call, or as a standing rule that person created for a scope the action's connector declares.
 
-The constitution's version goes to 1.5.0 (MINOR: a principle's meaning widened). ADR 0022 records the rules, the precedence, and why uploads never get standing rules.
+The constitution's version goes to 2.1.0 (MINOR: a principle's meaning widened). ADR 0023 records the rules, the precedence, and why uploads never get standing rules.
 
 ## R9. Testing
 

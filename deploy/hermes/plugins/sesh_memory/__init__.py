@@ -41,17 +41,16 @@ def recall_script(query: str) -> str:
     q = json.dumps(query[:500])
     return (
         "async () => await memory.recall({ query: " + q
-        + ", limit: " + str(LIMIT) + ", includeHousehold: true })"
+        + ", limit: " + str(LIMIT) + " })"
     )
 
 
 def format_block(facts: list[dict[str, Any]]) -> str:
     lines = []
     for f in facts:
-        who = "you" if f.get("owner") == "you" else "household"
         fact = " ".join(str(f.get("fact", "")).split())[:500]
         if fact:
-            lines.append(f"- [{who}] {fact} (updated {f.get('updated', '?')})")
+            lines.append(f"- {fact} (updated {f.get('updated', '?')})")
     return HEADER + "\n" + "\n".join(lines) if lines else ""
 
 

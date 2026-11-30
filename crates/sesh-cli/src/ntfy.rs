@@ -1,8 +1,7 @@
 //! The approval channels' config (specs/004 research.md R3, specs/005
 //! R2): ntfy with `deny-all`. The gateway may only publish, to sesh's
 //! topics; each reader may only read the topics listed for it: a user
-//! reads their own and the Household's, and `person` reads the
-//! Household's. The bcrypt hashes go in a generated `server.yml` (a `$`
+//! reads their own topic only (specs/016). The bcrypt hashes go in a generated `server.yml` (a `$`
 //! in an env file would be interpolated).
 
 use anyhow::Result;
@@ -10,7 +9,6 @@ use std::path::Path;
 
 pub const FILE: &str = "ntfy-server.yml";
 pub const GATEWAY_USER: &str = "sesh-gateway";
-pub const PERSON_USER: &str = "person";
 
 /// One ntfy account that may read some topics.
 pub struct Reader {
@@ -63,10 +61,17 @@ auth-users:\n",
     for (u, h, _) in readers {
         s.push_str(&format!("  - \"{u}:{h}:user\"\n"));
     }
-    s.push_str("auth-access:\n");
-    for l in access_lines(gateway_topics, &rs) {
-        s.push_str(&l);
-        s.push('\n');
+    let lines = access_lines(gateway_topics, &rs);
+    // With no users there are no topics yet (specs/016): ntfy refuses an
+    // empty `auth-access:`, so write an empty list.
+    if lines.is_empty() {
+        s.push_str("auth-access: []\n");
+    } else {
+        s.push_str("auth-access:\n");
+        for l in lines {
+            s.push_str(&l);
+            s.push('\n');
+        }
     }
     s
 }
@@ -138,30 +143,39 @@ mod tests {
     }
 
     #[test]
+    fn no_users_means_an_empty_access_list() {
+        // ntfy rejects a bare `auth-access:` (a null), so a stack with no
+        // users yet must still start.
+        let y = server_yml(&[], "h", &[]);
+        assert!(y.contains("auth-access: []\n"), "{y}");
+        assert!(!y.contains("auth-access:\n"));
+        assert!(
+            server_yml(&["t".into()], "h", &[]).contains("auth-access:\n  - \"sesh-gateway:t:wo\"")
+        );
+    }
+
+    #[test]
     fn writes_once_and_keeps_only_hashes() {
         let dir = std::env::temp_dir().join(format!("sesh-ntfy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let topics = vec!["hh".to_string(), "ana-t".to_string()];
+        let topics = vec!["ben-t".to_string(), "ana-t".to_string()];
         let readers = [
-            reader("person", "person-pass-123", &["hh"]),
-            reader("u-ana", "ana-pass-123", &["ana-t", "hh"]),
+            reader("u-ben", "ben-pass-123", &["ben-t"]),
+            reader("u-ana", "ana-pass-123", &["ana-t"]),
         ];
         assert!(write_config(&dir, &topics, "gw-pass-123", &readers).unwrap());
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!text.contains("gw-pass-123") && !text.contains("ana-pass-123"));
         assert!(text.contains("auth-default-access: \"deny-all\""));
         assert!(
-            text.contains("\"sesh-gateway:hh:wo\"") && text.contains("\"sesh-gateway:ana-t:wo\"")
+            text.contains("\"sesh-gateway:ben-t:wo\"")
+                && text.contains("\"sesh-gateway:ana-t:wo\"")
         );
+        assert!(text.contains("\"u-ana:ana-t:ro\"") && text.contains("\"u-ben:ben-t:ro\""));
         assert!(
-            text.contains("\"u-ana:ana-t:ro\"")
-                && text.contains("\"u-ana:hh:ro\"")
-                && text.contains("\"person:hh:ro\"")
-        );
-        assert!(
-            !text.contains("\"person:ana-t"),
-            "the household reader can't read Ana's topic"
+            !text.contains("\"u-ben:ana-t") && !text.contains("\"u-ana:ben-t"),
+            "each reader reads only their own topic"
         );
         assert!(
             !write_config(&dir, &topics, "gw-pass-123", &readers).unwrap(),

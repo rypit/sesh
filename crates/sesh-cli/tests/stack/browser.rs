@@ -88,6 +88,7 @@ pub(crate) fn webui_jwt(secret: &str, sub: &str) -> String {
 pub(crate) fn browser_stack() {
     let stack = Stack::new("browser-stack");
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
     stack.sesh_ok(&[
         "agent",
         "add",
@@ -96,8 +97,18 @@ pub(crate) fn browser_stack() {
         "search,docs,browser",
         "--runtime",
         "hermes",
+        "--owner",
+        "sam",
     ]);
-    stack.sesh_ok(&["agent", "add", "other", "--connectors", "browser"]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "other",
+        "--connectors",
+        "browser",
+        "--owner",
+        "sam",
+    ]);
     let up = stack.sesh_env(&[("STUB_SCRIPT", "agent")], &["up"]);
     assert!(
         up.status.success(),
@@ -105,6 +116,9 @@ pub(crate) fn browser_stack() {
         String::from_utf8_lossy(&up.stdout),
         String::from_utf8_lossy(&up.stderr)
     );
+    // specs/016: the live window goes only to the agent's owner's account.
+    stack.chat_user("sam", &[("STUB_SCRIPT", "agent")]);
+    let sam_id = stack.webui_id("sam");
     let mut house = Mcp::connect(&stack.token(BR_AGENT)).expect("house connects");
     let mut other = Mcp::connect(&stack.token("other")).expect("other connects");
 
@@ -152,12 +166,7 @@ pub(crate) fn browser_stack() {
     }
 
     // US3 (FR-006): log in without seeing the password; first login asks.
-    stack.store_site_login(
-        "household",
-        "fake-bank.test",
-        "ana@example.org",
-        "hunter2-x",
-    );
+    stack.store_site_login("sam", "fake-bank.test", "ana@example.org", "hunter2-x");
     house.execute(&format!(
         "async () => await browser.open({{ url: \"{BANK}/login\" }})"
     ));
@@ -372,7 +381,7 @@ pub(crate) fn browser_stack() {
         "open-webui",
         &format!(
             "curl -sS -N --max-time 120 -H 'Authorization: Bearer {api_key}' -H 'X-OpenWebUI-User-Jwt: {}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{BR_AGENT}/v1/chat/completions",
-            webui_jwt(&jwt_secret, "webui-user-1")
+            webui_jwt(&jwt_secret, &sam_id)
         ),
     );
     assert!(
@@ -394,7 +403,7 @@ pub(crate) fn browser_stack() {
         "open-webui",
         &format!(
             "curl -sS -N --max-time 120 -H 'Authorization: Bearer {api_key}' -H 'X-OpenWebUI-User-Jwt: {}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{BR_AGENT}/v1/chat/completions",
-            webui_jwt("wrong-secret", "webui-user-1")
+            webui_jwt("wrong-secret", &sam_id)
         ),
     );
     assert!(!out2.contains("embeds"), "FR-011: {out2}");

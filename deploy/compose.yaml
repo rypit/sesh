@@ -152,7 +152,11 @@ services:
       ENABLE_OLLAMA_API: "False"
       OPENAI_API_BASE_URLS: http://litellm:4000/v1
       OPENAI_API_KEYS: ${WEBUI_ROUTER_KEY:-pending}
-      BYPASS_MODEL_ACCESS_CONTROL: "True"
+      # specs/016: each agent is shown only to its owner (`sesh up` sets
+      # the grants; the admin, who makes the entries, sees them all). The
+      # chat relay's owner check is the boundary.
+      BYPASS_MODEL_ACCESS_CONTROL: "False"
+      BYPASS_ADMIN_ACCESS_CONTROL: "False"
       TASK_MODEL_EXTERNAL: agent-main
       DATABASE_URL: postgresql://openwebui:${OPENWEBUI_DB_PASSWORD:?run sesh init}@postgres:5432/openwebui
       REDIS_URL: redis://:${REDIS_OPENWEBUI_PASSWORD:?run sesh init}@redis-openwebui:6379/0

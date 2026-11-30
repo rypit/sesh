@@ -6,17 +6,17 @@ description: "Task list for feature 015: policy core"
 
 **Input**: `specs/015-policy-core/` (spec, plan, research, data-model, contracts, quickstart)
 
-**Prerequisite**: multi-user support (#25) is merged: personal runtimes, users linked to Open WebUI accounts, and the relay's owner check. Household agents are deferred.
+**Prerequisite**: multi-user support (specs/016) is merged: personal runtimes, users linked to Open WebUI accounts, the relay's owner check, and no Household.
 
 **Tests**: required (constitution X). Each unit test is written failing first, and each stack step before the code it checks.
 
 ## Phase 1: Setup
 
-- [ ] T001 Amend constitution principle V in `.specify/memory/constitution.md` (version 1.5.0, with a sync report), per research R8. Write ADR `docs/decisions/0022-standing-rules.md`, covering:
+- [ ] T001 Amend constitution principle V in `.specify/memory/constitution.md` (version 2.1.0, with a sync report), per research R8. Write ADR `docs/decisions/0023-standing-rules.md`, covering:
   - rules, and who makes them;
   - precedence;
   - uploads never standing;
-  - agents personal (after #25), with the Household deferred;
+  - agents personal (specs/016), with no Household;
   - the chat card.
 - [ ] T002 Migration in `deploy/postgres/gateway.sql`: `policy_rules` and `approval_cards` per data-model.md (`Rule.*`, `Card grant.*`), the `(owner, action)` index on active rules, the version sequence, and grants (INSERT, SELECT and UPDATE for `sesh_gateway`). Then the CLI's migration grants test in `crates/sesh-cli/src/up/mod.rs`.
 

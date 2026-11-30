@@ -4,16 +4,16 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft. To be implemented after multi-user support (#25).
+**Status**: Draft. To be implemented after multi-user support (specs/016).
 
-**Depends on**: multi-user support (#25). Every agent is personal, and each person chats with their own agents in Open WebUI: sesh links each user to their Open WebUI account, the chat relay checks that the person chatting owns the agent, and each person sees only their own agents. Household agents are deferred.
+**Depends on**: multi-user support (specs/016). Every agent is personal, and each person chats with their own agents in Open WebUI: sesh links each user to their Open WebUI account, the chat relay checks that the person chatting owns the agent, and each person sees only their own agents. sesh has no Household.
 
 **Input**: User description: "Policy core: connector-declared policies and standing rules (issue #55's agreed design, #53). Each connector declares, for every action: the scope fields a rule may name and how each matches, a default (allow, ask or deny) equal to today's behaviour, whether Always allow is offered, and whether an allowed change is safe to repeat. One deterministic evaluator replaces the scattered approval decisions. Standing rules are set only by the agent's owner, from their approval page or `sesh policy`, may only name declared fields, deny beats allow, have optional expiry, are versioned, take effect on the next call, and are audited. Household agents are out of scope. Amend constitution principle V. Browser uploads always ask. Out of scope: dry-run planning (#51), household rules." Added in conversation: an approval card in the Open WebUI chat, through the gateway chat listener, sharing state with ntfy. Later: agents are personal for now, and this feature follows multi-user support (#25); Household agents are deferred.
 
 ## User Scenarios & Testing *(mandatory)*
 
 Actors:
-- **A person** (a household user) owns their agents and answers their approval requests.
+- **A person** (a user) owns their agents and answers their approval requests.
 - **The operator** runs `sesh` on the home server.
 - **An agent** makes calls; it may be steered by injected content.
 
@@ -173,7 +173,7 @@ The person decides right there. The card is the same request ntfy announces, not
 - **FR-013**: Always allow MUST start at the narrowest scope the call fits. The person may widen it only within the declared fields (address to domain; one agent to all the owner's agents; host to host and subdomains).
 - **FR-014**: Always allow MUST also run the pending call once. Always deny MUST refuse it.
 - **FR-015**: Rules MUST be stored durably, with a version that increases on every change. Each rule records who created it and when.
-- **FR-016**: A rule MUST name only agents its owner owns, and the owner MUST be a household user. Household agents are deferred (#25 makes agents personal); a rule for one is refused.
+- **FR-016**: A rule MUST name only agents its owner owns, and the owner MUST be a user. Every agent has one (specs/016).
 - **FR-017**: `sesh policy list|allow|deny|revoke` MUST manage rules as in User Story 3, printing no secret.
 - **FR-017a**: Rules MUST be managed only through the gateway's admin API. That API lists, creates and revokes rules, and gives a rule's history. `sesh policy` uses it, and a future user control panel will too, so the gateway is the one writer of rules.
 - **FR-017b**: Each rule MUST record when it last matched, for the operator's listing and the future control panel.
@@ -222,7 +222,7 @@ The person decides right there. The card is the same request ntfy announces, not
   - the chat relay knows and checks which owner is chatting;
   - each person sees only their own agents.
 
-  This feature relies on all four, and Household agents are deferred until a later feature decides who acts for the household.
+  This feature relies on all four. specs/016 also removes the Household, so every rule has exactly one person behind it.
 - **Today's approval data** (the stored call, the fingerprint, the outcome) stays as it is. Rules sit in front of it: a call a rule allows never creates a request.
 - **Rules per person:** hundreds are fine. A gated call reads only the owner's active rules for that one action, so its cost doesn't grow with the person's total. There's no cache to start with, which keeps revocation immediate. If one is ever needed, it can stay exact, because the gateway is the only writer of rules.
 - **Managing many rules** (filtering, flagging stale rules, suggesting a wider rule) belongs to the future user control panel. This feature gives it the admin API and the last-matched time it needs.
@@ -230,7 +230,6 @@ The person decides right there. The card is the same request ntfy announces, not
 - **`browser.submit`** is the name for a click the browser detects as submitting a form (today's `gate_reason`). #52's finer detection (for example of search forms) can refine it later.
 - **Out of scope:**
   - dry-run planning, and one approval per task (#51);
-  - Household agents, and household rules (deferred);
   - natural-language rule authoring;
   - the user control panel.
 - **The operator works from mobile:** each command is one line, and the page explains each rule in plain words.

@@ -58,7 +58,7 @@ impl Notifier {
     }
 
     /// The ntfy publish body (contracts/approvals.md).
-    /// A note with no link (a household document notice) has no action.
+    /// A note with no link has no action.
     pub fn body(topic: &str, n: &Note) -> serde_json::Value {
         let mut b = json!({
             "topic": topic,

@@ -11,35 +11,10 @@ pub(crate) fn sha256_hex(s: &str) -> String {
 }
 
 impl Stack {
-    pub(crate) fn topic(&self) -> String {
-        let text = std::fs::read_to_string(self.dir.join("sesh.toml")).unwrap();
-        text.lines()
-            .find_map(|l| l.trim().strip_prefix("ntfy_topic = "))
-            .unwrap()
-            .trim_matches('"')
-            .to_string()
-    }
-
-    /// Every notification on the person's topic so far, read as the person.
+    /// Every notification on sam's topic so far, read as sam: the stack
+    /// tests' default user (specs/016: every agent is a user's).
     pub(crate) fn notifications(&self) -> Vec<Value> {
-        use base64::Engine;
-        let basic = base64::engine::general_purpose::STANDARD
-            .encode(format!("person:{}", self.secret("NTFY_PERSON_PASSWORD")));
-        let mut r = agent()
-            .get(&format!(
-                "http://127.0.0.1:8090/{}/json?poll=1&since=all",
-                self.topic()
-            ))
-            .header("Authorization", &format!("Basic {basic}"))
-            .call()
-            .unwrap();
-        r.body_mut()
-            .read_to_string()
-            .unwrap()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|m| m["event"] == "message")
-            .collect()
+        self.notifications_as("u-sam", "NTFY_PASSWORD_SAM", &self.user_topic("sam"))
     }
 
     /// The (page URL, secret) of the newest notification.
@@ -88,12 +63,15 @@ pub(crate) fn secrets_stack() {
     let value = format!("cred-{}-value", std::process::id());
     let value2 = format!("cred-{}-other", std::process::id());
     stack.sesh_ok(&["init", "--stub"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
     stack.sesh_ok(&[
         "agent",
         "add",
         "alice",
         "--connectors",
         "search,geo,testgate,testcred",
+        "--owner",
+        "sam",
     ]);
     let up = stack.sesh_env(&[("STUB_TESTCRED_SHA256", &sha256_hex(&value))], &["up"]);
     assert!(
@@ -351,7 +329,7 @@ pub(crate) fn secrets_stack() {
             "REDIS_INFISICAL_PASSWORD",
             "INFISICAL_GATEWAY_CLIENT_SECRET",
             "NTFY_GATEWAY_PASSWORD",
-            "NTFY_PERSON_PASSWORD",
+            "NTFY_PASSWORD_SAM",
         ],
         |name| {
             let mut alice = Mcp::connect(&alice_t).expect(name);
@@ -579,6 +557,7 @@ pub(crate) fn google_docs_stack() {
     // US1 (FR-001–FR-004): users, and agents bound to an owner.
     stack.sesh_ok(&["user", "add", "ana"]);
     stack.sesh_ok(&["user", "add", "ben"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
     let all = "mail,calendar,contacts,docs";
     stack.sesh_ok(&[
         "agent",
@@ -598,7 +577,15 @@ pub(crate) fn google_docs_stack() {
         "--owner",
         "ben",
     ]);
-    stack.sesh_ok(&["agent", "add", "house", "--connectors", all]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "house",
+        "--connectors",
+        all,
+        "--owner",
+        "sam",
+    ]);
     stack.sesh_ok(&[
         "agent",
         "add",
@@ -618,6 +605,19 @@ pub(crate) fn google_docs_stack() {
         "zed",
     ]);
     assert!(!bad.status.success(), "FR-002: an unknown owner is refused");
+    let hh = stack.sesh(&[
+        "agent",
+        "add",
+        "ghost",
+        "--connectors",
+        "mail",
+        "--owner",
+        "household",
+    ]);
+    assert!(
+        !hh.status.success(),
+        "specs/016: there is no Household to own an agent"
+    );
     assert!(stack.sesh_ok(&["agent", "list"]).contains("anabot"));
     assert!(stack.sesh_ok(&["user", "list"]).contains("ben"));
     stack.sesh_ok(&["up"]);
@@ -633,7 +633,14 @@ pub(crate) fn google_docs_stack() {
     stack.fill_credential("google", "CLIENT_SECRET", "fake-client-secret");
     assert_eq!(stack.connect_google("ana", "ana"), 200, "US2: ana connects");
     assert_eq!(stack.connect_google("ben", "ben"), 200, "US2: ben connects");
-    assert_eq!(stack.connect_google("household", "household"), 200);
+    assert_eq!(stack.connect_google("sam", "sam"), 200);
+    assert!(
+        !stack
+            .sesh(&["google", "connect", "household"])
+            .status
+            .success(),
+        "specs/016: no Household Google account"
+    );
     let (_, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "google"), "pass", "{checks}");
 
@@ -677,7 +684,7 @@ pub(crate) fn google_docs_stack() {
     assert_eq!(notes.len(), 1, "the approval goes to ana's topic");
     assert!(
         stack.notifications().is_empty(),
-        "ana's approval isn't on the household topic"
+        "ana's approval isn't on sam's topic"
     );
     let ben_topic = stack.user_topic("ben");
     assert!(
@@ -856,19 +863,26 @@ pub(crate) fn google_docs_stack() {
         2,
         "SC-002: a denied send went out"
     );
-    // US1 (FR-004): a Household approval reaches every user.
+    // specs/016: sam's approval goes to sam alone.
     let out = house.execute("async () => await calendar.create({ title: \"Bins\", start: \"2026-12-02T07:00:00Z\", end: \"2026-12-02T07:15:00Z\" })");
     assert!(out.contains("\"approval_pending\""), "{out}");
-    let hh = stack.topic();
-    for (user, key) in [
-        ("u-ana", "NTFY_PASSWORD_ANA"),
-        ("u-ben", "NTFY_PASSWORD_BEN"),
+    assert!(
+        retry(|| stack
+            .notifications()
+            .iter()
+            .any(|m| m["title"].as_str().unwrap_or("").contains("house"))),
+        "sam is asked"
+    );
+    for (user, key, topic) in [
+        ("u-ana", "NTFY_PASSWORD_ANA", &ana_topic),
+        ("u-ben", "NTFY_PASSWORD_BEN", &ben_topic),
     ] {
-        let n = stack.notifications_as(user, key, &hh);
         assert!(
-            n.iter()
+            !stack
+                .notifications_as(user, key, topic)
+                .iter()
                 .any(|m| m["title"].as_str().unwrap_or("").contains("house")),
-            "FR-004: {user} can't read the household approval"
+            "{user} saw sam's approval"
         );
     }
     // Header injection is refused before anything is sent.
@@ -898,14 +912,7 @@ pub(crate) fn google_docs_stack() {
         "async () => await docs.upload({{ ref: \"{hh_ref}\", title: \"Electricity bill\" }})"
     ));
     assert!(out.contains("\"title\":\"Electricity bill\""), "US4: {out}");
-    assert!(
-        retry(|| stack
-            .notifications()
-            .iter()
-            .any(|n| n["title"] == "New household document")),
-        "FR-014: household uploads notify"
-    );
-    // SC-003: ana sees hers and the household's; ben sees neither of ana's.
+    // SC-003: each sees only their own documents (specs/016: nothing shared).
     let mut last = String::new();
     assert!(
         retry(|| {
@@ -916,17 +923,22 @@ pub(crate) fn google_docs_stack() {
     );
     assert!(
         retry(|| {
-            last = anabot.execute("async () => await docs.search({ query: \"electricity\" })");
+            last = house.execute("async () => await docs.search({ query: \"electricity\" })");
             last.contains("Electricity bill")
         }),
-        "ana reads the household's documents; last search: {last}"
+        "sam finds sam's document; last search: {last}"
+    );
+    let out = anabot.execute("async () => await docs.search({ query: \"electricity\" })");
+    assert!(
+        !out.contains("Electricity bill"),
+        "SC-003: ana read sam's: {out}"
     );
     let out = benbot.execute("async () => await docs.search({ query: \"invoice\" })");
     assert!(!out.contains("Dentist invoice"), "SC-003: {out}");
     let out = house.execute("async () => await docs.search({ query: \"invoice\" })");
     assert!(
         !out.contains("Dentist invoice"),
-        "SC-003: the household can't read ana's: {out}"
+        "SC-003: sam can't read ana's: {out}"
     );
     let (_, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "paperless"), "pass", "{checks}");
@@ -936,7 +948,19 @@ pub(crate) fn google_docs_stack() {
     stack.sesh_ok(&["google", "disconnect", "ana"]);
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
     assert!(out.contains("Google isn't connected"), "FR-007: {out}");
-    stack.sesh_ok(&["user", "remove", "ben"]);
+    // specs/016 FR-009: a user who still owns agents isn't removed.
+    let kept = stack.sesh(&["user", "remove", "ben"]);
+    assert!(
+        !kept.status.success()
+            && String::from_utf8_lossy(&kept.stderr).contains("ben still owns benbot"),
+        "FR-009: {}",
+        String::from_utf8_lossy(&kept.stderr)
+    );
+    // Removed by hand anyway: the gateway gives the agent no scope.
+    let gw = stack.dir.join("gateway");
+    let mut users = sesh_core::UsersFile::load(&gw).unwrap();
+    users.users.retain(|u| u.name != "ben");
+    users.save(&gw).unwrap();
     let out = benbot.tool(
         "execute",
         json!({"code": "async () => await mail.search({ query: \"x\" })"}),
@@ -999,6 +1023,9 @@ pub(crate) fn google_docs_stack() {
             );
         }
     }
+
+    // specs/016 FR-008: `sesh up` would stop on benbot, whose owner is gone.
+    stack.sesh_ok(&["agent", "remove", "benbot"]);
 
     // specs/014 SC-003: Paperless's secrets and a user's approval-channel
     // password rotate; after each, documents are reachable, the

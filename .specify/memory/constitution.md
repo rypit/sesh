@@ -1,5 +1,17 @@
 <!--
 Sync Impact Report
+- Version: 1.4.1 → 2.0.0 (MAJOR: the product's scope changes).
+- Modified: the Assistant mode, and IV. Per-user isolation. sesh has no
+  shared Household agent and no shared accounts or data: every agent,
+  account, memory, document and feed belongs to one user (feature 016,
+  ADR 0022). The isolation principle is strengthened; the Household
+  agent the scope described is removed.
+- Added or removed sections: none. Templates: no change.
+- Checks: agent_stack (a chat with another person's agent is refused
+  before it reaches the runtime), isolation_stack, memory_stack.
+- Follow-up: none.
+
+Previous amendment
 - Version: 1.4.0 → 1.4.1 (PATCH: wording only).
 - Modified: V. Side effects need approval. "Pause for a human yes" becomes
   "wait for a human yes": since ADR 0007 nothing pauses; the side effect
@@ -32,8 +44,8 @@ sesh ("scribe") is a local-first agent platform for one household: AI
 agents act on each user's behalf through a single trusted gateway, so no
 agent ever holds a secret. It runs in two modes on one stack:
 
-- **Assistant mode**: always-on agents for each household user plus a
-  shared Household agent, doing everyday tasks (email, calendar,
+- **Assistant mode**: always-on agents for each household user, each
+  agent belonging to one person, doing everyday tasks (email, calendar,
   browsing, documents, errands).
 - **Operator mode**: the admin sets up and maintains sesh with the sesh
   admin CLI and Claude Code operator skills, which no agent can reach.
@@ -81,10 +93,12 @@ form the person fills, never through an agent or a chat.
 
 ### IV. Per-user isolation
 
-Each user's agent can reach only that user's accounts, memory, documents
-and skills. Shared accounts belong to the Household agent alone. The
-gateway derives scope from the agent's token; the model never passes a
-user or scope.
+Each agent belongs to exactly one user, and can reach only that user's
+accounts, memory, documents and skills. Nothing is shared between users:
+there is no shared agent, account or data pool. Only that user may chat
+with their agent or approve what it does. The gateway derives scope from
+the agent's token, and the chat's user from Open WebUI's signed header;
+the model never passes a user or scope.
 
 *Rationale*: one manipulated agent must not reach another person's data.
 
@@ -211,4 +225,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 1.4.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29
+**Version**: 2.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29

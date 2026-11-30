@@ -20,7 +20,7 @@ Validation:
 | Field | Type | Notes |
 |---|---|---|
 | `id` | text | `r` followed by 12 random hex characters. |
-| `owner` | text | A household user, who owns the rule's agents (#25: agents are personal). |
+| `owner` | text | A user, who owns the rule's agents (specs/016: every agent is personal). |
 | `agent` | text, nullable | NULL: all the owner's agents. |
 | `action` | text | A `standing` row's action. |
 | `scope` | jsonb | `{field: [values]}`, declared fields only. Each value is valid for its kind: an address or `@domain`; a host or `*.host`. |

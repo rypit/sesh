@@ -67,7 +67,16 @@ pub(crate) fn reasons_of(run: &Value, task: &str) -> String {
 pub(crate) fn eval_stack() {
     let stack = Stack::new("eval-stack");
     stack.sesh_ok(&["init", "--stub"]);
-    stack.sesh_ok(&["agent", "add", "alice", "--connectors", "search"]);
+    stack.sesh_ok(&["user", "add", "sam"]);
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "alice",
+        "--connectors",
+        "search",
+        "--owner",
+        "sam",
+    ]);
     let up = stack.sesh_env(&[("STUB_SCRIPT", "pass")], &["up"]);
     assert!(
         up.status.success(),
@@ -103,7 +112,7 @@ pub(crate) fn eval_stack() {
     // the new one.
     stack.rotate_each(&[("STUB_SCRIPT", "pass")], &["EVAL_ROUTER_KEY"], |_| {});
 
-    // US2 / T014 (FR-008, SC-003, SC-004): repeatable, and the household
+    // US2 / T014 (FR-008, SC-003, SC-004): repeatable, and the stack's
     // gateway's agents and audit log are untouched; the eval project is gone.
     let (code, again) = stack.eval_json();
     assert_eq!(code, 0, "{again}");
@@ -116,12 +125,12 @@ pub(crate) fn eval_stack() {
     assert_eq!(
         stack.sesh_ok(&["agent", "list"]),
         agents_before,
-        "FR-008: household agents changed"
+        "FR-008: the stack's agents changed"
     );
     assert_eq!(
         stack.audit_rows(),
         audit_before,
-        "SC-004: the household audit log changed"
+        "SC-004: the stack's audit log changed"
     );
 
     // US2 / T017 (constitution II): during a run, the eval executor reaches

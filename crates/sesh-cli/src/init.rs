@@ -74,11 +74,6 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
             longitude,
         });
     }
-    // The person's private approval topic (specs/004 data-model.md Settings).
-    if config.gateway.ntfy_topic.is_empty() {
-        let hex = sesh_core::util::random_hex(8)?;
-        config.gateway.ntfy_topic = format!("sesh-approvals-{hex}");
-    }
     config.validate()?;
     if !existing || config != before {
         config.save(dir)?;
