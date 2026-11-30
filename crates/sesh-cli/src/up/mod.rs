@@ -2038,6 +2038,92 @@ mod tests {
         assert!(generated_overlay(&AgentsFile::default(), false).contains("services: {}"));
     }
 
+    /// Each service's volume mounts in a Compose file: (service, mount).
+    fn mounts(yaml: &str) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let (mut in_services, mut service, mut in_volumes) = (false, String::new(), false);
+        for l in yaml.lines() {
+            if !l.starts_with(' ') && !l.is_empty() {
+                in_services = l == "services:";
+                continue;
+            }
+            if !in_services {
+                continue;
+            }
+            if let Some(name) = l.strip_prefix("  ").and_then(|x| x.strip_suffix(':'))
+                && !name.starts_with(' ')
+            {
+                service = name.to_string();
+                in_volumes = false;
+            } else if l == "    volumes:" {
+                in_volumes = true;
+            } else if in_volumes && let Some(m) = l.strip_prefix("      - ") {
+                out.push((service.clone(), m.trim().to_string()));
+            } else if l.starts_with("    ") && !l.starts_with("      ") {
+                in_volumes = false;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_agent_plane_mounts_nothing_writable_that_sesh_reads() {
+        // Principle VI (specs/019 R7.1): what an agent's containers mount
+        // from sesh's data folder is read-only, and no volume they write is
+        // mounted by anything else, so agent-written files never become
+        // configuration.
+        let mut f = runtime_agents();
+        f.agents[0].connectors.push("browser".into());
+        let overlay = generated_overlay(&f, true);
+        let all: Vec<(String, String)> = [
+            super::COMPOSE_YAML,
+            super::COMPOSE_STUB_YAML,
+            super::COMPOSE_RELAX_YAML,
+            overlay.as_str(),
+        ]
+        .iter()
+        .flat_map(|y| mounts(y))
+        .collect();
+        let agent_plane = |s: &str| {
+            s.starts_with("hermes-") || s.starts_with("executor-") || s.starts_with("browser-")
+        };
+        assert!(all.iter().any(|(s, _)| s.starts_with("hermes-")), "{all:?}");
+        assert!(
+            all.iter().any(|(s, _)| s.starts_with("browser-")),
+            "{all:?}"
+        );
+        assert!(all.iter().any(|(s, _)| s == "gateway"), "{all:?}");
+        let mut agent_volumes = vec![];
+        for (s, m) in all.iter().filter(|(s, _)| agent_plane(s)) {
+            let source = m.split(':').next().unwrap();
+            if source.starts_with("${SESH_DATA_DIR")
+                || source.starts_with('/')
+                || source.starts_with('.')
+            {
+                assert!(m.ends_with(":ro"), "{s} mounts {m} writable");
+            } else {
+                agent_volumes.push(source.to_string());
+            }
+        }
+        assert!(!agent_volumes.is_empty());
+        for (s, m) in all.iter().filter(|(s, _)| !agent_plane(s)) {
+            let source = m.split(':').next().unwrap();
+            assert!(
+                !agent_volumes.iter().any(|v| v == source),
+                "{s} mounts {source}, which an agent writes"
+            );
+        }
+        // The check itself catches a writable mount.
+        let bad = "services:\n  hermes-x:\n    volumes:\n      - ${SESH_DATA_DIR:?}/gateway:/opt/gateway\n";
+        assert_eq!(
+            mounts(bad),
+            vec![(
+                "hermes-x".to_string(),
+                "${SESH_DATA_DIR:?}/gateway:/opt/gateway".to_string()
+            )]
+        );
+    }
+
     fn runtime_agents() -> AgentsFile {
         let mut f = AgentsFile::default();
         for (n, rt) in [("house", Some("hermes")), ("bob", None)] {
