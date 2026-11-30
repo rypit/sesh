@@ -78,7 +78,7 @@ When one agent is refused many times in a short window (by default 10 refusals i
 
 ### User Story 4 - A login flood can't grow the log or bury other rows (Priority: P2)
 
-Failed agent logins (a missing or unknown token) are limited per source address. After a few failures in a short window, that source gets "too many attempts" without the gateway checking anything, until the window passes. Failed logins are audited in aggregate: at most one row per source per window, holding the count. A flood of millions of bad tokens adds a handful of rows, and every real agent's calls are still logged in full.
+Failed agent logins (a missing or unknown token) are limited per source address. After a few failures in a short window, that source's failed logins get "too many attempts" until the window passes. Failed logins are audited in aggregate: at most one row per source per window, holding the count. A flood of millions of bad tokens adds a handful of rows, and every real agent's calls are still logged in full.
 
 **Why this priority**: Today the log's size is set by whoever can reach the gateway. A small stack on a home server should not be fillable from inside the house.
 
@@ -86,7 +86,7 @@ Failed agent logins (a missing or unknown token) are limited per source address.
 
 **Acceptance Scenarios**:
 
-1. **Given** a source sending bad tokens, **When** it passes the failure limit (by default 20 in a minute), **Then** its further requests get "too many attempts" (HTTP 429) until the window passes, and no token is checked for them.
+1. **Given** a source sending bad tokens, **When** it passes the failure limit (by default 20 in a minute), **Then** its further failed logins get "too many attempts" (HTTP 429) until the window passes, and only the window's count is logged.
 2. **Given** a flood of failed logins, **When** the window closes, **Then** the audit holds at most one row per source per window, with the count of attempts.
 3. **Given** a flood from one source, **When** a valid agent calls from another source, **Then** its calls are unaffected.
 4. **Given** a valid agent on a throttled source (for example, behind the same address), **When** it calls with a valid token, **Then** it is still served. Only failed logins count toward the limit, and a valid token is never refused for the flood.
@@ -155,7 +155,7 @@ Two principles get automated checks that fail the build when they're broken:
 
 **Login floods (US4)**
 
-- **FR-017**: Failed agent logins (no token, or an unknown token) MUST be limited per source: IPv4 by address, IPv6 by /64. The default is 20 failures a minute. Once a source passes the limit, its further unauthenticated requests MUST get HTTP 429 without any token being checked, until the window passes.
+- **FR-017**: Failed agent logins (no token, or an unknown token) MUST be limited per source: IPv4 by address, IPv6 by /64. The default is 20 failures a minute. Once a source passes the limit, its further failed logins MUST get HTTP 429 instead of 401, and add nothing to the log beyond the window's count, until the window passes. The token is still looked up (a constant-time hash lookup), so a valid token is never refused.
 - **FR-018**: A request with a valid token MUST never be refused because of its source's failures.
 - **FR-019**: Failed logins MUST be audited in aggregate: at most one row per source per window, recording the source (the grouped address) and the count. Rows for other events MUST be unaffected.
 - **FR-020**: The limiter's state MUST be bounded in memory. A flood from many sources MUST NOT grow it without limit; when it's full, the oldest entries are evicted first.

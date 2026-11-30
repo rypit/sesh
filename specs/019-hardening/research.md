@@ -122,8 +122,7 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
 - A `LoginLimiter` (in `auth.rs`) holds, per source, a fixed one-minute window with a count, and when the last aggregate row was written.
   - **Valid token:** served, never limited (FR-018).
   - **Bad or missing token:** the count goes up.
-    - If the count is over `login_failures_per_minute` (20), the request gets 429 without the token being looked up. The token lookup is already constant-time by hash; this only skips work and logging.
-    - Otherwise it gets 401.
+    - If the count is over `login_failures_per_minute` (20), the request gets 429; otherwise 401. The token is always looked up first (a constant-time hash lookup), so a valid token is never refused.
   - **Audit:** the first failure in a window writes a row immediately, so a single bad token is still visible at once. When the window rolls over and more than one failure came in it, one more row records the total: agent `unknown`, outcome `refused`, reason `<n> failed logins from <source>` (the /64 or address), and `args_summary` `{"source": "...", "count": n}`. A flood therefore costs at most two rows per source per minute.
   - **Memory:** the map is capped at 4,096 sources. When it's full, the entry with the oldest window is evicted, after its pending count is flushed.
   - **Flushing:** pending counts are flushed by the next request from that source, or by a sweep every minute.

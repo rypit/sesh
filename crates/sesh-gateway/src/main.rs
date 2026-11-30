@@ -124,6 +124,17 @@ async fn main() -> anyhow::Result<()> {
     serve(gw, listeners).await
 }
 
+/// Logs each finished window's failed-login count, every minute.
+async fn sweep_logins(gw: Arc<Gateway>, logins: Arc<auth::LoginLimiter>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        tick.tick().await;
+        for (source, n) in logins.sweep(std::time::Instant::now()) {
+            let _ = gw.audit.write(&auth::aggregate(&source, n)).await;
+        }
+    }
+}
+
 /// Deletes audit rows past the retention age, at start and daily, through
 /// the one function the gateway may run (specs/019 R4).
 async fn retention(gw: Arc<Gateway>) {
@@ -367,7 +378,7 @@ impl Listeners {
 }
 
 /// The agents' MCP endpoint, behind their token.
-fn agent_app(gw: &Arc<Gateway>) -> Router {
+fn agent_app(gw: &Arc<Gateway>, logins: Arc<auth::LoginLimiter>) -> Router {
     let mut hosts = vec![
         "localhost".to_string(),
         "127.0.0.1".into(),
@@ -391,7 +402,10 @@ fn agent_app(gw: &Arc<Gateway>) -> Router {
     Router::new()
         .nest_service("/mcp", mcp)
         .layer(axum::middleware::from_fn_with_state(
-            gw.clone(),
+            auth::AgentAuth {
+                gw: gw.clone(),
+                logins,
+            },
             auth::require_agent,
         ))
         .route("/health", get(|| async { "ok" }))
@@ -400,7 +414,14 @@ fn agent_app(gw: &Arc<Gateway>) -> Router {
 /// Serves every listener; each server runs until it fails, and one
 /// failing stops the gateway.
 async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
-    let agent_app = agent_app(&gw);
+    // Failed agent logins, per source (specs/019 R6); a sweep logs each
+    // finished window's count.
+    let logins = Arc::new(auth::LoginLimiter::new(
+        gw.settings.login_failures_per_minute,
+        std::time::Duration::from_secs(60),
+    ));
+    tokio::spawn(sweep_logins(gw.clone(), logins.clone()));
+    let agent_app = agent_app(&gw, logins);
     let executor_app = Router::new()
         .route("/call", post(call_handler))
         .route("/health", get(|| async { "ok" }))
@@ -409,7 +430,9 @@ async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
     let mut servers = tokio::task::JoinSet::new();
     for l in l.agent {
         let app = agent_app.clone();
-        servers.spawn(async move { axum::serve(l, app).await });
+        servers.spawn(async move {
+            axum::serve(l, app.into_make_service_with_connect_info::<SocketAddr>()).await
+        });
     }
     for l in l.approvals {
         let app = approvals_app.clone();
