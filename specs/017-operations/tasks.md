@@ -66,7 +66,7 @@ This comes first: backup and the doctor use the admin API.
   - files with their modes;
   - keeping the newest 5 pre-upgrade archives.
 - [ ] T009 [US1] Unit tests first, then `sesh backup` in `backup.rs` and `main.rs`:
-  - start Postgres if it's down;
+  - start Postgres if it's down, and stop it again afterwards, so a stopped stack is left stopped (US1 scenario 5);
   - `pg_dump -Fc` each database (R2);
   - pause, copy and unpause each volume's writers (R3);
   - take the rotation lock;
@@ -76,6 +76,7 @@ This comes first: backup and the doctor use the admin API.
 - [ ] T010 [US1] Unit tests first, then `sesh restore <archive> [--replace]` (R5):
   - verify every checksum and the versions;
   - refuse existing data, or with `--replace` back up first and then remove the stack and its volumes;
+  - take the rotation lock, as backup does;
   - put back the files with their modes;
   - fill the volumes;
   - start Postgres and migrate;
