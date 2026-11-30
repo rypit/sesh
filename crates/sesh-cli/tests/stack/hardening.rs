@@ -23,6 +23,21 @@ fn operator_alerts(stack: &Stack) -> Vec<Value> {
     )
 }
 
+/// The status of the operator's poll of their topic, signed in with `pw`.
+fn operator_status(pw: &str) -> u16 {
+    use base64::Engine;
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("sesh_operator:{pw}"));
+    let r = agent()
+        .get(&format!(
+            "http://127.0.0.1:8090/{}/json?poll=1",
+            sesh_core::OPERATOR_TOPIC
+        ))
+        .header("Authorization", &format!("Basic {basic}"))
+        .call()
+        .unwrap();
+    r.status().as_u16()
+}
+
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn hardening_stack() {
@@ -231,11 +246,14 @@ pub(crate) fn hardening_stack() {
     );
 
     // The operator's password rotates like any other (specs/014).
+    // Rotating recreates ntfy, whose cache then starts empty: what counts is
+    // that the operator's account signs in with the new value, not the old.
+    let old = stack.secret("NTFY_OPERATOR_PASSWORD");
     stack.rotate_each(&[], &["NTFY_OPERATOR_PASSWORD"], |name| {
-        assert!(
-            !operator_alerts(&stack).is_empty(),
-            "{name}: still subscribed"
-        );
+        let new = stack.secret(name);
+        assert_ne!(new, old);
+        assert_eq!(operator_status(&new), 200, "{name}: the new value signs in");
+        assert_ne!(operator_status(&old), 200, "{name}: the old one doesn't");
     });
 
     // SC-007: no secret value in anything this feature prints.
