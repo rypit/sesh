@@ -17,7 +17,7 @@ import {
   failure,
   finishReason,
   latestUserText,
-  toModelMessages,
+  toPrompt,
 } from "./chat.js";
 import { factsFromReply, formatBlock, isTrivial, recallScript, resultText } from "./recall.js";
 
@@ -52,7 +52,7 @@ export class Runtime extends Agent {
     return this.mcp.getAITools();
   }
 
-  /** Recalled facts, as a system message, or none (research R7). */
+  /** Recalled facts, as the untrusted block, or none (research R7). */
   async recall(messages) {
     if (this.env.SESH_MEMORY !== "1") return [];
     const query = latestUserText(messages);
@@ -64,7 +64,7 @@ export class Runtime extends Agent {
         arguments: { code: recallScript(query) },
       });
       const block = formatBlock(factsFromReply(resultText(r)));
-      return block ? [{ role: "system", content: block }] : [];
+      return block ? [block] : [];
     } catch {
       return [];
     }
@@ -92,10 +92,10 @@ export class Runtime extends Agent {
     }
     const id = `chatcmpl-${crypto.randomUUID()}`;
     let tools;
-    let messages;
+    let prompt;
     try {
       tools = await this.tools();
-      messages = [...(await this.recall(body.messages)), ...toModelMessages(body.messages)];
+      prompt = toPrompt(body.messages, await this.recall(body.messages));
     } catch (e) {
       return body.stream
         ? new Response(errorChunk(failure(e)) + DONE, {
@@ -105,7 +105,8 @@ export class Runtime extends Agent {
     }
     const result = streamText({
       model: this.model(),
-      messages,
+      instructions: prompt.instructions,
+      messages: prompt.messages,
       tools,
       stopWhen: stepCountIs(MAX_STEPS),
       abortSignal: request.signal,

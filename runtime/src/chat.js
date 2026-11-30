@@ -29,6 +29,22 @@ export function toModelMessages(messages) {
   return out;
 }
 
+/**
+ * The prompt as the AI SDK takes it (specs/019): system text as
+ * `instructions` (the SDK refuses system messages among `messages`),
+ * the conversation's own first, then `extra` (the recall block); and the
+ * user and assistant turns as `messages`.
+ */
+export function toPrompt(conversation, extra = []) {
+  const all = toModelMessages(conversation);
+  const system = all.filter((m) => m.role === "system").map((m) => m.content);
+  const instructions = [...system, ...extra].filter(Boolean).join("\n\n");
+  return {
+    instructions: instructions || undefined,
+    messages: all.filter((m) => m.role !== "system"),
+  };
+}
+
 /** The latest user message's text, for recall. */
 export function latestUserText(messages) {
   const m = toModelMessages(messages).filter((x) => x.role === "user");

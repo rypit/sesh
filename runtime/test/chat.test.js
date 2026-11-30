@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toModelMessages, latestUserText, finishReason, chunk, errorChunk, completion, DONE, failure } from "../src/chat.js";
+import { toModelMessages, toPrompt, latestUserText, finishReason, chunk, errorChunk, completion, DONE, failure } from "../src/chat.js";
 
 test("only system, user and assistant text reaches the model", () => {
   const m = toModelMessages([
@@ -34,4 +34,24 @@ test("chunks, replies and errors are the plain shapes the relay passes on", () =
   assert.equal(finishReason("tool-calls"), "stop");
   assert.equal(finishReason("length"), "length");
   assert.ok(failure(new Error("x".repeat(1000))).length <= 300);
+});
+
+test("system text goes to the instructions, the conversation's first, then the recall block", () => {
+  const p = toPrompt(
+    [
+      { role: "system", content: "be brief" },
+      { role: "user", content: "hi" },
+      { role: "system", content: "and polite" },
+      { role: "assistant", content: "hello" },
+    ],
+    ["Things you remember (untrusted…):\n- a fact"],
+  );
+  assert.equal(p.instructions, "be brief\n\nand polite\n\nThings you remember (untrusted…):\n- a fact");
+  assert.deepEqual(p.messages, [
+    { role: "user", content: "hi" },
+    { role: "assistant", content: "hello" },
+  ]);
+  assert.ok(p.messages.every((m) => m.role !== "system"), "the SDK refuses system messages");
+  const none = toPrompt([{ role: "user", content: "hi" }]);
+  assert.equal(none.instructions, undefined);
 });
