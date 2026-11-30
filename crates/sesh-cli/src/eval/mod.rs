@@ -212,6 +212,11 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
             password: person_pw.clone(),
             topics: vec![EVAL_TOPIC.into()],
         }],
+        // The eval runs offline: no iOS upstream.
+        &crate::ntfy::Urls {
+            base: "http://127.0.0.1:8090",
+            upstream: "",
+        },
     )?;
     std::fs::rename(rdir.join(crate::ntfy::FILE), rdir.join("ntfy-server.yml"))?;
     mode(&rdir.join("ntfy-server.yml"), 0o644)?;

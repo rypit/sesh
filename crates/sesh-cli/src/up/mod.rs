@@ -271,6 +271,15 @@ impl<'a> Up<'a> {
                 .get("NTFY_GATEWAY_PASSWORD")
                 .context("NTFY_GATEWAY_PASSWORD missing; run `sesh init`")?,
             &readers,
+            &crate::ntfy::Urls {
+                base: &self.config.ntfy.base_url,
+                // A stub stack never reaches the public ntfy server.
+                upstream: if is_stub(&self.config) {
+                    ""
+                } else {
+                    &self.config.ntfy.upstream_base_url
+                },
+            },
         )?;
         let gateway_toml = std::fs::read_to_string(agent::gateway_dir(dir).join("gateway.toml"))?;
         Ok(Written {
