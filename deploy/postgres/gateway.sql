@@ -98,6 +98,11 @@ ALTER TABLE audit DROP CONSTRAINT IF EXISTS audit_outcome_check;
 ALTER TABLE audit ADD CONSTRAINT audit_outcome_check
   CHECK (outcome IN ('allowed', 'refused', 'failed', 'attempted'));
 CREATE INDEX IF NOT EXISTS audit_call_id ON audit (call_id) WHERE call_id IS NOT NULL;
+-- specs/017 (ADR 0024): content the chat relay dropped from a runtime's
+-- reply, by kind and count. Not a refusal of the agent's calls.
+ALTER TABLE audit DROP CONSTRAINT IF EXISTS audit_outcome_check;
+ALTER TABLE audit ADD CONSTRAINT audit_outcome_check
+  CHECK (outcome IN ('allowed', 'refused', 'failed', 'attempted', 'dropped'));
 
 REVOKE ALL ON audit FROM PUBLIC;
 REVOKE ALL ON audit FROM sesh_gateway;

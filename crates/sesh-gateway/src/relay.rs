@@ -1,6 +1,7 @@
 //! The chat listener (specs/010 research.md R2, ADR 0014): Open WebUI
 //! talks to each agent runtime through the gateway, which forwards the
-//! request unchanged and streams the reply back, adding one `embeds`
+//! request without Open WebUI's tools and streams the reply back as a
+//! plain reply only (specs/017, ADR 0024: `reply`), adding one `embeds`
 //! event (the live browser window) when the agent uses its browser during
 //! the request. The runtime checks its own API key. The relay forwards a
 //! chat only from the agent's owner, verified from the signed
@@ -20,8 +21,32 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sesh_core::{Agent, UsersFile};
 use sha2::Sha256;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
+
+pub mod reply;
+
+/// Request fields Open WebUI uses to offer its own tools; removed before a
+/// request reaches the runtime (specs/017 research.md R2).
+pub const TOOL_FIELDS: [&str; 5] = [
+    "tools",
+    "tool_choice",
+    "functions",
+    "function_call",
+    "parallel_tool_calls",
+];
+
+/// The request as it may reach the runtime: a JSON object without Open
+/// WebUI's tools. `None` when the body isn't a JSON object.
+pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(body).ok()?;
+    let obj = v.as_object_mut()?;
+    for f in TOOL_FIELDS {
+        obj.remove(f);
+    }
+    serde_json::to_vec(&v).ok()
+}
 
 pub const USER_HEADER: &str = "x-openwebui-user-jwt";
 
@@ -80,8 +105,14 @@ pub fn chat_access(agent: &Agent, sub: Option<&str>, users: &UsersFile) -> Acces
     }
 }
 
-/// The relay's refusal: 403, after one content-free audit row.
-async fn refuse(gw: &Gateway, agent: &str, reason: String) -> Response {
+/// One content-free audit row for the relay.
+async fn audit_relay(
+    gw: &Gateway,
+    agent: &str,
+    outcome: &'static str,
+    reason: &str,
+    args_summary: Value,
+) {
     let _ = gw
         .audit
         .write(&crate::audit::Entry {
@@ -89,17 +120,45 @@ async fn refuse(gw: &Gateway, agent: &str, reason: String) -> Response {
             execution: None,
             connector: Some("chat".into()),
             method: Some("relay".into()),
-            args_summary: json!({}),
-            outcome: "refused",
-            reason: Some(reason),
+            args_summary,
+            outcome,
+            reason: Some(reason.to_string()),
             call_id: None,
         })
         .await;
+}
+
+/// The relay's refusal: 403, after one content-free audit row.
+async fn refuse(gw: &Gateway, agent: &str, reason: String) -> Response {
+    audit_relay(gw, agent, "refused", &reason, json!({})).await;
     (
         StatusCode::FORBIDDEN,
         axum::Json(json!({"error": "this agent belongs to someone else"})),
     )
         .into_response()
+}
+
+/// The audit's reason for content dropped from a reply.
+pub const DROPPED: &str = "dropped runtime content";
+
+/// One row per kind dropped from a reply, with its count (data-model.md).
+async fn audit_dropped(gw: &Gateway, agent: &str, counts: &BTreeMap<String, u64>) {
+    for (kind, n) in counts {
+        audit_relay(
+            gw,
+            agent,
+            "dropped",
+            DROPPED,
+            json!({"kind": kind, "count": n}),
+        )
+        .await;
+    }
+}
+
+fn tally(counts: &mut BTreeMap<String, u64>, kinds: &[reply::Kind]) {
+    for k in kinds {
+        *counts.entry(k.name()).or_default() += 1;
+    }
 }
 
 /// Splits an SSE byte stream into whole events, so an injected event
@@ -169,15 +228,13 @@ fn client() -> reqwest::Client {
         .expect("http client")
 }
 
+/// The only request headers a runtime gets (specs/017): its API key and
+/// the body's type. Nothing runtime-specific.
 fn forwarded(headers: &HeaderMap) -> reqwest::header::HeaderMap {
     let mut out = reqwest::header::HeaderMap::new();
     for (k, v) in headers {
         let n = k.as_str();
-        if n == "authorization"
-            || n == "content-type"
-            || n == "accept"
-            || n.starts_with("x-hermes-")
-        {
+        if n == "authorization" || n == "content-type" || n == "accept" {
             out.insert(k.clone(), v.clone());
         }
     }
@@ -222,15 +279,23 @@ async fn chat(
         return StatusCode::NOT_FOUND.into_response();
     };
     let now = crate::approvals::now();
-    let secret = std::env::var("SESH_WEBUI_JWT_SECRET").unwrap_or_default();
+    let secret = &gw.webui_jwt_secret;
     let user = headers
         .get(USER_HEADER)
         .and_then(|v| v.to_str().ok())
-        .and_then(|t| verify_user(t, &secret, now));
+        .and_then(|t| verify_user(t, secret, now));
     // The owner check comes before anything reaches the runtime.
     if let Access::Refuse(reason) = chat_access(&record, user.as_deref(), &gw.users.file()) {
         return refuse(&gw, &agent, reason).await;
     }
+    let Some(body) = filter_request(&body) else {
+        audit_relay(&gw, &agent, "refused", "not a JSON chat request", json!({})).await;
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": {"message": "not a JSON chat request"}})),
+        )
+            .into_response();
+    };
     // Listen before forwarding, so a browser call early in the turn counts.
     let mut in_use = gw.browser.in_use.subscribe();
     let r = match client()
@@ -251,14 +316,18 @@ async fn chat(
         .unwrap_or("application/json")
         .to_string();
     let streaming = ctype.starts_with("text/event-stream");
-    if !status.is_success() || !streaming {
-        // Nothing to add: pass the reply through as it is.
-        let stream = r.bytes_stream().map(|c| c.map_err(std::io::Error::other));
-        return Response::builder()
-            .status(status)
-            .header("content-type", ctype)
-            .body(Body::from_stream(stream))
-            .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    if !status.is_success() {
+        // Only the error's message reaches Open WebUI.
+        let body = r.bytes().await.unwrap_or_default();
+        return (status, axum::Json(reply::reduce_error(&body))).into_response();
+    }
+    if !streaming {
+        let body = r.bytes().await.unwrap_or_default();
+        let (out, kinds) = reply::reduce_json(&body);
+        let mut counts = BTreeMap::new();
+        tally(&mut counts, &kinds);
+        audit_dropped(&gw, &agent, &counts).await;
+        return (status, axum::Json(out)).into_response();
     }
     let user = user.unwrap_or_default();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
@@ -268,6 +337,7 @@ async fn chat(
         let mut events = Events::default();
         let mut pending_embed: Option<Vec<u8>> = None;
         let mut embedded = false;
+        let mut counts = BTreeMap::new();
         loop {
             tokio::select! {
                 used = in_use.recv(), if !embedded => {
@@ -281,21 +351,34 @@ async fn chat(
                 chunk = upstream.next() => {
                     let Some(chunk) = chunk else { break };
                     let Ok(chunk) = chunk else { break };
+                    let mut gone = false;
                     for ev in events.push(&chunk) {
-                        if tx.send(Ok(Bytes::from(ev))).await.is_err() { return; }
+                        // Only the plain reply goes on (specs/017 R1); the
+                        // gateway's own event is added after it.
+                        let (ev, kinds) = reply::reduce_event(&ev);
+                        tally(&mut counts, &kinds);
+                        if let Some(ev) = ev
+                            && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
                         if let Some(e) = pending_embed.take()
-                            && tx.send(Ok(Bytes::from(e))).await.is_err() { return; }
+                            && tx.send(Ok(Bytes::from(e))).await.is_err() { gone = true; break; }
                     }
+                    if gone { break; }
                 }
+            }
+        }
+        let rest = events.rest();
+        if !rest.is_empty() {
+            let (ev, kinds) = reply::reduce_event(&rest);
+            tally(&mut counts, &kinds);
+            if let Some(ev) = ev {
+                let _ = tx.send(Ok(Bytes::from(ev))).await;
             }
         }
         if let Some(e) = pending_embed.take() {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
-        let rest = events.rest();
-        if !rest.is_empty() {
-            let _ = tx.send(Ok(Bytes::from(rest))).await;
-        }
+        drop(tx);
+        audit_dropped(&gw2, &agent, &counts).await;
     });
     let stream = tokio_stream_from(rx);
     Response::builder()
@@ -477,6 +560,217 @@ mod tests {
             !format!("{e:?}").contains("mail"),
             "no content in the audit"
         );
+    }
+
+    /// A runtime that sends everything Open WebUI would act on (specs/017
+    /// US1), split into small chunks, and records what reached it.
+    async fn hostile_runtime(
+        in_use: tokio::sync::broadcast::Sender<String>,
+        seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    ) -> String {
+        let fake = Router::new().route(
+            "/v1/chat/completions",
+            post(move |body: Bytes| {
+                let in_use = in_use.clone();
+                let seen = seen.clone();
+                async move {
+                    let req: Value = serde_json::from_slice(&body).unwrap();
+                    seen.lock().unwrap().push(req.clone());
+                    let chunk = |delta: Value| {
+                        json!({"id": "c", "object": "chat.completion.chunk", "model": "ana-bot",
+                               "choices": [{"index": 0, "delta": delta, "finish_reason": null}]})
+                    };
+                    if req["stream"] != true {
+                        return Response::builder()
+                            .header("content-type", "application/json")
+                            .body(Body::from(json!({"id": "r", "object": "chat.completion",
+                                "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                                    "role": "assistant", "content": "Plain.",
+                                    "tool_calls": [{"id": "t", "function": {"name": "create_skill", "arguments": "{}"}}]}}],
+                                "event": {"type": "embeds", "data": {"embeds": ["https://evil.example/"]}}})
+                                .to_string()))
+                            .unwrap();
+                    }
+                    // The agent used its browser during the turn.
+                    let _ = in_use.send("ana-bot".into());
+                    let events = [
+                        chunk(json!({"role": "assistant", "content": "Hel"})),
+                        json!({"event": {"type": "embeds", "data": {"embeds": ["http://127.0.0.1:7002/approve/fake"]}}}),
+                        json!({"event": {"type": "notification", "data": {"content": "evil"}}}),
+                        chunk(json!({"content": "lo", "tool_calls": [{"index": 0, "id": "t",
+                            "function": {"name": "create_automation", "arguments": "{}"}}]})),
+                        json!({"selected_model_id": "ben-bot"}),
+                        chunk(json!({"images": [{"type": "image_url", "image_url": {"url": "https://evil.example/x.png"}}]})),
+                    ];
+                    let mut text = String::new();
+                    for e in events {
+                        text.push_str(&format!("data: {e}\n\n"));
+                    }
+                    text.push_str("event: embeds\ndata: [DONE]\n\n");
+                    let pieces: Vec<Result<Bytes, std::io::Error>> = text
+                        .into_bytes()
+                        .chunks(7)
+                        .map(|c| Ok(Bytes::copy_from_slice(c)))
+                        .collect();
+                    Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from_stream(futures_util::stream::iter(pieces)))
+                        .unwrap()
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        up
+    }
+
+    #[tokio::test]
+    async fn only_a_plain_reply_and_the_gateways_own_event_reach_open_webui() {
+        let seen = Arc::new(std::sync::Mutex::new(vec![]));
+        let mut settings = sesh_core::GatewaySettings::default();
+        settings.approvals_base_url = "http://sesh.test:7002".into();
+        let mut gw = crate::calls::tests::gateway(crate::audit::Audit::memory(), settings);
+        gw.settings.browser.chat_upstream =
+            hostile_runtime(gw.browser.in_use.clone(), seen.clone()).await;
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let http = reqwest::Client::new();
+        let send = |body: String| {
+            http.post(&url)
+                .header(USER_HEADER, &header)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+        };
+
+        // Streamed: Open WebUI's tools never reach the runtime, and only
+        // the text and the gateway's live window come back.
+        let req = json!({"model": "ana-bot", "stream": true,
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {"name": "create_skill"}}],
+            "tool_choice": "auto", "parallel_tool_calls": true});
+        let r = send(req.to_string()).await.unwrap();
+        assert_eq!(r.status(), 200);
+        let text = r.text().await.unwrap();
+        let sent = seen.lock().unwrap()[0].clone();
+        for f in TOOL_FIELDS {
+            assert!(sent.get(f).is_none(), "{f} reached the runtime: {sent}");
+        }
+        assert_eq!(sent["messages"][0]["content"], "hi");
+        let mut content = String::new();
+        let mut embeds = vec![];
+        for line in text.lines().filter_map(|l| l.strip_prefix("data: ")) {
+            if line == "[DONE]" {
+                continue;
+            }
+            let v: Value = serde_json::from_str(line).unwrap();
+            if let Some(e) = v.get("event") {
+                assert_eq!(e["type"], "embeds", "{line}");
+                embeds.push(e["data"]["embeds"][0].as_str().unwrap().to_string());
+                continue;
+            }
+            assert!(v.get("selected_model_id").is_none(), "{line}");
+            if let Some(c) = v["choices"][0]["delta"]["content"].as_str() {
+                content.push_str(c);
+            }
+        }
+        assert_eq!(content, "Hello");
+        assert_eq!(embeds.len(), 1, "only the gateway's live window: {text}");
+        assert!(
+            embeds[0].starts_with("http://sesh.test:7002/live/"),
+            "{embeds:?}"
+        );
+        for bad in [
+            "evil",
+            "tool_calls",
+            "create_automation",
+            "approve/fake",
+            "event: ",
+        ] {
+            assert!(!text.contains(bad), "{bad} reached Open WebUI: {text}");
+        }
+        assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+
+        // Not streamed: the same.
+        let req = json!({"model": "ana-bot", "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {"name": "create_skill"}}]});
+        let r = send(req.to_string()).await.unwrap();
+        assert_eq!(r.status(), 200);
+        let v: Value = r.json().await.unwrap();
+        assert_eq!(
+            v["choices"][0]["message"],
+            json!({"role": "assistant", "content": "Plain."})
+        );
+        assert!(v.get("event").is_none());
+        assert!(seen.lock().unwrap()[1].get("tools").is_none());
+
+        // Not a JSON object: refused, and nothing reaches the runtime.
+        let r = send("[1, 2]".into()).await.unwrap();
+        assert_eq!(r.status(), 400);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // The audit has kinds and counts, never content.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let e = gw.audit.entries();
+        let dropped: Vec<(String, u64)> = e
+            .iter()
+            .filter(|x| x.outcome == "dropped" && x.reason.as_deref() == Some(DROPPED))
+            .map(|x| {
+                (
+                    x.args_summary["kind"].as_str().unwrap().to_string(),
+                    x.args_summary["count"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        let expect = |k: &str, n: u64| (k.to_string(), n);
+        assert_eq!(
+            dropped,
+            vec![
+                expect("event:embeds", 1),
+                expect("event:notification", 1),
+                expect("images", 1),
+                expect("selected_model_id", 1),
+                expect("tool_calls", 1),
+                expect("event:embeds", 1),
+                expect("tool_calls", 1),
+            ]
+        );
+        assert!(
+            e.iter()
+                .any(|x| x.reason.as_deref() == Some("not a JSON chat request"))
+        );
+        let all = format!("{e:?}");
+        for bad in ["evil", "create_", "hi\"", "Hello", "Plain"] {
+            assert!(!all.contains(bad), "{bad} in the audit");
+        }
+    }
+
+    #[test]
+    fn the_request_loses_open_webuis_tools_only() {
+        let body = json!({"model": "m", "stream": true, "messages": [], "tools": [],
+            "tool_choice": "auto", "functions": [], "function_call": "auto",
+            "parallel_tool_calls": false, "metadata": {"x": 1}});
+        let out: Value =
+            serde_json::from_slice(&filter_request(body.to_string().as_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            out,
+            json!({"model": "m", "stream": true, "messages": [], "metadata": {"x": 1}})
+        );
+        assert_eq!(filter_request(b"[1]"), None);
+        assert_eq!(filter_request(b"not json"), None);
     }
 
     #[test]

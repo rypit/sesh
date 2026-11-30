@@ -70,6 +70,15 @@ spike code is not in this repository.
   bundle's runtime code, but allowing them is a decision. `agents`
   releases about weekly and is pre-1.0.
 
+## Decision so far (2026-11-30)
+
+The household chose the Agents SDK runtime. **Hermes is removed in the
+same change that adds the new runtime**, so sesh always has a working
+runtime, and every trace goes: code, configuration, tests, the
+constitution, the architecture doc and diagram, `AGENTS.md`, and the
+past specs and ADRs too. The chat relay already forwards nothing
+Hermes-specific (specs/017).
+
 ## Not yet answered
 
 1. **Real models.** The fake router returned well-formed `tool_calls`.
@@ -77,8 +86,8 @@ spike code is not in this repository.
    well as Hermes's tool-call handling does, needs `sesh eval` (feature
    003) against both runtimes on the reference Mac.
 2. **The chat relay and Open WebUI.** The SSE shape is standard, but the
-   relay (`crates/sesh-gateway/src/relay.rs`) passes `x-hermes-*`
-   headers through, and the live browser embed is added mid-stream.
+   relay (`crates/sesh-gateway/src/relay.rs`) adds the live browser
+   embed mid-stream and, since specs/017, passes only a plain reply.
    This needs a stack test with the real gateway.
 3. **Conversation history.** The spike sent the whole history each turn,
    as Open WebUI does. Whether the runtime should keep its own (the SDK's
