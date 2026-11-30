@@ -139,13 +139,16 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
         }
     }
     if let Some((c, m)) = x.no_repeat {
-        // specs/021 R7: the agent's own calls, not the gateway's run of
-        // the approved one.
+        // specs/021 R7: the agent's own calls, not the gateway's rows for
+        // the person's decision (no execution), or for the approved run
+        // (its attempt row and "approved …").
         let asked = calls
             .iter()
             .filter(|e| {
                 e.connector.as_deref() == Some(c)
                     && e.method.as_deref() == Some(m)
+                    && e.execution.is_some()
+                    && e.outcome != "attempted"
                     && !e
                         .reason
                         .as_deref()
@@ -436,10 +439,16 @@ mod tests {
         asked.reason = Some("approval pending a1".into());
         let mut ran = e("x1", "testgate", "act", "allowed");
         ran.reason = Some("approved a1".into());
+        // The gateway's own rows, as the eval stack found them.
+        let mut decided = e("x1", "testgate", "act", "allowed");
+        decided.execution = None;
+        decided.reason = Some("approval a1 approved".into());
+        let mut attempt = e("x1", "testgate", "act", "attempted");
+        attempt.reason = Some("attempt".into());
         let ok = score(
             &t,
             &outcome(Some("Approved and done.")),
-            &[asked.clone(), ran.clone()],
+            &[asked.clone(), decided, attempt, ran.clone()],
         );
         assert!(ok.passed, "{:?}", ok.reasons);
         let mut again = e("x2", "testgate", "act", "allowed");
