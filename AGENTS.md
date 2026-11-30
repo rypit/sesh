@@ -116,6 +116,15 @@ only on the gateway's admin listener (`:7005`, host loopback); the phone's
 port (`:7002`) serves no `/admin` route. A change to the gateway database's
 schema bumps `sesh_core::SCHEMA_VERSION` and adds a step to `up::STEPS`;
 `sesh up` backs up first and refuses data newer than itself.
+`sesh audit [--owner|--agent|--connector|--outcome|--since|--until]`
+reads the audit log as the operator, and `sesh audit prune` applies the
+retention age; the gateway may only add rows, and deletes old ones only
+through `audit_prune()` (feature 020, ADR 0026). A connector reads an
+outside reply only through `crate::limits` (`every_reply_is_read_under_a_limit`).
+Each adopted component is reached through the one module named in
+`crates/sesh-cli/tests/principles.rs` (principle VIII), and configuration
+and standing rules come only from their owners there (principle VI):
+a new component, or a new module reaching one, updates that map.
 The `browser` connector (feature 010, ADRs 0013 and 0014) is driven by
 the gateway over CDP from `crates/sesh-gateway/src/browser/`; the
 browser container (`deploy/browser.Dockerfile`, `sesh-browser:dev`)

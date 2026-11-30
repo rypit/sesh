@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 const CONTENT_CAP: usize = 20_000;
+/// How replies name Paperless.
+const DOCS: &str = "the document service";
 
 /// PDF and images only: Office files need Tika and Gotenberg, which sesh
 /// doesn't run (specs/005 research.md R6).
@@ -94,6 +96,9 @@ pub struct Paperless {
     password: String,
     token: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
     ids: std::sync::Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
+    /// The most of a JSON reply it reads, and of a file (specs/020 R1).
+    reply_limit: usize,
+    file_limit: usize,
 }
 
 /// How long an upload waits inline for Paperless to consume the file;
@@ -112,7 +117,17 @@ impl Paperless {
             password: password.into(),
             token: Default::default(),
             ids: Default::default(),
+            reply_limit: sesh_core::ReplyLimits::default().docs_bytes,
+            file_limit: sesh_core::GatewaySettings::default().upload_max_bytes as usize,
         }
+    }
+
+    /// The same client, reading at most `json` bytes of a reply and
+    /// `file` bytes of a document's original.
+    pub fn with_reply_limits(mut self, json: usize, file: usize) -> Self {
+        self.reply_limit = json;
+        self.file_limit = file;
+        self
     }
 
     async fn token(&self, base: &str) -> Result<String, String> {
@@ -133,10 +148,7 @@ impl Paperless {
             .send()
             .await
             .map_err(|_| "the document service is unavailable".to_string())?;
-        let v: Value = r
-            .json()
-            .await
-            .map_err(|_| "the document service sent an unreadable reply".to_string())?;
+        let v = crate::limits::json(r, self.reply_limit, DOCS).await?;
         let tok = v["token"]
             .as_str()
             .ok_or("the document service refused the gateway")?
@@ -176,9 +188,7 @@ impl Paperless {
         if !(200..300).contains(&status) {
             return Err(format!("the document service answered {status}"));
         }
-        resp.json()
-            .await
-            .map_err(|_| "the document service sent an unreadable reply".to_string())
+        crate::limits::json(resp, self.reply_limit, DOCS).await
     }
 
     /// Doctor: the gateway can sign in and list documents.
@@ -327,10 +337,7 @@ impl Paperless {
         if !r.status().is_success() {
             return Err("document not found".into());
         }
-        Ok(r.bytes()
-            .await
-            .map_err(|_| "the document service sent an unreadable reply".to_string())?
-            .to_vec())
+        crate::limits::read(r, self.file_limit, DOCS).await
     }
 
     /// Hands the file to Paperless; returns its consumption task id.
@@ -368,10 +375,7 @@ impl Paperless {
                 r.status()
             ));
         }
-        let task: Value = r
-            .json()
-            .await
-            .map_err(|_| "the document service sent an unreadable reply".to_string())?;
+        let task = crate::limits::json(r, self.reply_limit, DOCS).await?;
         let task = task
             .as_str()
             .map(str::to_string)

@@ -72,11 +72,11 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
 - [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
 - [x] 017 Operations ([`specs/017-operations/`](specs/017-operations/)): one-archive backup and restore, schema versions checked on upgrade, the admin API off the phone's port, and a doctor check of the phone path
+- [x] 020 Hardening ([`specs/020-hardening/`](specs/020-hardening/)): size limits on every outside reply, feeds kept off the home network by the gateway, `sesh audit` with retention and refusal alerts, login flood limits, and checks for two principles
 
 Planned, in no fixed order:
 
 - [ ] Telegram, operator skills
-- [ ] Hardening: reply size limits, an audit reader and retention, login flood limits
 - [ ] Google Docs (read-only): search and read your Google Docs
 
 ## Try it

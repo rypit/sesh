@@ -68,7 +68,10 @@ pub use sesh_core::SCHEMA_VERSION;
 
 /// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
 /// applied in order in one transaction each.
-pub const STEPS: &[(u32, &str)] = &[(2, include_str!("../../../../deploy/postgres/steps/2.sql"))];
+pub const STEPS: &[(u32, &str)] = &[
+    (2, include_str!("../../../../deploy/postgres/steps/2.sql")),
+    (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
+];
 
 /// What the gateway database says about its schema.
 #[derive(Debug, PartialEq)]
@@ -220,6 +223,11 @@ impl<'a> Up<'a> {
             secrets.save(dir)?;
             report.extend(made.iter().map(|k| format!("generated {k}")));
         }
+        if made.contains(&crate::ntfy::OPERATOR_PASSWORD) {
+            report.push(crate::ntfy::operator_hint(
+                &config.gateway.audit.operator_topic,
+            ));
+        }
         // specs/016 FR-008: every agent is a user's. An agent from before
         // (a Household agent) stops `sesh up` before anything changes.
         let ownerless = agent::ownerless(dir)?;
@@ -264,6 +272,19 @@ impl<'a> Up<'a> {
                 topics: vec![u.topic.clone()],
             });
         }
+        // The operator's refusal alerts (specs/020 R5): its own topic,
+        // read only by its own account.
+        let operator_topic = self.config.gateway.audit.operator_topic.clone();
+        topics.push(operator_topic.clone());
+        readers.push(crate::ntfy::Reader {
+            user: crate::ntfy::OPERATOR_READER.into(),
+            password: self
+                .secrets
+                .get(crate::ntfy::OPERATOR_PASSWORD)
+                .context("NTFY_OPERATOR_PASSWORD missing; run `sesh up` again")?
+                .to_string(),
+            topics: vec![operator_topic],
+        });
         let ntfy_changed = crate::ntfy::write_config(
             &dir.join("compose"),
             &topics,
@@ -848,7 +869,7 @@ mod tests {
                 "relax() changes {c}, which TEST_RELAXATIONS doesn't list"
             );
         }
-        assert_eq!(changed.len(), 3, "{changed:?}");
+        assert_eq!(changed.len(), 4, "{changed:?}");
         let yaml_names = super::COMPOSE_RELAX_YAML
             .lines()
             .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_uppercase()))
@@ -924,6 +945,7 @@ mod tests {
                 "GRANT CONNECT ON DATABASE gateway TO sesh_gateway;",
                 "GRANT INSERT ON audit TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;",
+                "GRANT EXECUTE ON FUNCTION audit_prune(int) TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
@@ -1647,6 +1669,54 @@ mod tests {
     }
 
     #[test]
+    fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
+        // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2.
+        assert_eq!(SCHEMA_VERSION, 3);
+        let dir = ready("step2");
+        let c = schema_fake(true, Some(1));
+        let out = run(&dir, &c, &router()).unwrap();
+        let calls = c.calls.borrow().clone();
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup first");
+        let step = (backup..calls.len())
+            .find(|i| calls[*i] == "sql gateway")
+            .expect("the step after the backup");
+        let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
+        assert!(backup < step && step < migrate, "{calls:?}");
+        assert!(out.iter().any(|l| l == "schema 1 → 2"), "{out:?}");
+        assert!(out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
+        assert!(STEPS.iter().all(|(n, _)| (2..=SCHEMA_VERSION).contains(n)));
+        assert!(
+            GATEWAY_SQL.contains("FUNCTION audit_prune(keep_days int)")
+                && GATEWAY_SQL.contains("SECURITY DEFINER")
+                && GATEWAY_SQL.contains("keep_days < 30"),
+            "the function the step marks"
+        );
+    }
+
+    #[test]
+    fn the_operator_reads_only_the_alert_topic_which_the_gateway_writes() {
+        // specs/020 R5: ntfy's access, and how to subscribe, no value shown.
+        let dir = ready("operator-topic");
+        run(&dir, &fake(), &router()).unwrap();
+        let y = std::fs::read_to_string(dir.join("compose").join(crate::ntfy::FILE)).unwrap();
+        assert!(y.contains("\"sesh-gateway:sesh_operator:wo\""), "{y}");
+        assert!(y.contains("\"sesh_operator:sesh_operator:ro\""), "{y}");
+        assert_eq!(
+            y.matches("sesh_operator:ro").count(),
+            1,
+            "nobody else reads it"
+        );
+        let pw = Secrets::load(&dir).unwrap();
+        let pw = pw.get(crate::ntfy::OPERATOR_PASSWORD).unwrap();
+        assert!(!y.contains(pw), "only a hash");
+        let hint = crate::ntfy::operator_hint("sesh_operator");
+        assert!(hint.contains("NTFY_OPERATOR_PASSWORD") && !hint.contains(pw));
+    }
+
+    #[test]
     fn first_up_migrates_then_starts_services_and_webui_last() {
         let dir = ready("first");
         crate::agent::add(&dir, "alice", &["search".into()], "ana", None).unwrap();
@@ -1965,6 +2035,92 @@ mod tests {
             assert!(block(&k, "kiwix").contains(want), "kiwix: {want}");
         }
         assert!(generated_overlay(&AgentsFile::default(), false).contains("services: {}"));
+    }
+
+    /// Each service's volume mounts in a Compose file: (service, mount).
+    fn mounts(yaml: &str) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let (mut in_services, mut service, mut in_volumes) = (false, String::new(), false);
+        for l in yaml.lines() {
+            if !l.starts_with(' ') && !l.is_empty() {
+                in_services = l == "services:";
+                continue;
+            }
+            if !in_services {
+                continue;
+            }
+            if let Some(name) = l.strip_prefix("  ").and_then(|x| x.strip_suffix(':'))
+                && !name.starts_with(' ')
+            {
+                service = name.to_string();
+                in_volumes = false;
+            } else if l == "    volumes:" {
+                in_volumes = true;
+            } else if in_volumes && let Some(m) = l.strip_prefix("      - ") {
+                out.push((service.clone(), m.trim().to_string()));
+            } else if l.starts_with("    ") && !l.starts_with("      ") {
+                in_volumes = false;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_agent_plane_mounts_nothing_writable_that_sesh_reads() {
+        // Principle VI (specs/020 R7.1): what an agent's containers mount
+        // from sesh's data folder is read-only, and no volume they write is
+        // mounted by anything else, so agent-written files never become
+        // configuration.
+        let mut f = runtime_agents();
+        f.agents[0].connectors.push("browser".into());
+        let overlay = generated_overlay(&f, true);
+        let all: Vec<(String, String)> = [
+            super::COMPOSE_YAML,
+            super::COMPOSE_STUB_YAML,
+            super::COMPOSE_RELAX_YAML,
+            overlay.as_str(),
+        ]
+        .iter()
+        .flat_map(|y| mounts(y))
+        .collect();
+        let agent_plane = |s: &str| {
+            s.starts_with("hermes-") || s.starts_with("executor-") || s.starts_with("browser-")
+        };
+        assert!(all.iter().any(|(s, _)| s.starts_with("hermes-")), "{all:?}");
+        assert!(
+            all.iter().any(|(s, _)| s.starts_with("browser-")),
+            "{all:?}"
+        );
+        assert!(all.iter().any(|(s, _)| s == "gateway"), "{all:?}");
+        let mut agent_volumes = vec![];
+        for (s, m) in all.iter().filter(|(s, _)| agent_plane(s)) {
+            let source = m.split(':').next().unwrap();
+            if source.starts_with("${SESH_DATA_DIR")
+                || source.starts_with('/')
+                || source.starts_with('.')
+            {
+                assert!(m.ends_with(":ro"), "{s} mounts {m} writable");
+            } else {
+                agent_volumes.push(source.to_string());
+            }
+        }
+        assert!(!agent_volumes.is_empty());
+        for (s, m) in all.iter().filter(|(s, _)| !agent_plane(s)) {
+            let source = m.split(':').next().unwrap();
+            assert!(
+                !agent_volumes.iter().any(|v| v == source),
+                "{s} mounts {source}, which an agent writes"
+            );
+        }
+        // The check itself catches a writable mount.
+        let bad = "services:\n  hermes-x:\n    volumes:\n      - ${SESH_DATA_DIR:?}/gateway:/opt/gateway\n";
+        assert_eq!(
+            mounts(bad),
+            vec![(
+                "hermes-x".to_string(),
+                "${SESH_DATA_DIR:?}/gateway:/opt/gateway".to_string()
+            )]
+        );
     }
 
     fn runtime_agents() -> AgentsFile {

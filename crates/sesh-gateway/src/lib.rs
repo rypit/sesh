@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod alerts;
 pub mod approvals;
 pub mod audit;
 pub mod auth;
@@ -16,8 +17,10 @@ pub mod db;
 pub mod embed;
 pub mod executor;
 pub mod google;
+pub mod limits;
 pub mod listen;
 pub mod mcp;
+pub mod netaddr;
 pub mod notify;
 pub mod owners;
 pub mod pages;

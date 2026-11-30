@@ -116,7 +116,44 @@ async fn main() -> anyhow::Result<()> {
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
+    // The audit log's retention and refusal alerts (specs/020 R4, R5).
+    tokio::spawn(retention(gw.clone()));
+    if let Some(refused) = sesh_gateway::audit::tap_refusals() {
+        tokio::spawn(sesh_gateway::alerts::run(gw.clone(), refused));
+    }
     serve(gw, listeners).await
+}
+
+/// Logs each finished window's failed-login count, every minute.
+async fn sweep_logins(gw: Arc<Gateway>, logins: Arc<auth::LoginLimiter>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        tick.tick().await;
+        for (source, n) in logins.sweep(std::time::Instant::now()) {
+            let _ = gw.audit.write(&auth::aggregate(&source, n)).await;
+        }
+    }
+}
+
+/// Deletes audit rows past the retention age, at start and daily, through
+/// the one function the gateway may run (specs/020 R4).
+async fn retention(gw: Arc<Gateway>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    loop {
+        tick.tick().await;
+        let days = gw.settings.audit.retention_days;
+        match gw.audit.prune(days).await {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!("audit retention: deleted {n} rows older than {days} days");
+                let row = sesh_gateway::audit::pruned("gateway", n, days);
+                if let Err(e) = gw.audit.write(&row).await {
+                    tracing::warn!("couldn't record the audit retention run: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("audit retention: {e}"),
+        }
+    }
 }
 
 /// Expires stale requests and erases outcomes nobody collected, at start
@@ -208,7 +245,8 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
         webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
-        google: Default::default(),
+        google: sesh_gateway::google::Google::default()
+            .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),
         browser: Default::default(),
         memory,
@@ -218,10 +256,15 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         miniflux: connectors::feeds::Miniflux::new(
             &env("SESH_MINIFLUX_USER").unwrap_or_default(),
             &env("SESH_MINIFLUX_PASSWORD").unwrap_or_default(),
-        ),
+        )
+        .with_reply_limit(settings.reply_limits.default_bytes),
         paperless: sesh_gateway::connectors::docs::Paperless::new(
             &env("SESH_PAPERLESS_USER").unwrap_or_default(),
             &env("SESH_PAPERLESS_PASSWORD").unwrap_or_default(),
+        )
+        .with_reply_limits(
+            settings.reply_limits.docs_bytes,
+            settings.upload_max_bytes as usize,
         ),
         upstream: connectors::Upstream::new(settings.clone())?,
         settings,
@@ -336,7 +379,7 @@ impl Listeners {
 }
 
 /// The agents' MCP endpoint, behind their token.
-fn agent_app(gw: &Arc<Gateway>) -> Router {
+fn agent_app(gw: &Arc<Gateway>, logins: Arc<auth::LoginLimiter>) -> Router {
     let mut hosts = vec![
         "localhost".to_string(),
         "127.0.0.1".into(),
@@ -360,7 +403,10 @@ fn agent_app(gw: &Arc<Gateway>) -> Router {
     Router::new()
         .nest_service("/mcp", mcp)
         .layer(axum::middleware::from_fn_with_state(
-            gw.clone(),
+            auth::AgentAuth {
+                gw: gw.clone(),
+                logins,
+            },
             auth::require_agent,
         ))
         .route("/health", get(|| async { "ok" }))
@@ -369,7 +415,14 @@ fn agent_app(gw: &Arc<Gateway>) -> Router {
 /// Serves every listener; each server runs until it fails, and one
 /// failing stops the gateway.
 async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
-    let agent_app = agent_app(&gw);
+    // Failed agent logins, per source (specs/020 R6); a sweep logs each
+    // finished window's count.
+    let logins = Arc::new(auth::LoginLimiter::new(
+        gw.settings.login_failures_per_minute,
+        std::time::Duration::from_secs(60),
+    ));
+    tokio::spawn(sweep_logins(gw.clone(), logins.clone()));
+    let agent_app = agent_app(&gw, logins);
     let executor_app = Router::new()
         .route("/call", post(call_handler))
         .route("/health", get(|| async { "ok" }))
@@ -378,7 +431,9 @@ async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
     let mut servers = tokio::task::JoinSet::new();
     for l in l.agent {
         let app = agent_app.clone();
-        servers.spawn(async move { axum::serve(l, app).await });
+        servers.spawn(async move {
+            axum::serve(l, app.into_make_service_with_connect_info::<SocketAddr>()).await
+        });
     }
     for l in l.approvals {
         let app = approvals_app.clone();

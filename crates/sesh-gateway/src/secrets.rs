@@ -3,11 +3,14 @@
 //! upstream and nowhere else: never logged, returned or audited.
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::json;
 use sesh_core::util::Locked;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// The most of a credential store reply read (specs/020 R1).
+const STORE_REPLY_MAX: usize = 2 << 20;
 
 /// One more try after a transport error: a pooled connection to a store
 /// that was just recreated (a rotation, specs/014) fails once, then a new
@@ -117,7 +120,9 @@ impl SecretStore {
                 r.status()
             );
         }
-        let body: Value = r.json().await?;
+        let body = crate::limits::json(r, STORE_REPLY_MAX, "the credential store")
+            .await
+            .map_err(anyhow::Error::msg)?;
         let tok = body["accessToken"]
             .as_str()
             .context("no access token")?
@@ -181,7 +186,10 @@ impl SecretStore {
                         .context("credential store unavailable")?;
                     match r.status().as_u16() {
                         200 => {
-                            let body: Value = r.json().await?;
+                            let body =
+                                crate::limits::json(r, STORE_REPLY_MAX, "the credential store")
+                                    .await
+                                    .map_err(anyhow::Error::msg)?;
                             return Ok(body["secret"]["secretValue"].as_str().map(str::to_string));
                         }
                         404 => return Ok(None),
@@ -281,6 +289,7 @@ impl SecretStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[tokio::test]
     async fn memory_store_round_trips_and_fails_when_broken() {
