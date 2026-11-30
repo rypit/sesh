@@ -37,7 +37,7 @@ runtime turn and an executor for minutes. Rejected, as #51 had.
 **Decision.** The `execute` reply becomes, when the script made gated
 requests:
 
-- every request `done` within the wait: `status: "completed"` if the
+- every request `done` within the wait: the reply is not an error (a script stopped at the gated call gets a `note` saying so), `status: "completed"` if the
   script otherwise completed, with an `approvals` list, each `{id, call,
   outcome: "done", result}`; the outcome is delivered (`Store::deliver`).
 - any request `denied`: in `approvals` with `outcome: "denied"` and the

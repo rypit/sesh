@@ -261,6 +261,17 @@ impl Tools {
             });
         }
         if !decided.is_empty() {
+            // Every request was decided within the wait: the script may have
+            // stopped at the gated call, but the reply is no failure; the
+            // agent reads the outcome here (specs/021 R2).
+            if body["status"] != "approval_pending" {
+                if body["status"] != "completed" {
+                    body["note"] = json!(
+                        "The script stopped at a call that needed the person's approval; they have decided it since, and the gateway carried it out if they approved: see \"approvals\". Anything the script did after that call didn't run."
+                    );
+                }
+                is_error = false;
+            }
             body["approvals"] = Value::Array(decided);
         }
         if !notices.is_empty() {
@@ -616,6 +627,22 @@ mod tests {
             assert!(r.result.is_none(), "erased once delivered");
             let (_, next) = t.reply("alice", "e2", completed(), never(), &Plain).await;
             assert!(body(&next).get("notices").is_none(), "{next}");
+        }
+
+        #[tokio::test]
+        async fn a_script_stopped_by_the_gated_call_is_no_failure_once_decided() {
+            let t = tools(10);
+            asked(&t, "alice", "e1", "r1").await;
+            run(&t, "r1", "done").await;
+            let stopped = Outcome::Error {
+                error: "testgate.act needs the person's approval".into(),
+                logs: json!([]),
+            };
+            let (err, out) = t.reply("alice", "e1", stopped, never(), &Plain).await;
+            let b = body(&out);
+            assert!(!err, "{out}");
+            assert_eq!(b["approvals"][0]["outcome"], "done");
+            assert!(b["note"].as_str().unwrap().contains("didn't run"));
         }
 
         #[tokio::test]

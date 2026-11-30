@@ -459,9 +459,9 @@ pub(crate) fn gateway_stack() {
         alice.execute("async () => await testgate.act({ note: \"approved while waiting\" })")
     });
     assert!(
-        out.contains("\"completed\"")
-            && out.contains("\"approvals\"")
-            && out.contains("\"outcome\":\"done\""),
+        out.contains("\"approvals\"")
+            && out.contains("\"outcome\":\"done\"")
+            && !out.contains("approval_pending"),
         "specs/021 FR-002: {out}"
     );
     assert_eq!(stack.audit_count(runs), ran_before + 1, "SC-001: ran once");
