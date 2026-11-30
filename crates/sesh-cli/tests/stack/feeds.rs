@@ -141,6 +141,11 @@ pub(crate) fn feeds_stack() {
         out.contains("no feed named harbour"),
         "SC-001: ana read sam's: {out}"
     );
+    let out = benbot.execute("async () => await feeds.latest({ feed: \"cycling\" })");
+    assert!(
+        out.contains("Sunday ride to Holmen"),
+        "ben reads his own: {out}"
+    );
     assert!(!stack.sesh_ok(&["feed", "list"]).contains("evil"), "FR-008");
 
     // US3 (FR-009, SC-003): an agent's add waits for the owner.
