@@ -89,8 +89,8 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
   - When rows went, it writes one audit row: agent `gateway`, outcome `allowed`, reason `retention: deleted N rows older than D days`.
 - `sesh audit prune` runs the same loop as the superuser, and prints and records the count.
 - **Settings** (`[gateway.audit]` in `sesh.toml`): `retention_days`, 365 by default. `sesh.toml` validation refuses values under 30, and the doctor names that as an error too.
-- **Schema**: the function is new, so this is schema version 2.
-  - Step 2 is empty, because `gateway.sql` (run by every `sesh up`) creates the function idempotently.
+- **Schema**: the function is new, so this is schema version 3 (2 is 018's).
+  - Step 3 is empty, because `gateway.sql` (run by every `sesh up`) creates the function idempotently.
   - The step exists so `sesh up` backs up before the upgrade, and so an older gateway image is refused (017 R6).
 
 ## R5. Refusal alerts
@@ -184,6 +184,6 @@ Each decision below records the options weighed. "Today" is `main` after 017 (#6
 
 ## R9. Numbers
 
-- **Feature 019:** 018 is PR #64's Agents SDK spec.
-- **ADR 0026:** 0024 is 017's. PR #64 uses 0024 too and will need renumbering, presumably to 0025, so 0025 is left free.
-- **Schema version 2** (R4).
+- **Feature 020:** PR #64 merged as 018 (Open WebUI hardening) and 019 (the Agents SDK runtime spec).
+- **ADR 0026:** 0024 is 017's and 0025 is 018's.
+- **Schema version 3** (R4): version 2 is 018's `dropped` outcome. Step 3 is `deploy/postgres/steps/3.sql`, which only marks the version; `gateway.sql` makes the function.

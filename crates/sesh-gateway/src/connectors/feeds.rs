@@ -226,7 +226,7 @@ pub struct Miniflux {
     admin_password: String,
     /// owner → (Miniflux user id, this process's password for it).
     users: tokio::sync::Mutex<HashMap<String, (u64, String)>>,
-    /// The most of a reply it reads (specs/019 R1).
+    /// The most of a reply it reads (specs/020 R1).
     reply_limit: usize,
 }
 
@@ -651,11 +651,11 @@ pub async fn check_add(
     Ok((url, name))
 }
 
-/// The refusal of a feed on the home network (specs/019 FR-006).
+/// The refusal of a feed on the home network (specs/020 FR-006).
 pub const HOME_NETWORK: &str = "feeds can't point at the home network or the server itself";
 
 /// Refuses a feed whose host has no address, or any address that isn't on
-/// the public internet (specs/019 R2): Miniflux resolves the name again for
+/// the public internet (specs/020 R2): Miniflux resolves the name again for
 /// itself, so every address must pass. `allow` (stub mode's testing
 /// relaxation) names hosts whose private addresses are allowed.
 pub async fn check_public(url: &Url, allow: &[String]) -> Result<(), String> {
@@ -1216,7 +1216,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_feed_on_the_home_network_is_refused() {
-        // specs/019 US2: literal addresses, every form; a name that
+        // specs/020 US2: literal addresses, every form; a name that
         // resolves to loopback; an allowed host (stub mode only).
         for bad in [
             "http://127.0.0.1/rss",

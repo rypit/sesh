@@ -1,4 +1,4 @@
-//! Executable checks for two of the constitution's principles (specs/019
+//! Executable checks for two of the constitution's principles (specs/020
 //! research.md R7, R8; ADR 0026). They read the gateway's and the CLI's
 //! sources (the part before each file's tests), so they run in `make
 //! check` with no Docker.
@@ -193,7 +193,7 @@ fn stray_clients(srcs: &Sources) -> Vec<String> {
 
 #[test]
 fn each_adopted_component_is_reached_through_one_module() {
-    // Principle VIII (specs/019 FR-023).
+    // Principle VIII (specs/020 FR-023).
     let gw = sources("sesh-gateway");
     let cli = sources("sesh-cli");
     let mut found = stray_reaches("sesh-gateway", &gw);
@@ -269,7 +269,7 @@ fn stray_trust(srcs: &Sources) -> Vec<String> {
 
 #[test]
 fn configuration_and_rules_come_only_from_their_owners() {
-    // Principle VI (specs/019 FR-021): memory, documents, feeds and model
+    // Principle VI (specs/020 FR-021): memory, documents, feeds and model
     // output reach the gateway through connectors, which never load
     // settings or write rules.
     let found = stray_trust(&sources("sesh-gateway"));

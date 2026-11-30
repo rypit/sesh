@@ -1,10 +1,10 @@
 ---
-description: "Task list for feature 019: hardening"
+description: "Task list for feature 020: hardening"
 ---
 
 # Tasks: Hardening: reply limits, feeds' home network, the audit log, login floods and two principle checks
 
-**Input**: `specs/019-hardening/` (spec, plan, research, data-model, contracts, quickstart)
+**Input**: `specs/020-hardening/` (spec, plan, research, data-model, contracts, quickstart)
 
 **Tests**: required (constitution X). Each unit test is written failing first, and each stack step before the code it checks.
 
@@ -59,7 +59,7 @@ description: "Task list for feature 019: hardening"
   - `audit_prune()`, `SECURITY DEFINER`, refusing under 30 days, in batches of 10,000;
   - `EXECUTE` for `sesh_gateway` only;
   - the `audit_at` index;
-  - `SCHEMA_VERSION = 2`, with an empty step 2 in `up::STEPS`.
+  - `SCHEMA_VERSION = 3` (2 is 018's), with step 3 (`deploy/postgres/steps/3.sql`) in `up::STEPS`.
 
   Update the CLI's migration grants test.
 - [x] T012 [US3] Unit tests first, then the gateway's retention task: an `Audit::prune(days)` loop over the function, and one row when rows went.

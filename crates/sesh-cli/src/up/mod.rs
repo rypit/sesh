@@ -66,13 +66,11 @@ fn apply_if_changed(
 /// sesh's own schema version, from `sesh_core` (specs/017).
 pub use sesh_core::SCHEMA_VERSION;
 
-/// Schema steps after version 1, applied in order, each in one
-/// transaction, before the idempotent migration (`gateway.sql`) runs.
+/// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
+/// applied in order in one transaction each.
 pub const STEPS: &[(u32, &str)] = &[
-    // specs/019: `audit_prune()` and the `audit (at)` index, which
-    // `gateway.sql` makes; the step marks the version, so `sesh up` backs
-    // up first and an older gateway image is refused.
-    (2, "SELECT 1;"),
+    (2, include_str!("../../../../deploy/postgres/steps/2.sql")),
+    (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
 ];
 
 /// What the gateway database says about its schema.
@@ -274,7 +272,7 @@ impl<'a> Up<'a> {
                 topics: vec![u.topic.clone()],
             });
         }
-        // The operator's refusal alerts (specs/019 R5): its own topic,
+        // The operator's refusal alerts (specs/020 R5): its own topic,
         // read only by its own account.
         let operator_topic = self.config.gateway.audit.operator_topic.clone();
         topics.push(operator_topic.clone());
@@ -1672,8 +1670,8 @@ mod tests {
 
     #[test]
     fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
-        // specs/019 R4: schema 2 (`audit_prune`) is a step from 017's 1.
-        assert_eq!(SCHEMA_VERSION, 2);
+        // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2.
+        assert_eq!(SCHEMA_VERSION, 3);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -1688,6 +1686,7 @@ mod tests {
         let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
         assert!(backup < step && step < migrate, "{calls:?}");
         assert!(out.iter().any(|l| l == "schema 1 → 2"), "{out:?}");
+        assert!(out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
         assert!(STEPS.iter().all(|(n, _)| (2..=SCHEMA_VERSION).contains(n)));
         assert!(
             GATEWAY_SQL.contains("FUNCTION audit_prune(keep_days int)")
@@ -1699,7 +1698,7 @@ mod tests {
 
     #[test]
     fn the_operator_reads_only_the_alert_topic_which_the_gateway_writes() {
-        // specs/019 R5: ntfy's access, and how to subscribe, no value shown.
+        // specs/020 R5: ntfy's access, and how to subscribe, no value shown.
         let dir = ready("operator-topic");
         run(&dir, &fake(), &router()).unwrap();
         let y = std::fs::read_to_string(dir.join("compose").join(crate::ntfy::FILE)).unwrap();
@@ -2068,7 +2067,7 @@ mod tests {
 
     #[test]
     fn the_agent_plane_mounts_nothing_writable_that_sesh_reads() {
-        // Principle VI (specs/019 R7.1): what an agent's containers mount
+        // Principle VI (specs/020 R7.1): what an agent's containers mount
         // from sesh's data folder is read-only, and no volume they write is
         // mounted by anything else, so agent-written files never become
         // configuration.

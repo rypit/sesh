@@ -1,5 +1,5 @@
 //! Seam: the only module that reads an outside service's reply body
-//! (specs/019 research.md R1). Every read is bounded: a reply announcing
+//! (specs/020 research.md R1). Every read is bounded: a reply announcing
 //! more than its limit is refused unread, and one that passes the limit
 //! while being read is refused there. Nothing is ever cut short, so a
 //! partial reply is never parsed. reqwest decompresses nothing here (no
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn every_reply_is_read_under_a_limit() {
-        // specs/019 FR-005. The chat relay streams a runtime's reply to Open
+        // specs/020 FR-005. The chat relay streams a runtime's reply to Open
         // WebUI; what it may pass is the Open WebUI work's (PR #64).
         const EXEMPT: &[&str] = &["limits.rs", "relay.rs"];
         assert!(!reads("r.json().await").is_empty(), "the scan finds a read");

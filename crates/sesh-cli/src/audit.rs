@@ -1,4 +1,4 @@
-//! `sesh audit` and `sesh audit prune` (specs/019 contracts/cli.md,
+//! `sesh audit` and `sesh audit prune` (specs/020 contracts/cli.md,
 //! research.md R3, R4). The gateway may only add audit rows, so the
 //! operator reads them here, as the database's admin over the postgres
 //! container's own socket. Every filter value is checked before any SQL is

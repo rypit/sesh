@@ -96,7 +96,7 @@ pub struct Paperless {
     password: String,
     token: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
     ids: std::sync::Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
-    /// The most of a JSON reply it reads, and of a file (specs/019 R1).
+    /// The most of a JSON reply it reads, and of a file (specs/020 R1).
     reply_limit: usize,
     file_limit: usize,
 }

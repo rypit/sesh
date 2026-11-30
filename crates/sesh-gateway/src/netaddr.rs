@@ -1,5 +1,5 @@
 //! The one rule for what is on the public internet (specs/010 R4,
-//! specs/019 R2): the browser's egress proxy and the feed check both use
+//! specs/020 R2): the browser's egress proxy and the feed check both use
 //! it, so the home network means the same thing everywhere.
 
 use std::net::{IpAddr, Ipv4Addr};

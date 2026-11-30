@@ -116,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
-    // The audit log's retention and refusal alerts (specs/019 R4, R5).
+    // The audit log's retention and refusal alerts (specs/020 R4, R5).
     tokio::spawn(retention(gw.clone()));
     if let Some(refused) = sesh_gateway::audit::tap_refusals() {
         tokio::spawn(sesh_gateway::alerts::run(gw.clone(), refused));
@@ -136,7 +136,7 @@ async fn sweep_logins(gw: Arc<Gateway>, logins: Arc<auth::LoginLimiter>) {
 }
 
 /// Deletes audit rows past the retention age, at start and daily, through
-/// the one function the gateway may run (specs/019 R4).
+/// the one function the gateway may run (specs/020 R4).
 async fn retention(gw: Arc<Gateway>) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
     loop {
@@ -243,6 +243,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         notifier,
         secrets,
         admin_token: env("SESH_GATEWAY_ADMIN_TOKEN"),
+        webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
@@ -414,7 +415,7 @@ fn agent_app(gw: &Arc<Gateway>, logins: Arc<auth::LoginLimiter>) -> Router {
 /// Serves every listener; each server runs until it fails, and one
 /// failing stops the gateway.
 async fn serve(gw: Arc<Gateway>, l: Listeners) -> anyhow::Result<()> {
-    // Failed agent logins, per source (specs/019 R6); a sweep logs each
+    // Failed agent logins, per source (specs/020 R6); a sweep logs each
     // finished window's count.
     let logins = Arc::new(auth::LoginLimiter::new(
         gw.settings.login_failures_per_minute,

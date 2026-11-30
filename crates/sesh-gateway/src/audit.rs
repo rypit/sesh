@@ -16,7 +16,8 @@ pub struct Entry {
     pub method: Option<String>,
     pub args_summary: Value,
     /// "allowed", "refused", "failed", or "attempted": a call that changes
-    /// something, written before it acts (specs/013, ADR 0020).
+    /// something, written before it acts (specs/013, ADR 0020); or
+    /// "dropped": content the chat relay kept from Open WebUI (specs/018).
     pub outcome: &'static str,
     pub reason: Option<String>,
     /// Links a change's attempt row to its outcome row; made in the
@@ -95,7 +96,7 @@ impl Audit {
     }
 
     /// Writes `e`; then, for a refused agent, tells the refusal alerts
-    /// (specs/019 R5).
+    /// (specs/020 R5).
     pub async fn write(&self, e: &Entry) -> anyhow::Result<()> {
         self.write_entry(e).await?;
         if let (Some(tap), Some(agent)) = (TAP.get(), refused_agent(e)) {
@@ -179,7 +180,7 @@ impl Audit {
     }
 
     /// Deletes rows older than `keep_days` through `audit_prune()`, batch
-    /// by batch (specs/019 R4); the gateway can do nothing else to old rows.
+    /// by batch (specs/020 R4); the gateway can do nothing else to old rows.
     /// The memory and file stores keep no ages: nothing to delete.
     pub async fn prune(&self, keep_days: u32) -> anyhow::Result<u64> {
         let Audit::Postgres { db } = self else {
@@ -242,7 +243,7 @@ where
     }
 }
 
-/// The row a prune that deleted rows leaves (specs/019 FR-013).
+/// The row a prune that deleted rows leaves (specs/020 FR-013).
 pub fn pruned(by: &str, n: u64, keep_days: u32) -> Entry {
     Entry {
         agent: by.into(),

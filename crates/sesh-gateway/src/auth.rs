@@ -1,6 +1,6 @@
 //! Agent-facing auth: `Authorization: Bearer <token>`, compared by hash.
 //! Unknown or missing tokens get 401 before any MCP processing, or 429
-//! once their source has failed too often (specs/019 R6); failures are
+//! once their source has failed too often (specs/020 R6); failures are
 //! audited: a window's first on its own, the rest as one count.
 
 use crate::Gateway;
@@ -30,7 +30,7 @@ pub fn bearer(h: &axum::http::HeaderMap) -> Option<&str> {
 }
 
 /// What the agent listener's auth needs: the gateway, and the failed-login
-/// limiter (specs/019 R6).
+/// limiter (specs/020 R6).
 #[derive(Clone)]
 pub struct AgentAuth {
     pub gw: Arc<Gateway>,
@@ -44,7 +44,7 @@ pub async fn require_agent(
 ) -> Result<Response, StatusCode> {
     let token = bearer(req.headers());
     // The token first, always: a valid one is never refused for its
-    // source's failures (specs/019 FR-018).
+    // source's failures (specs/020 FR-018).
     if let Some(agent) = token.and_then(|t| a.gw.agents.by_token(t)) {
         req.extensions_mut().insert(AgentName(agent.name));
         return Ok(next.run(req).await);
@@ -125,7 +125,7 @@ struct Source {
     unaudited: u32,
 }
 
-/// Failed agent logins per source, in one-minute windows (specs/019 R6).
+/// Failed agent logins per source, in one-minute windows (specs/020 R6).
 pub struct LoginLimiter {
     per_window: u32,
     window: Duration,

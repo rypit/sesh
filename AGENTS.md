@@ -119,7 +119,7 @@ schema bumps `sesh_core::SCHEMA_VERSION` and adds a step to `up::STEPS`;
 `sesh audit [--owner|--agent|--connector|--outcome|--since|--until]`
 reads the audit log as the operator, and `sesh audit prune` applies the
 retention age; the gateway may only add rows, and deletes old ones only
-through `audit_prune()` (feature 019, ADR 0026). A connector reads an
+through `audit_prune()` (feature 020, ADR 0026). A connector reads an
 outside reply only through `crate::limits` (`every_reply_is_read_under_a_limit`).
 Each adopted component is reached through the one module named in
 `crates/sesh-cli/tests/principles.rs` (principle VIII), and configuration
@@ -130,5 +130,11 @@ the gateway over CDP from `crates/sesh-gateway/src/browser/`; the
 browser container (`deploy/browser.Dockerfile`, `sesh-browser:dev`)
 reaches the web only through the gateway's egress proxy, and Open WebUI
 reaches agent runtimes only through the gateway's chat listener, which
-adds the live browser window. `sesh browser login <owner> <site>` prints
+adds the live browser window. The relay passes a runtime's reply on as a
+plain reply only and strips Open WebUI's tools from requests
+(`relay/reply.rs`; feature 018, ADR 0025). Open WebUI's own ways out
+(plugins, tool servers, machines, code execution, automations, channels,
+sharing) are pinned off in `webui::PINS`, which `deploy/compose.yaml`
+follows and `sesh doctor`'s `webui-features` checks; add a new Open WebUI
+switch there, and to `webui/switches.txt`, on every upgrade. `sesh browser login <owner> <site>` prints
 a one-time form for a site login.

@@ -93,17 +93,20 @@ CREATE INDEX IF NOT EXISTS audit_agent_at ON audit (agent, at);
 -- specs/013 (ADR 0020): a call that changes something is written as an
 -- attempt before it acts and again with its outcome, linked by a call id
 -- the gateway makes (it can't read this table back).
+-- specs/018 (ADR 0025) adds 'dropped': content the chat relay kept from
+-- Open WebUI, by kind and count; not a refusal of the agent's calls.
+-- One statement, so re-running this file never narrows the list.
 ALTER TABLE audit ADD COLUMN IF NOT EXISTS call_id text;
 ALTER TABLE audit DROP CONSTRAINT IF EXISTS audit_outcome_check;
 ALTER TABLE audit ADD CONSTRAINT audit_outcome_check
-  CHECK (outcome IN ('allowed', 'refused', 'failed', 'attempted'));
+  CHECK (outcome IN ('allowed', 'refused', 'failed', 'attempted', 'dropped'));
 CREATE INDEX IF NOT EXISTS audit_call_id ON audit (call_id) WHERE call_id IS NOT NULL;
 
 REVOKE ALL ON audit FROM PUBLIC;
 REVOKE ALL ON audit FROM sesh_gateway;
 GRANT INSERT ON audit TO sesh_gateway;
 GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;
--- Retention (specs/019 R4, ADR 0026): the gateway still can't read or
+-- Retention (specs/020 R4, ADR 0026): the gateway still can't read or
 -- delete rows; it may only run this function, which deletes rows older
 -- than its argument and refuses under 30 days, so recent rows can't go.
 -- Batches of 10,000 keep other writes moving; callers loop until 0.

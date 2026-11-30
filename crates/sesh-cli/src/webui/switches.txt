@@ -1,0 +1,34 @@
+# Open WebUI v0.13.5's switches for features that reach resources, run
+# code or share between people (specs/018 research.md R3), read from its
+# env.py, config.py and main.py. Each is pinned (in webui::PINS) or left
+# alone with a reason. Re-check this list on every Open WebUI upgrade.
+#
+# Terminals, machines and Tether have no switch of their own: machines and
+# Open Terminal servers are connections (MACHINE_CONNECTIONS, alias
+# TERMINAL_SERVER_CONNECTIONS); Tether's tools and terminals need tool
+# servers. Tether's own models stay with their person.
+ENABLE_PLUGINS                                       pinned
+ENABLE_TOOLS                                         pinned
+ENABLE_FUNCTIONS                                     pinned
+ENABLE_TOOL_SERVERS                                  pinned
+TOOL_SERVER_CONNECTIONS                              pinned
+MACHINE_CONNECTIONS                                  pinned
+ENABLE_CODE_EXECUTION                                pinned
+ENABLE_CODE_INTERPRETER                              pinned
+ENABLE_CHANNELS                                      pinned
+ENABLE_AUTOMATIONS                                   pinned
+ENABLE_AUTOMATION_WEBHOOKS                           pinned
+ENABLE_APPS                                          pinned
+ENABLE_USER_WEBHOOKS                                 pinned
+ENABLE_COMMUNITY_SHARING                             pinned
+USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS              pinned
+USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING      pinned
+USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING pinned
+ENABLE_MEMORIES                                      left  already off in deploy/compose.yaml (specs/011: memory is the gateway's)
+ENABLE_WEB_SEARCH                                    left  off by default, and has no search engine configured
+ENABLE_IMAGE_GENERATION                              left  off by default, and has no engine configured
+ENABLE_VIDEO_GENERATION                              left  off by default, and has no engine configured
+ENABLE_SUBAGENTS                                     left  off by default; sesh's model entries have built-in tools off
+ENABLE_NOTES                                         left  a person's own writing (specs/018 Assumptions)
+ENABLE_CALENDAR                                      left  a person's own calendar (specs/018 Assumptions)
+ENABLE_DIRECT_CONNECTIONS                            left  replaced by Tether in v0.13 and no longer read

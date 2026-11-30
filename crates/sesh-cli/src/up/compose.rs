@@ -53,7 +53,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "feed_allow",
         Place::Relax,
-        "the gateway's refusal of feeds on private addresses (specs/019 R2)",
+        "the gateway's refusal of feeds on private addresses (specs/020 R2)",
     ),
     (
         "wait_secs",
@@ -75,7 +75,7 @@ pub fn relax(g: &mut GatewaySettings) {
     g.browser.allow_http_login = true;
     // Tests wait for a takeover to time out; the household keeps 60 s.
     g.browser.wait_secs = 5;
-    // The stub's fake feeds are on a private address (specs/019 R2).
+    // The stub's fake feeds are on a private address (specs/020 R2).
     g.feed_allow = vec![STUB_FEEDS_HOST.to_string()];
 }
 

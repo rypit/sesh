@@ -19,7 +19,7 @@ pub struct Reader {
 
 /// The ntfy user for a sesh user.
 /// The operator's ntfy account, which reads only the alert topic
-/// (specs/019 R5); people's accounts are `u-<name>`.
+/// (specs/020 R5); people's accounts are `u-<name>`.
 pub const OPERATOR_READER: &str = "sesh_operator";
 
 /// `secrets.env` key for the operator's ntfy password.

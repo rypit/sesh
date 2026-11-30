@@ -136,7 +136,7 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    // The fakes serve the feeds, on a private address (specs/019 R2).
+    // The fakes serve the feeds, on a private address (specs/020 R2).
     g.feed_allow = vec!["fakes".into()];
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
     g.home = Some(config.gateway.home.clone().unwrap_or(Home {

@@ -96,7 +96,7 @@ pub(crate) fn production_stack() {
         "SC-006: a login was filled on a strict stack"
     );
 
-    // FR-015 (1), specs/019 US2: the gateway refuses the fake publisher's
+    // FR-015 (1), specs/020 US2: the gateway refuses the fake publisher's
     // private address itself, before Miniflux is called.
     let out = stack.sesh_env(
         &[STRICT],
@@ -117,9 +117,9 @@ pub(crate) fn production_stack() {
     let why = String::from_utf8_lossy(&out.stderr);
     assert!(
         why.contains("feeds can't point at the home network"),
-        "specs/019 SC-002: the gateway's own refusal: {why}"
+        "specs/020 SC-002: the gateway's own refusal: {why}"
     );
-    // The second layer (specs/019 FR-010): Miniflux's own refusal stays on.
+    // The second layer (specs/020 FR-010): Miniflux's own refusal stays on.
     let id = stack.compose(&[], &[STRICT], &["ps", "-q", "miniflux"]);
     let id = String::from_utf8_lossy(&id.stdout).trim().to_string();
     let env = Command::new("docker")

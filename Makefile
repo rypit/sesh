@@ -38,7 +38,7 @@ compose-config:
 	  OPENWEBUI_DB_PASSWORD=x LITELLM_DB_PASSWORD=x INFISICAL_DB_PASSWORD=x PAPERLESS_DB_PASSWORD=x \
 	  REDIS_OPENWEBUI_PASSWORD=x REDIS_INFISICAL_PASSWORD=x REDIS_PAPERLESS_PASSWORD=x > target/compose-check/secrets.env
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
-	  docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
+	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
 
 # Fails if instance data (secrets or rendered config) is ever committed (ADR 0003).

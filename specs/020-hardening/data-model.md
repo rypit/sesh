@@ -29,7 +29,7 @@
 - **Retention rows:**
   - `agent = 'gateway'` (or `'operator'` from `sesh audit prune`), `outcome = 'allowed'`;
   - `reason = 'retention: deleted <n> rows older than <d> days'`.
-- **Schema version 2**: step 2 is empty, since `gateway.sql` creates the function.
+- **Schema version 3** (2 is 018's): step 3 only marks the version, since `gateway.sql` creates the function.
 
 ## In memory (gateway)
 

@@ -23,7 +23,7 @@ The review's remaining open items (#17), in five parts:
 
 **Storage**:
 - `audit_prune()` and an `audit (at)` index in `deploy/postgres/gateway.sql`;
-- schema version 2;
+- schema version 3 (2 is 018's);
 - a new secret, `NTFY_OPERATOR_PASSWORD`.
 
 **Testing**:

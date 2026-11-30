@@ -14,9 +14,10 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// The version of sesh's own stored data (the gateway's database): the
 /// CLI applies steps up to it, and the gateway refuses anything newer
 /// (specs/017 research.md R6, ADR 0024). Step N is
-/// `deploy/postgres/steps/N.sql`; version 1 is the schema `gateway.sql`
-/// makes.
-pub const SCHEMA_VERSION: u32 = 2;
+/// `deploy/postgres/steps/N.sql`; `gateway.sql` always makes the newest
+/// schema. 2: the audit's `dropped` outcome (specs/018, ADR 0025). 3:
+/// audit retention, `audit_prune()` (specs/020, ADR 0026).
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -589,7 +590,7 @@ mod tests {
 
     #[test]
     fn hardening_settings_default_and_validate() {
-        // specs/019 data-model.md.
+        // specs/020 data-model.md.
         let s = GatewaySettings::default();
         assert_eq!(s.reply_limits.default_bytes, 2 << 20);
         assert_eq!(s.reply_limits.docs_bytes, 16 << 20);
@@ -700,26 +701,26 @@ pub struct GatewaySettings {
     /// Memory (specs/011 data-model.md).
     #[serde(default)]
     pub memory: MemorySettings,
-    /// The most a connector reads of an outside reply (specs/019 R1).
+    /// The most a connector reads of an outside reply (specs/020 R1).
     #[serde(default)]
     pub reply_limits: ReplyLimits,
     /// Stub mode only: hosts whose private addresses a feed may use
-    /// (specs/019 R2, a testing relaxation).
+    /// (specs/020 R2, a testing relaxation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feed_allow: Vec<String>,
-    /// Failed agent logins per source per minute before 429 (specs/019 R6).
+    /// Failed agent logins per source per minute before 429 (specs/020 R6).
     #[serde(default = "d_login_failures")]
     pub login_failures_per_minute: u32,
-    /// The audit log's retention and alerts (specs/019 R4, R5).
+    /// The audit log's retention and alerts (specs/020 R4, R5).
     #[serde(default)]
     pub audit: AuditSettings,
 }
 
-/// The operator's ntfy topic for alerts (specs/019 R5). User topics are
+/// The operator's ntfy topic for alerts (specs/020 R5). User topics are
 /// `sesh-<name>-<hex>` and user names have no `_`, so it can't collide.
 pub const OPERATOR_TOPIC: &str = "sesh_operator";
 
-/// Reply size limits (specs/019 R1).
+/// Reply size limits (specs/020 R1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ReplyLimits {
@@ -739,7 +740,7 @@ impl Default for ReplyLimits {
     }
 }
 
-/// The audit log's retention and refusal alerts (specs/019 R4, R5).
+/// The audit log's retention and refusal alerts (specs/020 R4, R5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AuditSettings {

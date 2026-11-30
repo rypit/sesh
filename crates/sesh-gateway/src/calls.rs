@@ -610,7 +610,7 @@ fn record(
             entry.reason = (!notes.is_empty()).then(|| notes.join("; "));
             Ok(v)
         }
-        // A reply over its limit is refused, never cut (specs/019 FR-003).
+        // A reply over its limit is refused, never cut (specs/020 FR-003).
         Err(e) if crate::limits::is_too_large(&e) => {
             entry.outcome = "refused";
             Err(Stop {
@@ -675,6 +675,7 @@ pub mod tests {
             notifier: crate::notify::Notifier::memory(),
             secrets: crate::secrets::SecretStore::memory(),
             admin_token: Some("admin-token".into()),
+            webui_jwt_secret: String::new(),
             google: Default::default(),
             refs: Default::default(),
             browser: Default::default(),
@@ -793,7 +794,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_reply_over_its_limit_is_refused_and_audited() {
-        // specs/019 US1: the fake search answers 1 KiB+; the limit is 1 KiB.
+        // specs/020 US1: the fake search answers 1 KiB+; the limit is 1 KiB.
         use axum::{Router, routing::get};
         let app = Router::new().route("/search", get(|| async { vec![b' '; 4096] }));
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

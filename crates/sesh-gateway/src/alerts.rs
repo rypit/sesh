@@ -1,4 +1,4 @@
-//! Refusal alerts (specs/019 research.md R5, ADR 0026). The gateway can't
+//! Refusal alerts (specs/020 research.md R5, ADR 0026). The gateway can't
 //! read the audit log, so it counts refusals as it writes them: the audit
 //! module's tap sends each refused agent's name here. When one agent
 //! reaches the threshold within its window, the operator's topic gets one

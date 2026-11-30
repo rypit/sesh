@@ -43,7 +43,7 @@ pub enum GErr {
     NotPermitted,
     Unavailable(String),
     Api(u16, String),
-    /// A reply over its limit (specs/019 R1).
+    /// A reply over its limit (specs/020 R1).
     TooLarge(String),
 }
 
@@ -92,7 +92,7 @@ pub struct Google {
     http: reqwest::Client,
     consents: Mutex<HashMap<String, Consent>>,
     tokens: tokio::sync::Mutex<HashMap<String, (String, Instant)>>,
-    /// The most of a reply it reads (specs/019 R1).
+    /// The most of a reply it reads (specs/020 R1).
     reply_limit: usize,
 }
 

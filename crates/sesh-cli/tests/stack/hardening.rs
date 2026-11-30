@@ -1,6 +1,6 @@
 use super::*;
 
-// ---- Feature 019: hardening (specs/019-hardening/tasks.md) ----
+// ---- Feature 020: hardening (specs/020-hardening/tasks.md) ----
 
 const BOT: &str = "sam-bot";
 

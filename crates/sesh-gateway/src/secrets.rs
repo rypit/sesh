@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// The most of a credential store reply read (specs/019 R1).
+/// The most of a credential store reply read (specs/020 R1).
 const STORE_REPLY_MAX: usize = 2 << 20;
 
 /// One more try after a transport error: a pooled connection to a store

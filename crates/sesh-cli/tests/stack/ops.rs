@@ -94,7 +94,7 @@ pub(crate) fn ops_stack() {
             .contains("\"ok\":true")
     );
 
-    // specs/019 US5 (T021, principle VI): content that reads like an
+    // specs/020 US5 (T021, principle VI): content that reads like an
     // instruction, in memory and a document, changes no setting, rule or
     // connector, whatever `sesh up` and the gateway then do.
     let gateway_toml = || std::fs::read_to_string(stack.dir.join("gateway/gateway.toml")).unwrap();
