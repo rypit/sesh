@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod notify;
 pub mod owners;
 pub mod pages;
+pub mod policy;
 pub mod redact;
 pub mod refs;
 pub mod relay;
@@ -161,6 +162,13 @@ pub struct Gateway {
     pub browser: browser::Hub,
     /// Memory (specs/011): facts per owner, in the gateway's database.
     pub memory: connectors::memory::Store,
+    /// Standing rules (specs/015), in the gateway's database.
+    pub rules: policy::Rules,
+    /// Requests just asked, by agent (specs/015 R6): the chat relay adds
+    /// a card for each to the owner's reply.
+    pub asked: tokio::sync::broadcast::Sender<(String, String)>,
+    /// Approval cards' grants.
+    pub cards: approvals::cards::Cards,
     pub paperless: connectors::docs::Paperless,
     /// The feed service (specs/006): one Miniflux user per owner.
     pub miniflux: connectors::feeds::Miniflux,

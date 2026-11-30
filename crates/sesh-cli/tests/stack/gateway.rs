@@ -383,6 +383,66 @@ pub(crate) fn gateway_stack() {
     let (_, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "audit-unfinished"), "pass", "{checks}");
 
+    // specs/015 US1 (T008, SC-001): Always allow from the page runs the
+    // call; the next identical one runs without asking; another note asks.
+    let water = "async () => await testgate.act({ note: \"water the plants\" })";
+    let out = alice.execute(water);
+    assert!(out.contains("approval_pending"), "{out}");
+    let (page, secret) = stack.newest_link();
+    let (s, v) = call(
+        "POST",
+        &page,
+        None,
+        Some(json!({"secret": secret, "decision": "always_allow",
+            "scope": {"note": ["water the plants"]}, "agents": "this"})),
+    );
+    assert_eq!((s, v["state"].as_str()), (200, Some("done")), "{v}");
+    let rule = v["rule"]["id"].as_str().unwrap().to_string();
+    alice.execute(water); // collects the approved run's outcome
+    let asked = stack.notifications().len();
+    let out = alice.execute(water);
+    assert!(
+        out.contains("\"completed\""),
+        "SC-001: allowed by the rule: {out}"
+    );
+    assert_eq!(
+        stack.notifications().len(),
+        asked,
+        "SC-001: nobody was asked"
+    );
+    assert_ne!(
+        stack.audit_count(&format!("reason LIKE 'allowed by rule {rule} (v%'")),
+        0,
+        "FR-018: audited with the rule"
+    );
+    let out = alice.execute("async () => await testgate.act({ note: \"buy a boat\" })");
+    assert!(out.contains("approval_pending"), "another note asks: {out}");
+
+    // specs/015 US3 (T011, SC-006): the operator sees the rule, revokes it,
+    // and the next call asks; a rule for another owner's agent is refused.
+    let listed = stack.sesh_ok(&["policy", "list", "sam"]);
+    assert!(
+        listed.contains(&rule) && listed.contains("testgate.act"),
+        "{listed}"
+    );
+    stack.sesh_ok(&["policy", "revoke", &rule]);
+    let out = alice.execute(water);
+    assert!(out.contains("approval_pending"), "SC-006: revoked: {out}");
+    stack.sesh_ok(&["user", "add", "ben"]);
+    let other = stack.sesh(&[
+        "policy",
+        "allow",
+        "testgate.act",
+        "--owner",
+        "ben",
+        "--agent",
+        "alice",
+        "--note",
+        "x",
+    ]);
+    assert!(!other.status.success(), "another owner's agent");
+    assert_eq!(other.status.code(), Some(2), "a refusal");
+
     // US2 / T016 (FR-009): an argument outside the schema is refused.
     let before = stack.audit_count("agent = 'alice'");
     let out = alice.execute("async () => await search.web({ query: \"x\", user: \"bob\" })");

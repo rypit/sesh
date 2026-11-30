@@ -696,6 +696,14 @@ impl super::Connector for Memory {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        const ROWS: &[crate::policy::Policy] = &[crate::policy::allow(
+            "memory.change",
+            &["remember", "forget"],
+        )];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

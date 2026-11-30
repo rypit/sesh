@@ -181,6 +181,22 @@ and the audit log.
   agent returns that outcome rather than running again (ADR 0018).
 - Every action notifies only the agent's owner, on their own topic;
   there is no shared topic (ADR 0022).
+- **Policies and standing rules (ADR 0023):**
+  - each connector declares a policy row per action that changes
+    something: its scope (an address, a host, or an exact value), its
+    default (today's behaviour), and whether standing rules are offered;
+  - a call that would ask first meets the owner's rules: a matching deny
+    refuses it, a matching allow runs it (audited with the rule and its
+    version), anything else asks; when rules can't be read, it asks;
+  - rules are made only by the person, with Always allow or Always deny
+    on their approval page or card (the narrowest scope first, widening
+    only declared fields), or by the operator with `sesh policy`; no
+    agent reaches them, and uploads never take one.
+- **The approval card:** a request asked during a chat reply is added to
+  that reply as a card, bound to the owner's Open WebUI account and the
+  request. It decides through the same code as the page, so the first
+  decision wins. Approvals that wait for the decision, and MCP
+  elicitation, come later (#60).
 
 **Untrusted content**
 

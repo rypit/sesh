@@ -127,6 +127,13 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         Some(url) if url.starts_with("postgres") => connectors::memory::Store::postgres(url),
         _ => connectors::memory::Store::memory(),
     };
+    // Standing rules (specs/015) too.
+    let rules = match env("SESH_APPROVALS_DATABASE_URL")
+        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
+    {
+        Some(url) if url.starts_with("postgres") => sesh_gateway::policy::Rules::postgres(url),
+        _ => sesh_gateway::policy::Rules::memory(),
+    };
     let notifier = match env("SESH_NTFY_URL") {
         Some(url) => notify::Notifier::ntfy(
             &url,
@@ -179,6 +186,9 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         refs: Default::default(),
         browser: Default::default(),
         memory,
+        rules,
+        asked: tokio::sync::broadcast::channel(64).0,
+        cards: Default::default(),
         miniflux: connectors::feeds::Miniflux::new(
             &env("SESH_MINIFLUX_USER").unwrap_or_default(),
             &env("SESH_MINIFLUX_PASSWORD").unwrap_or_default(),

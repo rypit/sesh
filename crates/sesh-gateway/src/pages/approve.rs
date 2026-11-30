@@ -28,11 +28,14 @@ pub(super) fn approval_body(r: &approvals::Request, now: u64) -> String {
         );
     }
     match r.state.as_str() {
-        "pending" if r.expires_at > now && shown.is_some() => b.push_str(&format!(
-            "<p><b>Approving carries this out now, once.</b> It expires in {} minutes.</p>\
+        "pending" if r.expires_at > now && shown.is_some() => {
+            b.push_str(&format!(
+                "<p><b>Approving carries this out now, once.</b> It expires in {} minutes.</p>\
 <button data-decision=approve>Approve</button><button data-decision=deny>Deny</button>",
-            r.expires_at.saturating_sub(now).div_ceil(60)
-        )),
+                r.expires_at.saturating_sub(now).div_ceil(60)
+            ));
+            b.push_str(&standing_html(r));
+        }
         "pending" if shown.is_none() => b.push_str(
             "<p>This request was made before an update, and can't be approved here. Ask the agent to try again.</p>",
         ),
@@ -58,18 +61,248 @@ pub(super) fn approval_body(r: &approvals::Request, now: u64) -> String {
     b
 }
 
+/// The standing choices for a request whose action offers them (specs/015
+/// contracts/approvals.md): the narrowest scope, preselected, each field's
+/// widening, which agents, and until when.
+pub(super) fn standing_html(r: &approvals::Request) -> String {
+    let Some(args) = &r.args else {
+        return String::new();
+    };
+    let Some((row, call)) =
+        crate::policy::for_request(&r.connector, &r.method, args, r.target.as_ref())
+    else {
+        return String::new();
+    };
+    let Some(o) = crate::policy::offer(row, &call) else {
+        return String::new();
+    };
+    let mut h = format!(
+        "<fieldset id=standing data-narrow=\"{}\" data-wide=\"{}\"><legend>Or decide for the future</legend>",
+        escape(&ascii_json(&json!(o.narrow))),
+        escape(&ascii_json(&json!(o.wide))),
+    );
+    for f in row.scope {
+        // Shown as the field boxes are: hidden characters marked.
+        let kind = match f.kind {
+            crate::policy::Kind::Address | crate::policy::Kind::Host => {
+                sesh_core::FieldKind::Address
+            }
+            crate::policy::Kind::Exact => sesh_core::FieldKind::Other,
+        };
+        let list = |v: &[String]| {
+            if v.is_empty() {
+                "none".to_string()
+            } else {
+                v.iter()
+                    .map(|x| crate::approvals::render::text_html(x, kind))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let (n, w) = (&o.narrow[f.name], &o.wide[f.name]);
+        let label = escape(f.name);
+        if n == w {
+            h.push_str(&format!("<p>{label}: <b>{}</b></p>", list(n)));
+        } else {
+            h.push_str(&format!(
+                "<p>{label}: <label><input type=radio name=f-{label} value=narrow checked> {}</label> \
+<label><input type=radio name=f-{label} value=wide> {}</label></p>",
+                list(n),
+                list(w)
+            ));
+        }
+    }
+    h.push_str(&format!(
+        "<p>For: <label><input type=radio name=agents value=this checked> only {}</label> \
+<label><input type=radio name=agents value=all> all my agents</label></p>\
+<p>Until: <label><input type=radio name=expires value=never checked> I revoke it</label> \
+<label><input type=radio name=expires value=30d> 30 days</label></p>\
+<button data-decision=always_allow>Always allow</button><button data-decision=always_deny>Always deny</button></fieldset>",
+        escape(&r.agent)
+    ));
+    h
+}
+
+/// JSON with every non-ASCII character escaped, so a data attribute never
+/// carries a hidden character.
+fn ascii_json(v: &Value) -> String {
+    let mut out = String::new();
+    for c in v.to_string().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut buf = [0u16; 2];
+            for u in c.encode_utf16(&mut buf) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// Saves the person's standing rule for a pending request, after checking
+/// its secret and its scope, and audits it (FR-018). `Err` is the reply.
+/// How the person deciding was verified: the request's own secret (the
+/// approval page), or an approval card bound to its owner.
+#[derive(Clone, Copy)]
+pub(super) enum Proof<'a> {
+    Secret(&'a str),
+    Card,
+}
+
+pub(super) async fn save_rule(
+    gw: &Gateway,
+    r: &approvals::Request,
+    proof: Proof<'_>,
+    b: &Value,
+    effect: crate::policy::Effect,
+    via: &str,
+    by: &str,
+) -> Result<crate::policy::Rule, Response> {
+    let now = approvals::now();
+    if let Proof::Secret(secret) = proof
+        && !approvals::ct_eq(&approvals::sha256_hex(secret), &r.secret_sha256)
+    {
+        return Err(msg(StatusCode::FORBIDDEN, "This link isn't valid."));
+    }
+    if r.state != "pending" {
+        return Err(msg(StatusCode::CONFLICT, &format!("Already {}.", r.state)));
+    }
+    if r.expires_at <= now {
+        return Err(msg(StatusCode::GONE, "This request expired."));
+    }
+    let row_call = r
+        .args
+        .as_ref()
+        .and_then(|a| crate::policy::for_request(&r.connector, &r.method, a, r.target.as_ref()));
+    let Some((row, call)) = row_call.filter(|(row, _)| row.standing) else {
+        return Err(msg(
+            StatusCode::BAD_REQUEST,
+            "This action can't have a standing rule; approve or deny it once.",
+        ));
+    };
+    let scope = crate::policy::chosen_from_page(row, &call, &b["scope"])
+        .map_err(|why| msg(StatusCode::BAD_REQUEST, &why))?;
+    let Some(owner) = gw
+        .agents
+        .get(&r.agent)
+        .and_then(|a| crate::owners::scope(gw, &a).ok())
+        .map(|s| s.owner)
+    else {
+        return Err(msg(
+            StatusCode::FORBIDDEN,
+            "This agent's owner was removed.",
+        ));
+    };
+    let agent = match b["agents"].as_str() {
+        Some("all") => None,
+        _ => Some(r.agent.clone()),
+    };
+    let expires_at = (b["expires"] == "30d").then_some(now + 30 * 86_400);
+    let rule = crate::policy::Rule {
+        id: crate::policy::new_rule_id(),
+        owner,
+        agent,
+        action: row.action.to_string(),
+        scope,
+        effect,
+        expires_at,
+        created_at: now,
+        created_via: via.into(),
+        created_by: by.into(),
+        revoked_at: None,
+        last_matched_at: None,
+        version: 0,
+    };
+    let saved = gw.rules.insert(&rule).await.map_err(|_| {
+        msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Rules are unavailable; nothing was decided.",
+        )
+    })?;
+    if !audit(
+        gw,
+        &r.agent,
+        Some(&r.connector),
+        Some(&r.method),
+        "allowed",
+        format!("policy.rule {} created: {}", saved.id, saved.summary()),
+    )
+    .await
+    {
+        let _ = gw.rules.revoke(&saved.id, now).await;
+        return Err(msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The audit log is unavailable; nothing was decided.",
+        ));
+    }
+    Ok(saved)
+}
+
 pub(super) async fn approve(
     State(gw): State<Arc<Gateway>>,
     Path(id): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
     let secret = b["secret"].as_str().unwrap_or("");
-    let approve = match b["decision"].as_str() {
-        Some("approve") => true,
-        Some("deny") => false,
-        _ => return msg(StatusCode::BAD_REQUEST, "decision must be approve or deny"),
+    let (approve, effect) = match b["decision"].as_str() {
+        Some("approve") => (true, None),
+        Some("deny") => (false, None),
+        Some("always_allow") => (true, Some(crate::policy::Effect::Allow)),
+        Some("always_deny") => (false, Some(crate::policy::Effect::Deny)),
+        _ => {
+            return msg(
+                StatusCode::BAD_REQUEST,
+                "decision must be approve, deny, always_allow or always_deny",
+            );
+        }
     };
     let req = gw.approvals.get(&id).await.ok().flatten();
+    let mut rule = None;
+    if let Some(effect) = effect {
+        let Some(r) = &req else {
+            return msg(StatusCode::FORBIDDEN, "This link isn't valid.");
+        };
+        match save_rule(&gw, r, Proof::Secret(secret), &b, effect, "page", "person").await {
+            Ok(saved) => rule = Some(saved),
+            Err(resp) => return resp,
+        }
+    }
+    let resp = decide_request(&gw, &id, Proof::Secret(secret), approve, req).await;
+    match rule {
+        None => resp,
+        Some(saved) => with_rule(resp, &saved).await,
+    }
+}
+
+/// Adds the saved rule to a decision's reply (contracts/approvals.md).
+async fn with_rule(resp: Response, rule: &crate::policy::Rule) -> Response {
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap_or_default();
+    let mut v: Value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
+    v["rule"] = json!({"id": rule.id, "summary": rule.summary()});
+    let what = match rule.effect {
+        crate::policy::Effect::Allow => "allowed",
+        crate::policy::Effect::Deny => "denied",
+    };
+    let m = v["message"].as_str().unwrap_or("").to_string();
+    v["message"] = json!(format!("{m} From now on it's {what} without asking."));
+    (status, Json(v)).into_response()
+}
+
+/// Decides one request on the person's word (specs/012), approving by
+/// running it once, or denying it.
+pub(super) async fn decide_request(
+    gw: &Arc<Gateway>,
+    id: &str,
+    proof: Proof<'_>,
+    approve: bool,
+    req: Option<approvals::Request>,
+) -> Response {
+    let gw = gw.clone();
+    let id = id.to_string();
     let (agent, c, m) = req
         .as_ref()
         .map(|r| {
@@ -82,7 +315,11 @@ pub(super) async fn approve(
         .unwrap_or(("unknown".into(), None, None));
     let (c, m) = (c.as_deref(), m.as_deref());
     let now = approvals::now();
-    match approvals::decide(&gw.approvals, &id, secret, approve, now).await {
+    let decided = match proof {
+        Proof::Secret(secret) => approvals::decide(&gw.approvals, &id, secret, approve, now).await,
+        Proof::Card => approvals::decide_verified(&gw.approvals, &id, approve, now).await,
+    };
+    match decided {
         Ok(Decided::Approved(r)) => {
             // The decision is recorded before anything runs: if it can't
             // be, nothing runs (specs/012 research.md R6).
@@ -322,4 +559,133 @@ pub(super) async fn form_submit(
     )
     .await;
     msg(StatusCode::OK, "Saved. You can close this page.")
+}
+
+/// The card's shell (specs/015 contracts/approvals.md): it shows nothing
+/// until its script proves the card's secret, then the request's page in a
+/// compact layout. Framed in the Open WebUI message, like the live view.
+pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>Approval</title><style>body{{font:14px system-ui;margin:8px}}h1{{font-size:16px}}\
+button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+<h1>Approve this action?</h1><div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
+        css = crate::approvals::render::CSS,
+    );
+    let csp = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    );
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, csp),
+            (
+                axum::http::header::REFERRER_POLICY,
+                "no-referrer".to_string(),
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
+const CARD_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
+let last = "";
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify(Object.assign({secret}, body))});
+  return [r.status, await r.json().catch(() => ({}))];
+}
+const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
+function wire() {
+  for (const b of document.querySelectorAll("button[data-decision]"))
+    b.addEventListener("click", async () => {
+      const decision = b.dataset.decision, fs = document.getElementById("standing");
+      let body = {decision};
+      if (decision.startsWith("always") && fs) {
+        const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
+        for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
+        body = {decision, scope, agents: pick("agents", "this"), expires: pick("expires", "never")};
+      }
+      for (const x of document.querySelectorAll("button")) x.disabled = true;
+      document.getElementById("result").textContent = "Working…";
+      const [s, t] = await post(base, body);
+      document.getElementById("result").textContent = t.message || ("Error " + s);
+      load();
+    });
+}
+async function load() {
+  const [s, t] = await post(base + "/state", {});
+  if (s !== 200) { document.getElementById("card").textContent = t.message || "This card expired. The request is still on your phone."; return; }
+  if (t.state !== last) { last = t.state; document.getElementById("card").innerHTML = t.html; wire(); }
+  if (t.state === "pending" || t.state === "running") setTimeout(load, 3000);
+}
+load();"#;
+
+/// The card's request, rendered as its page is, for the card's script.
+pub(super) async fn card_state(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let ttl = std::time::Duration::from_secs(gw.settings.browser.live_ttl_secs);
+    let Some(card) = gw.cards.check(&id, b["secret"].as_str().unwrap_or(""), ttl) else {
+        return msg(
+            StatusCode::FORBIDDEN,
+            "This card expired. The request is still on your phone.",
+        );
+    };
+    match gw.approvals.get(&card.request).await {
+        Ok(Some(r)) => Json(json!({"state": r.state, "html": approval_body(&r, approvals::now())}))
+            .into_response(),
+        Ok(None) => msg(StatusCode::NOT_FOUND, "This request is gone."),
+        Err(_) => msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Approvals are unavailable.",
+        ),
+    }
+}
+
+/// A decision on the card: the card's secret proves the owner, then the
+/// same code as the approval page decides, so the first decision wins.
+pub(super) async fn card_decide(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let ttl = std::time::Duration::from_secs(gw.settings.browser.live_ttl_secs);
+    let Some(card) = gw.cards.check(&id, b["secret"].as_str().unwrap_or(""), ttl) else {
+        return msg(
+            StatusCode::FORBIDDEN,
+            "This card expired. The request is still on your phone.",
+        );
+    };
+    let (approve, effect) = match b["decision"].as_str() {
+        Some("approve") => (true, None),
+        Some("deny") => (false, None),
+        Some("always_allow") => (true, Some(crate::policy::Effect::Allow)),
+        Some("always_deny") => (false, Some(crate::policy::Effect::Deny)),
+        _ => return msg(StatusCode::BAD_REQUEST, "unknown decision"),
+    };
+    let req = gw.approvals.get(&card.request).await.ok().flatten();
+    if req.as_ref().is_some_and(|r| r.agent != card.agent) {
+        return msg(StatusCode::FORBIDDEN, "This card isn't for that request.");
+    }
+    let mut rule = None;
+    if let Some(effect) = effect {
+        let Some(r) = &req else {
+            return msg(StatusCode::NOT_FOUND, "This request is gone.");
+        };
+        match save_rule(&gw, r, Proof::Card, &b, effect, "card", &card.webui_user).await {
+            Ok(saved) => rule = Some(saved),
+            Err(resp) => return resp,
+        }
+    }
+    let resp = decide_request(&gw, &card.request, Proof::Card, approve, req).await;
+    match rule {
+        None => resp,
+        Some(saved) => with_rule(resp, &saved).await,
+    }
 }

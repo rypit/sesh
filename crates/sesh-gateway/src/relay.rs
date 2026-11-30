@@ -197,6 +197,14 @@ fn find_boundary(b: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
+/// The address of an approval card (the embed's URL).
+pub fn card_url(gw: &Gateway, id: &str, secret: &str) -> String {
+    format!(
+        "{}/card/{id}#{secret}",
+        gw.settings.approvals_base_url.trim_end_matches('/')
+    )
+}
+
 /// The SSE event that adds the live window to the Open WebUI message.
 pub fn embed_event(url: &str) -> Vec<u8> {
     format!(
@@ -296,8 +304,10 @@ async fn chat(
         )
             .into_response();
     };
-    // Listen before forwarding, so a browser call early in the turn counts.
+    // Listen before forwarding, so a browser call or an approval early in
+    // the turn counts.
     let mut in_use = gw.browser.in_use.subscribe();
+    let mut asked = gw.asked.subscribe();
     let r = match client()
         .post(format!("{up}/v1/chat/completions"))
         .headers(forwarded(&headers))
@@ -335,17 +345,29 @@ async fn chat(
     tokio::spawn(async move {
         let mut upstream = r.bytes_stream();
         let mut events = Events::default();
-        let mut pending_embed: Option<Vec<u8>> = None;
+        let mut pending_embeds: Vec<Vec<u8>> = vec![];
         let mut embedded = false;
         let mut counts = BTreeMap::new();
+        let mut carded = std::collections::HashSet::new();
+        let ttl = Duration::from_secs(gw2.settings.browser.live_ttl_secs);
         loop {
             tokio::select! {
                 used = in_use.recv(), if !embedded => {
                     if matches!(used, Ok(ref a) if *a == agent) {
-                        let ttl = Duration::from_secs(gw2.settings.browser.live_ttl_secs);
                         let (id, secret) = gw2.browser.live.issue(&agent, &user, ttl);
-                        pending_embed = Some(embed_event(&crate::browser::live::url(&gw2, &id, &secret)));
+                        pending_embeds.push(embed_event(&crate::browser::live::url(&gw2, &id, &secret)));
                         embedded = true;
+                    }
+                }
+                // specs/015 R6: a card for each request this agent asked
+                // during the reply, bound to the owner chatting.
+                a = asked.recv() => {
+                    if let Ok((a, request)) = a
+                        && a == agent
+                        && carded.insert(request.clone())
+                    {
+                        let (id, secret) = gw2.cards.issue(&request, &agent, &user, ttl);
+                        pending_embeds.push(embed_event(&card_url(&gw2, &id, &secret)));
                     }
                 }
                 chunk = upstream.next() => {
@@ -354,13 +376,15 @@ async fn chat(
                     let mut gone = false;
                     for ev in events.push(&chunk) {
                         // Only the plain reply goes on (specs/017 R1); the
-                        // gateway's own event is added after it.
+                        // gateway's own events are added after it.
                         let (ev, kinds) = reply::reduce_event(&ev);
                         tally(&mut counts, &kinds);
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
-                        if let Some(e) = pending_embed.take()
-                            && tx.send(Ok(Bytes::from(e))).await.is_err() { gone = true; break; }
+                        for e in pending_embeds.drain(..) {
+                            if tx.send(Ok(Bytes::from(e))).await.is_err() { gone = true; break; }
+                        }
+                        if gone { break; }
                     }
                     if gone { break; }
                 }
@@ -374,7 +398,7 @@ async fn chat(
                 let _ = tx.send(Ok(Bytes::from(ev))).await;
             }
         }
-        if let Some(e) = pending_embed.take() {
+        for e in pending_embeds.drain(..) {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
         drop(tx);

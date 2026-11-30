@@ -1,5 +1,17 @@
 <!--
 Sync Impact Report
+- Version: 2.0.0 → 2.1.0 (MINOR: a principle's meaning widened).
+- Modified: V. Side effects need approval. A standing rule the person
+  created, for a scope the action's connector declares, counts as their
+  yes (feature 015, ADR 0023). Rules are made only by the person (their
+  approval page or card) or the operator; uploads never take one; when
+  rules can't be read, the call asks.
+- Added or removed sections: none. Templates: no change.
+- Checks: the policy unit tests (matching, precedence, the store down),
+  gateway_stack's rule steps, every_change_has_a_policy_row.
+- Follow-up: none.
+
+Previous amendment
 - Version: 1.4.1 → 2.0.0 (MAJOR: the product's scope changes).
 - Modified: the Assistant mode, and IV. Per-user isolation. sesh has no
   shared Household agent and no shared accounts or data: every agent,
@@ -105,8 +117,10 @@ the model never passes a user or scope.
 ### V. Side effects need approval
 
 Purchases, sends, deletes, settings changes and first logins to a site
-wait for a human yes. The gateway writes the approval text itself and
-delivers it on a channel no agent can use.
+wait for a human yes: for the call, or as a standing rule that person
+created for a scope the action's connector declares. The gateway writes
+the approval text itself and delivers it on a channel no agent can use;
+no agent can create, read or change a rule.
 
 *Rationale*: the cost of a wrong action is bounded by a person who reads
 exactly what will happen.
@@ -225,4 +239,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29
+**Version**: 2.1.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-29
