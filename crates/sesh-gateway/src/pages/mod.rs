@@ -36,12 +36,36 @@ use google::*;
 use memory::*;
 use policy::*;
 
+/// The approvals listener's pages (`:7002`, the one the phone reaches):
+/// approval pages and cards, one-time forms, Google consent and the live
+/// view. No `/admin` route: those are on the admin listener only (specs/017,
+/// ADR 0024).
 pub fn router(gw: Arc<Gateway>) -> Router {
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
         .route("/form/{id}", get(form_page).post(form_submit))
+        .route(
+            "/google/start/{id}",
+            get(google_start_page).post(google_start),
+        )
+        .route("/google/callback", get(google_callback))
+        .route("/health", get(|| async { "ok" }))
+        .merge(crate::browser::live::router())
+        .layer(axum::middleware::from_fn_with_state(
+            gw.clone(),
+            refuse_agent_tokens,
+        ))
+        .with_state(gw)
+}
+
+/// The operator's API, on its own listener, reachable only from the
+/// server's loopback (specs/017, ADR 0024). Every route needs the admin
+/// token; agent tokens are refused before any route.
+pub fn admin_router(gw: Arc<Gateway>) -> Router {
+    Router::new()
+        .route("/admin/version", get(admin_version))
         .route("/admin/forms", post(admin_form))
         .route("/admin/browser/login-form", post(admin_site_login_form))
         .route("/admin/credentials", get(admin_credentials))
@@ -63,18 +87,20 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory/status", get(memory_status))
         .route("/admin/policy", get(policy_list).post(policy_create))
         .route("/admin/policy/revoke", post(policy_revoke))
-        .route(
-            "/google/start/{id}",
-            get(google_start_page).post(google_start),
-        )
-        .route("/google/callback", get(google_callback))
-        .route("/health", get(|| async { "ok" }))
-        .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
             refuse_agent_tokens,
         ))
         .with_state(gw)
+}
+
+/// `sesh doctor`'s `versions` check (specs/017 research.md R7).
+async fn admin_version(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
+    if !admin_ok(&gw, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION}))
+        .into_response()
 }
 
 fn escape(s: &str) -> String {
@@ -222,10 +248,11 @@ mod tests {
     use crate::calls::tests::gateway;
     use sesh_core::GatewaySettings;
 
+    /// Both listeners' routers on one address, for these tests.
     async fn serve(gw: Arc<Gateway>) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let app = router(gw);
+        let app = router(gw.clone()).merge(admin_router(gw));
         tokio::spawn(async move { axum::serve(l, app).await });
         url
     }
@@ -528,6 +555,62 @@ mod tests {
             .next()
             .unwrap()
             .to_string()
+    }
+
+    #[tokio::test]
+    async fn the_phones_port_serves_no_admin_route() {
+        // specs/017 FR-011: every /admin path is "not found" on :7002.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let app = router(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let http = reqwest::Client::new();
+        for (m, path) in [
+            ("GET", "/admin/version"),
+            ("GET", "/admin/policy"),
+            ("POST", "/admin/policy"),
+            ("POST", "/admin/forms"),
+            ("GET", "/admin/credentials"),
+            ("POST", "/admin/google/consent"),
+            ("GET", "/admin/memory"),
+            ("GET", "/admin/feeds"),
+            ("GET", "/admin/secret-store"),
+        ] {
+            let r = http
+                .request(m.parse().unwrap(), format!("{url}{path}"))
+                .bearer_auth("admin-token")
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 404, "{m} {path}");
+        }
+        // The admin listener's router has them.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let admin = format!("http://{}", l.local_addr().unwrap());
+        let app = admin_router(gw);
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let v: Value = http
+            .get(format!("{admin}/admin/version"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            v,
+            json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION})
+        );
+        let r = http
+            .get(format!("{admin}/admin/version"))
+            .bearer_auth("tok-alice")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403, "an agent token, refused");
     }
 
     #[tokio::test]

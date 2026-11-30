@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A published port of a service, as Docker reports it.
@@ -62,6 +62,25 @@ pub trait Compose {
     fn stop(&self, services: &[&str]) -> Result<()>;
     /// Removes a stopped service's containers and the project volume.
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()>;
+    /// Runs a command in a service and streams its stdout, binary-safe,
+    /// into `path` (specs/017: database dumps).
+    fn exec_to_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()>;
+    /// Runs a command in a service with `path` streamed to its stdin.
+    fn exec_from_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()>;
+    /// Freezes services' processes, so their files hold still; `unpause`
+    /// resumes them.
+    fn pause(&self, services: &[&str]) -> Result<()>;
+    fn unpause(&self, services: &[&str]) -> Result<()>;
+    /// The project's volumes, without the project prefix.
+    fn project_volumes(&self) -> Result<Vec<String>>;
+    /// A project volume's files as a tar stream into `path`, read through
+    /// a throwaway container with no network and the volume read-only.
+    fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
+    /// Fills a project volume, creating it, from a tar file.
+    fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
+    /// What an image prints when run with `args`, with no network (the
+    /// gateway image's `--version`, specs/017).
+    fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
 }
 
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
@@ -94,6 +113,30 @@ impl DockerCompose {
             .context("can't run `docker`; is Docker installed and running?")
     }
 
+    /// Runs `cmd` with its stdout into `out` and/or its stdin from `inp`.
+    fn stream(cmd: &mut Command, what: &str, out: Option<&Path>, inp: Option<&Path>) -> Result<()> {
+        if let Some(p) = out {
+            cmd.stdout(
+                std::fs::File::create(p).with_context(|| format!("can't write {}", p.display()))?,
+            );
+        }
+        if let Some(p) = inp {
+            cmd.stdin(
+                std::fs::File::open(p).with_context(|| format!("can't read {}", p.display()))?,
+            );
+        }
+        let o = cmd
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .with_context(|| format!("can't run {what}; is Docker installed and running?"))?;
+        if !o.status.success() {
+            // Only the first line: never an echo of the data.
+            let err = String::from_utf8_lossy(&o.stderr);
+            bail!("{what} failed: {}", err.lines().next().unwrap_or("").trim());
+        }
+        Ok(())
+    }
+
     fn run(&self, args: &[&str]) -> Result<String> {
         let out = self
             .command()
@@ -112,6 +155,125 @@ impl DockerCompose {
 }
 
 impl Compose for DockerCompose {
+    fn exec_to_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {
+        let mut c = self.command();
+        c.args(["exec", "-T", service]).args(args);
+        Self::stream(
+            &mut c,
+            &format!("`{}` in {service}", args.join(" ")),
+            Some(path),
+            None,
+        )
+    }
+
+    fn exec_from_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {
+        let mut c = self.command();
+        c.args(["exec", "-T", service]).args(args);
+        Self::stream(
+            &mut c,
+            &format!("`{}` in {service}", args.join(" ")),
+            None,
+            Some(path),
+        )
+    }
+
+    fn pause(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["pause"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn unpause(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["unpause"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn project_volumes(&self) -> Result<Vec<String>> {
+        let filter = format!("label=com.docker.compose.project={}", self.project);
+        let out = self.docker(&["volume", "ls", "-q", "--filter", &filter])?;
+        if !out.status.success() {
+            bail!("can't list Docker volumes");
+        }
+        let prefix = format!("{}_", self.project);
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|n| n.strip_prefix(&prefix).unwrap_or(n).to_string())
+            .filter(|n| !n.is_empty())
+            .collect())
+    }
+
+    fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
+        let mount = format!("{}_{volume}:/v:ro", self.project);
+        let mut c = Command::new("docker");
+        c.args([
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            &mount,
+            "--entrypoint",
+            "tar",
+            image,
+        ])
+        .args(["-C", "/v", "--numeric-owner", "-cpf", "-", "."]);
+        Self::stream(
+            &mut c,
+            &format!("copying volume {volume}"),
+            Some(path),
+            None,
+        )
+    }
+
+    fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
+        let mut a = vec!["run", "--rm", "--network", "none", image];
+        a.extend_from_slice(args);
+        let out = self.docker(&a)?;
+        if !out.status.success() {
+            bail!("can't run {image}");
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
+        let name = format!("{}_{volume}", self.project);
+        // Labelled as Compose labels its own, so `up` adopts it.
+        let created = self.docker(&[
+            "volume",
+            "create",
+            "--label",
+            &format!("com.docker.compose.project={}", self.project),
+            "--label",
+            &format!("com.docker.compose.volume={volume}"),
+            &name,
+        ])?;
+        if !created.status.success() {
+            bail!("can't create volume {volume}");
+        }
+        let mount = format!("{name}:/v");
+        let mut c = Command::new("docker");
+        c.args([
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "-v",
+            &mount,
+            "--entrypoint",
+            "tar",
+            image,
+        ])
+        .args(["-C", "/v", "--numeric-owner", "-xpf", "-"]);
+        Self::stream(
+            &mut c,
+            &format!("restoring volume {volume}"),
+            None,
+            Some(path),
+        )
+    }
+
     fn volume_exists(&self, volume: &str) -> Result<bool> {
         let name = format!("{}_{volume}", self.project);
         Ok(self

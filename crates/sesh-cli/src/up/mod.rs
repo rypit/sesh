@@ -63,6 +63,84 @@ fn apply_if_changed(
 /// The migration with its passwords as psql variables, for stdin only:
 /// never a command line or a file. `services` is (role, password); after
 /// the migration, each role's database is handed to it.
+/// sesh's own schema version, from `sesh_core` (specs/017).
+pub use sesh_core::SCHEMA_VERSION;
+
+/// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
+/// applied in order in one transaction each. None yet.
+pub const STEPS: &[(u32, &str)] = &[];
+
+/// What the gateway database says about its schema.
+#[derive(Debug, PartialEq)]
+pub enum Recorded {
+    /// No gateway database yet: a new install.
+    Fresh,
+    /// A gateway database without versions: from before 017.
+    Before017,
+    Version(u32),
+}
+
+pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
+    let n = compose.exec_sql(
+        "sesh",
+        "SELECT count(*) FROM pg_database WHERE datname = 'gateway';",
+    )?;
+    if n.trim().is_empty() || n.trim() == "0" {
+        return Ok(Recorded::Fresh);
+    }
+    let v = compose.exec_sql(
+        "gateway",
+        "SELECT CASE WHEN to_regclass('public.schema_version') IS NULL THEN 0 ELSE coalesce((SELECT max(version) FROM schema_version), 0) END;",
+    )?;
+    match v.trim().parse::<u32>() {
+        Ok(0) => Ok(Recorded::Before017),
+        Ok(v) => Ok(Recorded::Version(v)),
+        Err(_) => bail!("can't read the stored schema version"),
+    }
+}
+
+/// The schema a gateway image supports, from its `--version`.
+pub fn image_schema(out: &str) -> Option<u32> {
+    out.split_whitespace()
+        .skip_while(|w| *w != "schema")
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// The newest backup's path, for a refusal's fix.
+fn newest_backup(dir: &Path) -> String {
+    let mut all: Vec<String> = std::fs::read_dir(dir.join(crate::backup::DIR))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("sesh-") && n.ends_with(".tar.gz"))
+        .collect();
+    all.sort();
+    all.last()
+        .map(|n| format!("{}/{n}", crate::backup::DIR))
+        .unwrap_or_else(|| "your newest backup".into())
+}
+
+/// The migration with this install's passwords (on stdin as psql
+/// variables, never on a command line); `sesh up` and `sesh restore` run it.
+pub fn migration_for(secrets: &Secrets) -> Result<String> {
+    let gateway_pw = secrets
+        .get("GATEWAY_DB_PASSWORD")
+        .context("GATEWAY_DB_PASSWORD missing; run `sesh init`")?;
+    let service_pws = SERVICE_DATABASES
+        .iter()
+        .map(|(role, key)| {
+            secrets
+                .get(key)
+                .map(|pw| (*role, pw))
+                .with_context(|| format!("{key} missing; run `sesh init`"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    migration_sql(gateway_pw, &service_pws)
+}
+
 pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<String> {
     let mut out = String::new();
     for (name, pw) in std::iter::once(("gateway", gateway_pw)).chain(services.iter().copied()) {
@@ -107,7 +185,6 @@ struct Up<'a> {
     config: Config,
     secrets: Secrets,
     agents: AgentsFile,
-    gateway_pw: String,
     report: Vec<String>,
 }
 
@@ -124,13 +201,12 @@ impl<'a> Up<'a> {
     fn preflight(dir: &'a Path, compose: &'a dyn Compose, http: &'a dyn Http) -> Result<Self> {
         let config = Config::load(dir)?;
         let mut secrets = Secrets::load(dir)?;
-        let (Some(_), Some(gateway_pw)) = (
+        let (Some(_), Some(_)) = (
             secrets.get("LITELLM_MASTER_KEY"),
             secrets.get("GATEWAY_DB_PASSWORD"),
         ) else {
             bail!("secrets.env is incomplete; run `sesh init`");
         };
-        let gateway_pw = gateway_pw.to_string();
         let mut report = Vec::new();
         // A key this stack already uses is never made again (specs/014
         // FR-007, ADR 0021): the guard refuses before anything changes.
@@ -158,7 +234,6 @@ impl<'a> Up<'a> {
             config,
             secrets,
             agents,
-            gateway_pw,
             report,
         })
     }
@@ -196,6 +271,15 @@ impl<'a> Up<'a> {
                 .get("NTFY_GATEWAY_PASSWORD")
                 .context("NTFY_GATEWAY_PASSWORD missing; run `sesh init`")?,
             &readers,
+            &crate::ntfy::Urls {
+                base: &self.config.ntfy.base_url,
+                // A stub stack never reaches the public ntfy server.
+                upstream: if is_stub(&self.config) {
+                    ""
+                } else {
+                    &self.config.ntfy.upstream_base_url
+                },
+            },
         )?;
         let gateway_toml = std::fs::read_to_string(agent::gateway_dir(dir).join("gateway.toml"))?;
         Ok(Written {
@@ -210,17 +294,7 @@ impl<'a> Up<'a> {
     fn databases(&mut self) -> Result<()> {
         let compose = self.compose;
         compose.up(&["postgres"])?;
-        // Passwords go in on stdin as psql variables, never on a command line.
-        let service_pws = SERVICE_DATABASES
-            .iter()
-            .map(|(role, key)| {
-                self.secrets
-                    .get(key)
-                    .map(|pw| (*role, pw))
-                    .with_context(|| format!("{key} missing; run `sesh init`"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        compose.exec_sql("sesh", &migration_sql(&self.gateway_pw, &service_pws)?)?;
+        self.schema()?;
         // Each database login only from its own network's range, before any
         // service starts (specs/008 research.md R10). Fails closed.
         let hba = self.dir.join(crate::pg_hba::DIR).join(crate::pg_hba::FILE);
@@ -232,6 +306,86 @@ impl<'a> Up<'a> {
                 "database login rules updated (each login accepted only from its own network)"
                     .into(),
             );
+        }
+        Ok(())
+    }
+
+    /// The schema version (specs/017 research.md R6): a backup before any
+    /// step, the steps in order, then the idempotent migration; refuses
+    /// stored data newer than this sesh, and a gateway image older than it.
+    fn schema(&mut self) -> Result<()> {
+        let compose = self.compose;
+        let have = SCHEMA_VERSION;
+        let recorded = recorded_schema(compose)?;
+        let stored = match recorded {
+            Recorded::Fresh => None,
+            Recorded::Before017 => Some(0),
+            Recorded::Version(v) => Some(v),
+        };
+        if let Some(v) = stored
+            && v > have
+        {
+            return Err(secrets::refuse(format!(
+                "the stored data is schema {v}, newer than this sesh (schema {have}): install the newer sesh, or restore {}",
+                newest_backup(self.dir)
+            )));
+        }
+        // The gateway image must read what's stored, before it starts.
+        let image =
+            std::env::var("SESH_GATEWAY_IMAGE").unwrap_or_else(|_| "sesh-gateway:dev".into());
+        if let Ok(out) = compose.image_output(&image, &["--version"])
+            && let Some(img) = image_schema(&out)
+            && img < have.max(stored.unwrap_or(0))
+        {
+            return Err(secrets::refuse(format!(
+                "the gateway image supports schema {img}, but this sesh needs schema {}: use the matching image ({image} built from this checkout), or restore {}",
+                have.max(stored.unwrap_or(0)),
+                newest_backup(self.dir)
+            )));
+        }
+        let steps_due = stored.is_some_and(|v| v < have);
+        if steps_due {
+            let w = crate::backup::backup_unlocked(self.dir, compose, crate::backup::PRE_UPGRADE)?;
+            self.report.push(format!(
+                "backed up to {} before upgrading the schema",
+                w.path.strip_prefix(self.dir).unwrap_or(&w.path).display()
+            ));
+        }
+        // Steps from the recorded version up; a stack from before 017 is
+        // recorded at version 1, which `gateway.sql` itself makes.
+        if let Some(v) = stored.filter(|v| *v >= 1) {
+            for n in v + 1..=have {
+                let sql = STEPS
+                    .iter()
+                    .find(|(k, _)| *k == n)
+                    .map(|(_, s)| *s)
+                    .with_context(|| format!("schema step {n} is missing from this build"))?;
+                compose.exec_sql(
+                    "gateway",
+                    &format!(
+                        "BEGIN;\n{sql}\nINSERT INTO schema_version (version, sesh) VALUES ({n}, '{}') ON CONFLICT DO NOTHING;\nCOMMIT;\n",
+                        sesh_core::VERSION
+                    ),
+                )?;
+                self.report.push(format!("schema {} → {n}", n - 1));
+            }
+        }
+        compose.exec_sql("sesh", &migration_for(&self.secrets)?)?;
+        if stored != Some(have) {
+            compose.exec_sql(
+                "gateway",
+                &format!(
+                    "INSERT INTO schema_version (version, sesh) VALUES ({have}, '{}') ON CONFLICT DO NOTHING;",
+                    sesh_core::VERSION
+                ),
+            )?;
+            if stored.is_none() {
+                self.report.push(format!("schema {have} recorded"));
+            } else if stored == Some(0) {
+                self.report.push(format!(
+                    "schema {have} recorded for a stack from before versions"
+                ));
+            }
         }
         Ok(())
     }
@@ -775,6 +929,7 @@ mod tests {
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;",
+                "GRANT SELECT ON schema_version TO sesh_gateway;",
             ]
         );
     }
@@ -1415,6 +1570,82 @@ mod tests {
         );
     }
 
+    /// A fake whose gateway database answers `version` (None: none yet).
+    fn schema_fake(gateway_db: bool, version: Option<u32>) -> FakeCompose {
+        let f = fake();
+        let mut q = f.sql_by_query.borrow_mut();
+        q.push((
+            "datname = 'gateway'".into(),
+            if gateway_db { "1" } else { "0" }.into(),
+        ));
+        q.push(("to_regclass".into(), version.unwrap_or(0).to_string()));
+        drop(q);
+        f
+    }
+
+    #[test]
+    fn the_schema_is_recorded_and_checked_before_the_gateway_starts() {
+        // specs/017 US2, research.md R6.
+        let dir = ready("schema");
+        let sqls = |c: &FakeCompose| c.calls.borrow().clone();
+        // A stack from before versions: backed up first, then recorded.
+        let c = schema_fake(true, None);
+        let out = run(&dir, &c, &router()).unwrap();
+        let calls = sqls(&c);
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup");
+        let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
+        assert!(backup < migrate, "{calls:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.contains("before upgrading the schema")),
+            "{out:?}"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.contains("recorded for a stack from before versions")),
+            "{out:?}"
+        );
+        assert!(std::fs::read_dir(dir.join("backups")).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with("-pre-upgrade.tar.gz")
+        }));
+        // Up to date: no backup, nothing recorded again.
+        let c = schema_fake(true, Some(SCHEMA_VERSION));
+        run(&dir, &c, &router()).unwrap();
+        assert!(!sqls(&c).iter().any(|x| x.contains("pg_dump")));
+        assert_eq!(
+            sqls(&c).iter().filter(|x| *x == "sql gateway").count(),
+            1,
+            "only the read: nothing recorded again"
+        );
+        // Newer stored data: refused before the migration.
+        let c = schema_fake(true, Some(SCHEMA_VERSION + 1));
+        let e = run(&dir, &c, &router()).unwrap_err();
+        assert!(e.downcast_ref::<crate::secrets::Refusal>().is_some());
+        assert!(e.to_string().contains("newer than this sesh"), "{e}");
+        assert!(
+            e.to_string().contains("backups/sesh-"),
+            "names the backup: {e}"
+        );
+        assert!(
+            !sqls(&c).iter().any(|x| x.starts_with("up redis")),
+            "nothing started"
+        );
+        // An older gateway image: refused before anything starts.
+        let c = schema_fake(true, Some(SCHEMA_VERSION));
+        *c.image_version.borrow_mut() = Some("sesh-gateway 0.0.1 schema 0\n".into());
+        let e = run(&dir, &c, &router()).unwrap_err().to_string();
+        assert!(e.contains("supports schema 0"), "{e}");
+        assert!(!sqls(&c).iter().any(|x| x.starts_with("up redis")));
+        assert_eq!(image_schema("sesh-gateway 0.1.0 schema 3\n"), Some(3));
+        assert_eq!(image_schema("garbage"), None);
+    }
+
     #[test]
     fn first_up_migrates_then_starts_services_and_webui_last() {
         let dir = ready("first");
@@ -1425,7 +1656,12 @@ mod tests {
             *compose.calls.borrow(),
             vec![
                 "up postgres",
+                // specs/017: the stored schema (none yet), the image's, the
+                // migration, then the version recorded.
                 "sql sesh",
+                "image_output sesh-gateway:dev --version",
+                "sql sesh",
+                "sql gateway",
                 "reload postgres",
                 "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux gateway executor-alice stub-llm",
                 "restart gateway",

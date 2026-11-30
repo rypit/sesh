@@ -392,11 +392,34 @@ route out except through the gateway (the code executor, the browser).
   recover roughly 5GB.
 - The macOS GPU wired limit defaults to about 75% of RAM. Raise
   `iogpu.wired_limit_mb` only if a larger model needs it.
-- Back up:
-  - Postgres (memory, document metadata, secret metadata, the audit
-    log);
-  - the skills repositories;
-  - Paperless media.
+- **Backups** (ADR 0024):
+  - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz`
+    (operator-only, mode 0600): a dump of each service's database, the
+    volumes that hold data (Paperless documents, Open WebUI uploads,
+    agent runtimes' data, browser profiles; each volume's writer is
+    paused while it's copied), `sesh.toml`, the secrets and their
+    record, the gateway's files, and a manifest with each entry's
+    checksum. It holds every secret, so keep it as safe as the server.
+    It prints no secret value.
+  - `sesh restore <archive>` checks every checksum and both versions
+    before changing anything, then puts back the files and volumes,
+    restores each database as the superuser into an empty one, and
+    hands its objects to the service's role. It refuses a machine that
+    already holds sesh data unless given `--replace`, which backs that
+    up first. Then `sesh up` starts the stack as it was.
+- **Upgrades** (ADR 0024): the gateway database's `schema_version`
+  table records sesh's schema (`sesh_core::SCHEMA_VERSION`). `sesh up`
+  backs up before a schema step (keeping the newest five automatic
+  backups), runs the steps, and records the version. It refuses stored
+  data newer than this sesh and a gateway image older than the schema;
+  the gateway refuses a newer schema at start. `sesh doctor`'s
+  `versions` check compares the CLI and the running gateway.
+- **The phone path:** `sesh doctor`'s `phone` check warns when the
+  approval link base or ntfy's base URL is loopback, when ntfy has no
+  upstream base URL (needed for iOS push), and when Tailscale doesn't
+  serve the approvals (`:7002`) and ntfy (`:8090`) ports, naming each
+  fix. `[ntfy] base_url` and `upstream_base_url` in `sesh.toml` set
+  ntfy's addresses.
 - **Secrets** (ADR 0021):
   - `sesh secret rotate <NAME>` rotates one secret end to end, and `sesh secret list` shows each one's class, readers and last rotation, never a value.
   - `sesh up` never regenerates a key the stack already uses. A lost key stops it, naming the newest backup in `backups/secrets/`.
@@ -449,9 +472,9 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   a network and B listens there. Unused reverse paths (for example,
   LiteLLM to Open WebUI over `models`) are listed in the layout table,
   so the stack test expects them and notices a change.
-- The one exception is the gateway's agent (`:7000`) and approvals
-  (`:7002`) listeners, which bind only loopback and `gateway-edge`, so no
-  other container reaches them, except that `:7000` also binds the
+- The one exception is the gateway's agent (`:7000`), approvals
+  (`:7002`) and admin (`:7005`) listeners, which bind only loopback and
+  `gateway-edge`, so no other container reaches them, except that `:7000` also binds the
   gateway's address on each `agent-<agent>` network, found by resolving
   its alias there (`gateway-agent-<agent>`, ADR 0012). So each agent
   runtime, and nothing else, reaches the agent endpoint. In the same
@@ -460,6 +483,11 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   listener (`:7001`) binds only on each `exec-<agent>` network, by its
   alias there (`gateway-exec-<agent>`), and still refuses every call that
   isn't from the calling agent's own executor (ADR 0017).
+- The approvals listener (`:7002`) is the phone's port: it serves only
+  approval pages, cards, forms, the Google consent and the live view.
+  The admin API (`/admin/*`) is only on the admin listener (`:7005`),
+  which Compose publishes on the host's loopback alone, so a phone on
+  the tailnet can't reach it (ADR 0024).
 - Every other pair is refused, probed by every address the destination
   has.
 
@@ -609,8 +637,10 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity and the Google grants, then archives that user's memory,
   documents and skills.
-- Maintenance commands: `sesh doctor` (health checks), `sesh backup`,
-  `sesh secrets rotate`, `sesh update`.
+- Maintenance commands: `sesh doctor` (health checks), `sesh backup`
+  and `sesh restore` (done, specs/017), `sesh secret rotate`, `sesh
+  update`. The CLI reaches the gateway's admin API on its own loopback
+  listener (`:7005`, ADR 0024).
 - Claude Code skills in `skills/operator/` wrap these commands with
   checklists: add user, remove user, rotate secrets, restore a backup.
   Destructive steps need explicit confirmation.
@@ -735,9 +765,10 @@ is a feature under `specs/`.
      tests).
 12. **Multi-user:** personal agents in the chat (done, specs/016, ADR
    0022): users linked to their Open WebUI accounts, the relay's owner
-   check, each agent shown to its owner only, and no Household. Later:
-   Telegram bots, skills repositories with hourly commits, backups,
-   health alerts, and the operator CLI with its Claude Code skills.
+   check, each agent shown to its owner only, and no Household. Backup
+   and restore, schema versions and the admin listener followed
+   (specs/017, ADR 0024). Later: Telegram bots, skills repositories with
+   hourly commits, health alerts, and the operator CLI with its Claude Code skills.
    - Accept:
      - each person chats with their own agents, and a chat naming another
        person's agent, or the Open WebUI admin's, is refused before the

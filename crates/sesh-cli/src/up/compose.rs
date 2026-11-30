@@ -5,6 +5,16 @@
 use super::*;
 
 pub const COMPOSE_YAML: &str = include_str!("../../../../deploy/compose.yaml");
+
+/// The Postgres image the stack runs, pinned by digest: backups use it
+/// for their throwaway containers too (it has `tar`, and is already here).
+pub fn postgres_image() -> String {
+    let mut lines = COMPOSE_YAML.lines().skip_while(|l| *l != "  postgres:");
+    lines
+        .find_map(|l| l.trim().strip_prefix("image: "))
+        .unwrap_or_default()
+        .to_string()
+}
 pub const COMPOSE_STUB_YAML: &str = include_str!("../../../../deploy/compose.stub.yaml");
 pub const COMPOSE_RELAX_YAML: &str = include_str!("../../../../deploy/compose.relax.yaml");
 
