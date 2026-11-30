@@ -225,7 +225,7 @@ pub fn run_with(
                     o.tool_calls += 1;
                     let reply = match hooks.during {
                         Some(during) => std::thread::scope(|s| {
-                            let answering = s.spawn(move || during());
+                            let answering = s.spawn(during);
                             let reply = mcp.call_tool(name, &args);
                             approved += answering.join().unwrap_or(0);
                             reply
