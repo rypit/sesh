@@ -154,12 +154,34 @@ pub fn base_url(port: u16) -> String {
 }
 
 /// A session token for `email`, or an error naming the refusal (never a value).
+/// Open WebUI limits sign-ins per account; `sesh up` and the doctor sign
+/// in each time, so a burst of them waits for the limit rather than fail.
+const RATE_LIMITED_WAITS: [std::time::Duration; 18] = [std::time::Duration::from_secs(10); 18];
+
 pub fn sign_in(http: &dyn Http, base: &str, email: &str, password: &str) -> Result<String> {
-    let r = http.post(
-        &format!("{base}/api/v1/auths/signin"),
-        None,
-        &json!({"email": email, "password": password}),
-    )?;
+    sign_in_waiting(http, base, email, password, &RATE_LIMITED_WAITS)
+}
+
+/// [`sign_in`], waiting `waits` in turn while Open WebUI answers 429.
+fn sign_in_waiting(
+    http: &dyn Http,
+    base: &str,
+    email: &str,
+    password: &str,
+    waits: &[std::time::Duration],
+) -> Result<String> {
+    let mut waits = waits.iter();
+    let r = loop {
+        let r = http.post(
+            &format!("{base}/api/v1/auths/signin"),
+            None,
+            &json!({"email": email, "password": password}),
+        )?;
+        match (r.status, waits.next()) {
+            (429, Some(w)) => std::thread::sleep(*w),
+            _ => break r,
+        }
+    };
     if r.status != 200 {
         bail!("Open WebUI refused the admin's sign-in ({})", r.status);
     }
@@ -312,6 +334,29 @@ mod tests {
         let (_, lines) = resolve(&mut users, &accounts);
         assert_eq!(users.users[0].webui_id, None);
         assert!(lines[0].contains("more than one"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_rate_limited_sign_in_waits_then_succeeds_or_gives_up() {
+        let tries = std::rc::Rc::new(std::cell::Cell::new(0));
+        let t = tries.clone();
+        let http = FakeHttp::new(move |_, _, _| {
+            t.set(t.get() + 1);
+            if t.get() < 3 {
+                (429, json!({"detail": "API rate limit exceeded"}))
+            } else {
+                (200, json!({"token": "t"}))
+            }
+        });
+        let no_wait = [std::time::Duration::ZERO; 5];
+        assert_eq!(
+            sign_in_waiting(&http, "http://x", "a@b", "pw", &no_wait).unwrap(),
+            "t"
+        );
+        assert_eq!(tries.get(), 3);
+        let always = FakeHttp::new(|_, _, _| (429, json!({})));
+        let e = sign_in_waiting(&always, "http://x", "a@b", "pw", &no_wait[..2]).unwrap_err();
+        assert!(e.to_string().contains("(429)"), "{e}");
     }
 
     #[test]

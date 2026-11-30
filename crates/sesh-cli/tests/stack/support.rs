@@ -227,12 +227,22 @@ pub(crate) fn chat(model: &str, key: &str) -> (u16, Value) {
 }
 
 pub(crate) fn signin(email: &str, password: &str) -> String {
-    let (s, body) = call(
-        "POST",
-        &format!("{WEBUI}/api/v1/auths/signin"),
-        None,
-        Some(json!({"email": email, "password": password})),
-    );
+    // Open WebUI limits sign-ins per account, and `sesh up` signs in too
+    // (specs/016): wait out the limit rather than fail.
+    let mut tries = 0;
+    let (s, body) = loop {
+        let r = call(
+            "POST",
+            &format!("{WEBUI}/api/v1/auths/signin"),
+            None,
+            Some(json!({"email": email, "password": password})),
+        );
+        tries += 1;
+        if r.0 != 429 || tries > 18 {
+            break r;
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    };
     assert_eq!(s, 200, "sign-in failed: {body}");
     body["token"].as_str().expect("token").to_string()
 }
