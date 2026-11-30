@@ -95,7 +95,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on, admin included: `sesh up` shows each agent only to its owner's linked account and `agent-main` to everyone (ADR 0022); admin chat access off; task model = `agent-main` |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main` |
 | Telegram | Channels | Convenience chat channel | Telegram bot per agent | Hermes gateway | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Hermes | Agents | Agent runtime for each user's agents | Hermes Agent | Container per profile | Built-in terminal, file and web tools off; gateway is the only MCP tool; skills in git |

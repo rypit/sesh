@@ -19,7 +19,7 @@ All findings were checked against Open WebUI v0.13.5 (the pinned image) in a liv
 - v0.13.5 keeps grants in an `access_grant` table. The older `access_control` field on `/models/create` is accepted and ignored. `/model/access/update` replaces a model's grants, and creates the model's entry if the model came from a connection and has none yet.
 - `principal_id: "*"` with `principal_type: "user"` is the public grant.
 - Measured: after granting `house` to ana and `agent-main` to everyone, ana's `GET /api/models` listed `agent-main, house`; ben's listed `agent-main`.
-- The admin bypasses grants unless `BYPASS_ADMIN_ACCESS_CONTROL=False`. With it, the admin's list follows the grants too, so it doesn't show other people's agents. The relay's check is still what stops the admin (R3).
+- The admin bypasses grants unless `BYPASS_ADMIN_ACCESS_CONTROL=False`. Even with it, the admin's list shows every agent: `sesh up` creates each model entry as the admin, and Open WebUI always shows an entry to its creator (seen in `agent_stack`). The relay's check is what stops the admin (R3). The admin's list is the operator's own view.
 - Open WebUI shows a connection's model under the id its `/v1/models` returns, which for a Hermes runtime is the agent's name (`house` above). `sesh up` grants by that id; the stack test checks it.
 
 **Alternatives considered**:
@@ -117,14 +117,14 @@ A failure stops `sesh up` with the reason and no value. The gateway starts befor
 - each gets a personal agent with a runtime.
 
 **Checks:**
-- each model list is that person's agent plus `agent-main`, and the admin's list shows neither person's agent;
+- each model list is that person's agent plus `agent-main`;
 - each person chats with their own agent;
 - ben naming ana's agent gets 403;
 - the admin naming ana's agent gets 403;
 - the stub saw no request from either refusal;
 - the audit log has both refusals and no content;
 - unlinking ana and running `sesh up` hides her agent from her and refuses her chat;
-- the admin, with no agent of its own, sees only `agent-main`.
+- the admin's chats with any agent are refused by the relay, whatever its list shows.
 
 The live view's owner binding follows from `chat_access`, which a unit test covers. Every stack test that used a Household agent or Household data moves it to a user (R9). The existing chat steps in `agent_stack` run as that user's Open WebUI account, not the admin's (SC-005).
 

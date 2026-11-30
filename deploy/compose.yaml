@@ -153,8 +153,8 @@ services:
       OPENAI_API_BASE_URLS: http://litellm:4000/v1
       OPENAI_API_KEYS: ${WEBUI_ROUTER_KEY:-pending}
       # specs/016: each agent is shown only to its owner (`sesh up` sets
-      # the grants); the admin too sees only what it's granted. The chat
-      # relay's owner check is the boundary.
+      # the grants; the admin, who makes the entries, sees them all). The
+      # chat relay's owner check is the boundary.
       BYPASS_MODEL_ACCESS_CONTROL: "False"
       BYPASS_ADMIN_ACCESS_CONTROL: "False"
       TASK_MODEL_EXTERNAL: agent-main
