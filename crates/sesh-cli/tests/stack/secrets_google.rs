@@ -948,7 +948,19 @@ pub(crate) fn google_docs_stack() {
     stack.sesh_ok(&["google", "disconnect", "ana"]);
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
     assert!(out.contains("Google isn't connected"), "FR-007: {out}");
-    stack.sesh_ok(&["user", "remove", "ben"]);
+    // specs/016 FR-009: a user who still owns agents isn't removed.
+    let kept = stack.sesh(&["user", "remove", "ben"]);
+    assert!(
+        !kept.status.success()
+            && String::from_utf8_lossy(&kept.stderr).contains("ben still owns benbot"),
+        "FR-009: {}",
+        String::from_utf8_lossy(&kept.stderr)
+    );
+    // Removed by hand anyway: the gateway gives the agent no scope.
+    let gw = stack.dir.join("gateway");
+    let mut users = sesh_core::UsersFile::load(&gw).unwrap();
+    users.users.retain(|u| u.name != "ben");
+    users.save(&gw).unwrap();
     let out = benbot.tool(
         "execute",
         json!({"code": "async () => await mail.search({ query: \"x\" })"}),
