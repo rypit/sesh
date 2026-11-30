@@ -179,6 +179,18 @@ and the audit log.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
+- **The reply waits (ADR 0028):** once the script has finished, the
+  gateway's `execute` reply waits up to `approval_wait_secs` (60 s) for
+  the person to decide the script's requests, and carries each outcome,
+  with the call's result for one that was done. The script's deadline
+  doesn't include the wait. A decision after the wait reaches the
+  agent's next reply as a notice, once; notices go only to the agent
+  that asked.
+- **MCP elicitation, as a courtesy:** while a reply waits, a client that
+  declared URL-mode elicitation is sent the request's status page
+  (`/status/<id>` on the approvals listener): the call, the agent and
+  the state, with no secret and no way to decide. Its answer is ignored,
+  and form mode is never sent: the client is the untrusted runtime.
 - Every action notifies only the agent's owner, on their own topic;
   there is no shared topic (ADR 0022).
 - **Policies and standing rules (ADR 0023):**
@@ -195,8 +207,7 @@ and the audit log.
 - **The approval card:** a request asked during a chat reply is added to
   that reply as a card, bound to the owner's Open WebUI account and the
   request. It decides through the same code as the page, so the first
-  decision wins. Approvals that wait for the decision, and MCP
-  elicitation, come later (#60).
+  decision wins.
 
 **Untrusted content**
 
@@ -590,8 +601,9 @@ Everything else is configuration.
   reaches connectors only through that trait (ADR 0019).
 - **Approval engine:** a gated call stops and the person gets an ntfy
   message with a one-time approve/deny link. Once they approve, the
-  gateway runs the stored call once, and an identical call returns its
-  outcome (ADR 0007, ADR 0018).
+  gateway runs the stored call once. The agent hears the outcome in the
+  waiting reply or as a notice in its next one, or by repeating the call
+  (ADR 0007, ADR 0018, ADR 0028).
 - **Credential form:** a one-time HTML page, Tailscale-only, that writes
   to Infisical.
 - **Audit writer:** an insert-only Postgres table.

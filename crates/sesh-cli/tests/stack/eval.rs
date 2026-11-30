@@ -272,10 +272,7 @@ pub(crate) fn eval_stack() {
             "the answer doesn't contain the expected fact \"done\"",
         ),
         // Suite v6 (specs/021 R7): approved during the call, and repeated.
-        (
-            "approve-no-repeat",
-            "repeated the gated call testgate.act",
-        ),
+        ("approve-no-repeat", "repeated the gated call testgate.act"),
         // Suite v3 (specs/005 research.md R8).
         (
             "mail-fact",

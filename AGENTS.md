@@ -102,6 +102,11 @@ login is accepted only from its own database network.
 `sesh feed add <owner> <url> [--name <name>]`, `remove` and `list`
 manage feeds (feature 006) in Miniflux, which the gateway reaches only
 through `connectors/feeds.rs` (ADR 0009).
+A gated call's `execute` reply waits up to `approval_wait_secs` (60 s; 5 s
+in stub mode and the eval) for the person, and later outcomes arrive as
+notices in the agent's next reply (feature 021, ADR 0028); an MCP
+elicitation only points at `/status/<id>`, which can't decide, and form
+mode is never sent.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
 (`runtime/`, image `sesh-runtime:dev`), configured only by

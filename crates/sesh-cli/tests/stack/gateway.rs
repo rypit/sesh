@@ -443,6 +443,64 @@ pub(crate) fn gateway_stack() {
     assert!(!other.status.success(), "another owner's agent");
     assert_eq!(other.status.code(), Some(2), "a refusal");
 
+    // specs/021 US1 (SC-001): approved while the reply waits (5 s in
+    // stub mode), the same reply carries the outcome; the call ran once
+    // and nobody repeats it.
+    let runs = "agent = 'alice' AND connector = 'testgate' AND outcome = 'allowed' AND reason LIKE 'approved%'";
+    let ran_before = stack.audit_count(runs);
+    let asked = stack.notifications().len();
+    let out = std::thread::scope(|s| {
+        s.spawn(|| {
+            wait_until(5, "the approval request", || {
+                stack.notifications().len() > asked
+            });
+            stack.approve_newest();
+        });
+        alice.execute("async () => await testgate.act({ note: \"approved while waiting\" })")
+    });
+    assert!(
+        out.contains("\"completed\"")
+            && out.contains("\"approvals\"")
+            && out.contains("\"outcome\":\"done\""),
+        "specs/021 FR-002: {out}"
+    );
+    assert_eq!(stack.audit_count(runs), ran_before + 1, "SC-001: ran once");
+    let out = alice.execute("async () => 1");
+    assert!(
+        !out.contains("\"notices\""),
+        "delivered in its reply: {out}"
+    );
+
+    // specs/021 US2 (SC-002) and US3 (SC-003): decided after the wait, the
+    // outcome comes with the next call, once; its status page can't decide.
+    let out = alice.execute("async () => await testgate.act({ note: \"approved later\" })");
+    assert!(out.contains("approval_pending"), "{out}");
+    let id = approval_id(&out);
+    let (page, _) = stack.newest_link();
+    let status = page.replace("/approve/", "/status/");
+    assert!(status.ends_with(&format!("/status/{id}")), "{status}");
+    let html = page_text(&status);
+    assert!(
+        html.contains("testgate.act") && html.contains("Waiting for sam"),
+        "{html}"
+    );
+    for no in ["<script", "<form", "<button"] {
+        assert!(!html.contains(no), "FR-009: {no} on the status page");
+    }
+    let (s, _) = call("POST", &status, None, Some(json!({"decision": "approve"})));
+    assert_eq!(s, 405, "FR-009: the status page takes no decision");
+    let state = format!("SELECT state FROM approvals WHERE id = '{id}'");
+    assert_eq!(stack.sql(&state), "pending");
+    stack.approve_newest();
+    wait_until(10, "the approved run", || stack.sql(&state) == "done");
+    let out = alice.execute("async () => 2");
+    assert!(
+        out.contains("\"completed\"") && out.contains("\"notices\"") && out.contains(&id),
+        "specs/021 FR-006: {out}"
+    );
+    let out = alice.execute("async () => 3");
+    assert!(!out.contains(&id), "SC-002: once: {out}");
+
     // US2 / T016 (FR-009): an argument outside the schema is refused.
     let before = stack.audit_count("agent = 'alice'");
     let out = alice.execute("async () => await search.web({ query: \"x\", user: \"bob\" })");

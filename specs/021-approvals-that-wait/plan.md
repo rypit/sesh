@@ -29,7 +29,7 @@
 
 **Storage**: no schema change: `delivered_at` also marks denied and expired requests' notices.
 
-**Testing**: gateway unit tests with the in-memory store and an rmcp client in the test; the runtime's `node --test`; `agent_stack` and `eval_stack` (R8).
+**Testing**: gateway unit tests with the in-memory store and an rmcp client in the test; the runtime's `node --test`; `gateway_stack` and `eval_stack` (R8).
 
 **Target Platform**: the home server's stack.
 
@@ -78,7 +78,7 @@ crates/sesh-core/src/lib.rs      GatewaySettings.approval_wait_secs (0-240)
 runtime/src/agent.js             tools with the longer timeout
 crates/sesh-cli/src/eval/        approve-no-repeat; the approver during a call
 crates/sesh-stub-llm/src/main.rs approve-no-repeat's script
-crates/sesh-cli/tests/stack/     agent_stack, eval_stack steps
+crates/sesh-cli/tests/stack/     gateway_stack, eval_stack steps
 docs/decisions/0028-approvals-that-wait.md
 docs/architecture/solutions-architecture.md
 ```

@@ -34,12 +34,12 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 ## Phase 6: Eval and stack
 
 - [x] T009 The eval (research R7): the eval gateway's wait is 5 s; `approve-no-repeat` in `crates/sesh-cli/src/eval/suite.rs`, approved during the call by the harness (`run_loop.rs`), with its stub script in `crates/sesh-stub-llm/src/main.rs`; the suite version goes up.
-- [ ] T010 Stack steps in `crates/sesh-cli/tests/stack/agent.rs`: a gated call approved on the card during the wait comes back in one reply and ran once; a request approved after the wait comes back as a notice on the next call, once; its status page can't decide.
+- [x] T010 Stack steps in `crates/sesh-cli/tests/stack/gateway.rs` (`gateway_stack`, where alice's gated `testgate` calls are; the elicitation itself is unit-tested with an rmcp client, T008): a gated call approved on its page during the wait comes back in one reply and ran once; a request approved after the wait comes back as a notice on the next call, once; its status page can't decide.
 
 ## Phase 7: Polish
 
-- [ ] T011 `docs/architecture/solutions-architecture.md` (the approval flow and MCP sections), `AGENTS.md` (one line), and close-out notes for #51 and #60 in the PR.
-- [ ] T012 `make check`; `make images`; `make stack-test STACK_TESTS=agent_stack`, then `eval_stack`.
+- [x] T011 `docs/architecture/solutions-architecture.md` (the approval flow and MCP sections), `AGENTS.md` (one line), and close-out notes for #51 and #60 in the PR.
+- [ ] T012 `make check`; `make images`; `make stack-test STACK_TESTS=gateway_stack`, then `eval_stack`.
 
 ## Dependencies
 

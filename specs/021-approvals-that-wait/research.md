@@ -150,7 +150,7 @@ repeated call.
   elicitation is sent only to a URL-mode client, and its answer changes
   nothing.
 - **Runtime unit:** the wrapped tools pass the longer timeout.
-- **Stack (`agent_stack`):** a gated call approved through the card during
+- **Stack (`gateway_stack`):** a gated call approved through its page during
   the wait comes back in one reply; a request decided after the wait comes
   back as a notice on the next call, once; the status page for it can't
   decide.

@@ -12,5 +12,5 @@
    (`<approvals base>/status/<id>`): it shows the request's state and
    offers no way to decide.
 
-Automated: `make check`, then `make stack-test STACK_TESTS=agent_stack`
+Automated: `make check`, then `make stack-test STACK_TESTS=gateway_stack`
 and `STACK_TESTS=eval_stack`.
