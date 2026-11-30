@@ -165,6 +165,18 @@ pub(crate) fn browser_stack() {
         assert!(out.contains("only http and https"), "FR-005: {url}: {out}");
     }
 
+    // specs/015 SC-004: an upload never takes a standing rule.
+    let r = stack.sesh(&[
+        "policy",
+        "allow",
+        "browser.upload",
+        "--owner",
+        "sam",
+        "--site",
+        "shop.example",
+    ]);
+    assert_eq!(r.status.code(), Some(2), "uploads always ask");
+
     // US3 (FR-006): log in without seeing the password; first login asks.
     stack.store_site_login("sam", "fake-bank.test", "ana@example.org", "hunter2-x");
     house.execute(&format!(

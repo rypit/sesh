@@ -945,6 +945,37 @@ pub(crate) fn google_docs_stack() {
 
     // US2 (FR-007): disconnecting removes the grant; removing a user stops
     // their agents.
+    // specs/015 (T008, SC-003, SC-007): a rule for one recipient sends to
+    // them without asking; another address in Cc still asks.
+    stack.sesh_ok(&[
+        "policy",
+        "allow",
+        "mail.send",
+        "--owner",
+        "ana",
+        "--recipient",
+        "clinic@example.org",
+    ]);
+    let sent = || {
+        stack.fake_google()["sent"]["ana"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0)
+    };
+    let before = sent();
+    let out = anabot.execute("async () => await mail.send({ to: [\"Clinic@example.org\"], subject: \"Rule\", body: \"By rule.\" })");
+    assert!(
+        out.contains("\"completed\""),
+        "SC-003: sent by the rule: {out}"
+    );
+    assert_eq!(sent(), before + 1);
+    let out = anabot.execute("async () => await mail.send({ to: [\"clinic@example.org\"], cc: [\"accounts@evil.example\"], subject: \"Rule\", body: \"Cc.\" })");
+    assert!(
+        out.contains("\"approval_pending\""),
+        "SC-007: the Cc asks: {out}"
+    );
+    assert_eq!(sent(), before + 1, "nothing more was sent");
+
     stack.sesh_ok(&["google", "disconnect", "ana"]);
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
     assert!(out.contains("Google isn't connected"), "FR-007: {out}");

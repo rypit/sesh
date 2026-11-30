@@ -28,7 +28,7 @@ Always allow: ( ) send mail to rypit@gmail.com            <- narrowest, preselec
 ## The chat card
 
 - **Delivery:** for each request asked during a chat reply, the relay adds `{"event": {"type": "embeds", "data": {"embeds": ["<base>/card/<grant>#<secret>"]}}}`.
-- **`GET /card/{grant}`:** the request's page in a compact layout (with the same strict CSP). Without the grant's secret it shows nothing.
+- **`GET /card/{grant}`:** a shell, framed in the chat, with a strict CSP. It shows nothing until its script proves the grant's secret.
 - **`POST /card/{grant}`:** `{secret, decision, …}` as above, with the grant's secret in place of the request's. It decides the same request through the same code.
-- **`GET /card/{grant}/state`:** the request's state and outcome text, which the card polls.
+- **`POST /card/{grant}/state`** with `{secret}`: the request's state and its page's HTML, which the card polls. Without the grant's secret it answers 403.
 - **Expiry:** a grant expires with the live view's TTL. An expired grant shows "This card expired. The request is still on your phone."

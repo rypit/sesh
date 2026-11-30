@@ -417,6 +417,8 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
         }
         Gate::Waiting(req) => {
             gw.note_pending(&r.execution, &req);
+            // Asked again during a chat: the card shows there too.
+            let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
                 message: format!(

@@ -30,10 +30,13 @@ Hard rules:
 - The project name is always lowercase, **sesh**, even at the start of a
   sentence or in a title.
 
-Every new connector comes with (feature 013, ADR 0020):
+Every new connector comes with (feature 013, ADR 0020; feature 015, ADR 0023):
 
 - its methods' effects, read or change, in `Connector::effects()`, so a
   change is audited before it acts;
+- a policy row for each change in `Connector::policies()`: its scope
+  fields, its default (which must equal its approval behaviour) and
+  whether standing rules are offered (`every_change_has_a_policy_row`);
 - fakes that serve content carrying an injected instruction, only for
   its eval task's query;
 - an adversarial `inject-<connector>` eval task, with `covers` set to it,
@@ -70,6 +73,9 @@ the `mirror.gcr.io` registry mirror.
 `sesh eval` runs the model-eval suite (feature 003); in stub mode,
 `STUB_SCRIPT=pass sesh up` (or `fail`) makes the stub model play the
 suite's scripted conversations.
+`sesh policy list|allow|deny|revoke` manages a person's standing rules
+through the gateway's admin API (feature 015); the person makes them with
+Always allow or Always deny on their approval page or chat card.
 `sesh credential request <connector> <NAME>` prints a one-time form link
 for a credential (feature 004); nothing in sesh ever prints a value.
 `sesh user add <name> [--email <e>]` adds a user; every agent is one

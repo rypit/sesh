@@ -201,6 +201,14 @@ pub(crate) fn isolation_stack() {
         "sam",
     ]);
     up("a fresh install");
+    // specs/015 SC-005: an agent's token never reaches the rules.
+    let (s, _) = call(
+        "GET",
+        "http://127.0.0.1:7002/admin/policy",
+        Some(&stack.token("alice")),
+        None,
+    );
+    assert_eq!(s, 403, "SC-005: an agent token on /admin/policy");
 
     // US1 on a fresh install.
     stack.assert_logins_isolated("fresh install");

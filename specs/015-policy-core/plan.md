@@ -21,7 +21,7 @@
 
 **Primary Dependencies**: none new.
 
-**Storage**: `policy_rules` and a card-grant table (`approval_cards`) in the gateway's database, with idempotent migrations and grants for `sesh_gateway`.
+**Storage**: `policy_rules` in the gateway's database, with an idempotent migration and grants for `sesh_gateway`. Card grants are in memory, like the live view's.
 
 **Testing**: unit tests (the policy module, connectors, the approval page, the relay, the CLI); stack steps in `gateway_stack`, `google_docs_stack`, `browser_stack`, `agent_stack` and `isolation_stack` (R9).
 
@@ -77,7 +77,7 @@ crates/sesh-gateway/src/approvals/mod.rs        # the `asked` broadcast; card gr
 crates/sesh-gateway/src/pages/approve.rs        # Always allow, Always deny; the card page
 crates/sesh-gateway/src/pages/policy.rs         # new: /admin/policy routes
 crates/sesh-gateway/src/relay.rs                # card embeds
-deploy/postgres/gateway.sql                     # policy_rules, approval_cards, grants
+deploy/postgres/gateway.sql                     # policy_rules and its grants
 crates/sesh-cli/src/policy.rs, main.rs          # sesh policy list|allow|deny|revoke
 crates/sesh-cli/tests/stack/{gateway,secrets_google,browser,agent,isolation}.rs
 .specify/memory/constitution.md, docs/decisions/0023-standing-rules.md

@@ -9,6 +9,27 @@ pub(crate) const BEN_AGENT: &str = "ben-agent";
 /// A chat straight to the gateway's chat listener, from inside Open WebUI's
 /// container, as Open WebUI sends it: the runtime's key and a signed user
 /// header for `sub`. Returns the HTTP status and the body.
+/// A streamed chat through the relay, as Open WebUI sends one; returns
+/// the raw event stream.
+pub(crate) fn relay_stream(stack: &Stack, agent: &str, sub: &str, text: &str) -> String {
+    let key = stack.secret(&format!(
+        "AGENT_{}_API_KEY",
+        agent.to_ascii_uppercase().replace('-', "_")
+    ));
+    let jwt = super::browser::webui_jwt(&stack.secret("WEBUI_JWT_SECRET"), sub);
+    let req = json!({"model": agent, "stream": true,
+        "messages": [{"role": "user", "content": text}]})
+    .to_string()
+    .replace('\'', "'\\''");
+    let (_, out) = stack.bash_in(
+        "open-webui",
+        &format!(
+            "curl -sS -N --max-time 120 -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
+        ),
+    );
+    out
+}
+
 pub(crate) fn relay_chat(stack: &Stack, agent: &str, sub: &str, text: &str) -> (u16, String) {
     let key = stack.secret(&format!(
         "AGENT_{}_API_KEY",
@@ -400,6 +421,60 @@ pub(crate) fn agent_stack() {
     assert!(
         stack.fake_google()["sent"].get("sam").is_none(),
         "SC-004: nothing sent before approval"
+    );
+    // specs/015 US4 (T014, SC-008): asked during a streamed chat, the
+    // request comes as a card in the owner's reply; approving on the card
+    // sends it, and the phone's page then shows it decided.
+    let out = relay_stream(
+        &stack,
+        RT_AGENT,
+        &stack.webui_id("sam"),
+        "[agent:send] tell the utility",
+    );
+    let card = out
+        .split("\"embeds\":[\"")
+        .chain(out.split("\"embeds\": [\""))
+        .skip(1)
+        .find_map(|s| s.split('"').next().filter(|u| u.contains("/card/")))
+        .unwrap_or_else(|| panic!("no card in the reply: {out}"))
+        .to_string();
+    let (path, secret) = card.split_once('#').unwrap();
+    let path = format!(
+        "http://127.0.0.1:7002/card/{}",
+        path.split("/card/").nth(1).unwrap()
+    );
+    let (s, _) = call(
+        "POST",
+        &format!("{path}/state"),
+        None,
+        Some(json!({"secret": "wrong"})),
+    );
+    assert_eq!(s, 403, "the card without its secret shows nothing");
+    let (s, v) = call(
+        "POST",
+        &path,
+        None,
+        Some(json!({"secret": secret, "decision": "approve"})),
+    );
+    assert_eq!((s, v["state"].as_str()), (200, Some("done")), "{v}");
+    assert!(
+        stack.fake_google()["sent"]["sam"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1),
+        "sent once, on the card's approval"
+    );
+    let (_, st) = call(
+        "POST",
+        &format!("{path}/state"),
+        None,
+        Some(json!({"secret": secret})),
+    );
+    assert_eq!(st["state"], "done", "the outcome in place");
+    let (page, page_secret) = stack.newest_link();
+    assert_eq!(
+        decide(&page, &page_secret, "deny"),
+        409,
+        "SC-008: the first decision wins"
     );
 
     // US3 (scenario 3, SC-003): the runtime reaches the gateway's agent

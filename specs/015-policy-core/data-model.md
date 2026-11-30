@@ -41,7 +41,10 @@ Rows are immutable apart from `revoked_at` and `last_matched_at`.
 | `rule` | `(id, version)`, or `default`. |
 | `offer` | For `ask`: the narrowest scope the call fits, the widenings allowed, and whether standing rules are offered (false for rows that aren't `standing`). |
 
-## Card grant (`approval_cards`)
+## Card grant (in memory, like the live view's grants)
+
+A gateway restart only means the card says it expired; the request still waits on the person's phone. No table.
+
 
 | Field | Notes |
 |---|---|
