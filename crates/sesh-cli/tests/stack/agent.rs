@@ -260,12 +260,7 @@ pub(crate) fn agent_stack() {
         0,
         "no chat content in the audit log"
     );
-    let (code, _) = relay_chat(
-        &stack,
-        RT_AGENT,
-        &stack.webui_id("sam"),
-        "hello there",
-    );
+    let (code, _) = relay_chat(&stack, RT_AGENT, &stack.webui_id("sam"), "hello there");
     assert_eq!(code, 200, "sam's own chat, straight to the relay");
 
     // US1 (SC-001): weather and search answers come from the gateway.
