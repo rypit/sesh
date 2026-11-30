@@ -147,7 +147,7 @@ pub(crate) fn secrets_stack() {
         Some(&alice_t),
         None,
     );
-    assert_eq!(s, 403, "FR-007: an agent token on the approvals listener");
+    assert_eq!(s, 403, "FR-007: an agent token on the admin listener");
     let (ok, _) = stack.bash_in(
         "executor-alice",
         "timeout 5 bash -c 'exec 3<>/dev/tcp/gateway/7002'",
