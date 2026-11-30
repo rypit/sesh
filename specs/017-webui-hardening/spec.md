@@ -41,6 +41,16 @@ found while planning that move have to close.
    message is shown, with no click. Links are also rendered, but need a
    click.
 
+Not everything Open WebUI offers is a risk. Its **skills** are text
+(instructions plus supporting files, never run as scripts). A skill a
+person writes is their own instruction to their own agent, like typing it
+into the chat, and stays allowed. The risk is the *model* writing them:
+Open WebUI also gives the model built-in tools to create and update
+skills, so an agent steered by content it read could write instructions
+that later chats follow (constitution VI). Those built-in tools, and
+skill sharing between people (constitution IV), are what this feature
+turns off.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The people involved are the household's users, who chat with their
@@ -127,6 +137,16 @@ doctor` fail with a message naming it.
 5. **Given** a person connects Open WebUI's Tether desktop app, **When**
    they chat, **Then** no tool or terminal from their computer is
    offered (their own models may be; see Assumptions).
+6. **Given** a person writes a skill for their own agent, **When** they
+   use it in a chat, **Then** its instructions reach the agent, and no
+   other person can see or use it.
+7. **Given** any chat with an agent or `agent-main`, **When** the model
+   replies, **Then** it has been offered no tool that creates or changes
+   a skill, and no skill was created or changed by it.
+8. **Given** Open WebUI offers tools of its own in a chat request to an
+   agent, **When** the request passes the relay, **Then** the agent's
+   runtime receives none of them, and Open WebUI runs no tool on the
+   agent's behalf.
 
 ---
 
@@ -209,14 +229,24 @@ canary receives no request. The same holds for a chat with `agent-main`
 - **FR-006**: `sesh up` MUST start Open WebUI with each of these
   explicitly off, so that environment, not a default or a stored
   setting, decides: tool servers, code execution, the code interpreter,
-  channels, automations and automation webhooks, and every user
-  permission to create or import Tools, Functions and skills.
-  Connection lists for tool servers and machines or terminals MUST be
-  pinned empty.
+  channels, automations and automation webhooks, every user permission
+  to create or import Tools and Functions, and every permission to
+  share skills with other people or publicly. Connection lists for tool
+  servers and machines or terminals MUST be pinned empty.
+- **FR-006a**: People MUST keep being able to write, edit and use their
+  own skills. Every model entry `sesh up` makes (each agent and
+  `agent-main`) MUST have Open WebUI's built-in skill tools off, so no
+  model can create or change a skill; a person's skills are then given
+  to the model as text.
+- **FR-006b**: The chat relay MUST remove any tools Open WebUI offers in
+  a chat request before it reaches the agent's runtime, so the gateway's
+  are the only tools an agent has (constitution II), and Open WebUI never
+  runs a tool for an agent.
 - **FR-007**: `sesh doctor` MUST have a check that reads Open WebUI's
   running configuration as the admin and fails, naming each, when any
   pinned switch is on, any tool server or machine or terminal connection
-  exists, or any Tool or Function exists.
+  exists, any Tool or Function exists, a sesh model entry has built-in
+  skill tools on, or a skill is shared beyond its owner.
 - **FR-008**: The check MUST fail, not pass, when it can't read a value
   it expects (Open WebUI unreachable, or a switch missing after an
   upgrade).
@@ -236,8 +266,10 @@ canary receives no request. The same holds for a chat with `agent-main`
 
 - **FR-012**: Each guarantee MUST have a negative test: a runtime
   emitting each event type has it dropped (US1); `sesh doctor` fails for
-  each pinned switch turned on and for an added connection, Tool or
-  Function (US2); an outside image in a rendered reply makes no request
+  each pinned switch turned on and for an added connection, Tool,
+  Function, shared skill or model entry with skill tools on, and a
+  request carrying Open WebUI's tools reaches the runtime without them
+  (US2); an outside image in a rendered reply makes no request
   to a canary (US3).
 
 ### Key Entities
@@ -259,12 +291,14 @@ canary receives no request. The same holds for a chat with `agent-main`
   notification), 0 reach a person's chat in the stack test, while the
   gateway's live window still appears in 100% of the replies where the
   browser was used.
-- **SC-002**: After a fresh `sesh up`, a person is offered 0 tools, 0
-  code execution, 0 terminals or machines, and 0 channels or
-  automations.
+- **SC-002**: After a fresh `sesh up`, a person can write and use their
+  own skills, no model is offered a tool that writes one, and a person
+  is offered 0 tools, 0 code execution, 0 terminals or machines, and 0
+  channels or automations.
 - **SC-003**: `sesh doctor` fails for 100% of the pinned switches when
   each is turned on in turn, and for each added tool server, machine
-  connection, Tool or Function.
+  connection, Tool or Function, shared skill, or model entry with skill
+  tools on.
 - **SC-004**: Rendering a reply that holds an outside image sends 0
   requests to that image's address, for agents and for `agent-main`.
 - **SC-005**: The existing stack tests for chat, the live browser window

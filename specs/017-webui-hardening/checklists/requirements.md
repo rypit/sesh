@@ -45,3 +45,11 @@
   environment (`CONTENT_SECURITY_POLICY`).
 - No clarification questions were needed: Automations, Notes, Calendar,
   Tether models and links have recorded defaults in Assumptions.
+- Revised after review: people keep writing their own skills (text, never
+  run). What is turned off is the model's built-in tools that create or
+  change skills (`create_skill`, `update_skill_files`, offered per model
+  entry under `builtinTools.skills`), and skill sharing. With the
+  built-in skill tools off, Open WebUI v0.13.5 puts a person's skill text
+  straight into the prompt (`utils/middleware.py`, the skills block). The
+  relay also removes any tools Open WebUI offers in a request to an agent
+  (FR-006b).
