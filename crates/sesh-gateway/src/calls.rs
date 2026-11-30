@@ -89,15 +89,18 @@ pub async fn handle_from(
         let r = resolve(gw, peer, capability, &call, &mut entry).await?;
         // An identical call after an approved run collects its outcome,
         // once, without running again (specs/012 FR-015).
-        if let Some((id, result)) = gate(gw, &r, &call).await? {
-            entry.outcome = "allowed";
-            entry.reason = Some(format!("outcome of approval {id} delivered; not run again"));
-            return Ok(result);
-        }
+        let note = match gate(gw, &r, &call).await? {
+            Passage::Collected(id, result) => {
+                entry.outcome = "allowed";
+                entry.reason = Some(format!("outcome of approval {id} delivered; not run again"));
+                return Ok(result);
+            }
+            Passage::Run(note) => note,
+        };
         attempt(gw, &call, &mut entry).await?;
         let result = execute(gw, &r, &call).await;
         acted = Some(result.is_ok());
-        record(&mut entry, &r, &call, None, result)
+        record(&mut entry, &r, &call, note, result)
     }
     .await
     .map_err(|stop: Stop| {
@@ -273,16 +276,21 @@ async fn check_agent_call<'g>(
     })
 }
 
+/// What the gate lets through.
+enum Passage {
+    /// The call runs now; the note is why, for its audit row (a rule).
+    Run(Option<String>),
+    /// An approved run's outcome, collected once: the request and result.
+    Collected(String, Value),
+}
+
 /// Approval-gated methods: the gateway decides, whatever the executor
-/// claims (ADRs 0007, 0018). A call that needs the person becomes a
-/// request storing the call, which runs when they approve. An identical
-/// call later gets the request's state, or collects its outcome once:
-/// `Some((request, result))` when it ran and was done.
-async fn gate(
-    gw: &Gateway,
-    r: &Resolved<'_>,
-    call: &Call,
-) -> Result<Option<(String, Value)>, Stop> {
+/// claims (ADRs 0007, 0018). A call that would ask goes first to the
+/// owner's standing rules (specs/015): one allows or denies it, or the
+/// person is asked as before. Asking makes a request storing the call,
+/// which runs when they approve. An identical call later gets the
+/// request's state, or collects its outcome once.
+async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, Stop> {
     let Call {
         connector,
         method,
@@ -321,7 +329,7 @@ async fn gate(
         None
     };
     if !(r.desc.requires_approval || dynamic.is_some()) {
-        return Ok(None);
+        return Ok(Passage::Run(None));
     }
     let (description, read, target) = match dynamic {
         Some(a) => (a.description, a.read, a.target),
@@ -344,6 +352,28 @@ async fn gate(
         }
     }
     precheck(gw, r, call).await?;
+    if let Some(row) = crate::policy::row_for(r.conn.policies(), connector, method) {
+        use crate::policy::Decision;
+        let scope = crate::policy::scope_of(row, args, target.as_ref());
+        match crate::policy::decide(&gw.rules, &r.scope.owner, &r.agent, row, &scope, now).await {
+            Decision::Allow(rule) => {
+                return Ok(Passage::Run(Some(format!(
+                    "allowed by rule {} (v{})",
+                    rule.id, rule.version
+                ))));
+            }
+            Decision::Deny(rule) => {
+                return Err(Stop {
+                    status: 403,
+                    message: format!(
+                        "{connector}.{method} is refused by the person's rule; don't retry it"
+                    ),
+                    audit: format!("denied by rule {} (v{})", rule.id, rule.version),
+                });
+            }
+            Decision::Ask(_) => {}
+        }
+    }
     let ask = Ask {
         agent: &r.agent,
         execution: &r.execution,
@@ -369,12 +399,7 @@ async fn precheck(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<(), Sto
 }
 
 /// What the gate's answer means for this call.
-fn answer(
-    gw: &Gateway,
-    r: &Resolved<'_>,
-    call: &Call,
-    g: Gate,
-) -> Result<Option<(String, Value)>, Stop> {
+fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passage, Stop> {
     let name = format!("{}.{}", call.connector, call.method);
     match g {
         Gate::Pending(req) => {
@@ -407,9 +432,10 @@ fn answer(
             ),
             audit: format!("approval {} running", req.id),
         }),
-        Gate::Outcome(req) if req.outcome.as_deref() == Some("done") => {
-            Ok(Some((req.id, req.result.unwrap_or(Value::Null))))
-        }
+        Gate::Outcome(req) if req.outcome.as_deref() == Some("done") => Ok(Passage::Collected(
+            req.id,
+            req.result.unwrap_or(Value::Null),
+        )),
         Gate::Outcome(req) => Err(Stop {
             status: 409,
             message: format!(
@@ -475,7 +501,13 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
             return Err(stop);
         }
         let result = execute(gw, &r, &call).await;
-        record(&mut entry, &r, &call, Some(req.id.clone()), result)
+        record(
+            &mut entry,
+            &r,
+            &call,
+            Some(format!("approved {}", req.id)),
+            result,
+        )
     }
     .await;
     if attempt_failed {
@@ -553,7 +585,7 @@ fn record(
     entry: &mut Entry,
     r: &Resolved<'_>,
     call: &Call,
-    approved: Option<String>,
+    why: Option<String>,
     result: Result<Value, String>,
 ) -> Result<Value, Stop> {
     let connector = &call.connector;
@@ -561,8 +593,9 @@ fn record(
         Ok(v) => {
             entry.outcome = "allowed";
             let mut notes = vec![];
-            if let Some(id) = &approved {
-                notes.push(format!("approved {id}"));
+            // An approval, or the rule that allowed it.
+            if let Some(why) = why {
+                notes.push(why);
             }
             for name in r.creds.keys() {
                 notes.push(format!("credential {connector}/{name}"));
@@ -633,6 +666,7 @@ pub mod tests {
             refs: Default::default(),
             browser: Default::default(),
             memory: crate::connectors::memory::Store::memory(),
+            rules: crate::policy::Rules::memory(),
             paperless: crate::connectors::docs::Paperless::new("", ""),
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
@@ -943,6 +977,109 @@ pub mod tests {
         assert_eq!(gw.notifier.sent().len(), 2);
         assert_eq!(runs(&gw), 1, "it ran once");
         assert!(!format!("{:?}", gw.audit.entries()).contains(&secret));
+    }
+
+    fn note_rule(owner: &str, note: &str, effect: crate::policy::Effect) -> crate::policy::Rule {
+        crate::policy::Rule {
+            id: crate::policy::new_rule_id(),
+            owner: owner.into(),
+            agent: None,
+            action: "testgate.act".into(),
+            scope: [("note".to_string(), vec![note.to_string()])].into(),
+            effect,
+            expires_at: None,
+            created_at: 1,
+            created_via: "cli".into(),
+            created_by: "operator".into(),
+            revoked_at: None,
+            last_matched_at: None,
+            version: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_standing_rule_decides_a_call_that_would_ask() {
+        // specs/015 FR-006, FR-007, FR-018.
+        use crate::policy::Effect;
+        let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        let cap = gw.caps.issue("alice", "exec_r", Duration::from_secs(30));
+        let allowed = gw
+            .rules
+            .insert(&note_rule("ana", "water the plants", Effect::Allow))
+            .await
+            .unwrap();
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "water the plants"})),
+        )
+        .await;
+        assert_eq!(r.status, 200, "allowed by the rule: {:?}", r.body);
+        assert!(gw.notifier.sent().is_empty(), "nobody was asked");
+        let reason = format!("allowed by rule {} (v{})", allowed.id, allowed.version);
+        assert!(
+            gw.audit.entries().iter().any(|e| e.outcome == "allowed"
+                && e.reason.as_deref().is_some_and(|r| r.starts_with(&reason))),
+            "{:?}",
+            gw.audit.entries()
+        );
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "something else"})),
+        )
+        .await;
+        assert_eq!(r.status, 202, "another note asks: {:?}", r.body);
+        let denied = gw
+            .rules
+            .insert(&note_rule("ana", "order a car", Effect::Deny))
+            .await
+            .unwrap();
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "order a car"})),
+        )
+        .await;
+        assert_eq!(r.status, 403);
+        assert!(
+            r.body["error"]
+                .as_str()
+                .unwrap()
+                .contains("refused by the person's rule")
+        );
+        assert!(gw.audit.entries().iter().any(|e| e.reason.as_deref()
+            == Some(&format!(
+                "denied by rule {} (v{})",
+                denied.id, denied.version
+            ))));
+        assert_eq!(gw.notifier.sent().len(), 1, "a denied call asks nobody");
+        // Another owner's rule never applies.
+        gw.rules
+            .insert(&note_rule("ben", "feed the cat", Effect::Allow))
+            .await
+            .unwrap();
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "feed the cat"})),
+        )
+        .await;
+        assert_eq!(r.status, 202, "ben's rule isn't ana's: {:?}", r.body);
+    }
+
+    #[tokio::test]
+    async fn when_rules_cant_be_read_the_call_asks() {
+        let mut gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        gw.rules = crate::policy::Rules::broken();
+        let cap = gw.caps.issue("alice", "exec_b", Duration::from_secs(30));
+        let r = handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "x"})),
+        )
+        .await;
+        assert_eq!(r.status, 202, "FR-009: {:?}", r.body);
     }
 
     #[tokio::test]

@@ -773,6 +773,8 @@ mod tests {
                 "GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;",
+                "GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;",
             ]
         );
     }

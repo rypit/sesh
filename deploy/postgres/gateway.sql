@@ -185,3 +185,27 @@ CREATE INDEX IF NOT EXISTS memories_embedding ON memories USING hnsw (embedding 
 REVOKE ALL ON memories FROM PUBLIC;
 REVOKE ALL ON memories FROM sesh_gateway;
 GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;
+
+-- Standing rules (specs/015, ADR 0023): a person's always allow or always
+-- deny for one action and scope. Rows are immutable apart from their
+-- revocation and when they last matched; no DELETE.
+CREATE TABLE IF NOT EXISTS policy_rules (
+  id               text PRIMARY KEY,
+  owner            text NOT NULL,
+  agent            text,
+  action           text NOT NULL,
+  scope            jsonb NOT NULL,
+  effect           text NOT NULL CHECK (effect IN ('allow', 'deny')),
+  expires_at       bigint,
+  created_at       bigint NOT NULL,
+  created_via      text NOT NULL CHECK (created_via IN ('page', 'card', 'cli')),
+  created_by       text NOT NULL,
+  revoked_at       bigint,
+  last_matched_at  bigint,
+  version          bigserial NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS policy_rules_owner_action ON policy_rules (owner, action) WHERE revoked_at IS NULL;
+REVOKE ALL ON policy_rules FROM PUBLIC;
+REVOKE ALL ON policy_rules FROM sesh_gateway;
+GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;
+GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;

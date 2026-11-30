@@ -549,6 +549,51 @@ impl crate::connectors::Connector for Browser {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        use crate::policy::*;
+        const TARGET: &[ScopeField] = &[ScopeField {
+            name: "site",
+            kind: Kind::Host,
+            source: Source::TargetHost,
+        }];
+        const ROWS: &[crate::policy::Policy] = &[
+            Policy {
+                repeat_safe: true,
+                ..allow("browser.navigate", &["open", "type"])
+            },
+            Policy {
+                action: "browser.submit",
+                methods: &["click"],
+                scope: TARGET,
+                default: Default::AskDynamic,
+                standing: true,
+                repeat_safe: false,
+            },
+            Policy {
+                action: "browser.login",
+                methods: &["login"],
+                scope: &[ScopeField {
+                    name: "site",
+                    kind: Kind::Host,
+                    source: Source::ArgHost("site"),
+                }],
+                default: Default::AskDynamic,
+                standing: true,
+                repeat_safe: false,
+            },
+            // Uploads always ask: a file leaves the house (FR-004).
+            Policy {
+                action: "browser.upload",
+                methods: &["upload"],
+                scope: TARGET,
+                default: Default::Ask,
+                standing: false,
+                repeat_safe: false,
+            },
+        ];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

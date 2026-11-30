@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod notify;
 pub mod owners;
 pub mod pages;
+pub mod policy;
 pub mod redact;
 pub mod refs;
 pub mod relay;
@@ -158,6 +159,8 @@ pub struct Gateway {
     pub browser: browser::Hub,
     /// Memory (specs/011): facts per owner, in the gateway's database.
     pub memory: connectors::memory::Store,
+    /// Standing rules (specs/015), in the gateway's database.
+    pub rules: policy::Rules,
     pub paperless: connectors::docs::Paperless,
     /// The feed service (specs/006): one Miniflux user per owner.
     pub miniflux: connectors::feeds::Miniflux,

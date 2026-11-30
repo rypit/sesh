@@ -798,6 +798,12 @@ impl super::Connector for Docs {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        // Filing to the owner's own documents never asks.
+        const ROWS: &[crate::policy::Policy] = &[crate::policy::allow("docs.upload", &["upload"])];
+        ROWS
+    }
+
     fn descriptors(&self) -> Vec<ConnectorDescriptor> {
         vec![descriptor()]
     }

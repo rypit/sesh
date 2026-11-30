@@ -170,6 +170,11 @@ impl super::Connector for Search {
         ]
     }
 
+    fn policies(&self) -> &'static [crate::policy::Policy] {
+        // Reads only: allowed, no rules (specs/015 research.md R2).
+        &[]
+    }
+
     fn descriptors(&self) -> Vec<sesh_core::ConnectorDescriptor> {
         let query = json!({"type": "string", "minLength": 1, "maxLength": 300});
         let limit = json!({"type": "integer", "minimum": 1, "maximum": 20});
