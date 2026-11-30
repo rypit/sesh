@@ -102,7 +102,7 @@ description: "Task list for feature 019: hardening"
   - plant instruction-shaped memory and a document;
   - run `sesh up`;
   - `gateway.toml`, the rules and the agent's connectors are unchanged.
-- [ ] T022 [US5] The constitution's principle X lists the two checks (FR-024). This is a PATCH bump, recorded in its sync report.
+- [x] T022 [US5] FR-024: the checks are named in ADR 0026 and `AGENTS.md` (T024). The constitution is unchanged: no principle changes, and principle X asks for an amendment only when a check is weakened or removed.
 
 ## Phase 8: Polish
 

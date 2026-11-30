@@ -62,7 +62,7 @@ The review's remaining open items (#17), in five parts:
 - **VI. Agent content:** this feature adds its checks. ✅
 - **VII. Local-first:** the alert uses the existing push channel, content-free. ✅
 - **VIII. Adopt before build:** no new component, and this feature adds the one-module check. ✅
-- **X. Executable guarantees:** every part has a negative test. The constitution's check list names the two new checks (FR-024). ✅
+- **X. Executable guarantees:** every part has a negative test, and VI and VIII gain their checks (named in ADR 0026 and `AGENTS.md`). No amendment is needed: principle X asks for one only when a check is weakened. ✅
 
 **Gate: PASS.**
 

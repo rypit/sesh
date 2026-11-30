@@ -25,6 +25,7 @@ mod eval;
 mod feeds;
 mod foundation;
 mod gateway;
+mod hardening;
 mod isolation;
 mod memory;
 mod network;
@@ -57,6 +58,7 @@ const SOURCES: &[&str] = &[
     include_str!("production.rs"),
     include_str!("rotation.rs"),
     include_str!("ops.rs"),
+    include_str!("hardening.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-30
 - **Feature**: specs/019-hardening
-- **Supersedes / Amends**: amends ADR 0009 (the feed check is now the gateway's too), ADR 0020 (the audit log gains a retention path), and the constitution's principle X (two new checks)
+- **Supersedes / Amends**: amends ADR 0009 (the feed check is now the gateway's too), and ADR 0020 (the audit log gains a retention path). The constitution is unchanged: principles VI and VIII gain checks, and no principle changes
 
 ## Context
 

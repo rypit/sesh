@@ -165,7 +165,7 @@ Two principles get automated checks that fail the build when they're broken:
 - **FR-021**: An automated check MUST confirm that no configuration, rule, connector list, approval decision or model setting is read from a location an agent can write. Those locations are memory, documents, feed entries, an agent runtime's data, browser profiles and model output.
 - **FR-022**: A stack check MUST plant instruction-shaped content in each agent-writable store. It then restarts the stack and confirms that nothing in the gateway's settings, an agent's connectors, any standing rule or any approval outcome changed.
 - **FR-023**: Each adopted component MUST have one declared module in the gateway and at most one in the CLI. Where the CLI sets the component up, that module is the declared exception. A test MUST scan the sources for each component's address, host name and client and fail, naming the component and the file, when one appears elsewhere. Test code and the declarations themselves are excluded.
-- **FR-024**: The constitution's checks list (principle X) MUST name the two new checks.
+- **FR-024**: The checks MUST be named in ADR 0026 and in `AGENTS.md`. The constitution doesn't change: no principle changes, and principle X asks for an amendment only when a check is weakened or removed.
 
 **Cross-cutting**
 
