@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""The executor's npm dependencies, checked like cargo-deny checks the Rust
-ones (issue #38). The executor runs model-written code (ADR 0004), so its
-runtime's supply chain matters.
+"""The npm dependencies of sesh's two untrusted JavaScript packages, the
+executor (ADR 0004) and the agent runtime (specs/019, ADR 0026), checked
+like cargo-deny checks the Rust ones (issue #38). Both run untrusted
+code, so their supply chain matters.
 
-- licences: every package in executor/package-lock.json has a licence on
+- licences: every package in each package-lock.json has a licence on
   deny.toml's allow-list (read from the lockfile, offline);
-- node: package.json's `engines.node` names the Node major the executor
-  image builds with (deploy/sesh.Dockerfile);
+- node: each package.json's `engines.node` names the Node major the
+  images build with (deploy/sesh.Dockerfile);
+- imports (runtime only): every module runtime/src imports is on an
+  allowlist, so none of the Agents SDK's optional tool modules (browser,
+  web fetch, skills, channels...) can be used (specs/019 research.md R5);
 - advisories: `npm audit` finds no high or critical advisory in any
   package, dev ones included: workerd is a dev dependency, and its binary
-  is the executor's runtime. An advisory with no fix yet can be waived in
-  executor/audit-ignore.toml, with a reason and an expiry date.
+  runs both packages. An advisory with no fix yet can be waived in the
+  package's audit-ignore.toml, with a reason and an expiry date.
 
 Usage: scripts/npm-check.py [--offline]   (--offline skips the advisories)
 """
@@ -24,7 +28,18 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXECUTOR = ROOT / "executor"
+PACKAGES = [ROOT / "executor", ROOT / "runtime"]
+RUNTIME_SRC = ROOT / "runtime" / "src"
+# What the runtime's own code may import (specs/019 research.md R5).
+RUNTIME_IMPORTS = {
+    "agents",
+    "agents/mcp",
+    "ai",
+    "@ai-sdk/openai-compatible",
+    "zod",
+    "cloudflare:workers",
+}
+IMPORT_RE = re.compile(r"""(?:^|\s)(?:import|export)\b[^'"]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]""", re.M)
 FAIL_AT = {"high", "critical"}
 
 
@@ -60,7 +75,21 @@ def check_licences(lock: dict) -> list[str]:
     return problems
 
 
-def check_node(package: dict) -> list[str]:
+def check_imports(src: Path = RUNTIME_SRC) -> list[str]:
+    problems = []
+    for f in sorted(src.rglob("*.js")):
+        if "shims" in f.relative_to(src).parts:
+            continue
+        for m in IMPORT_RE.finditer(f.read_text()):
+            spec = next(g for g in m.groups() if g)
+            if spec.startswith("."):
+                continue
+            if spec not in RUNTIME_IMPORTS:
+                problems.append(f"{f.relative_to(ROOT)} imports {spec!r}, which the runtime may not use")
+    return problems
+
+
+def check_node(package: dict, name: str) -> list[str]:
     dockerfile = (ROOT / "deploy" / "sesh.Dockerfile").read_text()
     m = re.search(r"^FROM node:(\d+)-", dockerfile, re.M)
     if not m:
@@ -70,13 +99,13 @@ def check_node(package: dict) -> list[str]:
     got = package.get("engines", {}).get("node")
     if got != want:
         return [
-            f'executor/package.json engines.node is {got!r}; the image uses Node {image}, so it should be "{want}"'
+            f'{name}/package.json engines.node is {got!r}; the image uses Node {image}, so it should be "{want}"'
         ]
     return []
 
 
-def waivers(today: datetime.date) -> tuple[dict[str, str], list[str]]:
-    path = EXECUTOR / "audit-ignore.toml"
+def waivers(pkg: Path, today: datetime.date) -> tuple[dict[str, str], list[str]]:
+    path = pkg / "audit-ignore.toml"
     if not path.exists():
         return {}, []
     out, problems = {}, []
@@ -91,10 +120,10 @@ def waivers(today: datetime.date) -> tuple[dict[str, str], list[str]]:
     return out, problems
 
 
-def check_advisories() -> list[str]:
+def check_advisories(pkg: Path) -> list[str]:
     run = subprocess.run(
         ["npm", "audit", "--package-lock-only", "--json"],
-        cwd=EXECUTOR,
+        cwd=pkg,
         capture_output=True,
         text=True,
     )
@@ -104,7 +133,7 @@ def check_advisories() -> list[str]:
         return [f"npm audit gave no report: {run.stderr.strip()[:300]}"]
     if "error" in report:
         return [f"npm audit failed: {report['error'].get('summary', report['error'])}"]
-    waived, problems = waivers(datetime.date.today())
+    waived, problems = waivers(pkg, datetime.date.today())
     used = set()
     for name, v in report.get("vulnerabilities", {}).items():
         for via in v.get("via", []):
@@ -115,7 +144,7 @@ def check_advisories() -> list[str]:
             if adv in waived:
                 used.add(adv)
                 continue
-            problems.append(f"{name}: {via['severity']} advisory {adv}: {via.get('title', '')}")
+            problems.append(f"{pkg.name}: {name}: {via['severity']} advisory {adv}: {via.get('title', '')}")
     for adv in sorted(set(waived) - used):
         print(f"note: audit-ignore.toml waives {adv}, which npm audit no longer reports")
     return problems
@@ -123,15 +152,19 @@ def check_advisories() -> list[str]:
 
 def main() -> int:
     offline = "--offline" in sys.argv[1:]
-    lock = json.loads((EXECUTOR / "package-lock.json").read_text())
-    package = json.loads((EXECUTOR / "package.json").read_text())
-    problems = check_licences(lock) + check_node(package)
-    if not offline:
-        problems += check_advisories()
+    problems, n = [], 0
+    for pkg in PACKAGES:
+        lock = json.loads((pkg / "package-lock.json").read_text())
+        package = json.loads((pkg / "package.json").read_text())
+        problems += [f"{pkg.name}: {p}" for p in check_licences(lock)]
+        problems += check_node(package, pkg.name)
+        if not offline:
+            problems += check_advisories(pkg)
+        n += len(lock["packages"]) - 1
+    problems += check_imports()
     for p in problems:
         print(f"npm-check: {p}", file=sys.stderr)
     if not problems:
-        n = len(lock["packages"]) - 1
         print(f"npm-check: {n} packages ok" + (" (advisories skipped)" if offline else ""))
     return 1 if problems else 0
 

@@ -483,7 +483,7 @@ mod tests {
             token_sha256: "0".repeat(64),
             connectors: vec![],
             owner: owner.into(),
-            runtime: Some("hermes".into()),
+            runtime: Some("agents-sdk".into()),
         }
     }
 

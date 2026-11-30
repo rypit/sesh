@@ -213,7 +213,7 @@ pub const SECRETS: &[Secret] = &[
         generated: false,
         ..rotate(
             "AGENT_*_ROUTER_KEY",
-            &["hermes-{name}"],
+            &["runtime-{name}"],
             "an agent runtime's router key",
         )
     },
@@ -221,7 +221,7 @@ pub const SECRETS: &[Secret] = &[
         generated: false,
         ..rotate(
             "AGENT_*_API_KEY",
-            &["hermes-{name}", "open-webui"],
+            &["runtime-{name}", "open-webui"],
             "the key Open WebUI sends to an agent runtime",
         )
     },

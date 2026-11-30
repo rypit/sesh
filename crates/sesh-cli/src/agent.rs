@@ -16,7 +16,7 @@ pub const KNOWN_CONNECTORS: [&str; 9] = [
 /// Test-only connectors (specs/004 research.md R7), allowed in stub mode only.
 pub const TEST_CONNECTORS: [&str; 2] = ["testgate", "testcred"];
 /// The agent runtimes sesh can run (specs/009).
-pub const RUNTIMES: [&str; 1] = ["hermes"];
+pub const RUNTIMES: [&str; 1] = [crate::runtime::NAME];
 
 fn stub_mode(dir: &Path) -> bool {
     crate::config::Config::load(dir)
@@ -34,6 +34,45 @@ pub fn token_path(dir: &Path, name: &str) -> PathBuf {
 
 pub fn load(dir: &Path) -> Result<AgentsFile> {
     AgentsFile::load(&gateway_dir(dir))
+}
+
+/// specs/019 FR-014: an agent recorded with any runtime but the current
+/// one moves to it. Returns the agents moved; `agents.toml` is saved only
+/// when one did. The previous runtime is never named: any other value is
+/// an older runtime.
+pub fn move_to_current_runtime(dir: &Path) -> Result<Vec<String>> {
+    let mut agents = load(dir)?;
+    let mut moved = vec![];
+    for a in &mut agents.agents {
+        if a.runtime
+            .as_deref()
+            .is_some_and(|r| r != crate::runtime::NAME)
+        {
+            a.runtime = Some(crate::runtime::NAME.into());
+            moved.push(a.name.clone());
+        }
+    }
+    if !moved.is_empty() {
+        agents.save(&gateway_dir(dir))?;
+    }
+    Ok(moved)
+}
+
+/// An older runtime's data volume for `agent`, among the project's
+/// volumes: `<x>-<agent>-data` where `<x>` isn't the current runtime's
+/// service prefix (specs/019 research.md R10).
+pub fn old_runtime_volumes(agent: &str, volumes: &[String]) -> Vec<String> {
+    let current = format!("{}-data", crate::runtime::service(agent));
+    let suffix = format!("-{agent}-data");
+    volumes
+        .iter()
+        .filter(|v| v.ends_with(&suffix) && **v != current)
+        .filter(|v| {
+            let prefix = &v[..v.len() - suffix.len()];
+            !prefix.is_empty() && !prefix.contains('-') && prefix != "browser"
+        })
+        .cloned()
+        .collect()
 }
 
 /// Why `owner` can't own an agent, listing the users (specs/016: every
@@ -90,7 +129,10 @@ pub fn add(
     if let Some(r) = runtime
         && !RUNTIMES.contains(&r)
     {
-        bail!("unknown runtime {r:?}; the only one is hermes");
+        bail!(
+            "unknown runtime {r:?}; the agent runtime is {}",
+            crate::runtime::NAME
+        );
     }
     let users = sesh_core::UsersFile::load(&gateway_dir(dir))?;
     if !users.knows(owner) {
@@ -169,7 +211,7 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
     }
     file.save(&gateway_dir(dir))?;
     let _ = std::fs::remove_file(token_path(dir, name));
-    let _ = std::fs::remove_file(crate::hermes::env_path(dir, name));
+    let _ = std::fs::remove_file(crate::runtime::env_path(dir, name));
     let _ = std::fs::remove_dir_all(dir.join("agents").join(name));
     let mut s = Secrets::load(dir)?;
     let api = secrets::agent_key(name, secrets::API_KEY);
@@ -226,6 +268,53 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_on_an_older_runtime_moves_to_the_current_one() {
+        // specs/019 FR-014.
+        let dir = tempdir("move");
+        add(
+            &dir,
+            "old",
+            &["search".into()],
+            "ana",
+            Some(crate::runtime::NAME),
+        )
+        .unwrap();
+        add(&dir, "plain", &["search".into()], "ana", None).unwrap();
+        add(
+            &dir,
+            "cur",
+            &["search".into()],
+            "ana",
+            Some(crate::runtime::NAME),
+        )
+        .unwrap();
+        let mut f = load(&dir).unwrap();
+        f.agents[0].runtime = Some("an-older-runtime".into());
+        f.save(&gateway_dir(&dir)).unwrap();
+        assert_eq!(move_to_current_runtime(&dir).unwrap(), vec!["old"]);
+        let f = load(&dir).unwrap();
+        assert_eq!(f.agents[0].runtime.as_deref(), Some(crate::runtime::NAME));
+        assert_eq!(f.agents[1].runtime, None, "no runtime stays none");
+        assert!(move_to_current_runtime(&dir).unwrap().is_empty(), "once");
+    }
+
+    #[test]
+    fn an_older_runtimes_volume_is_found_by_its_shape_only() {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let vols = v(&[
+            "older-bob-data",
+            "runtime-bob-data",
+            "browser-bob-profile",
+            "paperless-data",
+            "runtime-x-bob-data",
+            "older-bobby-data",
+            "-bob-data",
+        ]);
+        assert_eq!(old_runtime_volumes("bob", &vols), v(&["older-bob-data"]));
+        assert!(old_runtime_volumes("ann", &vols).is_empty());
+    }
+
+    #[test]
     fn add_stores_only_the_hash_for_the_gateway() {
         let dir = tempdir("add");
         let msg = add(&dir, "alice", &["search".into(), "geo".into()], "ana", None).unwrap();
@@ -254,7 +343,14 @@ mod tests {
         // specs/016: the relay checks the owner, so personal runtimes are
         // fine; there is no Household to own an agent.
         let dir = tempdir("personal-rt");
-        let msg = add(&dir, "anabot", &["search".into()], "ana", Some("hermes")).unwrap();
+        let msg = add(
+            &dir,
+            "anabot",
+            &["search".into()],
+            "ana",
+            Some("agents-sdk"),
+        )
+        .unwrap();
         assert!(msg.contains("sesh user link ana --email"), "{msg}");
         for owner in ["household", "ben", ""] {
             let e = add(&dir, "x", &["search".into()], owner, None).unwrap_err();
@@ -294,18 +390,18 @@ mod tests {
             add(&dir, "h", &["search".into()], "ana", Some("other"))
                 .unwrap_err()
                 .to_string()
-                .contains("the only one is hermes")
+                .contains("the agent runtime is agents-sdk")
         );
         let msg = add(
             &dir,
             "house-hold",
             &["search".into()],
             "ana",
-            Some("hermes"),
+            Some("agents-sdk"),
         )
         .unwrap();
         assert!(
-            msg.contains("hermes agent after the next `sesh up`"),
+            msg.contains("agents-sdk agent after the next `sesh up`"),
             "{msg}"
         );
         let key = "AGENT_HOUSE_HOLD_API_KEY";
@@ -318,9 +414,9 @@ mod tests {
                 .unwrap()
                 .runtime
                 .as_deref(),
-            Some("hermes")
+            Some("agents-sdk")
         );
-        assert!(list(&dir).unwrap()[0].ends_with("  hermes"));
+        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk"));
         remove(&dir, "house-hold").unwrap();
         assert!(Secrets::load(&dir).unwrap().get(key).is_none());
     }

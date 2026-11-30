@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the dev images (sesh-stub-llm, -gateway, -executor, -browser,
+# Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime, -browser,
 # -embed) for `make stack-test`. Behind an HTTPS proxy (a cloud session),
 # builds use the host's network and the proxy's CA as a build secret, so
 # cargo, npm, apt and the model download work; elsewhere it is a plain
@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 names=("$@")
-[ ${#names[@]} -gt 0 ] || names=(stub gateway executor browser embed)
+[ ${#names[@]} -gt 0 ] || names=(stub gateway executor runtime browser embed)
 args=()
 proxy="${HTTPS_PROXY:-${https_proxy:-}}"
 if [ -n "$proxy" ]; then
@@ -23,7 +23,7 @@ for n in "${names[@]}"; do
   # sesh's own images are targets of one Dockerfile, sharing one Rust
   # build (#37); the browser and the embedding model have their own.
   case "$n" in
-    stub | gateway | executor) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
+    stub | gateway | executor | runtime) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
     *) file=(-f "deploy/$n.Dockerfile") ;;
   esac
   echo "== $tag"

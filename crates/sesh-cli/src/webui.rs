@@ -622,7 +622,7 @@ mod tests {
             token_sha256: "0".repeat(64),
             connectors: vec![],
             owner: owner.into(),
-            runtime: rt.then(|| "hermes".into()),
+            runtime: rt.then(|| crate::runtime::NAME.into()),
         };
         let agents = AgentsFile {
             agents: vec![

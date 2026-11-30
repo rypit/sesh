@@ -57,7 +57,7 @@ pub fn is_data_volume(v: &str) -> bool {
 }
 
 /// The service that writes a volume: its name without the last part
-/// (`paperless-media` → `paperless`, `hermes-ana-bot-data` → `hermes-ana-bot`).
+/// (`paperless-media` → `paperless`, `browser-ana-bot-profile` → `browser-ana-bot`).
 pub fn writer_of(volume: &str) -> &str {
     for suffix in ["-data", "-media", "-profile"] {
         if let Some(s) = volume.strip_suffix(suffix) {
@@ -579,14 +579,14 @@ mod tests {
             ("postgres", None),
             ("open-webui", None),
             ("paperless", None),
-            ("hermes-ana-bot", None),
+            ("miniflux", None),
         ]);
         *f.volumes.borrow_mut() = vec![
             "postgres-data".into(),
             "redis-paperless-data".into(),
             "open-webui-data".into(),
             "paperless-media".into(),
-            "hermes-ana-bot-data".into(),
+            "miniflux-data".into(),
             "browser-ana-bot-profile".into(),
         ];
         f
@@ -595,7 +595,7 @@ mod tests {
     #[test]
     fn writers_and_data_volumes() {
         assert_eq!(writer_of("paperless-media"), "paperless");
-        assert_eq!(writer_of("hermes-ana-bot-data"), "hermes-ana-bot");
+        assert_eq!(writer_of("miniflux-data"), "miniflux");
         assert_eq!(writer_of("browser-ana-bot-profile"), "browser-ana-bot");
         assert!(is_data_volume("open-webui-data"));
         assert!(!is_data_volume("postgres-data") && !is_data_volume("redis-infisical-data"));
@@ -624,7 +624,7 @@ mod tests {
         };
         assert!(at("pause open-webui") < at("volume_to_file open-webui-data"));
         assert!(at("volume_to_file open-webui-data") < at("unpause open-webui"));
-        assert!(at("pause hermes-ana-bot") < at("volume_to_file hermes-ana-bot-data"));
+        assert!(at("pause miniflux") < at("volume_to_file miniflux-data"));
         assert!(
             calls.contains(&"volume_to_file browser-ana-bot-profile".to_string()),
             "a stopped writer's volume is copied without a pause"

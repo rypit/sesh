@@ -209,7 +209,7 @@ pub struct DynNet {
     pub members: Vec<String>,
 }
 
-/// The agent runtime's port (Hermes's API server).
+/// The agent runtime's port (its ingress worker, specs/019).
 pub const RUNTIME_PORT: u16 = 8642;
 /// The browser's CDP port (specs/010).
 pub const CDP_PORT: u16 = 9222;
@@ -218,7 +218,7 @@ pub const CHAT_PORT: u16 = 7003;
 pub const EGRESS_PORT: u16 = 7004;
 
 pub fn runtime_service(agent: &str) -> String {
-    format!("hermes-{agent}")
+    format!("runtime-{agent}")
 }
 
 pub fn browser_service(agent: &str) -> String {
@@ -637,7 +637,7 @@ mod tests {
         for s in services_with(true, &I) {
             assert_eq!(
                 reachable_with(&s, "gateway", 7000, true, &I),
-                s.starts_with("hermes-"),
+                s.starts_with("runtime-"),
                 "{s} -> :7000"
             );
             assert_eq!(

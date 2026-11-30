@@ -17,6 +17,11 @@ allow = [
   "Zlib",
   "CDLA-Permissive-2.0",
   "MPL-2.0",
+  # npm only (scripts/npm-check.py reads this list), for the agent
+  # runtime (specs/019): postal-mime, the Agents SDK's email parser,
+  # stubbed out of the bundle; caniuse-lite, data for a build tool.
+  "MIT-0",
+  "CC-BY-4.0",
 ]
 confidence-threshold = 0.9
 

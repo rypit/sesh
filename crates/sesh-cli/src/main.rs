@@ -11,12 +11,12 @@ mod doctor;
 mod eval;
 mod feed;
 mod google;
-mod hermes;
 mod host;
 mod infisical;
 mod init;
 mod memory;
 mod policy;
+mod runtime;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
 mod ntfy;
@@ -332,7 +332,7 @@ enum AgentCommand {
         /// Whose agent this is: a user (`sesh user add`). Required.
         #[arg(long)]
         owner: Option<String>,
-        /// Also run an agent runtime for it (hermes), chatting in Open WebUI.
+        /// Also run an agent runtime for it (agents-sdk), chatting in Open WebUI.
         #[arg(long)]
         runtime: Option<String>,
     },

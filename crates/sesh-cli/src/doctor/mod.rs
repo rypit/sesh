@@ -952,50 +952,50 @@ mod tests {
         assert!(!SERVICES.contains(&"redis"));
     }
 
-    fn runtime_stack(toolsets: &str, config: &str) -> FakeCompose {
-        let f = FakeCompose::healthy(&[("hermes-house", None)]);
-        *f.exec_output.borrow_mut() = vec![
-            ("hermes-house sh -c curl".into(), toolsets.into()),
-            (
-                "hermes-house cat /opt/data/config.yaml".into(),
-                config.into(),
-            ),
-        ];
+    fn runtime_stack(scan: &str) -> FakeCompose {
+        let f = FakeCompose::healthy(&[("runtime-house", None)]);
+        *f.exec_output.borrow_mut() = vec![("runtime-house bash -c".into(), scan.into())];
         f
     }
 
     #[test]
-    fn runtime_check_wants_no_builtin_toolset_and_the_written_config() {
-        let off =
-            r#"{"data":[{"name":"terminal","enabled":false},{"name":"web","enabled":false}]}"#;
-        let on = r#"{"data":[{"name":"terminal","enabled":true},{"name":"web","enabled":false}]}"#;
-        let good = crate::hermes::config_text("house");
-        let r = runtime_check(&["house".into()], &runtime_stack(off, &good));
+    fn runtime_check_wants_a_healthy_runtime_with_no_stored_credential() {
+        let r = runtime_check(&["house".into()], &runtime_stack("clean\n"));
         assert_eq!(r.status, Status::Pass, "{}", r.detail);
-        let f = runtime_stack(on, &good);
+        assert!(r.detail.contains("no credential stored"), "{}", r.detail);
+        let f = runtime_stack("found\n");
         let r = runtime_check(&["house".into()], &f);
         assert_eq!(r.status, Status::Fail);
         assert!(
             r.detail
-                .contains("house has built-in toolsets enabled: terminal"),
+                .contains("house has a credential in its stored data"),
             "{}",
             r.detail
         );
-        // The key is expanded inside the container, never on the host's command line.
+        // The values are expanded inside the container, never on the
+        // host's command line, and the scan covers the runtime's tmpfs.
+        let calls = f.calls.borrow().join("\n");
+        for v in [
+            "$SESH_GATEWAY_TOKEN",
+            "$SESH_ROUTER_KEY",
+            "$SESH_API_KEY",
+            "/data",
+        ] {
+            assert!(calls.contains(v), "{v}: {calls}");
+        }
+        let r = runtime_check(&["house".into()], &runtime_stack("unset"));
         assert!(
-            f.calls
-                .borrow()
-                .iter()
-                .any(|c| c.contains("$API_SERVER_KEY"))
-        );
-        let r = runtime_check(&["house".into()], &runtime_stack(off, "{}"));
-        assert!(
-            r.detail
-                .contains("house's config.yaml isn't the one sesh writes"),
+            r.detail.contains("house's credentials aren't set"),
             "{}",
             r.detail
         );
-        let r = runtime_check(&["gone".into()], &runtime_stack(off, &good));
+        let r = runtime_check(&["house".into()], &runtime_stack("??"));
+        assert!(
+            r.detail.contains("can't check house's stored data"),
+            "{}",
+            r.detail
+        );
+        let r = runtime_check(&["gone".into()], &runtime_stack("clean"));
         assert!(r.detail.contains("gone isn't running"), "{}", r.detail);
     }
 

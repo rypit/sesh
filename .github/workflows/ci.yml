@@ -74,7 +74,7 @@ jobs:
       - name: make check
         run: make check
 
-  # The three dev images, built once (with Docker's layer cache) and handed
+  # The dev images, built once (with Docker's layer cache) and handed
   # to every stack job.
   images:
     needs: changes
@@ -113,6 +113,16 @@ jobs:
           outputs: type=docker,dest=/tmp/sesh-executor.tar
           cache-from: type=gha,scope=executor
           cache-to: type=gha,scope=executor,mode=max
+      - name: Build the agent runtime image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/sesh.Dockerfile
+          target: runtime
+          tags: sesh-runtime:dev
+          outputs: type=docker,dest=/tmp/sesh-runtime.tar
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,scope=runtime,mode=max
       - name: Build the browser image
         uses: docker/build-push-action@v7
         with:

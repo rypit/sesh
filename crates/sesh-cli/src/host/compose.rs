@@ -73,6 +73,9 @@ pub trait Compose {
     fn unpause(&self, services: &[&str]) -> Result<()>;
     /// The project's volumes, without the project prefix.
     fn project_volumes(&self) -> Result<Vec<String>>;
+    /// Removes a project volume no service uses any more (an older agent
+    /// runtime's, specs/019).
+    fn remove_project_volume(&self, volume: &str) -> Result<()>;
     /// A project volume's files as a tar stream into `path`, read through
     /// a throwaway container with no network and the volume read-only.
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
@@ -286,6 +289,18 @@ impl Compose for DockerCompose {
         let mut args = vec!["stop"];
         args.extend_from_slice(services);
         self.run(&args).map(|_| ())
+    }
+
+    fn remove_project_volume(&self, volume: &str) -> Result<()> {
+        let name = format!("{}_{volume}", self.project);
+        let out = self.docker(&["volume", "rm", &name])?;
+        if !out.status.success() {
+            bail!(
+                "can't remove {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
     }
 
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {

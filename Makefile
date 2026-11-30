@@ -20,7 +20,8 @@ test:
 deny:
 	cargo deny check
 
-# The executor's npm packages: licences, the Node version and advisories,
+# The executor's and the agent runtime's npm packages: licences, the Node
+# version, advisories and the runtime's imports,
 # like cargo-deny for the Rust side (#38).
 npm-check:
 	python3 -I scripts/npm-check.py
@@ -46,7 +47,7 @@ no-instance-data:
 	@if git ls-files | grep -E '(^|/)(secrets\.env|litellm\.yaml|sesh\.toml)$$'; then \
 	  echo "instance data is tracked in git; remove it" >&2; exit 1; fi
 
-# The dev images the stack tests use (stub, gateway, executor, browser,
+# The dev images the stack tests use (stub, gateway, executor, runtime, browser,
 # embed), or some of them: make images IMAGES="gateway stub".
 IMAGES ?=
 images:
