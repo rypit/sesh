@@ -17,7 +17,9 @@ pub(crate) fn relay_chat(stack: &Stack, agent: &str, sub: &str, text: &str) -> (
     let jwt = super::browser::webui_jwt(&stack.secret("WEBUI_JWT_SECRET"), sub);
     let req = json!({"model": agent, "stream": false,
         "messages": [{"role": "user", "content": text}]})
-    .to_string();
+    .to_string()
+    // Inside single quotes in the shell.
+    .replace('\'', "'\\''");
     let (_, out) = stack.bash_in(
         "open-webui",
         &format!(
