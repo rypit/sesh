@@ -55,7 +55,7 @@ None: the three stories touch separate code.
 
 - [x] T010 Update `docs/architecture/solutions-architecture.md` (the Open WebUI row's key configuration, the security model's note on the relay) and `AGENTS.md` (one line: the relay passes only plain replies; Open WebUI's ways out are pinned in `webui::PINS`). Diagram unchanged.
 - [x] T011 Bring research.md R5/R6, contracts/doctor.md and spec FR-007 in line with what was built (the policy as a Compose variable; skill sharing checked as permissions, since the admin can't list other people's skills).
-- [ ] T012 `make check`; then `make stack-test STACK_TESTS=agent_stack` where Docker is available.
+- [x] T012 `make check`; then `make stack-test STACK_TESTS=agent_stack` where Docker is available.
 
 ## Dependencies
 
