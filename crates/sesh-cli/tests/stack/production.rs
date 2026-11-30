@@ -96,7 +96,8 @@ pub(crate) fn production_stack() {
         "SC-006: a login was filled on a strict stack"
     );
 
-    // FR-015 (1): Miniflux refuses the fake publisher's private address.
+    // FR-015 (1), specs/019 US2: the gateway refuses the fake publisher's
+    // private address itself, before Miniflux is called.
     let out = stack.sesh_env(
         &[STRICT],
         &[
@@ -110,7 +111,24 @@ pub(crate) fn production_stack() {
     );
     assert!(
         !out.status.success(),
-        "SC-006: Miniflux fetched a private address: {}",
+        "SC-006: a feed on a private address was added: {}",
         String::from_utf8_lossy(&out.stdout)
+    );
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        why.contains("feeds can't point at the home network"),
+        "specs/019 SC-002: the gateway's own refusal: {why}"
+    );
+    // The second layer (specs/019 FR-010): Miniflux's own refusal stays on.
+    let id = stack.compose(&[], &[STRICT], &["ps", "-q", "miniflux"]);
+    let id = String::from_utf8_lossy(&id.stdout).trim().to_string();
+    let env = Command::new("docker")
+        .args(["inspect", "--format", "{{json .Config.Env}}", &id])
+        .output()
+        .unwrap();
+    let env = String::from_utf8_lossy(&env.stdout);
+    assert!(
+        env.contains("PATH") && !env.contains("FETCHER_ALLOW_PRIVATE_NETWORKS=1"),
+        "Miniflux's private-address refusal is on: {env}"
     );
 }

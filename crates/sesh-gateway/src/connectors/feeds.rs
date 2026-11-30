@@ -647,7 +647,40 @@ pub async fn check_add(
     if mine.len() as u32 >= max {
         return Err(format!("this owner already has {max} feeds"));
     }
+    check_public(&url, &gw.settings.feed_allow).await?;
     Ok((url, name))
+}
+
+/// The refusal of a feed on the home network (specs/019 FR-006).
+pub const HOME_NETWORK: &str = "feeds can't point at the home network or the server itself";
+
+/// Refuses a feed whose host has no address, or any address that isn't on
+/// the public internet (specs/019 R2): Miniflux resolves the name again for
+/// itself, so every address must pass. `allow` (stub mode's testing
+/// relaxation) names hosts whose private addresses are allowed.
+pub async fn check_public(url: &Url, allow: &[String]) -> Result<(), String> {
+    let ips: Vec<std::net::IpAddr> = match url.host() {
+        Some(url::Host::Ipv4(ip)) => vec![ip.into()],
+        Some(url::Host::Ipv6(ip)) => vec![ip.into()],
+        Some(url::Host::Domain(d)) => {
+            if allow.iter().any(|a| a.eq_ignore_ascii_case(d)) {
+                return Ok(());
+            }
+            let port = url.port_or_known_default().unwrap_or(80);
+            tokio::net::lookup_host((d, port))
+                .await
+                .map(|a| a.map(|s| s.ip()).collect())
+                .unwrap_or_default()
+        }
+        None => vec![],
+    };
+    if ips.is_empty() {
+        return Err("that feed's host doesn't resolve".into());
+    }
+    if !ips.into_iter().all(crate::netaddr::public) {
+        return Err(HOME_NETWORK.into());
+    }
+    Ok(())
 }
 
 /// Checks a gated method's arguments before the approval is asked.
@@ -837,6 +870,7 @@ pub mod tests {
     #[test]
     fn url_rules() {
         assert!(check_url("https://example.org/feed.xml").is_ok());
+        assert!(check_url("http://10.0.0.1/feed").is_ok(), "resolved later");
         assert!(check_url("http://example.org:8080/rss").is_ok());
         for (bad, why) in [
             ("ftp://example.org/feed", "only http and https"),
@@ -1181,10 +1215,68 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_feed_on_the_home_network_is_refused() {
+        // specs/019 US2: literal addresses, every form; a name that
+        // resolves to loopback; an allowed host (stub mode only).
+        for bad in [
+            "http://127.0.0.1/rss",
+            "http://127.1/rss",
+            "http://10.0.0.1/feed",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest",
+            "http://100.100.100.100/",
+            "http://[::1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "http://[fd7a:115c:a1e0::1]/",
+            "http://localhost:8080/rss",
+        ] {
+            let url = check_url(bad).unwrap();
+            assert_eq!(
+                check_public(&url, &[]).await.unwrap_err(),
+                HOME_NETWORK,
+                "{bad}"
+            );
+        }
+        let public = check_url("http://93.184.216.34/rss").unwrap();
+        assert!(check_public(&public, &[]).await.is_ok());
+        let stub = check_url("http://localhost:8000/fake/feeds/harbour.xml").unwrap();
+        assert!(check_public(&stub, &["localhost".into()]).await.is_ok());
+        let nowhere = check_url("http://no-such-host.invalid/rss").unwrap();
+        assert!(
+            check_public(&nowhere, &[])
+                .await
+                .unwrap_err()
+                .contains("doesn't resolve")
+        );
+        // Through an agent's add: refused before anyone is asked, and
+        // before Miniflux is called.
+        let state = seeded();
+        let gw = owners_gateway(state.clone()).await;
+        let r = as_agent(
+            &gw,
+            "anabot",
+            "add",
+            json!({"url": "http://192.168.1.1/rss", "name": "router"}),
+        )
+        .await;
+        assert_eq!(r.status, 400, "{:?}", r.body);
+        assert_eq!(r.body["error"], HOME_NETWORK);
+        assert!(gw.notifier.sent().is_empty(), "no one was asked");
+        assert_eq!(state.lock().unwrap().feeds.len(), 4, "Miniflux untouched");
+        assert!(
+            gw.audit.entries().iter().any(|x| x.outcome == "refused"
+                && x.reason
+                    .as_deref()
+                    .is_some_and(|r| r.contains("home network"))),
+            "audited"
+        );
+    }
+
+    #[tokio::test]
     async fn an_agent_add_waits_for_approval_and_bad_ones_never_ask() {
         let state = seeded();
         let gw = owners_gateway(state.clone()).await;
-        let add = json!({"url": "https://example.org/ferry.xml", "name": "ferry"});
+        let add = json!({"url": "https://93.184.216.34/ferry.xml", "name": "ferry"});
         let r = as_agent(&gw, "anabot", "add", add.clone()).await;
         assert_eq!(r.status, 202, "{:?}", r.body);
         assert_eq!(

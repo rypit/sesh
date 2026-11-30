@@ -597,7 +597,10 @@ mod tests {
         assert!(s.feed_allow.is_empty(), "no relaxation by default");
         assert_eq!(s.login_failures_per_minute, 20);
         assert_eq!(s.audit.retention_days, 365);
-        assert_eq!((s.audit.alert_refusals, s.audit.alert_window_minutes), (10, 60));
+        assert_eq!(
+            (s.audit.alert_refusals, s.audit.alert_window_minutes),
+            (10, 60)
+        );
         assert_eq!(s.audit.operator_topic, OPERATOR_TOPIC);
         assert!(s.validate().is_ok());
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
@@ -1076,7 +1079,9 @@ impl GatewaySettings {
             );
         }
         if a.alert_refusals == 0 || !(1..=7 * 24 * 60).contains(&a.alert_window_minutes) {
-            bail!("audit.alert_refusals must be at least 1, and alert_window_minutes 1 minute-1 week");
+            bail!(
+                "audit.alert_refusals must be at least 1, and alert_window_minutes 1 minute-1 week"
+            );
         }
         if a.operator_topic.is_empty() {
             bail!("audit.operator_topic can't be empty");

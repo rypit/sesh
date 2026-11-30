@@ -19,6 +19,7 @@ pub mod google;
 pub mod limits;
 pub mod listen;
 pub mod mcp;
+pub mod netaddr;
 pub mod notify;
 pub mod owners;
 pub mod pages;
