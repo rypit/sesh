@@ -6,6 +6,7 @@
 //! The approval secret reaches only the notification; only its hash is
 //! stored. Credential forms (one-time links) share the same store.
 
+pub mod cards;
 pub mod fields;
 pub mod render;
 
@@ -862,6 +863,21 @@ pub async fn decide(
     if !ct_eq(&sha256_hex(secret), &r.secret_sha256) {
         return Ok(Decided::Forbidden);
     }
+    settle(store, r, approve, at).await
+}
+
+/// The decision on a request whose person was already verified another
+/// way: through an approval card bound to its owner (specs/015).
+pub async fn decide_verified(store: &Store, id: &str, approve: bool, at: u64) -> Result<Decided> {
+    let Some(r) = store.get(id).await? else {
+        return Ok(Decided::NotFound);
+    };
+    settle(store, r, approve, at).await
+}
+
+async fn settle(store: &Store, r: Request, approve: bool, at: u64) -> Result<Decided> {
+    let id = r.id.clone();
+    let id = id.as_str();
     if r.state == "pending" && r.expires_at <= at {
         store.transition(id, "pending", "expired", None, at).await?;
         return Ok(Decided::Gone);

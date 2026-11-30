@@ -517,7 +517,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Policy { command } => {
             let http = UreqHttp::new(Duration::from_secs(15));
             let lines = match command {
-                PolicyCommand::List { owner, all } => policy::list(&dir, &http, owner.as_deref(), all)?,
+                PolicyCommand::List { owner, all } => {
+                    policy::list(&dir, &http, owner.as_deref(), all)?
+                }
                 PolicyCommand::Allow(a) => vec![make_rule(&dir, &http, "allow", &a)?],
                 PolicyCommand::Deny(a) => vec![make_rule(&dir, &http, "deny", &a)?],
                 PolicyCommand::Revoke { id } => vec![policy::revoke(&dir, &http, &id)?],
@@ -694,7 +696,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn make_rule(dir: &Path, http: &dyn host::http::Http, effect: &str, a: &RuleArgs) -> Result<String> {
+fn make_rule(
+    dir: &Path,
+    http: &dyn host::http::Http,
+    effect: &str,
+    a: &RuleArgs,
+) -> Result<String> {
     policy::make(
         dir,
         http,

@@ -404,6 +404,8 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
     match g {
         Gate::Pending(req) => {
             gw.note_pending(&r.execution, &req);
+            // A chat reply for this agent shows it as a card (specs/015).
+            let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
                 message: format!(
@@ -667,6 +669,8 @@ pub mod tests {
             browser: Default::default(),
             memory: crate::connectors::memory::Store::memory(),
             rules: crate::policy::Rules::memory(),
+            asked: tokio::sync::broadcast::channel(64).0,
+            cards: Default::default(),
             paperless: crate::connectors::docs::Paperless::new("", ""),
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),

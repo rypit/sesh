@@ -39,6 +39,8 @@ use policy::*;
 pub fn router(gw: Arc<Gateway>) -> Router {
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
+        .route("/card/{id}", get(card_page).post(card_decide))
+        .route("/card/{id}/state", post(card_state))
         .route("/form/{id}", get(form_page).post(form_submit))
         .route("/admin/forms", post(admin_form))
         .route("/admin/browser/login-form", post(admin_site_login_form))
@@ -535,14 +537,33 @@ mod tests {
         let url = serve(gw.clone()).await;
         let http = reqwest::Client::new();
         let post = |path: &str, tok: &str, body: Value| {
-            http.post(format!("{url}{path}")).bearer_auth(tok).json(&body).send()
+            http.post(format!("{url}{path}"))
+                .bearer_auth(tok)
+                .json(&body)
+                .send()
         };
         let ok = json!({"owner": "ana", "agent": "alice", "action": "testgate.act",
             "scope": {"note": ["water the plants"]}, "effect": "allow"});
-        assert_eq!(post("/admin/policy", "tok-alice", ok.clone()).await.unwrap().status(), 403, "SC-005: never an agent");
-        assert_eq!(post("/admin/policy", "wrong", ok.clone()).await.unwrap().status(), 401);
+        assert_eq!(
+            post("/admin/policy", "tok-alice", ok.clone())
+                .await
+                .unwrap()
+                .status(),
+            403,
+            "SC-005: never an agent"
+        );
+        assert_eq!(
+            post("/admin/policy", "wrong", ok.clone())
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
         for (patch, why) in [
-            (json!({"action": "browser.upload", "scope": {"site": ["x.org"]}}), "uploads never stand"),
+            (
+                json!({"action": "browser.upload", "scope": {"site": ["x.org"]}}),
+                "uploads never stand",
+            ),
             (json!({"action": "mail.draft"}), "not a standing row"),
             (json!({"scope": {"site": ["x.org"]}}), "an undeclared field"),
             (json!({"owner": "zed"}), "no such user"),
@@ -556,7 +577,12 @@ mod tests {
             let r = post("/admin/policy", "admin-token", b).await.unwrap();
             assert_eq!(r.status(), 400, "{why}");
         }
-        let made: Value = post("/admin/policy", "admin-token", ok).await.unwrap().json().await.unwrap();
+        let made: Value = post("/admin/policy", "admin-token", ok)
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let id = made["rule"]["id"].as_str().unwrap().to_string();
         assert_eq!(made["rule"]["state"], "active");
         let list: Value = http
@@ -569,9 +595,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list["rules"][0]["id"], id.as_str());
-        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id})).await.unwrap();
+        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id}))
+            .await
+            .unwrap();
         assert_eq!(r.status(), 200);
-        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id})).await.unwrap();
+        let r = post("/admin/policy/revoke", "admin-token", json!({"id": id}))
+            .await
+            .unwrap();
         assert_eq!(r.status(), 200, "revoking twice is fine");
         let list: Value = http
             .get(format!("{url}/admin/policy?owner=ana"))
@@ -582,10 +612,93 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert!(list["rules"].as_array().unwrap().is_empty(), "only active rules");
+        assert!(
+            list["rules"].as_array().unwrap().is_empty(),
+            "only active rules"
+        );
         let e = format!("{:?}", gw.audit.entries());
-        assert!(e.contains(&format!("policy.rule {id} created")) && e.contains(&format!("policy.rule {id} revoked")));
+        assert!(
+            e.contains(&format!("policy.rule {id} created"))
+                && e.contains(&format!("policy.rule {id} revoked"))
+        );
         assert!(!e.contains("water the plants"));
+    }
+
+    #[tokio::test]
+    async fn the_card_decides_the_same_request_as_the_page() {
+        // specs/015 US4, FR-017c-f.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let r = ask_act(&gw, json!({"note": "order the groceries"})).await;
+        let ttl = std::time::Duration::from_secs(60);
+        let (card, secret) = gw.cards.issue(&r.id, "alice", "id-ana", ttl);
+        let url = serve(gw.clone()).await;
+        let shell = reqwest::get(format!("{url}/card/{card}")).await.unwrap();
+        assert!(
+            shell.headers().get("x-frame-options").is_none(),
+            "framed in the chat"
+        );
+        let shell = shell.text().await.unwrap();
+        assert!(
+            !shell.contains("order the groceries"),
+            "nothing without the secret"
+        );
+        let http = reqwest::Client::new();
+        let post = |path: String, body: Value| http.post(format!("{url}{path}")).json(&body).send();
+        let no = post(format!("/card/{card}/state"), json!({"secret": "wrong"}))
+            .await
+            .unwrap();
+        assert_eq!(no.status(), 403);
+        let st: Value = post(format!("/card/{card}/state"), json!({"secret": secret}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st["state"], "pending");
+        let html = st["html"].as_str().unwrap();
+        assert!(
+            html.contains("order the groceries") && html.contains("data-decision=always_allow")
+        );
+        let ok: Value = post(
+            format!("/card/{card}"),
+            json!({"secret": secret, "decision": "approve"}),
+        )
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(ok["state"], "done", "{ok}");
+        // The page from the phone shows it decided; deciding again there is refused.
+        let page_secret = last_secret(&gw);
+        let again = post(
+            format!("/approve/{}", r.id),
+            json!({"secret": page_secret, "decision": "deny"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.status(), 409, "the first decision wins");
+        let st: Value = post(format!("/card/{card}/state"), json!({"secret": secret}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st["state"], "done", "the outcome shows in place");
+        // Without the card's secret, nothing is decided.
+        let other = ask_act(&gw, json!({"note": "another"})).await;
+        let (card2, _) = gw.cards.issue(&other.id, "alice", "id-ana", ttl);
+        let bad = post(
+            format!("/card/{card2}"),
+            json!({"secret": "wrong", "decision": "approve"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bad.status(), 403);
+        assert_eq!(
+            gw.approvals.get(&other.id).await.unwrap().unwrap().state,
+            "pending"
+        );
     }
 
     #[tokio::test]

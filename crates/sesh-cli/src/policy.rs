@@ -40,12 +40,23 @@ fn line(r: &Value) -> String {
                         .as_array()
                         .map(|a| a.iter().filter_map(Value::as_str).collect())
                         .unwrap_or_default();
-                    format!("{k}={}", if vals.is_empty() { "none".into() } else { vals.join(",") })
+                    format!(
+                        "{k}={}",
+                        if vals.is_empty() {
+                            "none".into()
+                        } else {
+                            vals.join(",")
+                        }
+                    )
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let when = |k: &str| r[k].as_u64().map(|t| t.to_string()).unwrap_or_else(|| "never".into());
+    let when = |k: &str| {
+        r[k].as_u64()
+            .map(|t| t.to_string())
+            .unwrap_or_else(|| "never".into())
+    };
     format!(
         "{}  {}  {}  {}  {}  {}  expires {}  last matched {}{}",
         r["id"].as_str().unwrap_or("?"),
@@ -163,8 +174,11 @@ mod tests {
                 assert_eq!(b["scope"], json!({"recipient": ["@gmail.com", "a@b.org"]}));
                 assert_eq!(b["effect"], "allow");
                 assert!(b["expires_at"].as_u64().is_some());
-                return (200, json!({"rule": {"id": "r1", "owner": "ana", "agent": null,
-                    "action": "mail.send", "scope": b["scope"], "effect": "allow", "state": "active"}}));
+                return (
+                    200,
+                    json!({"rule": {"id": "r1", "owner": "ana", "agent": null,
+                    "action": "mail.send", "scope": b["scope"], "effect": "allow", "state": "active"}}),
+                );
             }
             (400, json!({"message": "no rule r9"}))
         });
@@ -174,11 +188,39 @@ mod tests {
             site: &[],
             note: &[],
         };
-        let out = make(&d, &http, "allow", "mail.send", "ana", None, &scope, Some("30d")).unwrap();
-        assert!(out.contains("r1  ana  all agents  mail.send  recipient=@gmail.com,a@b.org  allow"), "{out}");
+        let out = make(
+            &d,
+            &http,
+            "allow",
+            "mail.send",
+            "ana",
+            None,
+            &scope,
+            Some("30d"),
+        )
+        .unwrap();
+        assert!(
+            out.contains("r1  ana  all agents  mail.send  recipient=@gmail.com,a@b.org  allow"),
+            "{out}"
+        );
         let e = revoke(&d, &http, "r9").unwrap_err();
-        assert!(e.downcast_ref::<crate::secrets::Refusal>().is_some(), "exit code 2");
+        assert!(
+            e.downcast_ref::<crate::secrets::Refusal>().is_some(),
+            "exit code 2"
+        );
         assert_eq!(e.to_string(), "no rule r9");
-        assert!(make(&d, &http, "allow", "mail.send", "ana", None, &scope, Some("soon")).is_err());
+        assert!(
+            make(
+                &d,
+                &http,
+                "allow",
+                "mail.send",
+                "ana",
+                None,
+                &scope,
+                Some("soon")
+            )
+            .is_err()
+        );
     }
 }

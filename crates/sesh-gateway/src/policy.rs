@@ -591,7 +591,7 @@ impl Rules {
         if !all {
             out.retain(|r| r.state(now) == "active");
         }
-        out.sort_by(|a, b| b.version.cmp(&a.version));
+        out.sort_by_key(|r| std::cmp::Reverse(r.version));
         Ok(out)
     }
 

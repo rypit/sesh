@@ -161,6 +161,11 @@ pub struct Gateway {
     pub memory: connectors::memory::Store,
     /// Standing rules (specs/015), in the gateway's database.
     pub rules: policy::Rules,
+    /// Requests just asked, by agent (specs/015 R6): the chat relay adds
+    /// a card for each to the owner's reply.
+    pub asked: tokio::sync::broadcast::Sender<(String, String)>,
+    /// Approval cards' grants.
+    pub cards: approvals::cards::Cards,
     pub paperless: connectors::docs::Paperless,
     /// The feed service (specs/006): one Miniflux user per owner.
     pub miniflux: connectors::feeds::Miniflux,

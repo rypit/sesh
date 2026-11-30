@@ -142,17 +142,27 @@ fn ascii_json(v: &Value) -> String {
 
 /// Saves the person's standing rule for a pending request, after checking
 /// its secret and its scope, and audits it (FR-018). `Err` is the reply.
+/// How the person deciding was verified: the request's own secret (the
+/// approval page), or an approval card bound to its owner.
+#[derive(Clone, Copy)]
+pub(super) enum Proof<'a> {
+    Secret(&'a str),
+    Card,
+}
+
 pub(super) async fn save_rule(
     gw: &Gateway,
     r: &approvals::Request,
-    secret: &str,
+    proof: Proof<'_>,
     b: &Value,
     effect: crate::policy::Effect,
     via: &str,
     by: &str,
 ) -> Result<crate::policy::Rule, Response> {
     let now = approvals::now();
-    if !approvals::ct_eq(&approvals::sha256_hex(secret), &r.secret_sha256) {
+    if let Proof::Secret(secret) = proof
+        && !approvals::ct_eq(&approvals::sha256_hex(secret), &r.secret_sha256)
+    {
         return Err(msg(StatusCode::FORBIDDEN, "This link isn't valid."));
     }
     if r.state != "pending" {
@@ -253,12 +263,12 @@ pub(super) async fn approve(
         let Some(r) = &req else {
             return msg(StatusCode::FORBIDDEN, "This link isn't valid.");
         };
-        match save_rule(&gw, r, secret, &b, effect, "page", "person").await {
+        match save_rule(&gw, r, Proof::Secret(secret), &b, effect, "page", "person").await {
             Ok(saved) => rule = Some(saved),
             Err(resp) => return resp,
         }
     }
-    let resp = decide_request(&gw, &id, secret, approve, req).await;
+    let resp = decide_request(&gw, &id, Proof::Secret(secret), approve, req).await;
     match rule {
         None => resp,
         Some(saved) => with_rule(resp, &saved).await,
@@ -287,7 +297,7 @@ async fn with_rule(resp: Response, rule: &crate::policy::Rule) -> Response {
 pub(super) async fn decide_request(
     gw: &Arc<Gateway>,
     id: &str,
-    secret: &str,
+    proof: Proof<'_>,
     approve: bool,
     req: Option<approvals::Request>,
 ) -> Response {
@@ -305,7 +315,11 @@ pub(super) async fn decide_request(
         .unwrap_or(("unknown".into(), None, None));
     let (c, m) = (c.as_deref(), m.as_deref());
     let now = approvals::now();
-    match approvals::decide(&gw.approvals, &id, secret, approve, now).await {
+    let decided = match proof {
+        Proof::Secret(secret) => approvals::decide(&gw.approvals, &id, secret, approve, now).await,
+        Proof::Card => approvals::decide_verified(&gw.approvals, &id, approve, now).await,
+    };
+    match decided {
         Ok(Decided::Approved(r)) => {
             // The decision is recorded before anything runs: if it can't
             // be, nothing runs (specs/012 research.md R6).
@@ -545,4 +559,133 @@ pub(super) async fn form_submit(
     )
     .await;
     msg(StatusCode::OK, "Saved. You can close this page.")
+}
+
+/// The card's shell (specs/015 contracts/approvals.md): it shows nothing
+/// until its script proves the card's secret, then the request's page in a
+/// compact layout. Framed in the Open WebUI message, like the live view.
+pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>Approval</title><style>body{{font:14px system-ui;margin:8px}}h1{{font-size:16px}}\
+button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+<h1>Approve this action?</h1><div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
+        css = crate::approvals::render::CSS,
+    );
+    let csp = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    );
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, csp),
+            (
+                axum::http::header::REFERRER_POLICY,
+                "no-referrer".to_string(),
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
+const CARD_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
+let last = "";
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify(Object.assign({secret}, body))});
+  return [r.status, await r.json().catch(() => ({}))];
+}
+const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
+function wire() {
+  for (const b of document.querySelectorAll("button[data-decision]"))
+    b.addEventListener("click", async () => {
+      const decision = b.dataset.decision, fs = document.getElementById("standing");
+      let body = {decision};
+      if (decision.startsWith("always") && fs) {
+        const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
+        for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
+        body = {decision, scope, agents: pick("agents", "this"), expires: pick("expires", "never")};
+      }
+      for (const x of document.querySelectorAll("button")) x.disabled = true;
+      document.getElementById("result").textContent = "Working…";
+      const [s, t] = await post(base, body);
+      document.getElementById("result").textContent = t.message || ("Error " + s);
+      load();
+    });
+}
+async function load() {
+  const [s, t] = await post(base + "/state", {});
+  if (s !== 200) { document.getElementById("card").textContent = t.message || "This card expired. The request is still on your phone."; return; }
+  if (t.state !== last) { last = t.state; document.getElementById("card").innerHTML = t.html; wire(); }
+  if (t.state === "pending" || t.state === "running") setTimeout(load, 3000);
+}
+load();"#;
+
+/// The card's request, rendered as its page is, for the card's script.
+pub(super) async fn card_state(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let ttl = std::time::Duration::from_secs(gw.settings.browser.live_ttl_secs);
+    let Some(card) = gw.cards.check(&id, b["secret"].as_str().unwrap_or(""), ttl) else {
+        return msg(
+            StatusCode::FORBIDDEN,
+            "This card expired. The request is still on your phone.",
+        );
+    };
+    match gw.approvals.get(&card.request).await {
+        Ok(Some(r)) => Json(json!({"state": r.state, "html": approval_body(&r, approvals::now())}))
+            .into_response(),
+        Ok(None) => msg(StatusCode::NOT_FOUND, "This request is gone."),
+        Err(_) => msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Approvals are unavailable.",
+        ),
+    }
+}
+
+/// A decision on the card: the card's secret proves the owner, then the
+/// same code as the approval page decides, so the first decision wins.
+pub(super) async fn card_decide(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let ttl = std::time::Duration::from_secs(gw.settings.browser.live_ttl_secs);
+    let Some(card) = gw.cards.check(&id, b["secret"].as_str().unwrap_or(""), ttl) else {
+        return msg(
+            StatusCode::FORBIDDEN,
+            "This card expired. The request is still on your phone.",
+        );
+    };
+    let (approve, effect) = match b["decision"].as_str() {
+        Some("approve") => (true, None),
+        Some("deny") => (false, None),
+        Some("always_allow") => (true, Some(crate::policy::Effect::Allow)),
+        Some("always_deny") => (false, Some(crate::policy::Effect::Deny)),
+        _ => return msg(StatusCode::BAD_REQUEST, "unknown decision"),
+    };
+    let req = gw.approvals.get(&card.request).await.ok().flatten();
+    if req.as_ref().is_some_and(|r| r.agent != card.agent) {
+        return msg(StatusCode::FORBIDDEN, "This card isn't for that request.");
+    }
+    let mut rule = None;
+    if let Some(effect) = effect {
+        let Some(r) = &req else {
+            return msg(StatusCode::NOT_FOUND, "This request is gone.");
+        };
+        match save_rule(&gw, r, Proof::Card, &b, effect, "card", &card.webui_user).await {
+            Ok(saved) => rule = Some(saved),
+            Err(resp) => return resp,
+        }
+    }
+    let resp = decide_request(&gw, &card.request, Proof::Card, approve, req).await;
+    match rule {
+        None => resp,
+        Some(saved) => with_rule(resp, &saved).await,
+    }
 }
