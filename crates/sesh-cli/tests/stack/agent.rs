@@ -264,7 +264,7 @@ pub(crate) fn agent_stack() {
         &stack,
         RT_AGENT,
         &stack.webui_id("sam"),
-        "[agent:weather] hi",
+        "hello there",
     );
     assert_eq!(code, 200, "sam's own chat, straight to the relay");
 
