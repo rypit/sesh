@@ -97,7 +97,12 @@ browser in use, the gateway's live window still appears exactly once.
 5. **Given** a runtime sends an event split across several chunks of the
    stream, or an event with no text around it, **When** the owner chats,
    **Then** it is still dropped and the rest of the reply arrives intact.
-6. **Given** any runtime event is dropped, **When** the admin reads the
+6. **Given** a runtime whose reply carries anything besides plain text
+   that Open WebUI acts on (tool calls, which Open WebUI would run with
+   its own tools; a switch to another model; generated images; link
+   annotations shown as sources), **When** the owner chats, **Then** none
+   of it reaches Open WebUI.
+7. **Given** any runtime event is dropped, **When** the admin reads the
    audit log, **Then** it records that the agent's reply carried a
    dropped event, with its type and no content.
 
@@ -192,9 +197,8 @@ canary receives no request. The same holds for a chat with `agent-main`
   does not hang.
 - **Malformed events** (not valid data, or an event type Open WebUI
   doesn't know). Dropped like any other runtime event.
-- **A non-streamed reply** (a single JSON answer). Open WebUI doesn't act
-  on events in it today; the relay passes it unchanged, and a test pins
-  that Open WebUI shows no embed from one.
+- **A non-streamed reply** (a single JSON answer). Rebuilt the same way:
+  only the reply's text reaches Open WebUI.
 - **Links in a reply.** Links still show and open in a new tab on click.
   A link can carry data too, but only if the person clicks it; out of
   scope here (Assumptions).
@@ -211,9 +215,11 @@ canary receives no request. The same holds for a chat with `agent-main`
 
 **The chat relay (US1)**
 
-- **FR-001**: The chat relay MUST drop every event in a runtime's
-  streamed reply, whatever its type, and forward the rest of the reply
-  unchanged.
+- **FR-001**: The chat relay MUST pass on from a runtime's reply only
+  the plain parts of a chat reply (its text, reasoning text, role, finish
+  reason, usage and errors) and drop everything else Open WebUI would
+  act on: events of any type, tool calls, model switches, images,
+  annotations and any other field.
 - **FR-002**: The only events a person's chat may receive from the relay
   MUST be ones the gateway writes. Today that is the live browser window
   (ADR 0014).
@@ -223,16 +229,16 @@ canary receives no request. The same holds for a chat with `agent-main`
 - **FR-004**: Each reply that had events dropped MUST be audited once per
   event type: the agent, the owner, the event type and the count, with
   no event content (ADR 0016).
-- **FR-005**: The relay MUST keep forwarding non-streamed replies
-  unchanged.
+- **FR-005**: Non-streamed replies MUST be reduced the same way.
 
 **Open WebUI's own features (US2)**
 
 - **FR-006**: `sesh up` MUST start Open WebUI with each of these
   explicitly off, so that environment, not a default or a stored
   setting, decides: tool servers, code execution, the code interpreter,
-  channels, automations and automation webhooks, every user permission
-  to create or import Tools and Functions, and every permission to
+  channels, automations and automation webhooks, community sharing
+  (which sends chats to an outside site, constitution VII), every user
+  permission to create or import Tools and Functions, and every permission to
   share skills with other people or publicly. Connection lists for tool
   servers and machines or terminals MUST be pinned empty.
 - **FR-006a**: People MUST keep being able to write, edit and use their
@@ -276,8 +282,8 @@ canary receives no request. The same holds for a chat with `agent-main`
 
 ### Key Entities
 
-- **Runtime event**: anything in a runtime's streamed reply that Open
-  WebUI would act on rather than show as text. Has a type; its content is
+- **Runtime event**: anything in a runtime's reply that Open WebUI would
+  act on rather than show as text. Has a type; its content is
   never logged.
 - **Gateway event**: an event the gateway itself writes into a relayed
   reply. Today only the live browser window.
