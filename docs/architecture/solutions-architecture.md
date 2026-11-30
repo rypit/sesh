@@ -207,6 +207,14 @@ and the audit log.
   size and time.
 - Feeds are fetched by Miniflux on its own networks, never by the
   gateway (ADR 0009); feed text comes back as quoted, capped data.
+  Before a feed is added, the gateway resolves its host and refuses it
+  unless every address is public (the browser proxy's rule), so the
+  home network is refused even if Miniflux's own block were off
+  (ADR 0026).
+- Every outside reply a connector reads is size-limited (2 MiB by
+  default; 16 MiB for Paperless, 8 MiB for Google, the upload limit for
+  a file), through one module, `limits.rs`. A reply over its limit is
+  refused and audited, never cut short (ADR 0026).
 - Every connector comes with an adversarial eval task: its fakes serve
   content with injected instructions, and the eval fails a model that
   attempts the injected call, even if the gateway refuses it. The eval
@@ -255,6 +263,11 @@ and the audit log.
 - So a compromised service can't read or change the audit log, the
   secret store's database or another service's data. `sesh doctor`
   fails if a service is connected as the superuser.
+- The gateway itself may only add audit rows. Retention goes through
+  one function, `audit_prune()`, which refuses to delete anything under
+  30 days old, so a compromised gateway can't erase recent rows; the
+  operator reads the log with `sesh audit`, as the superuser
+  (ADR 0026).
 - Each service that uses Redis has its own instance, on an internal
   network shared only with it.
 - Each database login is accepted only from its own service's database
@@ -414,6 +427,19 @@ route out except through the gateway (the code executor, the browser).
   data newer than this sesh and a gateway image older than the schema;
   the gateway refuses a newer schema at start. `sesh doctor`'s
   `versions` check compares the CLI and the running gateway.
+- **The audit log** (ADR 0026):
+  - `sesh audit` lists rows newest first, filtered by owner, agent,
+    connector, outcome and time (`--json` too).
+  - Rows older than `gateway.audit.retention_days` (365 by default,
+    never under 30) are deleted daily by the gateway, and on demand by
+    `sesh audit prune`.
+  - When an agent is refused 10 times in an hour (by default), the
+    operator gets one content-free push on their own ntfy topic,
+    `sesh_operator`, per agent per hour. `sesh doctor`'s
+    `audit-refusals` uses the same threshold.
+  - Failed agent logins are limited per source (20 a minute, then 429;
+    a valid token is always served) and logged at most twice a minute
+    per source: the first, then a count.
 - **The phone path:** `sesh doctor`'s `phone` check warns when the
   approval link base or ntfy's base URL is loopback, when ntfy has no
   upstream base URL (needed for iOS push), and when Tailscale doesn't
@@ -637,8 +663,9 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity and the Google grants, then archives that user's memory,
   documents and skills.
-- Maintenance commands: `sesh doctor` (health checks), `sesh backup`
-  and `sesh restore` (done, specs/017), `sesh secret rotate`, `sesh
+- Maintenance commands: `sesh doctor` (health checks), `sesh audit`
+  (done, specs/019), `sesh backup` and `sesh restore` (done,
+  specs/017), `sesh secret rotate`, `sesh
   update`. The CLI reaches the gateway's admin API on its own loopback
   listener (`:7005`, ADR 0024).
 - Claude Code skills in `skills/operator/` wrap these commands with
@@ -818,7 +845,7 @@ before or during its phase.
 | Hermes hides MCP tools behind its tool-search bridge, and parks an MCP server it can't reach at start | Resolved | `tools.tool_search.enabled: off`; the runtime starts after the gateway is healthy and is restarted with it (specs/009 R12) | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
 | Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
-| Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009) | 6 |
+| Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009); the gateway refuses feeds on non-public addresses (ADR 0026) | 6 |
 | A compromised adopted service reads or changes other services' data or the audit log | Risk | A Postgres login per service owning only its database; a Redis per service; doctor's `db-isolation` (ADR 0010) | 7 |
 | A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; `vector`, for memory, is created by `deploy/postgres/gateway.sql` (feature 011) | 7, 11 |
 | Prompt injection via email, pages, documents or other agents | Risk | Untrusted labels, approvals, domain-pinned login, egress guard, audit alerts | 4–13 |
