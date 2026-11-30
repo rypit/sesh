@@ -74,11 +74,11 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 017 Operations ([`specs/017-operations/`](specs/017-operations/)): one-archive backup and restore, schema versions checked on upgrade, the admin API off the phone's port, and a doctor check of the phone path
 - [x] 018 Open WebUI hardening ([`specs/018-webui-hardening/`](specs/018-webui-hardening/)): the chat carries only plain replies, Open WebUI's own ways out are off, and replies can't load outside content
 - [x] 019 Agents SDK runtime ([`specs/019-agents-sdk-runtime/`](specs/019-agents-sdk-runtime/)): each agent runs on the Agents SDK, holding no credential, with only the gateway and the model router to reach
+- [x] 020 Hardening ([`specs/020-hardening/`](specs/020-hardening/)): size limits on every outside reply, feeds kept off the home network by the gateway, `sesh audit` with retention and refusal alerts, login flood limits, and checks for two principles
 
 Planned, in no fixed order:
 
 - [ ] Telegram, operator skills
-- [ ] Hardening: reply size limits, an audit reader and retention, login flood limits
 - [ ] Google Docs (read-only): search and read your Google Docs
 
 ## Try it

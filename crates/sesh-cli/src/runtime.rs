@@ -1,4 +1,4 @@
-//! The agent runtime (specs/019, ADR 0026): the one module that knows how
+//! The agent runtime (specs/019, ADR 0027): the one module that knows how
 //! an agent's runtime is configured and run, as its credentials file and
 //! its Compose service.
 //!

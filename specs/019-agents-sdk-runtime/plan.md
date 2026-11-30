@@ -64,12 +64,12 @@
 | V. Side effects need approval | Unchanged. Approvals stay in the gateway; elicitation is URL mode only. |
 | VI. Agent content never becomes instructions | Unchanged. Recalled facts stay in the untrusted block (R7). |
 | VII. Local-first | Holds: no hosted service; the platform-only imports are stubbed (R6). |
-| VIII. Adopt before build | The runtime is an adopted SDK with sesh's glue (about 600 lines), replacing a larger adopted product plus a plugin. Recorded in ADR 0026. |
+| VIII. Adopt before build | The runtime is an adopted SDK with sesh's glue (about 600 lines), replacing a larger adopted product plus a plugin. Recorded in ADR 0027. |
 | IX. Swappable inference | Unchanged: the router's alias only. |
 | X. Every guarantee is executable | Every runtime check moves to the new runtime; new negative tests for stored credentials, the build guards and the egress allowlist (R13). |
 
 **Gate**: passes. The technology constraints change (constitution 2.2.0,
-MINOR) and ADR 0026 supersedes ADR 0012 and amends ADRs 0002 and 0015
+MINOR) and ADR 0027 supersedes ADR 0012 and amends ADRs 0002 and 0015
 (R12). Post-design re-check: passes.
 
 ## Project Structure
@@ -117,7 +117,7 @@ crates/sesh-core/src/layout.rs    # runtime-<agent>
 crates/sesh-cli/tests/stack/      # the stack tests on the new runtime
 
 deploy/<previous plugin>          # removed
-docs/decisions/0026-agents-sdk-runtime.md
+docs/decisions/0027-agents-sdk-runtime.md
 docs/architecture/solutions-architecture.md, docs/architecture/diagram.jsx, docs/architecture.svg
 .specify/memory/constitution.md, AGENTS.md, README.md
 specs/*, docs/decisions/*, docs/research/*   # reworded (R11)

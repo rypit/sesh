@@ -1,4 +1,4 @@
-# sesh's agent runtime (specs/019 research.md R1, ADR 0026): three
+# sesh's agent runtime (specs/019 research.md R1, ADR 0027): three
 # workers in one workerd process, each in its own isolate.
 #   ingress  holds the agent's API key; the only listening socket
 #   agent    the Agents SDK agent; holds no secret; its way out is egress

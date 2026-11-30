@@ -1,7 +1,7 @@
 {
   "name": "sesh-runtime",
   "private": true,
-  "description": "sesh's untrusted agent runtime: the Agents SDK under workerd, one per agent; its only way out is the gateway and the model router (specs/019, ADR 0026).",
+  "description": "sesh's untrusted agent runtime: the Agents SDK under workerd, one per agent; its only way out is the gateway and the model router (specs/019, ADR 0027).",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

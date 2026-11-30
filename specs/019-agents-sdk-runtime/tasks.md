@@ -10,7 +10,7 @@ description: "Task list for feature 019: Agents SDK runtime"
 
 ## Phase 1: Setup
 
-- [x] T001 ADR `docs/decisions/0026-agents-sdk-runtime.md` (supersedes 0012, amends 0002 and 0015; research R1-R12) and constitution 2.2.0 (technology constraints, with a sync report) in `.specify/memory/constitution.md`.
+- [x] T001 ADR `docs/decisions/0027-agents-sdk-runtime.md` (supersedes 0012, amends 0002 and 0015; research R1-R12) and constitution 2.2.0 (technology constraints, with a sync report) in `.specify/memory/constitution.md`.
 - [x] T002 The `runtime/` package: `package.json` with exact pins (plan Technical Context), `npm install` for the lockfile, `audit-ignore.toml`; `deny.toml` allows MIT-0 and CC-BY-4.0; `scripts/npm-check.py` covers `runtime/` (licences, Node version, advisories) and its source imports (research R5).
 
 ## Phase 2: Foundational
@@ -36,7 +36,7 @@ description: "Task list for feature 019: Agents SDK runtime"
 ## Phase 6: User Story 4 - the previous runtime is gone (P3)
 
 - [x] T011 [US4] The name guard in `make check` (research R11), tested on a file that contains the name.
-- [x] T012 [US4] Remove the previous runtime's plugin and toolset list; reword every remaining mention in code, tests, `deploy/`, the architecture document and diagram (`diagram.jsx`, then `scripts/render-architecture.py`), `AGENTS.md`, the README, the constitution, the research notes, the past ADRs (ADR 0012 superseded by 0026) and specs, and this feature's own documents.
+- [x] T012 [US4] Remove the previous runtime's plugin and toolset list; reword every remaining mention in code, tests, `deploy/`, the architecture document and diagram (`diagram.jsx`, then `scripts/render-architecture.py`), `AGENTS.md`, the README, the constitution, the research notes, the past ADRs (ADR 0012 superseded by 0027) and specs, and this feature's own documents.
 
 ## Phase 7: Polish
 

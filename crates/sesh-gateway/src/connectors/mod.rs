@@ -398,19 +398,31 @@ impl Upstream {
     }
 
     async fn json(&self, base: &str, req: (&str, search::Query)) -> Result<Value, String> {
-        self.get(base, req.0, &req.1)
-            .await?
-            .json()
-            .await
-            .map_err(|_| "upstream sent invalid JSON".to_string())
+        let r = self.get(base, req.0, &req.1).await?;
+        let limit = self.settings.reply_limits.default_bytes;
+        crate::limits::json(r, limit, self.service(base)).await
     }
 
     async fn text(&self, base: &str, req: (&str, search::Query)) -> Result<String, String> {
-        self.get(base, req.0, &req.1)
-            .await?
-            .text()
-            .await
-            .map_err(|_| "upstream sent an unreadable body".to_string())
+        let r = self.get(base, req.0, &req.1).await?;
+        let limit = self.settings.reply_limits.default_bytes;
+        crate::limits::text(r, limit, self.service(base)).await
+    }
+
+    /// How a refusal names the service at `base`.
+    fn service(&self, base: &str) -> &'static str {
+        let u = &self.settings.upstreams;
+        if base == u.searxng {
+            "the search service"
+        } else if base == u.kiwix {
+            "the reference library"
+        } else if base == u.open_meteo {
+            "the weather service"
+        } else if base == u.nominatim {
+            "the map service"
+        } else {
+            "the upstream"
+        }
     }
 
     fn home(&self) -> Result<&sesh_core::Home, String> {

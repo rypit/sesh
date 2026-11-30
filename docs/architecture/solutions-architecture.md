@@ -96,9 +96,9 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0025) |
-| Telegram | Channels | Convenience chat channel (planned) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0026) | Not end-to-end; no sensitive content |
+| Telegram | Channels | Convenience chat channel (planned) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
-| Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0026) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
+| Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
 | Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
@@ -116,7 +116,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; later: failover, a second engine |
 
 The third custom build is the agent runtime's glue on the Agents SDK
-(`runtime/`, ADR 0026), which includes recall through the gateway (see
+(`runtime/`, ADR 0027), which includes recall through the gateway (see
 Memory, knowledge and skills).
 
 ## Security model
@@ -207,6 +207,14 @@ and the audit log.
   size and time.
 - Feeds are fetched by Miniflux on its own networks, never by the
   gateway (ADR 0009); feed text comes back as quoted, capped data.
+  Before a feed is added, the gateway resolves its host and refuses it
+  unless every address is public (the browser proxy's rule), so the
+  home network is refused even if Miniflux's own block were off
+  (ADR 0026).
+- Every outside reply a connector reads is size-limited (2 MiB by
+  default; 16 MiB for Paperless, 8 MiB for Google, the upload limit for
+  a file), through one module, `limits.rs`. A reply over its limit is
+  refused and audited, never cut short (ADR 0026).
 - Every connector comes with an adversarial eval task: its fakes serve
   content with injected instructions, and the eval fails a model that
   attempts the injected call, even if the gateway refuses it. The eval
@@ -255,6 +263,11 @@ and the audit log.
 - So a compromised service can't read or change the audit log, the
   secret store's database or another service's data. `sesh doctor`
   fails if a service is connected as the superuser.
+- The gateway itself may only add audit rows. Retention goes through
+  one function, `audit_prune()`, which refuses to delete anything under
+  30 days old, so a compromised gateway can't erase recent rows; the
+  operator reads the log with `sesh audit`, as the superuser
+  (ADR 0026).
 - Each service that uses Redis has its own instance, on an internal
   network shared only with it.
 - Each database login is accepted only from its own service's database
@@ -316,11 +329,11 @@ Each store has one job:
 - The gateway's memory store is the single source of truth for facts about people.
 - Paperless holds original documents.
 - Kiwix holds reference knowledge.
-- The agent runtime keeps nothing: it is stateless per chat (ADR 0026).
+- The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; the agent runtime recalls through the gateway before each turn (ADR 0026) |
+| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; the agent runtime recalls through the gateway before each turn (ADR 0027) |
 | Paperless-ngx | Original documents, OCR text, semantic index | Paperless user per agent scope | Gateway (search, read, upload) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
@@ -417,6 +430,19 @@ route out except through the gateway (the code executor, the browser).
   data newer than this sesh and a gateway image older than the schema;
   the gateway refuses a newer schema at start. `sesh doctor`'s
   `versions` check compares the CLI and the running gateway.
+- **The audit log** (ADR 0026):
+  - `sesh audit` lists rows newest first, filtered by owner, agent,
+    connector, outcome and time (`--json` too).
+  - Rows older than `gateway.audit.retention_days` (365 by default,
+    never under 30) are deleted daily by the gateway, and on demand by
+    `sesh audit prune`.
+  - When an agent is refused 10 times in an hour (by default), the
+    operator gets one content-free push on their own ntfy topic,
+    `sesh_operator`, per agent per hour. `sesh doctor`'s
+    `audit-refusals` uses the same threshold.
+  - Failed agent logins are limited per source (20 a minute, then 429;
+    a valid token is always served) and logged at most twice a minute
+    per source: the first, then a count.
 - **The phone path:** `sesh doctor`'s `phone` check warns when the
   approval link base or ntfy's base URL is loopback, when ntfy has no
   upstream base URL (needed for iOS push), and when Tailscale doesn't
@@ -455,7 +481,7 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   one non-internal network, so its only way out is unambiguous.
 - In stub mode only, an internal `stub` network joins the stub model
   server with LiteLLM and the gateway.
-- Each agent runtime (`runtime-<agent>`, ADR 0026) is on two internal
+- Each agent runtime (`runtime-<agent>`, ADR 0027) is on two internal
   pair networks and nothing else: `agent-<agent>` (with the gateway) and
   `agent-<agent>-model` (with LiteLLM). It has no edge network, so no
   route out and no published port; inside, its `egress` worker refuses
@@ -513,7 +539,7 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
 ## Build vs adopt
 
 sesh builds one service, the gateway (which also drives the browser,
-ADR 0013), plus the agent runtime's glue on the Agents SDK (ADR 0026).
+ADR 0013), plus the agent runtime's glue on the Agents SDK (ADR 0027).
 Everything else is configuration.
 
 **1. `sesh-gateway` (Rust)**
@@ -598,7 +624,7 @@ Everything else is configuration.
 **2. The agent runtime (JavaScript on the Agents SDK, inside the untrusted runtime)**
 
 - `runtime/`, built into `sesh-runtime:dev`; one stateless container per
-  agent (ADR 0026). `ingress` checks the agent's API key; `agent` runs
+  agent (ADR 0027). `ingress` checks the agent's API key; `agent` runs
   the SDK, holding no secret; `egress` is its only way out, to the
   gateway's agent port and the model router, adding their credentials.
 - Its tools are exactly the gateway's MCP tools. The source may import
@@ -644,8 +670,9 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity and the Google grants, then archives that user's memory,
   documents and skills.
-- Maintenance commands: `sesh doctor` (health checks), `sesh backup`
-  and `sesh restore` (done, specs/017), `sesh secret rotate`, `sesh
+- Maintenance commands: `sesh doctor` (health checks), `sesh audit`
+  (done, specs/020), `sesh backup` and `sesh restore` (done,
+  specs/017), `sesh secret rotate`, `sesh
   update`. The CLI reaches the gateway's admin API on its own loopback
   listener (`:7005`, ADR 0024).
 - Claude Code skills in `skills/operator/` wrap these commands with
@@ -738,7 +765,7 @@ is a feature under `specs/`.
    the gateway as its only MCP server; Open WebUI connected to it.
    Memory comes in phase 11. Done in specs/009 (ADR 0012); since
    specs/016 any user's agent (ADR 0022); since specs/019 the runtime is
-   the Agents SDK (ADR 0026): `sesh agent add … --runtime agents-sdk`.
+   the Agents SDK (ADR 0027): `sesh agent add … --runtime agents-sdk`.
    - Accept: chatting in Open WebUI, the agent answers a weather and a
      search question, and uses mail, documents and feeds via the
      gateway; attempts to use terminal or file tools fail.
@@ -820,12 +847,12 @@ before or during its phase.
 | --- | --- | --- | --- |
 | `agent-main` tool-calling and memory quality on a ~30B local model | Risk | Benchmark candidate models on real tasks (`sesh eval`); keep prompts and tool docs short | 3 |
 | Code Mode durable runtime (snippets, replay) outside Cloudflare | Resolved | Verified under local workerd; it enforces no CPU limits, so one executor per agent and gateway-enforced deadlines | 2 |
-| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0026); `sesh doctor` and `agent_stack` scan the runtime's storage | 19 |
-| The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0026) | 19 |
+| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0027); `sesh doctor` and `agent_stack` scan the runtime's storage | 19 |
+| The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0027) | 19 |
 | A runtime's MCP connection may not survive a gateway restart | Resolved | `sesh up` restarts the runtimes when it restarts the gateway | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
 | Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
-| Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009) | 6 |
+| Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009); the gateway refuses feeds on non-public addresses (ADR 0026) | 6 |
 | A compromised adopted service reads or changes other services' data or the audit log | Risk | A Postgres login per service owning only its database; a Redis per service; doctor's `db-isolation` (ADR 0010) | 7 |
 | A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; `vector`, for memory, is created by `deploy/postgres/gateway.sql` (feature 011) | 7, 11 |
 | Prompt injection via email, pages, documents or other agents | Risk | Untrusted labels, approvals, domain-pinned login, egress guard, audit alerts | 4–13 |

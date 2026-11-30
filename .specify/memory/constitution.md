@@ -3,7 +3,7 @@ Sync Impact Report
 - Version: 2.1.0 → 2.2.0 (MINOR: a technology constraint is replaced,
   following an accepted ADR; no principle changes).
 - Modified: Technology constraints, Languages. The agent runtime is the
-  Agents SDK in workerd (feature 019, ADR 0026): JavaScript inside the
+  Agents SDK in workerd (feature 019, ADR 0027): JavaScript inside the
   untrusted runtime replaces the Python memory plugin inside the
   previous runtime (ADR 0012, superseded).
 - Added or removed sections: none. Templates: no change.
@@ -204,7 +204,7 @@ must update this constitution in the same change.
   runtime's glue on the adopted Agents SDK (JavaScript, in workerd)
   inside each agent runtime, and only the gateway-served page scripts
   inside the browser, which the gateway drives over CDP (ADR 0002, ADR
-  0004, ADR 0013, ADR 0026). Minimal dependencies;
+  0004, ADR 0013, ADR 0027). Minimal dependencies;
   anything heavier needs justification in a plan.
 - **Repository boundaries**: this repository is the project monorepo:
   code, deployment templates, operator skills, specs and decisions. It

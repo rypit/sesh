@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The npm dependencies of sesh's two untrusted JavaScript packages, the
-executor (ADR 0004) and the agent runtime (specs/019, ADR 0026), checked
+executor (ADR 0004) and the agent runtime (specs/019, ADR 0027), checked
 like cargo-deny checks the Rust ones (issue #38). Both run untrusted
 code, so their supply chain matters.
 

@@ -43,6 +43,8 @@ pub enum GErr {
     NotPermitted,
     Unavailable(String),
     Api(u16, String),
+    /// A reply over its limit (specs/020 R1).
+    TooLarge(String),
 }
 
 impl GErr {
@@ -53,6 +55,7 @@ impl GErr {
             GErr::NotPermitted => "not permitted by this Google connection".into(),
             GErr::Unavailable(why) => format!("Google is unavailable ({why})"),
             GErr::Api(s, why) => format!("Google answered {s}: {why}"),
+            GErr::TooLarge(e) => e.clone(),
         }
     }
 }
@@ -89,6 +92,8 @@ pub struct Google {
     http: reqwest::Client,
     consents: Mutex<HashMap<String, Consent>>,
     tokens: tokio::sync::Mutex<HashMap<String, (String, Instant)>>,
+    /// The most of a reply it reads (specs/020 R1).
+    reply_limit: usize,
 }
 
 impl Default for Google {
@@ -101,7 +106,16 @@ impl Default for Google {
                 .expect("http client"),
             consents: Mutex::default(),
             tokens: Default::default(),
+            reply_limit: sesh_core::ReplyLimits::default().google_bytes,
         }
+    }
+}
+
+impl Google {
+    /// The same client, reading at most `bytes` of a reply.
+    pub fn with_reply_limit(mut self, bytes: usize) -> Self {
+        self.reply_limit = bytes;
+        self
     }
 }
 
@@ -248,7 +262,9 @@ impl Google {
             .await
             .map_err(|_| "Google is unreachable.".to_string())?;
         let status = r.status();
-        let body: Value = r.json().await.unwrap_or(Value::Null);
+        let body = crate::limits::json(r, self.reply_limit, "Google")
+            .await
+            .unwrap_or(Value::Null);
         if !status.is_success() {
             return Err(format!("Google refused the sign-in ({status})."));
         }
@@ -363,7 +379,9 @@ impl Google {
             .await
             .map_err(|_| GErr::Unavailable("unreachable".into()))?;
         let status = r.status();
-        let body: Value = r.json().await.unwrap_or(Value::Null);
+        let body = crate::limits::json(r, self.reply_limit, "Google")
+            .await
+            .unwrap_or(Value::Null);
         if body["error"] == "invalid_grant" {
             // Revoked from Google's side: forget the grant (spec edge case).
             let _ = secrets.delete(&refresh_key(owner)).await;
@@ -420,7 +438,10 @@ impl Google {
             .await
             .map_err(|_| GErr::Unavailable("unreachable".into()))?;
         let status = r.status().as_u16();
-        let v: Value = r.json().await.unwrap_or(Value::Null);
+        let v = match crate::limits::json(r, self.reply_limit, "Google").await {
+            Err(e) if crate::limits::is_too_large(&e) => return Err(GErr::TooLarge(e)),
+            v => v.unwrap_or(Value::Null),
+        };
         match status {
             200..=299 => Ok(v),
             401 => {

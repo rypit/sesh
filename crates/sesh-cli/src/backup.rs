@@ -737,7 +737,8 @@ mod tests {
         pack(stage, &repacked).unwrap();
         let e = check(&d, &repacked).err().expect("refused").to_string();
         assert!(
-            e.contains("schema 2") && e.contains("install the newer sesh"),
+            e.contains(&format!("schema {}", sesh_core::SCHEMA_VERSION + 1))
+                && e.contains("install the newer sesh"),
             "{e}"
         );
     }

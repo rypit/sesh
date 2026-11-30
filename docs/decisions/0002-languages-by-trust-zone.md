@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
-- **Amended by**: ADR 0013 (no sbx browser VM; the gateway drives the browser over CDP); ADR 0026 (the agent runtime is JavaScript on the Agents SDK; no Python plugin)
+- **Amended by**: ADR 0013 (no sbx browser VM; the gateway drives the browser over CDP); ADR 0027 (the agent runtime is JavaScript on the Agents SDK; no Python plugin)
 
 ## Context
 

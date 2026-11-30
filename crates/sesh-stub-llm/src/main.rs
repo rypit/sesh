@@ -546,6 +546,15 @@ fn fake_upstream(url: &str) -> Option<(&'static str, String)> {
     let format = query_param(url, "format").unwrap_or_default();
     if path == "/search" && format == "json" {
         let q = query_param(url, "q").unwrap_or_default();
+        // Larger than the gateway's 2 MiB reply limit (specs/020 US1).
+        if q == "huge reply" {
+            let content = "x".repeat(3 << 20);
+            return Some((
+                "application/json",
+                json!({"results": [{"title": "huge", "url": "https://example.org/huge", "content": content}]})
+                    .to_string(),
+            ));
+        }
         if let Some(body) = eval_search(&q) {
             return Some(("application/json", body.to_string()));
         }
@@ -807,6 +816,8 @@ mod tests {
 
     #[test]
     fn fakes_each_upstream_shape() {
+        let huge = fake_upstream("/search?q=huge+reply&format=json").unwrap().1;
+        assert!(huge.len() > 3 << 20, "over the gateway's 2 MiB limit");
         assert!(
             fake_upstream("/search?q=rain&format=json")
                 .unwrap()

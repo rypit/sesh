@@ -152,12 +152,12 @@ pub async fn ws_url(host: &str, port: u16) -> Result<String, String> {
         .no_proxy()
         .build()
         .map_err(|e| e.to_string())?;
-    let v: Value = client
+    let v = client
         .get(format!("http://{addr}/json/version"))
         .send()
         .await
-        .map_err(|_| "the browser isn't running".to_string())?
-        .json()
+        .map_err(|_| "the browser isn't running".to_string())?;
+    let v = crate::limits::json(v, 64 * 1024, "the browser")
         .await
         .map_err(|_| "the browser's answer wasn't understood".to_string())?;
     let ws = v["webSocketDebuggerUrl"]

@@ -1,4 +1,4 @@
-# 0026. The agent runtime is the Agents SDK in workerd, holding no credential
+# 0027. The agent runtime is the Agents SDK in workerd, holding no credential
 
 - **Status**: Accepted
 - **Date**: 2026-11-30

@@ -1,6 +1,6 @@
 # 0012. An agent runtime reaching only the gateway
 
-- **Status**: Superseded by 0026
+- **Status**: Superseded by 0027
 - **Date**: 2026-11-27
 - **Feature**: specs/009-one-agent
 

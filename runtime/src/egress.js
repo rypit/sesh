@@ -1,4 +1,4 @@
-// The agent runtime's only way out (specs/019 research.md R1, ADR 0026).
+// The agent runtime's only way out (specs/019 research.md R1, ADR 0027).
 //
 // workerd sends every outbound request of the agent worker here (its
 // `globalOutbound`). Exactly two destinations are forwarded: the

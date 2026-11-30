@@ -216,7 +216,7 @@ a test helper), `deploy/` (the plugin), the ADRs (8), specs 001-003,
   runtime" where the text is about the role, "the previous agent
   runtime (ADR 0012)" where it's about that product. ADR 0012's title
   becomes "An agent runtime reaching only the gateway", with status
-  "Superseded by 0026". Technical details that only made sense for that
+  "Superseded by 0027". Technical details that only made sense for that
   product (its toolset names, its config keys) are summarised, not
   kept.
 - **The guard:** a `make check` target fails when any tracked file
@@ -228,7 +228,7 @@ a test helper), `deploy/` (the plugin), the ADRs (8), specs 001-003,
 
 ## R12. Governance
 
-- **ADR 0026** (the next free number): the new runtime and the runtime
+- **ADR 0027** (the next free number): the new runtime and the runtime
   contract; supersedes ADR 0012; amends ADR 0002 (JavaScript inside the
   untrusted runtime, no Python) and ADR 0015 (recall in the runtime).
 - **Constitution 2.2.0** (MINOR, as 1.4.0 was for a replaced technology

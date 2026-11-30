@@ -1,4 +1,4 @@
-// The agent (specs/019, ADR 0026): an Agents SDK `Agent` that answers one
+// The agent (specs/019, ADR 0027): an Agents SDK `Agent` that answers one
 // chat turn at a time. It holds no secret (research R1): its requests
 // leave through the egress worker, which adds the credentials. It is
 // stateless per chat (FR-020): the conversation comes with each request.

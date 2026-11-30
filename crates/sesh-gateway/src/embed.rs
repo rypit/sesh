@@ -53,10 +53,12 @@ impl Embedder {
         if !r.status().is_success() {
             return Err(format!("the embedding service answered {}", r.status()));
         }
-        let v: Value = r
-            .json()
-            .await
-            .map_err(|_| "the embedding service sent an unreadable reply".to_string())?;
+        let v = crate::limits::json(
+            r,
+            sesh_core::ReplyLimits::default().default_bytes,
+            "the embedding service",
+        )
+        .await?;
         parse(&v)
     }
 

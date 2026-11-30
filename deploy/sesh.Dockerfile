@@ -7,7 +7,7 @@
 #             when a script overruns its deadline (ADR 0004). It holds no
 #             secrets and its only route is the gateway.
 #   runtime   the untrusted agent runtime, one per agent with a runtime:
-#             the Agents SDK in workerd (specs/019, ADR 0026). Its only
+#             the Agents SDK in workerd (specs/019, ADR 0027). Its only
 #             routes are the gateway's agent port and the model router.
 # They share one Rust build, so the workspace's dependencies compile once.
 # Build from the repository root (or `make images`):
@@ -117,7 +117,7 @@ USER 65534:65534
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/sesh-executor-supervisor"]
 
-# The agent runtime (specs/019, ADR 0026): three workers in one workerd,
+# The agent runtime (specs/019, ADR 0027): three workers in one workerd,
 # stateless, its only way out the gateway and the model router.
 FROM workerd-base AS runtime
 COPY runtime/workerd.capnp /opt/sesh-runtime/workerd.capnp
