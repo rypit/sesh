@@ -61,10 +61,17 @@ auth-users:\n",
     for (u, h, _) in readers {
         s.push_str(&format!("  - \"{u}:{h}:user\"\n"));
     }
-    s.push_str("auth-access:\n");
-    for l in access_lines(gateway_topics, &rs) {
-        s.push_str(&l);
-        s.push('\n');
+    let lines = access_lines(gateway_topics, &rs);
+    // With no users there are no topics yet (specs/016): ntfy refuses an
+    // empty `auth-access:`, so write an empty list.
+    if lines.is_empty() {
+        s.push_str("auth-access: []\n");
+    } else {
+        s.push_str("auth-access:\n");
+        for l in lines {
+            s.push_str(&l);
+            s.push('\n');
+        }
     }
     s
 }
@@ -133,6 +140,18 @@ mod tests {
             password: pw.into(),
             topics: topics.iter().map(|t| t.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn no_users_means_an_empty_access_list() {
+        // ntfy rejects a bare `auth-access:` (a null), so a stack with no
+        // users yet must still start.
+        let y = server_yml(&[], "h", &[]);
+        assert!(y.contains("auth-access: []\n"), "{y}");
+        assert!(!y.contains("auth-access:\n"));
+        assert!(
+            server_yml(&["t".into()], "h", &[]).contains("auth-access:\n  - \"sesh-gateway:t:wo\"")
+        );
     }
 
     #[test]
