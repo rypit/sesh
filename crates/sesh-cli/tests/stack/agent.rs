@@ -315,6 +315,13 @@ pub(crate) fn agent_stack() {
             .all(|r| !r["tools"].to_string().contains("create_skill")),
         "Open WebUI's tool reached the runtime's model"
     );
+    // What the relay kept from Open WebUI so far (specs/017), for the log.
+    eprintln!(
+        "relay dropped from runtime replies: {}",
+        stack.sql(
+            "SELECT coalesce(string_agg((args_summary->>'kind') || ' x' || (args_summary->>'count'), ', '), 'nothing') FROM audit WHERE outcome = 'dropped'"
+        )
+    );
 
     // specs/016 US1 (FR-003, SC-001, SC-003): another person, or the
     // admin, naming sam's agent is refused before the runtime; audited.
