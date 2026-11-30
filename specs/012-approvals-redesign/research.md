@@ -133,7 +133,7 @@ If the audit write fails, the outcome is `unknown: couldn't record the call`, an
 
 **Alternatives**:
 - *Return the outcome to every identical call for 24 hours.* It protects against a model that re-checks in a loop, but a deliberate second send within the day is refused with "already done", and the person is never shown it.
-- *Tie the replay to the execution or the conversation.* Every turn is a new execution, so an execution id can't tell a check from a deliberate repeat. No conversation id reaches the gateway (the chat relay passes only the signed user; Hermes keeps one MCP connection).
+- *Tie the replay to the execution or the conversation.* Every turn is a new execution, so an execution id can't tell a check from a deliberate repeat. No conversation id reaches the gateway (the chat relay passes only the signed user; the runtime keeps one MCP connection).
 
 ## R8. Keeping an undelivered outcome, and erasing
 

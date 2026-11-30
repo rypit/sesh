@@ -2,12 +2,12 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
-- **Amended by**: ADR 0013 (no sbx browser VM; the gateway drives the browser over CDP)
+- **Amended by**: ADR 0013 (no sbx browser VM; the gateway drives the browser over CDP); ADR 0026 (the agent runtime is JavaScript on the Agents SDK; no Python plugin)
 
 ## Context
 
 sesh writes or configures five pieces of code: the gateway, the admin
-CLI, the script executor, a Hermes memory plugin and a browser
+CLI, the script executor, a memory plugin in the agent runtime and a browser
 controller. The gateway is the one long-running process that holds every
 agent's tokens, reads the secret store and fills logins. The executor
 runs model-written scripts and is untrusted (ADR 0004).
@@ -19,7 +19,7 @@ runs model-written scripts and is untrusted (ADR 0004).
 | sesh-gateway | trusted control plane | **Rust** |
 | sesh admin CLI, shared types | operator's host account | **Rust** |
 | executor | workerd, one per agent (no network, no secrets) | JavaScript: the adopted `@cloudflare/codemode` runtime plus thin connector stubs that forward every call to the gateway |
-| hermes-memory-sesh | inside Hermes | Python (Hermes plugin interface) |
+| the runtime's memory plugin | inside the agent runtime | Python (the agent runtime plugin interface) |
 | sesh-browser | inside the sbx browser VM | adopt an existing controller; else TypeScript + Playwright |
 
 Rule: trusted-plane code is Rust (stable, toolchain pinned, `unsafe`

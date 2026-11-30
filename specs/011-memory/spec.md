@@ -129,5 +129,5 @@ Text an attacker plants (from an email, a web page, a document) might get saved 
 - **Store**: a table in the gateway's database with pgvector (already in the Postgres image); the migration creates the `vector` extension as the superuser.
 - **Model**: `intfloat/multilingual-e5-small` (118M parameters, 384 dimensions, MIT, about 100 languages), served by Hugging Face text-embeddings-inference on CPU, baked into a sesh-built image so nothing is downloaded at runtime.
 - **No automatic extraction**: agents save facts deliberately with `remember`; extracting facts from chats automatically is later work.
-- **The runtime's own memory files** (Hermes `MEMORY.md`, `USER.md`) stay off; skills come with 012.
+- **The runtime's own memory files** (`MEMORY.md`, `USER.md`) stay off; skills come with 012.
 - **A memory page for each person** comes with 012 (it needs Open WebUI users mapped to sesh users); until then, the operator CLI.

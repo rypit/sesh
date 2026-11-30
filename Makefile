@@ -6,7 +6,7 @@ COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/co
 
 .PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data stack-test images
 
-check: fmt clippy test deny npm-check diagram compose-config no-instance-data
+check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime
 
 fmt:
 	cargo fmt --all --check
@@ -41,6 +41,13 @@ compose-config:
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
+
+# specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0026
+# replaced, is named nowhere in the repository. The pattern's character
+# class keeps this file from matching itself.
+no-old-runtime:
+	@if git ls-files -z | xargs -0 grep -il 'herm[e]s' --; then \
+	  echo "the files above name the previous agent runtime; say \"the agent runtime\" (specs/019 FR-017)" >&2; exit 1; fi
 
 # Fails if instance data (secrets or rendered config) is ever committed (ADR 0003).
 no-instance-data:

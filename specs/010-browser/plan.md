@@ -84,7 +84,7 @@ crates/sesh-gateway/src/browser/live.rs     grants, live pages, screencast and i
 crates/sesh-gateway/src/browser/totp.rs     TOTP
 crates/sesh-gateway/src/relay.rs            chat listener: forward to the runtime, add the embed, check the user JWT
 crates/sesh-gateway/src/listen.rs           chat and egress listeners' bindings
-crates/sesh-cli/src/up.rs, layout.rs, hermes.rs, doctor.rs   browser service, networks, Open WebUI → gateway
+crates/sesh-cli/src/up.rs, layout.rs, the runtime module, doctor.rs   browser service, networks, Open WebUI → gateway
 crates/sesh-stub-llm/src/fake_sites.rs      fake sites
 deploy/browser.Dockerfile, deploy/compose.yaml, deploy/postgres/gateway.sql
 docs/decisions/0013-browser.md, 0014-chat-relay-live-view.md

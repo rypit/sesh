@@ -50,10 +50,10 @@ description: "Task list for feature 011: memory"
 
 ## Phase 4: US1 — automatic recall in chats (P1)
 
-- [x] T010 `deploy/hermes/plugins/sesh_memory/__init__.py`:
+- [x] T010 the recall plugin (replaced by the runtime's own recall in specs/019):
   - the provider: `prefetch` calls the gateway, a 3 s budget, skips trivial messages, an untrusted block;
-  - Hermes config: `memory.provider: sesh_memory`, built-in memory off;
-  - the mount, read-only, in `hermes.rs`.
+  - the runtime's config: `memory.provider: sesh_memory`, built-in memory off;
+  - the mount, read-only, in the runtime module.
 
   Unit-tested with the stack's Python inside the runtime image.
 - [x] T011 Stack test part 2 (with the runtime and `STUB_SCRIPT=agent`):

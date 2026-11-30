@@ -4,6 +4,7 @@
 - **Date**: 2026-11-28
 - **Feature**: specs/011-memory
 - **Supersedes / Amends**: ADR 0001 and ADR 0005 (Mem0 as the memory store)
+- **Amended by**: ADR 0026 (automatic recall moves into the agent runtime itself, with the same call and block)
 
 ## Context
 
@@ -25,7 +26,7 @@ The household decided on 2026-11-28:
 2. **Embeddings come from a small CPU container**: Hugging Face text-embeddings-inference with `multilingual-e5-small`, baked into a sesh-built image.
    - It sits on one internal network shared only with the gateway, with no route out.
    - In stub mode the gateway uses the stub's deterministic embeddings.
-3. **Automatic recall comes from a Hermes memory provider plugin** (Python, inside the untrusted runtime, mounted read-only). It calls only the gateway, with the agent's own token, and always presents facts as untrusted data. Saving and forgetting go through code mode like every other call.
+3. **Automatic recall comes from a memory provider plugin in the agent runtime** (Python, inside the untrusted runtime, mounted read-only). It calls only the gateway, with the agent's own token, and always presents facts as untrusted data. Saving and forgetting go through code mode like every other call.
 4. **A personal agent's writes to the Household's memory are gated.**
 
 ## Alternatives

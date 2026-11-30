@@ -88,4 +88,4 @@ counts the executor as untrusted.
 - Whether `@cloudflare/codemode`'s experimental API is stable enough to
   pin; it is at 0.5.x.
 - How the gateway's MCP surface maps onto `runtime.execute` /
-  `runtime.search` / `runtime.describe` for Hermes.
+  `runtime.search` / `runtime.describe` for the agent runtime.

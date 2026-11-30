@@ -249,7 +249,7 @@ the project's check and stack-test commands: they pass using the stub.
   secret store.
 - Open WebUI's first account is the admin; further accounts are created
   by the admin, so open sign-up stays off.
-- Embedding models, agents (Hermes), the gateway and all resources are
+- Embedding models, agents (the agent runtime), the gateway and all resources are
   later phases; Postgres and Redis serve Open WebUI now and later
   components afterwards.
 - Container images are pinned by version (and digest where available);

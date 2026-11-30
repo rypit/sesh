@@ -12,7 +12,7 @@
 
 ### User Story 1 - An agent gets work done by writing one script (Priority: P1)
 
-An agent (a test client standing in for Hermes) connects to the gateway
+An agent (a test client standing in for the agent runtime) connects to the gateway
 with its own token, looks up which connectors it has, and runs one short
 script that searches the web and checks the weather, getting both results
 back in one step.
@@ -260,7 +260,7 @@ it, remove the agent, and see its token refused.
 
 ## Assumptions
 
-- A test client speaking the agent tool protocol stands in for Hermes,
+- A test client speaking the agent tool protocol stands in for the agent runtime,
   which arrives in Phase 4 (one agent end to end).
 - Agents are defined in operator configuration for now; full per-user
   provisioning (`sesh user add`) is Phase 8.

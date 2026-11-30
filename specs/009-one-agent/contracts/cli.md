@@ -1,22 +1,22 @@
 # CLI contract: One agent end to end
 
-## `sesh agent add <name> --connectors … --owner <owner> --runtime hermes`
+## `sesh agent add <name> --connectors … --owner <owner> --runtime <runtime>`
 
-New flag `--runtime hermes`. Without it, the agent is an identity only,
+New flag `--runtime <runtime>`. Without it, the agent is an identity only,
 as today. With it, also creates the agent's API key in `secrets.env`.
 
 Output (one more line):
 
 ```
 added agent household-agent (owner household; connectors search, geo, mail, calendar, contacts, docs, feeds)
-it will run as a hermes agent after the next `sesh up`
+it will run as an agent with a runtime after the next `sesh up`
 ```
 
-Errors: an unknown runtime → `unknown runtime "x"; the only one is hermes`.
+Errors: an unknown runtime → `unknown runtime "x"; the only one is <runtime>`.
 
 ## `sesh agent list`
 
-A fourth column: the runtime (`hermes` or `-`).
+A fourth column: the runtime (its name, or `-`).
 
 ## `sesh up`
 
@@ -24,7 +24,7 @@ For each agent with a runtime, it:
 1. creates or updates its router key (aliases only);
 2. writes `agents/<name>/config.yaml` and `agents/<name>.env` (0600),
    only when they changed;
-3. adds `hermes-<name>`, its volume and its three networks to the
+3. adds `runtime-<name>`, its volume and its three networks to the
    generated overlay; adds the gateway's alias and `agent_listen`;
    adds the connection to Open WebUI;
 4. starts it after the gateway and LiteLLM, and Open WebUI after it.
@@ -33,7 +33,7 @@ New lines:
 
 ```
 created household-agent's router key (limited to the aliases)
-agent household-agent is up (hermes, tools: the gateway's only)
+agent household-agent is up (<runtime>, tools: the gateway's only)
 ```
 
 A removed agent's router key is deleted from LiteLLM:

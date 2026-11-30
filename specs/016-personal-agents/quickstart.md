@@ -8,8 +8,8 @@
    ```
 3. **Give each one an agent:**
    ```
-   sesh agent add ana-bot --owner ana --connectors mail,docs,browser --runtime hermes
-   sesh agent add ben-bot --owner ben --connectors search --runtime hermes
+   sesh agent add ana-bot --owner ana --connectors mail,docs,browser --runtime <runtime>
+   sesh agent add ben-bot --owner ben --connectors search --runtime <runtime>
    sesh up
    ```
    `sesh up` finds each account, and shows each agent only to its owner.

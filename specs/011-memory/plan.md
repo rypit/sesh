@@ -6,7 +6,7 @@
 
 - **`memory` connector** in the gateway: `remember`, `recall` and `forget`, with the owner taken from the token. Memories live in a `memories` table in the gateway's database (pgvector and full-text), searched by reciprocal rank fusion (research.md R1–R3).
 - **Embeddings** come from a text-embeddings-inference CPU container running `multilingual-e5-small`, baked into a sesh-built image. It sits on an `embed` pair network with the gateway. Stub mode uses the stub's deterministic embeddings (R4).
-- **Automatic recall** comes from a Hermes memory provider plugin. It is mounted read-only into each agent runtime and calls only the gateway (R5).
+- **Automatic recall** comes from a memory provider plugin in the agent runtime. It is mounted read-only into each agent runtime and calls only the gateway (R5).
 - **Household writes** from personal agents are gated (R6).
 - **Operator CLI**: `sesh memory list|forget`. Doctor gains `memory`.
 - **ADR 0015**, the architecture text (Mem0 replaced) and the diagram.
@@ -50,8 +50,8 @@ crates/sesh-gateway/src/connectors/memory.rs   connector, store, fusion, dedup
 crates/sesh-gateway/src/embed.rs               the embedding client (TEI or the stub)
 deploy/postgres/gateway.sql                    vector extension, memories table
 deploy/embed.Dockerfile                        TEI + baked model
-deploy/hermes/plugins/sesh_memory/__init__.py  the recall plugin
-crates/sesh-cli/src/{up,hermes,layout,doctor,memory,main}.rs
+the recall plugin (replaced in specs/019)  the recall plugin
+crates/sesh-cli/src/{up,runtime,layout,doctor,memory,main}.rs
 crates/sesh-stub-llm/src/main.rs               /v1/embeddings (stub)
 crates/sesh-cli/tests/stack.rs                 memory_stack
 docs/decisions/0015-memory.md

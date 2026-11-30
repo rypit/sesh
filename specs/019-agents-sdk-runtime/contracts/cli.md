@@ -22,9 +22,12 @@ Passes with: `<n> agent runtime(s) healthy, no credential stored, tools: the gat
 
 Fails, one line per problem, naming the agent:
 - `<agent> isn't running` / `<agent> is <state> <health>`;
-- `<agent>'s service isn't the one sesh writes` (fix: `sesh up`);
 - `<agent> has a credential in its stored data` (fix: restart it with
   `sesh up`, and report it: the runtime must never write one);
+- `<agent>'s credentials aren't set` (fix: `sesh up`);
 - `can't check <agent>'s stored data`.
+
+The scan runs inside the runtime's container: it expands the values from
+the container's own environment and searches `/data` and `/tmp` for each.
 
 No value is ever printed.

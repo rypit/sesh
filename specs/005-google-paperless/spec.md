@@ -324,7 +324,7 @@ contents instead of filing by reference.
 ## Assumptions
 
 - **Users:** in this phase they are records the operator creates (a
-  name, and an approval topic each). Open WebUI accounts, Hermes profiles
+  name, and an approval topic each). Open WebUI accounts, agent runtime profiles
   and `sesh user add` doing everything at once come in later phases.
   `sesh agent add` gains an owner.
 - **Approval channels:** each user has their own ntfy topic, which

@@ -96,9 +96,9 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0025) |
-| Telegram | Channels | Convenience chat channel | Telegram bot per agent | Hermes gateway | Not end-to-end; no sensitive content |
+| Telegram | Channels | Convenience chat channel (planned) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0026) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
-| Hermes | Agents | Agent runtime for each user's agents | Hermes Agent | Container per profile | Built-in terminal, file and web tools off; gateway is the only MCP tool; skills in git |
+| Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0026) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
 | Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
@@ -115,9 +115,9 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | embed | Inference | Embeddings for memory | text-embeddings-inference (CPU) with `intfloat/multilingual-e5-small`, baked into the image | Container | On the internal `embed` network with the gateway only; no outbound access; never swapped without re-embedding; stub mode uses the stub's embeddings |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; later: failover, a second engine |
 
-The third custom build is the Hermes memory provider plugin, which
-routes Hermes memory through the gateway (see Memory, knowledge and
-skills).
+The third custom build is the agent runtime's glue on the Agents SDK
+(`runtime/`, ADR 0026), which includes recall through the gateway (see
+Memory, knowledge and skills).
 
 ## Security model
 
@@ -316,16 +316,14 @@ Each store has one job:
 - The gateway's memory store is the single source of truth for facts about people.
 - Paperless holds original documents.
 - Kiwix holds reference knowledge.
-- Hermes keeps only skills and the agent's working notes.
+- The agent runtime keeps nothing: it is stateless per chat (ADR 0026).
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; Hermes memory provider plugin → gateway (recall before each turn) |
+| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; the agent runtime recalls through the gateway before each turn (ADR 0026) |
 | Paperless-ngx | Original documents, OCR text, semantic index | Paperless user per agent scope | Gateway (search, read, upload) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
-| Hermes `USER.md` | Basics per user (name, time zone, reply style) | Per profile | Hermes only; maintained by people, read-only to the agent |
-| Hermes `MEMORY.md` | Agent working notes, no facts about people | Per profile | Hermes only; off (Hermes's built-in memory is disabled) |
-| Hermes skills | Self-learned procedures | Per profile | Hermes only |
+| Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
 
 **Memory store** (ADR 0015 replaced Mem0)
 
@@ -370,7 +368,7 @@ route out except through the gateway (the code executor, the browser).
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, Hermes (container per agent with a runtime, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, embed, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, embed, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -457,10 +455,11 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   one non-internal network, so its only way out is unambiguous.
 - In stub mode only, an internal `stub` network joins the stub model
   server with LiteLLM and the gateway.
-- Each agent runtime (`hermes-<agent>`, ADR 0012) is on two internal
+- Each agent runtime (`runtime-<agent>`, ADR 0026) is on two internal
   pair networks and nothing else: `agent-<agent>` (with the gateway) and
   `agent-<agent>-model` (with LiteLLM). It has no edge network, so no
-  route out and no published port. Open WebUI reaches it only through
+  route out and no published port; inside, its `egress` worker refuses
+  any host but the gateway and the model router. Open WebUI reaches it only through
   the gateway's chat listener, on the `chat` pair network (ADR 0014),
   which forwards a chat only from the agent's owner (ADR 0022).
 - The embedding service (`embed`, ADR 0015) is on one internal pair
@@ -514,8 +513,8 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
 ## Build vs adopt
 
 sesh builds one service, the gateway (which also drives the browser,
-ADR 0013), plus a Hermes memory plugin. Everything else is
-configuration.
+ADR 0013), plus the agent runtime's glue on the Agents SDK (ADR 0026).
+Everything else is configuration.
 
 **1. `sesh-gateway` (Rust)**
 
@@ -596,15 +595,18 @@ configuration.
   runs under local workerd and is adopted inside the executor. The
   gateway still enforces approvals itself.
 
-**2. `sesh_memory` (Python, inside the untrusted agent runtime)**
+**2. The agent runtime (JavaScript on the Agents SDK, inside the untrusted runtime)**
 
-- A Hermes memory provider plugin (`deploy/hermes/plugins/sesh_memory`,
-  mounted read-only) that calls the gateway's `memory` connector with the
-  agent's token.
-- It recalls related facts before each turn, inside a block marked as
-  untrusted. It offers no tools and writes nothing: agents save and
-  forget through the `memory` connector, so writes are gated and audited
-  like every other call (ADR 0015).
+- `runtime/`, built into `sesh-runtime:dev`; one stateless container per
+  agent (ADR 0026). `ingress` checks the agent's API key; `agent` runs
+  the SDK, holding no secret; `egress` is its only way out, to the
+  gateway's agent port and the model router, adding their credentials.
+- Its tools are exactly the gateway's MCP tools. The source may import
+  only an allowlist, and the build refuses the SDK's optional modules.
+- It recalls related facts before each turn through the gateway's
+  `memory` connector, inside a block marked as untrusted. Saving and
+  forgetting go through the `memory` connector, gated and audited like
+  every other call (ADR 0015).
 
 **3. The browser driver, inside the gateway (ADR 0013)**
 
@@ -620,7 +622,7 @@ configuration.
   - the live view and takeover (screencast and input), served into the
     Open WebUI message through the chat relay (ADR 0014).
 
-**Adopted as-is (configure only):** Open WebUI, Hermes, an
+**Adopted as-is (configure only):** Open WebUI, the Agents SDK, an
 OpenAI-compatible inference server, LiteLLM, Infisical, ntfy, text-embeddings-inference,
 Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 
@@ -630,7 +632,7 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   agent token can call it.
 - `sesh user add <name>` provisions a user end to end:
   - an Open WebUI account and model access;
-  - a Hermes profile container, from a template;
+  - an agent runtime container;
   - a gateway token and agent record;
   - an Infisical project and machine identity;
   - a memory owner and a Paperless user;
@@ -732,11 +734,11 @@ is a feature under `specs/`.
        superuser over any network;
      - `sesh doctor` fails when a service is on a network outside its
        row.
-9. **One agent end to end:** one Hermes profile in a container, with
-   built-in tools off and the gateway as its only MCP server; Open WebUI
-   connected to it. Memory comes in phase 11. Done in specs/009
-   (ADR 0012): `sesh agent add … --runtime hermes`; since specs/016 any
-   user's agent (ADR 0022).
+9. **One agent end to end:** one agent runtime in a container, with
+   the gateway as its only MCP server; Open WebUI connected to it.
+   Memory comes in phase 11. Done in specs/009 (ADR 0012); since
+   specs/016 any user's agent (ADR 0022); since specs/019 the runtime is
+   the Agents SDK (ADR 0026): `sesh agent add … --runtime agents-sdk`.
    - Accept: chatting in Open WebUI, the agent answers a weather and a
      search question, and uses mail, documents and feeds via the
      gateway; attempts to use terminal or file tools fail.
@@ -818,9 +820,9 @@ before or during its phase.
 | --- | --- | --- | --- |
 | `agent-main` tool-calling and memory quality on a ~30B local model | Risk | Benchmark candidate models on real tasks (`sesh eval`); keep prompts and tool docs short | 3 |
 | Code Mode durable runtime (snippets, replay) outside Cloudflare | Resolved | Verified under local workerd; it enforces no CPU limits, so one executor per agent and gateway-enforced deadlines | 2 |
-| Hermes skill writing still works with file and terminal tools off | Open question | Phase 9 runs Hermes with every built-in toolset off, skills included (specs/009 research.md R12); verify the skills tool writes only inside the profile's skills folder before turning it on | 12 |
-| Hermes memory provider interface fits a gateway-backed plugin | Resolved | The plugin implements Hermes's `MemoryProvider` (prefetch only, no tools) and calls the `memory` connector (specs/011 research.md R5) | 11 |
-| Hermes hides MCP tools behind its tool-search bridge, and parks an MCP server it can't reach at start | Resolved | `tools.tool_search.enabled: off`; the runtime starts after the gateway is healthy and is restarted with it (specs/009 R12) | 9 |
+| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0026); `sesh doctor` and `agent_stack` scan the runtime's storage | 19 |
+| The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0026) | 19 |
+| A runtime's MCP connection may not survive a gateway restart | Resolved | `sesh up` restarts the runtimes when it restarts the gateway | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
 | Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
 | Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009) | 6 |
@@ -844,9 +846,7 @@ before or during its phase.
 - [oMLX](https://github.com/jundot/omlx)
 - [Open WebUI: MCP](https://docs.openwebui.com/features/mcp)
 - [Open WebUI: Memory](https://docs.openwebui.com/features/chat-conversations/memory)
-- [Hermes Agent: Open WebUI integration](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/messaging/open-webui)
-- [Hermes Agent: memory providers](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory-providers)
-- [Hermes Agent: A2A](https://hermes-agent.nousresearch.com/docs/user-guide/messaging/a2a)
+- [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
 - [Mem0 (PyPI)](https://pypi.org/project/mem0ai/2.0.0/) (considered for memory; replaced by the gateway's store, ADR 0015)
 - [Infisical](https://github.com/Infisical/infisical)
 - [ntfy](https://github.com/binwiederhier/ntfy) · [ntfy docs](https://docs.ntfy.sh)

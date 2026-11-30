@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Agents SDK runtime (Hermes removed)
+# Specification Quality Checklist: Agents SDK runtime (the previous runtime removed)
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-11-30
@@ -37,5 +37,5 @@
   specs. How the egress part, the build check and the shims are built
   is left to the plan (the spike in `docs/research/agents-sdk-runtime.md`
   shows one way).
-- Clarified 2026-11-30: no real-model comparison with Hermes; the
+- Clarified 2026-11-30: no real-model comparison with the previous runtime; the
   runtime is stateless per chat (spec Clarifications, FR-020).

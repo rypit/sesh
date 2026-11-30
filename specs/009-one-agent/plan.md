@@ -6,8 +6,8 @@
 
 ## Summary
 
-- **The runtime:** Hermes Agent's official image, pinned (research.md
-  R1), one container per agent with a runtime (`hermes-<name>`).
+- **The runtime:** the runtime's official image, pinned (research.md
+  R1), one container per agent with a runtime (`runtime-<name>`).
 - **Tools:** only the gateway's. `platform_toolsets.api_server:
   [mcp-sesh]`, and every built-in toolset in `agent.disabled_toolsets`
   (R2). The doctor and the stack test check the runtime's resolved
@@ -26,7 +26,7 @@
 - **Credentials:** a per-agent env file (0600) with the gateway token,
   the router key and the API key; nothing in the Compose files (R7).
   `config.yaml` mounted read-only (R8).
-- **CLI:** `sesh agent add … --runtime hermes`; `sesh up` generates the
+- **CLI:** `sesh agent add … --runtime <runtime>`; `sesh up` generates the
   runtime, its networks and keys; `sesh doctor` gains `agent-runtimes`.
 - **Tests:** `agent_stack` drives a scripted conversation (the stub's
   `STUB_SCRIPT=agent`, R10) through Open WebUI and the runtime to the
@@ -37,13 +37,13 @@
 ## Technical Context
 
 **Language/Version**: Rust 1.97 (ADR 0002), with
-`#![forbid(unsafe_code)]`; Compose YAML; Hermes's YAML config generated
+`#![forbid(unsafe_code)]`; Compose YAML; the runtime's YAML config generated
 by sesh.
 
-**Primary Dependencies**: Hermes Agent v0.23.4 (new adopted
+**Primary Dependencies**: the agent runtime, v0.23.4 (new adopted
 component). No new Rust crates.
 
-**Storage**: one named volume per agent (`hermes-<name>-data`).
+**Storage**: one named volume per agent (`runtime-<name> data`).
 
 **Testing**:
 - `cargo test`: the config renderer (toolsets off, MCP only, model),
@@ -82,7 +82,7 @@ design is per agent.
 | V. Approvals | Unchanged: `mail.send` is gated in the gateway; the test checks it through the runtime. |
 | VI. Agent content is data | The runtime's config is written by sesh and mounted read-only; nothing it writes is read back as configuration. |
 | VII. Local-first | The runtime has no route out; inference is the household's own via LiteLLM. Its vendor's hosted services are unreachable. |
-| VIII. Adopt before build | Hermes is adopted, unmodified, from its official image. It is reached through one module, `crates/sesh-cli/src/hermes.rs` (AGENTS.md). |
+| VIII. Adopt before build | The runtime is adopted, unmodified, from its official image. It is reached through one module, the runtime module (`crates/sesh-cli/src/runtime.rs` since specs/019) (AGENTS.md). |
 | IX. Swappable inference | The runtime uses the `agent-main` alias, never a model name. |
 | X. Every guarantee is executable | Each guarantee (tools, reachability, credentials, approval) has a stack or unit test, written failing first. |
 
@@ -93,8 +93,8 @@ Passes. A new adopted component and a listener change: ADR 0012.
 ```text
 crates/sesh-core/src/lib.rs           Agent.runtime
 crates/sesh-cli/src/agent.rs          --runtime, API key
-crates/sesh-cli/src/hermes.rs         new: config.yaml, env file, service block
-crates/sesh-cli/src/hermes/toolsets.txt  the built-in toolsets reference
+crates/sesh-cli/src/runtime.rs         new: config.yaml, env file, service block
+crates/sesh-cli/src/<runtime>/toolsets.txt  the built-in toolsets reference (removed in specs/019)
 crates/sesh-cli/src/up.rs             overlay, router keys, Open WebUI connections, agent_listen
 crates/sesh-cli/src/layout.rs         agent networks
 crates/sesh-cli/src/doctor.rs         agent-runtimes

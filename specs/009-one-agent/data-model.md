@@ -8,7 +8,7 @@
 | `owner` | string | as today (`household` in this feature) |
 | `connectors` | list | as today |
 | `token_sha256` | string | as today |
-| `runtime` | optional string | new: `"hermes"`, or absent for an identity-only agent (tests, the eval) |
+| `runtime` | optional string | new: the runtime's name, or absent for an identity-only agent (tests, the eval) |
 
 The gateway ignores `runtime`; it is read by `sesh up` and the doctor.
 
@@ -16,10 +16,10 @@ The gateway ignores `runtime`; it is read by `sesh up` and the doctor.
 
 | Item | Value |
 |---|---|
-| Service | `hermes-<name>` |
+| Service | `runtime-<name>` |
 | Image | R1's pin |
 | Networks | `agent-<name>`, `agent-<name>-model`, `agent-<name>-chat` (all internal) |
-| State | named volume `hermes-<name>-data` at `/opt/data` |
+| State | named volume `runtime-<name> data` at `/opt/data` |
 | Config | `$SESH_DATA_DIR/agents/<name>/config.yaml` → `/opt/data/config.yaml:ro` |
 | Credentials | `$SESH_DATA_DIR/agents/<name>.env` (0600) as `env_file` |
 | Listens | `:8642` |
@@ -29,13 +29,13 @@ The gateway ignores `runtime`; it is read by `sesh up` and the doctor.
 
 `layout.rs` gains `agent_nets(name) -> Vec<DynNet>` returning the three
 networks above with their members, and `matrix_with(stub, agents)`,
-which adds the runtime's listener (`hermes-<name>`, 8642), its used
+which adds the runtime's listener (`runtime-<name>`, 8642), its used
 paths and the gateway's `:7000` on `agent-<name>` only.
 
 Used paths per agent:
-- `hermes-<name>` → `gateway:7000` (on `agent-<name>`)
-- `hermes-<name>` → `litellm:4000`
-- `open-webui` → `hermes-<name>:8642`
+- `runtime-<name>` → `gateway:7000` (on `agent-<name>`)
+- `runtime-<name>` → `litellm:4000`
+- `open-webui` → `runtime-<name>:8642`
 
 ## Gateway settings (`gateway.toml`, extended)
 

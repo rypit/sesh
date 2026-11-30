@@ -31,6 +31,6 @@
 
 ## Notes
 
-- The runtime (Hermes Agent), Open WebUI and the model alias are named
+- The agent runtime, Open WebUI and the model alias are named
   because the architecture and earlier features already fixed them;
   they are adopted components, not implementation choices made here.

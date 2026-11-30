@@ -15,16 +15,16 @@ description: "Task list for feature 009: one agent end to end"
 ## Phase 1: Setup
 
 - [x] T001 [P] ADR `docs/decisions/0012-agent-runtime.md` (accepted): the runtime, the tools, the networks, the listener change, the credentials (research.md R1–R9).
-- [x] T002 [P] Pin the image in `crates/sesh-cli/src/hermes.rs` (`HERMES_IMAGE`, research.md R1) (`IMAGE`); Compose pulls it, in CI too.
+- [x] T002 [P] Pin the image in the runtime module (`crates/sesh-cli/src/runtime.rs` since specs/019) (research.md R1) (`IMAGE`); Compose pulls it, in CI too.
 
 ---
 
 ## Phase 2: Foundational
 
 - [x] T003 `Agent.runtime: Option<String>` (`#[serde(default, skip_serializing_if)]`) in `crates/sesh-core/src/lib.rs`; a unit test that an old `agents.toml` still loads and the gateway ignores the field.
-- [x] T004 Unit tests, then `crates/sesh-cli/src/agent.rs`: `--runtime hermes` (unknown runtime → error per contracts/cli.md); creates `AGENT_<NAME>_API_KEY` in `secrets.env`; `remove` deletes it and the router key's secret; `list` shows the runtime. Wire the flag in `main.rs`.
-- [x] T005 Unit tests, then `crates/sesh-cli/src/hermes.rs`:
-  - `config_yaml(agent)`: `platform_toolsets.api_server: [mcp-sesh]`; `agent.disabled_toolsets` = every name in `hermes/toolsets.txt`; `mcp_servers.sesh` with `http://gateway:7000/mcp` and `Authorization: Bearer ${SESH_GATEWAY_TOKEN}`; the model (`custom`, `http://litellm:4000/v1`, `agent-main`, `${SESH_ROUTER_KEY}`) and every auxiliary task on `main`; memory off. Tests: no secret value in it; every built-in toolset disabled; `mcp-sesh` is the only platform toolset.
+- [x] T004 Unit tests, then `crates/sesh-cli/src/agent.rs`: `--runtime <runtime>` (unknown runtime → error per contracts/cli.md); creates `AGENT_<NAME>_API_KEY` in `secrets.env`; `remove` deletes it and the router key's secret; `list` shows the runtime. Wire the flag in `main.rs`.
+- [x] T005 Unit tests, then the runtime module (`crates/sesh-cli/src/runtime.rs` since specs/019):
+  - `config_yaml(agent)`: `platform_toolsets.api_server: [mcp-sesh]`; `agent.disabled_toolsets` = every name in the toolset reference list; `mcp_servers.sesh` with `http://gateway:7000/mcp` and `Authorization: Bearer ${SESH_GATEWAY_TOKEN}`; the model (`custom`, `http://litellm:4000/v1`, `agent-main`, `${SESH_ROUTER_KEY}`) and every auxiliary task on `main`; memory off. Tests: no secret value in it; every built-in toolset disabled; `mcp-sesh` is the only platform toolset.
   - `env_file(token, router_key, api_key)`: the three variables, written 0600.
   - `service(agent)`: the Compose block per data-model.md (image, `env_file`, volume, read-only config mount, three networks, `API_SERVER_*` settings without values, healthcheck on `/health`, hardening per R9).
 - [x] T006 Unit tests, then `crates/sesh-cli/src/layout.rs`: `agent_nets(name)` and `matrix_with(stub, agents)` (data-model.md); the rules hold with agents (each agent network is a pair, internal; the runtime has no non-internal network; `gateway:7000` reachable only from the agent's own runtime; `gateway:7002` from none).
@@ -36,7 +36,7 @@ description: "Task list for feature 009: one agent end to end"
 Written first: it's the safety guarantee, and its tests define the wiring the other stories use.
 
 - [x] T007 [US3] Unit tests, then `crates/sesh-gateway/src/listen.rs` and `main.rs`: `agent_listen` in the gateway settings; each alias resolved (retrying for up to 30 s) and `:7000` bound on its address; an unresolvable alias is a start-up error; the addresses never include `0.0.0.0`; `:7002` unchanged.
-- [x] T008 [US3] Unit tests, then `crates/sesh-cli/src/up.rs` `generated_overlay`: for an agent with a runtime, the `hermes-<name>` service, the volume, the three networks; the gateway joins `agent-<name>` with the alias `gateway-agent-<name>` (map syntax, merged with the existing list); LiteLLM joins `agent-<name>-model`; Open WebUI joins `agent-<name>-chat`. An agent without a runtime gets none of this. `gateway.toml`'s `agent_listen` lists the aliases.
+- [x] T008 [US3] Unit tests, then `crates/sesh-cli/src/up.rs` `generated_overlay`: for an agent with a runtime, the `runtime-<name>` service, the volume, the three networks; the gateway joins `agent-<name>` with the alias `gateway-agent-<name>` (map syntax, merged with the existing list); LiteLLM joins `agent-<name>-model`; Open WebUI joins `agent-<name>-chat`. An agent without a runtime gets none of this. `gateway.toml`'s `agent_listen` lists the aliases.
 - [x] T009 [US3] Stack test (written first) `agent_stack` part 1 in `crates/sesh-cli/tests/stack.rs`, stub mode with `STUB_SCRIPT=agent` and the Household agent with a runtime:
   - the stub's recorded requests from the runtime offer only tools ending in `search` or `execute` (SC-002);
   - `[agent:terminal]`: no command runs (the reply says the tool isn't available) and the audit log has no new entry;
@@ -69,7 +69,7 @@ Written first: it's the safety guarantee, and its tests define the wiring the ot
 
 ## Phase 7: Polish
 
-- [x] T017 [P] Architecture doc (the runtime, its networks, the listener rule, phase 9 done) and `diagram.jsx` + `docs/architecture.svg` (Hermes per agent, its three links); README status; AGENTS.md (the runtime flag).
+- [x] T017 [P] Architecture doc (the runtime, its networks, the listener rule, phase 9 done) and `diagram.jsx` + `docs/architecture.svg` (the agent runtime per agent, its three links); README status; AGENTS.md (the runtime flag).
 - [x] T018 [P] `.github/workflows/ci.yml`: `agent_stack` in its own stack group.
 - [x] T019 Record CI results and any deviations (R8's read-only config, R9's hardening) in `research.md`.
 
