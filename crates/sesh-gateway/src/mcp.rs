@@ -5,7 +5,7 @@
 use crate::auth::AgentName;
 use crate::capability::new_execution_id;
 use crate::executor::{self, GRACE, Outcome};
-use crate::{Gateway, schema};
+use crate::{Gateway, approvals, schema};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -134,7 +134,13 @@ fn text(s: String, is_error: bool) -> CallToolResponse {
 }
 
 impl Tools {
-    pub async fn execute(&self, agent_name: &str, code: &str) -> (bool, String) {
+    pub async fn execute(
+        &self,
+        agent_name: &str,
+        code: &str,
+        cancelled: impl std::future::Future<Output = ()>,
+        courtesy: &impl Courtesy,
+    ) -> (bool, String) {
         let gw = &self.gw;
         let Some(agent) = gw.agents.get(agent_name) else {
             return (true, "this agent no longer exists".into());
@@ -154,31 +160,48 @@ impl Tools {
         )
         .await;
         gw.caps.revoke(&cap);
-        // A gated call waiting for the person (ADRs 0007, 0018): whatever the
-        // script did with the refusal, the agent is told the gateway carries
-        // it out on approval. A request an earlier execution made is one the
-        // person was already asked about: it is still waiting.
-        let pending = gw.take_pending(&execution);
-        if let Some(r) = pending.first() {
-            let call = format!("{}.{}", r.connector, r.method);
-            let error = if r.execution.as_deref() == Some(execution.as_str()) {
-                format!(
-                    "{call} needs the person's approval. They have been asked. If they approve, the gateway carries it out for you; you don't need to do anything. To see the outcome, run the same call once more with the same arguments: it returns the result and doesn't do it again. Running it after that asks the person again."
-                )
-            } else {
-                format!(
-                    "{call} is still waiting for the person's approval; they were asked earlier and haven't decided. If they approve, the gateway carries it out for you."
-                )
-            };
-            let body = json!({
-                "status": "approval_pending",
-                "approval": {"id": r.id, "expires_in_secs": r.expires_at.saturating_sub(crate::approvals::now())},
-                "error": error,
-            });
-            let out = format!("{UNTRUSTED_HEADER}\n{body}");
-            return (true, cap_text(out, gw.settings.max_result_bytes));
+        self.reply(&agent.name, &execution, outcome, cancelled, courtesy)
+            .await
+    }
+
+    /// The `execute` reply once the script has finished (specs/021,
+    /// contracts/mcp.md): the agent's notices, then the script's outcome,
+    /// after waiting for the person to decide the requests it made.
+    pub async fn reply(
+        &self,
+        agent: &str,
+        execution: &str,
+        outcome: Outcome,
+        cancelled: impl std::future::Future<Output = ()>,
+        courtesy: &impl Courtesy,
+    ) -> (bool, String) {
+        let gw = &self.gw;
+        let notices = self.notices(agent).await;
+        // A gated call waiting for the person (ADRs 0007, 0018, 0028): the
+        // reply waits for their decision, without holding the script.
+        let asked = gw.take_pending(execution);
+        for r in &asked {
+            courtesy.waiting(r);
         }
-        let (is_error, body) = match outcome {
+        let limit = std::time::Duration::from_secs(gw.settings.approval_wait_secs);
+        let read =
+            approvals::wait::wait(&gw.approvals, &gw.decided, asked, limit, cancelled, |r| {
+                courtesy.settled(r)
+            })
+            .await;
+        let now = approvals::now();
+        let mut decided = vec![];
+        for r in read.iter().filter(|r| approvals::wait::settled(r)) {
+            // Delivered here, once; if a notice won the race, the outcome
+            // is still told, without the result.
+            let won = gw
+                .approvals
+                .deliver_notice(&r.id, now)
+                .await
+                .unwrap_or(false);
+            decided.push(told(r, now, won));
+        }
+        let (mut is_error, mut body) = match outcome {
             Outcome::Completed { result, logs } => (
                 false,
                 json!({"status": "completed", "result": result, "logs": logs}),
@@ -198,8 +221,8 @@ impl Tools {
                 let _ = gw
                     .audit
                     .write(&crate::audit::Entry {
-                        agent: agent.name.clone(),
-                        execution: Some(execution.clone()),
+                        agent: agent.to_string(),
+                        execution: Some(execution.to_string()),
                         connector: None,
                         method: None,
                         args_summary: json!({}),
@@ -215,9 +238,104 @@ impl Tools {
                 )
             }
         };
+        // Whatever the script did with the refusal, the agent is told the
+        // gateway carries it out on approval. A request an earlier
+        // execution made is one the person was already asked about.
+        if let Some(r) = read.iter().find(|r| !approvals::wait::settled(r)) {
+            let call = format!("{}.{}", r.connector, r.method);
+            let error = if r.execution.as_deref() == Some(execution) {
+                format!(
+                    "{call} needs the person's approval. They have been asked and haven't decided yet. If they approve, the gateway carries it out for you; you don't need to do anything, and don't run it again: its outcome comes to you under \"notices\" in a later reply."
+                )
+            } else {
+                format!(
+                    "{call} is still waiting for the person's approval; they were asked earlier and haven't decided. If they approve, the gateway carries it out for you, and its outcome comes to you under \"notices\" in a later reply."
+                )
+            };
+            is_error = true;
+            body = json!({
+                "status": "approval_pending",
+                "approval": {"id": r.id, "expires_in_secs": r.expires_at.saturating_sub(now)},
+                "error": error,
+            });
+        }
+        if !decided.is_empty() {
+            body["approvals"] = Value::Array(decided);
+        }
+        if !notices.is_empty() {
+            body["notices"] = Value::Array(notices);
+        }
         let out = format!("{UNTRUSTED_HEADER}\n{body}");
         (is_error, cap_text(out, gw.settings.max_result_bytes))
     }
+
+    /// specs/021 R3: the outcomes of `agent`'s own earlier requests decided
+    /// since, each delivered here once.
+    async fn notices(&self, agent: &str) -> Vec<Value> {
+        let gw = &self.gw;
+        let now = approvals::now();
+        let since = now.saturating_sub(gw.settings.approval_ttl_secs.saturating_mul(2));
+        let Ok(found) = gw.approvals.undelivered(agent, since).await else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for r in found {
+            if gw
+                .approvals
+                .deliver_notice(&r.id, now)
+                .await
+                .unwrap_or(false)
+            {
+                out.push(told(&r, now, true));
+            }
+        }
+        out
+    }
+}
+
+/// What a reply does for the client while it waits, besides waiting
+/// (specs/021 R4): the elicitation, for a client that takes it.
+pub trait Courtesy {
+    /// A request the reply is about to wait for.
+    fn waiting(&self, _r: &approvals::Request) {}
+    /// A waited-for request was decided.
+    fn settled(&self, _r: &approvals::Request) {}
+}
+
+/// No courtesy: a client without URL-mode elicitation.
+pub struct Plain;
+impl Courtesy for Plain {}
+
+/// A decided request as the agent is told it (contracts/mcp.md): the
+/// result only for a call that was done, while it is held, to the reply
+/// that delivered it.
+pub fn told(r: &approvals::Request, at: u64, with_result: bool) -> Value {
+    let call = format!("{}.{}", r.connector, r.method);
+    let (outcome, text) = match r.state.as_str() {
+        "done" => (
+            r.outcome.clone().unwrap_or_else(|| "unknown".into()),
+            r.outcome_text.clone().unwrap_or_default(),
+        ),
+        "denied" => (
+            "denied".into(),
+            r.reason
+                .clone()
+                .unwrap_or_else(|| "denied by the person".into()),
+        ),
+        _ => (
+            "expired".into(),
+            "it expired before the person decided; nothing was done".into(),
+        ),
+    };
+    let mut v = json!({"id": r.id, "call": call, "outcome": outcome, "text": text});
+    if with_result
+        && outcome == "done"
+        && r.hold_until.is_some_and(|h| h > at)
+        && let Some(result) = &r.result
+    {
+        v["result"] = result.clone();
+    }
+    v
 }
 
 impl ServerHandler for Tools {
@@ -259,7 +377,9 @@ impl ServerHandler for Tools {
         let mine = self.gw.connectors_for(&record);
         Ok(match request.name.as_ref() {
             "execute" => {
-                let (is_error, out) = self.execute(&agent, &arg("code")).await;
+                let (is_error, out) = self
+                    .execute(&agent, &arg("code"), context.ct.cancelled(), &Plain)
+                    .await;
                 text(out, is_error)
             }
             "search" => text(search(&mine, &arg("query")).to_string(), false),
@@ -320,5 +440,278 @@ mod tests {
         let t = cap_text("é".repeat(100), 51);
         assert!(t.starts_with(&"é".repeat(25)));
         assert!(t.contains("truncated"));
+    }
+
+    mod waiting {
+        use super::*;
+        use crate::approvals::{Outcome as RunOutcome, Request, now};
+        use crate::audit::Audit;
+        use sesh_core::GatewaySettings;
+        use std::time::Duration;
+
+        fn tools(wait: u64) -> Tools {
+            let settings = GatewaySettings {
+                approval_wait_secs: wait,
+                ..Default::default()
+            };
+            Tools {
+                gw: Arc::new(crate::calls::tests::gateway(Audit::memory(), settings)),
+                http: reqwest::Client::new(),
+            }
+        }
+
+        /// A request `agent`'s execution `exec` made, as /call stores it.
+        async fn asked(t: &Tools, agent: &str, exec: &str, id: &str) -> Request {
+            let mut r = Request::pending(id.into(), agent, "testgate", "act", now());
+            r.expires_at = now() + 900;
+            r.execution = Some(exec.into());
+            t.gw.approvals.insert(&r).await.unwrap();
+            t.gw.note_pending(exec, &r);
+            r
+        }
+
+        async fn run(t: &Tools, id: &str, kind: &'static str) {
+            assert!(t.gw.approvals.start_run(id, now()).await.unwrap());
+            let o = RunOutcome {
+                kind,
+                text: format!("{kind} text"),
+                result: (kind == "done").then(|| json!({"sent": "m42"})),
+            };
+            t.gw.approvals
+                .finish_run(id, &o, now() + 600)
+                .await
+                .unwrap();
+            t.gw.decided.notify_waiters();
+        }
+
+        fn completed() -> Outcome {
+            Outcome::Completed {
+                result: json!("script result"),
+                logs: json!([]),
+            }
+        }
+
+        fn never() -> std::future::Pending<()> {
+            std::future::pending()
+        }
+
+        fn body(out: &str) -> Value {
+            serde_json::from_str(out.split_once('\n').unwrap().1).unwrap()
+        }
+
+        #[tokio::test]
+        async fn approved_during_the_wait_comes_back_in_the_same_reply_once() {
+            let t = tools(10);
+            asked(&t, "alice", "e1", "r1").await;
+            let t2 = t.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                run(&t2, "r1", "done").await;
+            });
+            let (err, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            let b = body(&out);
+            assert!(!err, "{out}");
+            assert_eq!(b["status"], "completed");
+            assert_eq!(b["result"], "script result");
+            assert_eq!(b["approvals"][0]["id"], "r1");
+            assert_eq!(b["approvals"][0]["call"], "testgate.act");
+            assert_eq!(b["approvals"][0]["outcome"], "done");
+            assert_eq!(b["approvals"][0]["result"], json!({"sent": "m42"}));
+            // Delivered: no notice later, and an identical call asks anew.
+            let r = t.gw.approvals.get("r1").await.unwrap().unwrap();
+            assert!(r.delivered_at.is_some());
+            assert!(r.result.is_none(), "erased once delivered");
+            let (_, next) = t.reply("alice", "e2", completed(), never(), &Plain).await;
+            assert!(body(&next).get("notices").is_none(), "{next}");
+        }
+
+        #[tokio::test]
+        async fn denied_during_the_wait() {
+            let t = tools(10);
+            asked(&t, "alice", "e1", "r1").await;
+            t.gw.approvals
+                .transition(
+                    "r1",
+                    "pending",
+                    "denied",
+                    Some("denied by the person"),
+                    now(),
+                )
+                .await
+                .unwrap();
+            let (_, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            let a = &body(&out)["approvals"][0];
+            assert_eq!(a["outcome"], "denied");
+            assert_eq!(a["text"], "denied by the person");
+            assert!(a.get("result").is_none());
+        }
+
+        #[tokio::test]
+        async fn failed_after_approval() {
+            let t = tools(10);
+            asked(&t, "alice", "e1", "r1").await;
+            run(&t, "r1", "failed").await;
+            let (_, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            let a = &body(&out)["approvals"][0];
+            assert_eq!(a["outcome"], "failed");
+            assert_eq!(a["text"], "failed text");
+            assert!(a.get("result").is_none());
+        }
+
+        #[tokio::test]
+        async fn undecided_at_the_end_of_the_wait_is_pending_as_before() {
+            let t = tools(1);
+            asked(&t, "alice", "e1", "r1").await;
+            asked(&t, "alice", "e1", "r2").await;
+            run(&t, "r1", "done").await;
+            let started = std::time::Instant::now();
+            let (err, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            assert!(started.elapsed() >= Duration::from_secs(1));
+            let b = body(&out);
+            assert!(err);
+            assert_eq!(b["status"], "approval_pending");
+            assert_eq!(b["approval"]["id"], "r2");
+            assert!(b["error"].as_str().unwrap().contains("don't run it again"));
+            assert_eq!(b["approvals"][0]["id"], "r1");
+            assert_eq!(b["approvals"].as_array().unwrap().len(), 1);
+            let r2 = t.gw.approvals.get("r2").await.unwrap().unwrap();
+            assert_eq!(r2.state, "pending", "still open for its lifetime");
+        }
+
+        #[tokio::test]
+        async fn cancelling_the_request_ends_the_wait() {
+            let t = tools(60);
+            asked(&t, "alice", "e1", "r1").await;
+            let started = std::time::Instant::now();
+            let (_, out) = t
+                .reply(
+                    "alice",
+                    "e1",
+                    completed(),
+                    tokio::time::sleep(Duration::from_millis(30)),
+                    &Plain,
+                )
+                .await;
+            assert!(started.elapsed() < Duration::from_secs(5));
+            assert_eq!(body(&out)["status"], "approval_pending");
+        }
+
+        #[tokio::test]
+        async fn a_zero_wait_replies_at_once_as_before() {
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            let started = std::time::Instant::now();
+            let (_, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert_eq!(body(&out)["status"], "approval_pending");
+        }
+
+        #[tokio::test]
+        async fn no_gated_call_no_wait() {
+            let t = tools(60);
+            let started = std::time::Instant::now();
+            let (err, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert!(!err);
+            let b = body(&out);
+            assert!(b.get("approvals").is_none() && b.get("notices").is_none());
+        }
+
+        #[tokio::test]
+        async fn a_later_decision_is_a_notice_on_the_next_reply_once() {
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            let (_, first) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            assert_eq!(body(&first)["status"], "approval_pending");
+            run(&t, "r1", "done").await;
+            // Another agent of the same person hears nothing of it.
+            let (_, bobs) = t.reply("bob", "e2", completed(), never(), &Plain).await;
+            assert!(body(&bobs).get("notices").is_none(), "{bobs}");
+            let (err, next) = t.reply("alice", "e3", completed(), never(), &Plain).await;
+            let b = body(&next);
+            assert!(!err);
+            assert_eq!(b["status"], "completed", "its own result too");
+            assert_eq!(b["notices"][0]["id"], "r1");
+            assert_eq!(b["notices"][0]["outcome"], "done");
+            assert_eq!(b["notices"][0]["result"], json!({"sent": "m42"}));
+            let (_, again) = t.reply("alice", "e4", completed(), never(), &Plain).await;
+            assert!(body(&again).get("notices").is_none(), "once: {again}");
+        }
+
+        #[tokio::test]
+        async fn expired_and_denied_requests_are_notices_too() {
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            asked(&t, "alice", "e1", "r2").await;
+            t.gw.take_pending("e1");
+            t.gw.approvals
+                .transition("r1", "pending", "expired", None, now())
+                .await
+                .unwrap();
+            t.gw.approvals
+                .transition(
+                    "r2",
+                    "pending",
+                    "denied",
+                    Some("denied by the person"),
+                    now(),
+                )
+                .await
+                .unwrap();
+            let (_, out) = t.reply("alice", "e2", completed(), never(), &Plain).await;
+            let n = body(&out)["notices"].as_array().unwrap().clone();
+            assert_eq!(n.len(), 2);
+            assert_eq!(n[0]["outcome"], "expired");
+            assert_eq!(n[1]["outcome"], "denied");
+        }
+
+        #[tokio::test]
+        async fn a_notice_past_its_hold_says_the_outcome_without_the_result() {
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            t.gw.take_pending("e1");
+            assert!(t.gw.approvals.start_run("r1", now()).await.unwrap());
+            let o = RunOutcome {
+                kind: "done",
+                text: "sent".into(),
+                result: Some(json!({"sent": "m42"})),
+            };
+            t.gw.approvals
+                .finish_run("r1", &o, now() - 1)
+                .await
+                .unwrap();
+            let (_, out) = t.reply("alice", "e2", completed(), never(), &Plain).await;
+            let n = &body(&out)["notices"][0];
+            assert_eq!(n["outcome"], "done");
+            assert!(n.get("result").is_none(), "{out}");
+        }
+
+        #[tokio::test]
+        async fn two_replies_racing_carry_one_notice() {
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            t.gw.take_pending("e1");
+            run(&t, "r1", "done").await;
+            let (a, b) = tokio::join!(
+                t.reply("alice", "e2", completed(), never(), &Plain),
+                t.reply("alice", "e3", completed(), never(), &Plain)
+            );
+            let count = [a.1, b.1]
+                .iter()
+                .filter(|o| body(o).get("notices").is_some())
+                .count();
+            assert_eq!(count, 1);
+        }
+
+        #[tokio::test]
+        async fn an_outcome_an_identical_call_collected_is_no_notice() {
+            // FR-008: lookup is unchanged; a notice not yet sent doesn't stop it.
+            let t = tools(0);
+            asked(&t, "alice", "e1", "r1").await;
+            run(&t, "r1", "done").await;
+            assert!(t.gw.approvals.deliver("r1", now()).await.unwrap());
+            let (_, out) = t.reply("alice", "e2", completed(), never(), &Plain).await;
+            assert!(body(&out).get("notices").is_none(), "delivered once only");
+        }
     }
 }

@@ -60,6 +60,11 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
         Place::Relax,
         "nothing: tests wait less for a takeover to time out",
     ),
+    (
+        "approval_wait_secs",
+        Place::Relax,
+        "nothing: an execute reply waits less for the person (specs/021)",
+    ),
 ];
 
 /// `SESH_STUB_STRICT=1`: stub mode with the household's protections, so
@@ -77,6 +82,9 @@ pub fn relax(g: &mut GatewaySettings) {
     g.browser.wait_secs = 5;
     // The stub's fake feeds are on a private address (specs/020 R2).
     g.feed_allow = vec![STUB_FEEDS_HOST.to_string()];
+    // Tests that approve after the reply wait less for it; the household
+    // keeps 60 s (specs/021).
+    g.approval_wait_secs = 5;
 }
 
 /// The stub's host, where it serves the fake feeds.

@@ -911,7 +911,7 @@ mod tests {
                 "relax() changes {c}, which TEST_RELAXATIONS doesn't list"
             );
         }
-        assert_eq!(changed.len(), 4, "{changed:?}");
+        assert_eq!(changed.len(), 5, "{changed:?}");
         let yaml_names = super::COMPOSE_RELAX_YAML
             .lines()
             .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_uppercase()))

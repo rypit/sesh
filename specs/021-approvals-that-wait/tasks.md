@@ -19,12 +19,12 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 
 ## Phase 3: User Story 1 - one request, one answer (P1)
 
-- [ ] T004 [US1] Tests first, then the `execute` handler in `crates/sesh-gateway/src/mcp.rs` (contracts/mcp.md): after the executor returns, wait for the execution's requests; report decided ones under `approvals` and deliver them; keep today's `approval_pending` for undecided ones; cancellation from the MCP request context. Tests: done with its result (and delivered once), denied, failed, timeout, cancelled, wait off (0), and the script's deadline unchanged.
+- [x] T004 [US1] Tests first, then the `execute` handler in `crates/sesh-gateway/src/mcp.rs` (contracts/mcp.md): after the executor returns, wait for the execution's requests; report decided ones under `approvals` and deliver them; keep today's `approval_pending` for undecided ones; cancellation from the MCP request context. Tests: done with its result (and delivered once), denied, failed, timeout, cancelled, wait off (0), and the script's deadline unchanged.
 - [ ] T005 [US1] `runtime/src/agent.js`: the gateway's tools called with a 300 s timeout (research R6); `runtime/test` checks the option reaches `callTool`.
 
 ## Phase 4: User Story 2 - a later decision reaches the agent (P1)
 
-- [ ] T006 [US2] Tests first, then notices in every `execute` reply (research R3): collected for the calling agent only, delivered once, `lookup` unchanged. Tests: one notice per request, once; another agent's reply has none; two replies racing deliver one notice; an expired request's notice; a held-past-`hold_until` done notice without a result.
+- [x] T006 [US2] Tests first, then notices in every `execute` reply (research R3): collected for the calling agent only, delivered once, `lookup` unchanged. Tests: one notice per request, once; another agent's reply has none; two replies racing deliver one notice; an expired request's notice; a held-past-`hold_until` done notice without a result.
 
 ## Phase 5: User Story 3 - told it's waiting, can't decide (P2)
 
