@@ -113,10 +113,14 @@ impl DockerCompose {
     /// Runs `cmd` with its stdout into `out` and/or its stdin from `inp`.
     fn stream(cmd: &mut Command, what: &str, out: Option<&Path>, inp: Option<&Path>) -> Result<()> {
         if let Some(p) = out {
-            cmd.stdout(std::fs::File::create(p).with_context(|| format!("can't write {}", p.display()))?);
+            cmd.stdout(
+                std::fs::File::create(p).with_context(|| format!("can't write {}", p.display()))?,
+            );
         }
         if let Some(p) = inp {
-            cmd.stdin(std::fs::File::open(p).with_context(|| format!("can't read {}", p.display()))?);
+            cmd.stdin(
+                std::fs::File::open(p).with_context(|| format!("can't read {}", p.display()))?,
+            );
         }
         let o = cmd
             .stderr(std::process::Stdio::piped())
@@ -151,13 +155,23 @@ impl Compose for DockerCompose {
     fn exec_to_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {
         let mut c = self.command();
         c.args(["exec", "-T", service]).args(args);
-        Self::stream(&mut c, &format!("`{}` in {service}", args.join(" ")), Some(path), None)
+        Self::stream(
+            &mut c,
+            &format!("`{}` in {service}", args.join(" ")),
+            Some(path),
+            None,
+        )
     }
 
     fn exec_from_file(&self, service: &str, args: &[&str], path: &Path) -> Result<()> {
         let mut c = self.command();
         c.args(["exec", "-T", service]).args(args);
-        Self::stream(&mut c, &format!("`{}` in {service}", args.join(" ")), None, Some(path))
+        Self::stream(
+            &mut c,
+            &format!("`{}` in {service}", args.join(" ")),
+            None,
+            Some(path),
+        )
     }
 
     fn pause(&self, services: &[&str]) -> Result<()> {
@@ -189,18 +203,36 @@ impl Compose for DockerCompose {
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
         let mount = format!("{}_{volume}:/v:ro", self.project);
         let mut c = Command::new("docker");
-        c.args(["run", "--rm", "--network", "none", "-v", &mount, "--entrypoint", "tar", image])
-            .args(["-C", "/v", "--numeric-owner", "-cpf", "-", "."]);
-        Self::stream(&mut c, &format!("copying volume {volume}"), Some(path), None)
+        c.args([
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            &mount,
+            "--entrypoint",
+            "tar",
+            image,
+        ])
+        .args(["-C", "/v", "--numeric-owner", "-cpf", "-", "."]);
+        Self::stream(
+            &mut c,
+            &format!("copying volume {volume}"),
+            Some(path),
+            None,
+        )
     }
 
     fn volume_from_file(&self, volume: &str, image: &str, path: &Path) -> Result<()> {
         let name = format!("{}_{volume}", self.project);
         // Labelled as Compose labels its own, so `up` adopts it.
         let created = self.docker(&[
-            "volume", "create",
-            "--label", &format!("com.docker.compose.project={}", self.project),
-            "--label", &format!("com.docker.compose.volume={volume}"),
+            "volume",
+            "create",
+            "--label",
+            &format!("com.docker.compose.project={}", self.project),
+            "--label",
+            &format!("com.docker.compose.volume={volume}"),
             &name,
         ])?;
         if !created.status.success() {
@@ -208,9 +240,25 @@ impl Compose for DockerCompose {
         }
         let mount = format!("{name}:/v");
         let mut c = Command::new("docker");
-        c.args(["run", "--rm", "-i", "--network", "none", "-v", &mount, "--entrypoint", "tar", image])
-            .args(["-C", "/v", "--numeric-owner", "-xpf", "-"]);
-        Self::stream(&mut c, &format!("restoring volume {volume}"), None, Some(path))
+        c.args([
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            "none",
+            "-v",
+            &mount,
+            "--entrypoint",
+            "tar",
+            image,
+        ])
+        .args(["-C", "/v", "--numeric-owner", "-xpf", "-"]);
+        Self::stream(
+            &mut c,
+            &format!("restoring volume {volume}"),
+            None,
+            Some(path),
+        )
     }
 
     fn volume_exists(&self, volume: &str) -> Result<bool> {

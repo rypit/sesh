@@ -931,6 +931,11 @@ fn restrict(path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
+/// A new file readable by the owner only (a backup archive, specs/017).
+pub fn create_private_file(path: &Path) -> Result<std::fs::File> {
+    create_private(path)
+}
+
 /// Creates `path` (replacing a stale one) readable by the owner only.
 #[cfg(unix)]
 fn create_private(path: &Path) -> Result<std::fs::File> {

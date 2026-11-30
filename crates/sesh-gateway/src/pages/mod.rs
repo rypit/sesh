@@ -99,7 +99,8 @@ async fn admin_version(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Re
     if !admin_ok(&gw, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    Json(json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION})).into_response()
+    Json(json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION}))
+        .into_response()
 }
 
 fn escape(s: &str) -> String {
@@ -599,8 +600,16 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(v, json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION}));
-        let r = http.get(format!("{admin}/admin/version")).bearer_auth("tok-alice").send().await.unwrap();
+        assert_eq!(
+            v,
+            json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION})
+        );
+        let r = http
+            .get(format!("{admin}/admin/version"))
+            .bearer_auth("tok-alice")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(r.status(), 403, "an agent token, refused");
     }
 

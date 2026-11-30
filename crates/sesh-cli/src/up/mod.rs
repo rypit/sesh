@@ -63,6 +63,24 @@ fn apply_if_changed(
 /// The migration with its passwords as psql variables, for stdin only:
 /// never a command line or a file. `services` is (role, password); after
 /// the migration, each role's database is handed to it.
+/// The migration with this install's passwords (on stdin as psql
+/// variables, never on a command line); `sesh up` and `sesh restore` run it.
+pub fn migration_for(secrets: &Secrets) -> Result<String> {
+    let gateway_pw = secrets
+        .get("GATEWAY_DB_PASSWORD")
+        .context("GATEWAY_DB_PASSWORD missing; run `sesh init`")?;
+    let service_pws = SERVICE_DATABASES
+        .iter()
+        .map(|(role, key)| {
+            secrets
+                .get(key)
+                .map(|pw| (*role, pw))
+                .with_context(|| format!("{key} missing; run `sesh init`"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    migration_sql(gateway_pw, &service_pws)
+}
+
 pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<String> {
     let mut out = String::new();
     for (name, pw) in std::iter::once(("gateway", gateway_pw)).chain(services.iter().copied()) {
@@ -107,7 +125,6 @@ struct Up<'a> {
     config: Config,
     secrets: Secrets,
     agents: AgentsFile,
-    gateway_pw: String,
     report: Vec<String>,
 }
 
@@ -124,13 +141,12 @@ impl<'a> Up<'a> {
     fn preflight(dir: &'a Path, compose: &'a dyn Compose, http: &'a dyn Http) -> Result<Self> {
         let config = Config::load(dir)?;
         let mut secrets = Secrets::load(dir)?;
-        let (Some(_), Some(gateway_pw)) = (
+        let (Some(_), Some(_)) = (
             secrets.get("LITELLM_MASTER_KEY"),
             secrets.get("GATEWAY_DB_PASSWORD"),
         ) else {
             bail!("secrets.env is incomplete; run `sesh init`");
         };
-        let gateway_pw = gateway_pw.to_string();
         let mut report = Vec::new();
         // A key this stack already uses is never made again (specs/014
         // FR-007, ADR 0021): the guard refuses before anything changes.
@@ -158,7 +174,6 @@ impl<'a> Up<'a> {
             config,
             secrets,
             agents,
-            gateway_pw,
             report,
         })
     }
@@ -210,17 +225,7 @@ impl<'a> Up<'a> {
     fn databases(&mut self) -> Result<()> {
         let compose = self.compose;
         compose.up(&["postgres"])?;
-        // Passwords go in on stdin as psql variables, never on a command line.
-        let service_pws = SERVICE_DATABASES
-            .iter()
-            .map(|(role, key)| {
-                self.secrets
-                    .get(key)
-                    .map(|pw| (*role, pw))
-                    .with_context(|| format!("{key} missing; run `sesh init`"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        compose.exec_sql("sesh", &migration_sql(&self.gateway_pw, &service_pws)?)?;
+        compose.exec_sql("sesh", &migration_for(&self.secrets)?)?;
         // Each database login only from its own network's range, before any
         // service starts (specs/008 research.md R10). Fails closed.
         let hba = self.dir.join(crate::pg_hba::DIR).join(crate::pg_hba::FILE);

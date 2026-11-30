@@ -213,10 +213,20 @@ pub(crate) fn isolation_stack() {
     // even with the admin token.
     let admin = stack.secret("SESH_GATEWAY_ADMIN_TOKEN");
     for path in ["/admin/policy", "/admin/credentials", "/admin/version"] {
-        let (s, _) = call("GET", &format!("http://127.0.0.1:7002{path}"), Some(&admin), None);
+        let (s, _) = call(
+            "GET",
+            &format!("http://127.0.0.1:7002{path}"),
+            Some(&admin),
+            None,
+        );
         assert_eq!(s, 404, "SC-004: {path} on the approvals port");
     }
-    let (s, v) = call("GET", "http://127.0.0.1:7005/admin/version", Some(&admin), None);
+    let (s, v) = call(
+        "GET",
+        "http://127.0.0.1:7005/admin/version",
+        Some(&admin),
+        None,
+    );
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["schema"], sesh_core::SCHEMA_VERSION);
 
