@@ -262,6 +262,16 @@ enum MemoryCommand {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Put one memory in an owner's profile (sent to their agents on
+    /// every turn), or take it out with --off.
+    Profile {
+        owner: String,
+        id: String,
+        #[arg(long)]
+        off: bool,
+    },
+    /// Print a link to an owner's memories page, good for a day.
+    Link { owner: String },
     /// Forget one memory by id, or all of an owner's with --all.
     Forget {
         owner: String,
@@ -758,6 +768,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let http = UreqHttp::new(Duration::from_secs(15));
             let lines = match command {
                 MemoryCommand::List { owner, limit } => memory::list(&dir, &http, &owner, limit)?,
+                MemoryCommand::Profile { owner, id, off } => {
+                    vec![memory::profile(&dir, &http, &owner, &id, !off)?]
+                }
+                MemoryCommand::Link { owner } => memory::link(&dir, &http, &owner)?,
                 MemoryCommand::Forget { owner, id, .. } => {
                     vec![memory::forget(&dir, &http, &owner, id.as_deref())?]
                 }
