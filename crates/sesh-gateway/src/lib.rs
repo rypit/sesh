@@ -28,6 +28,7 @@ pub mod policy;
 pub mod redact;
 pub mod refs;
 pub mod relay;
+pub mod schedule;
 pub mod schema;
 pub mod secrets;
 pub mod webui_chats;
