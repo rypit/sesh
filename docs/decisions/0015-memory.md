@@ -4,7 +4,7 @@
 - **Date**: 2026-11-28
 - **Feature**: specs/011-memory
 - **Supersedes / Amends**: ADR 0001 and ADR 0005 (Mem0 as the memory store)
-- **Amended by**: ADR 0027 (automatic recall moves into the agent runtime itself, with the same call and block)
+- **Amended by**: ADR 0027 (automatic recall moves into the agent runtime itself, with the same call and block); ADR 0031 (a profile reaches every turn, and an agent may mark a fact for it)
 
 ## Context
 

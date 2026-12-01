@@ -2,6 +2,10 @@ use super::*;
 
 // ---- Feature 023: long tasks (specs/023-long-tasks/tasks.md) ----
 
+/// A main chat's title: the agent's display name, `sesh` unless the
+/// operator set one (specs/024 FR-003).
+const MAIN_CHAT: &str = "sesh";
+
 /// The texts of `token`'s main chat with `agent`, oldest first, each
 /// with the addresses embedded under it.
 fn main_chat(token: &str, agent: &str) -> Vec<(String, Vec<String>)> {
@@ -61,7 +65,7 @@ fn tasks_in(stack: &Stack, owner: &str, state: &str) -> Vec<String> {
 /// How many results titled `title` with this status line are in the chat.
 fn results(token: &str, title: &str, status: &str) -> usize {
     let head = format!("**{title}** · background task · {status}");
-    main_chat(token, RT_AGENT)
+    main_chat(token, MAIN_CHAT)
         .iter()
         .filter(|(m, _)| m.starts_with(&head))
         .count()
@@ -133,7 +137,7 @@ pub(crate) fn task_stack() {
     wait_until(240, "the task's result in the chat", || {
         results(sam, "Crossings", "Finished, nothing was changed") == 1
     });
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let (result, embeds) = msgs.last().unwrap().clone();
     assert!(
         result.contains("\n\nTask: ") && result.contains("Hollin"),
@@ -249,7 +253,7 @@ pub(crate) fn task_stack() {
     wait_until(120, "the task waits for sam", || {
         !tasks_in(&stack, "sam", "waiting (approval)").is_empty()
     });
-    let card = main_chat(sam, RT_AGENT)
+    let card = main_chat(sam, MAIN_CHAT)
         .iter()
         .rev()
         .find(|(m, _)| m.contains("This task is waiting for your approval"))
@@ -276,7 +280,7 @@ pub(crate) fn task_stack() {
     wait_until(180, "the task finishes after the yes", || {
         results(sam, "Booking", "Confirmed") == 1
     });
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let done = &msgs.last().unwrap().0;
     assert!(
         done.contains("Changes made: testgate.act (confirmed)"),
@@ -327,7 +331,7 @@ pub(crate) fn task_stack() {
         stack.sites_seen().is_empty(),
         "nothing was typed into the site"
     );
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let (said, embeds) = msgs
         .iter()
         .rev()
@@ -381,7 +385,7 @@ pub(crate) fn task_stack() {
     wait_until(240, "the task finishes after the login", || {
         results(sam, "Statement", "Submitted") == 1
     });
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let done = &msgs.last().unwrap().0;
     assert!(
         done.contains("browser.login (submitted)") && done.contains("Your account"),

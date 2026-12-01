@@ -6,6 +6,10 @@ use super::*;
 type Message = (String, Vec<String>);
 
 /// The id and messages of `token`'s chat with this title, oldest first.
+/// A main chat's title: the agent's display name, `sesh` unless the
+/// operator set one (specs/024 FR-003).
+const MAIN_CHAT: &str = "sesh";
+
 fn chat_messages(token: &str, title: &str) -> Option<(String, Vec<Message>)> {
     // Open WebUI lists pinned chats apart from the rest.
     let mut all = vec![];
@@ -234,7 +238,7 @@ pub(crate) fn schedule_stack() {
             .sesh_ok(&["schedule", "list", "sam", "--full"])
             .contains("[agent:brief]")
     );
-    let (chat, msgs) = chat_messages(sam, RT_AGENT).expect("sam's main chat");
+    let (chat, msgs) = chat_messages(sam, MAIN_CHAT).expect("sam's main chat");
     assert!(
         msgs.last()
             .unwrap()
@@ -253,7 +257,7 @@ pub(crate) fn schedule_stack() {
         "the main chat is pinned"
     );
     assert!(
-        chat_messages(ben, RT_AGENT).is_none(),
+        chat_messages(ben, MAIN_CHAT).is_none(),
         "nothing in ben's account"
     );
     let (s, _) = call(
@@ -269,7 +273,7 @@ pub(crate) fn schedule_stack() {
     let notes = stack.notifications().len();
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &id]);
     assert!(ran.contains("done, posted to the chat"), "{ran}");
-    let (_, msgs) = chat_messages(sam, RT_AGENT).unwrap();
+    let (_, msgs) = chat_messages(sam, MAIN_CHAT).unwrap();
     let (result, embeds) = msgs.last().unwrap().clone();
     assert!(
         result.starts_with("**Ferry sailings** · scheduled\n\nBrief: "),
@@ -318,7 +322,7 @@ pub(crate) fn schedule_stack() {
     );
     assert_eq!((s, v["state"].as_str()), (200, Some("done")), "{v}");
     wait_until(90, "the outcome reaches the chat", || {
-        chat_messages(sam, RT_AGENT)
+        chat_messages(sam, MAIN_CHAT)
             .unwrap()
             .1
             .iter()
@@ -346,11 +350,11 @@ pub(crate) fn schedule_stack() {
     let quiet = schedule_id(&stack, "sam", "Harbour watch");
     let (notes, count) = (
         stack.notifications().len(),
-        chat_messages(sam, RT_AGENT).unwrap().1.len(),
+        chat_messages(sam, MAIN_CHAT).unwrap().1.len(),
     );
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &quiet]);
     assert!(ran.contains("nothing to report"), "{ran}");
-    assert_eq!(chat_messages(sam, RT_AGENT).unwrap().1.len(), count);
+    assert_eq!(chat_messages(sam, MAIN_CHAT).unwrap().1.len(), count);
     assert_eq!(stack.notifications().len(), notes);
 
     // US3 and SC-008: one person's schedules are nobody else's.
@@ -387,7 +391,7 @@ pub(crate) fn schedule_stack() {
     // US3: the gateway's own posts carry a frame that opens sam's own
     // schedules page. The grant's secret is in the frame's fragment only,
     // and no post has the page's address in its text.
-    let (_, msgs) = chat_messages(sam, RT_AGENT).unwrap();
+    let (_, msgs) = chat_messages(sam, MAIN_CHAT).unwrap();
     let frame = msgs
         .iter()
         .flat_map(|m| m.1.iter())
@@ -442,7 +446,7 @@ pub(crate) fn schedule_stack() {
         "UPDATE schedules SET ends_at = extract(epoch from now())::bigint + 3 * 86400 WHERE id = '{quiet}'"
     ));
     wait_until(60, "the offer to extend", || {
-        chat_messages(sam, RT_AGENT)
+        chat_messages(sam, MAIN_CHAT)
             .unwrap()
             .1
             .iter()
@@ -489,7 +493,7 @@ pub(crate) fn schedule_stack() {
     };
     let (notes, count) = (
         stack.notifications().len(),
-        chat_messages(sam, RT_AGENT).unwrap().1.len(),
+        chat_messages(sam, MAIN_CHAT).unwrap().1.len(),
     );
     for seen in 1..=2 {
         check_now();
@@ -500,13 +504,13 @@ pub(crate) fn schedule_stack() {
     ));
     assert_eq!(first.len(), 64, "only a digest of the page is kept");
     assert_eq!(tasks_of("run"), 0, "an unchanged page starts no run");
-    assert_eq!(chat_messages(sam, RT_AGENT).unwrap().1.len(), count);
+    assert_eq!(chat_messages(sam, MAIN_CHAT).unwrap().1.len(), count);
     assert_eq!(stack.notifications().len(), notes);
     // The page changes: one run, and its result is in the chat.
     set_pier(&stack, "Closed for repairs until Friday.");
     check_now();
     wait_until(120, "the run a changed page starts", || {
-        chat_messages(sam, RT_AGENT)
+        chat_messages(sam, MAIN_CHAT)
             .unwrap()
             .1
             .last()
@@ -548,12 +552,12 @@ pub(crate) fn schedule_stack() {
     };
     let (notes, count, rang) = (
         stack.notifications().len(),
-        chat_messages(sam, RT_AGENT).unwrap().1.len(),
+        chat_messages(sam, MAIN_CHAT).unwrap().1.len(),
         results(),
     );
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &id]);
     assert!(ran.contains("posted to the chat"), "{ran}");
-    assert_eq!(chat_messages(sam, RT_AGENT).unwrap().1.len(), count + 1);
+    assert_eq!(chat_messages(sam, MAIN_CHAT).unwrap().1.len(), count + 1);
     assert_eq!(
         stack.notifications().len(),
         notes,
@@ -617,7 +621,7 @@ pub(crate) fn schedule_stack() {
     let gone = stack.sesh(&["schedule", "run", "sam", &id]);
     assert!(!gone.status.success(), "a cancelled schedule doesn't run");
     assert!(
-        chat_messages(sam, RT_AGENT)
+        chat_messages(sam, MAIN_CHAT)
             .unwrap()
             .1
             .last()
@@ -700,6 +704,23 @@ pub(crate) fn schedule_stack() {
     // The schedules are where they were, and run with the new key.
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &quiet]);
     assert!(ran.contains("nothing to report"), "{ran}");
+
+    // specs/024 US1 scenario 2: a scheduled run is told who it is, and
+    // that nobody is in the chat, by the gateway's block.
+    let a = webui_chat(sam, RT_AGENT, "[agent:schedule-whoami] say who you are");
+    assert!(a.contains("approval_pending"), "{a}");
+    stack.approve_newest();
+    let roll = schedule_id(&stack, "sam", "Roll call");
+    let ran = stack.sesh_ok(&["schedule", "run", "sam", &roll]);
+    assert!(ran.contains("done, posted to the chat"), "{ran}");
+    let (_, msgs) = chat_messages(sam, MAIN_CHAT).unwrap();
+    let (said, _) = msgs.last().unwrap().clone();
+    assert!(
+        said.starts_with(
+            "**Roll call** · scheduled\n\nI am sesh, sam's assistant. This is a scheduled run. Nobody is in the chat. Now: "
+        ),
+        "{said}"
+    );
 
     stack.sesh_ok(&["down"]);
 }

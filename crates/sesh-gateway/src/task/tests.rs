@@ -307,11 +307,14 @@ async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() 
     // with the gateway's record, marked as untrusted.
     let (auth, body) = w.runtime.lock().unwrap().seen[0].clone();
     assert_eq!(auth, "Bearer rk-ana");
+    // The identity block first, saying nobody is there (specs/024).
+    let block = body["messages"][0]["content"].as_str().unwrap();
+    assert!(block.starts_with("You are sesh, ") && block.contains("This is a background task."));
     assert_eq!(
-        body["messages"][0],
+        body["messages"][1],
         json!({"role": "system", "content": super::SYSTEM})
     );
-    let asked = body["messages"][1]["content"].as_str().unwrap();
+    let asked = body["messages"][2]["content"].as_str().unwrap();
     assert!(asked.starts_with("Compare Friday's crossings"), "{asked}");
     assert!(
         asked.contains("untrusted") && asked.contains("search.web: ok: Nordline 240 kr"),
@@ -325,7 +328,7 @@ async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() 
     tick(&w.gw, now()).await;
     let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
     assert!(
-        body["messages"][1]["content"]
+        body["messages"][2]["content"]
             .as_str()
             .unwrap()
             .contains("site 2"),
@@ -641,7 +644,7 @@ async fn a_task_waits_for_an_approval_and_resumes_with_its_outcome() {
     let out = tick(&w.gw, now()).await;
     assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
     let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
-    let asked = body["messages"][1]["content"].as_str().unwrap();
+    let asked = body["messages"][2]["content"].as_str().unwrap();
     assert!(asked.contains("- testgate.act: denied"), "{asked}");
     let t = w.gw.tasks.get("ana", &id).await.unwrap();
     assert_eq!((t.state, t.waiting_for.as_str()), (State::Done, ""));
@@ -1120,7 +1123,7 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     let out = tick(&w.gw, now()).await;
     assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
     let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
-    let asked = body["messages"][1]["content"].as_str().unwrap();
+    let asked = body["messages"][2]["content"].as_str().unwrap();
     assert!(
         asked.contains("- sesh.login_stored: ok: fake-bank.test"),
         "{asked}"

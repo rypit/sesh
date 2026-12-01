@@ -1100,6 +1100,8 @@ pub mod tests {
             connectors: vec!["feeds".into()],
             runtime: None,
             owner: owner.into(),
+            display_name: None,
+            persona: None,
         };
         gw.agents = crate::Agents::fixed(AgentsFile {
             agents: vec![agent("anabot", "ana"), agent("benbot", "ben")],
@@ -1111,12 +1113,20 @@ pub mod tests {
                     topic: "ana-topic".into(),
                     email: None,
                     webui_id: None,
+                    home: None,
+                    language: None,
+                    units: None,
+                    dates: None,
                 },
                 User {
                     name: "ben".into(),
                     topic: "ben-topic".into(),
                     email: None,
                     webui_id: None,
+                    home: None,
+                    language: None,
+                    units: None,
+                    dates: None,
                 },
             ],
         });

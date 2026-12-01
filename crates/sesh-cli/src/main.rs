@@ -262,6 +262,16 @@ enum MemoryCommand {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Put one memory in an owner's profile (sent to their agents on
+    /// every turn), or take it out with --off.
+    Profile {
+        owner: String,
+        id: String,
+        #[arg(long)]
+        off: bool,
+    },
+    /// Print a link to an owner's memories page, good for a day.
+    Link { owner: String },
     /// Forget one memory by id, or all of an owner's with --all.
     Forget {
         owner: String,
@@ -366,6 +376,31 @@ enum UserCommand {
         #[arg(long)]
         email: String,
     },
+    /// Set what a user's agents know of them: home place, reply
+    /// language, units and date order. `--no-…` clears one.
+    Set {
+        name: String,
+        /// Where "near me" is, such as a town.
+        #[arg(long, conflicts_with = "no_home")]
+        home: Option<String>,
+        #[arg(long)]
+        no_home: bool,
+        /// The language their agents reply in (default: the one they write in).
+        #[arg(long, conflicts_with = "no_language")]
+        language: Option<String>,
+        #[arg(long)]
+        no_language: bool,
+        /// metric (the default) or imperial.
+        #[arg(long, value_parser = user::parse_units, conflicts_with = "no_units")]
+        units: Option<sesh_core::Units>,
+        #[arg(long)]
+        no_units: bool,
+        /// dmy (the default), mdy or ymd.
+        #[arg(long, value_parser = user::parse_dates, conflicts_with = "no_dates")]
+        dates: Option<sesh_core::Dates>,
+        #[arg(long)]
+        no_dates: bool,
+    },
     /// Forget a user's Open WebUI link; nobody can chat with their agents.
     Unlink { name: String },
     /// Remove a user who owns no agents.
@@ -419,10 +454,34 @@ enum AgentCommand {
         /// Also run an agent runtime for it (agents-sdk), chatting in Open WebUI.
         #[arg(long)]
         runtime: Option<String>,
+        /// The name it is shown under, to the model and in the chat (default: sesh).
+        #[arg(long)]
+        display_name: Option<String>,
+        /// A line or two on its role and manner.
+        #[arg(long)]
+        persona: Option<String>,
+    },
+    /// Change the name an agent is shown under, or its persona. Its id,
+    /// token and data don't change.
+    Set {
+        /// The agent's id.
+        name: String,
+        /// The name it is shown under, to the model and in the chat.
+        #[arg(long, conflicts_with = "no_display_name")]
+        display_name: Option<String>,
+        /// Back to the default name, sesh.
+        #[arg(long)]
+        no_display_name: bool,
+        /// A line or two on its role and manner.
+        #[arg(long, conflicts_with = "no_persona")]
+        persona: Option<String>,
+        /// Back to the default persona.
+        #[arg(long)]
+        no_persona: bool,
     },
     /// Remove an agent; its token stops working at once.
     Remove { name: String },
-    /// List agents and their connectors.
+    /// List agents: id, owner, connectors, runtime and the name each is shown under.
     List,
 }
 
@@ -709,6 +768,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let http = UreqHttp::new(Duration::from_secs(15));
             let lines = match command {
                 MemoryCommand::List { owner, limit } => memory::list(&dir, &http, &owner, limit)?,
+                MemoryCommand::Profile { owner, id, off } => {
+                    vec![memory::profile(&dir, &http, &owner, &id, !off)?]
+                }
+                MemoryCommand::Link { owner } => memory::link(&dir, &http, &owner)?,
                 MemoryCommand::Forget { owner, id, .. } => {
                     vec![memory::forget(&dir, &http, &owner, id.as_deref())?]
                 }
@@ -721,6 +784,26 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let lines = match command {
                 UserCommand::Add { name, email } => user::add(&dir, &name, email.as_deref())?,
                 UserCommand::Link { name, email } => vec![user::link(&dir, &name, &email)?],
+                UserCommand::Set {
+                    name,
+                    home,
+                    no_home,
+                    language,
+                    no_language,
+                    units,
+                    no_units,
+                    dates,
+                    no_dates,
+                } => vec![user::set(
+                    &dir,
+                    &name,
+                    &user::Settings {
+                        home: user::option(home, no_home),
+                        language: user::option(language, no_language),
+                        units: user::option(units, no_units),
+                        dates: user::option(dates, no_dates),
+                    },
+                )?],
                 UserCommand::Unlink { name } => vec![user::unlink(&dir, &name)?],
                 UserCommand::Remove { name } => vec![user::remove(&dir, &name)?],
                 UserCommand::List => user::list(&dir)?,
@@ -735,14 +818,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 connectors,
                 owner,
                 runtime,
+                display_name,
+                persona,
             } => println!(
                 "{}",
-                agent::add(
+                agent::add_with(
                     &dir,
                     &name,
                     &connectors,
                     owner.as_deref().unwrap_or(""),
-                    runtime.as_deref()
+                    runtime.as_deref(),
+                    &agent::Identity::from_options(display_name, false, persona, false),
+                )?
+            ),
+            AgentCommand::Set {
+                name,
+                display_name,
+                no_display_name,
+                persona,
+                no_persona,
+            } => println!(
+                "{}",
+                agent::set(
+                    &dir,
+                    &name,
+                    &agent::Identity::from_options(
+                        display_name,
+                        no_display_name,
+                        persona,
+                        no_persona
+                    ),
                 )?
             ),
             AgentCommand::Remove { name } => println!("{}", agent::remove(&dir, &name)?),
@@ -810,7 +915,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .filter(|a| a.runtime.is_some())
                 .map(|a| a.owner.clone())
                 .collect();
-            let agents: Vec<String> = all.into_iter().map(|a| a.name).collect();
+            let agents: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
             let users = user::load(&dir)?;
             let checks = doctor::run_with(
                 &config,
@@ -821,6 +926,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     browsers: &browsers,
                     users: Some(&users),
                     runtime_owners: &runtime_owners,
+                    records: &all,
                 },
                 &compose_for(&dir)?,
                 &http,

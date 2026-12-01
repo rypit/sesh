@@ -70,13 +70,14 @@ pub fn set_model_grants(
     base: &str,
     token: &str,
     model: &str,
+    name: &str,
     readers: &Readers,
 ) -> Result<()> {
     let grants = grants(readers);
     let r = http.post(
         &format!("{base}/api/v1/models/model/access/update"),
         Some(token),
-        &json!({"id": model, "name": model, "access_grants": grants}),
+        &json!({"id": model, "name": name, "access_grants": grants}),
     )?;
     if r.status != 200 {
         bail!("Open WebUI refused to set who sees {model} ({})", r.status);
@@ -128,14 +129,21 @@ pub fn sync(
     let token = sign_in(http, base, admin.0, admin.1)?;
     let accounts = list_users(http, base, &token)?;
     let (changed, mut lines) = resolve(users, &accounts);
-    set_model_entry(http, base, &token, PLAIN_MODEL, &Readers::Everyone)?;
+    set_model_entry(
+        http,
+        base,
+        &token,
+        PLAIN_MODEL,
+        PLAIN_MODEL,
+        &Readers::Everyone,
+    )?;
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let owner = users.get(&a.owner);
         let readers = match owner.and_then(|u| u.webui_id.clone()) {
             Some(id) => Readers::Account(id),
             None => Readers::Nobody,
         };
-        set_model_entry(http, base, &token, &a.name, &readers)?;
+        set_model_entry(http, base, &token, &a.name, a.shown(), &readers)?;
         match owner {
             Some(u) if u.webui_id.is_some() => {}
             Some(u) => lines.push(match &u.email {
@@ -180,7 +188,7 @@ pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
     // What each entry is written with (specs/018): a change re-syncs.
     s.push_str(&entry_meta().to_string());
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        s.push_str(&format!("\n{}={}", a.name, a.owner));
+        s.push_str(&format!("\n{}={}={}", a.name, a.owner, a.shown()));
     }
     sesh_core::util::sha256_hex(s.as_bytes())
 }
@@ -553,20 +561,23 @@ pub fn builtin_tools_off(meta: &Value) -> bool {
             .all(|c| meta["builtinTools"][c] == json!(false))
 }
 
-/// Shows `model` to `readers` and turns its built-in tools off.
+/// Shows `model` to `readers` under `name` and turns its built-in tools
+/// off. `model` is the entry's id: an agent's id, never its display name
+/// (specs/024 FR-003).
 pub fn set_model_entry(
     http: &dyn Http,
     base: &str,
     token: &str,
     model: &str,
+    name: &str,
     readers: &Readers,
 ) -> Result<()> {
     // Creates the entry when Open WebUI has none yet.
-    set_model_grants(http, base, token, model, readers)?;
+    set_model_grants(http, base, token, model, name, readers)?;
     let r = http.post(
         &format!("{base}/api/v1/models/model/update"),
         Some(token),
-        &json!({"id": model, "name": model, "meta": entry_meta(), "params": {},
+        &json!({"id": model, "name": name, "meta": entry_meta(), "params": {},
                 "access_grants": grants(readers)}),
     )?;
     if r.status != 200 {
@@ -659,6 +670,10 @@ mod tests {
             topic: format!("t-{name}"),
             email: email.map(String::from),
             webui_id: None,
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
         }
     }
 
@@ -697,6 +712,34 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_display_name_is_synced() {
+        // specs/024 R2: the fingerprint covers what each entry is named.
+        let users = UsersFile {
+            users: vec![user("ana", Some("ana@example.org"))],
+        };
+        let mut agents = AgentsFile {
+            agents: vec![sesh_core::Agent {
+                name: "ana-bot".into(),
+                token_sha256: "0".repeat(64),
+                connectors: vec![],
+                owner: "ana".into(),
+                runtime: Some(crate::runtime::NAME.into()),
+                display_name: None,
+                persona: None,
+            }],
+        };
+        let before = sync_fingerprint(&users, &agents);
+        agents.agents[0].persona = Some("Dry humour.".into());
+        assert_eq!(
+            sync_fingerprint(&users, &agents),
+            before,
+            "a persona isn't shown in the chat app"
+        );
+        agents.agents[0].display_name = Some("max".into());
+        assert_ne!(sync_fingerprint(&users, &agents), before);
+    }
+
+    #[test]
     fn sync_links_by_email_and_shows_each_agent_to_its_owner_only() {
         let grants = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
         let http = webui(grants.clone());
@@ -714,8 +757,10 @@ mod tests {
             connectors: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
+            display_name: None,
+            persona: None,
         };
-        let agents = AgentsFile {
+        let mut agents = AgentsFile {
             agents: vec![
                 agent("ana-bot", "ana", true),
                 agent("ben-bot", "ben", true),
@@ -723,6 +768,8 @@ mod tests {
                 agent("tool-only", "ana", false),
             ],
         };
+        // specs/024: ben's agent has a name of its own; the others don't.
+        agents.agents[1].display_name = Some("max".into());
         let (changed, lines) = sync(
             &http,
             "http://x",
@@ -740,6 +787,10 @@ mod tests {
         let g = grants.borrow();
         let ids: Vec<&str> = g.iter().map(|b| b["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["agent-main", "ana-bot", "ben-bot", "cy-bot"]);
+        // Each entry keeps its id and is named by its display name: two
+        // people's agents can both be called sesh (specs/024 FR-003).
+        let names: Vec<&str> = g.iter().map(|b| b["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["agent-main", "sesh", "max", "sesh"]);
         assert_eq!(g[0]["access_grants"][0]["principal_id"], "*");
         assert_eq!(g[1]["access_grants"][0]["principal_id"], "id-ana");
         assert_eq!(g[2]["access_grants"], json!([]), "ben has no account");

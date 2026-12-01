@@ -294,6 +294,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         memory,
         rules,
         asked: tokio::sync::broadcast::channel(64).0,
+        remembered: tokio::sync::broadcast::channel(64).0,
         cards: Default::default(),
         miniflux: connectors::feeds::Miniflux::new(
             &env("SESH_MINIFLUX_USER").unwrap_or_default(),

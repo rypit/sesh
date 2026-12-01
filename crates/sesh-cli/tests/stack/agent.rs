@@ -309,6 +309,28 @@ pub(crate) fn agent_stack() {
         webui_chat(&ben, BEN_AGENT, "[agent:search] the varden beacon?").contains("Varden"),
         "SC-001: ben chats with his own"
     );
+    // specs/024 US1: with nothing configured, each agent is told who it
+    // is by the gateway's block: its name, its owner, the kind of turn
+    // and the time. Both are sesh, and each reaches only its owner's.
+    let year = 1970
+        + std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            / 31_556_952;
+    for (token, id, owner) in [(&sam, RT_AGENT, "sam"), (&ben, BEN_AGENT, "ben")] {
+        let who = webui_chat(token, id, "[agent:whoami]");
+        assert!(
+            who.starts_with(&format!(
+                "I am sesh, {owner}'s assistant. This is a live chat with {owner}. Now: "
+            )) && who.contains(&format!(" {year}, ")),
+            "{id}: {who}"
+        );
+        assert!(!who.contains(id), "the id isn't told to the model: {who}");
+    }
+    assert_eq!(model_name(&sam, RT_AGENT), "sesh", "the chat app's name");
+    assert_eq!(model_name(&ben, BEN_AGENT), "sesh");
+
     // specs/018 FR-006b: tools Open WebUI offers in a request never reach
     // the runtime; it is offered the gateway's only.
     let (code, body) = relay_chat_body(
@@ -687,6 +709,65 @@ pub(crate) fn agent_stack() {
 
     // specs/016 (US3, edge cases): unlinked, sam can't see or reach the
     // agent; the doctor names the fix.
+    // specs/024 US4: the operator names ben's agent and says where ben
+    // lives. After `sesh up` the model and the chat app have the new
+    // name; the agent's id, key, token and audit history are untouched.
+    let (ben_key, ben_token) = (
+        stack.secret("AGENT_BEN_AGENT_API_KEY"),
+        stack.token(BEN_AGENT),
+    );
+    let ben_rows = stack.audit_count(&format!("agent = '{BEN_AGENT}'"));
+    assert!(ben_rows > 0);
+    let set = stack.sesh_ok(&[
+        "agent",
+        "set",
+        BEN_AGENT,
+        "--display-name",
+        "max",
+        "--persona",
+        "Dry humour, short answers.",
+    ]);
+    assert!(
+        set.contains("shown as max") && !set.contains("Dry humour"),
+        "{set}"
+    );
+    stack.sesh_ok(&["user", "set", "ben", "--home", "Bergen"]);
+    let refused = stack.sesh(&["agent", "set", BEN_AGENT, "--display-name", &"m".repeat(40)]);
+    assert!(!refused.status.success(), "an over-long name was accepted");
+    let up = stack.sesh_env(&env, &["up"]);
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let who = webui_chat(&ben, BEN_AGENT, "[agent:whoami]");
+    assert!(
+        who.starts_with("I am max, ben's assistant. This is a live chat with ben. Now: ")
+            && who.ends_with(" Home: Bergen."),
+        "{who}"
+    );
+    assert_eq!(model_name(&ben, BEN_AGENT), "max");
+    assert_eq!(model_name(&sam, RT_AGENT), "sesh", "sam's is unchanged");
+    assert!(
+        stack
+            .sesh_ok(&["agent", "list"])
+            .contains(&format!("{BEN_AGENT}  ben  "))
+    );
+    assert_eq!(stack.secret("AGENT_BEN_AGENT_API_KEY"), ben_key);
+    assert_eq!(stack.token(BEN_AGENT), ben_token);
+    assert!(Mcp::connect(&ben_token).is_ok(), "its token still works");
+    assert!(
+        stack.audit_count(&format!("agent = '{BEN_AGENT}'")) >= ben_rows,
+        "its earlier rows are still under its id"
+    );
+    assert_eq!(
+        stack.audit_count("agent = 'max'"),
+        0,
+        "nothing is recorded under a display name"
+    );
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-links"), "pass", "{checks}");
+
     stack.sesh_ok(&["user", "unlink", "sam"]);
     let up = stack.sesh_env(&env, &["up"]);
     assert!(

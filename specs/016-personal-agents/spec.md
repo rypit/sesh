@@ -1,5 +1,7 @@
 # Feature Specification: Personal agents only (multi-user, no Household)
 
+> **Amended by specs/024 (ADR 0031)**: an agent's name here is its id. People and the model see its display name, `sesh` unless the operator sets one.
+
 **Feature Branch**: `claude/sharp-ramanujan-6b9nht`
 
 **Created**: 2026-11-29

@@ -143,14 +143,21 @@ async fn new_main(
     key: &str,
     at: u64,
 ) -> Result<String, Error> {
+    // The chat is named as the person knows the agent: by its display
+    // name (specs/024 FR-003). The message's model stays the agent's id.
+    let shown = gw
+        .agents
+        .get(agent)
+        .map(|a| a.shown().to_string())
+        .unwrap_or_else(|| agent.to_string());
     let first = Post {
         content: format!(
-            "**sesh**\n\nThis is your main chat with {agent}. Results of its schedules are posted here, and you can reply to them."
+            "**sesh**\n\nThis is your main chat with {shown}. Results of its schedules are posted here, and you can reply to them."
         ),
         model: agent.to_string(),
         embeds: vec![],
     };
-    let chat = gw.webui.create(key, agent, &first, at).await?;
+    let chat = gw.webui.create(key, &shown, &first, at).await?;
     // Pinning is a convenience: the chat is still there without it.
     let _ = gw.webui.pin(key, &chat).await;
     gw.schedules
@@ -229,6 +236,28 @@ pub(crate) async fn post_to(
         }
     }
     Err(Error::Unavailable("the chat kept disappearing".into()))
+}
+
+/// How many memories a scheduled run or a long task added, updated and
+/// forgot, from its steps (specs/023): the changes that went through.
+pub(crate) async fn memory_changes(
+    gw: &Gateway,
+    of: crate::task::store::Of<'_>,
+) -> (u64, u64, u64) {
+    let mut n = (0, 0, 0);
+    let steps = gw.tasks.steps(of).await.unwrap_or_default();
+    for s in steps
+        .iter()
+        .filter(|s| s.connector == "memory" && s.outcome == "ok")
+    {
+        match s.method.as_str() {
+            "remember" if s.summary.contains("\"updated\"") => n.1 += 1,
+            "remember" => n.0 += 1,
+            "forget" => n.2 += 1,
+            _ => {}
+        }
+    }
+    n
 }
 
 /// The frame that opens `owner`'s schedules page (research R6), with a
@@ -340,6 +369,7 @@ pub async fn run_one(gw: &Gateway, s: &Schedule, due: u64) -> Task {
         gw,
         &s.agent,
         &key,
+        sesh_core::identity::Kind::ScheduledRun,
         SYSTEM,
         &s.request,
         Duration::from_secs(gw.settings.schedules.run_secs),
@@ -421,6 +451,17 @@ pub async fn post_pending(gw: &Gateway) -> usize {
                     embeds.push(crate::relay::card_url(gw, &id, &secret));
                 }
             }
+        }
+        // specs/024 R5: memories the run changed, from its recorded
+        // steps: a note with the way in to the person's page.
+        if let Some(note) = crate::pages::note_for(
+            gw,
+            &s.agent,
+            memory_changes(gw, crate::task::store::Of::Run(&t.id)).await,
+        )
+        .await
+        {
+            embeds.push(note);
         }
         let post = Post {
             content: text,
