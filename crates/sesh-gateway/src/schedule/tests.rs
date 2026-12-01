@@ -1692,6 +1692,51 @@ async fn a_grant_opens_only_with_its_secret_and_only_until_it_expires() {
     assert!(st.grant_owner(&id, &secret, 2001).await.unwrap().is_some());
     assert_eq!(st.grant_owner(&id2, &secret, 2001).await.unwrap(), None);
     assert!(store::Store::broken().grant("ana", 1).await.is_err());
+
+    // specs/024 R6: a grant opens its own page and no other.
+    use store::Page;
+    let (mem, mem_secret) = st
+        .grant_for("ana", Page::Memories, store::LINK_SECS, 3000)
+        .await
+        .unwrap();
+    let owner = async |id: &str, secret: &str, page: Page, at: u64| {
+        st.grant_owner_for(id, secret, page, at).await.unwrap()
+    };
+    assert_eq!(
+        owner(&mem, &mem_secret, Page::Memories, 3001)
+            .await
+            .as_deref(),
+        Some("ana")
+    );
+    assert_eq!(owner(&mem, &mem_secret, Page::Schedules, 3001).await, None);
+    assert_eq!(st.grant_owner(&mem, &mem_secret, 3001).await.unwrap(), None);
+    assert_eq!(
+        owner(&id2, &secret2, Page::Memories, 3001).await,
+        None,
+        "a schedules grant"
+    );
+    assert_eq!(
+        owner(&id2, &secret2, Page::Schedules, 3001)
+            .await
+            .as_deref(),
+        Some("ana")
+    );
+    // The operator's link lasts a day; the chat's grants 30.
+    assert!(
+        owner(
+            &mem,
+            &mem_secret,
+            Page::Memories,
+            3000 + store::LINK_SECS - 1
+        )
+        .await
+        .is_some()
+    );
+    assert_eq!(
+        owner(&mem, &mem_secret, Page::Memories, 3000 + store::LINK_SECS).await,
+        None
+    );
+    assert_eq!((store::LINK_SECS, store::GRANT_SECS), (86_400, 30 * 86_400));
 }
 
 #[tokio::test]

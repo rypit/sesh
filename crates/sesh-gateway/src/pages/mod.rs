@@ -26,6 +26,7 @@ mod credentials;
 mod feeds;
 mod google;
 mod memory;
+mod my_memories;
 mod my_schedules;
 mod policy;
 mod schedules;
@@ -38,6 +39,8 @@ use credentials::*;
 use feeds::*;
 use google::*;
 use memory::*;
+use my_memories::{memories_act, memories_note, memories_page, memories_state};
+pub use my_memories::{note_text, note_url};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
@@ -60,6 +63,11 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules/{grant}/state", post(schedules_state))
         .route("/schedules/{grant}/act", post(schedules_person_act))
         .route("/schedules/{grant}/settings", post(schedules_settings))
+        // specs/024: a person's own memories, and the note that opens them.
+        .route("/note/{grant}", get(memories_note))
+        .route("/memories/{grant}", get(memories_page))
+        .route("/memories/{grant}/state", post(memories_state))
+        .route("/memories/{grant}/act", post(memories_act))
         // specs/023: the card of a task that waits for a site login.
         .route("/task-login/{grant}/{task}", get(task_login_frame))
         .route("/form/{id}", get(form_page).post(form_submit))
@@ -102,6 +110,8 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory", get(memory_list))
         .route("/admin/memory/forget", post(memory_forget))
         .route("/admin/memory/status", get(memory_status))
+        .route("/admin/memory/profile", post(memory_profile))
+        .route("/admin/memory/link", post(memory_link))
         .route("/admin/policy", get(policy_list).post(policy_create))
         .route("/admin/policy/revoke", post(policy_revoke))
         .route("/admin/schedules", get(schedules_list))
@@ -289,6 +299,407 @@ mod tests {
         let app = router(gw.clone()).merge(admin_router(gw));
         tokio::spawn(async move { axum::serve(l, app).await });
         url
+    }
+
+    #[tokio::test]
+    async fn a_person_sees_and_changes_only_their_own_memories() {
+        // specs/024 US3; contracts/pages-and-cli.md, "The page".
+        use crate::schedule::store::{GRANT_SECS, Page};
+        let mut settings = GatewaySettings::default();
+        settings.memory.profile_max_facts = 1;
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        let home = gw
+            .memory
+            .insert("ana", "ana-main", "Lives in <b>Tromsø</b> & likes it", None)
+            .await
+            .unwrap();
+        let milk = gw
+            .memory
+            .insert("ana", "ana-main", "Prefers oat milk", None)
+            .await
+            .unwrap();
+        let bens = gw
+            .memory
+            .insert("ben", "ben-main", "Ben's code word is marigold", None)
+            .await
+            .unwrap();
+        let now = approvals::now();
+        let grant = async |owner: &str, page: Page| {
+            gw.schedules
+                .grant_for(owner, page, GRANT_SECS, now)
+                .await
+                .unwrap()
+        };
+        let (g, secret) = grant("ana", Page::Memories).await;
+        let (ben_g, ben_secret) = grant("ben", Page::Memories).await;
+        let (sched_g, sched_secret) = grant("ana", Page::Schedules).await;
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: String, body: Value| {
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let r = r.await.unwrap();
+                (
+                    r.status().as_u16(),
+                    r.json::<Value>().await.unwrap_or(Value::Null),
+                )
+            }
+        };
+        let state = |g: &str, s: &str| post(format!("/memories/{g}/state"), json!({"secret": s}));
+        let act = |g: &str, s: &str, mut body: Value| {
+            body["secret"] = json!(s);
+            post(format!("/memories/{g}/act"), body)
+        };
+
+        // Her facts and no one else's, each with who wrote it and when.
+        let (s, v) = state(&g, &secret).await;
+        assert_eq!(s, 200);
+        let facts = v["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), 2);
+        assert!(
+            facts
+                .iter()
+                .all(|f| f["agent"] == "ana-main" && f["profile"] == false)
+        );
+        assert!(
+            facts
+                .iter()
+                .all(|f| f["updated"].as_str().is_some_and(|u| !u.is_empty()))
+        );
+        let html = v["html"].as_str().unwrap();
+        assert!(!v.to_string().contains("marigold"), "ben's fact: {v}");
+        // A fact is shown as text, never as markup.
+        assert!(
+            html.contains("Lives in &lt;b&gt;Tromsø&lt;/b&gt; &amp; likes it")
+                && !html.contains("<b>Tromsø"),
+            "{html}"
+        );
+        assert_eq!(
+            v["profile"],
+            json!({"facts": 0, "chars": 0, "max_facts": 1, "max_chars": 2000})
+        );
+
+        // One answer for every bad way in, and it shows nothing.
+        let denied = "This link has expired. Open your memories from a newer message in the chat.";
+        for (grant, sec) in [
+            (g.as_str(), "wrong"),
+            (g.as_str(), ben_secret.as_str()),
+            ("no-such-grant", secret.as_str()),
+            (sched_g.as_str(), sched_secret.as_str()),
+        ] {
+            let (s, v) = state(grant, sec).await;
+            assert_eq!((s, v["message"].as_str()), (403, Some(denied)), "{grant}");
+            assert!(v.get("facts").is_none() && v.get("html").is_none());
+            let (s, v) = act(grant, sec, json!({"action": "forget", "fact": home})).await;
+            assert_eq!((s, v["message"].as_str()), (403, Some(denied)));
+        }
+        // An expired grant gets the same.
+        let (old, old_secret) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, 10, now - 60)
+            .await
+            .unwrap();
+        assert_eq!(state(&old, &old_secret).await.0, 403);
+        // The memories grant doesn't open her schedules either.
+        let (s, _) = post(format!("/schedules/{g}/state"), json!({"secret": secret})).await;
+        assert_eq!(s, 403);
+
+        // The profile, within its bound.
+        let (s, v) = act(&g, &secret, json!({"action": "profile_on", "fact": home})).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["profile"]["facts"], 1);
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("<h2>Your profile</h2>")
+        );
+        let (s, v) = act(&g, &secret, json!({"action": "profile_on", "fact": milk})).await;
+        assert_eq!(s, 409);
+        assert!(
+            v["message"]
+                .as_str()
+                .unwrap()
+                .contains("at most 1 facts and 2000 characters"),
+            "{v}"
+        );
+        assert_eq!(
+            gw.memory.profile("ana").await.unwrap().len(),
+            1,
+            "nothing changed"
+        );
+        let (s, _) = act(&g, &secret, json!({"action": "profile_off", "fact": home})).await;
+        assert_eq!(s, 200);
+        assert!(gw.memory.profile("ana").await.unwrap().is_empty());
+        assert_eq!(
+            gw.memory.list("ana", 10).await.unwrap().len(),
+            2,
+            "still remembered"
+        );
+
+        // Another person's fact is "no longer there" through her grant,
+        // and hers through his.
+        for action in ["forget", "profile_on", "profile_off"] {
+            let (s, _) = act(&g, &secret, json!({"action": action, "fact": bens})).await;
+            assert_eq!(s, 404, "{action}");
+            let (s, _) = act(&ben_g, &ben_secret, json!({"action": action, "fact": home})).await;
+            assert_eq!(s, 404, "{action}");
+        }
+        assert_eq!(gw.memory.list("ben", 10).await.unwrap().len(), 1);
+
+        // Deleting one; forgetting everything only with the words.
+        let (s, v) = act(&g, &secret, json!({"action": "forget", "fact": milk})).await;
+        assert_eq!((s, v["facts"].as_array().map(Vec::len)), (200, Some(1)));
+        for confirm in [json!(null), json!("yes"), json!("forget")] {
+            let (s, _) = act(
+                &g,
+                &secret,
+                json!({"action": "forget_all", "confirm": confirm}),
+            )
+            .await;
+            assert_eq!(s, 400);
+        }
+        assert_eq!(gw.memory.list("ana", 10).await.unwrap().len(), 1);
+        let (s, v) = act(
+            &g,
+            &secret,
+            json!({"action": "forget_all", "confirm": "forget everything"}),
+        )
+        .await;
+        assert_eq!(s, 200);
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("remember nothing about you yet")
+        );
+        assert_eq!(
+            gw.memory.list("ben", 10).await.unwrap().len(),
+            1,
+            "never ben's"
+        );
+        assert_eq!(act(&g, &secret, json!({"action": "rename"})).await.0, 400);
+
+        // An agent's token is refused on every route, even with the secret.
+        for (m, path) in [
+            ("GET", format!("/memories/{g}")),
+            ("GET", format!("/note/{g}?added=1")),
+            ("POST", format!("/memories/{g}/state")),
+            ("POST", format!("/memories/{g}/act")),
+        ] {
+            let r = http
+                .request(m.parse().unwrap(), format!("{url}{path}"))
+                .bearer_auth("tok-alice")
+                .json(&json!({"secret": secret}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 403, "{m} {path}");
+        }
+
+        // Each change is audited with the owner and the id, never the text.
+        let e = format!("{:?}", gw.audit.entries());
+        for want in [
+            format!("memory.page.profile ana {home} on"),
+            format!("memory.page.profile ana {home} off"),
+            format!("memory.page.forgotten ana 1 {milk}"),
+            "memory.page.forgotten ana 1 all".to_string(),
+        ] {
+            assert!(e.contains(&want), "{want}: {e}");
+        }
+        for text in ["Tromsø", "oat milk", "marigold"] {
+            assert!(!e.contains(text), "{text} in the audit log");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_note_holds_a_count_and_a_way_in_and_only_it_may_be_framed() {
+        // specs/024 R5; contracts/pages-and-cli.md, "The note".
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        gw.memory
+            .insert("ana", "ana-main", "Lives in Tromsø", None)
+            .await
+            .unwrap();
+        assert_eq!(note_text("sesh", 2, 0, 0), "sesh saved 2 memories");
+        assert_eq!(
+            note_text("max", 1, 1, 1),
+            "max saved 1 memory, updated 1 memory, forgot 1 memory"
+        );
+        assert_eq!(note_text("sesh", 0, 0, 3), "sesh forgot 3 memories");
+        let link = note_url(&gw, "g1", "s3cret", "Måns & co", (2, 0, 1));
+        assert!(
+            link.ends_with("/note/g1?added=2&updated=0&forgotten=1&by=M%C3%A5ns+%26+co#s3cret"),
+            "{link}"
+        );
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .get(format!(
+                "{url}/note/g1?added=2&updated=0&forgotten=1&by=%3Cb%3Emax"
+            ))
+            .send()
+            .await
+            .unwrap();
+        let csp = r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            !csp.contains("frame-ancestors"),
+            "the note sits in the chat: {csp}"
+        );
+        let html = r.text().await.unwrap();
+        assert!(
+            html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
+            "{html}"
+        );
+        assert!(html.contains("See what I remember") && html.contains("'/memories/'"));
+        assert!(!html.contains("Tromsø"), "the note holds no fact");
+        // No name given: the default; counts that aren't numbers: none.
+        let html = http
+            .get(format!("{url}/note/g1?added=x"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html.contains("sesh changed no memories."), "{html}");
+        // The page itself is never framed, and shows nothing without the secret.
+        let r = http.get(format!("{url}/memories/g1")).send().await.unwrap();
+        let csp = r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+        assert!(!r.text().await.unwrap().contains("Tromsø"));
+    }
+
+    #[tokio::test]
+    async fn the_operator_marks_a_profile_fact_and_issues_a_link() {
+        // specs/024 FR-023, FR-034.
+        let mut settings = GatewaySettings::default();
+        settings.memory.profile_max_facts = 1;
+        settings.approvals_base_url = "http://sesh.test:7002".into();
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        let a = gw
+            .memory
+            .insert("ana", "ana-main", "Lives in Tromsø", None)
+            .await
+            .unwrap();
+        let b = gw
+            .memory
+            .insert("ana", "ana-main", "Prefers oat milk", None)
+            .await
+            .unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: &str, token: &str, body: Value| {
+            let r = http
+                .post(format!("{url}{path}"))
+                .bearer_auth(token)
+                .json(&body)
+                .send();
+            async move {
+                let r = r.await.unwrap();
+                (
+                    r.status().as_u16(),
+                    r.json::<Value>().await.unwrap_or(Value::Null),
+                )
+            }
+        };
+        for path in ["/admin/memory/profile", "/admin/memory/link"] {
+            assert_eq!(
+                post(path, "wrong", json!({"owner": "ana"})).await.0,
+                401,
+                "{path}"
+            );
+            assert_eq!(
+                post(path, "tok-alice", json!({"owner": "ana"})).await.0,
+                403,
+                "{path}"
+            );
+            assert_eq!(
+                post(path, "admin-token", json!({"owner": "zed"})).await.0,
+                404,
+                "{path}"
+            );
+        }
+        let mark = |id: &str, on: bool| {
+            post(
+                "/admin/memory/profile",
+                "admin-token",
+                json!({"owner": "ana", "id": id, "on": on}),
+            )
+        };
+        assert_eq!(mark(&a, true).await.0, 200);
+        assert_eq!(
+            mark(&b, true).await.0,
+            409,
+            "the same bound as the person's"
+        );
+        assert_eq!(mark("no-such-id", true).await.0, 404);
+        let list: Value = http
+            .get(format!("{url}/admin/memory?owner=ana"))
+            .bearer_auth("admin-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let marks: Vec<(String, bool)> = list["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["id"].as_str().unwrap().to_string(),
+                    f["profile"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            marks.contains(&(a.clone(), true)) && marks.contains(&(b.clone(), false)),
+            "{marks:?}"
+        );
+        assert_eq!(mark(&a, false).await.0, 200);
+        assert!(gw.memory.profile("ana").await.unwrap().is_empty());
+
+        // The link opens her memories page, and only that.
+        let (s, v) = post("/admin/memory/link", "admin-token", json!({"owner": "ana"})).await;
+        assert_eq!((s, v["hours"].as_u64()), (200, Some(24)));
+        let link = v["url"].as_str().unwrap();
+        let (page, secret) = link.split_once('#').unwrap();
+        let grant = page
+            .strip_prefix("http://sesh.test:7002/memories/")
+            .unwrap();
+        let state: Value = http
+            .post(format!("{url}/memories/{grant}/state"))
+            .json(&json!({"secret": secret}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(state["facts"].as_array().unwrap().len(), 2);
+        let r = http
+            .post(format!("{url}/schedules/{grant}/state"))
+            .json(&json!({"secret": secret}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403);
+        let e = format!("{:?}", gw.audit.entries());
+        assert!(
+            e.contains(&format!("memory.profile.set ana {a} on")) && e.contains("memory.link ana"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("Tromsø") && !e.contains(secret),
+            "no fact and no secret in the audit log"
+        );
     }
 
     #[tokio::test]
@@ -610,6 +1021,8 @@ mod tests {
             ("GET", "/admin/credentials"),
             ("POST", "/admin/google/consent"),
             ("GET", "/admin/memory"),
+            ("POST", "/admin/memory/profile"),
+            ("POST", "/admin/memory/link"),
             ("GET", "/admin/feeds"),
             ("GET", "/admin/secret-store"),
             ("GET", "/admin/schedules"),
