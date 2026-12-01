@@ -27,6 +27,13 @@ pub struct Running {
     pub task: String,
     /// The agent called `schedule.nothing()` during this run.
     pub nothing: bool,
+    /// A long task's piece, not a scheduled run (specs/023): the task's
+    /// id; `schedule` and `task` are then empty.
+    pub long_task: String,
+    /// Which piece of the long task.
+    pub piece: u32,
+    /// The agent called `task.checkpoint` during this piece: its note.
+    pub checkpoint: Option<String>,
 }
 
 /// Scheduled runs in progress, by agent: at most one per agent.
@@ -44,9 +51,33 @@ impl Runs {
             Running {
                 schedule: schedule.into(),
                 task: task.into(),
-                nothing: false,
+                ..Running::default()
             },
         );
+    }
+
+    /// A piece of long task `long_task` begins for `agent` (specs/023).
+    pub fn begin_piece(&self, agent: &str, long_task: &str, piece: u32) {
+        self.inner.locked().insert(
+            agent.to_string(),
+            Running {
+                long_task: long_task.into(),
+                piece,
+                ..Running::default()
+            },
+        );
+    }
+
+    /// Notes that `agent`'s piece isn't the task's last; false if it has
+    /// no piece in progress.
+    pub fn checkpoint(&self, agent: &str, note: &str) -> bool {
+        match self.inner.locked().get_mut(agent) {
+            Some(r) if !r.long_task.is_empty() => {
+                r.checkpoint = Some(note.to_string());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The run of `agent` ends; returns it as it was.

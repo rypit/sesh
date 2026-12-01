@@ -22,7 +22,7 @@ description: "Task list for feature 023: long tasks"
 
 - [x] T004 Tests first, then `crates/sesh-gateway/src/task/store.rs`: a memory and a Postgres store for data-model.md `long_tasks` (every field; the state transitions listed there) and `task_steps`; a wrong owner reads as missing (negative tests); `running` becomes `due` after a restart.
 - [x] T005 Tests first, then `connectors::CONFIRMS` in `crates/sesh-gateway/src/connectors/mod.rs` (research R7): each connector lists its confirming methods; a test fails a change that is neither listed as confirming nor in an explicit not-confirming list; `browser` and `terminal` confirm nothing.
-- [ ] T006 Tests first, then step recording in `crates/sesh-gateway/src/calls.rs` (research R4; data-model.md `task_steps.summary`, `task_steps.outcome`, `task_steps.digest`, `task_steps.confirmed`): every call during a task's piece or a scheduled run adds a step; the audit row gains no content (a test that no step text is in the audit log).
+- [x] T006 Tests first, then step recording in `crates/sesh-gateway/src/calls.rs` (research R4; data-model.md `task_steps.summary`, `task_steps.outcome`, `task_steps.digest`, `task_steps.confirmed`): every call during a task's piece or a scheduled run adds a step; the audit row gains no content (a test that no step text is in the audit log).
 
 ## Phase 3: Slice 1, user stories 1 and 3 (start, pieces, result, status line)
 

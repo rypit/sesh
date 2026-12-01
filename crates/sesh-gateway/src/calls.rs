@@ -108,6 +108,19 @@ pub async fn handle_from(
         (stop.status, stop.message)
     });
 
+    // specs/023 R4: during a scheduled run or a task's piece, the call is
+    // a step of it, for its owner to read. Content stays out of the audit
+    // entry above.
+    crate::task::record_step(
+        gw,
+        &entry.agent,
+        (&call.connector, &call.method, &call.args),
+        outcome
+            .as_ref()
+            .map_err(|(status, message)| (*status, message.as_str())),
+    )
+    .await;
+
     if gw.audit.write(&entry).await.is_err() {
         let name = format!("{}.{}", call.connector, call.method);
         return match (entry.call_id.is_some(), acted) {
@@ -724,6 +737,7 @@ pub mod tests {
             turns: Default::default(),
             keys: Default::default(),
             schedules: crate::schedule::store::Store::memory(),
+            tasks: crate::task::store::Store::memory(),
             webui: crate::webui_chats::WebuiChats::new(""),
             runs: Default::default(),
             pages: Default::default(),
@@ -1263,6 +1277,87 @@ pub mod tests {
         let e = gw.audit.entries();
         assert_eq!(e.len(), 3);
         assert!(e[2].call_id.is_none() && e[2].outcome != "attempted");
+    }
+
+    #[tokio::test]
+    async fn calls_during_a_run_or_a_piece_are_recorded_as_steps() {
+        // specs/023 FR-008, research R4; data-model.md `task_steps`.
+        use crate::task::store::Of;
+        let gw = gateway(Audit::memory(), settings_with(&fake_upstream().await));
+        let cap = gw.caps.issue("alice", "exec_s", Duration::from_secs(30));
+        // Outside a run or a piece, nothing is recorded.
+        handle(&gw, Some(&cap), &call("geo", "forecast", json!({}))).await;
+        // A scheduled run: its calls are steps of the run.
+        gw.runs.begin("alice", "sched-1", "run-1");
+        handle(&gw, Some(&cap), &call("geo", "forecast", json!({}))).await;
+        gw.runs.end("alice");
+        let steps = gw.tasks.steps(Of::Run("run-1")).await.unwrap();
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        let s = &steps[0];
+        assert_eq!(
+            (
+                s.connector.as_str(),
+                s.method.as_str(),
+                s.effect.as_str(),
+                s.outcome.as_str()
+            ),
+            ("geo", "forecast", "read", "ok")
+        );
+        assert!(s.summary.contains("clear"), "what came back: {}", s.summary);
+        assert!(s.digest.is_empty() && !s.confirmed, "a read");
+        let audit = format!("{:?}", gw.audit.entries());
+        assert!(!audit.contains("clear"), "FR-032: {audit}");
+
+        // A task's piece: steps of the task, with the piece's number.
+        let gw = with_memory(gateway(
+            Audit::memory(),
+            settings_with(&fake_upstream().await),
+        ));
+        let cap = gw.caps.issue("alice", "exec_t", Duration::from_secs(30));
+        gw.runs.begin_piece("alice", "task-1", 2);
+        let remember = call(
+            "memory",
+            "remember",
+            json!({"fact": "The boat is at pier 7"}),
+        );
+        let r = handle(&gw, Some(&cap), &remember).await;
+        assert_eq!(r.status, 200, "{:?}", r.body);
+        // Not granted to this agent, and one that asks the person.
+        handle(&gw, Some(&cap), &call("geo", "forecast", json!({}))).await;
+        handle(
+            &gw,
+            Some(&cap),
+            &call("testgate", "act", json!({"note": "n"})),
+        )
+        .await;
+        gw.runs.end("alice");
+        let steps = gw.tasks.steps(Of::Task("task-1")).await.unwrap();
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        let s = &steps[0];
+        assert_eq!(
+            (s.piece, s.effect.as_str(), s.outcome.as_str()),
+            (2, "change", "ok")
+        );
+        assert!(s.confirmed, "memory.remember's reply confirms it");
+        assert_eq!(
+            s.digest,
+            crate::task::digest("memory", "remember", &remember["args"])
+        );
+        assert_eq!(s.digest.len(), 64);
+        assert_eq!(steps[1].outcome, "refused");
+        // Asked of the person: the step keeps the request's id only.
+        assert_eq!(
+            (steps[2].outcome.as_str(), steps[2].confirmed),
+            ("pending", false)
+        );
+        assert!(
+            steps[2].summary.starts_with("request ") && steps[2].summary.len() == 40,
+            "{}",
+            steps[2].summary
+        );
+        assert!(gw.tasks.steps(Of::Run("run-1")).await.unwrap().is_empty());
+        let audit = format!("{:?}", gw.audit.entries());
+        assert!(!audit.contains("pier 7"), "FR-032: {audit}");
     }
 
     #[tokio::test]
