@@ -40,6 +40,9 @@ compose-config:
 	  REDIS_OPENWEBUI_PASSWORD=x REDIS_INFISICAL_PASSWORD=x REDIS_PAPERLESS_PASSWORD=x > target/compose-check/secrets.env
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
+	# With the test-only tiny inference overlay (specs/025).
+	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
+	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.tiny.yaml config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
 
 # specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0027
