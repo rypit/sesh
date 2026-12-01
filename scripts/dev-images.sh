@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime, -browser,
-# -embed) for `make stack-test`; `inference` (test-only, specs/025) on request. Behind an HTTPS proxy (a cloud session),
+# Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime, -browser)
+# for `make stack-test`; `inference` (test-only, specs/025) on request. Behind an HTTPS proxy (a cloud session),
 # builds use the host's network and the proxy's CA as a build secret, so
 # cargo, npm, apt and the model download work; elsewhere it is a plain
 # `docker build`. Usage: scripts/dev-images.sh [name...]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 names=("$@")
-[ ${#names[@]} -gt 0 ] || names=(stub gateway executor runtime browser embed)
+[ ${#names[@]} -gt 0 ] || names=(stub gateway executor runtime browser)
 args=()
 proxy="${HTTPS_PROXY:-${https_proxy:-}}"
 if [ -n "$proxy" ]; then
@@ -21,7 +21,7 @@ fi
 for n in "${names[@]}"; do
   tag="sesh-$n:dev"; [ "$n" = stub ] && tag=sesh-stub-llm:dev
   # sesh's own images are targets of one Dockerfile, sharing one Rust
-  # build (#37); the browser and the embedding model have their own.
+  # build (#37); the browser and the inference stack have their own.
   case "$n" in
     stub | gateway | executor | runtime) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
     *) file=(-f "deploy/$n.Dockerfile") ;;

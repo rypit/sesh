@@ -35,6 +35,7 @@ mod ops;
 mod production;
 mod rotation;
 mod schedule;
+mod search;
 mod secrets_google;
 mod support;
 mod task;
@@ -67,6 +68,7 @@ const SOURCES: &[&str] = &[
     include_str!("task.rs"),
     include_str!("inference.rs"),
     include_str!("channel.rs"),
+    include_str!("search.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

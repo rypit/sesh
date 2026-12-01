@@ -94,7 +94,7 @@ impl Models for Fake {
 
 /// Embeds everything waiting, as the worker does.
 async fn embed_all(ix: &Index, axes: &[&str]) {
-    for (id, text) in ix.waiting("fake/3", 1000).await.unwrap() {
+    for (id, _, text) in ix.waiting("fake/3", 1000).await.unwrap() {
         ix.set_vector(id, &vector(axes, &text), "fake/3")
             .await
             .unwrap();

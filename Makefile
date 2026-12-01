@@ -63,8 +63,8 @@ no-instance-data:
 	@if git ls-files | grep -E '(^|/)(secrets\.env|litellm\.yaml|sesh\.toml)$$'; then \
 	  echo "instance data is tracked in git; remove it" >&2; exit 1; fi
 
-# The dev images the stack tests use (stub, gateway, executor, runtime, browser,
-# embed), or some of them: make images IMAGES="gateway stub".
+# The dev images the stack tests use (stub, gateway, executor, runtime, browser),
+# or some of them: make images IMAGES="gateway stub".
 IMAGES ?=
 images:
 	scripts/dev-images.sh $(IMAGES)

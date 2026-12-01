@@ -270,9 +270,15 @@ pub fn agent_listen(agents: &AgentsFile) -> Vec<String> {
         .collect()
 }
 
-/// `SESH_REAL_EMBED=1`: run the real embedding model in stub mode.
-pub fn real_embed() -> bool {
-    std::env::var("SESH_REAL_EMBED").is_ok_and(|v| v == "1")
+/// The model behind `sesh-embed`, as the router serves it: the test-only
+/// inference stack's when it serves the alias, else `sesh.toml`'s.
+pub fn embed_model(config: &Config) -> Option<String> {
+    let stack = crate::inference_stack::selected(config).unwrap_or_default();
+    stack
+        .iter()
+        .find(|m| m.alias == "sesh-embed")
+        .map(|m| m.name.to_string())
+        .or_else(|| config.channel_aliases().get("sesh-embed").cloned())
 }
 
 /// The gateway's model channel's aliases as the router serves them
@@ -295,6 +301,8 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
     let mut g = config.gateway.clone();
     // Which channel aliases the router serves (specs/026).
     g.channel.aliases = channel_aliases(config).unwrap_or_default();
+    // The embedding model's name marks each passage's vector (specs/027).
+    g.search.embed_model = embed_model(config).unwrap_or_default();
     if is_stub(config) {
         for u in [
             &mut g.upstreams.searxng,
@@ -318,12 +326,23 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
         if !strict() {
             relax(&mut g);
         }
-        // The stub's hashed embeddings, unless the real model is asked for
-        // (specs/011 research.md R4).
-        if !real_embed() {
-            g.memory.embed_url = STUB_UPSTREAM.into();
-            // Hashed words score unrelated text near 0, not 0.7.
+        // Search's models are the stub's stand-ins, or the test-only
+        // inference stack's tiny ones: either way their numbers aren't a
+        // household model's, so the thresholds are theirs (specs/027).
+        let tiny = g.search.embed_model == crate::inference_stack::EMBED_MODEL;
+        g.search.dimensions.get_or_insert(if tiny {
+            crate::inference_stack::EMBED_DIMENSIONS
+        } else {
+            crate::config::STUB_DIMENSIONS
+        });
+        if tiny {
+            let (query, passage) = crate::inference_stack::EMBED_PREFIXES;
+            g.search.query_prefix = query.into();
+            g.search.passage_prefix = passage.into();
+        } else {
+            // The stub's hashed words score unrelated text near 0, not 0.7.
             g.memory.min_similarity = 0.2;
+            g.search.min_similarity = 0.2;
         }
         g.home.get_or_insert(Home {
             latitude: 59.91,

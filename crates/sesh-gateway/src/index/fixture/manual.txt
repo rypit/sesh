@@ -1,0 +1,93 @@
+Owner's manual: Varde 2 estate
+
+1. Keys and locking
+
+The car comes with two remote keys and one plain spare key. Press the lock button once to lock all doors and twice within three seconds to arm the alarm. If the remote's battery is flat, slide the metal blade out of the remote and unlock the driver's door by hand. The remote takes one CR2032 coin cell. A new remote must be paired by a workshop; bring both remaining keys.
+
+2. Child locks
+
+The child locks are on the edge of each rear door. Turn the slot towards the padlock symbol with the key blade. With the child lock on, the rear door opens only from the outside.
+
+3. Seats and seat belts
+
+Adjust the seat so that your wrists rest on top of the steering wheel with your shoulders against the backrest. The seat belt warning sounds above 20 km/h if a front belt is not fastened. Never route the belt under the arm or behind the back.
+
+4. Child seats
+
+Use only the two outer rear seats for ISOFIX child seats. The front passenger airbag must be switched off before a rear-facing child seat is fitted in the front; the switch is inside the glove box and needs the key blade.
+
+5. Starting in cold weather
+
+Below minus 15 degrees, press the start button and wait for the coil lamp to go out before starting. Do not rev a cold engine. If the car has not been driven for more than three weeks, the 12-volt battery may need charging; use a charger of at most 5 amperes.
+
+6. Engine oil
+
+Check the oil level with the engine warm and the car on level ground. Wait five minutes after switching off, pull out the dipstick, wipe it, push it fully in and pull it out again. The level must be between the two marks. Use only 5W-30 oil that meets specification VX-504. The engine holds 4.3 litres including the filter. Change the oil every 15,000 km or once a year, whichever comes first.
+
+7. Coolant
+
+The coolant level is read on the expansion tank with the engine cold; it must be between MIN and MAX. Never open the cap while the engine is hot. Top up only with the pink G13 coolant, mixed half and half with distilled water.
+
+8. Timing belt
+
+The timing belt is replaced every 120,000 km or ten years, whichever comes first, together with the water pump. A worn belt can fail without warning and damage the engine beyond repair.
+
+9. Brake fluid
+
+Brake fluid absorbs water and is changed every two years regardless of distance. The reservoir is at the back of the engine bay on the driver's side. Use DOT 4 fluid only.
+
+10. Tyres and pressures
+
+The tyre pressure is 2.3 bar at the front and 2.1 bar at the rear when the tyres are cold; with a full load raise the rear to 2.6 bar. Check the pressure every month and before a long journey. The legal minimum tread depth is 1.6 mm, but replace summer tyres at 3 mm and winter tyres at 4 mm. The wheel bolts are tightened to 120 newton metres.
+
+11. Changing a wheel
+
+The jack and the wheel brace are under the boot floor. Loosen the wheel bolts half a turn before lifting the car. Place the jack only under the marked points behind the front wheel and in front of the rear wheel. The space-saver spare is limited to 80 km/h.
+
+12. Warning lamps
+
+A red oil can means the oil pressure is too low: stop at once and switch off the engine. A red thermometer means the engine is overheating: stop, leave the engine idling for two minutes, then switch off. A yellow engine symbol means an emissions fault: drive on gently and have the car checked within a week. A yellow exclamation mark in a horseshoe means a tyre has lost pressure.
+
+13. Fuses
+
+The main fuse box is behind the cover at the left end of the dashboard; a second box is in the engine bay beside the battery. Fuse 27 (15 amperes) protects the front 12-volt socket, and fuse 31 (20 amperes) the rear wiper. Spare fuses and a puller are clipped inside the cover. Never fit a fuse of a higher rating.
+
+14. Bulbs
+
+The dipped beam uses H7 bulbs and the main beam H15. To reach the left headlamp, remove the air intake pipe first. The rear lamps are LED units and are replaced as a whole.
+
+15. Towing a trailer
+
+The greatest braked trailer weight is 1,600 kg and the greatest nose weight on the tow bar is 80 kg. With a trailer the top speed is 100 km/h. Raise the rear tyre pressure to 2.6 bar when towing.
+
+16. Roof load
+
+The roof carries at most 75 kg, including the roof bars. Fit the bars only at the marked points above the doors. With a roof box the car is 2.05 metres high.
+
+17. Fuel
+
+The engine runs on unleaded petrol of at least 95 octane; E10 may be used. The tank holds 50 litres, of which 7 litres are reserve. If the wrong fuel has been filled, do not start the engine.
+
+18. Washing and care
+
+Wash off road salt at least every two weeks in winter. Do not use a pressure washer closer than 30 cm to the paint or the tyres. Wax the paint twice a year.
+
+19. Wipers
+
+Lift the wiper arms only in the service position: switch off the ignition and push the wiper stalk down once within ten seconds. The front blades are 650 mm and 475 mm long; the rear blade is 330 mm.
+
+20. Battery
+
+The 12-volt battery is under the boot floor on the right. Connect jump leads to the two posts in the engine bay, never to the battery itself: red to the post marked plus, black to the earth bolt on the suspension tower.
+
+21. Service schedule
+
+The car is serviced every 15,000 km or twelve months. The pollen filter is changed every second service, the spark plugs every 60,000 km and the gearbox oil every 90,000 km. The service display is reset by a workshop.
+
+22. If the car will not start
+
+If nothing happens when the start button is pressed, hold the remote against the marked spot on the steering column and try again: the remote's battery may be flat. If the starter turns slowly, the 12-volt battery is weak. If the engine turns but does not fire, check that there is fuel and that the immobiliser lamp is not flashing.
+
+23. Emergency equipment
+
+The warning triangle is in the tailgate lining, the first-aid kit under the front passenger seat and the reflective vest in the driver's door pocket. The towing eye is screwed in behind the small cover in the front bumper; it has a left-hand thread.

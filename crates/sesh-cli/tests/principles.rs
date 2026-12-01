@@ -108,19 +108,16 @@ const COMPONENTS: &[Component] = &[
         gateway: &["google.rs"],
         cli: &[],
     },
-    Component {
-        name: "the embedding service",
-        // `model.rs` asks the alias router for vectors on the same
-        // OpenAI-style route (specs/026); specs/027 retires `embed.rs`.
-        markers: &["/v1/embeddings"],
-        gateway: &["embed.rs", "model.rs"],
-        cli: &[],
-    },
     // specs/026 (ADR 0033): the gateway reaches the alias router for
     // models only through its model channel.
     Component {
         name: "the alias router (the gateway's model channel)",
-        markers: &["SESH_CHANNEL_KEY", "/v1/rerank", "X-Sesh-Purpose"],
+        markers: &[
+            "SESH_CHANNEL_KEY",
+            "/v1/embeddings",
+            "/v1/rerank",
+            "X-Sesh-Purpose",
+        ],
         gateway: &["model.rs", "main.rs"],
         cli: &[],
     },
@@ -206,7 +203,6 @@ const CLIENT_MODULES: &[&str] = &[
     "connectors/feeds.rs",
     "connectors/docs.rs",
     "google.rs",
-    "embed.rs",
     "secrets.rs",
     "notify.rs",
     "browser/cdp.rs",

@@ -149,6 +149,7 @@ pub fn run_with(
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
+    checks.push(search_check(secrets, http));
     checks.extend(schedules_checks(secrets, http));
     checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
@@ -993,10 +994,11 @@ mod tests {
         );
         assert_eq!(c.status, Status::Warn);
         assert!(
-            c.detail.contains("words only (2 facts wait)"),
+            c.detail.contains("recall matches words only"),
             "{}",
             c.detail
         );
+        assert!(c.fix.as_deref().unwrap_or("").contains("sesh-embed"));
         let c = memory_check(
             &s,
             &reply(json!({"state": "ok", "embed": true, "missing": 3})),
@@ -1004,6 +1006,46 @@ mod tests {
         assert!(c.detail.contains("3 facts wait"));
         let c = memory_check(&s, &reply(json!({"state": "unavailable", "embed": true})));
         assert_eq!(c.status, Status::Warn);
+    }
+
+    #[test]
+    fn search_says_what_is_missing_and_what_that_costs() {
+        // specs/027 contracts/index-and-cli.md.
+        let mut s = Secrets::default();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
+        let reply = |body: Value| {
+            FakeHttp::new(move |_, url, _| {
+                assert!(url.ends_with("/admin/search/status"));
+                (200, body.clone())
+            })
+        };
+        let status = |embed: Value, rerank: bool, column: Value, waiting: u64| {
+            json!({"state": "ok", "column": column, "embed": embed, "rerank": {"configured": rerank},
+                "counts": [{"owner": "ana", "kind": "memory", "items": 5, "passages": 5, "waiting": waiting, "expiring": 0}]})
+        };
+        let on = json!({"configured": true, "dimensions": 1024, "model": "bge-m3"});
+        let c = search_check(&s, &reply(status(on.clone(), true, json!(1024), 0)));
+        assert_eq!(c.status, Status::Pass, "{}", c.detail);
+        assert!(c.detail.starts_with("5 passages indexed"));
+        // Passages still waiting for a vector.
+        let c = search_check(&s, &reply(status(on.clone(), true, json!(1024), 3)));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("3 of 5 passages wait"));
+        // The column is another size than the setting, or isn't there.
+        for column in [json!(384), Value::Null] {
+            let c = search_check(&s, &reply(status(on.clone(), true, column, 0)));
+            assert_eq!(c.status, Status::Fail);
+            assert!(c.fix.as_deref().unwrap_or("").contains("sesh up"));
+        }
+        // Either model missing: a warning that says what it costs.
+        let off = json!({"configured": false, "dimensions": null, "model": ""});
+        let c = search_check(&s, &reply(status(off, false, Value::Null, 0)));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("not meaning") && c.detail.contains("combined order"));
+        let c = search_check(&s, &reply(status(on, false, json!(1024), 0)));
+        assert!(c.status == Status::Warn && !c.detail.contains("not meaning"));
+        let c = search_check(&s, &reply(json!({"state": "unavailable"})));
+        assert_eq!(c.status, Status::Fail);
     }
 
     #[test]

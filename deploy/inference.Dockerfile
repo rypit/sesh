@@ -25,7 +25,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
     ca=; if [ -f /run/secrets/proxy_ca ]; then ca="--cacert /run/secrets/proxy_ca"; fi; \
     mkdir /models && cd /models \
  && get() { curl -fsSL --retry 5 $ca -o "$3" "https://huggingface.co/$1/resolve/$2/$3"; } \
- && get second-state/All-MiniLM-L6-v2-Embedding-GGUF 544f204f2eaa2d71361ffc74d6df7170285b286a all-MiniLM-L6-v2-Q8_0.gguf \
+ && get TwinSunsLLC/multilingual-e5-small-gguf b6cac9615d4ecce28d7f22539b7322d695fc2886 multilingual-e5-small-q8_0.gguf \
  && get gpustack/jina-reranker-v1-tiny-en-GGUF 34fdafe5a08b64246bcbfdbf0b8a23f818baf8e3 jina-reranker-v1-tiny-en-Q8_0.gguf \
  && get ggml-org/SmolVLM-256M-Instruct-GGUF b9e4379657e1450d04d02eec8e345667265b0a00 SmolVLM-256M-Instruct-Q8_0.gguf \
  && get ggml-org/SmolVLM-256M-Instruct-GGUF b9e4379657e1450d04d02eec8e345667265b0a00 mmproj-SmolVLM-256M-Instruct-Q8_0.gguf \

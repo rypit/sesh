@@ -159,17 +159,27 @@ pub(super) async fn memory_link(
     }
 }
 
-/// For `sesh doctor`: whether the embedding service answers, and how many
-/// facts still wait for their embedding.
+/// For `sesh doctor`: whether the memory store answers, whether facts are
+/// embedded, and how many still wait for their vector (in the index).
 pub(super) async fn memory_status(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
     if !admin_ok(&gw, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let embed = crate::embed::Embedder::new(&gw.settings.memory.embed_url)
-        .healthy()
-        .await;
-    match gw.memory.missing_embeddings(10_000).await {
-        Ok(m) => Json(json!({"state": "ok", "embed": embed, "missing": m.len()})).into_response(),
+    let embed = crate::index::models::embeds(&gw);
+    let tag = gw.settings.search.embed_tag().unwrap_or_default();
+    let waiting = async {
+        gw.memory.count("").await?;
+        let counts = gw.index.status(&tag).await?;
+        // Facts wait only when there is a model to embed them.
+        let waiting = counts.iter().filter(|c| c.kind == "memory");
+        Ok::<u64, String>(if embed {
+            waiting.map(|c| c.waiting).sum()
+        } else {
+            0
+        })
+    };
+    match waiting.await {
+        Ok(m) => Json(json!({"state": "ok", "embed": embed, "missing": m})).into_response(),
         Err(e) => {
             Json(json!({"state": "unavailable", "embed": embed, "message": e})).into_response()
         }

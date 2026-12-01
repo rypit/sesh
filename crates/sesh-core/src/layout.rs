@@ -44,8 +44,6 @@ pub const NETWORKS: &[Net] = &[
     net("chat", true, &["open-webui", "gateway"]),
     // The gateway's model channel (specs/026, ADR 0033).
     net("gateway-model", true, &["gateway", "litellm"]),
-    // The gateway to the embedding service (specs/011, ADR 0015).
-    net("embed", true, &["embed", "gateway"]),
     // Edge networks: one member each, for its published port and its
     // outbound access.
     net("webui-edge", false, &["open-webui"]),
@@ -95,12 +93,11 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("redis-infisical", 6379),
     ("redis-paperless", 6379),
     ("stub-llm", 8000),
-    ("embed", 80),
 ];
 
-/// Services not started in stub mode (the stub stands in for them), unless
-/// `SESH_REAL_EMBED=1` asks for the real embedding model (specs/011).
-pub const NOT_IN_STUB: &[&str] = &["embed"];
+/// Services not started in stub mode (the stub stands in for them). None
+/// since sesh's own embedding container was retired (specs/027).
+pub const NOT_IN_STUB: &[&str] = &[];
 
 /// Listeners bound only to loopback and their service's edge network
 /// (the gateway's agent and approvals listeners; research.md R5), so no
@@ -131,7 +128,6 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "searxng", 8080),
     ("gateway", "paperless", 8000),
     ("gateway", "miniflux", 8080),
-    ("gateway", "embed", 80),
     ("gateway", "litellm", 4000),
     // specs/022 (ADR 0029): the gateway posts results into people's chats,
     // over the `chat` network Open WebUI already uses to reach the relay.
@@ -436,23 +432,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_gateway_reaches_the_embedding_service_and_stub_mode_skips_it() {
-        assert!(reachable("gateway", "embed", 80, false));
-        for s in services(false) {
-            if s != "gateway" && s != "embed" {
-                assert!(
-                    !reachable(s, "embed", 80, false),
-                    "specs/011: {s} reaches embed"
-                );
-            }
+    fn sesh_runs_no_embedding_service_of_its_own() {
+        // specs/027 research.md R4: embedding is the inference layer's,
+        // reached through the router on the model channel.
+        for stub in [false, true] {
+            assert!(!services(stub).contains(&"embed"));
         }
-        assert_eq!(
-            networks_of("embed", false),
-            vec!["embed"],
-            "no outbound access"
-        );
-        assert!(!services(true).contains(&"embed"));
-        assert!(!reachable("gateway", "embed", 80, true));
+        assert!(NETWORKS.iter().all(|n| n.name != "embed"));
+        assert!(reachable("gateway", "litellm", 4000, false));
     }
 
     #[test]

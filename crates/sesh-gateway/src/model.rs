@@ -95,8 +95,62 @@ pub static CHECK_RERANK: Purpose = Purpose {
     alias: "sesh-rerank",
 };
 
+/// Search's purposes (specs/027 research.md R4, R11), used only by
+/// `index/models.rs`: a question's vector and a new fact's while someone
+/// waits, passages' vectors in the background, and scores for a
+/// question's candidates.
+pub static EMBED_QUERY: Purpose = Purpose {
+    name: "embed-query",
+    version: 1,
+    kind: Kind::Vectors,
+    instructions: "",
+    images: false,
+    max_content_bytes: 4096,
+    max_images: 0,
+    max_image_bytes: 0,
+    max_reply_bytes: 256 * 1024,
+    secs: 5,
+    background: false,
+    alias: "sesh-embed",
+};
+pub static EMBED: Purpose = Purpose {
+    name: "embed",
+    version: 1,
+    kind: Kind::Vectors,
+    instructions: "",
+    images: false,
+    max_content_bytes: 256 * 1024,
+    max_images: 0,
+    max_image_bytes: 0,
+    max_reply_bytes: 4 * 1024 * 1024,
+    secs: 120,
+    background: true,
+    alias: "sesh-embed",
+};
+pub static RERANK: Purpose = Purpose {
+    name: "rerank",
+    version: 1,
+    kind: Kind::Scores,
+    instructions: "",
+    images: false,
+    max_content_bytes: 512 * 1024,
+    max_images: 0,
+    max_image_bytes: 0,
+    max_reply_bytes: 64 * 1024,
+    secs: 10,
+    background: false,
+    alias: "sesh-rerank",
+};
+
 /// Every purpose there is. A later feature adds its own here.
-pub static PURPOSES: &[&Purpose] = &[&CHECK_TEXT, &CHECK_EMBED, &CHECK_RERANK];
+pub static PURPOSES: &[&Purpose] = &[
+    &CHECK_TEXT,
+    &CHECK_EMBED,
+    &CHECK_RERANK,
+    &EMBED_QUERY,
+    &EMBED,
+    &RERANK,
+];
 
 /// An image handed to a text purpose.
 #[derive(Clone, PartialEq)]
@@ -559,7 +613,7 @@ fn registered(p: &Purpose) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::audit::Audit;
     use axum::extract::State;
@@ -604,10 +658,10 @@ mod tests {
 
     /// What the fake router saw and what it answers.
     #[derive(Default)]
-    struct Router_ {
-        seen: Mutex<Vec<(String, HeaderMap, Value)>>,
+    pub(crate) struct Router_ {
+        pub(crate) seen: Mutex<Vec<(String, HeaderMap, Value)>>,
         chat: Mutex<Value>,
-        status: Mutex<u16>,
+        pub(crate) status: Mutex<u16>,
         delay_ms: Mutex<u64>,
         in_flight: AtomicUsize,
         most: AtomicUsize,
@@ -647,7 +701,18 @@ mod tests {
     }
 
     /// A gateway whose channel talks to a fake router serving `aliases`.
-    async fn gateway(aliases: &[&str], key: Option<&str>) -> (Arc<Gateway>, Arc<Router_>) {
+    pub(crate) async fn gateway(
+        aliases: &[&str],
+        key: Option<&str>,
+    ) -> (Arc<Gateway>, Arc<Router_>) {
+        gateway_with(aliases, key, GatewaySettings::default()).await
+    }
+
+    pub(crate) async fn gateway_with(
+        aliases: &[&str],
+        key: Option<&str>,
+        base: GatewaySettings,
+    ) -> (Arc<Gateway>, Arc<Router_>) {
         let r = Arc::new(Router_::default());
         *r.status.locked() = 200;
         *r.chat.locked() = says("red");
@@ -666,7 +731,7 @@ mod tests {
         };
         let gw = Gateway {
             channel: Channel::new(&settings, key.map(str::to_string)),
-            ..crate::calls::tests::gateway(Audit::memory(), GatewaySettings::default())
+            ..crate::calls::tests::gateway(Audit::memory(), base)
         };
         (Arc::new(gw), r)
     }
@@ -1077,8 +1142,11 @@ mod tests {
         // with a purpose or instructions of the caller's choosing.
         for (name, code) in crate::limits::tests::sources() {
             let uses = code.contains("model::call(") || code.contains("crate::model::call");
+            // Search's models (specs/027): `embed-query`, `embed` and
+            // `rerank`, which return numbers and take no instructions.
+            let callers = ["model.rs", "index/models.rs"];
             assert!(
-                !uses || name == "model.rs",
+                !uses || callers.contains(&name.as_str()),
                 "{name} calls the model channel; a feature that does must be listed here with its purpose"
             );
             if name.starts_with("connectors/") || name == "mcp.rs" || name == "calls.rs" {

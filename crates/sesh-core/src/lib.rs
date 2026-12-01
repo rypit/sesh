@@ -1162,6 +1162,12 @@ pub struct SearchSettings {
     /// search runs on phrases and words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dimensions: Option<u32>,
+    /// The model behind `sesh-embed`. Written by `sesh up`, from
+    /// `sesh.toml`'s alias; not for the operator to set here. With the
+    /// size, it marks which model a passage's vector came from, so a
+    /// changed model is embedded again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub embed_model: String,
     /// Text some embedding models expect before a question and a passage.
     pub query_prefix: String,
     pub passage_prefix: String,
@@ -1186,6 +1192,7 @@ impl Default for SearchSettings {
             candidates: 30,
             min_similarity: 0.75,
             dimensions: None,
+            embed_model: String::new(),
             query_prefix: String::new(),
             passage_prefix: String::new(),
             rerank_ms: 1500,
@@ -1198,6 +1205,12 @@ impl Default for SearchSettings {
 }
 
 impl SearchSettings {
+    /// The mark of the embedding model in use: its name and vector size.
+    /// None when no size is set: nothing is embedded.
+    pub fn embed_tag(&self) -> Option<String> {
+        self.dimensions.map(|d| format!("{}/{d}", self.embed_model))
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !(1..=SEARCH_RESULTS_MAX).contains(&self.results) {
             bail!("gateway.search.results must be 1-{SEARCH_RESULTS_MAX}");
@@ -1208,8 +1221,9 @@ impl SearchSettings {
         if !(0.0..=1.0).contains(&self.min_similarity) {
             bail!("gateway.search.min_similarity must be 0-1");
         }
-        if self.dimensions.is_some_and(|d| !(8..=4096).contains(&d)) {
-            bail!("gateway.search.dimensions must be 8-4096");
+        // pgvector's HNSW index takes at most 2,000 dimensions.
+        if self.dimensions.is_some_and(|d| !(2..=2000).contains(&d)) {
+            bail!("gateway.search.dimensions must be 2-2000");
         }
         for (name, p) in [
             ("query_prefix", &self.query_prefix),
@@ -1242,8 +1256,6 @@ impl SearchSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct MemorySettings {
-    /// The embedding service (OpenAI-style `/v1/embeddings`).
-    pub embed_url: String,
     pub max_facts: u32,
     pub max_chars: usize,
     /// Cosine similarity at which a new fact replaces an existing one.
@@ -1262,7 +1274,6 @@ pub struct MemorySettings {
 impl Default for MemorySettings {
     fn default() -> Self {
         MemorySettings {
-            embed_url: "http://embed:80".into(),
             max_facts: 2000,
             max_chars: 500,
             dedup_similarity: 0.92,
@@ -1891,13 +1902,15 @@ mod identity_tests {
         )
         .unwrap();
         assert_eq!(set.search.dimensions, Some(384));
+        assert_eq!(d.embed_tag(), None);
+        assert_eq!(set.search.embed_tag().as_deref(), Some("/384"));
         assert!(set.validate().is_ok());
         let bad: [fn(&mut SearchSettings); 9] = [
             |s| s.results = 0,
             |s| s.results = 21,
             |s| s.candidates = 3,
             |s| s.min_similarity = 1.5,
-            |s| s.dimensions = Some(4),
+            |s| s.dimensions = Some(2001),
             |s| s.query_prefix = "a\nb".into(),
             |s| s.rerank_ms = 50,
             |s| s.passage_overlap = 700,

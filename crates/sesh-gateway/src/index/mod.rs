@@ -9,10 +9,12 @@
 //! All text here was written by people, agents or documents: it is
 //! stored and returned as untrusted data (constitution VI).
 
+pub mod check;
 pub mod kinds;
 pub mod models;
 pub mod passages;
 pub mod query;
+pub mod worker;
 
 use crate::model::Untrusted;
 use query::{Lists, Matched};
@@ -167,6 +169,8 @@ pub struct Index {
     /// Items pruned since start, and searches that skipped reranking.
     pub pruned: AtomicU64,
     pub rerank_skipped: AtomicU64,
+    /// Woken when passages may be waiting for a vector.
+    pub changed: tokio::sync::Notify,
 }
 
 const UNAVAILABLE: &str = "the index is unavailable";
@@ -253,6 +257,7 @@ impl Index {
             store,
             pruned: AtomicU64::new(0),
             rerank_skipped: AtomicU64::new(0),
+            changed: tokio::sync::Notify::new(),
         }
     }
 
@@ -279,6 +284,7 @@ impl Index {
         let title: String = p.title.chars().take(500).collect();
         let (parts, cut) = passages::split(&title, &fields_text(&p.fields), p.body, s);
         let expires_at = p.ttl.or(kind.ttl).map(|t| now.saturating_add(t));
+        self.changed.notify_one();
         match &self.store {
             Store::Memory { items, next } => {
                 let mut all = items.locked();
@@ -678,8 +684,13 @@ impl Index {
     }
 
     /// Passages with no vector from the embedding model `tag`, oldest
-    /// first: their ids and the text to embed (the title, then the text).
-    pub async fn waiting(&self, tag: &str, limit: usize) -> Result<Vec<(i64, String)>, String> {
+    /// first: their ids, owners and the text to embed (the title, then
+    /// the text).
+    pub async fn waiting(
+        &self,
+        tag: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, String, String)>, String> {
         let text = |title: &str, seq: u32, text: &str| {
             if title.is_empty() || seq == 0 {
                 text.to_string()
@@ -695,7 +706,7 @@ impl Index {
                     i.passages
                         .iter()
                         .filter(|p| p.embed_model.as_deref() != Some(tag))
-                        .map(|p| (p.id, text(&i.title, p.seq, &p.text)))
+                        .map(|p| (p.id, i.owner.clone(), text(&i.title, p.seq, &p.text)))
                 })
                 .take(limit)
                 .collect()),
@@ -704,14 +715,17 @@ impl Index {
                 Self::with_client(db, async |c| {
                     let rows = c
                         .query(
-                            "SELECT p.id, i.title, p.seq, p.text FROM index_passages p JOIN index_items i ON i.id = p.item \
+                            "SELECT p.id, i.title, p.seq, p.text, p.owner FROM index_passages p JOIN index_items i ON i.id = p.item \
                              WHERE p.embed_model IS DISTINCT FROM $1 ORDER BY p.id LIMIT $2",
                             &[&tag, &limit],
                         )
                         .await?;
                     Ok(rows
                         .iter()
-                        .map(|r| (r.get(0), text(r.get(1), r.get::<_, i32>(2) as u32, r.get(3))))
+                        .map(|r| {
+                            let t = text(r.get(1), r.get::<_, i32>(2) as u32, r.get(3));
+                            (r.get(0), r.get(4), t)
+                        })
                         .collect())
                 })
                 .await
@@ -737,6 +751,45 @@ impl Index {
                     c.execute(
                         "UPDATE index_passages SET embedding = $2::text::vector, embed_model = $3 WHERE id = $1",
                         &[&id, &lit, &tag],
+                    )
+                    .await
+                    .map(|_| ())
+                })
+                .await
+            }
+        }
+    }
+
+    /// Records the vector of an item that is one passage (a fact).
+    pub async fn set_vector_of(
+        &self,
+        owner: &str,
+        kind: &str,
+        r#ref: &str,
+        v: &[f32],
+        tag: &str,
+    ) -> Result<(), String> {
+        match &self.store {
+            Store::Memory { items, .. } => {
+                for i in items
+                    .locked()
+                    .iter_mut()
+                    .filter(|i| i.owner == owner && i.kind == kind && i.r#ref == r#ref)
+                {
+                    for p in i.passages.iter_mut().filter(|p| p.seq == 1) {
+                        p.embedding = Some(v.to_vec());
+                        p.embed_model = Some(tag.into());
+                    }
+                }
+                Ok(())
+            }
+            Store::Postgres { db } => {
+                let lit = literal(v);
+                Self::with_client(db, async |c| {
+                    c.execute(
+                        "UPDATE index_passages p SET embedding = $4::text::vector, embed_model = $5 \
+                         FROM index_items i WHERE i.id = p.item AND i.owner = $1 AND i.kind = $2 AND i.ref = $3 AND p.seq = 1",
+                        &[&owner, &kind, &r#ref, &lit, &tag],
                     )
                     .await
                     .map(|_| ())
@@ -812,6 +865,26 @@ impl Index {
                             )
                         })
                         .collect())
+                })
+                .await
+            }
+        }
+    }
+
+    /// The size of the vector column in the database; none if there is
+    /// no column yet (or no database: the in-memory index takes any size).
+    pub async fn vector_size(&self) -> Result<Option<u32>, String> {
+        match &self.store {
+            Store::Memory { .. } => Ok(None),
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let r = c
+                        .query_opt(
+                            "SELECT atttypmod FROM pg_attribute WHERE attrelid = 'index_passages'::regclass AND attname = 'embedding' AND NOT attisdropped",
+                            &[],
+                        )
+                        .await?;
+                    Ok(r.map(|r| r.get::<_, i32>(0) as u32))
                 })
                 .await
             }

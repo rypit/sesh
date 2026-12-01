@@ -58,6 +58,15 @@ pub const MODELS: [Model; 4] = [
     },
 ];
 
+/// The tiny embedding model (multilingual-e5-small), as the router names
+/// it, with what a model of its family needs said in the settings: its
+/// vector size, and the text it expects before a question and a passage.
+/// Its similarities are the ones sesh's defaults were measured with
+/// (specs/011 research.md R2), so the thresholds stay the defaults.
+pub const EMBED_MODEL: &str = "test-embed";
+pub const EMBED_DIMENSIONS: u32 = 384;
+pub const EMBED_PREFIXES: (&str, &str) = ("query: ", "passage: ");
+
 /// The tiny models a value of `SESH_INFERENCE_STACK` selects: none when unset or
 /// empty, all four aliases for `all`, otherwise the listed ones.
 pub fn parse(value: Option<&str>) -> Result<Vec<Model>> {

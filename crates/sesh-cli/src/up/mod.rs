@@ -77,6 +77,24 @@ pub const STEPS: &[(u32, &str)] = &[
     (7, include_str!("../../../../deploy/postgres/steps/7.sql")),
 ];
 
+/// Gives `index_passages` its vector column at `dimensions`, or replaces
+/// one of another size: its vectors are then gone, every passage waits
+/// to be embedded again, and search runs on phrases and words meanwhile
+/// (specs/027 research.md R10). Run on every `sesh up`; it changes
+/// nothing when the size is the same.
+pub fn vector_column_sql(dimensions: u32) -> String {
+    format!(
+        "DO $$\nDECLARE have int;\nBEGIN\n  \
+         SELECT atttypmod INTO have FROM pg_attribute WHERE attrelid = 'index_passages'::regclass AND attname = 'embedding' AND NOT attisdropped;\n  \
+         IF have IS DISTINCT FROM {dimensions} THEN\n    \
+         ALTER TABLE index_passages DROP COLUMN IF EXISTS embedding;\n    \
+         ALTER TABLE index_passages ADD COLUMN embedding vector({dimensions});\n    \
+         UPDATE index_passages SET embed_model = NULL;\n    \
+         CREATE INDEX index_passages_embedding ON index_passages USING hnsw (embedding vector_cosine_ops);\n  \
+         END IF;\nEND $$;\n"
+    )
+}
+
 /// What the gateway database says about its schema.
 #[derive(Debug, PartialEq)]
 pub enum Recorded {
@@ -401,6 +419,11 @@ impl<'a> Up<'a> {
             }
         }
         compose.exec_sql("sesh", &migration_for(&self.secrets)?)?;
+        // The index's vector column, at the embedding model's size
+        // (specs/027): the schema itself names none.
+        if let Some(n) = compose::effective_gateway(&self.config).search.dimensions {
+            compose.exec_sql("gateway", &vector_column_sql(n))?;
+        }
         if stored != Some(have) {
             compose.exec_sql(
                 "gateway",
@@ -467,9 +490,6 @@ impl<'a> Up<'a> {
                     names.join(", ")
                 )
             });
-        }
-        if !is_stub(&self.config) || real_embed() {
-            base.push("embed");
         }
         // The test-only inference stack (specs/025).
         let stack = crate::inference_stack::selected(&self.config)?;
@@ -954,14 +974,46 @@ mod tests {
     }
 
     #[test]
-    fn stub_mode_embeds_with_the_stub() {
-        let mut c = Config::load(&ready("embed-url")).unwrap();
+    fn stub_mode_searches_with_the_stubs_stand_ins() {
+        // specs/027: the stub answers sesh-embed and sesh-rerank; a real
+        // install names its own models and their size.
+        let mut c = Config::load(&ready("embed-stub")).unwrap();
         c.inference.base_url = "https://example.invalid/v1".into();
-        assert_eq!(effective_gateway(&c).memory.embed_url, "http://embed:80");
+        let g = effective_gateway(&c);
+        assert_eq!(g.channel.aliases, vec!["sesh-vision"]);
+        assert_eq!(
+            (g.search.dimensions, g.search.embed_model.as_str()),
+            (None, "")
+        );
+        assert_eq!(g.memory.min_similarity, 0.75);
+        c.aliases.insert("sesh-embed".into(), "bge-m3".into());
+        assert!(c.validate().unwrap_err().to_string().contains("dimensions"));
+        c.gateway.search.dimensions = Some(1024);
+        c.validate().unwrap();
+        let g = effective_gateway(&c);
+        assert_eq!(g.search.embed_tag().as_deref(), Some("bge-m3/1024"));
+        let mut c = Config::load(&ready("embed-stub2")).unwrap();
         c.inference.base_url = crate::init::STUB_URL.into();
-        if !real_embed() {
-            assert_eq!(effective_gateway(&c).memory.embed_url, STUB_UPSTREAM);
-        }
+        let g = effective_gateway(&c);
+        assert_eq!(
+            g.channel.aliases,
+            vec!["sesh-embed", "sesh-rerank", "sesh-vision"]
+        );
+        assert_eq!(g.search.embed_tag().as_deref(), Some("stub-embed/384"));
+        assert_eq!(
+            (g.memory.min_similarity, g.search.min_similarity),
+            (0.2, 0.2)
+        );
+    }
+
+    #[test]
+    fn the_vector_column_takes_its_size_from_the_setting() {
+        let sql = vector_column_sql(1024);
+        assert!(sql.contains("ADD COLUMN embedding vector(1024)"));
+        assert!(sql.contains("IF have IS DISTINCT FROM 1024 THEN"));
+        // A replaced column's passages wait to be embedded again.
+        assert!(sql.contains("UPDATE index_passages SET embed_model = NULL;"));
+        assert!(sql.contains("USING hnsw (embedding vector_cosine_ops)"));
     }
 
     #[test]
@@ -1257,7 +1309,7 @@ mod tests {
             "stub-llm".into(),
             service_blocks(COMPOSE_STUB_YAML)["stub-llm"].clone(),
         );
-        assert!(all.len() >= 14, "{:?}", all.keys());
+        assert!(all.len() >= 13, "{:?}", all.keys());
         for (name, block) in &all {
             let b = if block.contains("<<: *redis") {
                 format!("{block}{anchor}")
@@ -1533,7 +1585,11 @@ mod tests {
                 // only; every client key for the chat aliases only.
                 let body = body.unwrap();
                 if body["key_alias"] == "sesh-gateway" {
-                    assert_eq!(body["models"], json!(["sesh-vision"]));
+                    // In stub mode the stub answers search's two too.
+                    assert_eq!(
+                        body["models"],
+                        json!(["sesh-embed", "sesh-rerank", "sesh-vision"])
+                    );
                 } else {
                     assert_eq!(body["models"], json!(["agent-main"]));
                 }
@@ -1809,8 +1865,8 @@ mod tests {
         assert!(!sqls(&c).iter().any(|x| x.contains("pg_dump")));
         assert_eq!(
             sqls(&c).iter().filter(|x| *x == "sql gateway").count(),
-            1,
-            "only the read: nothing recorded again"
+            2,
+            "only the read and the vector column's size: nothing recorded again"
         );
         // Newer stored data: refused before the migration.
         let c = schema_fake(true, Some(SCHEMA_VERSION + 1));
@@ -2028,10 +2084,12 @@ mod tests {
             vec![
                 "up postgres",
                 // specs/017: the stored schema (none yet), the image's, the
-                // migration, then the version recorded.
+                // migration, the index's vector column at the embedding
+                // model's size (specs/027), then the version recorded.
                 "sql sesh",
                 "image_output sesh-gateway:dev --version",
                 "sql sesh",
+                "sql gateway",
                 "sql gateway",
                 "reload postgres",
                 "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux gateway executor-alice stub-llm",
@@ -2789,7 +2847,10 @@ mod tests {
                 .1
                 .clone()
         };
-        assert_eq!(models("sesh-gateway"), json!(["sesh-vision"]));
+        assert_eq!(
+            models("sesh-gateway"),
+            json!(["sesh-embed", "sesh-rerank", "sesh-vision"])
+        );
         assert_eq!(models("open-webui"), json!(["agent-main"]));
         assert_eq!(models("sesh-eval"), json!(["agent-main"]));
         assert_eq!(
@@ -2801,7 +2862,10 @@ mod tests {
             &std::fs::read_to_string(crate::agent::gateway_dir(&dir).join("gateway.toml")).unwrap(),
         )
         .unwrap();
-        assert_eq!(gw.channel.aliases, ["sesh-vision"]);
+        assert_eq!(
+            gw.channel.aliases,
+            ["sesh-embed", "sesh-rerank", "sesh-vision"]
+        );
         assert!(COMPOSE_YAML.contains("SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}"));
         let row = secrets::secret("GATEWAY_ROUTER_KEY").unwrap();
         assert_eq!(row.readers, ["gateway"]);

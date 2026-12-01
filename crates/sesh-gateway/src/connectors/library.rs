@@ -161,8 +161,7 @@ mod tests {
 
     /// Two people, one agent each, both with memory and the library.
     fn gw() -> Gateway {
-        let mut settings = sesh_core::GatewaySettings::default();
-        settings.memory.embed_url = "http://127.0.0.1:1".into();
+        let settings = sesh_core::GatewaySettings::default();
         let mut gw = crate::calls::tests::gateway(Audit::memory(), settings);
         let agent = |owner: &str, name: &str| Agent {
             owner: owner.into(),

@@ -120,6 +120,7 @@ async fn main() -> anyhow::Result<()> {
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sesh_gateway::index::sweeper(gw.clone()));
+    tokio::spawn(sesh_gateway::index::worker::run(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
     // specs/022: the scheduler starts every scheduled run.
     tokio::spawn(sesh_gateway::schedule::scheduler(gw.clone()));
