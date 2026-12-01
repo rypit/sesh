@@ -73,6 +73,7 @@ pub const STEPS: &[(u32, &str)] = &[
     (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
     (4, include_str!("../../../../deploy/postgres/steps/4.sql")),
     (5, include_str!("../../../../deploy/postgres/steps/5.sql")),
+    (6, include_str!("../../../../deploy/postgres/steps/6.sql")),
 ];
 
 /// What the gateway database says about its schema.
@@ -1796,8 +1797,9 @@ mod tests {
     #[test]
     fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
         // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2; specs/022:
-        // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks).
-        assert_eq!(SCHEMA_VERSION, 5);
+        // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks);
+        // specs/024: schema 6 (the profile).
+        assert_eq!(SCHEMA_VERSION, 6);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -1847,6 +1849,33 @@ mod tests {
         assert!(GATEWAY_SQL.contains(
             "GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;"
         ));
+    }
+
+    #[test]
+    fn a_023_stack_is_stepped_to_the_profile_schema() {
+        // specs/024 data-model.md: from version 5, one step, after a backup.
+        let dir = ready("step6");
+        let c = schema_fake(true, Some(5));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema 5 → 6"), "{out:?}");
+        assert!(!out.iter().any(|l| l == "schema 4 → 5"), "{out:?}");
+        let calls = c.calls.borrow().clone();
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup first");
+        assert!(
+            (backup..calls.len()).any(|i| calls[i] == "sql gateway"),
+            "{calls:?}"
+        );
+        // Existing rows take the defaults: an ordinary fact, a schedules grant.
+        for column in [
+            "ALTER TABLE memories ADD COLUMN IF NOT EXISTS profile boolean NOT NULL DEFAULT false;",
+            "ALTER TABLE page_grants ADD COLUMN IF NOT EXISTS page text NOT NULL DEFAULT 'schedules';",
+        ] {
+            assert!(GATEWAY_SQL.contains(column), "{column}");
+        }
+        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
     }
 
     #[test]
@@ -2249,6 +2278,8 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 connectors: vec!["search".into()],
                 runtime: None,
+                display_name: None,
+                persona: None,
             });
         }
         let y = generated_overlay(&f, false);
@@ -2385,6 +2416,8 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 connectors: vec!["search".into()],
                 runtime: rt.map(String::from),
+                display_name: None,
+                persona: None,
             });
         }
         f

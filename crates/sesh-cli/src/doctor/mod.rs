@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 mod agents;
 mod connectors;
+mod identity;
 mod isolation;
 mod links;
 mod network;
@@ -20,6 +21,7 @@ mod webui;
 
 use agents::*;
 use connectors::*;
+use identity::*;
 use isolation::*;
 use links::*;
 use network::*;
@@ -117,6 +119,8 @@ pub struct Agents<'a> {
     pub browsers: &'a [String],
     pub users: Option<&'a sesh_core::UsersFile>,
     pub runtime_owners: &'a [String],
+    /// The agents' records, for `agent-identity` (specs/024).
+    pub records: &'a [sesh_core::Agent],
 }
 
 /// [`run`] for a stack with agent runtimes and browsers.
@@ -134,6 +138,7 @@ pub fn run_with(
         browsers,
         users,
         runtime_owners,
+        records,
     } = agents;
     let mut checks = alias_checks(config, secrets, http);
     checks.extend(stack_checks(config, agents, compose));
@@ -165,6 +170,8 @@ pub fn run_with(
     if !browsers.is_empty() {
         checks.push(browser_check(browsers, compose));
     }
+    // specs/024: how each agent is shown is within its rules.
+    checks.push(identity_check(&config.gateway.identity, records));
     checks.push(phone_check(config, tailscale));
     checks.push(match tailscale.serves_port(config.ports.webui) {
         Ok(Some(true)) => Check::pass("tailscale-serve", "Open WebUI is served on the tailnet"),

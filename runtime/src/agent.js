@@ -20,7 +20,7 @@ import {
   toPrompt,
 } from "./chat.js";
 import { TOOL_TIMEOUT_MS, gatewayTools } from "./tools.js";
-import { factsFromReply, formatBlock, isTrivial, recallScript, resultText } from "./recall.js";
+import { contextFromReply, contextScript, formatBlock, resultText } from "./recall.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
 const GATEWAY_MCP = "http://gateway:7000/mcp";
@@ -59,18 +59,21 @@ export class Runtime extends Agent {
     });
   }
 
-  /** Recalled facts, as the untrusted block, or none (research R7). */
+  /**
+   * The owner's profile and the facts recalled for the message, as the
+   * untrusted block, or none (specs/019 R7, specs/024 R4). The profile is
+   * fetched on every turn, a trivial message's too.
+   */
   async recall(messages) {
     if (this.env.SESH_MEMORY !== "1") return [];
-    const query = latestUserText(messages);
-    if (isTrivial(query)) return [];
     try {
       const r = await this.mcp.callTool({
         serverId: "sesh",
         name: "execute",
-        arguments: { code: recallScript(query) },
+        arguments: { code: contextScript(latestUserText(messages)) },
       }, { timeout: TOOL_TIMEOUT_MS });
-      const block = formatBlock(factsFromReply(resultText(r)));
+      const { profile, recalled } = contextFromReply(resultText(r));
+      const block = formatBlock(profile, recalled);
       return block ? [block] : [];
     } catch {
       return [];

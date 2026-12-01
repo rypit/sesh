@@ -137,7 +137,10 @@ mod tests {
     use crate::host::fake::FakeHttp;
 
     fn dir() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("sesh-schedule-{}", std::process::id()));
+        // One directory a test: they run in parallel, and each saves secrets.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("sesh-schedule-{}-{n}", std::process::id()));
         crate::secrets::ensure_private_dir(&d).unwrap();
         let mut s = crate::secrets::Secrets::default();
         s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin-tok");

@@ -308,3 +308,128 @@ fn configuration_and_rules_come_only_from_their_owners() {
         ]
     );
 }
+
+/// What the identity block's module may not touch (specs/024 FR-008): it
+/// is a pure function of its arguments.
+const IDENTITY_FORBIDDEN: &[&str] = &[
+    "std::fs",
+    "std::env",
+    "std::net",
+    "std::process",
+    "read_to_string",
+    "reqwest",
+    "tokio",
+    "SystemTime",
+    "Instant",
+];
+
+/// Where `identity::block` may be called (the relay and the eval), and
+/// where an agent's display name may be read (specs/024 contracts,
+/// "Where the display name is shown").
+const BLOCK_CALLERS: &[(&str, &[&str])] =
+    &[("sesh-gateway", &["relay.rs"]), ("sesh-cli", &["eval/"])];
+const SHOWN_READERS: &[(&str, &[&str])] = &[
+    ("sesh-core", &["lib.rs", "identity.rs"]),
+    (
+        "sesh-gateway",
+        &[
+            "pages/approve.rs",
+            "pages/my_memories.rs",
+            "schedule/run.rs",
+        ],
+    ),
+    ("sesh-cli", &["webui.rs", "agent.rs"]),
+];
+
+/// Uses of `what` outside the files `map` allows, per crate.
+fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) -> Vec<String> {
+    let mut out = vec![];
+    for (krate, files) in srcs {
+        let may = map
+            .iter()
+            .find(|(k, _)| k == krate)
+            .map(|(_, m)| *m)
+            .unwrap_or(&[]);
+        for (file, code) in files {
+            for w in what {
+                if code.contains(w) && !allowed(file, may) {
+                    out.push(format!("{w} in {krate}/src/{file}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
+    // Principle VI (specs/024 FR-003, FR-008, ADR 0031).
+    let core = sources("sesh-core");
+    let identity = core
+        .iter()
+        .find(|(f, _)| f == "identity.rs")
+        .expect("sesh-core/src/identity.rs");
+    for f in IDENTITY_FORBIDDEN {
+        assert!(!identity.1.contains(f), "identity.rs uses {f}");
+    }
+    let all = [
+        ("sesh-core", core.clone()),
+        ("sesh-gateway", sources("sesh-gateway")),
+        ("sesh-cli", sources("sesh-cli")),
+        ("sesh-stub-llm", sources("sesh-stub-llm")),
+    ];
+    let calls = ["identity::block(", "identity::block_with("];
+    let no_core: Vec<(&str, Sources)> = all[1..].to_vec();
+    let found = stray_uses(&calls, BLOCK_CALLERS, &no_core);
+    assert!(found.is_empty(), "the block's callers: {found:#?}");
+    let found = stray_uses(&[".shown()"], SHOWN_READERS, &all);
+    assert!(found.is_empty(), "the display name's readers: {found:#?}");
+
+    // Each check fails on a planted violation.
+    let planted = [(
+        "sesh-gateway",
+        vec![
+            (
+                "connectors/memory.rs".to_string(),
+                "let b = sesh_core::identity::block(&a, &u, now, None, Kind::Chat);".to_string(),
+            ),
+            (
+                "auth.rs".to_string(),
+                "agents.iter().find(|a| a.shown() == name)".to_string(),
+            ),
+            (
+                "relay.rs".to_string(),
+                "identity::block(a, u, t, z, k)".to_string(),
+            ),
+        ],
+    )];
+    assert_eq!(
+        stray_uses(&calls, BLOCK_CALLERS, &planted),
+        vec!["identity::block( in sesh-gateway/src/connectors/memory.rs"]
+    );
+    assert_eq!(
+        stray_uses(&[".shown()"], SHOWN_READERS, &planted),
+        vec![".shown() in sesh-gateway/src/auth.rs"]
+    );
+}
+
+#[test]
+fn the_memory_heading_is_one_text_everywhere() {
+    // specs/024 R4: the runtime writes it, the stub and the eval read it.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let recall = std::fs::read_to_string(root.join("runtime/src/recall.js")).unwrap();
+    assert!(
+        recall.contains(&format!("\"{}\"", sesh_core::MEMORY_HEADER)),
+        "runtime/src/recall.js's HEADER is not sesh_core::MEMORY_HEADER"
+    );
+    let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
+    let prefix = stub
+        .split("const MEMORY_HEADER: &str = \"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .expect("the stub's MEMORY_HEADER");
+    assert!(
+        prefix.len() > 20 && sesh_core::MEMORY_HEADER.starts_with(prefix),
+        "the stub looks for {prefix:?}"
+    );
+}

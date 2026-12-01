@@ -99,6 +99,11 @@ sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
 ```
 
+Each agent is shown as `sesh` to its owner and knows its name, whose it
+is and what day it is. `sesh agent set test --display-name max` gives
+one a name of its own, and `sesh user set me --home Tromsø` says where a
+person lives; an agent's id never changes.
+
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
 `~/.local/share/sesh/secrets.env`). For a real model, run
 `sesh init --inference-url http://<server>/v1 --model <name>` with any

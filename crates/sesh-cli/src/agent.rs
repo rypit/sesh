@@ -120,12 +120,25 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+#[cfg(test)]
 pub fn add(
     dir: &Path,
     name: &str,
     connectors: &[String],
     owner: &str,
     runtime: Option<&str>,
+) -> Result<String> {
+    add_with(dir, name, connectors, owner, runtime, &Identity::default())
+}
+
+/// [`add`], with a display name and a persona (specs/024).
+pub fn add_with(
+    dir: &Path,
+    name: &str,
+    connectors: &[String],
+    owner: &str,
+    runtime: Option<&str>,
+    identity: &Identity,
 ) -> Result<String> {
     if let Some(r) = runtime
         && !RUNTIMES.contains(&r)
@@ -165,17 +178,23 @@ pub fn add(
         bail!("agent {name} already exists; remove it first to change it");
     }
     let token = random_token()?;
-    ensure_private_dir(&dir.join("agents"))?;
-    let path = token_path(dir, name);
-    std::fs::write(&path, &token)?;
-    restrict(&path)?;
-    file.agents.push(Agent {
+    // Checked before anything is written (specs/024 data-model.md).
+    let mut new = Agent {
         name: name.to_string(),
         token_sha256: token_hash(&token),
         connectors: connectors.to_vec(),
         runtime: runtime.map(str::to_string),
         owner: owner.to_string(),
-    });
+        display_name: None,
+        persona: None,
+    };
+    identity.apply(&mut new);
+    new.validate_identity(&identity_limits(dir))?;
+    ensure_private_dir(&dir.join("agents"))?;
+    let path = token_path(dir, name);
+    std::fs::write(&path, &token)?;
+    restrict(&path)?;
+    file.agents.push(new);
     std::fs::create_dir_all(gateway_dir(dir))?;
     file.save(&gateway_dir(dir))?;
     let mut msg = format!(
@@ -227,20 +246,109 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
     ))
 }
 
+/// One line an agent: its id, owner, connectors, runtime and the name
+/// it is shown under (specs/024; `sesh` unless the operator set one).
 pub fn list(dir: &Path) -> Result<Vec<String>> {
     Ok(load(dir)?
         .agents
         .iter()
         .map(|a| {
             format!(
-                "{}  {}  {}  {}",
+                "{}  {}  {}  {}  shown as {}{}",
                 a.name,
                 a.owner,
                 a.connectors.join(","),
-                a.runtime.as_deref().unwrap_or("-")
+                a.runtime.as_deref().unwrap_or("-"),
+                a.shown(),
+                if a.persona.is_some() {
+                    ", with a persona"
+                } else {
+                    ""
+                }
             )
         })
         .collect())
+}
+
+/// What `sesh agent set` (and `add`'s options) change of an agent's
+/// identity (specs/024 contracts/pages-and-cli.md). For each: `None`
+/// leaves it, `Some(None)` clears it, `Some(Some(v))` sets it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Identity {
+    pub display_name: Option<Option<String>>,
+    pub persona: Option<Option<String>>,
+}
+
+impl Identity {
+    /// From the command line's options: a value, or the flag that clears.
+    pub fn from_options(
+        display_name: Option<String>,
+        no_display_name: bool,
+        persona: Option<String>,
+        no_persona: bool,
+    ) -> Self {
+        Identity {
+            display_name: if no_display_name {
+                Some(None)
+            } else {
+                display_name.map(Some)
+            },
+            persona: if no_persona {
+                Some(None)
+            } else {
+                persona.map(Some)
+            },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.display_name.is_none() && self.persona.is_none()
+    }
+
+    fn apply(&self, a: &mut Agent) {
+        if let Some(n) = &self.display_name {
+            a.display_name = n.clone();
+        }
+        if let Some(p) = &self.persona {
+            a.persona = p.clone();
+        }
+    }
+}
+
+/// The limits on a display name and a persona: `sesh.toml`'s, or the
+/// defaults before `sesh init`.
+fn identity_limits(dir: &Path) -> sesh_core::IdentitySettings {
+    crate::config::Config::load(dir)
+        .map(|c| c.gateway.identity)
+        .unwrap_or_default()
+}
+
+/// Sets or clears an agent's display name and persona. Nothing else of
+/// the agent changes: its id, token, owner, connectors, runtime, secrets
+/// and data stay as they are (specs/024 FR-006). A value that breaks its
+/// rule is refused and nothing is written.
+pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
+    if change.is_empty() {
+        bail!(
+            "nothing to change: give --display-name, --no-display-name, --persona or --no-persona"
+        );
+    }
+    let mut file = load(dir)?;
+    let Some(a) = file.agents.iter_mut().find(|a| a.name == name) else {
+        bail!("no agent named {name}");
+    };
+    change.apply(a);
+    a.validate_identity(&identity_limits(dir))?;
+    let line = format!(
+        "agent {name} is shown as {}{}. Run `sesh up` to apply it.",
+        a.shown(),
+        match &a.persona {
+            Some(_) => ", with the persona you gave",
+            None => ", with the default persona",
+        }
+    );
+    file.save(&gateway_dir(dir))?;
+    Ok(line)
 }
 
 #[cfg(unix)]
@@ -275,6 +383,123 @@ mod tests {
     use super::*;
 
     /// A fresh data dir with the user ana.
+    #[test]
+    fn set_changes_only_how_an_agent_is_shown() {
+        // specs/024 US4 scenarios 1, 2 and 4; FR-006.
+        let d = tempdir("set");
+        add(
+            &d,
+            "ana-main",
+            &["mail".into()],
+            "ana",
+            Some(crate::runtime::NAME),
+        )
+        .unwrap();
+        let before = load(&d).unwrap().agents[0].clone();
+        let token = std::fs::read_to_string(token_path(&d, "ana-main")).unwrap();
+        assert_eq!(before.shown(), "sesh");
+        assert!(list(&d).unwrap()[0].ends_with("shown as sesh"));
+
+        let named =
+            Identity::from_options(Some("max".into()), false, Some("Dry humour.".into()), false);
+        let out = set(&d, "ana-main", &named).unwrap();
+        assert!(
+            out.contains("shown as max") && out.contains("sesh up"),
+            "{out}"
+        );
+        assert!(!out.contains("Dry humour"), "a persona isn't echoed");
+        let after = load(&d).unwrap().agents[0].clone();
+        assert_eq!(
+            (after.display_name.as_deref(), after.persona.as_deref()),
+            (Some("max"), Some("Dry humour."))
+        );
+        // Nothing else moved.
+        assert_eq!(
+            (
+                &after.name,
+                &after.token_sha256,
+                &after.owner,
+                &after.connectors,
+                &after.runtime
+            ),
+            (
+                &before.name,
+                &before.token_sha256,
+                &before.owner,
+                &before.connectors,
+                &before.runtime
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(token_path(&d, "ana-main")).unwrap(),
+            token
+        );
+        assert!(list(&d).unwrap()[0].ends_with("shown as max, with a persona"));
+
+        // One at a time: the other is left as it is.
+        set(
+            &d,
+            "ana-main",
+            &Identity::from_options(None, false, None, true),
+        )
+        .unwrap();
+        let a = load(&d).unwrap().agents[0].clone();
+        assert_eq!((a.display_name.as_deref(), a.persona), (Some("max"), None));
+        // Clearing brings back the default.
+        set(
+            &d,
+            "ana-main",
+            &Identity::from_options(None, true, None, false),
+        )
+        .unwrap();
+        assert_eq!(load(&d).unwrap().agents[0], before);
+
+        // A refused value names the rule and changes nothing.
+        for bad in ["", "two\nlines", &"m".repeat(33)] {
+            let e = set(
+                &d,
+                "ana-main",
+                &Identity::from_options(Some(bad.into()), false, None, false),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(e.contains("1-32 characters on one line"), "{bad:?}: {e}");
+        }
+        let e = set(
+            &d,
+            "ana-main",
+            &Identity::from_options(None, false, Some("p".repeat(501)), false),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("persona must be 1-500 characters"), "{e}");
+        assert_eq!(load(&d).unwrap().agents[0], before);
+        assert!(
+            set(&d, "nobody", &named)
+                .unwrap_err()
+                .to_string()
+                .contains("no agent named nobody")
+        );
+        assert!(
+            set(&d, "ana-main", &Identity::default())
+                .unwrap_err()
+                .to_string()
+                .contains("nothing to change")
+        );
+    }
+
+    #[test]
+    fn add_takes_a_display_name_and_refuses_a_bad_one_before_writing() {
+        let d = tempdir("addid");
+        let id = Identity::from_options(Some("max".into()), false, None, false);
+        add_with(&d, "ana-main", &["mail".into()], "ana", None, &id).unwrap();
+        assert_eq!(load(&d).unwrap().agents[0].shown(), "max");
+        let bad = Identity::from_options(Some("x".repeat(40)), false, None, false);
+        assert!(add_with(&d, "ana-two", &["mail".into()], "ana", None, &bad).is_err());
+        assert!(load(&d).unwrap().get("ana-two").is_none());
+        assert!(!token_path(&d, "ana-two").exists(), "no token was written");
+    }
+
     fn tempdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-agent-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -432,7 +657,7 @@ mod tests {
                 .as_deref(),
             Some("agents-sdk")
         );
-        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk"));
+        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  shown as sesh"));
         remove(&dir, "house-hold").unwrap();
         assert!(Secrets::load(&dir).unwrap().get(key).is_none());
     }

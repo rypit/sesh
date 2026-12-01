@@ -27,7 +27,7 @@ async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Respon
     }
 }
 
-fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, String); 3] {
+pub(super) fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, String); 3] {
     // The frame sits in the chat; the page itself is never framed.
     let ancestors = if framed {
         ""
@@ -49,7 +49,7 @@ fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, String); 3] {
     ]
 }
 
-const STYLE: &str = "body{font:16px system-ui;margin:24px;max-width:720px}h2{font-size:18px;margin:24px 0 4px}\
+pub(super) const STYLE: &str = "body{font:16px system-ui;margin:24px;max-width:720px}h2{font-size:18px;margin:24px 0 4px}\
 button{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}.note{font-size:14px;opacity:.8}\
 .req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}section{border-top:1px solid #ccc;padding:8px 0}\
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}.req{background:#222}}";

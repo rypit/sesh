@@ -121,6 +121,8 @@ pub(crate) async fn world() -> World {
         token_sha256: sesh_core::token_hash(&format!("tok-{n}")),
         connectors: vec!["schedule".into(), "testgate".into(), "task".into()],
         runtime: Some("agents-sdk".into()),
+        display_name: None,
+        persona: None,
     };
     // anabot also has a browser, so it can watch a page.
     let mut ana = agent("anabot", "ana");
@@ -133,6 +135,10 @@ pub(crate) async fn world() -> World {
         topic: format!("{n}-topic"),
         email: None,
         webui_id: Some(format!("id-{n}")),
+        home: None,
+        language: None,
+        units: None,
+        dates: None,
     };
     gw.users = crate::Users::fixed(sesh_core::UsersFile {
         users: vec![user("ana"), user("ben")],
@@ -281,6 +287,8 @@ async fn a_proposal_that_cant_stand_never_reaches_the_person() {
             token_sha256: "0".repeat(64),
             connectors: vec!["schedule".into()],
             runtime: Some("agents-sdk".into()),
+            display_name: None,
+            persona: None,
         }],
     });
     let unlinked = World {
@@ -426,8 +434,9 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     assert!(s.next_run_at.unwrap() > before);
     let t = threads(&w, "id-ana");
     assert_eq!(t.len(), 1);
-    assert_eq!(t[0].0, "anabot");
-    assert!(t[0].1[0].contains("main chat with anabot"));
+    // Named by the agent's display name, sesh by default (specs/024).
+    assert_eq!(t[0].0, "sesh");
+    assert!(t[0].1[0].contains("main chat with sesh"));
     assert!(t[0].1[1].starts_with("**sesh** · Ferry sailings\n\nThis schedule is approved."));
     assert!(t[0].1[1].contains("Tell me today's first three sailings."));
     assert!(t[0].1[1].contains("every day at 07:00"));
@@ -503,12 +512,16 @@ async fn a_due_schedule_runs_once_and_its_result_is_posted_with_a_content_free_n
     // The runtime got its own key, the gateway's words, then the request.
     let (auth, body) = w.runtime.lock().unwrap().seen[0].clone();
     assert_eq!(auth, "Bearer rk-ana");
+    // The identity block comes first, saying nobody is there (specs/024).
+    let block = body["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert!(block.starts_with("You are sesh, ") && block.contains("This is a scheduled run."));
     assert_eq!(
-        body["messages"][0],
+        body["messages"][1],
         json!({"role": "system", "content": run::SYSTEM})
     );
     assert_eq!(
-        body["messages"][1],
+        body["messages"][2],
         json!({"role": "user", "content": "Tell me today's first three sailings."})
     );
     assert_eq!(body["model"], "anabot");
@@ -771,7 +784,7 @@ async fn a_deleted_chat_moves_the_schedule_to_the_main_chat() {
     );
     let t = threads(&w, "id-ana");
     assert_eq!(t.len(), 1);
-    assert_eq!(t[0].0, "anabot");
+    assert_eq!(t[0].0, "sesh");
     let last = t[0].1.last().unwrap();
     assert!(last.contains("Three sailings") && last.contains("was deleted, so it posts here now"));
     // A deleted main chat is made again.
@@ -1679,6 +1692,51 @@ async fn a_grant_opens_only_with_its_secret_and_only_until_it_expires() {
     assert!(st.grant_owner(&id, &secret, 2001).await.unwrap().is_some());
     assert_eq!(st.grant_owner(&id2, &secret, 2001).await.unwrap(), None);
     assert!(store::Store::broken().grant("ana", 1).await.is_err());
+
+    // specs/024 R6: a grant opens its own page and no other.
+    use store::Page;
+    let (mem, mem_secret) = st
+        .grant_for("ana", Page::Memories, store::LINK_SECS, 3000)
+        .await
+        .unwrap();
+    let owner = async |id: &str, secret: &str, page: Page, at: u64| {
+        st.grant_owner_for(id, secret, page, at).await.unwrap()
+    };
+    assert_eq!(
+        owner(&mem, &mem_secret, Page::Memories, 3001)
+            .await
+            .as_deref(),
+        Some("ana")
+    );
+    assert_eq!(owner(&mem, &mem_secret, Page::Schedules, 3001).await, None);
+    assert_eq!(st.grant_owner(&mem, &mem_secret, 3001).await.unwrap(), None);
+    assert_eq!(
+        owner(&id2, &secret2, Page::Memories, 3001).await,
+        None,
+        "a schedules grant"
+    );
+    assert_eq!(
+        owner(&id2, &secret2, Page::Schedules, 3001)
+            .await
+            .as_deref(),
+        Some("ana")
+    );
+    // The operator's link lasts a day; the chat's grants 30.
+    assert!(
+        owner(
+            &mem,
+            &mem_secret,
+            Page::Memories,
+            3000 + store::LINK_SECS - 1
+        )
+        .await
+        .is_some()
+    );
+    assert_eq!(
+        owner(&mem, &mem_secret, Page::Memories, 3000 + store::LINK_SECS).await,
+        None
+    );
+    assert_eq!((store::LINK_SECS, store::GRANT_SECS), (86_400, 30 * 86_400));
 }
 
 #[tokio::test]

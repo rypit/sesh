@@ -406,6 +406,19 @@ Household: no shared agent, account, memory, document, feed or topic.
 **Rules**
 
 - An agent never uses another user's accounts, memory or documents.
+- **Identity** (ADR 0031): an agent has an id (what its name was: token
+  identity, model id, service names, audit rows, secret names) and a
+  display name, `sesh` unless the operator sets one. The display name is
+  only shown: to the model, in the chat app, on a new main chat, on the
+  memory note and beside the id on a person's approval request. The
+  gateway writes an identity block for every turn (`sesh_core::identity`):
+  the display name, the owner, the time, the kind of turn, the agent's
+  connectors, how approvals work, and that what it reads is data. It is
+  composed only from the agents file, the users file and the clock, and
+  the relay sends it first in every request to a runtime (a chat, a
+  scheduled run, a long task's piece). It enforces nothing. `sesh agent
+  set` gives an agent a display name and a persona; `sesh user set` says
+  where a person lives, their reply language, units and date order.
 - **Chat:** each user is linked to their Open WebUI account by email
   (`sesh user link`); `sesh up` resolves the account id into
   `users.toml`. The chat relay forwards a chat only when Open WebUI's
@@ -433,7 +446,7 @@ Each store has one job:
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |
-| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `forget`; the agent runtime recalls through the gateway before each turn (ADR 0027) |
+| Memory (gateway) | Facts and preferences about users | Owner per user, set by the gateway from the token | Gateway `memory.remember` / `recall` / `profile` / `forget`; before each turn the agent runtime fetches the owner's profile and recalls for the message, through the gateway (ADR 0027, ADR 0031) |
 | Paperless-ngx | Original documents, OCR text, semantic index | Paperless user per agent scope | Gateway (search, read, upload) |
 | Kiwix | Offline Wikipedia | None (public) | Gateway |
 | Skills | A person's own instructions to their agent | Per person | Open WebUI (written by people; models can't write them, ADR 0025) |
@@ -446,13 +459,31 @@ Each store has one job:
 - Hybrid search: cosine similarity (pgvector) and full-text (`simple`
   configuration, for any language that spaces its words), fused by reciprocal rank.
 - Agents write clean facts through `remember`; there is no extraction
-  by a model. A near-duplicate (same text, or cosine ≥ 0.92 with most words shared) updates
+  by a model. The gateway's identity block tells an agent to save what
+  the person states about themselves without being asked (ADR 0031). A
+  near-duplicate (same text, or cosine ≥ 0.92 with most words shared) updates
   the old fact instead of adding one.
+- **The profile** (ADR 0031): a fact may be marked as part of its
+  owner's profile, by the agent when saving it or by the person; at
+  most 20 facts and 2,000 characters. The whole profile reaches the
+  model on every turn, with recall for the message beyond it, both
+  under the one untrusted heading. An agent can't take a fact out of
+  the profile except by forgetting it.
+- **Every save is shown**: the relay adds a note to a reply in which
+  memories changed (a count and the agent's display name, no fact), as
+  an embed, which opens the person's memories page. A scheduled run's
+  and a long task's result carry the same note, counted from their
+  steps.
+- **The person's page** (`pages/my_memories.rs`): every fact of theirs,
+  the agent that wrote it and when; they can delete one, move one in or
+  out of the profile, and forget everything. It is opened by a grant
+  bound to that page and that person; no agent reaches it.
 - If the embedding service is down, facts are saved without an
   embedding, recall matches words only, and the gateway fills the
   embeddings in once it returns.
-- `sesh memory list|forget` shows and removes an owner's facts;
-  recalled facts reach the model inside a block marked as untrusted.
+- `sesh memory list|forget|profile|link` shows and removes an owner's
+  facts, sets the profile mark, and prints a link to that person's page;
+  facts reach the model inside a block marked as untrusted.
 
 **Recall across stores**
 
@@ -657,7 +688,7 @@ Everything else is configuration.
 | Connector | Methods | Side effects → approval |
 | --- | --- | --- |
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
-| `memory` | `recall(query)`, `remember(fact)`, `forget(id)` | none (the owner's own memory) |
+| `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |
@@ -736,8 +767,9 @@ Everything else is configuration.
   gateway's agent port and the model router, adding their credentials.
 - Its tools are exactly the gateway's MCP tools. The source may import
   only an allowlist, and the build refuses the SDK's optional modules.
-- It recalls related facts before each turn through the gateway's
-  `memory` connector, inside a block marked as untrusted. Saving and
+- It fetches the owner's profile and recalls related facts before each
+  turn through the gateway's `memory` connector, inside a block marked
+  as untrusted (ADR 0031). Saving and
   forgetting go through the `memory` connector, gated and audited like
   every other call (ADR 0015).
 

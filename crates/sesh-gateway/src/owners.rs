@@ -53,6 +53,8 @@ mod tests {
             connectors: vec!["mail".into()],
             runtime: None,
             owner: owner.into(),
+            display_name: None,
+            persona: None,
         }
     }
 
@@ -65,6 +67,10 @@ mod tests {
                 topic: "ana-topic".into(),
                 email: None,
                 webui_id: None,
+                home: None,
+                language: None,
+                units: None,
+                dates: None,
             }],
         });
         let s = scope(&gw, &agent("ana")).unwrap();

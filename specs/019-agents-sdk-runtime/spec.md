@@ -1,5 +1,7 @@
 # Feature Specification: Agents SDK runtime (the previous runtime removed)
 
+> **Amended by specs/024 (ADR 0031)**: the gateway's identity block comes first in every request the runtime receives, and the runtime's call before a turn fetches the owner's profile with recall.
+
 **Feature Branch**: `claude/inspiring-mccarthy-0cn860`
 
 **Created**: 2026-11-30

@@ -713,6 +713,8 @@ pub mod tests {
             token_sha256: token_hash(&format!("tok-{n}")),
             connectors: c.iter().map(|s| s.to_string()).collect(),
             runtime: None,
+            display_name: None,
+            persona: None,
         };
         Gateway {
             agents: Agents::fixed(AgentsFile {
@@ -732,6 +734,10 @@ pub mod tests {
                     topic: "ana-topic".into(),
                     email: None,
                     webui_id: None,
+                    home: None,
+                    language: None,
+                    units: None,
+                    dates: None,
                 }],
             }),
             executor_url: "http://executor-{agent}:8000".into(),
@@ -747,6 +753,7 @@ pub mod tests {
             memory: crate::connectors::memory::Store::memory(),
             rules: crate::policy::Rules::memory(),
             asked: tokio::sync::broadcast::channel(64).0,
+            remembered: tokio::sync::broadcast::channel(64).0,
             cards: Default::default(),
             paperless: crate::connectors::docs::Paperless::new("", ""),
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
@@ -1253,6 +1260,8 @@ pub mod tests {
                 token_sha256: token_hash("tok-alice"),
                 connectors: vec!["memory".into(), "testcred".into(), "testgate".into()],
                 runtime: None,
+                display_name: None,
+                persona: None,
             }],
         });
         gw

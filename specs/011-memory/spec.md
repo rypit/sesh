@@ -1,5 +1,7 @@
 # Feature Specification: Memory
 
+> **Amended by specs/024 (ADR 0031)**: a fact may be part of its owner's profile, which reaches the model on every turn; the person has a page for their memories; `sesh memory list` also shows the agent's id and the profile mark.
+
 **Feature Branch**: `claude/memory`
 
 **Created**: 2026-11-28

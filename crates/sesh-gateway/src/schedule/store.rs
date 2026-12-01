@@ -321,13 +321,34 @@ fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// A way in to a person's schedules page (data-model.md `page_grants`).
+/// A way in to one of a person's pages (data-model.md `page_grants`).
 struct Grant {
     id: String,
     owner: String,
     secret_sha256: String,
     expires_at: u64,
+    page: Page,
 }
+
+/// The page a grant opens, and no other (specs/024 data-model.md
+/// `page_grants.page`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Schedules,
+    Memories,
+}
+
+impl Page {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Page::Schedules => "schedules",
+            Page::Memories => "memories",
+        }
+    }
+}
+
+/// How long a grant the operator hands over lasts (`sesh memory link`).
+pub const LINK_SECS: u64 = 86_400;
 
 /// A person's own notification settings (data-model.md
 /// `notify_settings`). Quiet hours are local times ("22:00"), both empty
@@ -691,9 +712,22 @@ impl Store {
     /// A new way in to `owner`'s schedules page, lasting [`GRANT_SECS`]:
     /// its id and its secret. Only the secret's hash is kept.
     pub async fn grant(&self, owner: &str, now: u64) -> R<(String, String)> {
+        self.grant_for(owner, Page::Schedules, GRANT_SECS, now)
+            .await
+    }
+
+    /// A new way in to one of `owner`'s pages, lasting `ttl` seconds: its
+    /// id and its secret. It opens `page` only (specs/024 R6).
+    pub async fn grant_for(
+        &self,
+        owner: &str,
+        page: Page,
+        ttl: u64,
+        now: u64,
+    ) -> R<(String, String)> {
         let (id, secret) = (crate::approvals::new_id(), crate::approvals::new_secret());
         let sha = crate::approvals::sha256_hex(&secret);
-        let expires = now + GRANT_SECS;
+        let expires = now + ttl;
         match self {
             Store::Memory { mem, broken } => {
                 if *broken {
@@ -706,14 +740,15 @@ impl Store {
                     owner: owner.into(),
                     secret_sha256: sha,
                     expires_at: expires,
+                    page,
                 });
             }
             Store::Postgres { db } => {
                 Self::query(
                     db,
                     "WITH gone AS (DELETE FROM page_grants WHERE expires_at <= $5) \
-                     INSERT INTO page_grants (id, owner, secret_sha256, expires_at) VALUES ($1, $2, $3, $4) RETURNING id",
-                    &[&id, &owner, &sha, &(expires as i64), &(now as i64)],
+                     INSERT INTO page_grants (id, owner, secret_sha256, expires_at, page) VALUES ($1, $2, $3, $4, $6) RETURNING id",
+                    &[&id, &owner, &sha, &(expires as i64), &(now as i64), &page.as_str()],
                 )
                 .await?;
             }
@@ -725,6 +760,18 @@ impl Store {
     /// and it hasn't expired. A wrong secret, an unknown id and an expired
     /// grant all get the same answer.
     pub async fn grant_owner(&self, id: &str, secret: &str, now: u64) -> R<Option<String>> {
+        self.grant_owner_for(id, secret, Page::Schedules, now).await
+    }
+
+    /// Whose `page` grant `id` opens. A grant for another page gets the
+    /// answer a wrong secret gets.
+    pub async fn grant_owner_for(
+        &self,
+        id: &str,
+        secret: &str,
+        page: Page,
+        now: u64,
+    ) -> R<Option<String>> {
         let found: Option<(String, String, u64)> = match self {
             Store::Memory { mem, broken } => {
                 if *broken {
@@ -733,13 +780,13 @@ impl Store {
                 mem.locked()
                     .grants
                     .iter()
-                    .find(|g| g.id == id)
+                    .find(|g| g.id == id && g.page == page)
                     .map(|g| (g.owner.clone(), g.secret_sha256.clone(), g.expires_at))
             }
             Store::Postgres { db } => Self::query(
                 db,
-                "SELECT owner, secret_sha256, expires_at FROM page_grants WHERE id = $1",
-                &[&id],
+                "SELECT owner, secret_sha256, expires_at FROM page_grants WHERE id = $1 AND page = $2",
+                &[&id, &page.as_str()],
             )
             .await?
             .first()
