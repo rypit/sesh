@@ -30,6 +30,7 @@ pub mod refs;
 pub mod relay;
 pub mod schema;
 pub mod secrets;
+pub mod webui_chats;
 
 use sesh_core::util::Locked;
 use sesh_core::{Agent, AgentsFile, ConnectorDescriptor, GatewaySettings, User, UsersFile};

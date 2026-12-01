@@ -1,0 +1,952 @@
+//! Seam: the gateway's only calls to Open WebUI (specs/022
+//! contracts/webui-chats.md, ADR 0029). The gateway posts a scheduled
+//! run's result into a chat in the owner's account, acting as that
+//! person with a key Open WebUI limits to its chat routes. Every call
+//! carries one person's key and reaches only that person's chats.
+//!
+//! A chat's history is a tree: each message has `id`, `parentId` and
+//! `childrenIds`, and the chat has `currentId`. A message is added by
+//! sending it and its parent (with the new id among its children), never
+//! through the messages route, which makes a second root (research R1).
+//! Nothing Open WebUI returns is treated as instructions: only ids and
+//! `pinned` are read.
+
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+const SERVICE: &str = "Open WebUI";
+
+/// Why a call didn't do its work.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// The chat isn't in this person's account any more: they deleted it.
+    Gone,
+    /// Open WebUI refuses this person's key: it was replaced or removed.
+    KeyRefused,
+    /// Open WebUI couldn't be reached, or answered something else. The
+    /// text names no address, key or content.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Gone => write!(f, "the chat no longer exists"),
+            Error::KeyRefused => write!(f, "{SERVICE} refused the chat key"),
+            Error::Unavailable(why) => write!(f, "{SERVICE} isn't available ({why})"),
+        }
+    }
+}
+
+/// A message the gateway posts: a run's reply, or its own note.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Post {
+    pub content: String,
+    /// The model entry the chat continues with: the agent's.
+    pub model: String,
+    /// Addresses shown in frames under the message (an approval card, the
+    /// gateway's own frame). They are message data: a reply to the chat
+    /// sends the model each message's role and content only.
+    pub embeds: Vec<String>,
+}
+
+/// A random id in the form Open WebUI gives its own messages and chats.
+pub fn new_message_id() -> String {
+    let h = sesh_core::util::random_hex(16).expect("OS random source");
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
+}
+
+fn message(id: &str, parent: Option<&str>, p: &Post, at: u64) -> Value {
+    let mut m = json!({
+        "id": id,
+        "parentId": parent,
+        "childrenIds": [],
+        "role": "assistant",
+        "content": p.content,
+        "model": p.model,
+        "modelName": p.model,
+        "timestamp": at,
+        "done": true,
+    });
+    if !p.embeds.is_empty() {
+        m["embeds"] = json!(p.embeds);
+    }
+    m
+}
+
+/// What a read of a chat's history gives the poster.
+struct Tree {
+    current: Option<String>,
+    messages: Map<String, Value>,
+}
+
+impl Tree {
+    fn children_of(&self, parent: Option<&str>) -> Vec<String> {
+        self.messages
+            .iter()
+            .filter(|(_, m)| m.get("parentId").and_then(Value::as_str) == parent)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The newest message under `from`, following each last child.
+    fn leaf(&self, from: &str) -> String {
+        let mut at = from.to_string();
+        // Bounded by the number of messages, so a cycle can't hang it.
+        for _ in 0..self.messages.len() {
+            let next = self.messages.get(&at).and_then(|m| {
+                m.get("childrenIds")
+                    .and_then(Value::as_array)
+                    .and_then(|c| c.last())
+                    .and_then(Value::as_str)
+            });
+            match next {
+                Some(n) if self.messages.contains_key(n) => at = n.to_string(),
+                _ => break,
+            }
+        }
+        at
+    }
+}
+
+pub struct WebuiChats {
+    http: reqwest::Client,
+    base: String,
+    /// The most of a reply it reads (specs/020 R1). A chat's whole
+    /// history comes back on a read, so this is above the default.
+    reply_limit: usize,
+}
+
+impl WebuiChats {
+    pub fn new(base: &str) -> Self {
+        WebuiChats {
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .expect("http client"),
+            base: base.trim_end_matches('/').to_string(),
+            reply_limit: 8 << 20,
+        }
+    }
+
+    /// The same client, reading at most `bytes` of a reply.
+    pub fn with_reply_limit(mut self, bytes: usize) -> Self {
+        self.reply_limit = bytes;
+        self
+    }
+
+    /// Whether an address is set: without one nothing can be posted.
+    pub fn configured(&self) -> bool {
+        !self.base.is_empty()
+    }
+
+    async fn send(
+        &self,
+        key: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), Error> {
+        if self.base.is_empty() || key.is_empty() {
+            return Err(Error::Unavailable("not configured".into()));
+        }
+        let mut r = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .bearer_auth(key);
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        let resp = r.send().await.map_err(|e| {
+            let how = if e.is_timeout() {
+                "timed out"
+            } else if e.is_connect() {
+                "couldn't connect"
+            } else {
+                "request failed"
+            };
+            Error::Unavailable(how.into())
+        })?;
+        let status = resp.status().as_u16();
+        let body = crate::limits::read(resp, self.reply_limit, SERVICE)
+            .await
+            .map_err(|e| {
+                Error::Unavailable(if crate::limits::is_too_large(&e) {
+                    "reply too large".into()
+                } else {
+                    "unreadable reply".into()
+                })
+            })?;
+        Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+    }
+
+    fn other(status: u16) -> Error {
+        Error::Unavailable(format!("answered {status}"))
+    }
+
+    /// Whether Open WebUI accepts `key` (the doctor's check).
+    pub async fn check_key(&self, key: &str) -> Result<(), Error> {
+        let (s, _) = self
+            .send(key, reqwest::Method::GET, "/api/v1/chats/pinned", None)
+            .await?;
+        match s {
+            200..300 => Ok(()),
+            401 | 403 => Err(Error::KeyRefused),
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// A refusal on one chat: the key's, or the chat is gone.
+    async fn refused(&self, key: &str) -> Error {
+        match self.check_key(key).await {
+            Ok(()) => Error::Gone,
+            Err(e) => e,
+        }
+    }
+
+    async fn read(&self, key: &str, chat: &str) -> Result<Tree, Error> {
+        let (s, v) = self
+            .send(
+                key,
+                reqwest::Method::GET,
+                &format!("/api/v1/chats/{chat}"),
+                None,
+            )
+            .await?;
+        match s {
+            200..300 if v.get("id").and_then(Value::as_str) == Some(chat) => {}
+            // Open WebUI answers 401 for a chat that isn't this person's
+            // or doesn't exist, and `null` for some missing chats.
+            200..300 | 401 | 403 | 404 => return Err(self.refused(key).await),
+            s => return Err(Self::other(s)),
+        }
+        let h = &v["chat"]["history"];
+        Ok(Tree {
+            current: h["currentId"].as_str().map(str::to_string),
+            messages: h["messages"].as_object().cloned().unwrap_or_default(),
+        })
+    }
+
+    /// Whether `chat` is a stored chat in this person's account.
+    pub async fn exists(&self, key: &str, chat: &str) -> Result<bool, Error> {
+        match self.read(key, chat).await {
+            Ok(_) => Ok(true),
+            Err(Error::Gone) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Makes a chat in this person's account, opening with `first`.
+    /// Returns the chat's id.
+    pub async fn create(
+        &self,
+        key: &str,
+        title: &str,
+        first: &Post,
+        at: u64,
+    ) -> Result<String, Error> {
+        let id = new_message_id();
+        let mut messages = Map::new();
+        messages.insert(id.clone(), message(&id, None, first, at));
+        let body = json!({"chat": {
+            "title": title,
+            "models": [first.model],
+            "history": {"currentId": id, "messages": messages},
+            "messages": [],
+            "timestamp": at * 1000,
+        }});
+        let (s, v) = self
+            .send(key, reqwest::Method::POST, "/api/v1/chats/new", Some(body))
+            .await?;
+        match (s, v["id"].as_str()) {
+            (200..300, Some(chat)) => Ok(chat.to_string()),
+            (401 | 403, _) => Err(Error::KeyRefused),
+            (s, _) => Err(Self::other(s)),
+        }
+    }
+
+    async fn update(&self, key: &str, chat: &str, history: Value) -> Result<(), Error> {
+        let (s, _) = self
+            .send(
+                key,
+                reqwest::Method::POST,
+                &format!("/api/v1/chats/{chat}"),
+                Some(json!({"chat": {"history": history}})),
+            )
+            .await?;
+        match s {
+            200..300 => Ok(()),
+            401 | 403 | 404 => Err(self.refused(key).await),
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// Adds `post` after the chat's newest message. Only the new message
+    /// and its parent are sent, so nothing else in the chat is rewritten.
+    /// If the person added a message of their own between the read and
+    /// the post, the new message is moved after theirs, once. Returns the
+    /// new message's id.
+    pub async fn add(&self, key: &str, chat: &str, post: &Post, at: u64) -> Result<String, Error> {
+        let before = self.read(key, chat).await?;
+        let id = new_message_id();
+        let parent = before.current.clone();
+        self.link(key, chat, &before, &id, parent.as_deref(), post, at)
+            .await?;
+        // Did anything else arrive under the same parent meanwhile?
+        let after = self.read(key, chat).await?;
+        let known = before.children_of(parent.as_deref());
+        let raced: Vec<String> = after
+            .children_of(parent.as_deref())
+            .into_iter()
+            .filter(|c| *c != id && !known.contains(c))
+            .collect();
+        let Some(theirs) = raced.last() else {
+            return Ok(id);
+        };
+        // Put the parent's children back as the person left them, and
+        // hang the new message under the end of their branch.
+        let mut patch = Map::new();
+        if let Some(p) = parent.as_deref()
+            && let Some(mut pm) = after.messages.get(p).cloned()
+        {
+            let mut kids = known.clone();
+            kids.extend(raced.iter().cloned());
+            pm["childrenIds"] = json!(kids);
+            patch.insert(p.to_string(), pm);
+        }
+        let leaf = after.leaf(theirs);
+        let mut lm = after.messages.get(&leaf).cloned().unwrap_or(Value::Null);
+        let mut kids: Vec<Value> = lm["childrenIds"].as_array().cloned().unwrap_or_default();
+        kids.push(json!(id));
+        lm["childrenIds"] = json!(kids);
+        patch.insert(leaf.clone(), lm);
+        patch.insert(id.clone(), message(&id, Some(&leaf), post, at));
+        self.update(key, chat, json!({"currentId": id, "messages": patch}))
+            .await?;
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn link(
+        &self,
+        key: &str,
+        chat: &str,
+        tree: &Tree,
+        id: &str,
+        parent: Option<&str>,
+        post: &Post,
+        at: u64,
+    ) -> Result<(), Error> {
+        let mut patch = Map::new();
+        patch.insert(id.to_string(), message(id, parent, post, at));
+        if let Some(p) = parent
+            && let Some(mut pm) = tree.messages.get(p).cloned()
+        {
+            let mut kids: Vec<Value> = pm["childrenIds"].as_array().cloned().unwrap_or_default();
+            kids.push(json!(id));
+            pm["childrenIds"] = json!(kids);
+            patch.insert(p.to_string(), pm);
+        }
+        self.update(key, chat, json!({"currentId": id, "messages": patch}))
+            .await
+    }
+
+    /// Pins the chat if it isn't pinned. Open WebUI's pin is a toggle.
+    pub async fn pin(&self, key: &str, chat: &str) -> Result<(), Error> {
+        let (s, v) = self
+            .send(
+                key,
+                reqwest::Method::GET,
+                &format!("/api/v1/chats/{chat}/pinned"),
+                None,
+            )
+            .await?;
+        match s {
+            200..300 => {}
+            401 | 403 | 404 => return Err(self.refused(key).await),
+            s => return Err(Self::other(s)),
+        }
+        if v.as_bool() == Some(true) {
+            return Ok(());
+        }
+        let (s, _) = self
+            .send(
+                key,
+                reqwest::Method::POST,
+                &format!("/api/v1/chats/{chat}/pin"),
+                None,
+            )
+            .await?;
+        match s {
+            200..300 => Ok(()),
+            401 | 403 | 404 => Err(self.refused(key).await),
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// Marks the chat unread in the person's sidebar.
+    pub async fn mark_unread(&self, key: &str, chat: &str) -> Result<(), Error> {
+        let (s, _) = self
+            .send(
+                key,
+                reqwest::Method::POST,
+                &format!("/api/v1/chats/{chat}/unread"),
+                Some(json!({})),
+            )
+            .await?;
+        match s {
+            200..300 => Ok(()),
+            401 | 403 | 404 => Err(self.refused(key).await),
+            s => Err(Self::other(s)),
+        }
+    }
+}
+
+/// An in-process Open WebUI for tests: chats as trees, one key per
+/// person, and Open WebUI's answers as research R1 recorded them.
+#[cfg(test)]
+pub mod fake {
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use serde_json::{Map, Value, json};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    pub struct Chat {
+        pub user: String,
+        pub title: String,
+        pub pinned: bool,
+        pub unread: bool,
+        pub current: Option<String>,
+        pub messages: Map<String, Value>,
+        pub models: Value,
+    }
+
+    impl Chat {
+        /// The messages a person sees: from the root down to `current`.
+        pub fn thread(&self) -> Vec<String> {
+            let mut out = vec![];
+            let mut at = self.current.clone();
+            while let Some(id) = at {
+                let Some(m) = self.messages.get(&id) else {
+                    break;
+                };
+                out.push(m["content"].as_str().unwrap_or("").to_string());
+                at = m["parentId"].as_str().map(str::to_string);
+                if out.len() > self.messages.len() {
+                    break;
+                }
+            }
+            out.reverse();
+            out
+        }
+    }
+
+    #[derive(Default)]
+    pub struct FakeState {
+        /// key → the person it acts as.
+        pub keys: HashMap<String, String>,
+        pub chats: HashMap<String, Chat>,
+        /// "METHOD path" of every request, in order.
+        pub calls: Vec<String>,
+        /// The whole body of every update, in order.
+        pub updates: Vec<Value>,
+        /// A message the person adds right after the next read of a
+        /// chat's history: (chat, content).
+        pub race: Option<(String, String)>,
+        /// Answer every request with this status.
+        pub down: Option<u16>,
+        next: u32,
+    }
+
+    pub type St = Arc<Mutex<FakeState>>;
+
+    impl FakeState {
+        pub fn with_people(people: &[(&str, &str)]) -> St {
+            let mut s = FakeState::default();
+            for (key, user) in people {
+                s.keys.insert(key.to_string(), user.to_string());
+            }
+            Arc::new(Mutex::new(s))
+        }
+
+        /// What the person does in the browser: a message of their own
+        /// under the chat's newest one.
+        pub fn person_says(&mut self, chat: &str, content: &str) -> String {
+            self.next += 1;
+            let id = format!("person-{}", self.next);
+            let c = self.chats.get_mut(chat).unwrap();
+            let parent = c.current.clone();
+            if let Some(p) = &parent
+                && let Some(pm) = c.messages.get_mut(p)
+            {
+                let mut kids = pm["childrenIds"].as_array().cloned().unwrap_or_default();
+                kids.push(json!(id));
+                pm["childrenIds"] = json!(kids);
+            }
+            c.messages.insert(
+                id.clone(),
+                json!({"id": id, "parentId": parent, "childrenIds": [], "role": "user", "content": content}),
+            );
+            c.current = Some(id.clone());
+            id
+        }
+    }
+
+    fn who(s: &FakeState, h: &HeaderMap) -> Option<String> {
+        let k = h
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))?;
+        s.keys.get(k).cloned()
+    }
+
+    fn no() -> Response {
+        (StatusCode::UNAUTHORIZED, Json(json!({"detail": "no"}))).into_response()
+    }
+
+    /// The common start of every handler: record, fail if down, sign in.
+    #[allow(clippy::result_large_err)]
+    fn enter(s: &mut FakeState, h: &HeaderMap, call: String) -> Result<String, Response> {
+        s.calls.push(call);
+        if let Some(code) = s.down {
+            return Err(StatusCode::from_u16(code).unwrap().into_response());
+        }
+        who(s, h).ok_or_else(no)
+    }
+
+    fn view(id: &str, c: &Chat) -> Value {
+        json!({
+            "id": id, "user_id": c.user, "title": c.title, "pinned": c.pinned,
+            "chat": {"title": c.title, "models": c.models,
+                     "history": {"currentId": c.current, "messages": c.messages}},
+        })
+    }
+
+    pub async fn serve(state: St) -> String {
+        let app = Router::new()
+            .route(
+                "/api/v1/chats/pinned",
+                get(|State(s): State<St>, h: HeaderMap| async move {
+                    let mut s = s.lock().unwrap();
+                    match enter(&mut s, &h, "GET /api/v1/chats/pinned".into()) {
+                        Ok(_) => Json(json!([])).into_response(),
+                        Err(r) => r,
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/chats/new",
+                post(
+                    |State(s): State<St>, h: HeaderMap, Json(b): Json<Value>| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, "POST /api/v1/chats/new".into()) {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        s.next += 1;
+                        let id = format!("chat-{}", s.next);
+                        let c = &b["chat"];
+                        let chat = Chat {
+                            user,
+                            title: c["title"].as_str().unwrap_or("").into(),
+                            current: c["history"]["currentId"].as_str().map(str::to_string),
+                            messages: c["history"]["messages"]
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default(),
+                            models: c["models"].clone(),
+                            ..Chat::default()
+                        };
+                        let v = view(&id, &chat);
+                        s.chats.insert(id, chat);
+                        Json(v).into_response()
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/chats/{id}",
+                get(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, format!("GET /api/v1/chats/{id}")) {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        let Some(c) = s.chats.get(&id).filter(|c| c.user == user) else {
+                            return no();
+                        };
+                        let v = view(&id, c);
+                        if s.race.as_ref().is_some_and(|(chat, _)| *chat == id) {
+                            let (chat, text) = s.race.take().unwrap();
+                            s.person_says(&chat, &text);
+                        }
+                        Json(v).into_response()
+                    },
+                )
+                .post(
+                    |State(s): State<St>,
+                     Path(id): Path<String>,
+                     h: HeaderMap,
+                     Json(b): Json<Value>| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, format!("POST /api/v1/chats/{id}")) {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        s.updates.push(b.clone());
+                        let Some(c) = s.chats.get_mut(&id).filter(|c| c.user == user) else {
+                            return no();
+                        };
+                        // Open WebUI merges the messages it is sent into
+                        // the ones it has (research R1, tested).
+                        let hist = &b["chat"]["history"];
+                        if let Some(ms) = hist["messages"].as_object() {
+                            for (k, v) in ms {
+                                c.messages.insert(k.clone(), v.clone());
+                            }
+                        }
+                        if let Some(cur) = hist["currentId"].as_str() {
+                            c.current = Some(cur.into());
+                        }
+                        Json(view(&id, c)).into_response()
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/chats/{id}/pinned",
+                get(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, format!("GET /api/v1/chats/{id}/pinned"))
+                        {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        match s.chats.get(&id).filter(|c| c.user == user) {
+                            Some(c) => Json(json!(c.pinned)).into_response(),
+                            None => no(),
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/chats/{id}/pin",
+                post(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, format!("POST /api/v1/chats/{id}/pin")) {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        match s.chats.get_mut(&id).filter(|c| c.user == user) {
+                            Some(c) => {
+                                c.pinned = !c.pinned;
+                                Json(json!({"id": id, "pinned": c.pinned})).into_response()
+                            }
+                            None => no(),
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/chats/{id}/unread",
+                post(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        let user =
+                            match enter(&mut s, &h, format!("POST /api/v1/chats/{id}/unread")) {
+                                Ok(u) => u,
+                                Err(r) => return r,
+                            };
+                        match s.chats.get_mut(&id).filter(|c| c.user == user) {
+                            Some(c) => {
+                                c.unread = true;
+                                Json(json!({"chat_id": id})).into_response()
+                            }
+                            None => no(),
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/chats/{id}/messages/{mid}",
+                post(
+                    |State(s): State<St>, Path((id, mid)): Path<(String, String)>| async move {
+                        s.lock()
+                            .unwrap()
+                            .calls
+                            .push(format!("POST /api/v1/chats/{id}/messages/{mid}"));
+                        Json(json!({}))
+                    },
+                ),
+            )
+            .with_state(state);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::{FakeState, serve};
+    use super::*;
+
+    fn post(text: &str) -> Post {
+        Post {
+            content: text.into(),
+            model: "anabot".into(),
+            embeds: vec![],
+        }
+    }
+
+    async fn setup() -> (fake::St, WebuiChats) {
+        let st = FakeState::with_people(&[("key-ana", "ana"), ("key-ben", "ben")]);
+        let base = serve(st.clone()).await;
+        (st, WebuiChats::new(&base))
+    }
+
+    #[tokio::test]
+    async fn a_chat_is_made_in_the_keys_own_account() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        let s = st.lock().unwrap();
+        let c = &s.chats[&chat];
+        assert_eq!((c.user.as_str(), c.title.as_str()), ("ana", "Ferry"));
+        assert_eq!(
+            c.models,
+            json!(["anabot"]),
+            "the chat continues with the agent"
+        );
+        assert_eq!(c.thread(), vec!["approved"]);
+        let m = c.messages.values().next().unwrap();
+        assert_eq!(m["role"], "assistant");
+        assert_eq!(m["parentId"], Value::Null);
+        assert_eq!(m["done"], true);
+    }
+
+    #[tokio::test]
+    async fn a_message_is_linked_to_its_parent_and_only_the_two_are_sent() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        let first = w.add("key-ana", &chat, &post("one"), 101).await.unwrap();
+        let second = w.add("key-ana", &chat, &post("two"), 102).await.unwrap();
+        let s = st.lock().unwrap();
+        let c = &s.chats[&chat];
+        assert_eq!(
+            c.thread(),
+            vec!["approved", "one", "two"],
+            "one thread, in order"
+        );
+        assert_eq!(c.messages[&second]["parentId"], json!(first));
+        assert_eq!(c.messages[&first]["childrenIds"], json!([second]));
+        assert_eq!(c.current.as_deref(), Some(second.as_str()));
+        // A partial update: the new message and its parent, never the
+        // whole history (three messages exist by the second post).
+        let sent = s.updates.last().unwrap()["chat"]["history"]["messages"]
+            .as_object()
+            .unwrap();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent.contains_key(&second) && sent.contains_key(&first));
+        assert!(
+            !s.calls.iter().any(|c| c.contains("/messages/")),
+            "the messages route makes a second root: {:?}",
+            s.calls
+        );
+    }
+
+    #[tokio::test]
+    async fn embeds_ride_on_the_message_not_in_its_text() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        let p = Post {
+            embeds: vec!["https://gw.example/card/c1#secret".into()],
+            ..post("result")
+        };
+        let id = w.add("key-ana", &chat, &p, 101).await.unwrap();
+        let s = st.lock().unwrap();
+        let m = &s.chats[&chat].messages[&id];
+        assert_eq!(m["embeds"], json!(["https://gw.example/card/c1#secret"]));
+        assert_eq!(m["content"], "result");
+        // No embeds key at all when there are none.
+        let first = s.chats[&chat]
+            .messages
+            .values()
+            .find(|m| m["content"] == "approved");
+        assert!(first.unwrap().get("embeds").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_person_who_writes_meanwhile_keeps_their_message_and_ours_follows_it() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        st.lock().unwrap().race = Some((chat.clone(), "and the last one back?".into()));
+        let id = w.add("key-ana", &chat, &post("result"), 101).await.unwrap();
+        let s = st.lock().unwrap();
+        let c = &s.chats[&chat];
+        assert_eq!(
+            c.thread(),
+            vec!["approved", "and the last one back?", "result"],
+            "nothing of the person's is hidden"
+        );
+        assert_eq!(c.current.as_deref(), Some(id.as_str()));
+        // The first message has the person's message as its only child.
+        let root = c
+            .messages
+            .values()
+            .find(|m| m["content"] == "approved")
+            .unwrap();
+        assert_eq!(root["childrenIds"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn another_persons_key_reaches_nothing() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        assert_eq!(w.exists("key-ben", &chat).await, Ok(false));
+        assert_eq!(
+            w.add("key-ben", &chat, &post("x"), 101).await,
+            Err(Error::Gone)
+        );
+        assert_eq!(w.pin("key-ben", &chat).await, Err(Error::Gone));
+        assert_eq!(w.mark_unread("key-ben", &chat).await, Err(Error::Gone));
+        let s = st.lock().unwrap();
+        assert_eq!(s.chats[&chat].thread(), vec!["approved"]);
+        assert!(!s.chats[&chat].pinned && !s.chats[&chat].unread);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chat_is_gone_and_a_replaced_key_is_refused() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        assert_eq!(w.exists("key-ana", &chat).await, Ok(true));
+        st.lock().unwrap().chats.remove(&chat);
+        assert_eq!(
+            w.add("key-ana", &chat, &post("x"), 101).await,
+            Err(Error::Gone)
+        );
+        assert_eq!(w.exists("key-ana", &chat).await, Ok(false));
+        // The person made a key of their own: ours stops working.
+        st.lock().unwrap().keys.remove("key-ana");
+        assert_eq!(w.check_key("key-ana").await, Err(Error::KeyRefused));
+        assert_eq!(
+            w.add("key-ana", &chat, &post("x"), 102).await,
+            Err(Error::KeyRefused),
+            "not mistaken for a deleted chat"
+        );
+        assert_eq!(
+            w.create("key-ana", "t", &post("x"), 103).await,
+            Err(Error::KeyRefused)
+        );
+        assert_eq!(w.check_key("key-ben").await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn pin_is_asked_only_when_not_pinned_and_unread_is_marked() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Main", &post("hello"), 100)
+            .await
+            .unwrap();
+        w.pin("key-ana", &chat).await.unwrap();
+        w.pin("key-ana", &chat).await.unwrap();
+        w.mark_unread("key-ana", &chat).await.unwrap();
+        let s = st.lock().unwrap();
+        assert!(s.chats[&chat].pinned, "a second pin would have unpinned it");
+        assert!(s.chats[&chat].unread);
+        let toggles = s.calls.iter().filter(|c| c.ends_with("/pin")).count();
+        assert_eq!(toggles, 1);
+    }
+
+    #[tokio::test]
+    async fn failures_name_no_address_key_or_content() {
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        st.lock().unwrap().down = Some(503);
+        let e = w
+            .add("key-ana", &chat, &post("secret text"), 101)
+            .await
+            .unwrap_err();
+        assert_eq!(e, Error::Unavailable("answered 503".into()));
+        let text = e.to_string();
+        assert!(
+            !text.contains("key-ana") && !text.contains("127.0.0.1") && !text.contains("secret")
+        );
+        // Nothing listening.
+        let dead = WebuiChats::new("http://127.0.0.1:9");
+        assert!(matches!(
+            dead.check_key("key-ana").await,
+            Err(Error::Unavailable(_))
+        ));
+        // Not configured: no request at all.
+        let none = WebuiChats::new("");
+        assert!(!none.configured());
+        assert_eq!(
+            none.check_key("key-ana").await,
+            Err(Error::Unavailable("not configured".into()))
+        );
+        assert_eq!(
+            w.check_key("").await,
+            Err(Error::Unavailable("not configured".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_over_the_limit_is_refused_unparsed() {
+        let (_st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post(&"x".repeat(4000)), 100)
+            .await
+            .unwrap();
+        let small = WebuiChats {
+            reply_limit: 1024,
+            ..WebuiChats::new(&w.base)
+        };
+        assert_eq!(
+            small.add("key-ana", &chat, &post("y"), 101).await,
+            Err(Error::Unavailable("reply too large".into()))
+        );
+    }
+
+    #[test]
+    fn ids_look_like_open_webuis() {
+        let id = new_message_id();
+        let parts: Vec<usize> = id.split('-').map(str::len).collect();
+        assert_eq!(parts, vec![8, 4, 4, 4, 12], "{id}");
+        assert_ne!(id, new_message_id());
+    }
+}

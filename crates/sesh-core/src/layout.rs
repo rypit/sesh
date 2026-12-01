@@ -130,6 +130,9 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "paperless", 8000),
     ("gateway", "miniflux", 8080),
     ("gateway", "embed", 80),
+    // specs/022 (ADR 0029): the gateway posts results into people's chats,
+    // over the `chat` network Open WebUI already uses to reach the relay.
+    ("gateway", "open-webui", 8080),
     ("infisical", "postgres", 5432),
     ("infisical", "redis-infisical", 6379),
     ("paperless", "postgres", 5432),
