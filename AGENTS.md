@@ -135,7 +135,7 @@ texts to embed or score are cut. A new purpose needs nothing more; a
 new alias the gateway calls needs its limit required in
 `missing_inference`.
 A turn within its model (feature 030): `sesh up` gives each runtime
-`agent-main`'s limit as `SESH_CONTEXT_TOKENS` (0 for unknown), bound to
+`agent-main`'s limit as `SESH_CONTEXT_LIMIT` (0 for unknown), bound to
 the `agent` worker only. `runtime/src/budget.js` plans each turn against
 it: a reserve for the reply, the instructions and tools always, the
 memory block within a quarter, the newest conversation in half of the

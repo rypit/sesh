@@ -125,7 +125,7 @@ export class Runtime extends Agent {
     }
     const id = `chatcmpl-${crypto.randomUUID()}`;
     // The chat model's context limit, as the operator said it (specs/030).
-    const limit = limitFrom(this.env.SESH_CONTEXT_TOKENS);
+    const limit = limitFrom(this.env.SESH_CONTEXT_LIMIT);
     let tools;
     let prompt;
     try {

@@ -1,6 +1,6 @@
 // A turn within its model's context limit (specs/030). The operator says
 // how many tokens the chat model takes (`sesh.toml`'s `[context]`, given
-// here as SESH_CONTEXT_TOKENS); this plans what a turn sends against it.
+// here as SESH_CONTEXT_LIMIT); this plans what a turn sends against it.
 // Pure functions. It is about a turn working, not about safety: no limit
 // of the gateway's rests on it.
 

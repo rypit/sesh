@@ -433,7 +433,7 @@ pub(crate) fn agent_stack() {
     let env_file =
         std::fs::read_to_string(stack.dir.join("agents").join(format!("{RT_AGENT}.env"))).unwrap();
     assert!(
-        env_file.contains("SESH_CONTEXT_TOKENS=8192\n"),
+        env_file.contains("SESH_CONTEXT_LIMIT=8192\n"),
         "specs/030 FR-001"
     );
     let model_calls = stack.stub_requests().len();

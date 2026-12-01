@@ -5,7 +5,7 @@
 ## Summary
 
 `sesh up` writes the chat model's context limit into each runtime's
-environment (`SESH_CONTEXT_TOKENS`). The runtime plans each turn against
+environment (`SESH_CONTEXT_LIMIT`). The runtime plans each turn against
 it in one pure module, `runtime/src/budget.js`: a reserve for the reply,
 the fixed parts (instructions, tools), the memory block within a
 quarter, the conversation within half of what is left, and the rest for
@@ -35,9 +35,9 @@ No boundary, scope or approval rule changes: no ADR.
 ## Design
 
 - `crates/sesh-cli/src/runtime.rs`: `env_text` gains the limit
-  (`SESH_CONTEXT_TOKENS=<n>`, or no line when unknown); `up/` passes
+  (`SESH_CONTEXT_LIMIT=<n>`, or no line when unknown); `up/` passes
   `Config::context_limits()["agent-main"]`.
-- `runtime/workerd.capnp`: binds `SESH_CONTEXT_TOKENS` to the `agent`
+- `runtime/workerd.capnp`: binds `SESH_CONTEXT_LIMIT` to the `agent`
   worker only.
 - `runtime/src/budget.js` (pure):
   - `tokens(text)`: UTF-8 bytes / 3 + 1;
