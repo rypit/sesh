@@ -261,7 +261,13 @@ pub(crate) fn task_stack() {
         stack.sesh(&["task", "list", "sam"]).status.success()
     });
     assert_eq!(tasks_in(&stack, "sam", "waiting (approval)").len(), 1);
-    let ran = "SELECT count(*) FROM audit WHERE connector = 'testgate' AND outcome = 'allowed'";
+    // Each run of a change writes one attempt row before it acts.
+    let ran = "SELECT count(*) FROM audit WHERE connector = 'testgate' AND outcome = 'attempted'";
+    let rows = || {
+        stack.sql(
+            "SELECT outcome || ' / ' || coalesce(reason, '') FROM audit WHERE connector = 'testgate' ORDER BY id",
+        )
+    };
     assert_eq!(stack.sql(ran), "0", "nothing was changed before the yes");
     // The card was issued before the restart; the request's own page
     // (from the notification) decides all the same.
@@ -276,7 +282,12 @@ pub(crate) fn task_stack() {
         done.contains("Changes made: testgate.act (confirmed)"),
         "{done}"
     );
-    assert_eq!(stack.sql(ran), "1", "SC-002: the approved change, once");
+    assert_eq!(
+        stack.sql(ran),
+        "1",
+        "SC-002: the approved change, once: {}",
+        rows()
+    );
 
     // US5: the operator cancels a task in progress; the chat says who.
     webui_chat(sam, RT_AGENT, "[agent:task-gated-start] book another");
@@ -296,7 +307,12 @@ pub(crate) fn task_stack() {
     wait_until(90, "the chat says the operator cancelled it", || {
         results(sam, "Booking", "Stopped: the operator cancelled it") == 1
     });
-    assert_eq!(stack.sql(ran), "1", "the withdrawn request never ran");
+    assert_eq!(
+        stack.sql(ran),
+        "1",
+        "the withdrawn request never ran: {}",
+        rows()
+    );
 
     // The doctor finds nothing stuck.
     let (_, checks) = stack.doctor();

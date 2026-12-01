@@ -62,6 +62,7 @@ const SOURCES: &[&str] = &[
     include_str!("ops.rs"),
     include_str!("hardening.rs"),
     include_str!("schedule.rs"),
+    include_str!("task.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

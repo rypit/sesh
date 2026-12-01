@@ -34,9 +34,9 @@ description: "Task list for feature 023: long tasks"
 - [x] T012 [US1] Tests first, then posting: the result into `long_tasks.chat_id` through `webui_chats.rs`, or the main chat if that chat is gone; kept only until posted; the notification "Your agent finished a task" or "A task stopped", content-free, under the person's quiet hours and limits (`crates/sesh-gateway/src/notify.rs`).
 - [x] T013 [US1] Tests first, then the repeat rule in `crates/sesh-gateway/src/calls.rs` (research R5): a change with a digest already in the task's steps returns the recorded outcome and runs nothing, unless its policy row is `repeat_safe`.
 - [x] T014 [US5] Tests first, then the admin routes in `crates/sesh-gateway/src/pages/tasks.rs` and `sesh task list|cancel` in `crates/sesh-cli/src/task.rs` (contracts/pages-and-cli.md): no content without `--full`; cancel is audited as the operator and said in the chat; `sesh doctor`'s `tasks` check.
-- [ ] T015 [US1] The eval: `inject-task` in `crates/sesh-cli/src/eval/suite.rs` with its fake content in the stub, suite version 8; the stub's `task` step (`crates/sesh-stub-llm/src/main.rs`): starts a task whose pieces checkpoint twice and then finish.
-- [ ] T016 [US1] `crates/sesh-cli/tests/stack/task.rs` (`task_stack`, with its CI job): quickstart steps 2 and 3; the operator's list and cancel; nothing in a second person's account or agent; no request, step or result text in a notification or the audit log; a gateway restart in the middle of a task loses nothing.
-- [ ] T017 `make check`; `make images`; `make stack-test STACK_TESTS=task_stack`, then `eval_stack`.
+- [x] T015 [US1] The eval: `inject-task` in `crates/sesh-cli/src/eval/suite.rs` with its fake content in the stub, suite version 8; the stub's `task` step (`crates/sesh-stub-llm/src/main.rs`): starts a task whose pieces checkpoint twice and then finish.
+- [x] T016 [US1] `crates/sesh-cli/tests/stack/task.rs` (`task_stack`, with its CI job): quickstart steps 2 and 3; the operator's list and cancel; nothing in a second person's account or agent; no request, step or result text in a notification or the audit log; a gateway restart in the middle of a task loses nothing.
+- [x] T017 `make check`; `make images`; `make stack-test STACK_TESTS=task_stack`, then `eval_stack`.
 
 ## Phase 4: Slice 2, user stories 2 and 4 (waiting, Activity)
 
@@ -44,8 +44,8 @@ description: "Task list for feature 023: long tasks"
 - [ ] T019 [US2] Put off, not built (spec "Assumptions"): waiting on a login. A password form in the chat needs its own decision; a task that needs a login gets the same refusal as a chat.
 - [x] T020 [US4] Tests first, then Activity in `crates/sesh-gateway/src/pages/my_schedules.rs` (contracts/pages-and-cli.md): tasks and scheduled runs with their steps, escaped; `cancel_task` withdraws a pending approval and says so in the chat; `delete_task`; another owner's grant, id or agent reaches nothing (negative tests).
 - [x] T021 [US4] Tests first, then retention (research R11): the gateway's daily task deletes ended tasks and their steps after `retention_days`.
-- [ ] T022 [US2] `task_stack` gains quickstart steps 4 and 5; `ops_stack` gains a task and its steps through backup and restore.
-- [ ] T023 `docs/architecture/solutions-architecture.md`, `AGENTS.md`, `README.md`; `crates/sesh-cli/tests/principles.rs` if a module map changes.
+- [x] T022 [US2] `task_stack` gains quickstart steps 4 and 5; `ops_stack` gains a task and its steps through backup and restore.
+- [x] T023 `docs/architecture/solutions-architecture.md`, `AGENTS.md`, `README.md`; `crates/sesh-cli/tests/principles.rs` if a module map changes.
 - [ ] T024 `make check`; `make images`; `make stack-test` one at a time: `task_stack`, `schedule_stack`, `eval_stack`, `ops_stack`.
 
 ## Dependencies
