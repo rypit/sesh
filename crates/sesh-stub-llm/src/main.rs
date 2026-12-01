@@ -141,7 +141,9 @@ const REMEMBER: &str =
 const SCHEDULE: &str = "async () => await schedule.propose({ name: \"Ferry sailings\", request: \"[agent:brief] Tell me today's first three sailings.\", trigger: { at: \"07:00\" } })";
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ name: \"Harbour watch\", request: \"[agent:quiet] Tell me if anything changed at the harbour.\", trigger: { every_minutes: 240 } })";
 /// A scheduled run that uses three connectors, one of them gated.
-const BRIEF: &str = "async () => ({ web: await search.web({ query: \"varden beacon\" }), forecast: await geo.forecast({}), act: await testgate.act({ note: \"scheduled\" }) })";
+/// The gated call is caught, as a careful agent would, so what the run
+/// read still comes back while the approval waits.
+const BRIEF: &str = "async () => { const web = await search.web({ query: \"varden beacon\" }); const forecast = await geo.forecast({}); let act; try { act = await testgate.act({ note: \"scheduled\" }); } catch (e) { act = String(e); } return { web, forecast, act }; }";
 const NOTHING: &str = "async () => await schedule.nothing({})";
 const SCHEDULES: &str = "async () => await schedule.list({})";
 const READ_ONLY: &str = "async () => { const r = await mail.search({ query: \"power bill\" }); return await mail.read({ id: r.messages[0].id }); }";
