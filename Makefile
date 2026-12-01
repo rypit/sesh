@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data stack-test images
+.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-tiny-in-production stack-test images
 
-check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime
+check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-tiny-in-production
 
 fmt:
 	cargo fmt --all --check
@@ -48,6 +48,12 @@ compose-config:
 no-old-runtime:
 	@if git ls-files -z | xargs -0 grep -il 'herm[e]s' --; then \
 	  echo "the files above name the previous agent runtime; say \"the agent runtime\" (specs/019 FR-017)" >&2; exit 1; fi
+
+# specs/025 FR-011 (ADR 0032): the test-only tiny inference stack is named
+# only by its own overlay, never by a file a household's stack is made from.
+no-tiny-in-production:
+	@if grep -il 'tiny' deploy/compose.yaml deploy/compose.stub.yaml deploy/compose.relax.yaml; then \
+	  echo "the files above name the test-only tiny inference stack; only deploy/compose.tiny.yaml may (specs/025 FR-011)" >&2; exit 1; fi
 
 # Fails if instance data (secrets or rendered config) is ever committed (ADR 0003).
 no-instance-data:

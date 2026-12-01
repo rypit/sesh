@@ -49,6 +49,17 @@ registry against `sesh_core::CONNECTOR_NAMES`), and
 Stub mode's testing relaxations live only in `deploy/compose.relax.yaml`
 and `relax()`, each listed in `TEST_RELAXATIONS`;
 `SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
+The tiny inference stack (feature 025, ADR 0032) is test-only: llama.cpp's
+server with four tiny pinned models (`deploy/tiny.Dockerfile`,
+`deploy/tiny/MODELS.md`; `make images IMAGES=tiny`). In stub mode
+`SESH_TINY=all` (or a list of `agent-main`, `sesh-embed`, `sesh-rerank`,
+`sesh-vision`) makes the router serve those aliases from it, beside the
+stub; `crates/sesh-cli/src/tiny.rs` is the only code that configures it,
+and only `deploy/compose.tiny.yaml` names it (`make check`'s
+`no-tiny-in-production`). `sesh up` refuses it outside stub mode and in
+the strict stack. Scripted conversations stay on the stub: a test on the
+tiny chat or vision model asserts only that a well-formed reply came.
+`tiny_stack` tests it.
 
 Every secret sesh writes has a row in `SECRETS` (`crates/sesh-cli/src/secrets.rs`; feature 014, ADR 0021): its class, readers and how a new value is applied. The table's tests fail on a missing row. `sesh secret list` shows them, never a value; `sesh secret rotate <NAME>` rotates one; `sesh up` never regenerates a key the stack already uses (it stops, naming the backup in `backups/secrets/`).
 

@@ -153,6 +153,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["runtime.rs"],
     },
+    // specs/025 (ADR 0032): the test-only tiny inference stack is
+    // configured only by `tiny.rs` (its image, its service, its ports).
+    Component {
+        name: "the tiny inference stack",
+        markers: &["sesh-tiny:dev", "tiny-llm:", "hosted_vllm"],
+        gateway: &[],
+        cli: &["tiny.rs"],
+    },
 ];
 
 fn allowed(file: &str, modules: &[&str]) -> bool {

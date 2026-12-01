@@ -10,7 +10,7 @@ Read by `sesh up`, in stub mode only.
 | `all` | the four aliases below are served by the tiny stack |
 | a comma-separated list | those aliases only |
 
-Refused, with exit status 2 and nothing started: outside stub mode;
+Refused, with an error and nothing started: outside stub mode;
 with `SESH_STUB_STRICT=1`; a name that isn't one of the four.
 
 ## Aliases

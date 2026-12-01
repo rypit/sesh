@@ -111,13 +111,16 @@ runs no model of its own for search.
   the similarity threshold for a meaning-only match; and memory's
   threshold for "restates an older fact".
 
-**To verify first (T-first):** that the pinned router (LiteLLM) passes
-an embeddings call and a rerank call to an OpenAI-compatible inference
-server, and which rerank request shape it and the common servers
-(oMLX, llama.cpp, Ollama, vLLM) accept. If the router can't carry
-rerank for a given server, the fallback is the gateway calling that
-server's rerank route through the router's pass-through, still with the
-channel's key and never directly.
+**Verified by specs/025 (its research R3, and `tiny_stack` on every
+run):** the pinned router (LiteLLM) carries an embeddings call
+(`/v1/embeddings`, an `openai/` entry with mode `embedding`) and a
+rerank call (`/v1/rerank`, a `hosted_vllm/` entry with mode `rerank`)
+to an OpenAI-style inference server, here llama.cpp's. Rerank takes
+`{model, query, documents}` and returns `{results: [{index,
+relevance_score}]}`, best first. Other servers a household might run
+(oMLX, Ollama, vLLM) are checked by the operator with `sesh search
+check`; the router's entry for rerank may need another provider prefix
+for them, which is one setting.
 
 **Which models** is the operator's choice, made by measuring on the
 reference machine with the fixture set (R9). The repository names none.

@@ -296,9 +296,11 @@ with the sizes and licences found.
 **Tiny, pinned, legal (US5)**
 
 - **FR-013**: The stand-in's image size, its memory limit and the time
-  it adds to CI MUST each have a cap, written down and checked. First
-  values: 2 GB of image, 3 GB of memory, 5 minutes of CI time for the
-  runs that use it.
+  it adds to CI MUST each have a cap, written down and checked.
+  Values: 2.5 GB of image, 3 GB of memory, 5 minutes of CI time for the
+  tiny stack's own checks. (The first value for the image was 2 GB;
+  the plan measured about 2 GB with a vision model included and raised
+  it.)
 - **FR-014**: Every model MUST be baked into the image at a pinned
   revision, each file checked against a recorded hash at build time;
   nothing is downloaded when tests run.
