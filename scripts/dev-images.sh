@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the dev images (sesh-stub-llm, -gateway, -executor, -runtime, -browser,
-# -embed) for `make stack-test`. Behind an HTTPS proxy (a cloud session),
+# -embed) for `make stack-test`; `tiny` (test-only, specs/025) on request. Behind an HTTPS proxy (a cloud session),
 # builds use the host's network and the proxy's CA as a build secret, so
 # cargo, npm, apt and the model download work; elsewhere it is a plain
 # `docker build`. Usage: scripts/dev-images.sh [name...]

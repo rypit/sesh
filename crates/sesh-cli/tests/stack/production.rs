@@ -65,6 +65,17 @@ pub(crate) fn production_stack() {
         !stack.dir.join("compose/compose.relax.yaml").exists(),
         "FR-014: a strict stack wrote the relaxations"
     );
+    // specs/025 FR-011: nothing of the test-only tiny inference stack.
+    assert!(
+        !stack.dir.join("compose/compose.tiny.yaml").exists(),
+        "specs/025: a strict stack wrote the tiny overlay"
+    );
+    let running = stack.compose(&[], &[], &["ps", "--services"]);
+    let running = String::from_utf8_lossy(&running.stdout).into_owned();
+    assert!(
+        running.contains("gateway") && !running.contains("tiny"),
+        "specs/025: the tiny stack is running in a strict stack: {running}"
+    );
     let mut house = Mcp::connect(&stack.token("house")).expect("house connects");
     let found = house.tool("search", json!({"query": "testgate act"}));
     assert!(!found.contains("testgate."), "SC-006: {found}");

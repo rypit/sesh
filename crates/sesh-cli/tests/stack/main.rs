@@ -36,6 +36,7 @@ mod schedule;
 mod secrets_google;
 mod support;
 mod task;
+mod tiny;
 
 pub(crate) use agent::*;
 pub(crate) use feeds::*;
@@ -63,6 +64,7 @@ const SOURCES: &[&str] = &[
     include_str!("hardening.rs"),
     include_str!("schedule.rs"),
     include_str!("task.rs"),
+    include_str!("tiny.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

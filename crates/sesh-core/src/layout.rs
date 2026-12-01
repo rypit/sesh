@@ -545,6 +545,7 @@ mod tests {
     const I: Install = Install {
         runtimes: AGENTS,
         browsers: AGENTS,
+        tiny: false,
     };
 
     #[test]
