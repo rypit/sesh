@@ -1,6 +1,6 @@
 # Contract: the identity block
 
-`sesh_core::identity::block(agent, user, when, zone, kind, limits)`
+`sesh_core::identity::block(agent, user, when, zone, kind)`
 returns the text. The relay sends it as the first message of every
 request to a runtime, role `system`. The eval uses it as its system
 prompt.
@@ -51,6 +51,11 @@ Reply in plain text or Markdown.
 - Nothing else appears: no other user or agent, no credential, no
   network name, no rule, no schedule, no fact (FR-012).
 - The same inputs give the same text.
+- The lengths of the display name, the persona and the person's
+  settings are checked where they are set (`sesh agent set`, `sesh user
+  set`, the files' loaders), not here.
+- Until slice 2, the memory paragraph leaves out its `profile: true`
+  sentence (`identity::PROFILE_MARKS`).
 
 ## Tests the contract implies
 
