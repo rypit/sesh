@@ -482,6 +482,9 @@ async fn chat(
     // the turn counts.
     let mut in_use = gw.browser.in_use.subscribe();
     let mut asked = gw.asked.subscribe();
+    // specs/024 R5: this agent's memory changes during the turn are
+    // counted, for the note under the reply.
+    let mut remembered = gw.remembered.subscribe();
     let r = match client()
         .post(format!("{up}/v1/chat/completions"))
         .headers(forwarded(&headers))
@@ -530,6 +533,7 @@ async fn chat(
         let mut embedded = false;
         let mut counts = BTreeMap::new();
         let mut carded = std::collections::HashSet::new();
+        let mut memories = (0u64, 0u64, 0u64);
         let ttl = Duration::from_secs(gw2.settings.browser.live_ttl_secs);
         loop {
             tokio::select! {
@@ -549,6 +553,13 @@ async fn chat(
                     {
                         let (id, secret) = gw2.cards.issue(&request, &agent, &user, ttl);
                         pending_embeds.push(embed_event(&card_url(&gw2, &id, &secret)));
+                    }
+                }
+                m = remembered.recv() => {
+                    if let Ok((a, change)) = m
+                        && a == agent
+                    {
+                        crate::pages::count(&mut memories, change);
                     }
                 }
                 chunk = upstream.next() => {
@@ -573,6 +584,19 @@ async fn chat(
                                 pending_embeds.push(embed_event(&frame));
                             }
                         }
+                        if ev.as_deref().is_some_and(is_end) {
+                            // specs/024 R5: memories changed during the turn: a note
+                            // under the reply, with the way in to the person's page.
+                            while let Ok((a, change)) = remembered.try_recv() {
+                                if a == agent {
+                                    crate::pages::count(&mut memories, change);
+                                }
+                            }
+                            if let Some(note) = crate::pages::note_for(&gw2, &agent, memories).await {
+                                pending_embeds.push(embed_event(&note));
+                                memories = (0, 0, 0);
+                            }
+                        }
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
                         for e in pending_embeds.drain(..) {
@@ -591,6 +615,17 @@ async fn chat(
             if let Some(ev) = ev {
                 let _ = tx.send(Ok(Bytes::from(ev))).await;
             }
+        }
+        // A stream that ended without its end marker still gets the note.
+        // specs/024 R5: memories changed during the turn: a note
+        // under the reply, with the way in to the person's page.
+        while let Ok((a, change)) = remembered.try_recv() {
+            if a == agent {
+                crate::pages::count(&mut memories, change);
+            }
+        }
+        if let Some(note) = crate::pages::note_for(&gw2, &agent, memories).await {
+            pending_embeds.push(embed_event(&note));
         }
         for e in pending_embeds.drain(..) {
             let _ = tx.send(Ok(Bytes::from(e))).await;
@@ -1408,6 +1443,134 @@ mod tests {
             Some("the agent's owner was removed")
         );
         assert_eq!(seen.lock().unwrap().len(), 2, "nothing reached the runtime");
+    }
+
+    #[tokio::test]
+    async fn a_reply_in_which_memories_changed_carries_the_gateways_note() {
+        // specs/024 R5, FR-022.
+        use crate::connectors::memory::Change;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.settings.approvals_base_url = "http://sesh.test:7002".into();
+        let mut bot = agent_of("ana");
+        bot.display_name = Some("max".into());
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![bot, agent_of("ben")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        // The runtime's agent changes memories during the turn as the
+        // connector announces them; so does another person's agent.
+        let gw2 = gw.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(b): axum::Json<Value>| {
+                let gw = gw2.clone();
+                async move {
+                    let said = b["messages"]
+                        .as_array()
+                        .and_then(|m| m.last())
+                        .and_then(|m| m["content"].as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if said == "remember" {
+                        for c in [Change::Added, Change::Added, Change::Forgotten] {
+                            let _ = gw.remembered.send(("ana-bot".into(), c));
+                        }
+                    }
+                    let _ = gw.remembered.send(("ben-bot".into(), Change::Added));
+                    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "Noted."}}]});
+                    axum::response::Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from(format!("data: {chunk}\n\ndata: [DONE]\n\n")))
+                        .unwrap()
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let http = reqwest::Client::new();
+        let chat = async |text: &str| {
+            let body = http
+                .post(&url)
+                .header(USER_HEADER, &header)
+                .header("content-type", "application/json")
+                .body(
+                    json!({"model": "ana-bot", "stream": true,
+                    "messages": [{"role": "user", "content": text}]})
+                    .to_string(),
+                )
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            let (mut content, mut embeds) = (String::new(), vec![]);
+            for data in body.lines().filter_map(|l| l.strip_prefix("data: ")) {
+                let Ok(v) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                if let Some(c) = v["choices"][0]["delta"]["content"].as_str() {
+                    content.push_str(c);
+                }
+                if let Some(e) = v["event"]["data"]["embeds"][0].as_str() {
+                    embeds.push(e.to_string());
+                }
+            }
+            (content, embeds)
+        };
+        let (content, embeds) = chat("remember").await;
+        // The note is an embed, never text: text returns to the model.
+        assert_eq!(content, "Noted.");
+        assert_eq!(embeds.len(), 1, "{embeds:?}");
+        let note = &embeds[0];
+        assert!(note.starts_with("http://sesh.test:7002/note/"), "{note}");
+        assert!(
+            note.contains("?added=2&updated=0&forgotten=1&by=max#"),
+            "{note}"
+        );
+        // Its grant opens ana's memories page, and nothing else.
+        let (grant, secret) = note
+            .strip_prefix("http://sesh.test:7002/note/")
+            .and_then(|r| r.split_once('?'))
+            .map(|(g, rest)| (g, rest.split_once('#').unwrap().1))
+            .unwrap();
+        use crate::schedule::store::Page;
+        let now = crate::approvals::now();
+        assert_eq!(
+            gw.schedules
+                .grant_owner_for(grant, secret, Page::Memories, now)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("ana")
+        );
+        assert_eq!(
+            gw.schedules.grant_owner(grant, secret, now).await.unwrap(),
+            None
+        );
+        // A turn that changed nothing gets no note, whatever another
+        // person's agent did meanwhile, and no grant is made for it.
+        let (content, embeds) = chat("hello").await;
+        assert_eq!(
+            (content.as_str(), embeds.len()),
+            ("Noted.", 0),
+            "{embeds:?}"
+        );
     }
 
     #[test]

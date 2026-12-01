@@ -70,6 +70,40 @@ pub fn note_url(
     )
 }
 
+/// The note for a reply of agent `agent` in which memories changed
+/// (`counts`: added, updated, forgotten): a new grant for its owner's
+/// memories page, in the frame's address. `None` when nothing changed,
+/// the agent is gone or the grant can't be made. It goes on a message as
+/// an embed, never in its text: text reaches the model on the next turn,
+/// embeds don't (specs/024 R5).
+pub async fn note_for(gw: &Gateway, agent: &str, counts: (u64, u64, u64)) -> Option<String> {
+    if counts == (0, 0, 0) {
+        return None;
+    }
+    let record = gw.agents.get(agent)?;
+    let (grant, secret) = gw
+        .schedules
+        .grant_for(
+            &record.owner,
+            Page::Memories,
+            crate::schedule::store::GRANT_SECS,
+            approvals::now(),
+        )
+        .await
+        .ok()?;
+    Some(note_url(gw, &grant, &secret, record.shown(), counts))
+}
+
+/// One more change in a turn's count of (added, updated, forgotten).
+pub fn count(counts: &mut (u64, u64, u64), change: crate::connectors::memory::Change) {
+    use crate::connectors::memory::Change;
+    match change {
+        Change::Added => counts.0 += 1,
+        Change::Updated => counts.1 += 1,
+        Change::Forgotten => counts.2 += 1,
+    }
+}
+
 /// `GET /note/{grant}?added=&updated=&forgotten=&by=`: the small frame
 /// under a reply in which memories changed. It holds no fact: a count,
 /// the agent's display name, and one link that opens the page with the

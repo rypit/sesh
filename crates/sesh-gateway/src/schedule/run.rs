@@ -238,6 +238,29 @@ pub(crate) async fn post_to(
     Err(Error::Unavailable("the chat kept disappearing".into()))
 }
 
+/// How many memories a scheduled run added, updated and forgot, from
+/// its steps (specs/023): the changes that went through.
+async fn memory_changes(gw: &Gateway, run: &str) -> (u64, u64, u64) {
+    let mut n = (0, 0, 0);
+    let steps = gw
+        .tasks
+        .steps(crate::task::store::Of::Run(run))
+        .await
+        .unwrap_or_default();
+    for s in steps
+        .iter()
+        .filter(|s| s.connector == "memory" && s.outcome == "ok")
+    {
+        match s.method.as_str() {
+            "remember" if s.summary.contains("\"updated\"") => n.1 += 1,
+            "remember" => n.0 += 1,
+            "forget" => n.2 += 1,
+            _ => {}
+        }
+    }
+    n
+}
+
 /// The frame that opens `owner`'s schedules page (research R6), with a
 /// new grant. It goes on a message as an embed, never in its text: text
 /// reaches the model when the person replies, embeds don't.
@@ -429,6 +452,13 @@ pub async fn post_pending(gw: &Gateway) -> usize {
                     embeds.push(crate::relay::card_url(gw, &id, &secret));
                 }
             }
+        }
+        // specs/024 R5: memories the run changed, from its recorded
+        // steps: a note with the way in to the person's page.
+        if let Some(note) =
+            crate::pages::note_for(gw, &s.agent, memory_changes(gw, &t.id).await).await
+        {
+            embeds.push(note);
         }
         let post = Post {
             content: text,
