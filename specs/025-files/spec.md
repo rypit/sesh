@@ -232,8 +232,12 @@ can download it.
   appears; a card exists only for a hand-over the gateway recorded.
 - **An agent hands back another person's reference**: refused, as any
   use of it is.
-- **Open WebUI's own document features** (its file search and
-  summaries): they stay off; a sent file goes to the gateway only.
+- **Open WebUI's own document features** (its file search, summaries
+  and tools): they stay off. Open WebUI stores what the person attaches
+  and the gateway takes it from there (FR-001).
+- **A temporary chat** (one Open WebUI doesn't store): a photo works; a
+  document can't be found, and the reply says so in the gateway's
+  words.
 
 ## Requirements *(mandatory)*
 
@@ -242,8 +246,12 @@ can download it.
 **Files in (US1)**
 
 - **FR-001**: A file the person attaches to a chat message with their
-  agent MUST be stored by the gateway in that person's workspace, and
-  MUST reach no other component's document features.
+  agent MUST be stored by the gateway in that person's workspace. The
+  chat interface keeps its own copy while the workspace file lives, so
+  the chat still shows the attachment, but none of its own document
+  features (search, summaries, tools, adding text to the conversation)
+  MUST use it, and its copy MUST be removed when the workspace file
+  is.
 - **FR-002**: The gateway MUST tell the agent, in content the gateway
   writes, which files came with the turn: reference, name, kind and
   size. The file's bytes MUST NOT go to the runtime or the model.
