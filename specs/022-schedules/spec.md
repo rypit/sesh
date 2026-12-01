@@ -182,18 +182,22 @@ both run times produces no run.
 
 ---
 
-### User Story 4 - A morning brief (Priority: P2)
+### User Story 4 - A schedule that uses everything (Priority: P2)
 
-The person asks for "a brief every weekday at 7: today's calendar, mail
-that needs a reply, new items in my feeds, and the weather". One run
-uses several connectors and posts one message. The brief also drafts a
+A morning brief is the example. sesh ships no brief of its own: the
+person sets one up like any other schedule, by asking in a chat for "a
+brief every weekday at 7: today's calendar, mail that needs a reply, new
+items in my feeds, and the weather", in their own words and with
+whatever they want in it. One run uses several connectors and posts one
+message. The brief also drafts a
 reply to the plumber and asks to send it: the approval card appears in
 the brief's chat, and the person approves it there over breakfast. This
 is the feature's acceptance test on a real model (issue #70).
 
 **Why this priority**: It proves a run is an ordinary turn with the
 agent's whole scope, approvals included, and it is the first thing
-people will set up. It adds little mechanism beyond stories 1 and 3.
+people will set up. It adds no feature of its own: no template, no
+built-in schedule and no setting, only what stories 1 and 3 provide.
 
 **Independent Test**: In the stack, a scripted run calls four connectors
 and one gated method; the chat shows one result and one approval card;
@@ -511,7 +515,8 @@ once.
 - **SC-008**: One person's schedules, results and settings are never
   shown to, run for, posted to, or changed by another person or their
   agent (negative tests).
-- **SC-009**: On the reference model, the morning brief produces a
+- **SC-009**: On the reference model, a morning brief a person set up
+  in chat produces a
   correct result on at least 9 of 10 consecutive mornings (issue #70's
   run decides whether this is reachable).
 - **SC-010**: A person can reply to a result in the chat where it
@@ -544,8 +549,9 @@ once.
 - **Approvals that wait** (specs/021) are in place: the yes that makes a
   schedule is answered in the same chat reply.
 - **A real-model run** (issue #70) comes before this is planned in full.
-  If multi-step runs are unreliable, user stories 1 to 3 ship first with
-  page watches and single-question runs, and story 4 waits.
+  If multi-step runs are unreliable, user stories 1 to 3 are released
+  first, described to people as good for page watches and single
+  questions, and story 4's tests wait.
 - **Out of scope**:
   - triggers from new mail, feed items and calendar events;
   - tasks started in a chat that outlive the turn (they will reuse the
@@ -556,4 +562,6 @@ once.
     automations;
   - rich results (files, images) in a chat: a result is text;
   - sharing a schedule or a result between people;
+  - built-in or suggested schedules: every schedule is one a person
+    asked for;
   - a second, smaller model for triage.
