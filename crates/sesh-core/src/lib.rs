@@ -295,7 +295,7 @@ pub enum Effect {
 /// or the other until both are done.
 pub const CONNECTOR_NAMES: &[&str] = &[
     "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "schedule", "testgate", "testcred",
+    "schedule", "task", "testgate", "testcred",
 ];
 
 /// Connectors only test stacks have; no eval covers them.

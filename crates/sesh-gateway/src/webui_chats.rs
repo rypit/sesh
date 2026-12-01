@@ -481,6 +481,21 @@ pub mod fake {
             Arc::new(Mutex::new(s))
         }
 
+        /// A chat the person made themselves; its id.
+        pub fn new_chat(&mut self, user: &str, title: &str) -> String {
+            self.next += 1;
+            let id = format!("own-{}", self.next);
+            self.chats.insert(
+                id.clone(),
+                Chat {
+                    user: user.into(),
+                    title: title.into(),
+                    ..Chat::default()
+                },
+            );
+            id
+        }
+
         /// What the person does in the browser: a message of their own
         /// under the chat's newest one.
         pub fn person_says(&mut self, chat: &str, content: &str) -> String {

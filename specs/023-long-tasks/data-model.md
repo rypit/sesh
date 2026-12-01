@@ -9,7 +9,7 @@ Schema 5 (`deploy/postgres/steps/5.sql`). Times are seconds since 1970.
 | `id` | text, primary key | random |
 | `owner` | text | from the calling agent's owner, never an argument |
 | `agent` | text | the calling agent |
-| `chat_id` | text | the chat of the turn that started it; fixed |
+| `chat_id` | text | the stored chat of the turn that started it, checked to be the owner's; `''` (a temporary chat) means their main chat with the agent; fixed |
 | `title` | text | 1 to 60 characters |
 | `request` | text | 1 to 2000 characters; fixed |
 | `state` | text | `due`, `running`, `waiting`, `done`, `failed`, `cancelled`, `expired` |

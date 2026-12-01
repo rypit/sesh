@@ -3,6 +3,8 @@
 //! reply has ended.
 
 pub mod store;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use crate::Gateway;
 use serde_json::Value;

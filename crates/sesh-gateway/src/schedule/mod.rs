@@ -14,7 +14,7 @@ pub mod keys;
 pub mod run;
 pub mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod watch;
 
 /// The clock the scheduler reads, so tests can move it.

@@ -76,7 +76,8 @@ pub struct LongTask {
     pub id: String,
     pub owner: String,
     pub agent: String,
-    /// The chat of the turn that started it.
+    /// The stored chat of the turn that started it; empty for the
+    /// owner's main chat with the agent.
     pub chat_id: String,
     pub title: String,
     pub request: String,
@@ -235,10 +236,8 @@ fn check_new(t: &LongTask) -> R<()> {
     if n == 0 || n > REQUEST_MAX {
         return Err(TaskError::Invalid("request must be 1-2000 characters"));
     }
-    if t.owner.is_empty() || t.agent.is_empty() || t.chat_id.is_empty() {
-        return Err(TaskError::Invalid(
-            "a task has an owner, an agent and a chat",
-        ));
+    if t.owner.is_empty() || t.agent.is_empty() {
+        return Err(TaskError::Invalid("a task has an owner and an agent"));
     }
     if t.state != State::Due || t.deadline <= t.created_at {
         return Err(TaskError::Invalid("a new task is due and has a deadline"));

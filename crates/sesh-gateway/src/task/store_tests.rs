@@ -60,7 +60,7 @@ async fn a_new_task_meets_its_rules_and_the_cap() {
         Err(TaskError::Invalid(_))
     ));
     let mut bad = sample("ana", "b3");
-    bad.chat_id = String::new();
+    bad.owner = String::new();
     assert!(matches!(
         s.insert(&bad, 3).await,
         Err(TaskError::Invalid(_))

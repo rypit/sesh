@@ -12,6 +12,7 @@ pub mod google;
 pub mod memory;
 pub mod schedule;
 pub mod search;
+pub mod task;
 
 use serde_json::{Value, json};
 use sesh_core::{
@@ -128,6 +129,7 @@ static REGISTRY: &[&dyn Connector] = &[
     &crate::browser::Browser,
     &memory::Memory,
     &schedule::ScheduleConnector,
+    &task::TaskConnector,
     &TestConnectors,
 ];
 
@@ -156,6 +158,8 @@ pub const CONFIRMS: &[(&str, &str, bool)] = &[
     ("schedule", "propose", true),
     ("schedule", "cancel", true),
     ("schedule", "nothing", true),
+    ("task", "start", true),
+    ("task", "checkpoint", true),
     ("testgate", "act", true),
 ];
 
