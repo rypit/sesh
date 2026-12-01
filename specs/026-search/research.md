@@ -246,9 +246,14 @@ multilingual cross-encoder for reranking, it would be the tiny stack.
 - One server for both models, or two small ones: text-embeddings-
   inference serves one model per process; a server that holds several
   would be one container.
-- Whether the same stand-in should later carry a tiny chat or vision
-  model for specs/025 and specs/027's purposes, or whether the stub's
-  scripted answers stay the right tool there.
+- A tiny chat model in the same stand-in (the household, 2026-12-01:
+  yes, if it is tiny). It would prove the real path for chat and for
+  specs/025's text purposes: the router, streaming, the wire format of
+  a tool call. It can't replace the stub's scripted conversations,
+  which the stack tests need to be exact; tests against it assert only
+  what a tiny model can be relied on for (an answer came, in the right
+  shape). Whether a tiny vision model can stand in for specs/027's
+  file reading is tried at the same time.
 - Image size, CI time, and each model's licence.
 - That it is test-only: in the stub overlay, never in `compose.yaml`,
   and reached only as the router's backend for the two aliases.
