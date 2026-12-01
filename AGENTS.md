@@ -126,6 +126,19 @@ connector method, and `notify.rs` applies them. `sesh schedule
 list|pause|resume|extend|cancel|run <owner>` is the operator's side;
 `STUB_SCRIPT=agent` plays a scheduled run, and `schedule_stack` tests
 it.
+Long tasks (feature 023, ADR 0030): `task.start` works only during the
+owner's chat turn, asks nobody and offers no standing rule; a task
+grants nothing, so its changes ask as in a chat. Only the gateway works
+a task (`crates/sesh-gateway/src/task/`), in pieces, through the
+scheduler's one background slot. `calls.rs` records each call of a
+piece or a scheduled run as a step (`task_steps`): content, for the
+owner's Activity only, never for the audit log, a log or a
+notification. A result's status line comes from the steps alone
+(`task::status`), never from the agent's reply. Every change is in
+`connectors::CONFIRMS` with whether its reply confirms it
+(`every_change_says_whether_its_reply_confirms_it`); a new change is
+added there. `sesh task list|cancel <owner>` is the operator's side;
+`STUB_SCRIPT=agent` plays a task's pieces, and `task_stack` tests it.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
 (`runtime/`, image `sesh-runtime:dev`), configured only by

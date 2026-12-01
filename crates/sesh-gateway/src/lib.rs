@@ -31,6 +31,7 @@ pub mod relay;
 pub mod schedule;
 pub mod schema;
 pub mod secrets;
+pub mod task;
 pub mod webui_chats;
 
 use sesh_core::util::Locked;
@@ -191,8 +192,10 @@ pub struct Gateway {
     pub schedules: schedule::store::Store,
     /// Open WebUI's chats, where a schedule's results are posted.
     pub webui: webui_chats::WebuiChats,
-    /// Scheduled runs in progress, by agent.
+    /// Scheduled runs and long tasks' pieces in progress, by agent.
     pub runs: schedule::run::Runs,
+    /// Long tasks and the steps of tasks and scheduled runs (specs/023).
+    pub tasks: task::store::Store,
     /// How a watched page is read (the agent's browser).
     pub pages: schedule::watch::Reader,
 }

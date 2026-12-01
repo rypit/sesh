@@ -36,6 +36,9 @@ struct Inner {
     /// request id → the stored chat it was asked in.
     notes: HashMap<String, String>,
     order: VecDeque<String>,
+    /// Titles of the tasks each agent started in its turn in progress
+    /// (specs/023 R2), until the relay has said so in the reply.
+    started: HashMap<String, Vec<String>>,
 }
 
 impl Inner {
@@ -75,6 +78,9 @@ impl Drop for Turn {
                 }
                 if v.is_empty() {
                     g.by_agent.remove(&self.agent);
+                    // A reply that ended without saying so says nothing
+                    // in a later one.
+                    g.started.remove(&self.agent);
                 }
             }
         }
@@ -177,6 +183,25 @@ impl Turns {
                 }
             }
         }
+    }
+
+    /// `agent` started a task with this title during its turn.
+    pub fn note_started(&self, agent: &str, title: &str) {
+        self.inner
+            .locked()
+            .started
+            .entry(agent.to_string())
+            .or_default()
+            .push(title.to_string());
+    }
+
+    /// The titles noted for `agent` since the last call, for its reply.
+    pub fn take_started(&self, agent: &str) -> Vec<String> {
+        self.inner
+            .locked()
+            .started
+            .remove(agent)
+            .unwrap_or_default()
     }
 
     /// The stored chat `request` was asked in, if it was noted.

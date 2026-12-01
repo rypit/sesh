@@ -27,6 +27,13 @@ pub struct Running {
     pub task: String,
     /// The agent called `schedule.nothing()` during this run.
     pub nothing: bool,
+    /// A long task's piece, not a scheduled run (specs/023): the task's
+    /// id; `schedule` and `task` are then empty.
+    pub long_task: String,
+    /// Which piece of the long task.
+    pub piece: u32,
+    /// The agent called `task.checkpoint` during this piece: its note.
+    pub checkpoint: Option<String>,
 }
 
 /// Scheduled runs in progress, by agent: at most one per agent.
@@ -44,9 +51,33 @@ impl Runs {
             Running {
                 schedule: schedule.into(),
                 task: task.into(),
-                nothing: false,
+                ..Running::default()
             },
         );
+    }
+
+    /// A piece of long task `long_task` begins for `agent` (specs/023).
+    pub fn begin_piece(&self, agent: &str, long_task: &str, piece: u32) {
+        self.inner.locked().insert(
+            agent.to_string(),
+            Running {
+                long_task: long_task.into(),
+                piece,
+                ..Running::default()
+            },
+        );
+    }
+
+    /// Notes that `agent`'s piece isn't the task's last; false if it has
+    /// no piece in progress.
+    pub fn checkpoint(&self, agent: &str, note: &str) -> bool {
+        match self.inner.locked().get_mut(agent) {
+            Some(r) if !r.long_task.is_empty() => {
+                r.checkpoint = Some(note.to_string());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The run of `agent` ends; returns it as it was.
@@ -90,20 +121,25 @@ fn labelled(name: &str, text: &str, cut_short: bool) -> String {
 
 /// Makes the owner's main chat with the schedule's agent, pins it and
 /// records it.
-async fn new_main(gw: &Gateway, s: &Schedule, key: &str, at: u64) -> Result<String, Error> {
+async fn new_main(
+    gw: &Gateway,
+    owner: &str,
+    agent: &str,
+    key: &str,
+    at: u64,
+) -> Result<String, Error> {
     let first = Post {
         content: format!(
-            "**sesh**\n\nThis is your main chat with {}. Results of its schedules are posted here, and you can reply to them.",
-            s.agent
+            "**sesh**\n\nThis is your main chat with {agent}. Results of its schedules are posted here, and you can reply to them."
         ),
-        model: s.agent.clone(),
+        model: agent.to_string(),
         embeds: vec![],
     };
-    let chat = gw.webui.create(key, &s.agent, &first, at).await?;
+    let chat = gw.webui.create(key, agent, &first, at).await?;
     // Pinning is a convenience: the chat is still there without it.
     let _ = gw.webui.pin(key, &chat).await;
     gw.schedules
-        .set_main_chat(&s.owner, &s.agent, &chat)
+        .set_main_chat(owner, agent, &chat)
         .await
         .map_err(|_| Error::Unavailable("schedules unavailable".into()))?;
     Ok(chat)
@@ -112,9 +148,36 @@ async fn new_main(gw: &Gateway, s: &Schedule, key: &str, at: u64) -> Result<Stri
 /// Posts `post` for schedule `s`: into the chat the person chose, or
 /// their main chat with the agent. A chat they deleted is replaced by
 /// the main chat, with a line saying so (FR-017c). Returns the chat.
-async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result<String, Error> {
-    let key = gw.keys.chat(&s.owner).ok_or(Error::KeyRefused)?;
-    let mut own_chat = (!s.chat_id.is_empty()).then(|| s.chat_id.clone());
+async fn post_for(gw: &Gateway, s: &Schedule, post: Post, at: u64) -> Result<String, Error> {
+    let (chat, moved) = post_to(
+        gw,
+        (&s.owner, &s.agent, &s.chat_id),
+        post,
+        at,
+        "\n\n*sesh: the chat this schedule posted to was deleted, so it posts here now.*",
+    )
+    .await?;
+    if moved {
+        // The person deleted that chat: from now on, the main chat.
+        let _ = gw.schedules.set_chat(&s.owner, &s.id, "").await;
+    }
+    Ok(chat)
+}
+
+/// Posts `post` as `agent` into `owner`'s chat `chat`, or, when `chat`
+/// is empty or was deleted, into their main chat with the agent (made if
+/// need be). `moved_note` is added to a post that had to move. Returns
+/// the chat it went to, and whether it moved.
+pub(crate) async fn post_to(
+    gw: &Gateway,
+    (owner, agent, chat): (&str, &str, &str),
+    mut post: Post,
+    at: u64,
+    moved_note: &str,
+) -> Result<(String, bool), Error> {
+    let key = gw.keys.chat(owner).ok_or(Error::KeyRefused)?;
+    let mut own_chat = (!chat.is_empty()).then(|| chat.to_string());
+    let mut moved = false;
     // The schedule's own chat, then the main chat, then a new main chat.
     for _ in 0..3 {
         let (chat, is_main) = match &own_chat {
@@ -122,12 +185,12 @@ async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result
             None => {
                 let known = gw
                     .schedules
-                    .main_chat(&s.owner, &s.agent)
+                    .main_chat(owner, agent)
                     .await
                     .map_err(|_| Error::Unavailable("schedules unavailable".into()))?;
                 match known {
                     Some(c) => (c, true),
-                    None => (new_main(gw, s, &key, at).await?, true),
+                    None => (new_main(gw, owner, agent, &key, at).await?, true),
                 }
             }
         };
@@ -136,19 +199,16 @@ async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result
         match gw.webui.add(&key, &chat, &post, at).await {
             Ok(_) => {
                 let _ = gw.webui.mark_unread(&key, &chat).await;
-                return Ok(chat);
+                return Ok((chat, moved));
             }
             Err(Error::Gone) if !is_main => {
-                // The person deleted that chat: from now on, the main chat.
-                let _ = gw.schedules.set_chat(&s.owner, &s.id, "").await;
                 own_chat = None;
-                post.content.push_str(
-                    "\n\n*sesh: the chat this schedule posted to was deleted, so it posts here now.*",
-                );
+                moved = true;
+                post.content.push_str(moved_note);
             }
             Err(Error::Gone) => {
                 // The main chat itself is gone: make it again.
-                new_main(gw, s, &key, at).await?;
+                new_main(gw, owner, agent, &key, at).await?;
             }
             Err(e) => return Err(e),
         }
@@ -159,7 +219,7 @@ async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result
 /// The frame that opens `owner`'s schedules page (research R6), with a
 /// new grant. It goes on a message as an embed, never in its text: text
 /// reaches the model when the person replies, embeds don't.
-async fn page_frame(gw: &Gateway, owner: &str) -> Option<String> {
+pub(crate) async fn page_frame(gw: &Gateway, owner: &str) -> Option<String> {
     let (id, secret) = gw
         .schedules
         .grant(owner, crate::approvals::now())

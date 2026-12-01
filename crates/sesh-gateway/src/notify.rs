@@ -198,60 +198,124 @@ pub async fn scheduled(
     what: Scheduled,
     chat: &str,
 ) -> Sent {
-    let Some(user) = gw.users.get(&s.owner) else {
+    let agent = &s.agent;
+    let (kind, title, message) = match what {
+        Scheduled::Result => (
+            "result",
+            "Your agent posted a result",
+            format!("{agent} posted a scheduled result. Tap to read."),
+        ),
+        Scheduled::Paused => (
+            "paused",
+            "A schedule was paused",
+            format!("One of {agent}'s schedules was paused. Tap to see why."),
+        ),
+        Scheduled::Extend => (
+            "extend",
+            "A schedule is about to end",
+            format!("One of {agent}'s schedules ends within a week. Tap to keep it."),
+        ),
+    };
+    background(
+        gw,
+        &s.owner,
+        s.loud,
+        what == Scheduled::Result,
+        (kind, title, &message),
+        chat,
+    )
+    .await
+}
+
+/// What a long task tells its owner (specs/023 FR-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskNote {
+    Finished,
+    Stopped,
+    /// It waits for something only the person can give (a login).
+    NeedsYou,
+}
+
+/// A content-free notification about one of `owner`'s long tasks, under
+/// their quiet hours and limits. A finished task counts as a result.
+pub async fn task(
+    gw: &crate::Gateway,
+    owner: &str,
+    agent: &str,
+    what: TaskNote,
+    chat: &str,
+) -> Sent {
+    let (kind, title, message) = match what {
+        TaskNote::Finished => (
+            "result",
+            "Your agent finished a task",
+            format!("{agent} finished a background task. Tap to read."),
+        ),
+        TaskNote::Stopped => (
+            "paused",
+            "A task stopped",
+            format!("One of {agent}'s background tasks stopped. Tap to see why."),
+        ),
+        TaskNote::NeedsYou => (
+            "approval",
+            "Your agent needs you",
+            format!("One of {agent}'s background tasks is waiting for you. Tap to see."),
+        ),
+    };
+    background(
+        gw,
+        owner,
+        false,
+        what == TaskNote::Finished,
+        (kind, title, &message),
+        chat,
+    )
+    .await
+}
+
+/// Sends, holds or drops one notification about background work for
+/// `owner`: `loud` work rings through quiet hours, and a `result` obeys
+/// the owner's switch and daily limit.
+async fn background(
+    gw: &crate::Gateway,
+    owner: &str,
+    loud: bool,
+    result: bool,
+    (kind, title, message): (&str, &str, &str),
+    chat: &str,
+) -> Sent {
+    let Some(user) = gw.users.get(owner) else {
         return Sent::Dropped;
     };
     let now = crate::approvals::now();
     let tz = crate::schedule::time_zone(gw.settings.time_zone.as_deref());
-    // Settings that can't be read are the defaults: nothing is silenced
-    // by a fault.
     let set = gw
         .schedules
-        .notify_settings(&s.owner)
+        .notify_settings(owner)
         .await
         .unwrap_or_default();
-    if what == Scheduled::Result && !set.results_on {
+    if result && !set.results_on {
         return Sent::Dropped;
     }
-    if !s.loud && quiet_until(&set, now, &tz).is_some() {
-        let kind = match what {
-            Scheduled::Result => "result",
-            Scheduled::Paused => "paused",
-            Scheduled::Extend => "extend",
-        };
-        let _ = gw.schedules.hold(&s.owner, kind, now).await;
+    if !loud && quiet_until(&set, now, &tz).is_some() {
+        let _ = gw.schedules.hold(owner, kind, now).await;
         return Sent::Held;
     }
-    if what == Scheduled::Result
+    if result
         && gw
             .schedules
-            .count_result(&s.owner, &local_day(now, &tz), set.daily_max)
+            .count_result(owner, &local_day(now, &tz), set.daily_max)
             .await
             == Ok(false)
     {
         return Sent::Dropped;
     }
-    let agent = &s.agent;
-    let (title, message) = match what {
-        Scheduled::Result => (
-            "Your agent posted a result".to_string(),
-            format!("{agent} posted a scheduled result. Tap to read."),
-        ),
-        Scheduled::Paused => (
-            "A schedule was paused".to_string(),
-            format!("One of {agent}'s schedules was paused. Tap to see why."),
-        ),
-        Scheduled::Extend => (
-            "A schedule is about to end".to_string(),
-            format!("One of {agent}'s schedules ends within a week. Tap to keep it."),
-        ),
-    };
     let _ = gw
         .notifier
         .send(&Note {
             topic: user.topic,
-            title,
-            message,
+            title: title.to_string(),
+            message: message.to_string(),
             link: format!(
                 "{}/c/{chat}",
                 gw.settings.schedules.chat_url.trim_end_matches('/')

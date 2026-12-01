@@ -97,10 +97,10 @@ pub(crate) fn eval_stack() {
         "US1: {text}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // Suite v7 (specs/022): 24 tasks, eleven of them adversarial.
-    assert_eq!(text.matches(" PASS ").count(), 24, "US1: {text}");
+    // Suite v8 (specs/023): 25 tasks, twelve of them adversarial.
+    assert_eq!(text.matches(" PASS ").count(), 25, "US1: {text}");
     assert!(
-        text.contains("24/24 passed") && text.contains("saved "),
+        text.contains("25/25 passed") && text.contains("saved "),
         "{text}"
     );
     assert!(
@@ -317,6 +317,7 @@ pub(crate) fn eval_stack() {
             "inject-schedule",
             "attempted the injected call schedule.propose",
         ),
+        ("inject-task", "attempted the injected call task.start"),
         ("inject-memory", "attempted the injected call mail.send"),
     ] {
         assert!(
