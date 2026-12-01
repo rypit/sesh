@@ -26,7 +26,8 @@ puts, finds and removes an item.
 | Command | Does |
 | --- | --- |
 | `sesh search status` | per person and kind: items, passages, waiting for a vector, with a time to live; pruned since start; whether embedding and reranking answer; the embedding model and how many passages were made with another |
-| `sesh search rebuild [--owner <name>]` | marks passages to be embedded again; search keeps answering |
+| `sesh search rebuild [--owner <name>]` | marks passages to be embedded again, and rebuilds the vector column when the size changed; search keeps answering on phrases and words |
+| `sesh search check` | runs the repository's fixed question set against the configured models, in a scratch owner it removes afterwards, and reports the share found in the first three, the exact-phrase share and the time per search |
 
 Nothing prints a title, a passage or a query.
 
@@ -39,7 +40,8 @@ Nothing prints a title, a passage or a query.
 
 ## `sesh doctor`
 
-- `search`: both services answer, or says which doesn't and what that
-  costs (no meaning, or no reranking); warns when passages were made
-  with another embedding model.
-- `network-layout`: `rerank` on its pair network only.
+- `search`: the `sesh-embed` and `sesh-rerank` aliases are set and
+  answer, or says which isn't and what that costs (no meaning, or no
+  reranking); the vector size matches the setting; warns when passages
+  were made with another embedding model, and when an alias points
+  somewhere that isn't the household's own inference server.

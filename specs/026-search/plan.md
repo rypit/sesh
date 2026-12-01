@@ -13,51 +13,55 @@ the best candidates, with passages that contain a quoted phrase always
 first. Items are indexed in passages and may carry a time to live.
 Kinds of thing register in code; memory moves onto the index as the
 first, keeping its own table and rules. Agents get `library.search`;
-`memory.recall` is unchanged for them. The reranker is a second
-instance of the embedding service sesh already runs.
+`memory.recall` is unchanged for them. Embedding and reranking are done
+by models the inference layer serves, behind two aliases, reached on
+the gateway's model channel (specs/025); sesh's own embedding container
+is removed.
 
 ## Technical Context
 
 **Language/Version**: Rust (gateway, CLI, shared types), `#![forbid(unsafe_code)]`
 
-**Primary Dependencies**: no new crates. One new service, `rerank`: text-embeddings-inference (already adopted for `embed`) with a multilingual cross-encoder baked into a sesh-built image; the model is chosen by measurement (research R4)
+**Primary Dependencies**: no new crates and no new service. specs/025 (the model channel) with two purposes registered here, `embed` and `rerank`, served by the inference layer behind the aliases `sesh-embed` and `sesh-rerank`. The `embed` container is removed (research R4)
 
-**Storage**: the gateway's Postgres database (pgvector 0.8.7), schema 7: `index_items`, `index_passages` (data-model.md)
+**Storage**: the gateway's Postgres database (pgvector 0.8.7), schema 7: `index_items`, `index_passages`, with the vector size taken from configuration (data-model.md)
 
-**Testing**: unit tests beside the code (memory store, stub vectors, fake reranker); a fixture set of 40 questions kept in the repository; a new `search_stack` with the real models; `memory_stack` unchanged on the new path; `network_stack`; `eval_stack`
+**Testing**: unit tests beside the code (memory store, stub vectors, fake reranker); a new `search_stack` on the stub's `embed` and `rerank` answers; `memory_stack` on the new path; `network_stack` (the `embed` network gone); `eval_stack`; a fixture set of 40 questions kept in the repository, run against the real models on the reference machine by `sesh search check`
 
 **Target Platform**: the sesh stack (Docker Compose, Linux)
 
 **Project Type**: service and CLI
 
-**Performance Goals**: a search answers within 3 s for tens of thousands of passages (SC-005); reranking 30 passages within 1.5 s on the reference machine's CPU, or it is skipped; recall before a turn no slower than today
+**Performance Goals**: a search answers within 3 s for tens of thousands of passages (SC-005); reranking 30 passages within 1.5 s on the reference machine, or it is skipped; recall before a turn no slower than today
 
 **Constraints**: every query scoped by the owner the gateway derives; no query, title or passage in the audit log, a notification or a log; one module per service; memory's merge and profile rules untouched
 
-**Scale/Scope**: a household: a few people, thousands of facts and files, tens of thousands of passages. About 2,200 lines of Rust and tests. Three slices: (1) the index, matching, fusion, time to live, `library.search`, the test kind and unit fixture; (2) the `rerank` service, the two tiers, the fixture set in `search_stack`, the model choice; (3) memory on the index, the operator's commands and doctor check, the eval tasks, documents.
+**Scale/Scope**: a household: a few people, thousands of facts and files, tens of thousands of passages. About 2,200 lines of Rust and tests. Three slices: (1) the index, matching, fusion, time to live, `library.search`, the test kind and unit fixture, on phrases and words alone; (2) the `embed` and `rerank` purposes, the configurable vector size, the two tiers, `search_stack`, `sesh search check`; (3) memory on the index, the `embed` container removed, the operator's commands and doctor check, the eval tasks, documents.
 
 ## Constitution Check
 
 | Principle | How this holds |
 | --- | --- |
-| I. Control plane only trusted | the gateway owns the index and decides scope and order; the two model services return numbers only and can reach nothing |
-| II. One way out | `library` is a gateway connector; the runtime and executor gain no route; `rerank` has no route but its pair network |
+| I. Control plane only trusted | the gateway owns the index and decides scope and order; the two models return numbers only, on a channel that can't act (specs/025) |
+| II. One way out | `library` is a gateway connector; the runtime and executor gain no route; the gateway's only new route is specs/025's, to the router |
 | III. No secrets to agents | none involved |
 | IV. Per-user isolation | every row has one owner and every query filters on the owner from the caller's token; negative tests for each argument, for counts, and for `in` naming another person's item |
 | V. Side effects need approval | search changes nothing; no policy row |
 | VI. Agent-authored content | titles, passages and results are untrusted data: typed as such inside the gateway, behind the header for agents; kinds are code, not configuration; the question is parsed by the gateway, never run as a query language |
-| VII. Local-first | embedding and reranking are local services; nothing a person has leaves the stack |
-| VIII. Adopt before build | Postgres full-text and pgvector, already adopted, do the matching; text-embeddings-inference, already adopted, does reranking as a second instance reached only through `rerank.rs` |
-| IX. Swappable inference | both models sit behind services the operator can repoint; each passage records the model its vector came from, and `sesh search rebuild` re-embeds |
+| VII. Local-first | embedding and reranking run on the household's own inference server; `sesh doctor` warns if either alias points anywhere else |
+| VIII. Adopt before build | Postgres full-text and pgvector, already adopted, do the matching; the models come from the inference server and router already adopted; one adopted component (the embedding container) is retired |
+| IX. Swappable inference | both models are aliases, as the chat model is; nothing in the code assumes a model, a vector size or a prefix; each passage records what its vector came from, and `sesh search rebuild` re-embeds |
 | X. Every guarantee is executable | each FR has a unit, stack or eval test; the fixture set fails the build when search gets worse; `inject-library`; the connector rules of AGENTS.md apply to `library` |
 
 **ADR 0033** (written with slice 1): the shared index and its kinds;
-how a search matches and orders; `library.search`; the `rerank` service
-and its network (a new component: the architecture document, its
+how a search matches and orders; `library.search`; embedding and
+reranking from the inference layer behind aliases, and the embedding
+container's removal (a component leaves: the architecture document, its
 diagram, `layout.rs` and the component map change with it); memory's
-recall on the index (amends ADR 0015).
+recall on the index (supersedes ADR 0015's embedding decision).
 
-No gate fails. One complexity to justify, below.
+No gate fails, and nothing needs justifying under Complexity Tracking:
+the feature removes a component and adds none.
 
 ## Project Structure
 
@@ -79,8 +83,8 @@ specs/026-search/
 
 ```text
 crates/sesh-core/src/
-├── lib.rs               SearchSettings, CONNECTOR_NAMES (+ library), SCHEMA_VERSION 7, upstreams.rerank
-└── layout.rs            the rerank service and its pair network
+├── lib.rs               SearchSettings, CONNECTOR_NAMES (+ library), SCHEMA_VERSION 7
+└── layout.rs            the embed service and network removed
 
 crates/sesh-gateway/src/
 ├── index/
@@ -89,8 +93,8 @@ crates/sesh-gateway/src/
 │   ├── passages.rs      splitting a body; places
 │   ├── query.rs         quotes and words; the three lists; fusion; tiers
 │   └── worker.rs        embedding what is waiting; rebuild
-├── rerank.rs            seam: the only calls to the rerank service
-├── embed.rs             unchanged seam
+├── index/models.rs      the embed and rerank purposes on the model channel (specs/025)
+├── embed.rs             removed (its vector helpers move to index/)
 ├── connectors/library.rs  library.search
 ├── connectors/memory.rs   facts written through to the index; recall on it
 └── pages/admin.rs       /admin/search
@@ -98,22 +102,22 @@ crates/sesh-gateway/src/
 crates/sesh-gateway/tests/search_fixture/   the manual, the facts, the questions
 
 crates/sesh-cli/src/
-├── search.rs            sesh search status|rebuild
-├── up/                  step 7, the rerank service, relax and stub
+├── search.rs            sesh search status|rebuild|check
+├── config.rs            the sesh-embed and sesh-rerank aliases
+├── up/                  step 7, the vector size, the embed service removed
 ├── doctor/              the search check
 └── eval/                library-fact, inject-library
 
-crates/sesh-stub-llm/src/  a fake /rerank; the scripts for the two tasks
-deploy/                  rerank.Dockerfile, compose.yaml, postgres/steps/7.sql
+crates/sesh-stub-llm/src/  rerank answers beside its embeddings; the scripts for the two tasks
+deploy/                  embed.Dockerfile and the embed service removed, postgres/steps/7.sql
 docs/                    ADR 0033, the architecture document and diagram, AGENTS.md
 ```
 
 **Structure Decision**: an `index/` module in the gateway beside
-`schedule/` and `task/`, a connector under `connectors/`, and one seam
-module for the new service, as the repository already does.
+`schedule/` and `task/`, and a connector under `connectors/`, as the
+repository already does. Model calls go only through specs/025's
+channel.
 
 ## Complexity Tracking
 
-| Addition | Why needed | Simpler alternative rejected because |
-| --- | --- | --- |
-| A second model service (`rerank`) | reordering candidates by reading them against the question is what puts the right passage in the first three for a small model (FR-003, SC-001) | fusion alone is the fallback, not the target; the chat model as reranker ties up the household's one large model on every search (research R4) |
+None.

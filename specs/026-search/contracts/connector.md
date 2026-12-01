@@ -44,7 +44,7 @@ Reply, behind the untrusted-data header like every `execute` reply:
 - `more` says there were further results past the limit, of this
   person's only.
 - `reranked: false` or `meaning: false` say that step was skipped
-  (the service was down or slow).
+  (the model wasn't configured, or was down or slow).
 - No results: `{"results": [], "more": false, …}`.
 
 Refusals: an unknown kind; `in` that isn't one of the person's items

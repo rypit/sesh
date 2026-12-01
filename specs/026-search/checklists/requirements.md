@@ -36,11 +36,13 @@
   memories first, more later.
 - Recorded under Assumptions rather than left open: memory moves onto
   the index in this feature; `memory.recall` stays; mail, calendar,
-  feeds and web pages aren't copied into the index; a small dedicated
-  reranking model; no stemming; search returns passages and doesn't
+  feeds and web pages aren't copied into the index; no stemming; search returns passages and doesn't
   write answers.
 - Added by the household on 2026-12-01: an item may carry an optional
   time to live, after which it is left out of results and pruned.
+- Decided by the household on 2026-12-01: the inference layer serves
+  the embedding and reranking models, behind aliases; sesh's own
+  embedding container is removed; this feature depends on specs/025.
 - The targets in SC-001, SC-002 and SC-005 are first guesses to be
   confirmed against the fixture set in the plan.
 - Numbering: `main` holds up to `specs/024`, ADR 0031 and schema step 6

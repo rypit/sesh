@@ -342,10 +342,16 @@ during it still return results.
 
 **Models and privacy**
 
-- **FR-014**: Embedding and reranking MUST be done by local models the
-  operator can replace (constitution VII, IX), each reached by the
-  gateway through one place of its own. Nothing a person has may leave
-  the stack to be indexed or searched.
+- **FR-014**: Embedding and reranking MUST be done by models the
+  household's inference layer serves, named only by aliases the
+  operator sets (constitution VII, IX), and reached by the gateway only
+  through its model channel (specs/025). Nothing in sesh may assume a
+  particular model, vector size or wording. Nothing a person has may
+  leave the household's stack to be indexed or searched.
+- **FR-014a**: With no embedding model configured, phrase and word
+  search MUST work; with no reranking model, results come in the
+  combined order. In both cases the reply and `sesh doctor` MUST say
+  what is missing.
 - **FR-015**: Questions, passages and results MUST NOT appear in the
   audit log, a notification or a log (ADR 0016). The audit log records
   that a search ran, its limits and how many results it returned.
@@ -413,12 +419,21 @@ during it still return results.
   and are not copied into this index.
 - **One tool for agents.** `memory.recall` stays, as a search limited
   to memory, so existing behaviour and prompts keep working.
-- **Reranking uses a small local model made for it**, chosen by
-  measurement in the plan, rather than the chat model: it must be fast
-  enough to run on every search. Embedding stays on its present
-  service. Neither goes through the model channel (specs/025), which is
-  for jobs asked of a language model, so this feature doesn't depend on
-  it; either could move behind it later.
+- **The inference layer serves the search models** (decided
+  2026-12-01): an embedding model and a reranking model run beside the
+  chat model, at the Mac's full performance, and the gateway is
+  configured with their aliases. sesh's own embedding container
+  (specs/011) is removed, and memory's vectors come from the same
+  alias. Which models is the operator's choice.
+- **Depends on specs/025**, the model channel, which carries both
+  calls.
+- **Quality is measured where the models are.** The targets of SC-001,
+  SC-002 and SC-005 are checked on the reference machine with a command
+  that runs the fixed question set; the automated checks use stand-in
+  models and prove every mechanism, not quality.
+- **Changing the embedding model means re-embedding everything**, and
+  the first upgrade to this feature does so for existing memories.
+  Search works on phrases and words meanwhile.
 - **The fixed question set is small** (tens of questions) and lives in
   the repository with a fixture document written for it; it holds no
   household data.
@@ -435,8 +450,9 @@ during it still return results.
 - **Open WebUI's own knowledge and document search stay off**
   (specs/018, specs/027); this is the one search.
 - **ADR 0033** will record the shared index, kinds, the search tool and
-  its ranking, and memory's move onto it (amends ADR 0015). No
-  principle changes.
+  its ranking, memory's move onto it, and embedding and reranking from
+  the inference layer in place of sesh's own embedding container
+  (supersedes that part of ADR 0015). No principle changes.
 - **The search tool is part of a connector** and brings what every
   connector does (AGENTS.md): its effects, fakes and the adversarial
   eval task. It makes no changes, so it has no policy rows.

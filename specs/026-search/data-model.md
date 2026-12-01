@@ -29,8 +29,8 @@ The gateway's role reads and writes both tables; no other role does.
 | `starts`, `ends` | int | The passage's character range in the body. |
 | `text` | text | Untrusted. |
 | `tsv` | tsvector | Generated: `to_tsvector('simple', text)`. |
-| `embedding` | vector(384), null | Null until the worker has embedded it. |
-| `embed_model` | text, null | The model the vector came from. |
+| `embedding` | vector(*n*), null | *n* is the configured vector size. Null until the worker has embedded it. |
+| `embed_model` | text, null | The model and size the vector came from. |
 
 Indexes: `gin (tsv)`; `hnsw (embedding vector_cosine_ops)`;
 `(owner, kind)`; `(item, seq)`; `index_items (expires_at)` where not
@@ -60,12 +60,16 @@ null.
 | --- | --- | --- |
 | `results` | 8 | at most 20 |
 | `candidates` | 30 | per list, and reranked |
-| `min_similarity` | memory's present value | for a meaning-only match |
+| `min_similarity` | memory's present value | for a meaning-only match; depends on the embedding model |
+| `restates_similarity` | 0.92 | memory's "restates an older fact"; depends on the embedding model |
+| `dimensions` | none | the embedding model's vector size; required once `sesh-embed` is set |
+| `query_prefix`, `passage_prefix` | empty | text some embedding models expect before a question and a passage |
 | `rerank_ms` | 1500 | then the fused order |
 | `passage_chars` | 1200 | with 150 of overlap |
 
-The reranker's address is an upstream (`upstreams.rerank`), the stub's
-in stub mode unless `SESH_REAL_RERANK=1`.
+The models are the aliases `sesh-embed` and `sesh-rerank` in
+`sesh.toml`, reached on the model channel (specs/025). In stub mode the
+stub model answers both.
 
 ## Counters (in memory, for status)
 

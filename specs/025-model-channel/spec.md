@@ -19,8 +19,8 @@ conversations in which the model may act.
 sesh itself now needs a model for jobs that are neither: reading a
 photographed letter and saying what it is, so that a sent file can be
 found and used (specs/027); turning text into vectors and ordering
-results for search (specs/026, which the gateway does with a separate
-service today)
+results for search (specs/026; the gateway gets vectors from a
+container of its own today)
 (embeddings, which the gateway gets from a separate service today), and
 tidying what an agent remembers (specs/011).
 
@@ -85,9 +85,11 @@ alias and its headers, and nothing else of the gateway's.
 5. **Given** the model or the router is down or too slow, **When** a
    purpose is called, **Then** the feature gets a failure it can tell
    apart from an answer, within the purpose's time limit.
-6. **Given** a purpose that returns vectors rather than text
-   (embeddings), **When** it is called, **Then** the same rules hold:
-   fixed alias, limits, a failure or a result.
+6. **Given** a purpose that returns numbers rather than text (vectors
+   for embeddings, or a score for each of a list of passages for
+   reranking), **When** it is called, **Then** the same rules hold:
+   fixed alias, limits, a failure or a result. Such a purpose has no
+   instructions to send; its content is the only input.
 
 ---
 
@@ -258,12 +260,13 @@ it.
   The instructions MUST come from the purpose's registration, never
   from the caller or the content.
 - **FR-003**: Each purpose MUST declare: its name and version; its
-  instructions; what content it accepts; whether it returns text or
-  vectors; limits on content size, reply size and time; whether it is
+  instructions, if it has any; what content it accepts; whether it
+  returns text, vectors or scores; limits on content size, reply size and time; whether it is
   immediate or background; and its model alias.
 - **FR-004**: The channel MUST place content after the instructions,
   marked as data to work on, and MUST return either the reply's text
-  (or vectors) or a failure; never a partial result presented as whole.
+  (or vectors, or scores) or a failure; never a partial result
+  presented as whole.
 - **FR-005**: A call for an unregistered purpose, with content the
   purpose doesn't accept, or over its limits MUST fail before anything
   is sent.
@@ -271,7 +274,7 @@ it.
 **It can't act (US2)**
 
 - **FR-006**: A call MUST offer the model no tools, and nothing in a
-  reply but its text (or vectors) MUST be used. A reply that is a tool
+  reply but its text (or vectors, or scores) MUST be used. A reply that is a tool
   call MUST NOT cause any call, approval request or change.
 - **FR-007**: A reply's text MUST be handed to the calling feature as
   untrusted content, and features MUST treat it as data: it never
@@ -325,9 +328,9 @@ it.
 - **FR-019**: The stub model MUST answer purpose calls from scripts, so
   the stack and each purpose's own feature can be tested without a real
   model.
-- **FR-020**: The channel MUST be usable for embeddings and for memory's
-  own jobs without changing these rules. Moving either onto it is not
-  part of this feature.
+- **FR-020**: The channel MUST carry embedding and reranking calls
+  (specs/026 registers both purposes and moves the gateway's embeddings
+  onto it) and memory's own jobs, without changing these rules.
 
 ### Key Entities
 
@@ -371,9 +374,11 @@ it.
 - **One shared default alias** for purposes that read text and images,
   pointing at the household's vision-capable model; the operator may
   split purposes across models later.
-- **Embeddings stay where they are for now** (the embedding service of
-  specs/011). The channel is shaped so they can move; that is a later
-  change with its own tests.
+- **The inference layer serves every model sesh uses** (decided
+  2026-12-01): the chat model, and an embedding and a reranking model
+  beside it, each behind an alias. The channel is how the gateway
+  reaches the last two; specs/026 registers them and retires sesh's own
+  embedding container (specs/011).
 - **Memory's rule is untouched**: facts are written only from the
   person's own words. A memory purpose on the channel would process
   text; it would not decide what is remembered.

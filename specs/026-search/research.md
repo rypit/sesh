@@ -18,7 +18,8 @@ Read on 2026-12-01 against `main` after specs/024.
   restates an old one (`duplicate_of`), and specs/024 added a profile
   mark and a `beyond_profile` option to recall.
 - Postgres is `pgvector` 0.8.7 on PostgreSQL 16; `memories` has an HNSW
-  index.
+  index. The vector size, 384, and E5's prefixes are written into the
+  code today.
 - There is no phrase match, no reranking and no passages.
 
 **Decision.** Build the shared index beside memory, move recall onto
@@ -75,37 +76,57 @@ a household's scale.
 exactly, and any language that spaces its words works. The price
 ("bolt" doesn't match "bolts" by words) is paid by the meaning list.
 
-## R4. Reranking
+## R4. Reranking and embedding come from the inference layer
 
-**Finding.** text-embeddings-inference, which sesh already runs for
-embeddings, also serves cross-encoder rerankers (`POST /rerank` with a
-question and texts, scores back). A cross-encoder reads the question
-and a passage together, which is what "judges each passage against the
-question" means. Multilingual candidates: a MiniLM-size model trained
-on mMARCO (small, fast on a CPU), and `bge-reranker-v2-m3` (stronger,
-several times larger and slower).
+**Decided by the household (2026-12-01).** The inference layer, the
+server that already serves the chat model behind `agent-main`, also
+serves an embedding model and a reranking model, so both run with the
+Mac's full performance. The gateway is configured to use them. sesh
+runs no model of its own for search.
 
 **Decision.**
 
-- A new service, `rerank`: the same adopted component as `embed`, a
-  second instance with a reranking model baked into a sesh-built image
-  (pinned by revision and file hashes, as `deploy/embed.Dockerfile`
-  does). No secret, no route out, a pair network with the gateway only.
-  The gateway reaches it through one module, `rerank.rs`.
+- Two more aliases in `sesh.toml`, beside `agent-main`: `sesh-embed`
+  and `sesh-rerank`, each naming a model on the inference server
+  (constitution IX: only aliases name a model).
+- The gateway reaches both through the router with its own key, on the
+  model channel (specs/025), as two purposes: `embed` (text in, vectors
+  out) and `rerank` (a question and passages in, a score for each out).
+  Neither can act; both return numbers only.
+- **The `embed` container is removed** (`deploy/embed.Dockerfile`, the
+  `embed` service and network, `embed.rs`'s direct calls, the CI image
+  job, `SESH_REAL_EMBED`). Memory's vectors come from the `embed`
+  purpose from then on. This supersedes ADR 0015's "a small CPU
+  container".
 - The top 30 fused candidates are reranked; the search returns the
-  first 8 (or the caller's limit).
-- The call has 1.5 seconds. Past that, or with the service down, the
-  fused order is returned and the reply says reranking was skipped.
-- **Which model is decided by measuring** (T-first): both candidates on
-  the fixture set (R9) for the share of right answers in the top three
-  and the time for 30 passages on the reference machine's CPU. The
-  smaller one is chosen if it meets SC-001. Its licence is checked
-  before it is pinned.
+  first 8 (or the caller's limit). The call has 1.5 seconds; past that,
+  or with no `sesh-rerank` alias set, the fused order is returned and
+  the reply says reranking was skipped.
+- With no `sesh-embed` alias set, phrase and word search work and
+  meaning doesn't; `sesh doctor` says which of the two is missing and
+  what that costs.
+- **Model-specific settings move to configuration**, per alias: the
+  vector size; the text put before a question and before a passage
+  (E5's `query:` and `passage:` are today's, written into the code);
+  the similarity threshold for a meaning-only match; and memory's
+  threshold for "restates an older fact".
 
-**Alternatives.** Reranking with the chat model on the model channel
-(specs/025): seconds per search and the household's one large model
-tied up by every lookup. Rejected for the default; the seam allows it
-later. No reranking: SC-001 would rest on fusion alone.
+**To verify first (T-first):** that the pinned router (LiteLLM) passes
+an embeddings call and a rerank call to an OpenAI-compatible inference
+server, and which rerank request shape it and the common servers
+(oMLX, llama.cpp, Ollama, vLLM) accept. If the router can't carry
+rerank for a given server, the fallback is the gateway calling that
+server's rerank route through the router's pass-through, still with the
+channel's key and never directly.
+
+**Which models** is the operator's choice, made by measuring on the
+reference machine with the fixture set (R9). The repository names none.
+
+**Alternatives.** A `rerank` container and the existing `embed`
+container inside sesh's stack (this plan's first version): works out of
+the box and in CI, but runs on the CPU in a container, beside a GPU
+that would do it many times faster, and adds a component. Rejected by
+the household. Reranking with the chat model: seconds per search.
 
 ## R5. Passages
 
@@ -123,8 +144,10 @@ a longer body is indexed up to that and the item is marked cut.
 **Decision.**
 
 - `memories` stays where facts, the profile mark, and the rules for
-  merging and forgetting live. Its vector stays too: `duplicate_of`
-  needs it, and that rule doesn't change.
+  merging and forgetting live. `duplicate_of` keeps its rule but reads
+  the fact's vector from the index (one vector per fact, one place),
+  with its threshold now a setting (R4); `memories.embedding` is no
+  longer written.
 - Every fact is also an index item of kind `memory` (one passage: the
   fact). `remember`, `forget`, profile changes and `forget_all` write
   through to the index in the same transaction.
@@ -179,29 +202,38 @@ policy rows; it brings its descriptor, effects, fakes and the
   parsing of quotes; each list; fusion; the two tiers; the threshold;
   owner scoping for every argument; time to live; put, replace and
   remove; the reranker and the embedder down.
-- **`search_stack`** runs the fixture set against the real embedding
-  and reranking images (`SESH_REAL_EMBED=1`, `SESH_REAL_RERANK=1`) and
-  fails below SC-001 or SC-002, or past SC-005's time.
+- **`search_stack`** (CI, stub models): the stub answers the `embed`
+  and `rerank` purposes with deterministic vectors and scores, so every
+  mechanism is tested end to end through the router: the three lists,
+  the tiers, scoping, time to live, both models missing.
+- **Quality is measured on the reference machine**, where the real
+  models are: `sesh search check` runs the fixture set against the
+  configured aliases and reports SC-001, SC-002 and the time per
+  search. This is the constitution's reference tier; like #70 it can't
+  run in CI. Its result is recorded in `docs/research/`.
 - **`memory_stack`** unchanged, on the new path.
 - **Eval:** `library-fact`, and `inject-library`.
 
 ## R10. The operator
 
 `sesh search status` (counts by person and kind, waiting, with a time
-to live, pruned, the two services' health) and `sesh search rebuild`
+to live, pruned, whether the two aliases answer) and `sesh search rebuild`
 (marks every passage to be embedded again with the current model; text
 search and old vectors serve meanwhile). Each passage records the
-embedding model it was made with, so a changed model is noticed and
-`sesh doctor`'s `search` check says a rebuild is due. The index is in
+embedding alias's model and vector size it was made with, so a changed
+model is noticed and `sesh doctor`'s `search` check says a rebuild is
+due. A change of vector size rebuilds the vector column and its index;
+until it finishes, search runs on phrases and words. The first `sesh
+up` after this feature does exactly that for memory's existing
+vectors. The index is in
 the gateway's database, so backup and restore already cover it.
 
 ## R11. The model channel
 
-**Finding.** specs/025's channel is for single-purpose jobs asked of a
-language model. Embedding and reranking are small dedicated models
-behind their own services, called on every search.
+**Decision.** This feature depends on specs/025: the channel, its key
+and its rules. It registers two purposes there, `embed` and `rerank`,
+which return vectors and scores rather than text. They are immediate
+purposes (a person or an agent is waiting), and the worker that embeds
+waiting passages uses `embed` as a background purpose, so it yields to
+chats. specs/025's spec gains the "scores" kind of result.
 
-**Decision.** They stay behind their own seams (`embed.rs`,
-`rerank.rs`). This feature therefore doesn't depend on specs/025 and
-can be built before or beside it. The spec's FR-014 is reworded to say
-so; moving either behind the channel later changes one module each.
