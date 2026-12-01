@@ -238,15 +238,14 @@ pub(crate) async fn post_to(
     Err(Error::Unavailable("the chat kept disappearing".into()))
 }
 
-/// How many memories a scheduled run added, updated and forgot, from
-/// its steps (specs/023): the changes that went through.
-async fn memory_changes(gw: &Gateway, run: &str) -> (u64, u64, u64) {
+/// How many memories a scheduled run or a long task added, updated and
+/// forgot, from its steps (specs/023): the changes that went through.
+pub(crate) async fn memory_changes(
+    gw: &Gateway,
+    of: crate::task::store::Of<'_>,
+) -> (u64, u64, u64) {
     let mut n = (0, 0, 0);
-    let steps = gw
-        .tasks
-        .steps(crate::task::store::Of::Run(run))
-        .await
-        .unwrap_or_default();
+    let steps = gw.tasks.steps(of).await.unwrap_or_default();
     for s in steps
         .iter()
         .filter(|s| s.connector == "memory" && s.outcome == "ok")
@@ -455,8 +454,12 @@ pub async fn post_pending(gw: &Gateway) -> usize {
         }
         // specs/024 R5: memories the run changed, from its recorded
         // steps: a note with the way in to the person's page.
-        if let Some(note) =
-            crate::pages::note_for(gw, &s.agent, memory_changes(gw, &t.id).await).await
+        if let Some(note) = crate::pages::note_for(
+            gw,
+            &s.agent,
+            memory_changes(gw, crate::task::store::Of::Run(&t.id)).await,
+        )
+        .await
         {
             embeds.push(note);
         }

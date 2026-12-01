@@ -85,7 +85,8 @@ links a user to their Open WebUI account; `sesh up` finds it, shows each
 agent only to its owner, and the chat relay forwards a chat only from
 the agent's owner. `sesh google connect <name>` prints a one-time Google
 consent link (feature 005). `sesh memory list|forget
-<owner>` shows or removes what agents remember (feature 011); stub mode
+<owner>` shows or removes what agents remember (feature 011; `profile`
+and `link` are feature 024's); stub mode
 uses the stub's embeddings unless `SESH_REAL_EMBED=1` (needs
 `sesh-embed:dev`, from `deploy/embed.Dockerfile`). The gateway derives every
 scope from the calling agent's owner, never from arguments.
@@ -142,6 +143,26 @@ isn't stored (`browser::missing_login`); a login is typed only on the
 gateway's own one-time form, which a card in the chat opens in a new
 tab, never in a frame. `sesh task list|cancel <owner>` is the operator's side;
 `STUB_SCRIPT=agent` plays a task's pieces, and `task_stack` tests it.
+Identity and the profile (feature 024, ADR 0031): an agent's `name` is
+its id; its display name (`Agent::shown()`, `sesh` by default) is only
+shown, and nothing looks an agent up by it. The identity block comes
+only from `sesh_core::identity::block`, a pure function of the agents
+file, the users file and the clock, which only the relay and the eval
+call (`the_identity_block_comes_only_from_its_inputs_and_its_callers`);
+never put memory, documents or anything an agent wrote into it. `sesh
+agent set <id> --display-name|--persona` and `sesh user set <name>
+--home|--language|--units|--dates` are the operator's side, and `sesh
+doctor`'s `agent-identity` checks them. A memory may be in its owner's
+profile (`memories.profile`, bounded): `memory.remember({profile})` may
+set the mark, `memory.profile()` reads it, and no connector method
+clears it. The runtime's one call before a turn fetches the profile and
+recall together, under `sesh_core::MEMORY_HEADER`
+(`runtime/src/recall.js` holds the same text). The relay counts a turn's
+memory changes (`gw.remembered`) and adds the note as an embed, never as
+text; the person's page (`pages/my_memories.rs`) is opened by a grant
+bound to that page (`page_grants.page`). `sesh memory profile|link
+<owner>` is the operator's side; `STUB_SCRIPT=agent` plays
+`[agent:whoami]`, `[agent:remember-me]` and `[agent:recall-profile]`.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
 (`runtime/`, image `sesh-runtime:dev`), configured only by

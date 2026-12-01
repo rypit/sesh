@@ -684,13 +684,19 @@ pub async fn post_pending(gw: &Gateway) -> usize {
         let Some(text) = t.result.clone() else {
             continue;
         };
+        let mut embeds: Vec<String> = crate::schedule::run::page_frame(gw, &t.owner)
+            .await
+            .into_iter()
+            .collect();
+        // specs/024 R5: memories the task changed, from its steps.
+        let changed = crate::schedule::run::memory_changes(gw, Of::Task(&t.id)).await;
+        if let Some(note) = crate::pages::note_for(gw, &t.agent, changed).await {
+            embeds.push(note);
+        }
         let post = Post {
             content: text,
             model: t.agent.clone(),
-            embeds: crate::schedule::run::page_frame(gw, &t.owner)
-                .await
-                .into_iter()
-                .collect(),
+            embeds,
         };
         let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
         match crate::schedule::run::post_to(

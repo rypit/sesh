@@ -1,5 +1,7 @@
 # Feature Specification: Schedules
 
+> **Amended by specs/024 (ADR 0031)**: a main chat is named by the agent's display name (`sesh` by default), not its id; a scheduled run is told who it is and that nobody is in the chat by the identity block, before the schedule's own text.
+
 **Feature Branch**: `claude/gallant-newton-do414y`
 
 **Created**: 2026-12-01

@@ -7,6 +7,7 @@
   - ADR 0008's "an owner is a user, or the Household" and its shared topic;
   - ADR 0014's chat relay, which now checks the owner;
   - constitution 2.0.0, which amends the Assistant mode and principle IV.
+- **Amended by**: ADR 0031 (an agent's name is split into an id and a display name)
 
 ## Context
 
