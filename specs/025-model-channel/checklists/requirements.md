@@ -42,5 +42,5 @@
   self-check; embeddings and memory move later; one shared default
   alias; a concurrency limit of 1 by default.
 - Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
-  #72; this feature takes 025 and ADR 0032; files is 026, ADR 0033,
-  step 7.
+  #72; this feature takes 025 and ADR 0032; search is 026 (ADR 0033,
+  step 7) and files 027 (ADR 0034, step 8).

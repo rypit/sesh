@@ -89,4 +89,4 @@ the bytes in Open WebUI.
 
 Open PR #72 (specs/024) changes `relay.rs`, `calls.rs`, `webui.rs` and
 adds schema step 6 and ADR 0031. specs/025 (the model channel, ADR
-0032) comes first. This feature takes step 7 and ADR 0033.
+0032) comes first. This feature takes step 8 and ADR 0034.

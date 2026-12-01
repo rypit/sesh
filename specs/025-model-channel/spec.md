@@ -8,7 +8,7 @@
 
 **Input**: User description: "The gateway should support a channel to the model that is restricted to sesh capabilities only for tasks like this. They will include different headers and instructions for single purpose tasks like file indexing. Embeddings may also follow this path. Memory may also use this channel. Make it its own feature ahead of files."
 
-**Numbering**: open PR #72 holds `specs/024`, ADR 0031 and schema step 6. This feature is `specs/025`; its ADR will be 0032. Files in and out follows as `specs/026` (ADR 0033, schema step 7).
+**Numbering**: open PR #72 holds `specs/024`, ADR 0031 and schema step 6. This feature is `specs/025`; its ADR will be 0032. Search across everything a person has follows as `specs/026` (ADR 0033, schema step 7), and files in and out as `specs/027` (ADR 0034, schema step 8).
 
 ## Context
 
@@ -18,7 +18,9 @@ conversations in which the model may act.
 
 sesh itself now needs a model for jobs that are neither: reading a
 photographed letter and saying what it is, so that a sent file can be
-found and used (specs/026); later, turning text into vectors for search
+found and used (specs/027); turning text into vectors and ordering
+results for search (specs/026, which the gateway does with a separate
+service today)
 (embeddings, which the gateway gets from a separate service today), and
 tidying what an agent remembers (specs/011).
 
@@ -40,7 +42,7 @@ model alias. Nothing else can use the channel, and a call on it can't
 act.
 
 This feature builds the channel. The purposes that use it arrive with
-their own features; the first is file indexing in specs/026.
+their own features: search (specs/026) and file indexing (specs/027).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -360,7 +362,8 @@ it.
 
 - **No purpose ships for people here.** The channel ships with one
   purpose of its own, a self-check `sesh doctor` uses, so it can be
-  tested end to end. File indexing is specs/026.
+  tested end to end. Search's purposes are specs/026 and file indexing
+  is specs/027.
 - **Purposes are part of sesh's code**, added by a feature with its
   instructions reviewed like any code. They are not configuration, and
   no person or agent can add one (constitution VI). The operator

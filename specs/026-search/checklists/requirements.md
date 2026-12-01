@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Files in and out
+# Specification Quality Checklist: Search across everything a person has
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-01
@@ -31,15 +31,16 @@
 
 ## Notes
 
-- Decided by the household on 2026-12-01 and recorded in the spec's
-  Input: one feature; rich documents out; files read on the gateway's
-  model channel (specs/025); Open WebUI's own file cards and file
-  screen; Open WebUI holds the bytes.
-- The spec names sesh's own terms and Open WebUI's interface, as
-  earlier specs do; how the gateway finds, reads and attaches files is
-  left to the plan (research.md holds the findings so far).
+- Decided by the household on 2026-12-01: one search for all kinds of
+  thing, full text and meaning combined, with reranking; files and
+  memories first, more later.
+- Recorded under Assumptions rather than left open: memory moves onto
+  the index in this feature; `memory.recall` stays; mail, calendar,
+  feeds and web pages aren't copied into the index; a small dedicated
+  reranking model; no stemming; search returns passages and doesn't
+  write answers.
+- The targets in SC-001, SC-002 and SC-005 are first guesses to be
+  confirmed against the fixture set in the plan.
 - Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
-  #72, and 025 with ADR 0032 to the gateway's model channel; this
-  feature takes 026, ADR 0033 and step 7.
-- The earlier plan (a gateway store and a text-extraction service) was
-  removed with this revision; plan again after specs/025 is planned.
+  #72; 025 with ADR 0032 is the model channel; this feature takes 026,
+  ADR 0033 and step 7; files is 027, ADR 0034, step 8.
