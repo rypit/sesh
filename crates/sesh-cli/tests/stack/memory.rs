@@ -69,15 +69,17 @@ echo filed $id"#,
         );
     }
 
+    /// Facts in the index with no vector from the current model
+    /// (specs/027: a fact's vector is its passage's).
     pub(crate) fn missing_embeddings(&self) -> u64 {
-        self.sql("SELECT count(*) FROM memories WHERE embedding IS NULL")
+        self.sql("SELECT count(*) FROM index_passages WHERE kind = 'memory' AND embed_model IS DISTINCT FROM 'test-embed/384'")
             .parse()
             .unwrap()
     }
 }
 
 #[test]
-#[ignore = "needs Docker and the dev images (with sesh-embed); run with `make stack-test`"]
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
 pub(crate) fn memory_stack() {
     let stack = Stack::new("memory-stack");
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
@@ -106,9 +108,14 @@ pub(crate) fn memory_stack() {
         "--owner",
         "sam",
     ]);
-    // The real model throughout (T014): stub embeddings would pass the
+    // A real multilingual model throughout (T014), served by the
+    // test-only inference stack behind `sesh-embed` and reached on the
+    // gateway's model channel (specs/027): stub embeddings would pass the
     // paraphrase test only by luck.
-    let env = [("STUB_SCRIPT", "agent"), ("SESH_REAL_EMBED", "1")];
+    let env = [
+        ("STUB_SCRIPT", "agent"),
+        ("SESH_INFERENCE_STACK", "sesh-embed"),
+    ];
     let up = stack.sesh_env(&env, &["up"]);
     assert!(
         up.status.success(),
@@ -363,9 +370,10 @@ pub(crate) fn memory_stack() {
         );
     }
 
-    // FR-009: with the embedding service down, saving still works and
+    // FR-009: with the embedding model down, saving still works and
     // recall falls back to words; the gap is filled after it returns.
-    assert!(stack.compose(&[], &[], &["stop", "embed"]).status.success());
+    let inference = search::inference_container;
+    inference("stop");
     let out = remember(&mut house, "The boat is moored at pier seven");
     assert!(out.contains("\"added\""), "FR-009: {out}");
     let got = recall(&mut house, "pier seven");
@@ -376,12 +384,7 @@ pub(crate) fn memory_stack() {
     assert!(stack.missing_embeddings() >= 1);
     let (_, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "memory"), "warn", "T015: {checks}");
-    assert!(
-        stack
-            .compose(&[], &[], &["start", "embed"])
-            .status
-            .success()
-    );
+    inference("start");
     let deadline = std::time::Instant::now() + Duration::from_secs(240);
     while stack.missing_embeddings() > 0 {
         assert!(

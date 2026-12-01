@@ -20,6 +20,7 @@ mod memory;
 mod policy;
 mod runtime;
 mod schedule;
+mod search;
 mod task;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
@@ -154,6 +155,11 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// See the index's status, rebuild its vectors, or check search's quality.
+    Search {
+        #[command(subcommand)]
+        command: SearchCommand,
+    },
     /// List, make or revoke a person's standing rules (always allow, always deny).
     Policy {
         #[command(subcommand)]
@@ -281,6 +287,20 @@ enum MemoryCommand {
         #[arg(long)]
         all: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum SearchCommand {
+    /// What is indexed per person and kind, and which models serve search.
+    Status,
+    /// Embed passages again with the current model: one person's with
+    /// --owner, or everyone's. Search keeps answering meanwhile.
+    Rebuild {
+        #[arg(long)]
+        owner: Option<String>,
+    },
+    /// Run the fixed question set against the configured models.
+    Check,
 }
 
 /// A rule's action, owner, agent and scope (specs/015 contracts/admin-api.md).
@@ -760,6 +780,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 PolicyCommand::Allow(a) => vec![make_rule(&dir, &http, "allow", &a)?],
                 PolicyCommand::Deny(a) => vec![make_rule(&dir, &http, "deny", &a)?],
                 PolicyCommand::Revoke { id } => vec![policy::revoke(&dir, &http, &id)?],
+            };
+            for line in lines {
+                println!("{line}");
+            }
+        }
+        Command::Search { command } => {
+            // The check embeds and asks forty questions: give it time.
+            let http = UreqHttp::new(Duration::from_secs(600));
+            let lines = match command {
+                SearchCommand::Status => search::status(&dir, &http)?,
+                SearchCommand::Rebuild { owner } => {
+                    vec![search::rebuild(&dir, &http, owner.as_deref())?]
+                }
+                SearchCommand::Check => search::check(&dir, &http)?,
             };
             for line in lines {
                 println!("{line}");

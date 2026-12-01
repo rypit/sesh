@@ -672,6 +672,7 @@ fn record(
             if r.conn.reaches_owner_data() {
                 notes.push(format!("owner {}", r.scope.owner));
             }
+            notes.extend(r.conn.audit_note(&call.method, &v));
             entry.reason = (!notes.is_empty()).then(|| notes.join("; "));
             Ok(v)
         }
@@ -751,6 +752,7 @@ pub mod tests {
             refs: Default::default(),
             browser: Default::default(),
             memory: crate::connectors::memory::Store::memory(),
+            index: crate::index::Index::memory(),
             rules: crate::policy::Rules::memory(),
             asked: tokio::sync::broadcast::channel(64).0,
             remembered: tokio::sync::broadcast::channel(64).0,

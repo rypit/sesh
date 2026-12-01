@@ -403,6 +403,55 @@ REVOKE ALL ON long_tasks, task_steps FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;
 GRANT USAGE ON SEQUENCE task_steps_id_seq TO sesh_gateway;
 
+-- The index (specs/027, ADR 0034; data-model.md): everything a person
+-- has that can be found, one owner per row. An item is one thing of a
+-- registered kind; its passages are what a search matches. Features use
+-- the gateway's `index` module, never these tables. The vector column
+-- (`index_passages.embedding`) is sized from `[gateway.search]
+-- dimensions` by `sesh up`, not here: no model's size is written down.
+CREATE TABLE IF NOT EXISTS index_items (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner       text NOT NULL,
+  kind        text NOT NULL,
+  ref         text NOT NULL CHECK (char_length(ref) BETWEEN 1 AND 200),
+  title       text NOT NULL DEFAULT '' CHECK (char_length(title) <= 500),
+  fields      jsonb NOT NULL DEFAULT '{}',
+  cut         boolean NOT NULL DEFAULT false,
+  expires_at  bigint,
+  updated_at  bigint NOT NULL,
+  UNIQUE (owner, kind, ref)
+);
+CREATE INDEX IF NOT EXISTS index_items_expires ON index_items (expires_at) WHERE expires_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS index_passages (
+  id           bigserial PRIMARY KEY,
+  item         uuid NOT NULL REFERENCES index_items (id) ON DELETE CASCADE,
+  owner        text NOT NULL,
+  kind         text NOT NULL,
+  seq          int NOT NULL,
+  starts       int NOT NULL,
+  ends         int NOT NULL,
+  text         text NOT NULL,
+  tsv          tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED,
+  embed_model  text,
+  UNIQUE (item, seq)
+);
+CREATE INDEX IF NOT EXISTS index_passages_tsv ON index_passages USING gin (tsv);
+CREATE INDEX IF NOT EXISTS index_passages_owner_kind ON index_passages (owner, kind);
+-- A forgotten fact leaves the index in the same transaction, whoever
+-- deletes it (specs/027 FR-011).
+CREATE OR REPLACE FUNCTION index_forget_memory() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM index_items WHERE owner = OLD.owner AND kind = 'memory' AND ref = OLD.id::text;
+  RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS memories_leave_index ON memories;
+CREATE TRIGGER memories_leave_index AFTER DELETE ON memories
+  FOR EACH ROW EXECUTE FUNCTION index_forget_memory();
+REVOKE ALL ON index_items, index_passages FROM PUBLIC;
+REVOKE ALL ON index_items, index_passages FROM sesh_gateway;
+GRANT INSERT, SELECT, UPDATE, DELETE ON index_items, index_passages TO sesh_gateway;
+GRANT USAGE ON SEQUENCE index_passages_id_seq TO sesh_gateway;
+
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses
 -- a version newer than its own; only the superuser writes it.

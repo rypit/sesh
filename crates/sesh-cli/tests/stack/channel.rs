@@ -134,7 +134,8 @@ pub(crate) fn channel_stack() {
     assert_ne!(s, 200, "the old key still works");
 
     // Without the inference stack: sesh-vision follows agent-main (the
-    // stub here) and answers; the other two aren't set, which only warns.
+    // stub here), and the stub answers search's two aliases as well
+    // (specs/027), so all three answer.
     let up = stack.sesh(&["up"]);
     assert!(
         up.status.success(),
@@ -142,11 +143,9 @@ pub(crate) fn channel_stack() {
         String::from_utf8_lossy(&up.stderr)
     );
     let check = channel_check(&stack, &[]);
-    assert_eq!(check["status"], "warn", "{check}");
+    assert_eq!(check["status"], "pass", "{check}");
     let detail = check["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("sesh-vision answers")
-            && detail.contains("not set: sesh-embed, sesh-rerank"),
-        "{detail}"
-    );
+    for alias in ["sesh-vision", "sesh-embed", "sesh-rerank"] {
+        assert!(detail.contains(alias), "{alias} in {detail}");
+    }
 }

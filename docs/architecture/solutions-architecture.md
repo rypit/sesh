@@ -110,10 +110,10 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a mail rule imports a Gmail "To file" label; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table (pgvector + full-text) in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; hybrid search by reciprocal rank fusion; near-duplicates update |
+| Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; each fact is also an item in the index, where recall finds it; near-duplicates update |
+| Index and search | Resources | Finding anything a person has: facts, and files once specs/028 lands | The gateway's `index` module and `library` connector over two tables (Postgres full-text + pgvector) in its own database (ADR 0034) | Gateway module | One owner per row, set by the gateway; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
-| Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` |
-| embed | Inference | Embeddings for memory | text-embeddings-inference (CPU) with `intfloat/multilingual-e5-small`, baked into the image | Container | On the internal `embed` network with the gateway only; no outbound access; never swapped without re-embedding; stub mode uses the stub's embeddings |
+| Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models, which the operator names with the embedding model's vector size (ADR 0034). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
 The third custom build is the agent runtime's glue on the Agents SDK
@@ -460,14 +460,16 @@ Each store has one job:
 **Memory store** (ADR 0015 replaced Mem0)
 
 - A `memories` table in the gateway's database: the fact (at most 500
-  characters), its owner, the agent that wrote it, and a 384-dimension
-  embedding; at most 2000 facts per owner.
-- Hybrid search: cosine similarity (pgvector) and full-text (`simple`
-  configuration, for any language that spaces its words), fused by reciprocal rank.
+  characters), its owner and the agent that wrote it; at most 2000
+  facts per owner.
+- Each fact is also an item of kind `memory` in the index (below), and
+  `memory.recall` and the recall before each turn run on it, without
+  the reranker. A forgotten fact leaves the index in the same
+  transaction.
 - Agents write clean facts through `remember`; there is no extraction
   by a model. The gateway's identity block tells an agent to save what
   the person states about themselves without being asked (ADR 0031). A
-  near-duplicate (same text, or cosine ≥ 0.92 with most words shared) updates
+  near-duplicate (same text, or close in meaning with most words shared) updates
   the old fact instead of adding one.
 - **The profile** (ADR 0031): a fact may be marked as part of its
   owner's profile, by the agent when saving it or by the person; at
@@ -484,12 +486,48 @@ Each store has one job:
   the agent that wrote it and when; they can delete one, move one in or
   out of the profile, and forget everything. It is opened by a grant
   bound to that page and that person; no agent reaches it.
-- If the embedding service is down, facts are saved without an
-  embedding, recall matches words only, and the gateway fills the
-  embeddings in once it returns.
+- If no embedding model answers, facts are saved, recall matches words
+  only, and the index embeds them once one does.
 - `sesh memory list|forget|profile|link` shows and removes an owner's
   facts, sets the profile mark, and prints a link to that person's page;
   facts reach the model inside a block marked as untrusted.
+
+**The index and search** (ADR 0034)
+
+- **One index for everything a person has.** `index_items` (one thing
+  of a registered kind: owner, reference, title, short fields, an
+  optional expiry) and `index_passages` (its text in passages of about
+  1,200 characters, each with its place, a `simple` full-text vector
+  and an embedding). A feature hands its items to the gateway's `index`
+  module and never touches the tables. Kinds are code: `memory` today,
+  `file` with specs/028.
+- **A search matches three ways**: an exact phrase (text in double
+  quotes, together and in order), the words (as written, no stemming),
+  and the meaning. The three lists are fused by reciprocal rank with
+  the phrase list counted twice; the best 30 are reordered by a
+  reranking model within 1.5 seconds, or left in the fused order.
+  Passages that hold a quoted phrase always come first.
+- **The models are the inference layer's.** The embedding and reranking
+  models sit behind the aliases `sesh-embed` and `sesh-rerank`, reached
+  only on the gateway's model channel (ADR 0033). The vector size, the
+  text a model expects before a question and a passage, and the
+  similarity thresholds are settings; the schema names no size, and
+  `sesh up` sizes the vector column. Each passage records the model its
+  vector came from, so a changed model is embedded again in the
+  background while search keeps answering.
+- **It degrades, it doesn't fail.** With no embedding model, phrases and
+  words still match; with no reranker, results come in the fused order.
+  The reply says which step was skipped, and `sesh doctor`'s `search`
+  check says what is missing.
+- **Agents call `library.search({query, kind?, in?, limit?})`.** The
+  owner comes from the agent's token. Results are untrusted data. The
+  audit log records that a search ran, its limits and how many results
+  it returned, never the question or a passage.
+- **Time to live.** An item may expire; it is then never returned, and
+  an hourly sweep deletes it.
+- **The operator**: `sesh search status` (counts per person and kind),
+  `sesh search rebuild`, and `sesh search check`, which runs a fixed set
+  of 40 questions over a made-up manual against the configured models.
 
 **Recall across stores**
 
@@ -518,7 +556,7 @@ route out except through the gateway (the code executor, the browser).
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, embed, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -630,8 +668,9 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   any host but the gateway and the model router. Open WebUI reaches it only through
   the gateway's chat listener, on the `chat` pair network (ADR 0014),
   which forwards a chat only from the agent's owner (ADR 0022).
-- The embedding service (`embed`, ADR 0015) is on one internal pair
-  network, `embed`, with the gateway, and nothing else: no route out.
+- sesh runs no embedding service of its own (ADR 0034): the gateway
+  reaches the embedding and reranking models through the router, on
+  `gateway-model`.
 - The gateway reaches Open WebUI (`open-webui:8080`) over the same
   `chat` network, to post a schedule's results into its owner's chats
   (ADR 0029). Before specs/022 that direction was an unused reverse
@@ -700,6 +739,7 @@ Everything else is configuration.
 | --- | --- | --- |
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
 | `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
+| `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |
@@ -811,7 +851,7 @@ Everything else is configuration.
     Open WebUI message through the chat relay (ADR 0014).
 
 **Adopted as-is (configure only):** Open WebUI, the Agents SDK, an
-OpenAI-compatible inference server, LiteLLM, Infisical, ntfy, text-embeddings-inference,
+OpenAI-compatible inference server, LiteLLM, Infisical, ntfy,
 Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
 
 **4. `sesh` admin CLI + Claude Code operator skills**
@@ -960,8 +1000,8 @@ is a feature under `specs/`.
      open the view.
 11. **Memory (done, specs/011):** the agent's memory provider plugin,
    backed by the gateway; the gateway's `memory` connector over its own
-   database (pgvector, full-text), scoped per owner; CPU embeddings from
-   the `embed` service; cross-store recall with documents. The
+   database (pgvector, full-text), scoped per owner; embeddings from
+   the inference layer since ADR 0034; cross-store recall with documents. The
    migration creates the `vector` extension, which needs the superuser.
    - Accept: a fact saved in one session is recalled in a later one;
      user A's agent can't recall user B's facts or documents (negative
@@ -1054,7 +1094,7 @@ before or during its phase.
 | Telegram content passes Telegram servers | Risk | Convenience only; sensitive work in Open WebUI | 12 |
 | Google OAuth app in production shows an unverified warning | Accepted | One-time click-through per user | 5 |
 | Operator can read other users' chats, sessions and logs | Policy | Turn off Open WebUI admin chat access; agree a household policy | 1 |
-| An embedding model change requires re-embedding all memories and documents | Constraint | Pick once; document the re-index procedure | 11 |
+| An embedding model change requires re-embedding everything indexed | Constraint | The index marks each vector with its model and embeds again in the background; `sesh search rebuild` forces it (ADR 0034) | 11 |
 
 ## References
 

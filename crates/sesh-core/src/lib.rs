@@ -20,7 +20,7 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// audit retention, `audit_prune()` (specs/020, ADR 0026). 4: schedules
 /// (specs/022, ADR 0029). 5: long tasks (specs/023, ADR 0030). 6: a
 /// fact's profile mark and a grant's page (specs/024, ADR 0031).
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -422,7 +422,7 @@ pub enum Effect {
 /// or the other until both are done.
 pub const CONNECTOR_NAMES: &[&str] = &[
     "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "schedule", "task", "testgate", "testcred",
+    "library", "schedule", "task", "testgate", "testcred",
 ];
 
 /// Connectors only test stacks have; no eval covers them.
@@ -925,6 +925,9 @@ pub struct GatewaySettings {
     /// The gateway's model channel (specs/026).
     #[serde(default)]
     pub channel: ChannelSettings,
+    /// The index and its search (specs/027).
+    #[serde(default)]
+    pub search: SearchSettings,
     /// The most a connector reads of an outside reply (specs/020 R1).
     #[serde(default)]
     pub reply_limits: ReplyLimits,
@@ -1140,12 +1143,119 @@ impl Default for ChannelSettings {
     }
 }
 
+/// The index and its search (specs/027 data-model.md). The embedding
+/// model's own numbers (its vector size, the text it expects before a
+/// question and a passage, how close counts as related) are settings:
+/// nothing in the code assumes a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SearchSettings {
+    /// Results a search returns unless asked for fewer or more (at most
+    /// [`SEARCH_RESULTS_MAX`]).
+    pub results: u32,
+    /// Candidates each way of matching contributes, and how many are
+    /// reranked.
+    pub candidates: u32,
+    /// The least cosine similarity for a passage found by meaning alone.
+    pub min_similarity: f64,
+    /// The embedding model's vector size. Unset, nothing is embedded and
+    /// search runs on phrases and words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<u32>,
+    /// The model behind `sesh-embed`. Written by `sesh up`, from
+    /// `sesh.toml`'s alias; not for the operator to set here. With the
+    /// size, it marks which model a passage's vector came from, so a
+    /// changed model is embedded again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub embed_model: String,
+    /// Text some embedding models expect before a question and a passage.
+    pub query_prefix: String,
+    pub passage_prefix: String,
+    /// How long reranking may take before the fused order is returned.
+    pub rerank_ms: u64,
+    /// A passage's size and its overlap with the one before, in characters.
+    pub passage_chars: usize,
+    pub passage_overlap: usize,
+    /// The most passages of one item; a longer body is cut.
+    pub max_passages: usize,
+    /// How often expired items are pruned.
+    pub sweep_secs: u64,
+}
+
+/// The most results one search returns.
+pub const SEARCH_RESULTS_MAX: u32 = 20;
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        SearchSettings {
+            results: 8,
+            candidates: 30,
+            min_similarity: 0.75,
+            dimensions: None,
+            embed_model: String::new(),
+            query_prefix: String::new(),
+            passage_prefix: String::new(),
+            rerank_ms: 1500,
+            passage_chars: 1200,
+            passage_overlap: 150,
+            max_passages: 2000,
+            sweep_secs: 3600,
+        }
+    }
+}
+
+impl SearchSettings {
+    /// The mark of the embedding model in use: its name and vector size.
+    /// None when no size is set: nothing is embedded.
+    pub fn embed_tag(&self) -> Option<String> {
+        self.dimensions.map(|d| format!("{}/{d}", self.embed_model))
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if !(1..=SEARCH_RESULTS_MAX).contains(&self.results) {
+            bail!("gateway.search.results must be 1-{SEARCH_RESULTS_MAX}");
+        }
+        if !(self.results..=100).contains(&self.candidates) {
+            bail!("gateway.search.candidates must be between results and 100");
+        }
+        if !(0.0..=1.0).contains(&self.min_similarity) {
+            bail!("gateway.search.min_similarity must be 0-1");
+        }
+        // pgvector's HNSW index takes at most 2,000 dimensions.
+        if self.dimensions.is_some_and(|d| !(2..=2000).contains(&d)) {
+            bail!("gateway.search.dimensions must be 2-2000");
+        }
+        for (name, p) in [
+            ("query_prefix", &self.query_prefix),
+            ("passage_prefix", &self.passage_prefix),
+        ] {
+            if p.chars().count() > 200 || p.chars().any(|c| c.is_control()) {
+                bail!("gateway.search.{name} must be at most 200 plain characters");
+            }
+        }
+        if !(100..=10_000).contains(&self.rerank_ms) {
+            bail!("gateway.search.rerank_ms must be 100-10000");
+        }
+        if !(200..=4000).contains(&self.passage_chars) {
+            bail!("gateway.search.passage_chars must be 200-4000");
+        }
+        if self.passage_overlap * 2 > self.passage_chars {
+            bail!("gateway.search.passage_overlap must be at most half of passage_chars");
+        }
+        if !(1..=10_000).contains(&self.max_passages) {
+            bail!("gateway.search.max_passages must be 1-10000");
+        }
+        if !(60..=86_400).contains(&self.sweep_secs) {
+            bail!("gateway.search.sweep_secs must be 60-86400");
+        }
+        Ok(())
+    }
+}
+
 /// Memory's settings (specs/011).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct MemorySettings {
-    /// The embedding service (OpenAI-style `/v1/embeddings`).
-    pub embed_url: String,
     pub max_facts: u32,
     pub max_chars: usize,
     /// Cosine similarity at which a new fact replaces an existing one.
@@ -1164,7 +1274,6 @@ pub struct MemorySettings {
 impl Default for MemorySettings {
     fn default() -> Self {
         MemorySettings {
-            embed_url: "http://embed:80".into(),
             max_facts: 2000,
             max_chars: 500,
             dedup_similarity: 0.92,
@@ -1410,6 +1519,7 @@ impl Default for GatewaySettings {
             browser: BrowserSettings::default(),
             memory: MemorySettings::default(),
             channel: ChannelSettings::default(),
+            search: SearchSettings::default(),
             reply_limits: ReplyLimits::default(),
             feed_allow: vec![],
             login_failures_per_minute: d_login_failures(),
@@ -1427,6 +1537,7 @@ impl GatewaySettings {
         if !(1..=8).contains(&self.channel.concurrency) {
             bail!("gateway.channel.concurrency must be 1-8");
         }
+        self.search.validate()?;
         if !(1..=600).contains(&self.deadline_secs) {
             bail!("gateway.deadline_secs must be 1-600");
         }
@@ -1612,7 +1723,7 @@ mod identity_tests {
                 bad.memory
             );
         }
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(SCHEMA_VERSION, 7);
     }
 
     #[test]
@@ -1773,5 +1884,44 @@ mod identity_tests {
         // An older gateway.toml has no [channel]: the defaults apply.
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(old.channel, ChannelSettings::default());
+    }
+
+    #[test]
+    fn the_search_settings_and_their_bounds() {
+        let d = SearchSettings::default();
+        assert_eq!((d.results, d.candidates, d.rerank_ms), (8, 30, 1500));
+        assert_eq!((d.passage_chars, d.passage_overlap), (1200, 150));
+        // No model is assumed: no size, no prefixes.
+        assert_eq!(d.dimensions, None);
+        assert!(d.query_prefix.is_empty() && d.passage_prefix.is_empty());
+        assert!(d.validate().is_ok());
+        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(old.search, d);
+        let set: GatewaySettings = toml::from_str(
+            "[search]\ndimensions = 384\nquery_prefix = \"query: \"\npassage_prefix = \"passage: \"",
+        )
+        .unwrap();
+        assert_eq!(set.search.dimensions, Some(384));
+        assert_eq!(d.embed_tag(), None);
+        assert_eq!(set.search.embed_tag().as_deref(), Some("/384"));
+        assert!(set.validate().is_ok());
+        let bad: [fn(&mut SearchSettings); 9] = [
+            |s| s.results = 0,
+            |s| s.results = 21,
+            |s| s.candidates = 3,
+            |s| s.min_similarity = 1.5,
+            |s| s.dimensions = Some(2001),
+            |s| s.query_prefix = "a\nb".into(),
+            |s| s.rerank_ms = 50,
+            |s| s.passage_overlap = 700,
+            |s| s.sweep_secs = 5,
+        ];
+        for (i, f) in bad.iter().enumerate() {
+            let mut s = GatewaySettings::default();
+            f(&mut s.search);
+            assert!(s.validate().is_err(), "case {i}");
+        }
+        assert!(CONNECTOR_NAMES.contains(&"library"));
+        assert_eq!(SCHEMA_VERSION, 7);
     }
 }

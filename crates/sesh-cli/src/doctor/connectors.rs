@@ -404,8 +404,9 @@ pub(super) fn tasks_check(secrets: &Secrets, http: &dyn Http) -> Check {
     }
 }
 
-/// Memory (specs/011): the embedding service answers, and no fact waits
-/// for its embedding (recall falls back to words until it has one).
+/// Memory (specs/011, specs/027): the store answers. Facts are found by
+/// their words at once and by meaning once embedded; the `search` check
+/// says which models serve that.
 pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
     let body = match admin_status("memory", secrets, http, "/memory/status") {
         Ok(b) => b,
@@ -422,20 +423,83 @@ pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
     if body["embed"] != true {
         return Check::warn(
             "memory",
-            format!(
-                "the embedding service doesn't answer; recall matches words only ({missing} facts wait)"
-            ),
-            "check `docker compose logs embed`, then `sesh up`",
+            "no embedding model is set; recall matches words only",
+            "name one as sesh-embed under [aliases] in sesh.toml, with its vector size as dimensions under [gateway.search], then `sesh up`",
         );
     }
     if missing > 0 {
         return Check::warn(
             "memory",
-            format!("{missing} facts wait for their embedding"),
-            "they are filled in within a minute; if not, check `docker compose logs gateway`",
+            format!("{missing} facts wait for their vector"),
+            "they are filled in within a minute; if not, see the `search` and `model-channel` checks",
         );
     }
-    Check::pass("memory", "the embedding service answers")
+    Check::pass("memory", "facts are found by words and by meaning")
+}
+
+/// Search (specs/027): the index answers, the vector column is the size
+/// the settings say, and the two models are set; or what is missing and
+/// what that costs.
+pub(super) fn search_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    const ID: &str = "search";
+    let b = match admin_status(ID, secrets, http, "/search/status") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    if b["state"] != "ok" {
+        return Check::fail(
+            ID,
+            "the index is unavailable",
+            "check `docker compose logs gateway postgres`, then `sesh up`",
+        );
+    }
+    let counts = b["counts"].as_array().cloned().unwrap_or_default();
+    let sum = |k: &str| {
+        counts
+            .iter()
+            .map(|c| c[k].as_u64().unwrap_or(0))
+            .sum::<u64>()
+    };
+    let (passages, waiting) = (sum("passages"), sum("waiting"));
+    let dims = b["embed"]["dimensions"].as_u64();
+    let embeds = b["embed"]["configured"] == true && dims.is_some();
+    if embeds && b["column"].as_u64() != dims {
+        return Check::fail(
+            ID,
+            format!(
+                "the index's vectors aren't the size [gateway.search] dimensions says ({})",
+                dims.unwrap_or(0)
+            ),
+            "run `sesh up`: it resizes the column, and passages are embedded again",
+        );
+    }
+    let mut missing = vec![];
+    if !embeds {
+        missing.push("no embedding model (search matches phrases and words, not meaning)");
+    }
+    if b["rerank"]["configured"] != true {
+        missing.push("no reranking model (results come in the combined order)");
+    }
+    if !missing.is_empty() {
+        return Check::warn(
+            ID,
+            missing.join("; "),
+            "name them as sesh-embed and sesh-rerank under [aliases] in sesh.toml, with the embedding model's vector size as dimensions under [gateway.search], then `sesh up`",
+        );
+    }
+    if waiting > 0 {
+        return Check::warn(
+            ID,
+            format!(
+                "{waiting} of {passages} passages wait for a vector; they are found by phrases and words meanwhile"
+            ),
+            "they are embedded in the background; if the number doesn't fall, see the `model-channel` check",
+        );
+    }
+    Check::pass(
+        ID,
+        format!("{passages} passages indexed, matched by phrase, words and meaning, and reranked"),
+    )
 }
 
 /// specs/026 FR-014: the gateway's model channel. Each self-check runs

@@ -4,8 +4,9 @@ use super::*;
 
 const STACK: (&str, &str) = ("SESH_INFERENCE_STACK", "all");
 const STACK_AGENT: &str = "sam-agent";
-/// The image's size cap (specs/025 FR-013, research.md R7).
-const IMAGE_CAP_BYTES: u64 = 2_000_000_000;
+/// The image's size cap (specs/025 FR-013, research.md R7): 2.2 GB since
+/// specs/027 made the embedding model a multilingual one (ADR 0034).
+const IMAGE_CAP_BYTES: u64 = 2_200_000_000;
 /// The time the inference stack's own checks may take (FR-013).
 const CHECKS_CAP: Duration = Duration::from_secs(300);
 /// A 64×64 PNG, red on the left and blue on the right.
@@ -115,8 +116,10 @@ pub(crate) fn inference_stack() {
     assert_eq!(first.len(), 3, "one vector per text");
     assert!(first.iter().all(|v| v.len() == 384), "the declared size");
     let (alike, apart) = (cosine(&first[0], &first[1]), cosine(&first[0], &first[2]));
+    // The multilingual E5 model (specs/027) packs its similarities into
+    // a narrow band: about 0.87 for these two alike, 0.74 apart.
     assert!(
-        alike > apart + 0.2,
+        alike > apart + 0.1,
         "US1: alike {alike:.3}, apart {apart:.3}"
     );
     for run in 1..20 {

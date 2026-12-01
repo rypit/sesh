@@ -387,8 +387,8 @@ pub(crate) fn network_stack() {
     )
     .unwrap();
     stack.sql_in("sesh", "SELECT pg_reload_conf()");
-    // Every service but the embedding service, which came later (specs/011)
-    // and isn't in stub mode: Compose would pull its image even at scale 0.
+    // Every service the fixture lists (sesh's own embedding service,
+    // which came later, is gone again since specs/027).
     let listed = stack.compose(
         &[&fixture("pre-008.compose.yaml")],
         &stub_env,

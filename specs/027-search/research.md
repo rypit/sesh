@@ -197,8 +197,8 @@ policy rows; it brings its descriptor, effects, fakes and the
 
 **Decision.**
 
-- **The fixture set:** a made-up car manual of about 30 pages and 20
-  facts, with 40 questions and the passage each should find: 10 exact
+- **The fixture set** (`crates/sesh-gateway/src/index/fixture/`): a
+  made-up car manual of 23 sections and 20 facts, with 40 questions and the passage each should find: 10 exact
   phrases, 10 codes and names, 15 in other words, 5 in another
   language. Kept in the repository; no household data.
 - **Unit tests** (deterministic stub vectors and a fake reranker): the
@@ -220,7 +220,9 @@ policy rows; it brings its descriptor, effects, fakes and the
 ## R9a. The inference stack for CI
 
 specs/025 (#76) builds a test-only inference stack with tiny embedding,
-reranking and chat models behind the router, before this feature. With
+reranking and chat models behind the router, before this feature. Its
+embedding model is multilingual-e5-small since this feature, so
+`memory_stack` keeps testing recall across languages. With
 it, `search_stack` runs on real vectors and real scores, and the
 fixture set runs in CI against a floor below SC-001: enough to catch a
 broken split, fusion or prefix. It also settles R4's open question

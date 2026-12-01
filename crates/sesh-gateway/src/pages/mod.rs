@@ -30,6 +30,7 @@ mod my_memories;
 mod my_schedules;
 mod policy;
 mod schedules;
+mod search;
 mod status;
 mod tasks;
 
@@ -44,6 +45,7 @@ use my_memories::{memories_act, memories_note, memories_page, memories_state};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
+use search::*;
 use status::*;
 use tasks::*;
 
@@ -111,6 +113,9 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory/forget", post(memory_forget))
         .route("/admin/memory/status", get(memory_status))
         .route("/admin/model/check", get(model_check))
+        .route("/admin/search/status", get(search_status))
+        .route("/admin/search/rebuild", post(search_rebuild))
+        .route("/admin/search/check", post(search_check))
         .route("/admin/memory/profile", post(memory_profile))
         .route("/admin/memory/link", post(memory_link))
         .route("/admin/policy", get(policy_list).post(policy_create))
@@ -311,17 +316,17 @@ mod tests {
         let gw = Arc::new(gateway(Audit::memory(), settings));
         let home = gw
             .memory
-            .insert("ana", "ana-main", "Lives in <b>Tromsø</b> & likes it", None)
+            .insert("ana", "ana-main", "Lives in <b>Tromsø</b> & likes it")
             .await
             .unwrap();
         let milk = gw
             .memory
-            .insert("ana", "ana-main", "Prefers oat milk", None)
+            .insert("ana", "ana-main", "Prefers oat milk")
             .await
             .unwrap();
         let bens = gw
             .memory
-            .insert("ben", "ben-main", "Ben's code word is marigold", None)
+            .insert("ben", "ben-main", "Ben's code word is marigold")
             .await
             .unwrap();
         let now = approvals::now();
@@ -518,7 +523,7 @@ mod tests {
         // specs/024 R5; contracts/pages-and-cli.md, "The note".
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
         gw.memory
-            .insert("ana", "ana-main", "Lives in Tromsø", None)
+            .insert("ana", "ana-main", "Lives in Tromsø")
             .await
             .unwrap();
         assert_eq!(note_text("sesh", 2, 0, 0), "sesh saved 2 memories");
@@ -585,12 +590,12 @@ mod tests {
         let gw = Arc::new(gateway(Audit::memory(), settings));
         let a = gw
             .memory
-            .insert("ana", "ana-main", "Lives in Tromsø", None)
+            .insert("ana", "ana-main", "Lives in Tromsø")
             .await
             .unwrap();
         let b = gw
             .memory
-            .insert("ana", "ana-main", "Prefers oat milk", None)
+            .insert("ana", "ana-main", "Prefers oat milk")
             .await
             .unwrap();
         let url = serve(gw.clone()).await;
@@ -708,12 +713,12 @@ mod tests {
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
         let keep = gw
             .memory
-            .insert("ana", "house", "the bins go out on Tuesday", None)
+            .insert("ana", "house", "the bins go out on Tuesday")
             .await
             .unwrap();
         let gone = gw
             .memory
-            .insert("ana", "house", "the gate code changed", None)
+            .insert("ana", "house", "the gate code changed")
             .await
             .unwrap();
         let url = serve(gw.clone()).await;
@@ -773,9 +778,15 @@ mod tests {
             .json()
             .await
             .unwrap();
+        // No embedding model here: nothing is embedded, so nothing waits
+        // (specs/027: a fact's vector is its passage's, in the index).
         assert_eq!(
-            (st["missing"].as_u64(), st["embed"].as_bool()),
-            (Some(1), Some(false))
+            (
+                st["state"].as_str(),
+                st["missing"].as_u64(),
+                st["embed"].as_bool()
+            ),
+            (Some("ok"), Some(0), Some(false))
         );
         let all: Value = http
             .post(format!("{url}/admin/memory/forget"))

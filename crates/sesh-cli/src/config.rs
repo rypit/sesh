@@ -111,6 +111,11 @@ fn default_admin_port() -> u16 {
     7005
 }
 
+/// The stub's stand-ins for search's models, and their vector size.
+pub const STUB_SEARCH_MODELS: [(&str, &str); 2] =
+    [("sesh-embed", "stub-embed"), ("sesh-rerank", "stub-rerank")];
+pub const STUB_DIMENSIONS: u32 = 384;
+
 impl Config {
     /// A config with one inference server and `agent-main` mapped to `model`.
     pub fn new(base_url: &str, model: &str) -> Self {
@@ -185,10 +190,24 @@ impl Config {
             out.entry(sesh_core::CHANNEL_TEXT_ALIAS.to_string())
                 .or_insert_with(|| main.clone());
         }
+        // In stub mode the stub answers search's two models too, with
+        // made-up but repeatable numbers (specs/027 quickstart.md).
+        if self.inference.base_url == crate::init::STUB_URL {
+            for (alias, model) in STUB_SEARCH_MODELS {
+                out.entry(alias.to_string())
+                    .or_insert_with(|| model.to_string());
+            }
+        }
         out
     }
 
     pub fn validate(&self) -> Result<()> {
+        // specs/027: nothing in sesh knows a model's vector size.
+        if self.aliases.contains_key("sesh-embed") && self.gateway.search.dimensions.is_none() {
+            bail!(
+                "aliases.sesh-embed names an embedding model: set dimensions under [gateway.search] to its vector size"
+            );
+        }
         // Written into ntfy's config: a plain URL, nothing that could end a line or a quote.
         for (key, v, may_be_empty) in [
             ("ntfy.base_url", &self.ntfy.base_url, false),

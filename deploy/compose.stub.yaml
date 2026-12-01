@@ -39,7 +39,7 @@ services:
   # The gateway reaches the stub's fakes. (Its test connectors are a
   # relaxation: compose.relax.yaml.)
   gateway:
-    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-model, gateway-edge, stub]
+    networks: [gateway-db, secrets, notify, chat, search, docs, feeds, gateway-model, gateway-edge, stub]
 
 # Development and CI only (specs/008 research.md R6).
 networks:

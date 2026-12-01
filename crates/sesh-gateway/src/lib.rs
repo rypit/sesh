@@ -14,9 +14,9 @@ pub mod calls;
 pub mod capability;
 pub mod connectors;
 pub mod db;
-pub mod embed;
 pub mod executor;
 pub mod google;
+pub mod index;
 pub mod limits;
 pub mod listen;
 pub mod mcp;
@@ -169,6 +169,8 @@ pub struct Gateway {
     pub browser: browser::Hub,
     /// Memory (specs/011): facts per owner, in the gateway's database.
     pub memory: connectors::memory::Store,
+    /// The index (specs/027): everything a person has that can be found.
+    pub index: index::Index,
     /// Standing rules (specs/015), in the gateway's database.
     pub rules: policy::Rules,
     /// Requests just asked, by agent (specs/015 R6): the chat relay adds

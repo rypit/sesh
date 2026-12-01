@@ -277,11 +277,18 @@ pub(crate) fn ops_stack() {
 
     // SC-001: everything is back.
     let mut bot = Mcp::connect(&stack.token(OPS_AGENT)).expect("the agent's token still works");
+    // Recall runs on the index (specs/027 FR-017): finding the fact shows
+    // the index came back with the gateway's database.
     assert!(
         recall(&mut bot, "where is the spare key")
             .iter()
             .any(|f| f == fact),
         "the memory"
+    );
+    assert_ne!(
+        stack.sql("SELECT count(*) FROM index_items WHERE kind = 'memory'"),
+        "0",
+        "the index"
     );
     assert!(
         stack

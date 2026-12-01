@@ -1,20 +1,14 @@
 //! The `memory` connector (specs/011, ADR 0015): facts agents save, kept
 //! in the gateway's own database, one owner each (from the token, never
-//! the arguments), found again by meaning and by words together.
+//! the arguments). Each fact is also an item in the index (specs/027),
+//! where recall finds it by phrase, words and meaning.
 
 use crate::Gateway;
-use crate::embed::{self, Embedder, Kind};
 use crate::owners::Scope;
 use serde_json::{Value, json};
 use sesh_core::ConnectorDescriptor;
 use sesh_core::util::Locked;
-use std::collections::HashMap;
 use std::sync::Mutex;
-
-/// How many candidates each search contributes to the fusion.
-const CANDIDATES: usize = 20;
-/// Reciprocal rank fusion's constant.
-const RRF_K: f64 = 60.0;
 
 pub fn descriptor() -> ConnectorDescriptor {
     let s = |min: u64, max: u64| json!({"type": "string", "minLength": min, "maxLength": max});
@@ -74,7 +68,6 @@ pub struct Fact {
     pub owner: String,
     pub agent: String,
     pub fact: String,
-    pub embedding: Option<Vec<f32>>,
     pub updated: String,
     /// Part of its owner's profile: sent on every turn (specs/024).
     pub profile: bool,
@@ -92,28 +85,6 @@ pub enum Marked {
     NoSuchFact,
 }
 
-/// Fuses ranked candidate lists (by meaning, by words) into one ranking
-/// by reciprocal rank fusion (research.md R2). Ids only.
-pub fn fuse(lists: &[Vec<String>], limit: usize) -> Vec<String> {
-    let mut score: HashMap<&str, f64> = HashMap::new();
-    let mut first: Vec<&str> = vec![];
-    for list in lists {
-        for (rank, id) in list.iter().enumerate() {
-            if !score.contains_key(id.as_str()) {
-                first.push(id);
-            }
-            *score.entry(id).or_default() += 1.0 / (RRF_K + rank as f64 + 1.0);
-        }
-    }
-    let mut ids = first;
-    ids.sort_by(|a, b| {
-        score[b]
-            .partial_cmp(&score[a])
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    ids.into_iter().take(limit).map(String::from).collect()
-}
-
 fn normalised(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
@@ -128,29 +99,6 @@ fn words(s: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 1)
         .map(String::from)
-        .collect()
-}
-
-/// Words long enough to mean something for the any-word fallback (no
-/// "the", "is", "do": the `simple` configuration keeps every word).
-fn content_words(s: &str) -> Vec<String> {
-    words(s)
-        .into_iter()
-        .filter(|w| w.chars().count() >= 4)
-        .collect()
-}
-
-/// The ids, best first, of the meaning matches within `margin` of the best
-/// one: E5 scores related and unrelated text close together (0.68–0.80
-/// unrelated, 0.77–0.94 related), so a weak match behind a strong one is
-/// dropped (research.md R2).
-fn near_best(mut scored: Vec<(f64, String)>, margin: f64) -> Vec<String> {
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let best = scored.first().map(|x| x.0).unwrap_or(0.0);
-    scored
-        .into_iter()
-        .filter(|(c, _)| *c >= best - margin)
-        .map(|(_, id)| id)
         .collect()
 }
 
@@ -222,62 +170,71 @@ impl Store {
         }
     }
 
-    /// The owner's fact to replace with `fact`, if one restates it.
-    pub async fn duplicate_of(
-        &self,
-        owner: &str,
-        fact: &str,
-        embedding: Option<&[f32]>,
-        threshold: f64,
-    ) -> Result<Option<String>, String> {
+    /// The owner's fact that says the same as `fact`, letter case, spacing
+    /// and a final full stop aside.
+    pub async fn same_text(&self, owner: &str, fact: &str) -> Result<Option<String>, String> {
         let norm = normalised(fact);
         match self {
             Store::Memory { facts } => Ok(facts
                 .locked()
                 .iter()
                 .filter(|f| f.owner == owner)
-                .find(|f| {
-                    normalised(&f.fact) == norm
-                        || (restates(fact, &f.fact)
-                            && matches!((embedding, &f.embedding), (Some(a), Some(b)) if embed::cosine(a, b) as f64 >= threshold))
-                })
+                .find(|f| normalised(&f.fact) == norm)
                 .map(|f| f.id.clone())),
             Store::Postgres { db } => {
-                let lit = embedding.map(embed::literal);
                 Self::with_client(db, async |c| {
-                    if let Some(r) = c
-                        .query_opt(
-                            "SELECT id::text FROM memories WHERE owner = $1 AND lower(regexp_replace(rtrim(fact, '.!'), '\\s+', ' ', 'g')) = $2 ORDER BY updated_at DESC LIMIT 1",
-                            &[&owner, &norm],
-                        )
-                        .await?
-                    {
-                        return Ok(Some(r.get::<_, String>(0)));
-                    }
-                    let Some(l) = &lit else { return Ok(None) };
-                    let near = c
-                        .query(
-                            "SELECT id::text, fact FROM memories WHERE owner = $1 AND embedding IS NOT NULL AND 1 - (embedding <=> $2::text::vector) >= $3 ORDER BY embedding <=> $2::text::vector LIMIT 5",
-                            &[&owner, l, &threshold],
-                        )
-                        .await?;
-                    Ok(near
-                        .iter()
-                        .find(|r| restates(fact, r.get::<_, &str>(1)))
-                        .map(|r| r.get::<_, String>(0)))
+                    Ok(c.query_opt(
+                        "SELECT id::text FROM memories WHERE owner = $1 AND lower(regexp_replace(rtrim(fact, '.!'), '\\s+', ' ', 'g')) = $2 ORDER BY updated_at DESC LIMIT 1",
+                        &[&owner, &norm],
+                    )
+                    .await?
+                    .map(|r| r.get::<_, String>(0)))
                 })
                 .await
             }
         }
     }
 
-    pub async fn insert(
-        &self,
-        owner: &str,
-        agent: &str,
-        fact: &str,
-        embedding: Option<&[f32]>,
-    ) -> Result<String, String> {
+    /// The owner's facts with these ids, in the order given; an id that
+    /// is no fact of theirs is left out.
+    pub async fn by_ids(&self, owner: &str, ids: &[String]) -> Result<Vec<Fact>, String> {
+        let all = match self {
+            Store::Memory { facts } => facts
+                .locked()
+                .iter()
+                .filter(|f| f.owner == owner && ids.contains(&f.id))
+                .cloned()
+                .collect::<Vec<_>>(),
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let rows = c
+                        .query(
+                            "SELECT id::text, owner, agent, fact, to_char(updated_at, 'YYYY-MM-DD'), profile FROM memories WHERE owner = $1 AND id::text = ANY($2)",
+                            &[&owner, &ids],
+                        )
+                        .await?;
+                    Ok(rows
+                        .iter()
+                        .map(|r| Fact {
+                            id: r.get(0),
+                            owner: r.get(1),
+                            agent: r.get(2),
+                            fact: r.get(3),
+                            updated: r.get(4),
+                            profile: r.get(5),
+                        })
+                        .collect())
+                })
+                .await?
+            }
+        };
+        Ok(ids
+            .iter()
+            .filter_map(|id| all.iter().find(|f| &f.id == id).cloned())
+            .collect())
+    }
+
+    pub async fn insert(&self, owner: &str, agent: &str, fact: &str) -> Result<String, String> {
         match self {
             Store::Memory { facts } => {
                 let id = uuid_v4();
@@ -286,19 +243,19 @@ impl Store {
                     owner: owner.into(),
                     agent: agent.into(),
                     fact: fact.into(),
-                    embedding: embedding.map(<[f32]>::to_vec),
                     updated: now_text(),
                     profile: false,
                 });
                 Ok(id)
             }
             Store::Postgres { db } => {
-                let lit = embedding.map(embed::literal);
+                // `memories.embedding` is no longer written: a fact's
+                // vector is its passage's, in the index (specs/027 R6).
                 Self::with_client(db, async |c| {
                     let r = c
                         .query_one(
-                            "INSERT INTO memories (owner, agent, fact, embedding) VALUES ($1, $2, $3, $4::text::vector) RETURNING id::text",
-                            &[&owner, &agent, &fact, &lit],
+                            "INSERT INTO memories (owner, agent, fact) VALUES ($1, $2, $3) RETURNING id::text",
+                            &[&owner, &agent, &fact],
                         )
                         .await?;
                     Ok(r.get(0))
@@ -308,29 +265,21 @@ impl Store {
         }
     }
 
-    pub async fn update(
-        &self,
-        id: &str,
-        agent: &str,
-        fact: &str,
-        embedding: Option<&[f32]>,
-    ) -> Result<(), String> {
+    pub async fn update(&self, id: &str, agent: &str, fact: &str) -> Result<(), String> {
         match self {
             Store::Memory { facts } => {
                 if let Some(f) = facts.locked().iter_mut().find(|f| f.id == id) {
                     f.fact = fact.into();
                     f.agent = agent.into();
-                    f.embedding = embedding.map(<[f32]>::to_vec);
                     f.updated = now_text();
                 }
                 Ok(())
             }
             Store::Postgres { db } => {
-                let lit = embedding.map(embed::literal);
                 Self::with_client(db, async |c| {
                     c.execute(
-                        "UPDATE memories SET fact = $2, agent = $3, embedding = $4::text::vector, updated_at = now() WHERE id = $1::text::uuid",
-                        &[&id, &fact, &agent, &lit],
+                        "UPDATE memories SET fact = $2, agent = $3, embedding = NULL, updated_at = now() WHERE id = $1::text::uuid",
+                        &[&id, &fact, &agent],
                     )
                     .await?;
                     Ok(())
@@ -338,154 +287,6 @@ impl Store {
                 .await
             }
         }
-    }
-
-    /// The best matches among `owners`' facts: candidates by meaning (if
-    /// there is a query vector) and by words, fused.
-    pub async fn search(
-        &self,
-        owners: &[String],
-        query: &str,
-        embedding: Option<&[f32]>,
-        limit: usize,
-        min_similarity: f64,
-        margin: f64,
-    ) -> Result<Vec<Fact>, String> {
-        self.search_with(
-            owners,
-            query,
-            embedding,
-            limit,
-            min_similarity,
-            margin,
-            false,
-        )
-        .await
-    }
-
-    /// [`Store::search`]; with `beyond_profile`, profile facts are left
-    /// out of the candidates, before the limit (specs/024 FR-027).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn search_with(
-        &self,
-        owners: &[String],
-        query: &str,
-        embedding: Option<&[f32]>,
-        limit: usize,
-        min_similarity: f64,
-        margin: f64,
-        beyond_profile: bool,
-    ) -> Result<Vec<Fact>, String> {
-        let (by_meaning, by_words, rows): (Vec<String>, Vec<String>, Vec<Fact>) = match self {
-            Store::Memory { facts } => {
-                let all: Vec<Fact> = facts
-                    .locked()
-                    .iter()
-                    .filter(|f| owners.contains(&f.owner) && !(beyond_profile && f.profile))
-                    .cloned()
-                    .collect();
-                let mut m: Vec<(f32, String)> = match embedding {
-                    Some(q) => all
-                        .iter()
-                        .filter_map(|f| {
-                            Some((embed::cosine(q, f.embedding.as_deref()?), f.id.clone()))
-                        })
-                        .filter(|(c, _)| f64::from(*c) >= min_similarity)
-                        .collect(),
-                    None => vec![],
-                };
-                m.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-                let m = near_best(
-                    m.into_iter().map(|(c, id)| (f64::from(c), id)).collect(),
-                    margin,
-                );
-                let qw = content_words(query);
-                let mut w: Vec<(usize, String)> = all
-                    .iter()
-                    .map(|f| {
-                        let fw = content_words(&f.fact);
-                        (qw.iter().filter(|x| fw.contains(x)).count(), f.id.clone())
-                    })
-                    .filter(|(n, _)| *n > 0)
-                    .collect();
-                w.sort_by_key(|b| std::cmp::Reverse(b.0));
-                (
-                    m.into_iter().take(CANDIDATES).collect(),
-                    w.into_iter().take(CANDIDATES).map(|x| x.1).collect(),
-                    all,
-                )
-            }
-            Store::Postgres { db } => {
-                let lit = embedding.map(embed::literal);
-                let owners = owners.to_vec();
-                Self::with_client(db, async |c| {
-                    let mut scored = vec![];
-                    if let Some(l) = &lit {
-                        for r in c
-                            .query(
-                                "SELECT id::text, 1 - (embedding <=> $2::text::vector) FROM memories WHERE owner = ANY($1) AND NOT (profile AND $4) AND embedding IS NOT NULL AND 1 - (embedding <=> $2::text::vector) >= $3 ORDER BY embedding <=> $2::text::vector LIMIT 20",
-                                &[&owners, l, &min_similarity, &beyond_profile],
-                            )
-                            .await?
-                        {
-                            scored.push((r.get::<_, f64>(1), r.get::<_, String>(0)));
-                        }
-                    }
-                    let by_meaning = near_best(scored, margin);
-                    let mut by_words = vec![];
-                    for r in c
-                        .query(
-                            "SELECT id::text FROM memories WHERE owner = ANY($1) AND NOT (profile AND $3) AND tsv @@ plainto_tsquery('simple', $2) ORDER BY ts_rank(tsv, plainto_tsquery('simple', $2)) DESC LIMIT 20",
-                            &[&owners, &query, &beyond_profile],
-                        )
-                        .await?
-                    {
-                        by_words.push(r.get::<_, String>(0));
-                    }
-                    // Word queries need every word; fall back to any word.
-                    if by_words.is_empty() {
-                        let any = content_words(query).join(" | ");
-                        if !any.is_empty() {
-                            for r in c
-                                .query(
-                                    "SELECT id::text FROM memories WHERE owner = ANY($1) AND NOT (profile AND $3) AND tsv @@ to_tsquery('simple', $2) ORDER BY ts_rank(tsv, to_tsquery('simple', $2)) DESC LIMIT 20",
-                                    &[&owners, &any, &beyond_profile],
-                                )
-                                .await?
-                            {
-                                by_words.push(r.get::<_, String>(0));
-                            }
-                        }
-                    }
-                    let ids: Vec<String> = by_meaning.iter().chain(by_words.iter()).cloned().collect();
-                    let mut rows = vec![];
-                    for r in c
-                        .query(
-                            "SELECT id::text, owner, agent, fact, to_char(updated_at, 'YYYY-MM-DD'), profile FROM memories WHERE id::text = ANY($1)",
-                            &[&ids],
-                        )
-                        .await?
-                    {
-                        rows.push(Fact {
-                            id: r.get(0),
-                            owner: r.get(1),
-                            agent: r.get(2),
-                            fact: r.get(3),
-                            embedding: None,
-                            updated: r.get(4),
-                            profile: r.get(5),
-                        });
-                    }
-                    Ok((by_meaning, by_words, rows))
-                })
-                .await?
-            }
-        };
-        let order = fuse(&[by_meaning, by_words], limit);
-        Ok(order
-            .iter()
-            .filter_map(|id| rows.iter().find(|f| &f.id == id).cloned())
-            .collect())
     }
 
     /// The owner's profile, oldest first (specs/024 FR-025).
@@ -512,7 +313,6 @@ impl Store {
                             owner: r.get(1),
                             agent: r.get(2),
                             fact: r.get(3),
-                            embedding: None,
                             updated: r.get(4),
                             profile: r.get(5),
                         })
@@ -623,6 +423,35 @@ impl Store {
         }
     }
 
+    /// Every fact of every owner, for bringing the index in step.
+    pub async fn every(&self) -> Result<Vec<Fact>, String> {
+        match self {
+            Store::Memory { facts } => Ok(facts.locked().clone()),
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let rows = c
+                        .query(
+                            "SELECT id::text, owner, agent, fact, to_char(updated_at, 'YYYY-MM-DD'), profile FROM memories",
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows
+                        .iter()
+                        .map(|r| Fact {
+                            id: r.get(0),
+                            owner: r.get(1),
+                            agent: r.get(2),
+                            fact: r.get(3),
+                            updated: r.get(4),
+                            profile: r.get(5),
+                        })
+                        .collect())
+                })
+                .await
+            }
+        }
+    }
+
     /// The owner's facts, newest first (operator: `sesh memory list`).
     pub async fn list(&self, owner: &str, limit: i64) -> Result<Vec<Fact>, String> {
         match self {
@@ -652,7 +481,6 @@ impl Store {
                             owner: r.get(1),
                             agent: r.get(2),
                             fact: r.get(3),
-                            embedding: None,
                             updated: r.get(4),
                             profile: r.get(5),
                         })
@@ -681,54 +509,6 @@ impl Store {
             }
         }
     }
-
-    /// Facts saved while the embedding service was down (FR-009).
-    pub async fn missing_embeddings(&self, limit: i64) -> Result<Vec<(String, String)>, String> {
-        match self {
-            Store::Memory { facts } => Ok(facts
-                .locked()
-                .iter()
-                .filter(|f| f.embedding.is_none())
-                .take(limit as usize)
-                .map(|f| (f.id.clone(), f.fact.clone()))
-                .collect()),
-            Store::Postgres { db } => {
-                Self::with_client(db, async |c| {
-                    let rows = c
-                        .query(
-                            "SELECT id::text, fact FROM memories WHERE embedding IS NULL ORDER BY created_at LIMIT $1",
-                            &[&limit],
-                        )
-                        .await?;
-                    Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
-                })
-                .await
-            }
-        }
-    }
-
-    pub async fn set_embedding(&self, id: &str, v: &[f32]) -> Result<(), String> {
-        match self {
-            Store::Memory { facts } => {
-                if let Some(f) = facts.locked().iter_mut().find(|f| f.id == id) {
-                    f.embedding = Some(v.to_vec());
-                }
-                Ok(())
-            }
-            Store::Postgres { db } => {
-                let lit = embed::literal(v);
-                Self::with_client(db, async |c| {
-                    c.execute(
-                        "UPDATE memories SET embedding = $2::text::vector WHERE id::text = $1",
-                        &[&id, &lit],
-                    )
-                    .await?;
-                    Ok(())
-                })
-                .await
-            }
-        }
-    }
 }
 
 fn uuid_v4() -> String {
@@ -752,6 +532,160 @@ fn now_text() -> String {
     format!("day {}", secs / 86_400)
 }
 
+/// A fact's item in the index (specs/027 research.md R6): the fact is the
+/// passage, and its profile mark is a short field.
+async fn index_fact(gw: &Gateway, f: &Fact) -> Result<(), String> {
+    gw.index
+        .put(
+            &gw.settings.search,
+            crate::index::Put {
+                owner: &f.owner,
+                kind: crate::index::kinds::MEMORY.name,
+                r#ref: &f.id,
+                title: "",
+                fields: json!({"profile": f.profile}),
+                body: &f.fact,
+                ttl: None,
+            },
+            crate::approvals::now(),
+        )
+        .await
+}
+
+/// Puts the owner's fact `id` in the index as it now is, or takes it out
+/// if it is gone. A failure is left to [`mirror_all`].
+async fn mirror(gw: &Gateway, owner: &str, id: &str) {
+    let kind = crate::index::kinds::MEMORY.name;
+    let Ok(mut found) = gw.memory.by_ids(owner, &[id.to_string()]).await else {
+        return;
+    };
+    let fact = found.pop();
+    let _ = match fact {
+        Some(f) => index_fact(gw, &f).await,
+        None => gw.index.remove(owner, kind, id).await.map(|_| ()),
+    };
+}
+
+/// Brings the index in step with the facts: adds what is missing or
+/// changed, removes what no fact stands behind. How many it changed.
+pub async fn mirror_all(gw: &Gateway) -> Result<usize, String> {
+    let kind = crate::index::kinds::MEMORY.name;
+    let facts = gw.memory.every().await?;
+    let indexed = gw.index.bodies(kind).await?;
+    let mut changed = 0;
+    for f in &facts {
+        let same = indexed.iter().any(|(owner, r, fields, text)| {
+            *owner == f.owner
+                && *r == f.id
+                && text == f.fact.trim()
+                && fields["profile"] == Value::Bool(f.profile)
+        });
+        if !same {
+            index_fact(gw, f).await?;
+            changed += 1;
+        }
+    }
+    for (owner, r, ..) in &indexed {
+        if !facts.iter().any(|f| f.owner == *owner && f.id == *r) {
+            gw.index.remove(owner, kind, r).await?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Forgets the owner's fact `id`, in memory and in the index; whether
+/// there was one.
+pub async fn forget(gw: &Gateway, owner: &str, id: &str) -> Result<bool, String> {
+    let gone = gw
+        .memory
+        .forget(std::slice::from_ref(&owner.to_string()), id)
+        .await?;
+    if gone {
+        mirror(gw, owner, id).await;
+    }
+    Ok(gone)
+}
+
+/// Forgets all of an owner's facts, in memory and in the index.
+pub async fn forget_all(gw: &Gateway, owner: &str) -> Result<u64, String> {
+    let n = gw.memory.forget_all(owner).await?;
+    let _ = gw
+        .index
+        .remove_all(owner, Some(crate::index::kinds::MEMORY.name))
+        .await;
+    Ok(n)
+}
+
+/// Sets or clears the owner's fact's profile mark, within the profile's
+/// bound, and tells the index.
+pub async fn set_profile(gw: &Gateway, owner: &str, id: &str, on: bool) -> Result<Marked, String> {
+    let s = &gw.settings.memory;
+    let m = gw
+        .memory
+        .set_profile(owner, id, on, s.profile_max_facts, s.profile_max_chars)
+        .await?;
+    if m == Marked::Done {
+        mirror(gw, owner, id).await;
+    }
+    Ok(m)
+}
+
+/// A recall's question has no phrases: quotes in it are only characters.
+fn words_only(query: &str) -> String {
+    query.replace(['"', '“', '”', '„', '«', '»'], " ")
+}
+
+/// A vector already in hand, as a search's models.
+struct Given<'a>(&'a [f32]);
+
+#[async_trait::async_trait]
+impl crate::index::Models for Given<'_> {
+    async fn embed_query(&self, _: &str) -> Option<Vec<f32>> {
+        Some(self.0.to_vec())
+    }
+    async fn rerank(&self, _: &str, _: &[String]) -> Option<Vec<f32>> {
+        None
+    }
+}
+
+/// The owner's fact that `fact` restates: close in meaning (at least
+/// `dedup_similarity`) and sharing most of its words. Closeness alone
+/// never merges two facts: a false merge loses one.
+async fn restated(
+    gw: &Gateway,
+    owner: &str,
+    fact: &str,
+    v: Option<&[f32]>,
+) -> Result<Option<String>, String> {
+    let Some(v) = v else { return Ok(None) };
+    let o = crate::index::Options {
+        kind: Some(crate::index::kinds::MEMORY.name),
+        item: None,
+        limit: 5,
+        rerank: false,
+        min_similarity: gw.settings.memory.dedup_similarity,
+        margin: None,
+        without: None,
+    };
+    let found = gw
+        .index
+        .search(
+            &gw.settings.search,
+            owner,
+            &words_only(fact),
+            &o,
+            &Given(v),
+            crate::approvals::now(),
+        )
+        .await?;
+    Ok(found
+        .hits
+        .into_iter()
+        .find(|h| h.matched.meaning && restates(fact, h.passage.as_data()))
+        .map(|h| h.r#ref))
+}
+
 /// Runs one `memory` method.
 pub async fn call(
     gw: &Gateway,
@@ -761,7 +695,6 @@ pub async fn call(
     args: &Value,
 ) -> Result<Value, String> {
     let s = &gw.settings.memory;
-    let embedder = Embedder::new(&s.embed_url);
     match method {
         "remember" => {
             let fact = args["fact"].as_str().unwrap_or("").trim();
@@ -770,24 +703,24 @@ pub async fn call(
             }
             let owner = scope.owner.clone();
             let want_profile = args["profile"].as_bool().unwrap_or(false);
-            let v = embedder.embed(Kind::Passage, fact).await.ok();
+            // The fact's vector, if the embedding model answers; without
+            // it only the same text is a restatement.
+            let v = crate::index::models::embed_now(gw, &owner, fact).await;
             let store = &gw.memory;
-            let (id, change) = match store
-                .duplicate_of(&owner, fact, v.as_deref(), s.dedup_similarity)
-                .await?
-            {
+            let old = match store.same_text(&owner, fact).await? {
+                Some(id) => Some(id),
+                None => restated(gw, &owner, fact, v.as_deref()).await?,
+            };
+            let (id, change) = match old {
                 Some(id) => {
-                    store.update(&id, agent, fact, v.as_deref()).await?;
+                    store.update(&id, agent, fact).await?;
                     (id, Change::Updated)
                 }
                 None => {
                     if store.count(&owner).await? >= s.max_facts {
                         return Err(format!("you have {} facts; forget some first", s.max_facts));
                     }
-                    (
-                        store.insert(&owner, agent, fact, v.as_deref()).await?,
-                        Change::Added,
-                    )
+                    (store.insert(&owner, agent, fact).await?, Change::Added)
                 }
             };
             let _ = gw.remembered.send((agent.to_string(), change));
@@ -818,26 +751,46 @@ pub async fn call(
             } else {
                 out["profile"] = json!(false);
             }
+            mirror(gw, &owner, &id).await;
+            // The vector made for the comparison is the passage's: recall
+            // finds the fact by meaning at once.
+            if let (Some(v), Some(tag)) = (&v, gw.settings.search.embed_tag()) {
+                let kind = crate::index::kinds::MEMORY.name;
+                let _ = gw.index.set_vector_of(&owner, kind, &id, v, &tag).await;
+            }
             Ok(out)
         }
         "recall" => {
             let query = args["query"].as_str().unwrap_or("");
             let limit = args["limit"].as_u64().unwrap_or(5).clamp(1, 20) as usize;
-            let owners = std::slice::from_ref(&scope.owner);
             let beyond = args["beyond_profile"].as_bool().unwrap_or(false);
-            let v = embedder.embed(Kind::Query, query).await.ok();
+            // Recall runs on the index (specs/027 R6), without the
+            // reranker: it runs before every turn.
+            let o = crate::index::Options {
+                kind: Some(crate::index::kinds::MEMORY.name),
+                item: None,
+                limit,
+                rerank: false,
+                min_similarity: s.min_similarity,
+                margin: Some(s.similarity_margin),
+                without: beyond.then_some("profile"),
+            };
+            let models = crate::index::models::of(gw, &scope.owner);
             let found = gw
-                .memory
-                .search_with(
-                    owners,
-                    query,
-                    v.as_deref(),
-                    limit,
-                    s.min_similarity,
-                    s.similarity_margin,
-                    beyond,
+                .index
+                .search(
+                    &gw.settings.search,
+                    &scope.owner,
+                    &words_only(query),
+                    &o,
+                    &models,
+                    crate::approvals::now(),
                 )
                 .await?;
+            let ids: Vec<String> = found.hits.into_iter().map(|h| h.r#ref).collect();
+            // The facts themselves come from memory: one that was
+            // forgotten is never recalled, whatever the index holds.
+            let found = gw.memory.by_ids(&scope.owner, &ids).await?;
             Ok(json!(
                 found
                     .iter()
@@ -861,11 +814,7 @@ pub async fn call(
         )),
         "forget" => {
             let id = args["id"].as_str().unwrap_or("");
-            if gw
-                .memory
-                .forget(std::slice::from_ref(&scope.owner), id)
-                .await?
-            {
+            if forget(gw, &scope.owner, id).await? {
                 let _ = gw.remembered.send((agent.to_string(), Change::Forgotten));
                 Ok(json!({"forgotten": true}))
             } else {
@@ -876,23 +825,12 @@ pub async fn call(
     }
 }
 
-/// Fills in embeddings missing because the service was down (FR-009),
-/// every minute.
+/// Keeps the index in step with the facts: at start, then every ten
+/// minutes. (The index's own worker embeds what waits.)
 pub async fn backfill(gw: std::sync::Arc<Gateway>) {
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        let embedder = Embedder::new(&gw.settings.memory.embed_url);
-        let Ok(rows) = gw.memory.missing_embeddings(100).await else {
-            continue;
-        };
-        for (id, fact) in rows {
-            match embedder.embed(Kind::Passage, &fact).await {
-                Ok(v) => {
-                    let _ = gw.memory.set_embedding(&id, &v).await;
-                }
-                Err(_) => break,
-            }
-        }
+        let _ = mirror_all(&gw).await;
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
     }
 }
 
@@ -936,119 +874,56 @@ impl super::Connector for Memory {
 mod tests {
     use super::*;
 
-    fn vec_for(seed: u8) -> Vec<f32> {
-        let mut v = vec![0.0f32; embed::DIMENSIONS];
-        v[seed as usize] = 1.0;
-        v
-    }
-
-    #[test]
-    fn fusion_favours_what_both_searches_found() {
-        let m = vec!["a".to_string(), "b".into(), "c".into()];
-        let w = vec!["c".to_string(), "d".into()];
-        let r = fuse(&[m, w], 3);
-        assert_eq!(r[0], "c", "found by both: {r:?}");
-        assert_eq!(r.len(), 3);
-        assert_eq!(
-            fuse(&[vec![], vec!["x".into()]], 5),
-            vec!["x"],
-            "words alone still work"
-        );
-    }
-
     #[tokio::test]
-    async fn the_store_keeps_owners_apart_dedups_and_forgets_only_its_own() {
+    async fn the_store_keeps_owners_apart_and_forgets_only_its_own() {
         let s = Store::memory();
         let a = s
-            .insert(
-                "ana",
-                "ana-bot",
-                "Kari's birthday is 3 May",
-                Some(&vec_for(1)),
-            )
+            .insert("ana", "ana-bot", "Kari's birthday is 3 May")
             .await
             .unwrap();
-        s.insert(
-            "ben",
-            "ben-bot",
-            "Ben's code word is marigold",
-            Some(&vec_for(2)),
-        )
-        .await
-        .unwrap();
-        s.insert(
-            "cy",
-            "cy-bot",
-            "The bins go out on Tuesdays",
-            Some(&vec_for(3)),
-        )
-        .await
-        .unwrap();
+        s.insert("ben", "ben-bot", "Ben's code word is marigold")
+            .await
+            .unwrap();
         let ana = vec!["ana".to_string()];
-        let r = s
-            .search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8, 0.05)
-            .await
-            .unwrap();
-        assert_eq!(r.len(), 1);
-        assert_eq!(r[0].id, a);
-        let r = s
-            .search(&ana, "marigold code word", Some(&vec_for(2)), 5, 0.8, 0.05)
-            .await
-            .unwrap();
-        assert!(r.iter().all(|f| f.owner == "ana"), "never ben's: {r:?}");
-        let both = vec!["ana".to_string(), "cy".into()];
-        let r = s
-            .search(&both, "bins tuesdays", None, 5, 0.8, 0.05)
-            .await
-            .unwrap();
+        // The same text, letter case and a full stop aside, is the same fact.
         assert_eq!(
-            r[0].fact, "The bins go out on Tuesdays",
-            "words alone, no embedding"
-        );
-        // Nothing close in meaning and no shared word: nothing, rather
-        // than the nearest unrelated fact (every turn's recall).
-        let r = s
-            .search(&both, "quantum", Some(&vec_for(9)), 5, 0.8, 0.05)
-            .await
-            .unwrap();
-        assert!(r.is_empty(), "unrelated facts recalled: {r:?}");
-        // A restatement is found as a duplicate (text or close vector).
-        assert_eq!(
-            s.duplicate_of("ana", "kari's birthday is 3 May.", None, 0.92)
+            s.same_text("ana", "kari's  birthday is 3 May.")
                 .await
                 .unwrap(),
             Some(a.clone())
         );
         assert_eq!(
-            s.duplicate_of(
-                "ana",
-                "Kari's birthday is on 3 May",
-                Some(&vec_for(1)),
-                0.92
-            )
-            .await
-            .unwrap(),
-            Some(a.clone()),
-            "close in meaning and in words"
-        );
-        assert_eq!(
-            s.duplicate_of(
-                "ana",
-                "The car is due for its service",
-                Some(&vec_for(1)),
-                0.92
-            )
-            .await
-            .unwrap(),
-            None,
-            "close in meaning alone never merges"
-        );
-        assert_eq!(
-            s.duplicate_of("ben", "Kari's birthday is 3 May", None, 0.92)
+            s.same_text("ana", "Kari's birthday is on 3 May")
                 .await
                 .unwrap(),
             None
         );
+        assert_eq!(
+            s.same_text("ben", "Kari's birthday is 3 May")
+                .await
+                .unwrap(),
+            None
+        );
+        // Facts by id are the owner's only, in the order asked.
+        let b = s
+            .insert("ana", "ana-bot", "The bins go out on Tuesdays")
+            .await
+            .unwrap();
+        let got = s
+            .by_ids("ana", &[b.clone(), "no-such".into(), a.clone()])
+            .await
+            .unwrap();
+        assert_eq!(
+            got.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+            vec![b.clone(), a.clone()]
+        );
+        assert!(
+            s.by_ids("ben", std::slice::from_ref(&a))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.forget(&ana, &b).await.unwrap());
         // specs/024: the profile. A mark is the owner's alone.
         let lim = (2u32, 60usize);
         let set = async |owner: &str, id: &str, on: bool| {
@@ -1072,32 +947,18 @@ mod tests {
         );
         assert!(s.list("ana", 10).await.unwrap().iter().any(|f| f.profile));
         // An update keeps the mark.
-        s.update(&a, "bot", "Kari's birthday is 3 May", Some(&vec_for(1)))
+        s.update(&a, "bot", "Kari's birthday is 3 May")
             .await
             .unwrap();
         assert!(s.profile("ana").await.unwrap()[0].profile);
-        // Recall beyond the profile leaves it out, before the limit.
-        let r = s
-            .search_with(&ana, "kari birthday", Some(&vec_for(1)), 5, 0.8, 0.05, true)
-            .await
-            .unwrap();
-        assert!(r.iter().all(|f| f.id != a), "{r:?}");
-        let r = s
-            .search(&ana, "kari birthday", Some(&vec_for(1)), 5, 0.8, 0.05)
-            .await
-            .unwrap();
-        assert!(
-            r.iter().any(|f| f.id == a && f.profile),
-            "plain recall has it"
-        );
         // The bound: characters first (24 + 27 fit in 60, a third doesn't),
         // then the count.
         let bins = s
-            .insert("ana", "bot", "Ana takes the bins out", None)
+            .insert("ana", "bot", "Ana takes the bins out")
             .await
             .unwrap();
         assert_eq!(set("ana", &bins, true).await, Marked::Done);
-        let c = s.insert("ana", "bot", "Short", None).await.unwrap();
+        let c = s.insert("ana", "bot", "Short").await.unwrap();
         assert_eq!(
             set("ana", &c, true).await,
             Marked::Full,
@@ -1112,7 +973,7 @@ mod tests {
         );
         // Taking one out, or forgetting it, frees its place.
         assert_eq!(set("ana", &bins, false).await, Marked::Done);
-        let long = s.insert("ana", "bot", &"x".repeat(40), None).await.unwrap();
+        let long = s.insert("ana", "bot", &"x".repeat(40)).await.unwrap();
         assert_eq!(
             set("ana", &long, true).await,
             Marked::Full,
@@ -1133,32 +994,199 @@ mod tests {
             .map(|f| f.id.clone())
             .collect();
         assert_eq!(order, vec![a.clone(), bins.clone()]);
-        assert_eq!(set("ana", &bins, false).await, Marked::Done);
-
         // Forget only within one's own owners.
         assert!(!s.forget(&["ben".to_string()], &a).await.unwrap());
         assert!(s.forget(&ana, &a).await.unwrap());
-        assert!(
-            s.search(&ana, "birthday", Some(&vec_for(1)), 5, 0.8, 0.05)
-                .await
-                .unwrap()
-                .is_empty()
-        );
         assert_eq!(s.forget_all("ben").await.unwrap(), 1);
     }
 
-    #[test]
-    fn weak_matches_behind_a_strong_one_are_dropped() {
-        let ids = near_best(
-            vec![(0.766, "b".into()), (0.788, "a".into()), (0.70, "c".into())],
-            0.05,
+    /// A gateway whose channel embeds through a fake router that answers
+    /// each text with a vector of its own making.
+    async fn embedding_gw(vectors: fn(&str) -> [f32; 3]) -> std::sync::Arc<Gateway> {
+        use axum::{Json, Router, routing::post};
+        let app = Router::new().route(
+            "/v1/embeddings",
+            post(move |Json(b): Json<Value>| async move {
+                let data: Vec<Value> = b["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| json!({"embedding": vectors(t.as_str().unwrap())}))
+                    .collect();
+                Json(json!({"data": data}))
+            }),
         );
-        assert_eq!(ids, vec!["a".to_string(), "b".into()]);
-        assert!(near_best(vec![], 0.05).is_empty());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let mut settings = sesh_core::GatewaySettings::default();
+        settings.search.dimensions = Some(3);
+        settings.search.embed_model = "fake".into();
+        settings.channel.router_url = url;
+        settings.channel.aliases = vec!["sesh-embed".into()];
+        let channel = crate::model::Channel::new(&settings.channel, Some("k".into()));
+        std::sync::Arc::new(Gateway {
+            channel,
+            ..crate::calls::tests::gateway(crate::audit::Audit::memory(), settings)
+        })
+    }
+
+    /// Birthdays on one axis, cars on another, rubbish on a third, and
+    /// anything else close to none of them.
+    fn by_subject(text: &str) -> [f32; 3] {
+        let t = text.to_lowercase();
+        if t.contains("birthday") || t.contains("born") {
+            [1.0, 0.05, 0.0]
+        } else if t.contains("car") || t.contains("garage") {
+            [0.05, 1.0, 0.0]
+        } else if t.contains("bins") {
+            [0.0, 0.0, 1.0]
+        } else {
+            [0.58, 0.58, 0.58]
+        }
+    }
+
+    #[tokio::test]
+    async fn recall_finds_by_meaning_and_words_on_the_index() {
+        let gw = embedding_gw(by_subject).await;
+        let ana = scope("ana");
+        let save = async |who: &Scope, fact: &str| {
+            call(&gw, who, "bot", "remember", &json!({"fact": fact}))
+                .await
+                .unwrap()
+        };
+        let recall = async |who: &Scope, args: Value| -> Vec<String> {
+            call(&gw, who, "bot", "recall", &args)
+                .await
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["fact"].as_str().unwrap().to_string())
+                .collect()
+        };
+        save(&ana, "Kari's birthday is 3 May").await;
+        save(&ana, "The car is due for its service in June").await;
+        save(&ana, "The bins go out on Tuesdays").await;
+        save(&scope("ben"), "Ben was born in March").await;
+        // By meaning: no word of the question is in the fact.
         assert_eq!(
-            content_words("When does the car need it?"),
-            vec!["when", "does", "need"]
+            recall(&ana, json!({"query": "when was she born"})).await,
+            ["Kari's birthday is 3 May"]
         );
+        // By words; never another person's, whatever the question.
+        assert_eq!(
+            recall(&ana, json!({"query": "bins tuesdays"})).await,
+            ["The bins go out on Tuesdays"]
+        );
+        assert!(
+            recall(&ana, json!({"query": "Ben born March"}))
+                .await
+                .iter()
+                .all(|f| !f.contains("Ben"))
+        );
+        // Nothing close in meaning and no shared word: nothing, rather
+        // than the nearest unrelated fact (every turn's recall).
+        assert!(recall(&ana, json!({"query": "zzz qqq"})).await.is_empty());
+        // Quotes in a question are only characters to recall.
+        assert_eq!(
+            recall(&ana, json!({"query": "\"bins tuesdays\""}))
+                .await
+                .len(),
+            1
+        );
+        // The reply's shape is unchanged for agents.
+        let r = call(
+            &gw,
+            &ana,
+            "bot",
+            "recall",
+            &json!({"query": "bins", "limit": 1}),
+        )
+        .await
+        .unwrap();
+        assert!(r[0]["id"].is_string() && r[0]["updated"].is_string());
+        assert_eq!(r[0]["profile"], false);
+        // Beyond the profile leaves a profile fact out, before the limit.
+        let id = r[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            set_profile(&gw, "ana", &id, true).await.unwrap(),
+            Marked::Done
+        );
+        assert!(
+            recall(&ana, json!({"query": "bins", "beyond_profile": true}))
+                .await
+                .is_empty()
+        );
+        assert_eq!(recall(&ana, json!({"query": "bins"})).await.len(), 1);
+        // A forgotten fact is never recalled, even if the index still held it.
+        gw.memory.forget(&["ana".to_string()], &id).await.unwrap();
+        assert!(recall(&ana, json!({"query": "bins"})).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_restatement_replaces_a_fact_and_closeness_alone_never_merges() {
+        let gw = embedding_gw(by_subject).await;
+        let ana = scope("ana");
+        let save = async |fact: &str| {
+            call(&gw, &ana, "bot", "remember", &json!({"fact": fact}))
+                .await
+                .unwrap()
+        };
+        let a = save("Kari's birthday is 3 May").await;
+        assert_eq!(a["status"], "added");
+        // Close in meaning and in words: the same fact, said again.
+        let b = save("Kari's birthday is on 3 May").await;
+        assert_eq!(
+            (b["status"].as_str(), &b["id"]),
+            (Some("updated"), &a["id"])
+        );
+        // Close in meaning alone: another fact.
+        let c = save("Ola was born in 1984").await;
+        assert_eq!(c["status"], "added");
+        // The same text needs no model at all.
+        let d = save("ola was born in 1984.").await;
+        assert_eq!(
+            (d["status"].as_str(), &d["id"]),
+            (Some("updated"), &c["id"])
+        );
+        assert_eq!(gw.memory.count("ana").await.unwrap(), 2);
+        // Another person's close fact is never the one replaced.
+        let e = call(
+            &gw,
+            &scope("ben"),
+            "bot",
+            "remember",
+            &json!({"fact": "Kari's birthday is on 3 May"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(e["status"], "added");
+        // The index holds what memory holds.
+        assert_eq!(mirror_all(&gw).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn without_an_embedding_model_recall_matches_words() {
+        let gw = gw();
+        let ana = scope("ana");
+        call(
+            &gw,
+            &ana,
+            "bot",
+            "remember",
+            &json!({"fact": "The bins go out on Tuesdays"}),
+        )
+        .await
+        .unwrap();
+        let r = call(&gw, &ana, "bot", "recall", &json!({"query": "bins"}))
+            .await
+            .unwrap();
+        assert_eq!(r[0]["fact"], "The bins go out on Tuesdays");
+        let r = call(&gw, &ana, "bot", "recall", &json!({"query": "rubbish"}))
+            .await
+            .unwrap();
+        assert_eq!(r, json!([]));
     }
 
     #[test]
@@ -1190,10 +1218,103 @@ mod tests {
 
     fn gw() -> Gateway {
         let mut settings = sesh_core::GatewaySettings::default();
-        // No embedding service in unit tests: words alone.
-        settings.memory.embed_url = "http://127.0.0.1:1".into();
+        // No embedding model in unit tests: words alone.
         settings.memory.profile_max_facts = 2;
         crate::calls::tests::gateway(crate::audit::Audit::memory(), settings)
+    }
+
+    #[tokio::test]
+    async fn every_fact_is_in_the_index_and_leaves_it_when_forgotten() {
+        // specs/027 research.md R6.
+        let gw = gw();
+        let ana = scope("ana");
+        let indexed = async || {
+            let mut b = gw.index.bodies("memory").await.unwrap();
+            b.sort_by(|x, y| x.0.cmp(&y.0));
+            b.into_iter()
+                .map(|(owner, _, fields, text)| (owner, fields["profile"] == true, text))
+                .collect::<Vec<_>>()
+        };
+        let a = call(
+            &gw,
+            &ana,
+            "ana-bot",
+            "remember",
+            &json!({"fact": "Ana lives in Tromsø", "profile": true}),
+        )
+        .await
+        .unwrap();
+        let id = a["id"].as_str().unwrap().to_string();
+        call(
+            &gw,
+            &scope("ben"),
+            "ben-bot",
+            "remember",
+            &json!({"fact": "Ben likes rye bread"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            indexed().await,
+            vec![
+                ("ana".to_string(), true, "Ana lives in Tromsø".to_string()),
+                ("ben".to_string(), false, "Ben likes rye bread".to_string()),
+            ]
+        );
+        // A restated fact replaces its item; the mark follows the fact.
+        call(
+            &gw,
+            &ana,
+            "ana-bot",
+            "remember",
+            &json!({"fact": "Ana lives in Tromsø."}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(indexed().await[0].2, "Ana lives in Tromsø.");
+        assert_eq!(
+            set_profile(&gw, "ana", &id, false).await.unwrap(),
+            Marked::Done
+        );
+        assert!(!indexed().await[0].1);
+        // Forgetting takes it out; forgetting everything, all of one person's.
+        assert!(forget(&gw, "ana", &id).await.unwrap());
+        assert_eq!(indexed().await.len(), 1);
+        assert!(!forget(&gw, "ana", &id).await.unwrap());
+        assert_eq!(forget_all(&gw, "ben").await.unwrap(), 1);
+        assert!(indexed().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_index_is_brought_in_step_with_the_facts() {
+        // Facts from before the index, an item with no fact behind it, and
+        // a fact whose item is stale.
+        let gw = gw();
+        let old = gw
+            .memory
+            .insert("ana", "ana-bot", "The bins go out on Tuesday")
+            .await
+            .unwrap();
+        let stale = gw
+            .memory
+            .insert("ana", "ana-bot", "The gate code is 1234")
+            .await
+            .unwrap();
+        assert_eq!(mirror_all(&gw).await.unwrap(), 2);
+        gw.memory
+            .update(&stale, "ana-bot", "The gate code is 9876")
+            .await
+            .unwrap();
+        gw.memory.forget(&["ana".to_string()], &old).await.unwrap();
+        assert_eq!(mirror_all(&gw).await.unwrap(), 2);
+        let b = gw.index.bodies("memory").await.unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            (b[0].1.as_str(), b[0].3.as_str()),
+            (stale.as_str(), "The gate code is 9876")
+        );
+        // In step: nothing to do.
+        assert_eq!(mirror_all(&gw).await.unwrap(), 0);
     }
 
     #[tokio::test]
