@@ -75,19 +75,37 @@ the bytes in Open WebUI.
 - **Event webhooks:** `file.uploaded` with the uploader and file id but
   no bytes; private addresses need `ENABLE_LOCAL_WEB_FETCH`.
 
-## To verify in the stack before building on it
+## Verified in a running stack (2026-12-01, Open WebUI v0.13.5)
 
-1. The user message and its files are in the chat's record when the
-   completion request reaches the relay.
-2. The exact shape of a message's `files` in the record.
-3. The person's key reaches the file routes once the allow-list is
-   widened, and only that person's files.
-4. A `files` event the relay adds is saved and shown as a card, and the
-   card downloads.
+A person's account attached a text file in the real interface (driven
+by a headless browser) and sent a message.
+
+1. **The chat's record holds the message and its files before the
+   model is called.** `chat_completion` in Open WebUI's backend inserts
+   the chat (or the turn) with the user's message and its files, then
+   calls the model connection. So when a completion request reaches the
+   relay, `GET /api/v1/chats/{id}` already lists the files.
+2. **A message's `files`** is a list of `{type: "file", id, url, name,
+   size, content_type, status, file: {id, user_id, filename, meta:
+   {name, content_type, size, file_hash}, ...}}`. The chat's own
+   top-level `files` repeats them.
+3. **As the owner**, `GET /api/v1/files/{id}` answers 200, `GET
+   /api/v1/files/{id}/content` returns the bytes, and `GET
+   /api/v1/files/{id}/data/content` returns `{"content": "<extracted
+   text>"}` for a document.
+4. **The interface's default model is the plain `agent-main`**, which
+   goes to the router and not through the relay. Files attached in
+   such a chat are outside this feature; only chats with an agent pass
+   the gateway.
+
+Still to check while building, each by a stack test: the person's key
+reaches the file routes once the allow-list is widened, and only that
+person's files; a `files` event the relay adds is saved and shown as a
+card that downloads.
 
 ## Other work in flight
 
-specs/024 (merged) changed `relay.rs`, `calls.rs` and `webui.rs`, added
-the gateway's identity block and the person's memories page, and took
-schema step 6 and ADR 0031. specs/026 (the model channel, ADR 0033) and
-specs/027 (search, ADR 0034, step 7) come first. This feature takes step 8 and ADR 0036 (ADR 0035 is specs/029, inference setup, built first).
+Merged before this feature: specs/026 (the model channel, ADR 0033),
+specs/027 (search, ADR 0034, schema step 7), specs/029 (inference
+setup and context limits, ADR 0035) and specs/030 (a turn fits its
+model). This feature takes schema step 8 and ADR 0036.
