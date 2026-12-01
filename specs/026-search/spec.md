@@ -210,6 +210,10 @@ recall tests pass on the new index.
    better on memory's existing tests.
 4. **Given** a kind's item is long, **When** it is indexed, **Then** it
    is searchable by passage, and short items as a whole.
+5. **Given** an item indexed with a time to live, **When** that time
+   passes, **Then** no search returns it from that moment, and its
+   text, passages and vectors are removed from the index soon after. An
+   item with none stays until it is removed.
 
 ---
 
@@ -230,7 +234,8 @@ during it still return results.
 
 1. **Given** the stack, **When** the operator asks for the index's
    status, **Then** they see counts by person and kind, what is
-   waiting, and whether embedding and reranking answer; never content.
+   waiting, how many items carry a time to live and how many were
+   pruned, and whether embedding and reranking answer; never content.
 2. **Given** a rebuild, **When** it runs, **Then** searches go on
    working, and when it ends every item is indexed with the current
    model.
@@ -253,6 +258,8 @@ during it still return results.
 - **The embedding model is down**: full-text search still answers, and
   the reply says meaning wasn't used. New items wait to be embedded and
   are searchable by text meanwhile.
+- **An item's time to live passes between pruning runs**: it is
+  already left out of results; pruning only frees the space.
 - **An item changes while being indexed**: the newer version wins; a
   half-indexed item isn't returned twice.
 - **The same passage in two items** (a file sent twice): both are
@@ -316,6 +323,13 @@ during it still return results.
 - **FR-011**: An added or changed item MUST become searchable without
   anyone asking, by text first and by meaning once embedded. A removed
   item MUST leave the index completely: text, passages and vectors.
+- **FR-011a**: An item MAY be indexed with a time to live, set by the
+  feature that adds it, per item or as its kind's default; changing the
+  item may set it again. Once it has passed, the item MUST NOT be
+  returned, and the index MUST prune it without anyone asking. An item
+  with no time to live never expires. The time to live is the index
+  entry's: whether the thing itself is also removed is its own
+  feature's decision.
 - **FR-012**: Memory (specs/011) MUST be the first kind: its facts are
   in this index, `memory.recall` and the recall before each turn use
   it, and memory's rules about what is remembered and how facts are
@@ -362,7 +376,8 @@ during it still return results.
 - **Kind**: a sort of thing a person has that can be found: memory
   facts, files, later others. Registered by the feature that owns it.
 - **Indexed item**: one thing of a kind, belonging to one person: a
-  reference, a title, short fields and a body.
+  reference, a title, short fields and a body, and optionally when it
+  expires.
 - **Passage**: a part of an item's body, with its place in the item,
   its text and its meaning as a vector.
 - **Result**: a passage (or a short item) returned for a question, with
@@ -404,6 +419,10 @@ during it still return results.
 - **The fixed question set is small** (tens of questions) and lives in
   the repository with a fixture document written for it; it holds no
   household data.
+- **No time to live by default.** Memory's facts and a person's files
+  don't expire in the index; the option is there for kinds whose items
+  go stale (a later feature's, such as saved pages or a run's results)
+  and for pruning as the index grows.
 - **Word matching uses no stemming**, as memory's does, so it works for
   any language that spaces its words and matches codes exactly. The
   cost is that "bolt" doesn't match "bolts" by words; meaning covers
