@@ -153,6 +153,18 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["runtime.rs"],
     },
+    // specs/025 (ADR 0032): the test-only inference stack is
+    // configured only by `inference_stack.rs` (its image, its service, its ports).
+    Component {
+        name: "the inference stack",
+        markers: &[
+            "sesh-inference:dev",
+            "compose.inference.yaml",
+            "hosted_vllm",
+        ],
+        gateway: &[],
+        cli: &["inference_stack.rs"],
+    },
 ];
 
 fn allowed(file: &str, modules: &[&str]) -> bool {

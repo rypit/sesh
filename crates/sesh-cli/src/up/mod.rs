@@ -257,7 +257,8 @@ impl<'a> Up<'a> {
     /// the approval channels' config.
     fn write_files(&mut self) -> Result<Written> {
         let dir = self.dir;
-        let litellm = render::litellm_config(&self.config);
+        let stack = crate::inference_stack::selected(&self.config)?;
+        let litellm = render::litellm_config_with(&self.config, &stack);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
         write_compose_files(dir, &self.config)?;
         // The approval channels (specs/004 R3, specs/005 R2, specs/016):
@@ -468,6 +469,17 @@ impl<'a> Up<'a> {
         }
         if !is_stub(&self.config) || real_embed() {
             base.push("embed");
+        }
+        // The test-only inference stack (specs/025).
+        let stack = crate::inference_stack::selected(&self.config)?;
+        if !stack.is_empty() {
+            base.push(crate::inference_stack::SERVICE);
+            let aliases: Vec<&str> = stack.iter().map(|m| m.alias).collect();
+            self.report.push(format!(
+                "the test-only inference stack serves {} ({})",
+                aliases.join(", "),
+                crate::inference_stack::ENV
+            ));
         }
         if has_zim_files(dir) {
             base.push("kiwix");

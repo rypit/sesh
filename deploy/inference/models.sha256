@@ -1,0 +1,7 @@
+# SHA-256 of each model file, checked at build (specs/025 FR-014):
+# recorded on 2026-12-01. A build fails if Hugging Face ever serves
+# different files.
+263215c3cadd6e16740741a7624ab4cbb6c8e777688bd5331ecfbf5681c2f8ed  all-MiniLM-L6-v2-Q8_0.gguf
+0defc1f8a1f4dd22183124a2a25a97765603e5a9e42258046c9b2c8a26d1f553  jina-reranker-v1-tiny-en-Q8_0.gguf
+2a31195d3769c0b0fd0a4906201666108834848db768af11de1d2cef7cd35e65  SmolVLM-256M-Instruct-Q8_0.gguf
+7e943f7c53f0382a6fc41b6ee0c2def63ba4fded9ab8ed039cc9e2ab905e0edd  mmproj-SmolVLM-256M-Instruct-Q8_0.gguf

@@ -147,6 +147,22 @@ jobs:
           name: sesh-embed
           path: /tmp/embed/sesh-embed.tar
           retention-days: 1
+      # Test-only, and separate: only inference_stack runs the inference
+      # stack (specs/025).
+      - name: Build the inference stack image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/inference.Dockerfile
+          tags: sesh-inference:dev
+          outputs: type=docker,dest=/tmp/inference/sesh-inference.tar
+          cache-from: type=gha,scope=inference
+          cache-to: type=gha,scope=inference,mode=max
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sesh-inference
+          path: /tmp/inference/sesh-inference.tar
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: sesh-images
@@ -182,6 +198,7 @@ jobs:
           - hardening_stack
           - schedule_stack
           - task_stack
+          - inference_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,6 +242,11 @@ jobs:
         if: matrix.tests == 'memory_stack'
         with:
           name: sesh-embed
+          path: /tmp/images
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.tests == 'inference_stack'
+        with:
+          name: sesh-inference
           path: /tmp/images
       - name: Load the dev images
         run: |

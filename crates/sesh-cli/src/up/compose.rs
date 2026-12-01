@@ -378,6 +378,15 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
             files.push(relax_file);
         }
     }
+    // The test-only inference stack (specs/025): written only when
+    // asked for, and removed otherwise.
+    let overlay = cdir.join(crate::inference_stack::COMPOSE_FILE);
+    if crate::inference_stack::selected(config)?.is_empty() {
+        let _ = std::fs::remove_file(&overlay);
+    } else {
+        std::fs::write(&overlay, crate::inference_stack::COMPOSE_INFERENCE_YAML)?;
+        files.push(overlay);
+    }
     std::fs::write(
         cdir.join("generated.yaml"),
         generated_overlay(&agents, has_zim_files(dir)),

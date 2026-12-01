@@ -1,0 +1,93 @@
+# Research: Files in and out
+
+Findings so far, read on 2026-12-01 in Open WebUI v0.13.5's source (the
+pinned version). The plan (`/speckit-plan`, after specs/026 is planned)
+adds the decisions; an earlier plan built on a gateway-owned store and
+a text-extraction service was dropped when the household chose to leave
+the bytes in Open WebUI.
+
+## What Open WebUI does with an attached file
+
+- **Upload.** `POST /api/v1/files/`, stored in its data volume under
+  `uploads/` as `<file id>_<name>`, with a row in its database (owner,
+  content type, size, hash). Nothing expires. Deleting a chat or a user
+  doesn't delete their files.
+- **Documents** are processed at upload: text is extracted by its local
+  loaders and kept on the file's record (`GET
+  /api/v1/files/{id}/data/content`); unless
+  `BYPASS_EMBEDDING_AND_RETRIEVAL` is set, it is also embedded.
+  `RAG_FILE_MAX_SIZE` is enforced at upload.
+- **Images** are uploaded unprocessed, and each is sent to the model
+  connection as an `image_url` part with a base64 `data:` URL. No
+  server setting stops that; the relay must remove them.
+- **What reaches the relay about a document:** with sesh's model
+  entries (`builtin_tools: false`, no `file_context`), nothing. With
+  built-in tools on, an `<attached_files>` block and file tools; with
+  `file_context` on, extracted text added to the message. sesh keeps
+  both off.
+- **The chat's record** (`GET /api/v1/chats/{id}`) lists each message's
+  files. The relay already has the chat's id (`X-OpenWebUI-Chat-Id`).
+- **A file's bytes:** `GET /api/v1/files/{id}/content`, for its owner
+  or an admin. A file's record: `GET /api/v1/files/{id}`.
+- **API keys:** the allowed-endpoints restriction is global, by path
+  prefix, with no method or wildcard. Reaching file routes with the
+  per-person key of specs/022 means adding `/api/v1/files`, which also
+  allows that person's upload, list and delete.
+
+## Putting a file on a reply
+
+- A chunk from the model connection with a top-level `event` key is
+  passed to Open WebUI's event emitter. `{"event": {"type": "files",
+  "data": {"files": [...]}}}` saves the files on the assistant's
+  message and shows them at once. (The relay drops such events from a
+  runtime today, and adds its own `embeds` event the same way.)
+- A file item: `{type: "file", id, url: id, name, size, content_type,
+  meta: {content_type}}`. The card previews and downloads through
+  `/api/v1/files/{id}/content`, so the file must be one of the person's
+  files in Open WebUI. An image item shows inline.
+- A caller with the person's key can upload a file as that person
+  (`POST /api/v1/files/?process=false`), and can attach files to a
+  message of a stored chat (`POST
+  /api/v1/chats/{id}/messages/{mid}/event`).
+
+## Managing files
+
+- Settings, Data Controls, Files, "Manage": lists only the person's own
+  files (`/api/v1/files/user/search`), with search, download and
+  delete. `DELETE /api/v1/files/{id}` removes the bytes and the record.
+- The screens show a file's name, size, date and extracted content;
+  nothing renders extra metadata. A file's extracted content can be
+  replaced by its owner (`POST
+  /api/v1/files/{id}/data/content/update`).
+- `DELETE /api/v1/files/all` is admin-only.
+
+## Other ways in, not used
+
+- **Storage provider `s3`:** the gateway could be Open WebUI's store.
+  It would need signed requests, multi-part uploads, ranged reads,
+  delete, list and tagging; the uploader's identity comes in a separate
+  tagging call; Open WebUI still keeps local copies. Kept as the route
+  to a gateway-owned store later (spec FR-013).
+- **External document loader:** Open WebUI sends each processed
+  upload's bytes to a URL with the uploader's signed identity and the
+  file id, and stores the text returned. Chat images are never
+  processed, so it can't be the only route.
+- **Event webhooks:** `file.uploaded` with the uploader and file id but
+  no bytes; private addresses need `ENABLE_LOCAL_WEB_FETCH`.
+
+## To verify in the stack before building on it
+
+1. The user message and its files are in the chat's record when the
+   completion request reaches the relay.
+2. The exact shape of a message's `files` in the record.
+3. The person's key reaches the file routes once the allow-list is
+   widened, and only that person's files.
+4. A `files` event the relay adds is saved and shown as a card, and the
+   card downloads.
+
+## Other work in flight
+
+specs/024 (merged) changed `relay.rs`, `calls.rs` and `webui.rs`, added
+the gateway's identity block and the person's memories page, and took
+schema step 6 and ADR 0031. specs/026 (the model channel, ADR 0033) and
+specs/027 (search, ADR 0034, step 7) come first. This feature takes step 8 and ADR 0035.

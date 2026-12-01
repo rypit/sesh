@@ -13,6 +13,7 @@ mod eval;
 mod feed;
 mod google;
 mod host;
+mod inference_stack;
 mod infisical;
 mod init;
 mod memory;

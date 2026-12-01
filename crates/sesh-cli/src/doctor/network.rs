@@ -33,6 +33,8 @@ pub(super) fn network_check_with(
     let install = crate::layout::Install {
         runtimes: &runtimes,
         browsers: &browsers,
+        // The test-only inference stack, when this stub stack asked for it.
+        inference_stack: crate::inference_stack::selected(config).is_ok_and(|t| !t.is_empty()),
     };
     let mut problems = vec![];
     match compose.service_networks() {

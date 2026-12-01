@@ -4,9 +4,9 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data stack-test images
+.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images
 
-check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime
+check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
 fmt:
 	cargo fmt --all --check
@@ -40,6 +40,9 @@ compose-config:
 	  REDIS_OPENWEBUI_PASSWORD=x REDIS_INFISICAL_PASSWORD=x REDIS_PAPERLESS_PASSWORD=x > target/compose-check/secrets.env
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) config -q
+	# With the test-only inference stack overlay (specs/025).
+	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
+	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
 
 # specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0027
@@ -48,6 +51,12 @@ compose-config:
 no-old-runtime:
 	@if git ls-files -z | xargs -0 grep -il 'herm[e]s' --; then \
 	  echo "the files above name the previous agent runtime; say \"the agent runtime\" (specs/019 FR-017)" >&2; exit 1; fi
+
+# specs/025 FR-011 (ADR 0032): the test-only inference stack is named
+# only by its own overlay, never by a file a household's stack is made from.
+no-inference-stack-in-production:
+	@if grep -lE 'sesh-inference|compose\.inference|SESH_INFERENCE_STACK|^  inference:' deploy/compose.yaml deploy/compose.stub.yaml deploy/compose.relax.yaml; then \
+	  echo "the files above name the test-only inference stack; only deploy/compose.inference.yaml may (specs/025 FR-011)" >&2; exit 1; fi
 
 # Fails if instance data (secrets or rendered config) is ever committed (ADR 0003).
 no-instance-data:
