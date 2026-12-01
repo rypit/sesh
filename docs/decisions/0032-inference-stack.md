@@ -45,7 +45,8 @@ and can't be in CI (#70).
    up` refuses `SESH_INFERENCE_STACK` outside stub mode and with
    `SESH_STUB_STRICT=1`. Its container holds no secret, is on one
    internal network with the router only, and has no route out.
-6. **Caps**: 2 GB of image, 3 GB of memory, 5 minutes of CI time for
+6. **Caps**: 2 GB of image (2.2 GB since ADR 0034 made the embedding
+   model a multilingual one), 3 GB of memory, 5 minutes of CI time for
    its own checks, each checked.
 
 ## Alternatives

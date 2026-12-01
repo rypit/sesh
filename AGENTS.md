@@ -51,7 +51,7 @@ and `relax()`, each listed in `TEST_RELAXATIONS`;
 `SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
 The inference stack (feature 025, ADR 0032) is test-only: llama.cpp's
 server with three tiny pinned models (a chat model that also takes
-images, an embedding and a reranking model; `deploy/inference.Dockerfile`,
+images, a multilingual embedding model and a reranking model; `deploy/inference.Dockerfile`,
 `deploy/inference/MODELS.md`; `make images IMAGES=inference`). In stub mode
 `SESH_INFERENCE_STACK=all` (or a list of `agent-main`, `sesh-embed`, `sesh-rerank`,
 `sesh-vision`) makes the router serve those aliases from it, beside the
@@ -75,8 +75,8 @@ executor's npm check (`scripts/npm-check.py`), the architecture-diagram check, C
 guard. `make stack-test` starts the stack with the stub model server and
 runs the stack tests (needs Docker and the dev images, built by
 `make images` (`IMAGES="gateway stub"` for some), which runs
-`scripts/dev-images.sh`: `stub`, `gateway`, `executor`, `browser` and
-`embed`; the first three are targets of `deploy/sesh.Dockerfile`). Run stack tests locally, one at a time
+`scripts/dev-images.sh`: `stub`, `gateway`, `executor`, `runtime` and
+`browser`; the first four are targets of `deploy/sesh.Dockerfile`). Run stack tests locally, one at a time
 (`make stack-test STACK_TESTS=memory_stack`); CI is the final check, not
 the loop. In a cloud session, `scripts/dev-images.sh` builds through the
 session's proxy; Docker needs `default-address-pools` of /24s (sesh uses
@@ -98,10 +98,27 @@ agent only to its owner, and the chat relay forwards a chat only from
 the agent's owner. `sesh google connect <name>` prints a one-time Google
 consent link (feature 005). `sesh memory list|forget
 <owner>` shows or removes what agents remember (feature 011; `profile`
-and `link` are feature 024's); stub mode
-uses the stub's embeddings unless `SESH_REAL_EMBED=1` (needs
-`sesh-embed:dev`, from `deploy/embed.Dockerfile`). The gateway derives every
+and `link` are feature 024's). The gateway derives every
 scope from the calling agent's owner, never from arguments.
+The index and search (feature 027, ADR 0034): everything a person has
+that can be found is in `index_items` and `index_passages`, one owner a
+row, which only `crates/sesh-gateway/src/index/` touches. A feature
+calls `Index::put`, `remove` and `remove_all` and registers its kind in
+`index/kinds.rs` (code, never configuration); memory's facts are kind
+`memory`, written through by `connectors/memory.rs`, and
+`memory.recall` runs on the index. `library.search` matches an exact
+phrase (in double quotes), the words and the meaning; the gateway
+parses the question itself. Embedding and reranking are the inference
+layer's, behind `sesh-embed` and `sesh-rerank`, called only from
+`index/models.rs` on the model channel; sesh runs no model of its own,
+and nothing in the code knows a model: the vector size
+(`[gateway.search] dimensions`, required once `sesh-embed` is set), the
+prefixes and the thresholds are settings, and `sesh up` sizes the
+vector column (`up::vector_column_sql`). No query, title or passage goes
+into the audit log, a log or a status. In stub mode the stub answers
+both aliases. `sesh search status|rebuild|check` is the operator's side;
+`check` runs the fixed question set in `index/fixture/`, which the unit
+tests run too. `search_stack` tests it on the inference stack.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and

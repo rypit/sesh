@@ -372,15 +372,7 @@ pub(crate) fn memory_stack() {
 
     // FR-009: with the embedding model down, saving still works and
     // recall falls back to words; the gap is filled after it returns.
-    let overlay = stack.dir.join("compose").join("compose.inference.yaml");
-    let inference = |action: &str| {
-        let out = stack.compose(&[&overlay], &[], &[action, "inference"]);
-        assert!(
-            out.status.success(),
-            "{action} inference: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
+    let inference = search::inference_container;
     inference("stop");
     let out = remember(&mut house, "The boat is moored at pier seven");
     assert!(out.contains("\"added\""), "FR-009: {out}");

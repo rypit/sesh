@@ -78,6 +78,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 
 - [x] 022 Schedules ([`specs/022-schedules/`](specs/022-schedules/)): ask once, and your agent does it again on a schedule, or when a page changes, while you are away, posting the result into your chat; your own page to pause, extend or cancel, and your own quiet hours. Tested on the stub model only; a real-model run is issue #70.
 - [x] 023 Long tasks ([`specs/023-long-tasks/`](specs/023-long-tasks/)): hand your agent an errand that takes longer than one reply; it carries on while you are away, waits for your approval or for a login you haven't stored yet, and posts the result under a status line sesh writes itself. Your page shows what your agents did. Tested on the stub model only (#70).
+- [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
 
 Planned, in no fixed order:
 

@@ -29,6 +29,21 @@ fn passages(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Stops or starts the inference stack's container. By name: its
+/// Compose overlay is written only by a `sesh` command run with
+/// `SESH_INFERENCE_STACK`, and removed by the next one without it.
+pub(crate) fn inference_container(action: &str) {
+    let out = std::process::Command::new("docker")
+        .args([action, "sesh-inference-1"])
+        .output()
+        .expect("run docker");
+    assert!(
+        out.status.success(),
+        "docker {action} sesh-inference-1: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 impl Stack {
     /// Passages with no vector from the embedding model `tag`.
     fn waiting_for(&self, tag: &str) -> u64 {
@@ -295,13 +310,7 @@ pub(crate) fn search_stack() {
 
     // FR-003, FR-014a: with both models down, search still answers on
     // phrases and words, and says what was skipped.
-    let overlay = stack.dir.join("compose").join("compose.inference.yaml");
-    let out = stack.compose(&[&overlay], &[], &["stop", "inference"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    inference_container("stop");
     let v = search(
         &mut ana,
         json!({"query": "\"every other Thursday\" recycling"}),

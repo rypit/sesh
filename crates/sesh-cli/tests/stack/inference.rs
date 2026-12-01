@@ -4,8 +4,9 @@ use super::*;
 
 const STACK: (&str, &str) = ("SESH_INFERENCE_STACK", "all");
 const STACK_AGENT: &str = "sam-agent";
-/// The image's size cap (specs/025 FR-013, research.md R7).
-const IMAGE_CAP_BYTES: u64 = 2_000_000_000;
+/// The image's size cap (specs/025 FR-013, research.md R7): 2.2 GB since
+/// specs/027 made the embedding model a multilingual one (ADR 0034).
+const IMAGE_CAP_BYTES: u64 = 2_200_000_000;
 /// The time the inference stack's own checks may take (FR-013).
 const CHECKS_CAP: Duration = Duration::from_secs(300);
 /// A 64×64 PNG, red on the left and blue on the right.
