@@ -189,6 +189,7 @@ pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<Stri
 /// preflight, files, databases, services, router keys, agent runtimes,
 /// then Open WebUI and the clean-up of old networks.
 pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<String>> {
+    require_inference(&Config::load(dir)?)?;
     let mut up = Up::preflight(dir, compose, http)?;
     let files = up.write_files()?;
     up.databases()?;
@@ -196,6 +197,22 @@ pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<Str
     up.router_keys()?;
     up.agent_runtimes(gateway_restarted)?;
     up.finish()
+}
+
+/// specs/029 FR-004: an install without its whole inference
+/// configuration doesn't start. Checked before anything is started,
+/// stopped or written; the message holds the lines to add.
+pub fn require_inference(config: &Config) -> Result<()> {
+    let missing = config.missing_inference();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<&str> = missing.iter().map(|m| m.what).collect();
+    bail!(
+        "sesh.toml lacks part of the inference configuration ({}); nothing was started or changed. Add these lines to sesh.toml, then run `sesh up` again:\n\n{}",
+        list.join(", "),
+        crate::config::missing_toml(&missing)
+    );
 }
 
 /// Postgres's data volume in `deploy/compose.yaml`: when it exists, the
@@ -974,6 +991,50 @@ mod tests {
     }
 
     #[test]
+    fn an_install_without_its_inference_configuration_doesnt_start() {
+        // specs/029 US2: an install from before names only a chat model.
+        let dir = ready("incomplete");
+        let mut c = Config::load(&dir).unwrap();
+        c.inference.base_url = "http://srv:8080/v1".into();
+        c.save(&dir).unwrap();
+        let before = std::fs::read_to_string(dir.join(crate::config::FILE_NAME)).unwrap();
+        let compose = fake();
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(e.contains("nothing was started or changed"), "{e}");
+        for line in [
+            "[aliases]\nsesh-embed = ",
+            "sesh-rerank = ",
+            "[context]\nagent-main = ",
+            "[gateway.search]\ndimensions = ",
+        ] {
+            assert!(e.contains(line), "{line}: {e}");
+        }
+        // Before the first Compose or database call, and nothing written.
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(crate::config::FILE_NAME)).unwrap(),
+            before
+        );
+        // Complete, it proceeds, and the gateway is told each limit.
+        Config::load(&dir).unwrap().complete().save(&dir).unwrap();
+        run(&dir, &fake(), &router()).unwrap();
+        let gw: sesh_core::GatewaySettings = toml::from_str(
+            &std::fs::read_to_string(crate::agent::gateway_dir(&dir).join("gateway.toml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(gw.channel.context["sesh-embed"], 512);
+        assert_eq!(gw.channel.context["agent-main"], 32768);
+        assert_eq!(
+            gw.channel.context["sesh-vision"], 32768,
+            "it follows agent-main"
+        );
+    }
+
+    #[test]
     fn stub_mode_searches_with_the_stubs_stand_ins() {
         // specs/027: the stub answers sesh-embed and sesh-rerank; a real
         // install names its own models and their size.
@@ -987,7 +1048,12 @@ mod tests {
         );
         assert_eq!(g.memory.min_similarity, 0.75);
         c.aliases.insert("sesh-embed".into(), "bge-m3".into());
-        assert!(c.validate().unwrap_err().to_string().contains("dimensions"));
+        // Its vector size is among what a real install must say (specs/029).
+        assert!(
+            c.missing_inference()
+                .iter()
+                .any(|m| m.flag == "--embed-dimensions")
+        );
         c.gateway.search.dimensions = Some(1024);
         c.validate().unwrap();
         let g = effective_gateway(&c);
@@ -2397,7 +2463,7 @@ mod tests {
             &InitOptions {
                 inference_url: Some("http://srv/v1".into()),
                 model: Some("m".into()),
-                ..Default::default()
+                ..init::tests::real()
             },
         )
         .unwrap();

@@ -72,6 +72,24 @@ enum Command {
         /// Home location for the geo connector, as LAT,LON.
         #[arg(long, value_parser = parse_home)]
         home: Option<(f64, f64)>,
+        /// How many tokens the chat model takes in one call.
+        #[arg(long, conflicts_with = "stub")]
+        context: Option<u32>,
+        /// The server's embedding model, behind the sesh-embed alias.
+        #[arg(long, conflicts_with = "stub")]
+        embed_model: Option<String>,
+        /// The embedding model's vector size.
+        #[arg(long, conflicts_with = "stub")]
+        embed_dimensions: Option<u32>,
+        /// How many tokens the embedding model takes in one call.
+        #[arg(long, conflicts_with = "stub")]
+        embed_context: Option<u32>,
+        /// The server's reranking model, behind the sesh-rerank alias.
+        #[arg(long, conflicts_with = "stub")]
+        rerank_model: Option<String>,
+        /// How many tokens the reranking model takes in one call.
+        #[arg(long, conflicts_with = "stub")]
+        rerank_context: Option<u32>,
     },
     /// Check that a model can use sesh's resources (runs the eval suite).
     #[command(args_conflicts_with_subcommands = true)]
@@ -573,6 +591,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             stub,
             admin_email,
             home,
+            context,
+            embed_model,
+            embed_dimensions,
+            embed_context,
+            rerank_model,
+            rerank_context,
         } => {
             let opts = init::InitOptions {
                 inference_url,
@@ -580,6 +604,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 stub,
                 admin_email,
                 home,
+                context,
+                embed_model,
+                embed_dimensions,
+                embed_context,
+                rerank_model,
+                rerank_context,
             };
             for line in init::run(&dir, &opts)? {
                 println!("{line}");

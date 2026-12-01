@@ -1131,7 +1131,16 @@ pub struct ChannelSettings {
     /// `sesh.toml`'s aliases; not for the operator to set here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    /// How many tokens the model behind each alias takes in one call
+    /// (specs/029). Written by `sesh up`, from `sesh.toml`'s `[context]`;
+    /// not for the operator to set here. An alias with no entry has no
+    /// limit known, and its calls are sent as they are.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub context: std::collections::BTreeMap<String, u32>,
 }
+
+/// The least and most a context limit may be, in tokens.
+pub const CONTEXT_TOKENS: std::ops::RangeInclusive<u32> = 256..=4_000_000;
 
 impl Default for ChannelSettings {
     fn default() -> Self {
@@ -1139,6 +1148,7 @@ impl Default for ChannelSettings {
             concurrency: 1,
             router_url: "http://litellm:4000".into(),
             aliases: vec![],
+            context: Default::default(),
         }
     }
 }
@@ -1884,6 +1894,14 @@ mod identity_tests {
         // An older gateway.toml has no [channel]: the defaults apply.
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(old.channel, ChannelSettings::default());
+        // specs/029: the limits `sesh up` writes are read back.
+        assert!(old.channel.context.is_empty());
+        let set: GatewaySettings =
+            toml::from_str("[channel.context]\nsesh-embed = 512\nagent-main = 32768").unwrap();
+        assert_eq!(set.channel.context["sesh-embed"], 512);
+        assert!(toml::to_string(&set).unwrap().contains("sesh-embed = 512"));
+        assert!(!toml::to_string(&old).unwrap().contains("context"));
+        assert!(CONTEXT_TOKENS.contains(&512) && !CONTEXT_TOKENS.contains(&100));
     }
 
     #[test]

@@ -301,6 +301,8 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
     let mut g = config.gateway.clone();
     // Which channel aliases the router serves (specs/026).
     g.channel.aliases = channel_aliases(config).unwrap_or_default();
+    // Each model's context limit, for the gateway's own calls (specs/029).
+    g.channel.context = config.context_limits();
     // The embedding model's name marks each passage's vector (specs/027).
     g.search.embed_model = embed_model(config).unwrap_or_default();
     if is_stub(config) {

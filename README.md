@@ -79,6 +79,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 022 Schedules ([`specs/022-schedules/`](specs/022-schedules/)): ask once, and your agent does it again on a schedule, or when a page changes, while you are away, posting the result into your chat; your own page to pause, extend or cancel, and your own quiet hours. Tested on the stub model only; a real-model run is issue #70.
 - [x] 023 Long tasks ([`specs/023-long-tasks/`](specs/023-long-tasks/)): hand your agent an errand that takes longer than one reply; it carries on while you are away, waits for your approval or for a login you haven't stored yet, and posts the result under a status line sesh writes itself. Your page shows what your agents did. Tested on the stub model only (#70).
 - [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
+- [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
 
 Planned, in no fixed order:
 
@@ -106,9 +107,21 @@ one a name of its own, and `sesh user set me --home Tromsø` says where a
 person lives; an agent's id never changes.
 
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
-`~/.local/share/sesh/secrets.env`). For a real model, run
-`sesh init --inference-url http://<server>/v1 --model <name>` with any
-OpenAI-compatible server, then `sesh up`. The gateway's MCP endpoint is
+`~/.local/share/sesh/secrets.env`). For real models, on any
+OpenAI-compatible server, `sesh init` asks for the whole inference
+configuration at once: a chat model, an embedding model with its vector
+size, a reranking model, and how many tokens each takes.
+
+```bash
+sesh init --inference-url http://<server>/v1 \
+  --model <chat model> --context <tokens> \
+  --embed-model <embedding model> --embed-dimensions <size> --embed-context <tokens> \
+  --rerank-model <reranking model> --rerank-context <tokens>
+sesh up
+```
+
+With any of them missing, `sesh init` writes nothing and says which, and
+`sesh up` refuses to start. The gateway's MCP endpoint is
 http://127.0.0.1:7000/mcp; the test agent's token is in
 `~/.local/share/sesh/agents/test.token` (never printed). See the
 quickstarts for [001](specs/001-foundation/quickstart.md),

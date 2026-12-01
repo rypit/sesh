@@ -57,6 +57,21 @@ pub(crate) fn channel_stack() {
         assert!(detail.contains(alias), "{alias} in {detail}");
     }
 
+    // specs/029 FR-008: the gateway's settings hold each model's context
+    // limit; in a test stack they are the stand-ins' own.
+    let gw_toml = std::fs::read_to_string(stack.dir.join("gateway").join("gateway.toml")).unwrap();
+    let gw: Value = toml::from_str::<toml::Value>(&gw_toml)
+        .map(|v| serde_json::to_value(v).unwrap())
+        .unwrap();
+    for alias in ["agent-main", "sesh-vision", "sesh-embed", "sesh-rerank"] {
+        assert!(
+            gw["channel"]["context"][alias].as_u64().unwrap_or(0) >= 256,
+            "FR-008: no context limit for {alias}: {gw_toml}"
+        );
+    }
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "inference-setup"), "pass", "{checks}");
+
     // US3 (FR-009, SC-003): the gateway's key reaches only its own
     // aliases, and no other key reaches them.
     let gateway_key = stack.secret("GATEWAY_ROUTER_KEY");

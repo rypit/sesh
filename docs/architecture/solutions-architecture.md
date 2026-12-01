@@ -113,7 +113,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; each fact is also an item in the index, where recall finds it; near-duplicates update |
 | Index and search | Resources | Finding anything a person has: facts, and files once specs/028 lands | The gateway's `index` module and `library` connector over two tables (Postgres full-text + pgvector) in its own database (ADR 0034) | Gateway module | One owner per row, set by the gateway; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
-| Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models, which the operator names with the embedding model's vector size (ADR 0034). sesh runs no model of its own |
+| Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
 The third custom build is the agent runtime's glue on the Agents SDK
@@ -789,6 +789,10 @@ Everything else is configuration.
   - It calls the alias router with a key of its own that reaches only
     the `sesh-` aliases (`sesh-vision`, `sesh-embed`, `sesh-rerank`),
     which no other key reaches.
+  - The gateway knows each model's context limit, from `[context]` in
+    `sesh.toml` (ADR 0035). A text call that can't fit is refused as
+    too long before it is sent; texts to embed or score are cut to what
+    the model takes.
   - A job is a purpose written in the gateway's code, with fixed
     instructions and limits. A call carries one person's content,
     offers the model no tools, and returns only untrusted text or

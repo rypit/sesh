@@ -21,6 +21,15 @@ pub struct InitOptions {
     pub admin_email: Option<String>,
     /// The household's home location for the gateway's `geo` connector.
     pub home: Option<(f64, f64)>,
+    /// The rest of the inference configuration (specs/029): the chat
+    /// model's context limit, the embedding model with its vector size
+    /// and limit, and the reranking model with its limit.
+    pub context: Option<u32>,
+    pub embed_model: Option<String>,
+    pub embed_dimensions: Option<u32>,
+    pub embed_context: Option<u32>,
+    pub rerank_model: Option<String>,
+    pub rerank_context: Option<u32>,
 }
 
 /// Where sesh keeps its files: `$SESH_DATA_DIR`, else
@@ -68,6 +77,26 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     if let Some(m) = model {
         config.aliases.insert(REQUIRED_ALIAS.to_string(), m);
     }
+    for (alias, model) in [
+        ("sesh-embed", &opts.embed_model),
+        ("sesh-rerank", &opts.rerank_model),
+    ] {
+        if let Some(m) = model {
+            config.aliases.insert(alias.to_string(), m.clone());
+        }
+    }
+    for (alias, tokens) in [
+        (REQUIRED_ALIAS, opts.context),
+        ("sesh-embed", opts.embed_context),
+        ("sesh-rerank", opts.rerank_context),
+    ] {
+        if let Some(t) = tokens {
+            config.context.insert(alias.to_string(), t);
+        }
+    }
+    if let Some(d) = opts.embed_dimensions {
+        config.gateway.search.dimensions = Some(d);
+    }
     if let Some((latitude, longitude)) = opts.home {
         config.gateway.home = Some(sesh_core::Home {
             latitude,
@@ -75,6 +104,19 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
         });
     }
     config.validate()?;
+    // specs/029 FR-003: a real install is set up whole, or not at all.
+    let missing = config.missing_inference();
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|m| format!("  {} ({})", m.what, m.flag))
+            .collect();
+        bail!(
+            "the inference configuration is incomplete; nothing was written. Missing:\n{}\nPass the flags to `sesh init`, or add these lines to sesh.toml:\n\n{}",
+            list.join("\n"),
+            crate::config::missing_toml(&missing)
+        );
+    }
     if !existing || config != before {
         config.save(dir)?;
         report.push(format!(
@@ -123,7 +165,7 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn tempdir(name: &str) -> PathBuf {
@@ -133,6 +175,93 @@ mod tests {
     #[test]
     fn needs_inference_first_time() {
         assert!(run(&tempdir("needs"), &InitOptions::default()).is_err());
+    }
+
+    /// Every flag a real install needs.
+    pub(crate) fn real() -> InitOptions {
+        InitOptions {
+            inference_url: Some("http://192.168.1.20:8080/v1".into()),
+            model: Some("qwen3".into()),
+            context: Some(32768),
+            embed_model: Some("bge-m3".into()),
+            embed_dimensions: Some(1024),
+            embed_context: Some(8192),
+            rerank_model: Some("bge-reranker-v2-m3".into()),
+            rerank_context: Some(512),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_real_install_is_set_up_whole_or_not_at_all() {
+        // specs/029 US1: a URL and a chat model alone write nothing.
+        let dir = tempdir("whole");
+        let _ = std::fs::remove_dir_all(&dir);
+        let only_chat = InitOptions {
+            inference_url: Some("http://192.168.1.20:8080/v1".into()),
+            model: Some("qwen3".into()),
+            ..Default::default()
+        };
+        let e = run(&dir, &only_chat).unwrap_err().to_string();
+        for part in [
+            "nothing was written",
+            "the embedding model (--embed-model)",
+            "the reranking model (--rerank-model)",
+            "the chat model's context limit (--context)",
+            "the embedding model's vector size (--embed-dimensions)",
+            "[context]\nagent-main = <tokens",
+        ] {
+            assert!(e.contains(part), "{part}: {e}");
+        }
+        assert!(!dir.join(crate::config::FILE_NAME).exists());
+        assert!(!dir.join(secrets::FILE_NAME).exists());
+        // One flag short still writes nothing.
+        let short = InitOptions {
+            rerank_context: None,
+            ..real()
+        };
+        let e = run(&dir, &short).unwrap_err().to_string();
+        assert!(
+            e.contains("--rerank-context") && !e.contains("--embed-model"),
+            "{e}"
+        );
+        assert!(!dir.join(crate::config::FILE_NAME).exists());
+        // All of them: written, and a second run changes nothing.
+        let out = run(&dir, &real()).unwrap();
+        assert!(
+            out.iter().any(|l| l.contains("agent-main = qwen3")),
+            "{out:?}"
+        );
+        let c = Config::load(&dir).unwrap();
+        assert_eq!(c.aliases["sesh-embed"], "bge-m3");
+        assert_eq!(c.aliases["sesh-rerank"], "bge-reranker-v2-m3");
+        assert_eq!(c.gateway.search.dimensions, Some(1024));
+        assert_eq!(
+            (
+                c.context["agent-main"],
+                c.context["sesh-embed"],
+                c.context["sesh-rerank"]
+            ),
+            (32768, 8192, 512)
+        );
+        assert!(c.missing_inference().is_empty());
+        assert_eq!(run(&dir, &real()).unwrap(), vec!["nothing to change"]);
+        // A later run may change one setting alone.
+        let one = InitOptions {
+            embed_context: Some(512),
+            ..Default::default()
+        };
+        run(&dir, &one).unwrap();
+        assert_eq!(Config::load(&dir).unwrap().context["sesh-embed"], 512);
+        // The stub needs none of them.
+        let stub = tempdir("whole-stub");
+        let _ = std::fs::remove_dir_all(&stub);
+        let o = InitOptions {
+            stub: true,
+            ..Default::default()
+        };
+        run(&stub, &o).unwrap();
+        assert!(Config::load(&stub).unwrap().context.is_empty());
     }
 
     #[test]
@@ -175,8 +304,7 @@ mod tests {
             &dir,
             &InitOptions {
                 inference_url: Some("http://srv:8080/v1".into()),
-                model: Some("qwen3".into()),
-                ..Default::default()
+                ..real()
             },
         )
         .unwrap();

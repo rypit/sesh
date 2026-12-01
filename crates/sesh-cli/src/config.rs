@@ -22,7 +22,49 @@ pub struct Config {
     /// How phones reach the approval channel (specs/017 research.md R9).
     #[serde(default)]
     pub ntfy: Ntfy,
+    /// How many tokens the model behind each alias takes in one call
+    /// (specs/029): a fact about the model, said by the operator.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub context: BTreeMap<String, u32>,
 }
+
+/// One setting a real install still lacks (specs/029 FR-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// What it is, in the operator's words.
+    pub what: &'static str,
+    /// The `sesh.toml` table and line that set it.
+    pub table: &'static str,
+    pub line: String,
+    /// The `sesh init` flag that sets it.
+    pub flag: &'static str,
+}
+
+/// The lines to add to `sesh.toml` for `missing`, grouped by table.
+pub fn missing_toml(missing: &[Missing]) -> String {
+    let mut out = String::new();
+    let mut table = "";
+    for m in missing {
+        if m.table != table {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("[{}]\n", m.table));
+            table = m.table;
+        }
+        out.push_str(&m.line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The stub's stand-ins' context limits, and what any alias gets in stub
+/// mode when sesh knows no better.
+const STUB_CONTEXT: [(&str, u32); 3] = [
+    ("agent-main", 8192),
+    ("sesh-embed", 512),
+    ("sesh-rerank", 512),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,7 +173,24 @@ impl Config {
             ports: Ports::default(),
             gateway: sesh_core::GatewaySettings::default(),
             ntfy: Ntfy::default(),
+            context: BTreeMap::new(),
         }
+    }
+
+    /// A real install's whole inference configuration, for tests.
+    #[cfg(test)]
+    pub fn complete(mut self) -> Self {
+        self.aliases.insert("sesh-embed".into(), "embedder".into());
+        self.aliases.insert("sesh-rerank".into(), "reranker".into());
+        for (alias, tokens) in [
+            ("agent-main", 32768),
+            ("sesh-embed", 512),
+            ("sesh-rerank", 512),
+        ] {
+            self.context.insert(alias.into(), tokens);
+        }
+        self.gateway.search.dimensions = Some(1024);
+        self
     }
 
     pub fn parse(text: &str) -> Result<Self> {
@@ -201,12 +260,109 @@ impl Config {
         out
     }
 
+    /// What a real install still lacks of its inference configuration
+    /// (specs/029 FR-002): three models, the embedding model's vector
+    /// size, and a context limit for each model. Nothing in stub mode,
+    /// where the stub stands in for all of it.
+    pub fn missing_inference(&self) -> Vec<Missing> {
+        if self.inference.base_url == crate::init::STUB_URL {
+            return vec![];
+        }
+        let mut out = vec![];
+        let models = [
+            ("sesh-embed", "the embedding model", "--embed-model"),
+            ("sesh-rerank", "the reranking model", "--rerank-model"),
+        ];
+        for (alias, what, flag) in models {
+            if !self.aliases.contains_key(alias) {
+                out.push(Missing {
+                    what,
+                    table: "aliases",
+                    line: format!("{alias} = \"<{what} on your inference server>\""),
+                    flag,
+                });
+            }
+        }
+        let limits = [
+            (
+                REQUIRED_ALIAS,
+                "the chat model's context limit",
+                "--context",
+            ),
+            (
+                "sesh-embed",
+                "the embedding model's context limit",
+                "--embed-context",
+            ),
+            (
+                "sesh-rerank",
+                "the reranking model's context limit",
+                "--rerank-context",
+            ),
+        ];
+        for (alias, what, flag) in limits {
+            if !self.context.contains_key(alias) {
+                out.push(Missing {
+                    what,
+                    table: "context",
+                    line: format!("{alias} = <tokens the model takes in one call>"),
+                    flag,
+                });
+            }
+        }
+        // `sesh-vision` follows `agent-main` unless the operator named a
+        // model of its own; then its limit is its own too.
+        let vision = sesh_core::CHANNEL_TEXT_ALIAS;
+        if self.aliases.contains_key(vision) && !self.context.contains_key(vision) {
+            out.push(Missing {
+                what: "the vision model's context limit",
+                table: "context",
+                line: format!("{vision} = <tokens the model takes in one call>"),
+                flag: "(edit sesh.toml)",
+            });
+        }
+        if self.gateway.search.dimensions.is_none() {
+            out.push(Missing {
+                what: "the embedding model's vector size",
+                table: "gateway.search",
+                line: "dimensions = <the embedding model's vector size>".into(),
+                flag: "--embed-dimensions",
+            });
+        }
+        out
+    }
+
+    /// The context limit of every alias the router serves, as the gateway
+    /// should have it: `sesh.toml`'s, `sesh-vision` following `agent-main`
+    /// unless it has its own, and in stub mode the stand-ins' own.
+    pub fn context_limits(&self) -> BTreeMap<String, u32> {
+        let mut out = self.context.clone();
+        if self.inference.base_url == crate::init::STUB_URL {
+            for (alias, tokens) in STUB_CONTEXT {
+                out.entry(alias.to_string()).or_insert(tokens);
+            }
+        }
+        if let Some(main) = out.get(REQUIRED_ALIAS).copied() {
+            out.entry(sesh_core::CHANNEL_TEXT_ALIAS.to_string())
+                .or_insert(main);
+        }
+        out
+    }
+
     pub fn validate(&self) -> Result<()> {
-        // specs/027: nothing in sesh knows a model's vector size.
-        if self.aliases.contains_key("sesh-embed") && self.gateway.search.dimensions.is_none() {
-            bail!(
-                "aliases.sesh-embed names an embedding model: set dimensions under [gateway.search] to its vector size"
-            );
+        // specs/029 FR-001: a limit is for an alias there is, and sane.
+        for (alias, tokens) in &self.context {
+            let known = self.aliases.contains_key(alias) || alias == sesh_core::CHANNEL_TEXT_ALIAS;
+            if !known {
+                bail!("context.{alias}: there is no alias {alias} under [aliases]");
+            }
+            if !sesh_core::CONTEXT_TOKENS.contains(tokens) {
+                bail!(
+                    "context.{alias} must be {} to {} tokens",
+                    sesh_core::CONTEXT_TOKENS.start(),
+                    sesh_core::CONTEXT_TOKENS.end()
+                );
+            }
         }
         // Written into ntfy's config: a plain URL, nothing that could end a line or a quote.
         for (key, v, may_be_empty) in [
@@ -287,6 +443,83 @@ agent-main = "qwen3"
         assert_eq!(c.inference.timeout_secs, 120);
         assert_eq!(c.ports, Ports::default());
         assert_eq!(c.aliases["agent-main"], "qwen3");
+    }
+
+    #[test]
+    fn a_real_install_is_complete_only_with_three_models_a_size_and_their_limits() {
+        // specs/029 FR-002: an install from before names only a chat model.
+        let c = Config::parse(GOOD).unwrap();
+        let m = c.missing_inference();
+        let what: Vec<&str> = m.iter().map(|x| x.what).collect();
+        assert_eq!(
+            what,
+            [
+                "the embedding model",
+                "the reranking model",
+                "the chat model's context limit",
+                "the embedding model's context limit",
+                "the reranking model's context limit",
+                "the embedding model's vector size",
+            ]
+        );
+        let toml = missing_toml(&m);
+        assert!(
+            toml.starts_with("[aliases]\nsesh-embed = \"<the embedding model"),
+            "{toml}"
+        );
+        assert!(toml.contains("\n[context]\nagent-main = <tokens"), "{toml}");
+        assert!(
+            toml.contains("\n[gateway.search]\ndimensions = <"),
+            "{toml}"
+        );
+        assert!(m.iter().any(|x| x.flag == "--embed-dimensions"));
+        // Complete: nothing is missing, and it round-trips.
+        let full = format!(
+            "{GOOD}sesh-embed = \"bge-m3\"\nsesh-rerank = \"bge-reranker\"\n\n[context]\nagent-main = 32768\nsesh-embed = 8192\nsesh-rerank = 512\n\n[gateway.search]\ndimensions = 1024\n"
+        );
+        let c = Config::parse(&full).unwrap();
+        assert!(c.missing_inference().is_empty());
+        assert_eq!(Config::parse(&c.to_toml().unwrap()).unwrap(), c);
+        // The gateway gets every alias's limit; sesh-vision follows agent-main.
+        let limits = c.context_limits();
+        assert_eq!(limits["sesh-vision"], 32768);
+        assert_eq!((limits["sesh-embed"], limits["sesh-rerank"]), (8192, 512));
+        // A vision model of its own needs a limit of its own.
+        let mut v = c.clone();
+        v.aliases.insert("sesh-vision".into(), "small-vlm".into());
+        let m = v.missing_inference();
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].what, "the vision model's context limit");
+        v.context.insert("sesh-vision".into(), 4096);
+        assert!(v.missing_inference().is_empty());
+        assert_eq!(v.context_limits()["sesh-vision"], 4096);
+    }
+
+    #[test]
+    fn stub_mode_needs_nothing_and_knows_its_stand_ins_limits() {
+        let c = Config::new(crate::init::STUB_URL, "stub-model");
+        assert!(c.missing_inference().is_empty());
+        let limits = c.context_limits();
+        assert_eq!(limits["agent-main"], 8192);
+        assert_eq!((limits["sesh-embed"], limits["sesh-vision"]), (512, 8192));
+        // A real install with no limits gives the gateway none.
+        assert!(Config::parse(GOOD).unwrap().context_limits().is_empty());
+    }
+
+    #[test]
+    fn a_context_limit_is_for_an_alias_there_is_and_within_bounds() {
+        for (bad, why) in [
+            ("[context]\nother = 4096\n", "no alias other"),
+            ("[context]\nagent-main = 100\n", "256 to 4000000"),
+            ("[context]\nagent-main = 5000000\n", "256 to 4000000"),
+        ] {
+            let e = Config::parse(&format!("{GOOD}\n{bad}"))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        // sesh-vision may have a limit without being named: it exists.
+        Config::parse(&format!("{GOOD}\n[context]\nsesh-vision = 4096\n")).unwrap();
     }
 
     #[test]
