@@ -116,8 +116,10 @@ pub(crate) fn inference_stack() {
     assert_eq!(first.len(), 3, "one vector per text");
     assert!(first.iter().all(|v| v.len() == 384), "the declared size");
     let (alike, apart) = (cosine(&first[0], &first[1]), cosine(&first[0], &first[2]));
+    // The multilingual E5 model (specs/027) packs its similarities into
+    // a narrow band: about 0.87 for these two alike, 0.74 apart.
     assert!(
-        alike > apart + 0.2,
+        alike > apart + 0.1,
         "US1: alike {alike:.3}, apart {apart:.3}"
     );
     for run in 1..20 {

@@ -26,15 +26,15 @@ description: "Task list for feature 027: search across everything a person has"
 - [x] T009 Tests first, then `index/query.rs`: the meaning list with `min_similarity`; three-way fusion; the two tiers; reranking the best `candidates` within `rerank_ms`, else the fused order with `reranked: false`; `meaning: false` when no embedding model answers; `matched` on each result. The fixture set (`crates/sesh-gateway/src/index/fixture/`: the manual, the facts, the questions) with stub vectors and a fake reranker.
 - [x] T010 `crates/sesh-stub-llm`: rerank answers beside its embeddings, repeatable. `config.rs` and `up/`: `dimensions` required once `sesh-embed` is set.
 - [x] T011 `/admin/search/status` and `/admin/search/rebuild`; `crates/sesh-cli/src/search.rs`: `sesh search status|rebuild|check` (the fixed question set in a scratch owner, removed afterwards; nothing prints a title, a passage or a query); `sesh doctor`'s `search` check. Tests for each.
-- [ ] T012 `crates/sesh-cli/tests/stack/search.rs` (`search_stack`) and its CI job: phrase, words and meaning through `execute`; one person can't find another's; time to live; reranking skipped when the alias is unset; status and rebuild; on the inference stack, real vectors of the configured size and a real rerank.
+- [x] T012 `crates/sesh-cli/tests/stack/search.rs` (`search_stack`) and its CI job: phrase, words and meaning through `execute`; one person can't find another's; time to live; reranking skipped when the alias is unset; status and rebuild; on the inference stack, real vectors of the configured size and a real rerank.
 
 ## Slice 3: memory on the index; the embedding container removed
 
 - [x] T013 Tests first, then `connectors/memory.rs`: `recall` and the runtime's call before a turn run on the index (the `memories` table, merge and profile rules unchanged); "restates an older fact" reads vectors from the index; `memories.embedding` is no longer written.
 - [x] T014 Remove sesh's embedding container: `embed.rs` (its vector helpers move to `index/`), `deploy/embed.Dockerfile`, the `embed` service and network in the Compose files and `layout.rs`, `SESH_REAL_EMBED`, the `embed` dev image and its CI artifact, the component map's row; `memory_stack` and `network_stack` updated first.
-- [ ] T015 `eval_stack` with the two new tasks (31 tasks, suite version 10).
-- [ ] T016 Backup and restore carry the index (an `ops_stack` assertion). The architecture document and its diagram (the embedding container leaves; the index appears), `AGENTS.md`, `principles.rs`.
-- [ ] T017 `make check`; `make images`; `make stack-test` for `search_stack`, `memory_stack`, `network_stack`, `eval_stack`, `ops_stack`, `channel_stack`, one at a time.
+- [x] T015 `eval_stack` with the two new tasks (31 tasks, suite version 10).
+- [x] T016 Backup and restore carry the index (`ops_stack` recalls a fact through the index after a restore, and counts its items). The architecture document and its diagram (the embedding container leaves; the index appears), `AGENTS.md`, `principles.rs`.
+- [x] T017 `make check`; `make images`; `make stack-test` for `search_stack`, `memory_stack`, `network_stack`, `eval_stack`, `ops_stack`, `channel_stack`, one at a time.
 
 ## Dependencies
 
