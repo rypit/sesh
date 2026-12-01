@@ -46,6 +46,9 @@ bcrypt = "0.19"
 ctrlc = "3"
 futures-util = "0.3.34"
 hmac = "0.13"
+# Local times of day across daylight saving, with its own time-zone data
+# (specs/022 research R8).
+jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 sha1 = "0.11"
 tokio-tungstenite = "0.30"
 tungstenite = "0.30"

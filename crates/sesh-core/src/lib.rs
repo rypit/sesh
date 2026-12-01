@@ -17,7 +17,7 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// `deploy/postgres/steps/N.sql`; `gateway.sql` always makes the newest
 /// schema. 2: the audit's `dropped` outcome (specs/018, ADR 0025). 3:
 /// audit retention, `audit_prune()` (specs/020, ADR 0026).
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -599,6 +599,49 @@ mod tests {
     }
 
     #[test]
+    fn schedule_settings_default_and_validate() {
+        // specs/022 data-model.md, "Outside the database".
+        let s = GatewaySettings::default();
+        let d = &s.schedules;
+        assert_eq!((d.min_minutes, d.max_per_owner, d.max_days), (30, 20, 90));
+        assert_eq!((d.run_steps, d.run_secs, d.pause_after), (10, 300, 5));
+        assert_eq!(s.time_zone, None, "unset means UTC, and the doctor warns");
+        assert!(s.validate().is_ok());
+        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(
+            old.schedules,
+            ScheduleSettings::default(),
+            "older files load"
+        );
+        let zoned = GatewaySettings {
+            time_zone: Some("Europe/Oslo".into()),
+            ..GatewaySettings::default()
+        };
+        assert!(zoned.validate().is_ok());
+        let sched = |f: fn(&mut ScheduleSettings)| {
+            let mut g = GatewaySettings::default();
+            f(&mut g.schedules);
+            g
+        };
+        for bad in [
+            GatewaySettings {
+                time_zone: Some("Mars/Olympus".into()),
+                ..GatewaySettings::default()
+            },
+            sched(|s| s.min_minutes = 0),
+            sched(|s| s.max_per_owner = 0),
+            sched(|s| s.max_days = 0),
+            sched(|s| s.max_days = 366),
+            sched(|s| s.run_steps = 0),
+            sched(|s| s.run_secs = 5),
+            sched(|s| s.pause_after = 0),
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        assert_eq!(SCHEMA_VERSION, 4);
+    }
+
+    #[test]
     fn hardening_settings_default_and_validate() {
         // specs/020 data-model.md.
         let s = GatewaySettings::default();
@@ -728,6 +771,43 @@ pub struct GatewaySettings {
     /// The audit log's retention and alerts (specs/020 R4, R5).
     #[serde(default)]
     pub audit: AuditSettings,
+    /// Schedules' limits (specs/022 data-model.md).
+    #[serde(default)]
+    pub schedules: ScheduleSettings,
+    /// The household's time zone, an IANA name, for schedules' times of
+    /// day (specs/022 research R8). Unset means UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+}
+
+/// Schedules' limits (specs/022 data-model.md, "Outside the database").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ScheduleSettings {
+    /// The shortest interval a schedule may have.
+    pub min_minutes: u32,
+    /// Active and paused schedules one person may have.
+    pub max_per_owner: u32,
+    /// How long a schedule runs before it ends or is extended.
+    pub max_days: u32,
+    /// A run's step and time limits.
+    pub run_steps: u32,
+    pub run_secs: u64,
+    /// Failed runs or checks in a row before a schedule pauses.
+    pub pause_after: u32,
+}
+
+impl Default for ScheduleSettings {
+    fn default() -> Self {
+        ScheduleSettings {
+            min_minutes: 30,
+            max_per_owner: 20,
+            max_days: 90,
+            run_steps: 10,
+            run_secs: 300,
+            pause_after: 5,
+        }
+    }
 }
 
 /// The operator's ntfy topic for alerts (specs/020 R5). User topics are
@@ -1037,6 +1117,8 @@ impl Default for GatewaySettings {
             feed_allow: vec![],
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
+            schedules: ScheduleSettings::default(),
+            time_zone: None,
         }
     }
 }
@@ -1108,6 +1190,29 @@ impl GatewaySettings {
         }
         if a.operator_topic.is_empty() {
             bail!("audit.operator_topic can't be empty");
+        }
+        let d = &self.schedules;
+        if !(1..=7 * 24 * 60).contains(&d.min_minutes) {
+            bail!("gateway.schedules.min_minutes must be 1 minute-1 week");
+        }
+        if !(1..=1000).contains(&d.max_per_owner) {
+            bail!("gateway.schedules.max_per_owner must be 1-1000");
+        }
+        if !(1..=365).contains(&d.max_days) {
+            bail!("gateway.schedules.max_days must be 1-365");
+        }
+        if !(1..=100).contains(&d.run_steps) || !(10..=3600).contains(&d.run_secs) {
+            bail!("gateway.schedules.run_steps must be 1-100, and run_secs 10 s-1 hour");
+        }
+        if !(1..=100).contains(&d.pause_after) {
+            bail!("gateway.schedules.pause_after must be 1-100");
+        }
+        if let Some(z) = &self.time_zone
+            && jiff::tz::TimeZone::get(z).is_err()
+        {
+            bail!(
+                "gateway.time_zone {z:?} is not a known time zone (an IANA name, like Europe/Oslo)"
+            );
         }
         Ok(())
     }

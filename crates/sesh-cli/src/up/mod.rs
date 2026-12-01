@@ -71,6 +71,7 @@ pub use sesh_core::SCHEMA_VERSION;
 pub const STEPS: &[(u32, &str)] = &[
     (2, include_str!("../../../../deploy/postgres/steps/2.sql")),
     (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
+    (4, include_str!("../../../../deploy/postgres/steps/4.sql")),
 ];
 
 /// What the gateway database says about its schema.
@@ -993,6 +994,9 @@ mod tests {
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE, DELETE ON tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants TO sesh_gateway;",
+                "GRANT USAGE ON SEQUENCE notify_queue_id_seq TO sesh_gateway;",
                 "GRANT SELECT ON schema_version TO sesh_gateway;",
             ]
         );
@@ -1712,8 +1716,9 @@ mod tests {
 
     #[test]
     fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
-        // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2.
-        assert_eq!(SCHEMA_VERSION, 3);
+        // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2; specs/022:
+        // schema 4 (schedules) follows it.
+        assert_eq!(SCHEMA_VERSION, 4);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -1729,6 +1734,7 @@ mod tests {
         assert!(backup < step && step < migrate, "{calls:?}");
         assert!(out.iter().any(|l| l == "schema 1 → 2"), "{out:?}");
         assert!(out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
+        assert!(out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
         assert!(STEPS.iter().all(|(n, _)| (2..=SCHEMA_VERSION).contains(n)));
         assert!(
             GATEWAY_SQL.contains("FUNCTION audit_prune(keep_days int)")
@@ -1736,6 +1742,44 @@ mod tests {
                 && GATEWAY_SQL.contains("keep_days < 30"),
             "the function the step marks"
         );
+    }
+
+    #[test]
+    fn a_021_stack_is_stepped_to_the_schedules_schema() {
+        // specs/022 data-model.md: from version 3, one step, after a backup.
+        let dir = ready("step4");
+        let c = schema_fake(true, Some(3));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
+        assert!(!out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
+        let calls = c.calls.borrow().clone();
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup first");
+        let step = (backup..calls.len()).find(|i| calls[*i] == "sql gateway");
+        assert!(step.is_some(), "{calls:?}");
+        for table in [
+            "schedules",
+            "tasks",
+            "main_chats",
+            "notify_settings",
+            "notify_queue",
+            "notify_counts",
+            "page_grants",
+        ] {
+            assert!(
+                GATEWAY_SQL.contains(&format!("CREATE TABLE IF NOT EXISTS {table} (")),
+                "{table}"
+            );
+        }
+        // The gateway can't delete a schedule, and nobody else reads any.
+        assert!(GATEWAY_SQL.contains("GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;"));
+        assert!(GATEWAY_SQL.contains(
+            "REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM PUBLIC;"
+        ));
+        // A posted task keeps no result.
+        assert!(GATEWAY_SQL.contains("CHECK (posted_at IS NULL OR result IS NULL)"));
     }
 
     #[test]
