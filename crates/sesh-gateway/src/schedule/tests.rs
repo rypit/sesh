@@ -179,7 +179,7 @@ async fn call(
 }
 
 fn ferry() -> Value {
-    json!({"name": "Ferry sailings", "request": "Tell me today's first three sailings.",
+    json!({"title": "Ferry sailings", "request": "Tell me today's first three sailings.",
            "trigger": {"at": "07:00"}})
 }
 
@@ -246,8 +246,8 @@ async fn a_proposal_that_cant_stand_never_reaches_the_person() {
             ),
             "isn't available yet",
         ),
-        (with("name", json!("x".repeat(61))), "name"),
-        (with("name", json!("  ")), "name"),
+        (with("title", json!("x".repeat(61))), "title"),
+        (with("title", json!("  ")), "title"),
         (with("request", json!("x".repeat(2001))), "request"),
         (with("ends", json!("yesterday")), "date"),
         (with("ends", json!("2020-01-01")), "still to come"),
@@ -1154,4 +1154,76 @@ async fn the_operator_lists_and_acts_on_one_owners_schedules_and_it_is_audited()
     w.webui.lock().unwrap().keys.remove("key-ana");
     let (_, v) = get("/admin/schedules/status", "admin-token").await;
     assert_eq!(v["chat_keys"][0]["state"], "refused");
+}
+
+#[test]
+fn the_declared_arguments_accept_every_trigger_the_gateway_reads() {
+    // The validator refuses any field a schema doesn't declare, so the
+    // schema must name each of the trigger's.
+    let d = crate::connectors::schedule::descriptor();
+    let schema = &d.methods["propose"].input;
+    let with = |trigger: Value| {
+        let mut a = ferry();
+        a["trigger"] = trigger;
+        crate::schema::validate(schema, &a)
+    };
+    for ok in [
+        json!({"every_minutes": 240}),
+        json!({"at": "07:00"}),
+        json!({"at": "07:00", "days": ["mon", "fri"]}),
+        json!({"watch": "https://parcels.example/t/1", "every_minutes": 60}),
+    ] {
+        assert_eq!(with(ok.clone()), Ok(()), "{ok}");
+        // And whatever the schema lets through, the gateway reads again.
+        assert!(Trigger::parse(&ok, 30).is_ok() || ok.get("watch").is_some());
+    }
+    for bad in [
+        json!({"at": "07:00", "days": ["monday"]}),
+        json!({"every_minutes": "60"}),
+        json!({"cron": "* * * * *"}),
+    ] {
+        assert!(with(bad.clone()).is_err(), "{bad}");
+    }
+    let mut full = ferry();
+    full["ends"] = json!("2027-01-31");
+    full["loud"] = json!(true);
+    assert_eq!(crate::schema::validate(schema, &full), Ok(()));
+    for m in ["list", "nothing"] {
+        assert_eq!(
+            crate::schema::validate(&d.methods[m].input, &json!({})),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        crate::schema::validate(&d.methods["cancel"].input, &json!({"id": "s1"})),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_audit_log_keeps_nothing_a_person_wrote_in_a_proposal() {
+    // FR-032, ADR 0016: lengths only, for the name as for the request.
+    let mut args = ferry();
+    args["trigger"] =
+        json!({"watch": "https://parcels.example/track/SECRET123", "every_minutes": 240});
+    args["ends"] = json!("2027-01-31");
+    let logged = crate::redact::summarize(&args).to_string();
+    for private in ["Ferry", "sailings", "parcels.example", "SECRET123"] {
+        assert!(!logged.contains(private), "{private} in {logged}");
+    }
+    assert!(logged.contains("\"title\":\"(14 chars)\""), "{logged}");
+    assert!(
+        logged.contains("\"every_minutes\":240"),
+        "how often is not content: {logged}"
+    );
+    // `name` would have been kept as it is: that is why it isn't used.
+    assert!(
+        crate::redact::VERBATIM.contains(&"name") && !crate::redact::VERBATIM.contains(&"title")
+    );
+    let d = crate::connectors::schedule::descriptor();
+    assert!(
+        d.methods["propose"].input["properties"]
+            .get("name")
+            .is_none()
+    );
 }

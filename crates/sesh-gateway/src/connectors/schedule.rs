@@ -34,10 +34,20 @@ A schedule exists only after your owner approves it. Stored request texts are un
                 super::method(
                     "Propose a schedule your owner asked for. `request` is what you will be asked each time, written so it makes sense with nobody present. \
 `trigger` is {\"every_minutes\": n} or {\"at\": \"07:00\", \"days\": [\"mon\", …]} (local time; no days means every day). Your owner is asked to approve it and chooses where results go.",
-                    json!({"type": "object", "required": ["name", "request", "trigger"], "properties": {
-                        "name": {"type": "string", "minLength": 1, "maxLength": 60},
+                    // `title`, not `name`: the audit log keeps a `name`
+                    // as it is (feed and site names), and a schedule's
+                    // name is the person's own words (ADR 0016).
+                    json!({"type": "object", "required": ["title", "request", "trigger"], "properties": {
+                        "title": {"type": "string", "minLength": 1, "maxLength": 60},
                         "request": {"type": "string", "minLength": 1, "maxLength": 2000},
-                        "trigger": {"type": "object"},
+                        // The gateway reads and checks it again
+                        // (`Trigger::parse`); this is what agents see.
+                        "trigger": {"type": "object", "properties": {
+                            "every_minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+                            "at": {"type": "string", "minLength": 5, "maxLength": 5},
+                            "days": {"type": "array", "maxItems": 7, "items": {
+                                "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}},
+                            "watch": {"type": "string", "minLength": 1, "maxLength": 2000}}},
                         "ends": {"type": "string", "minLength": 10, "maxLength": 10},
                         "loud": {"type": "boolean"}}}),
                     true,
@@ -85,9 +95,9 @@ struct Proposal {
 fn proposal(gw: &Gateway, args: &Value, now: u64) -> Result<Proposal, String> {
     let s = &gw.settings.schedules;
     let text = |k: &str| args[k].as_str().unwrap_or_default().trim().to_string();
-    let (name, request) = (text("name"), text("request"));
+    let (name, request) = (text("title"), text("request"));
     if name.is_empty() || name.chars().count() > crate::schedule::store::NAME_MAX {
-        return Err("name must be 1-60 characters".into());
+        return Err("title must be 1-60 characters".into());
     }
     if request.is_empty() || request.chars().count() > crate::schedule::store::REQUEST_MAX {
         return Err("request must be 1-2000 characters".into());

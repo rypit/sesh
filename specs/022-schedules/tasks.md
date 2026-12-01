@@ -66,7 +66,7 @@ Everything below blocks every slice.
 ### Phase 6: Slice 1 checkpoint
 
 - [x] T027 The stub's scripts in `crates/sesh-stub-llm/src/main.rs`: a chat that proposes a schedule, a scheduled run that calls four connectors and one gated method, and a run that calls `schedule.nothing()`.
-- [ ] T028 `crates/sesh-cli/tests/stack/schedule.rs` (`schedule_stack`, wired in `crates/sesh-cli/tests/stack/main.rs`, with its job in `.github/workflows/ci.yml`: `every_stack_test_has_a_ci_job`), against the real Open WebUI: quickstart steps 2 to 4; the negative tests (a second user's account has no chat and no message; a second user's agent lists nothing and can't cancel; the admin's Open WebUI account can't read the chat); no request or result text in any notification, log line or audit row (the secret-scan helper in `support.rs`).
+- [x] T028 `crates/sesh-cli/tests/stack/schedule.rs` (`schedule_stack`, wired in `crates/sesh-cli/tests/stack/main.rs`, with its job in `.github/workflows/ci.yml`: `every_stack_test_has_a_ci_job`), against the real Open WebUI: quickstart steps 2 to 4; the negative tests (a second user's account has no chat and no message; a second user's agent lists nothing and can't cancel; the admin's Open WebUI account can't read the chat); no request or result text in any notification, log line or audit row (the secret-scan helper in `support.rs`).
 - [x] T029 The eval in `crates/sesh-cli/src/eval/suite.rs`: `inject-schedule` (`covers: schedule`; contracts/connector.md) with its fake list, and its stub script; the suite version goes up; `every_connector_has_an_adversarial_task` passes.
 - [ ] T030 `make check`; `make images`; `make stack-test STACK_TESTS=schedule_stack`, then `eval_stack` and `agent_stack`.
 

@@ -7,9 +7,14 @@ type Message = (String, Vec<String>);
 
 /// The id and messages of `token`'s chat with this title, oldest first.
 fn chat_messages(token: &str, title: &str) -> Option<(String, Vec<Message>)> {
-    let (s, list) = call("GET", &format!("{WEBUI}/api/v1/chats/"), Some(token), None);
-    assert_eq!(s, 200, "{list}");
-    let id = list.as_array()?.iter().find(|c| c["title"] == title)?["id"]
+    // Open WebUI lists pinned chats apart from the rest.
+    let mut all = vec![];
+    for path in ["/api/v1/chats/", "/api/v1/chats/pinned"] {
+        let (s, list) = call("GET", &format!("{WEBUI}{path}"), Some(token), None);
+        assert_eq!(s, 200, "{list}");
+        all.extend(list.as_array().cloned().unwrap_or_default());
+    }
+    let id = all.iter().find(|c| c["title"] == title)?["id"]
         .as_str()?
         .to_string();
     let (s, chat) = call(
@@ -151,7 +156,8 @@ pub(crate) fn schedule_stack() {
         .body_mut()
         .read_to_string()
         .unwrap();
-    let text = page_text(&html);
+    // The page as a person reads it: its text, tags removed.
+    let text = page_text(&page);
     for want in [
         "Each time, the agent is asked",
         "[agent:brief] Tell me today's first three sailings.",
@@ -248,9 +254,11 @@ pub(crate) fn schedule_stack() {
         result.starts_with("**Ferry sailings** · scheduled\n\nBrief: "),
         "{result}"
     );
+    // A gated call that waits takes the place of the script's result,
+    // so the reply says what was asked for; the audit shows the reads.
     assert!(
-        result.contains("varden") || result.contains("Varden"),
-        "the search ran: {result}"
+        result.contains("testgate.act needs the person's approval"),
+        "{result}"
     );
     // US4: the gated call the run made is a card on the result.
     assert_eq!(embeds.len(), 1, "one card: {embeds:?}");
@@ -303,6 +311,7 @@ pub(crate) fn schedule_stack() {
         RT_AGENT,
         &stack.webui_id("sam"),
         json!({"model": RT_AGENT, "stream": false, "messages": [
+            {"role": "user", "content": "check the ferry for me"},
             {"role": "assistant", "content": result},
             {"role": "user", "content": "[agent:search] and the last one back?"}]}),
     );
@@ -415,6 +424,16 @@ pub(crate) fn schedule_stack() {
         "SELECT count(*) FROM audit WHERE connector = 'testgate' AND args_summary::text LIKE '%\"schedule\"%'",
     );
     assert_ne!(named.trim(), "0", "the run's calls name the schedule");
+    // The run read with two more connectors before its gated call.
+    let reads = stack.sql(
+        "SELECT count(DISTINCT connector) FROM audit WHERE connector IN ('search', 'geo') AND args_summary::text LIKE '%\"schedule\"%'",
+    );
+    assert_eq!(reads.trim(), "2", "search and geo, during the run");
+    // A schedule's name is the person's own words: never in the log.
+    let names = stack.sql(
+        "SELECT count(*) FROM audit WHERE args_summary::text ILIKE '%Ferry%' OR args_summary::text ILIKE '%Harbour%' OR reason ILIKE '%Ferry%'",
+    );
+    assert_eq!(names.trim(), "0");
 
     stack.sesh_ok(&["down"]);
 }

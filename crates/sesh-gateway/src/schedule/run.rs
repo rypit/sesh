@@ -359,7 +359,10 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             }
             // Open WebUI is down, or the key was replaced: every later
             // result would fail the same way, and order matters.
-            Err(_) => break,
+            Err(e) => {
+                tracing::warn!(schedule = %s.id, "a result is waiting to be posted: {e}");
+                break;
+            }
         }
     }
     posted

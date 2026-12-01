@@ -607,7 +607,7 @@ Everything else is configuration.
 | `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
 | `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
 | `secrets` | `request_credential(site)` | the user fills the form |
-| `schedule` (ADR 0029) | `propose({name, request, trigger, ends?, loud?})`, `list`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
+| `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
 
 **Document ingestion**
 

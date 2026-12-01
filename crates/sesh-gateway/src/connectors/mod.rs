@@ -224,7 +224,7 @@ const APPROVAL_DISPLAY: &[Display] = {
             "schedule",
             "propose",
             &[
-                ("name", "Name", Other),
+                ("title", "Name", Other),
                 ("request", "Each time, the agent is asked", Text),
             ],
             "scheduled",

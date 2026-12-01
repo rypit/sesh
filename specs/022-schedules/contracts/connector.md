@@ -4,12 +4,16 @@ Owner and agent always come from the caller's token.
 
 | Method | Effect | Approval | Standing rules |
 |---|---|---|---|
-| `schedule.propose({name, request, trigger, ends?, loud?})` | change | always asks | none offered; never allowed by a rule |
+| `schedule.propose({title, request, trigger, ends?, loud?})` | change | always asks | none offered; never allowed by a rule |
 | `schedule.list()` | read | none | |
 | `schedule.cancel({id})` | change | none (default allow) | none offered |
 | `schedule.nothing()` | change | none (default allow) | none offered |
 
 ## `propose`
+
+- `title` is the schedule's name. The argument isn't called `name`
+  because the audit log keeps a `name` as it is (feed and site names),
+  and a schedule's name is the person's own words (ADR 0016).
 
 - `trigger`: `{every_minutes}`, `{at, days}`, or `{watch, every_minutes}`
   (see data-model.md).
