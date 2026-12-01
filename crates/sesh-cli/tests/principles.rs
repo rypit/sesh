@@ -412,3 +412,24 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
         vec![".shown() in sesh-gateway/src/auth.rs"]
     );
 }
+
+#[test]
+fn the_memory_heading_is_one_text_everywhere() {
+    // specs/024 R4: the runtime writes it, the stub and the eval read it.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let recall = std::fs::read_to_string(root.join("runtime/src/recall.js")).unwrap();
+    assert!(
+        recall.contains(&format!("\"{}\"", sesh_core::MEMORY_HEADER)),
+        "runtime/src/recall.js's HEADER is not sesh_core::MEMORY_HEADER"
+    );
+    let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
+    let prefix = stub
+        .split("const MEMORY_HEADER: &str = \"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .expect("the stub's MEMORY_HEADER");
+    assert!(
+        prefix.len() > 20 && sesh_core::MEMORY_HEADER.starts_with(prefix),
+        "the stub looks for {prefix:?}"
+    );
+}
