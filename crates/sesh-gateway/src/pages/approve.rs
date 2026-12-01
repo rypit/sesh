@@ -29,6 +29,10 @@ pub(super) fn approval_body(r: &approvals::Request, now: u64) -> String {
     }
     match r.state.as_str() {
         "pending" if r.expires_at > now && shown.is_some() => {
+            // What only the person chooses on this request (specs/022).
+            if let Some(c) = &r.choices {
+                b.push_str(&render::choices_html(&fields::choices_from_json(c)));
+            }
             b.push_str(&format!(
                 "<p><b>Approving carries this out now, once.</b> It expires in {} minutes.</p>\
 <button data-decision=approve>Approve</button><button data-decision=deny>Deny</button>",
@@ -268,7 +272,7 @@ pub(super) async fn approve(
             Err(resp) => return resp,
         }
     }
-    let resp = decide_request(&gw, &id, Proof::Secret(secret), approve, req).await;
+    let resp = decide_request(&gw, &id, Proof::Secret(secret), approve, req, &b["choices"]).await;
     match rule {
         None => resp,
         Some(saved) => with_rule(resp, &saved).await,
@@ -300,9 +304,28 @@ pub(super) async fn decide_request(
     proof: Proof<'_>,
     approve: bool,
     req: Option<approvals::Request>,
+    answers: &Value,
 ) -> Response {
     let gw = gw.clone();
     let id = id.to_string();
+    // The person's choices (specs/022 R10), checked against what this
+    // request offers before anything is decided: an answer to a choice it
+    // doesn't offer is refused, whoever sent it. A denial takes none.
+    let offered = req
+        .as_ref()
+        .and_then(|r| r.choices.as_ref())
+        .map(crate::approvals::fields::choices_from_json)
+        .unwrap_or_default();
+    let chosen = if approve {
+        match crate::approvals::fields::accept(&offered, answers) {
+            Ok(v) => (!offered.is_empty()).then_some(v),
+            Err(why) => return msg(StatusCode::BAD_REQUEST, &why),
+        }
+    } else if !answers.is_null() {
+        return msg(StatusCode::BAD_REQUEST, "a denial takes no choices");
+    } else {
+        None
+    };
     let (agent, c, m) = req
         .as_ref()
         .map(|r| {
@@ -348,7 +371,7 @@ pub(super) async fn decide_request(
                     );
                 }
             }
-            let o = crate::calls::run_approved(&gw, &r).await;
+            let o = crate::calls::run_approved(&gw, &r, chosen.as_ref()).await;
             let hold = now + gw.settings.approval_outcome_hold_secs;
             // If this fails, the request stays running, and the next start
             // marks its outcome unknown; it never runs again.
@@ -607,6 +630,14 @@ function wire() {
     b.addEventListener("click", async () => {
       const decision = b.dataset.decision, fs = document.getElementById("standing");
       let body = {decision};
+      if (decision === "approve" && document.getElementById("choices")) {
+        const choices = {};
+        for (const e of document.querySelectorAll("[data-choice]")) {
+          if (e.type === "checkbox") choices[e.dataset.choice] = e.checked;
+          else if (e.checked) choices[e.dataset.choice] = e.value;
+        }
+        body = {decision, choices};
+      }
       if (decision.startsWith("always") && fs) {
         const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
         for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
@@ -686,7 +717,7 @@ pub(super) async fn card_decide(
             Err(resp) => return resp,
         }
     }
-    let resp = decide_request(&gw, &card.request, Proof::Card, approve, req).await;
+    let resp = decide_request(&gw, &card.request, Proof::Card, approve, req, &b["choices"]).await;
     match rule {
         None => resp,
         Some(saved) => with_rule(resp, &saved).await,

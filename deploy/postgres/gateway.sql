@@ -157,6 +157,8 @@ ALTER TABLE approvals ADD COLUMN IF NOT EXISTS execution    text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS args         jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS fields       jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS target       jsonb;
+-- specs/022 (ADR 0029): the choices only the person makes on a request.
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS choices      jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS ran_at       bigint;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome      text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome_text text;

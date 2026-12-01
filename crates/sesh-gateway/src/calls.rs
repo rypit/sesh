@@ -169,6 +169,9 @@ struct Resolved<'g> {
     conn: &'static dyn Connector,
     desc: &'g sesh_core::MethodDescriptor,
     creds: std::collections::BTreeMap<String, String>,
+    /// The person's choices on the approval this call runs under; never
+    /// set for a call an agent makes (specs/022 R10).
+    chosen: Option<Value>,
 }
 
 impl Resolved<'_> {
@@ -181,6 +184,7 @@ impl Resolved<'_> {
             method: &call.method,
             args: &call.args,
             creds: &self.creds,
+            chosen: self.chosen.as_ref(),
         }
     }
 }
@@ -267,6 +271,7 @@ async fn check_agent_call<'g>(
         }
     }
     Ok(Resolved {
+        chosen: None,
         agent: agent.name.clone(),
         execution: execution.into(),
         conn,
@@ -315,6 +320,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             args,
             fields: Value::Null,
             target: None,
+            choices: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -331,9 +337,9 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(Passage::Run(None));
     }
-    let (description, read, target) = match dynamic {
-        Some(a) => (a.description, a.read, a.target),
-        None => (r.desc.description.clone(), vec![], None),
+    let (description, read, target, choices) = match dynamic {
+        Some(a) => (a.description, a.read, a.target, a.choices),
+        None => (r.desc.description.clone(), vec![], None, vec![]),
     };
     if reads_first {
         let probe = Ask {
@@ -346,6 +352,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             args,
             fields: Value::Null,
             target: target.clone(),
+            choices: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -384,6 +391,8 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
         args,
         fields: fields::to_json(&fields::shown_fields(r.desc, &read, args)),
         target,
+        // What only the person chooses (specs/022 R10).
+        choices: (!choices.is_empty()).then(|| fields::choices_to_json(&choices)),
     };
     let g = approvals::ask_person(&gw.approvals, &gw.notifier, &limits, &ask, now).await;
     answer(gw, r, call, g)
@@ -463,7 +472,11 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
 /// the same checks as an agent's call, the browser's page re-check, the
 /// connector, and the audit entry, under the execution that asked. Never
 /// runs a request twice: the caller has won `start_run`.
-pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
+pub async fn run_approved(
+    gw: &Gateway,
+    req: &approvals::Request,
+    chosen: Option<&Value>,
+) -> Outcome {
     let refused_outcome = |why: &str| Outcome {
         kind: "refused",
         text: format!("Refused: {why}; nothing was done."),
@@ -493,7 +506,8 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
     let mut word = "done".to_string();
     let mut attempt_failed = false;
     let res = async {
-        let r = check_agent_call(gw, &req.agent, &execution, &call).await?;
+        let mut r = check_agent_call(gw, &req.agent, &execution, &call).await?;
+        r.chosen = chosen.cloned();
         word = r.desc.done_word.clone().unwrap_or(word.clone());
         precheck(gw, &r, &call).await?;
         if let Some(t) = &req.target {
@@ -948,7 +962,7 @@ pub mod tests {
             panic!("not approvable")
         };
         assert!(gw.approvals.start_run(id, now).await.unwrap());
-        let o = run_approved(gw, &r).await;
+        let o = run_approved(gw, &r, None).await;
         gw.approvals.finish_run(id, &o, now + 86_400).await.unwrap();
         o
     }
@@ -1155,7 +1169,7 @@ pub mod tests {
         };
         gw.approvals.start_run(&id, now).await.unwrap();
         req.agent = "bob".into(); // as if the grant had gone
-        let o = run_approved(&gw, &req).await;
+        let o = run_approved(&gw, &req, None).await;
         gw.approvals
             .finish_run(&id, &o, now + 86_400)
             .await
@@ -1318,7 +1332,7 @@ pub mod tests {
             settings_with(&fake_upstream().await),
         );
         broken.approvals = gw.approvals;
-        let o = run_approved(&broken, &req).await;
+        let o = run_approved(&broken, &req, None).await;
         assert_eq!(o.kind, "refused");
         assert!(
             o.text.contains("audit log is unavailable") && o.text.contains("nothing was done"),

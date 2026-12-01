@@ -189,9 +189,19 @@ async function send(body) {
   document.getElementById("result").textContent = t.message || ("Error " + r.status);
 }
 const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
+// What only the person chooses (specs/022): each control's own answer.
+function choices() {
+  const out = {};
+  for (const e of document.querySelectorAll("[data-choice]")) {
+    if (e.type === "checkbox") out[e.dataset.choice] = e.checked;
+    else if (e.checked) out[e.dataset.choice] = e.value;
+  }
+  return out;
+}
 for (const b of document.querySelectorAll("button[data-decision]"))
   b.addEventListener("click", () => {
     const decision = b.dataset.decision, fs = document.getElementById("standing");
+    if (decision === "approve" && document.getElementById("choices")) return send({decision, choices: choices()});
     if (!decision.startsWith("always") || !fs) return send({decision});
     const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
     for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
@@ -524,6 +534,7 @@ mod tests {
             .methods["act"]
             .clone();
         let ask = approvals::Ask {
+            choices: None,
             agent: "alice",
             execution: "exec_page",
             topic: "t",
@@ -993,6 +1004,158 @@ mod tests {
         );
     }
 
+    /// A pending `testgate.act` request, offering the two choices a
+    /// schedule's approval does (specs/022 R10).
+    async fn ask_with_choices(gw: &Gateway, note: &str) -> approvals::Request {
+        use approvals::fields::{Choice, ChoiceKind, choices_to_json};
+        let args = json!({"note": note});
+        let desc = gw
+            .connectors
+            .iter()
+            .find(|c| c.name == "testgate")
+            .unwrap()
+            .methods["act"]
+            .clone();
+        let choices = choices_to_json(&[
+            Choice {
+                key: "where".into(),
+                label: "Where results go".into(),
+                kind: ChoiceKind::OneOf {
+                    options: vec![
+                        ("this".into(), "This chat".into()),
+                        ("main".into(), "My main chat".into()),
+                    ],
+                    value: "this".into(),
+                },
+            },
+            Choice {
+                key: "loud".into(),
+                label: "May notify me during quiet hours".into(),
+                kind: ChoiceKind::Flag {
+                    value: false,
+                    suggested: false,
+                },
+            },
+        ]);
+        let ask = approvals::Ask {
+            choices: Some(choices),
+            agent: "alice",
+            execution: "exec_page",
+            topic: "t",
+            connector: "testgate",
+            method: "act",
+            description: "A side effect.",
+            args: &args,
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            target: None,
+        };
+        let approvals::Gate::Pending(r) = approvals::gate(
+            &gw.approvals,
+            &gw.notifier,
+            &gw.approval_limits(),
+            &ask,
+            approvals::now(),
+        )
+        .await
+        else {
+            panic!()
+        };
+        r
+    }
+
+    #[tokio::test]
+    async fn the_persons_choices_reach_the_approved_call_and_nothing_else_does() {
+        // specs/022 R10: only what the request offers, only from the
+        // person's decision, never from the agent's arguments.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |id: String, body: Value| {
+            let (http, url) = (http.clone(), url.clone());
+            async move {
+                http.post(format!("{url}/approve/{id}"))
+                    .json(&body)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            }
+        };
+        let state = |id: String| {
+            let gw = gw.clone();
+            async move { gw.approvals.get(&id).await.unwrap().unwrap() }
+        };
+
+        // The page shows the choices as the gateway wrote them.
+        let r = ask_with_choices(&gw, "one").await;
+        let secret = last_secret(&gw);
+        let html = http
+            .get(format!("{url}/approve/{}", r.id))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html.contains("<fieldset id=choices>"), "{html}");
+        assert!(html.contains(r#"data-choice="where" value="this" checked"#));
+        assert!(html.contains(r#"<input type=checkbox data-choice="loud">"#));
+
+        // An answer to a choice the request doesn't offer, or one that
+        // isn't among its options: refused, and nothing is decided.
+        for bad in [
+            json!({"where": "main", "chat_id": "someone-elses"}),
+            json!({"where": "everywhere"}),
+            json!({"loud": "yes"}),
+        ] {
+            let body = json!({"secret": secret, "decision": "approve", "choices": bad});
+            assert_eq!(post(r.id.clone(), body).await, 400);
+            assert_eq!(state(r.id.clone()).await.state, "pending");
+        }
+        // A denial takes no choices.
+        let body = json!({"secret": secret, "decision": "deny", "choices": {"loud": true}});
+        assert_eq!(post(r.id.clone(), body).await, 400);
+        assert_eq!(state(r.id.clone()).await.state, "pending");
+
+        // The person's answers reach the call the gateway runs.
+        let body = json!({"secret": secret, "decision": "approve",
+            "choices": {"where": "main", "loud": true}});
+        assert_eq!(post(r.id.clone(), body).await, 200);
+        let done = state(r.id.clone()).await;
+        assert_eq!(done.state, "done");
+        assert_eq!(
+            done.result.unwrap()["chosen"],
+            json!({"where": "main", "loud": true})
+        );
+
+        // Approved without answering: what the page first showed.
+        let r = ask_with_choices(&gw, "two").await;
+        let body = json!({"secret": last_secret(&gw), "decision": "approve"});
+        assert_eq!(post(r.id.clone(), body).await, 200);
+        assert_eq!(
+            state(r.id.clone()).await.result.unwrap()["chosen"],
+            json!({"where": "this", "loud": false})
+        );
+
+        // A request that offers none takes none, and its call sees none,
+        // whatever the agent put in its arguments.
+        let r = ask_act(&gw, json!({"note": "{\"chosen\": {\"where\": \"main\"}}"})).await;
+        let secret = last_secret(&gw);
+        let body = json!({"secret": secret, "decision": "approve", "choices": {"where": "main"}});
+        assert_eq!(post(r.id.clone(), body).await, 400);
+        assert_eq!(state(r.id.clone()).await.state, "pending");
+        let body = json!({"secret": secret, "decision": "approve"});
+        assert_eq!(post(r.id.clone(), body).await, 200);
+        let result = state(r.id.clone()).await.result.unwrap();
+        assert_eq!(result, json!({"done": true}), "no choices reached it");
+        // A denied request's choices are erased with the rest of its call.
+        let r = ask_with_choices(&gw, "three").await;
+        let body = json!({"secret": last_secret(&gw), "decision": "deny"});
+        assert_eq!(post(r.id.clone(), body).await, 200);
+        assert_eq!(state(r.id.clone()).await.choices, None);
+    }
+
     #[tokio::test]
     async fn approving_with_the_audit_log_down_runs_nothing() {
         // research.md R6: the decision is recorded first, or nothing runs.
@@ -1025,40 +1188,52 @@ mod tests {
         let r = ask_act(&gw, json!({"note": "x"})).await;
         let mut r2 = r.clone();
         r2.agent = "bob".into(); // bob has no testgate
-        let o = crate::calls::run_approved(&gw, &r2).await;
+        let o = crate::calls::run_approved(&gw, &r2, None).await;
         assert_eq!(o.kind, "refused");
         assert!(
             o.text.contains("connector not granted") && o.text.ends_with("nothing was done."),
             "{}",
             o.text
         );
-        let gone = crate::calls::run_approved(&gw, &{
-            let mut x = r.clone();
-            x.agent = "nobody".into();
-            x
-        })
+        let gone = crate::calls::run_approved(
+            &gw,
+            &{
+                let mut x = r.clone();
+                x.agent = "nobody".into();
+                x
+            },
+            None,
+        )
         .await;
         assert!(
             gone.text.contains("agent no longer exists"),
             "{}",
             gone.text
         );
-        let bad = crate::calls::run_approved(&gw, &{
-            let mut x = r.clone();
-            x.args = Some(json!({"note": 7}));
-            x
-        })
+        let bad = crate::calls::run_approved(
+            &gw,
+            &{
+                let mut x = r.clone();
+                x.args = Some(json!({"note": 7}));
+                x
+            },
+            None,
+        )
         .await;
         assert_eq!(
             bad.kind, "refused",
             "arguments that no longer pass: {}",
             bad.text
         );
-        let old = crate::calls::run_approved(&gw, &{
-            let mut x = r.clone();
-            x.args = None;
-            x
-        })
+        let old = crate::calls::run_approved(
+            &gw,
+            &{
+                let mut x = r.clone();
+                x.args = None;
+                x
+            },
+            None,
+        )
         .await;
         assert!(old.text.contains("made before"), "{}", old.text);
         let e = gw.audit.entries();
