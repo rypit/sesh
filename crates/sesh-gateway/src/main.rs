@@ -280,6 +280,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
         decided: Default::default(),
+        channel: sesh_gateway::model::Channel::new(&settings.channel, env("SESH_CHANNEL_KEY")),
         turns: Default::default(),
         keys: sesh_gateway::schedule::keys::Keys::Env,
         schedules,

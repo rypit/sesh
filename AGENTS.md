@@ -120,6 +120,21 @@ in stub mode and the eval) for the person, and later outcomes arrive as
 notices in the agent's next reply (feature 021, ADR 0028); an MCP
 elicitation only points at `/status/<id>`, which can't decide, and form
 mode is never sent.
+The gateway's model channel (feature 026, ADR 0033):
+`crates/sesh-gateway/src/model.rs` is the gateway's only way to a model,
+for sesh's own single-purpose jobs. A purpose is a `static` there, in
+`PURPOSES`: fixed instructions, limits, a kind (text, vectors or scores)
+and an alias. `model::call` carries one person's content, offers no
+tools, and returns `Untrusted` text or numbers; never call it with a
+purpose or instructions from a connector method, an MCP tool or a page.
+Aliases starting with `sesh-` (`sesh_core::CHANNEL_ALIASES`) are the
+gateway's: its key (`GATEWAY_ROUTER_KEY`, given as `SESH_CHANNEL_KEY`)
+reaches only those, and client keys only the others
+(`Config::chat_aliases`); `sesh-vision` follows `agent-main`'s model
+unless `sesh.toml` names another. Each call is one audit row (agent
+`sesh`, connector `model`) with no content. `sesh doctor`'s
+`model-channel` runs the self-checks through `GET /admin/model/check`;
+`channel_stack` tests it on the inference stack.
 Schedules (feature 022, ADR 0029): the `schedule` connector's `propose`
 always asks the person and no standing rule can allow it; only the
 gateway starts a run (`crates/sesh-gateway/src/schedule/`), one at a

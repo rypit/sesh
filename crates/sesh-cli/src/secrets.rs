@@ -215,6 +215,15 @@ pub const SECRETS: &[Secret] = &[
         apply: Apply::RouterKey,
         generated: false,
         ..rotate(
+            "GATEWAY_ROUTER_KEY",
+            &["gateway"],
+            "the gateway's router key, for its model channel",
+        )
+    },
+    Secret {
+        apply: Apply::RouterKey,
+        generated: false,
+        ..rotate(
             "AGENT_*_ROUTER_KEY",
             &["runtime-{name}"],
             "an agent runtime's router key",
@@ -475,6 +484,9 @@ pub const WEBUI_ROUTER_KEY: &str = "WEBUI_ROUTER_KEY";
 /// The secret Open WebUI signs its user header with, shared with the
 /// gateway's chat listener (specs/010 R2).
 pub const WEBUI_JWT_SECRET: &str = "WEBUI_JWT_SECRET";
+/// The gateway's own router key, for its model channel (specs/026):
+/// limited to the `sesh-` aliases, which no other key reaches.
+pub const GATEWAY_ROUTER_KEY: &str = "GATEWAY_ROUTER_KEY";
 /// The router key `sesh eval` uses; limited to the aliases (specs/003 R9).
 pub const EVAL_ROUTER_KEY: &str = "EVAL_ROUTER_KEY";
 pub const WEBUI_ADMIN_EMAIL: &str = "WEBUI_ADMIN_EMAIL";
@@ -1088,6 +1100,7 @@ mod tests {
             [
                 WEBUI_ROUTER_KEY,
                 EVAL_ROUTER_KEY,
+                GATEWAY_ROUTER_KEY,
                 WEBUI_ADMIN_EMAIL,
                 WEBUI_JWT_SECRET,
                 INFISICAL_ADMIN_TOKEN,

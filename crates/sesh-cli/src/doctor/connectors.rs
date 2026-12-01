@@ -55,7 +55,9 @@ pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) 
     };
     let mut answers = Vec::new();
     let mut tools = Vec::new();
-    for alias in config.aliases.keys() {
+    // Chat aliases only: the gateway's own (specs/026) are checked by
+    // `model-channel`.
+    for alias in &config.chat_aliases() {
         if !listed.contains(alias) {
             answers.push(format!("{alias}: not listed by the router"));
             continue;
@@ -434,6 +436,58 @@ pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
         );
     }
     Check::pass("memory", "the embedding service answers")
+}
+
+/// specs/026 FR-014: the gateway's model channel. Each self-check runs
+/// with content of sesh's own. The shared text alias must answer; the
+/// embedding and reranking aliases are for search (specs/027) and only
+/// warn while they aren't set.
+pub(super) fn model_channel_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    const ID: &str = "model-channel";
+    let body = match admin_status(ID, secrets, http, "/model/check") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    let checks = body["checks"].as_array().cloned().unwrap_or_default();
+    let mut failed = vec![];
+    let mut unset = vec![];
+    let mut ok = vec![];
+    for c in &checks {
+        let alias = c["alias"].as_str().unwrap_or("?").to_string();
+        if c["ok"] == true {
+            ok.push(alias);
+        } else if c["configured"] == true {
+            failed.push(format!(
+                "{alias}: {}",
+                c["reason"].as_str().unwrap_or("no answer")
+            ));
+        } else {
+            unset.push(alias);
+        }
+    }
+    let text = sesh_core::CHANNEL_TEXT_ALIAS;
+    if !failed.is_empty() {
+        return Check::fail(
+            ID,
+            format!("the gateway's own model calls fail ({})", failed.join("; ")),
+            "check the model each alias names in sesh.toml is served, then `sesh up`",
+        );
+    }
+    if !ok.iter().any(|a| a == text) {
+        return Check::fail(
+            ID,
+            format!("{text} isn't served to the gateway"),
+            "run `sesh up`; it gives the gateway its router key and the alias",
+        );
+    }
+    if !unset.is_empty() {
+        return Check::warn(
+            ID,
+            format!("{} answers; not set: {}", ok.join(", "), unset.join(", ")),
+            "name an embedding and a reranking model under [aliases] in sesh.toml when search needs them",
+        );
+    }
+    Check::pass(ID, format!("{} answer", ok.join(", ")))
 }
 
 /// specs/014 FR-005: the gateway can sign in to the secret store. A

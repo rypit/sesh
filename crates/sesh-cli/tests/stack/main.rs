@@ -21,6 +21,7 @@ pub(crate) use std::time::Duration;
 
 mod agent;
 mod browser;
+mod channel;
 mod eval;
 mod feeds;
 mod foundation;
@@ -65,6 +66,7 @@ const SOURCES: &[&str] = &[
     include_str!("schedule.rs"),
     include_str!("task.rs"),
     include_str!("inference.rs"),
+    include_str!("channel.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

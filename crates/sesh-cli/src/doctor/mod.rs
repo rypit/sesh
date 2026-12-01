@@ -148,6 +148,7 @@ pub fn run_with(
     checks.push(paperless_check(secrets, http));
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
+    checks.push(model_channel_check(secrets, http));
     checks.extend(schedules_checks(secrets, http));
     checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
@@ -926,6 +927,49 @@ mod tests {
         // No admin token yet: one warning, as for the other gateway checks.
         let c = schedules_checks(&Secrets::default(), &reply(json!({})));
         assert_eq!((c.len(), c[0].status), (1, Status::Warn));
+    }
+
+    #[test]
+    fn the_model_channel_check_follows_the_gateways_self_checks() {
+        // specs/026 FR-014.
+        let mut s = Secrets::default();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
+        let reply = |body: Value| {
+            FakeHttp::new(move |_, url, _| {
+                assert!(url.ends_with("/admin/model/check"));
+                (200, body.clone())
+            })
+        };
+        let row = |alias: &str, configured: bool, ok: bool| {
+            json!({"purpose": "p", "alias": alias, "configured": configured, "ok": ok,
+                "ms": 3, "reason": if ok { Value::Null } else { json!("unavailable: the router answered 500") }})
+        };
+        let all = json!({"checks": [row("sesh-vision", true, true), row("sesh-embed", true, true), row("sesh-rerank", true, true)]});
+        let c = model_channel_check(&s, &reply(all));
+        assert_eq!(c.status, Status::Pass, "{}", c.detail);
+        let some = json!({"checks": [row("sesh-vision", true, true), row("sesh-embed", false, false), row("sesh-rerank", false, false)]});
+        let c = model_channel_check(&s, &reply(some));
+        assert_eq!(c.status, Status::Warn);
+        assert!(
+            c.detail.contains("not set: sesh-embed, sesh-rerank"),
+            "{}",
+            c.detail
+        );
+        let bad =
+            json!({"checks": [row("sesh-vision", true, false), row("sesh-embed", false, false)]});
+        let c = model_channel_check(&s, &reply(bad));
+        assert_eq!(c.status, Status::Fail);
+        assert!(
+            c.detail.contains("sesh-vision: unavailable"),
+            "{}",
+            c.detail
+        );
+        let none = json!({"checks": [row("sesh-vision", false, false)]});
+        assert_eq!(model_channel_check(&s, &reply(none)).status, Status::Fail);
+        assert_eq!(
+            model_channel_check(&Secrets::default(), &reply(json!({}))).status,
+            Status::Warn
+        );
     }
 
     #[test]

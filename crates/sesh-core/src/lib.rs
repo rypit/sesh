@@ -922,6 +922,9 @@ pub struct GatewaySettings {
     /// Memory (specs/011 data-model.md).
     #[serde(default)]
     pub memory: MemorySettings,
+    /// The gateway's model channel (specs/026).
+    #[serde(default)]
+    pub channel: ChannelSettings,
     /// The most a connector reads of an outside reply (specs/020 R1).
     #[serde(default)]
     pub reply_limits: ReplyLimits,
@@ -1074,6 +1077,67 @@ impl Default for AuditSettings {
 
 fn d_login_failures() -> u32 {
     20
+}
+
+/// The start of every alias that is the gateway's own (specs/026 research
+/// R2): its model channel's key reaches only these, and no other key does.
+pub const CHANNEL_ALIAS_PREFIX: &str = "sesh-";
+
+/// What a channel alias's model returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    /// A chat model that reads text and images.
+    Text,
+    /// An embedding model.
+    Vectors,
+    /// A reranking model.
+    Scores,
+}
+
+/// The channel's aliases: the only `sesh-` aliases there are.
+pub const CHANNEL_ALIASES: [(&str, ChannelKind); 3] = [
+    ("sesh-vision", ChannelKind::Text),
+    ("sesh-embed", ChannelKind::Vectors),
+    ("sesh-rerank", ChannelKind::Scores),
+];
+
+/// The alias purposes that read text and images use; it follows
+/// `agent-main`'s model unless the operator names another.
+pub const CHANNEL_TEXT_ALIAS: &str = "sesh-vision";
+
+pub fn is_channel_alias(alias: &str) -> bool {
+    alias.starts_with(CHANNEL_ALIAS_PREFIX)
+}
+
+pub fn channel_kind(alias: &str) -> Option<ChannelKind> {
+    CHANNEL_ALIASES
+        .iter()
+        .find(|(a, _)| *a == alias)
+        .map(|(_, k)| *k)
+}
+
+/// The model channel's settings (specs/026).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ChannelSettings {
+    /// How many calls run at once; the rest wait their turn.
+    pub concurrency: u32,
+    /// The alias router, as the gateway reaches it.
+    pub router_url: String,
+    /// The channel aliases the router serves. Written by `sesh up`, from
+    /// `sesh.toml`'s aliases; not for the operator to set here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+}
+
+impl Default for ChannelSettings {
+    fn default() -> Self {
+        ChannelSettings {
+            concurrency: 1,
+            router_url: "http://litellm:4000".into(),
+            aliases: vec![],
+        }
+    }
 }
 
 /// Memory's settings (specs/011).
@@ -1345,6 +1409,7 @@ impl Default for GatewaySettings {
             executor_listen: None,
             browser: BrowserSettings::default(),
             memory: MemorySettings::default(),
+            channel: ChannelSettings::default(),
             reply_limits: ReplyLimits::default(),
             feed_allow: vec![],
             login_failures_per_minute: d_login_failures(),
@@ -1359,6 +1424,9 @@ impl Default for GatewaySettings {
 
 impl GatewaySettings {
     pub fn validate(&self) -> Result<()> {
+        if !(1..=8).contains(&self.channel.concurrency) {
+            bail!("gateway.channel.concurrency must be 1-8");
+        }
         if !(1..=600).contains(&self.deadline_secs) {
             bail!("gateway.deadline_secs must be 1-600");
         }
@@ -1681,5 +1749,29 @@ mod identity_tests {
                 "{unknown}"
             );
         }
+    }
+
+    #[test]
+    fn the_channels_aliases_and_settings() {
+        // specs/026 research R2.
+        assert!(is_channel_alias("sesh-vision") && !is_channel_alias("agent-main"));
+        assert_eq!(channel_kind("sesh-embed"), Some(ChannelKind::Vectors));
+        assert_eq!(channel_kind("sesh-rerank"), Some(ChannelKind::Scores));
+        assert_eq!(channel_kind(CHANNEL_TEXT_ALIAS), Some(ChannelKind::Text));
+        assert_eq!(channel_kind("sesh-other"), None);
+        for (a, _) in CHANNEL_ALIASES {
+            assert!(is_channel_alias(a));
+        }
+        let s = GatewaySettings::default();
+        assert_eq!(s.channel.concurrency, 1);
+        assert!(s.validate().is_ok());
+        for bad in [0, 9] {
+            let mut s = GatewaySettings::default();
+            s.channel.concurrency = bad;
+            assert!(s.validate().is_err(), "{bad}");
+        }
+        // An older gateway.toml has no [channel]: the defaults apply.
+        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(old.channel, ChannelSettings::default());
     }
 }

@@ -161,6 +161,33 @@ impl Config {
         Ok(())
     }
 
+    /// The aliases chats use: every one that isn't the gateway's own
+    /// (specs/026 research R2). Client keys are limited to these.
+    pub fn chat_aliases(&self) -> Vec<String> {
+        self.aliases
+            .keys()
+            .filter(|a| !sesh_core::is_channel_alias(a))
+            .cloned()
+            .collect()
+    }
+
+    /// The gateway's model channel's aliases and their models: those
+    /// `sesh.toml` names, and `sesh-vision`, which follows `agent-main`'s
+    /// model unless named.
+    pub fn channel_aliases(&self) -> BTreeMap<String, String> {
+        let mut out: BTreeMap<String, String> = self
+            .aliases
+            .iter()
+            .filter(|(a, _)| sesh_core::is_channel_alias(a))
+            .map(|(a, m)| (a.clone(), m.clone()))
+            .collect();
+        if let Some(main) = self.aliases.get(REQUIRED_ALIAS) {
+            out.entry(sesh_core::CHANNEL_TEXT_ALIAS.to_string())
+                .or_insert_with(|| main.clone());
+        }
+        out
+    }
+
     pub fn validate(&self) -> Result<()> {
         // Written into ntfy's config: a plain URL, nothing that could end a line or a quote.
         for (key, v, may_be_empty) in [
@@ -205,6 +232,14 @@ impl Config {
             }
             if model.trim().is_empty() {
                 bail!("alias {alias} has no model name");
+            }
+            // specs/026 research R2: `sesh-` aliases are the gateway's own
+            // model channel's, and there are only the ones it uses.
+            if sesh_core::is_channel_alias(alias) && sesh_core::channel_kind(alias).is_none() {
+                bail!(
+                    "alias {alias}: names starting with sesh- are the gateway's own; it uses {}",
+                    sesh_core::CHANNEL_ALIASES.map(|(a, _)| a).join(", ")
+                );
             }
         }
         self.gateway.validate()?;

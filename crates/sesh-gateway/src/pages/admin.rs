@@ -130,6 +130,20 @@ pub(super) async fn feeds_admin_password(
     set_admin_password(&gw, &headers, &b, Service::Miniflux).await
 }
 
+/// `GET /admin/model/check` (specs/026 FR-014): runs the model channel's
+/// self-checks, with content of sesh's own, and says how each went.
+pub(super) async fn model_check(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
+    if !admin_ok(&gw, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let checks: Vec<Value> = crate::model::check(&gw)
+        .await
+        .iter()
+        .map(crate::model::Check::to_json)
+        .collect();
+    Json(json!({"checks": checks})).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

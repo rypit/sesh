@@ -20,6 +20,7 @@ pub mod google;
 pub mod limits;
 pub mod listen;
 pub mod mcp;
+pub mod model;
 pub mod netaddr;
 pub mod notify;
 pub mod owners;
@@ -183,6 +184,8 @@ pub struct Gateway {
     pub miniflux: connectors::feeds::Miniflux,
     /// Approvals a running execution is waiting for, by execution id.
     pub pending: Mutex<std::collections::HashMap<String, Vec<approvals::Request>>>,
+    /// The gateway's model channel (specs/026): its only way to a model.
+    pub channel: model::Channel,
     /// Woken whenever a request is decided, finishes running or expires,
     /// so a waiting `execute` reply re-reads its requests (specs/021 R1).
     pub decided: tokio::sync::Notify,

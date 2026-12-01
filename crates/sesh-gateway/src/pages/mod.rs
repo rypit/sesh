@@ -110,6 +110,7 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory", get(memory_list))
         .route("/admin/memory/forget", post(memory_forget))
         .route("/admin/memory/status", get(memory_status))
+        .route("/admin/model/check", get(model_check))
         .route("/admin/memory/profile", post(memory_profile))
         .route("/admin/memory/link", post(memory_link))
         .route("/admin/policy", get(policy_list).post(policy_create))

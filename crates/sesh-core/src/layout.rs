@@ -42,6 +42,8 @@ pub const NETWORKS: &[Net] = &[
     net("notify", true, &["gateway", "ntfy"]),
     // Open WebUI to the gateway's chat listener (specs/010, ADR 0014).
     net("chat", true, &["open-webui", "gateway"]),
+    // The gateway's model channel (specs/026, ADR 0033).
+    net("gateway-model", true, &["gateway", "litellm"]),
     // The gateway to the embedding service (specs/011, ADR 0015).
     net("embed", true, &["embed", "gateway"]),
     // Edge networks: one member each, for its published port and its
@@ -130,6 +132,7 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "paperless", 8000),
     ("gateway", "miniflux", 8080),
     ("gateway", "embed", 80),
+    ("gateway", "litellm", 4000),
     // specs/022 (ADR 0029): the gateway posts results into people's chats,
     // over the `chat` network Open WebUI already uses to reach the relay.
     ("gateway", "open-webui", 8080),
