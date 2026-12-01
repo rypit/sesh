@@ -138,8 +138,11 @@ cut, and a vector comes back.
 - **FR-002**: A real (non-stub) install is complete only with:
   `agent-main`, `sesh-embed` and `sesh-rerank` under `[aliases]`; the
   embedding model's vector size (`[gateway.search] dimensions`); and a
-  context limit for each of the three, and for `sesh-vision` if it is
-  named.
+  context limit for each of the three, for every other chat alias the
+  operator added, and for `sesh-vision` if it is named. Each is said by
+  the operator: sesh asks the inference server for none of them, since
+  the OpenAI-compatible API reports neither a model's context limit nor
+  its vector size.
 - **FR-003**: `sesh init` MUST take each of these as a flag, MUST
   refuse to create or change `sesh.toml` when the result would be
   incomplete, and MUST name every missing setting with its flag.

@@ -121,8 +121,9 @@ both aliases. `sesh search status|rebuild|check` is the operator's side;
 tests run too. `search_stack` tests it on the inference stack.
 The inference configuration (feature 029, ADR 0035): a real install is
 whole only with `agent-main`, `sesh-embed` and `sesh-rerank`, the
-embedding model's vector size and a context limit (tokens) for each
-under `[context]` in `sesh.toml`. `Config::missing_inference` is the one
+embedding model's vector size and a context limit (tokens) for each,
+and for any other chat alias, under `[context]` in `sesh.toml`. The
+operator says them; sesh asks the inference server for none. `Config::missing_inference` is the one
 list of what is lacking: `sesh init` refuses to write an incomplete
 `sesh.toml`, `sesh up` refuses to start one (`up::require_inference`,
 before anything else), and `sesh doctor`'s `inference-setup` fails;

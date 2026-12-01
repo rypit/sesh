@@ -23,7 +23,8 @@ saying. Files (specs/028) will send whole documents this way.
    install.** Whole means: `agent-main`, `sesh-embed` and `sesh-rerank`
    under `[aliases]`; the embedding model's vector size
    (`[gateway.search] dimensions`); and a context limit, in tokens, for
-   each of the three under `[context]` (and for `sesh-vision` when the
+   each of the three and for any other chat alias under `[context]`
+   (and for `sesh-vision` when the
    operator names a model of its own for it; otherwise it follows
    `agent-main`).
 2. **One list, three places.** `Config::missing_inference` says what is
@@ -40,7 +41,10 @@ saying. Files (specs/028) will send whole documents this way.
    test-only inference stack's models, get their limits from sesh.
 5. **A context limit is a setting beside the alias**, like the vector
    size: a fact about the model that the operator reads from its card.
-   sesh doesn't look it up; servers don't report it in one way.
+   sesh doesn't look it up: the OpenAI-compatible API reports neither
+   a context limit nor a vector size, and what servers add beside it
+   differs from one to the next. The operator says both (decided by the
+   household, 2026-12-01).
 6. **The gateway gets every alias's limit** in its settings, from
    `sesh up`, and the model channel applies it with an estimate of one
    token for every three bytes, which over-counts for most languages:

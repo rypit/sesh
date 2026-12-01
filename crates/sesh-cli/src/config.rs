@@ -310,6 +310,18 @@ impl Config {
                 });
             }
         }
+        // Every other chat alias the operator added is a model agents may
+        // run on: its limit is needed as much as `agent-main`'s.
+        for alias in self.chat_aliases() {
+            if alias != REQUIRED_ALIAS && !self.context.contains_key(&alias) {
+                out.push(Missing {
+                    what: "a chat model's context limit",
+                    table: "context",
+                    line: format!("{alias} = <tokens the model takes in one call>"),
+                    flag: "(edit sesh.toml)",
+                });
+            }
+        }
         // `sesh-vision` follows `agent-main` unless the operator named a
         // model of its own; then its limit is its own too.
         let vision = sesh_core::CHANNEL_TEXT_ALIAS;
@@ -493,6 +505,17 @@ agent-main = "qwen3"
         v.context.insert("sesh-vision".into(), 4096);
         assert!(v.missing_inference().is_empty());
         assert_eq!(v.context_limits()["sesh-vision"], 4096);
+        // So does every chat alias beside agent-main.
+        v.aliases.insert("agent-fast".into(), "small-model".into());
+        let m = v.missing_inference();
+        assert_eq!(m.len(), 1);
+        assert_eq!(
+            m[0].line,
+            "agent-fast = <tokens the model takes in one call>"
+        );
+        v.context.insert("agent-fast".into(), 8192);
+        assert!(v.missing_inference().is_empty());
+        assert_eq!(v.context_limits()["agent-fast"], 8192);
     }
 
     #[test]
