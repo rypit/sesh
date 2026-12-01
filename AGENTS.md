@@ -137,7 +137,10 @@ notification. A result's status line comes from the steps alone
 (`task::status`), never from the agent's reply. Every change is in
 `connectors::CONFIRMS` with whether its reply confirms it
 (`every_change_says_whether_its_reply_confirms_it`); a new change is
-added there. `sesh task list|cancel <owner>` is the operator's side;
+added there. A task waits for an approval or for a site login that
+isn't stored (`browser::missing_login`); a login is typed only on the
+gateway's own one-time form, which a card in the chat opens in a new
+tab, never in a frame. `sesh task list|cancel <owner>` is the operator's side;
 `STUB_SCRIPT=agent` plays a task's pieces, and `task_stack` tests it.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
