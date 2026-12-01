@@ -45,8 +45,9 @@ The person tells their agent: "check the ferry timetable page every
 morning at 7 and tell me today's first three sailings". The agent
 proposes a schedule. A card appears in the chat, written by the gateway:
 what the agent will be asked each time, in full; when it runs; until
-when. The person approves. A new chat appears in their Open WebUI,
-named after the schedule, starting with what they approved.
+when. The card also asks where results should go: "this chat" or "my
+main chat with this agent". The person picks this chat and approves. The
+gateway adds a message to it saying what was approved.
 
 Next morning their phone buzzes with "Your agent posted a result". They
 tap it and the chat opens on the three sailings, as a message from their
@@ -69,9 +70,20 @@ topic; a reply in that chat reaches the owner's agent through the relay.
    person, **Then** the request shows the stored request text in full,
    the times it will run, its end date, and which agent will run it, all
    in text the gateway wrote.
-2. **Given** the person's yes, **When** the schedule is made, **Then** a
-   chat for it exists in the owner's Open WebUI account, opening with a
-   message the gateway wrote: the request, the trigger and the end date.
+2. **Given** an approval request for a schedule, **When** the person
+   reads it, **Then** it offers two places for the output: the chat the
+   schedule was asked for in, and their main chat with that agent. The
+   person chooses; the agent may suggest one, and can't choose.
+3. **Given** the person's yes, **When** the schedule is made, **Then**
+   the gateway posts a message in the chosen chat, in the owner's Open
+   WebUI account: the request, the trigger and the end date.
+3a. **Given** "my main chat" chosen and no main chat yet for that agent,
+   **When** the schedule is made, **Then** the gateway creates it, named
+   after the agent, and it is the main chat for every later schedule of
+   that agent.
+3b. **Given** an approval answered from the phone's page, where there is
+   no chat to mean "this chat", **When** the person chooses, **Then**
+   "this chat" still means the chat the agent asked in.
 3. **Given** a schedule, **When** its run time comes, **Then** the
    gateway starts one turn of that agent with the stored request, under
    that agent's normal scope, and posts the reply as one message from
@@ -279,8 +291,16 @@ once.
   schedule's page shows that a result is waiting to be posted. A result
   is never dropped because a post failed.
 - **The person deletes a schedule's chat.** The schedule keeps running,
-  and the next result starts a new chat. Deleting a chat is not
-  cancelling; the page says which is which.
+  and its output moves to the person's main chat with that agent, with
+  a message from the gateway saying so. Deleting a chat is not
+  cancelling; the page says which is which. A deleted main chat is made
+  again on the next post.
+- **Several schedules in one chat.** A main chat may carry many
+  schedules' output, and a chat may carry a schedule's output between
+  the person's own messages. Each post is labelled by the gateway with
+  its schedule's name, so the person can tell them apart.
+- **The person is typing in the chat when a result arrives.** The result
+  is posted after the turn in progress, never inside it.
 - **The person's account is unlinked later.** Their schedules pause,
   and the operator is told; results already held wait.
 - **The model is busy.** A person is chatting when a run is due: the run
@@ -305,9 +325,10 @@ once.
   posted as a plain reply under the same rules as any chat reply
   (specs/018): nothing in it loads outside content, and nothing in it is
   followed by the gateway.
-- **A long chat.** A daily schedule's chat grows for up to 90 days. A
-  reply there sends the conversation to the agent as any chat does; the
-  plan sets how much of it.
+- **A long chat.** A main chat collects every schedule's output for
+  months. A reply there sends the conversation to the agent as any chat
+  does, so old results cost the local model context on every turn; the
+  plan sets how much is sent.
 - **The agent is removed, or loses a connector.** Its schedules pause,
   and the gateway says why in their chats; a run never uses a scope the
   agent no longer has.
@@ -397,10 +418,22 @@ once.
 **The chat**
 
 - **FR-017**: Everything a schedule produces for the person MUST go to
-  one chat per schedule in the owner's Open WebUI account: each run's
-  result as a message from the agent, and the gateway's own messages
-  (what was approved, an approval card, an outcome, an offer to extend,
-  a pause, the end). There is no other place results are read.
+  one chat in the owner's Open WebUI account, the schedule's chat: each
+  run's result as a message from the agent, and the gateway's own
+  messages (what was approved, an approval card, an outcome, an offer to
+  extend, a pause, the end). There is no other place results are read.
+- **FR-017a**: The person MUST choose a schedule's chat when approving
+  it, from two: the chat the schedule was asked for in, or their main
+  chat with that agent. They can change it later on their page. An
+  agent may suggest one in its proposal and MUST NOT be able to set or
+  change it.
+- **FR-017b**: A main chat is one chat per person per agent, which the
+  gateway creates when first needed, names after the agent, and keeps
+  easy to find (pinned, if Open WebUI allows the gateway to). Open WebUI
+  has no such idea of its own; it is sesh's.
+- **FR-017c**: Each post MUST be labelled by the gateway with its
+  schedule's name. If a schedule's chat no longer exists, its output
+  goes to the main chat.
 - **FR-018**: Only the gateway MUST be able to post into a chat, only
   into the schedule's owner's account, and through one module. No agent,
   runtime or Open WebUI feature can ask it to post or choose where.
@@ -487,9 +520,13 @@ once.
 - **Task**: one run of a schedule. Its times, its status, and its result
   until that is posted. Later features (tasks started from a chat) reuse
   it.
-- **Schedule chat**: the chat in the owner's Open WebUI account that a
-  schedule's results and the gateway's messages are posted to. Open
-  WebUI holds it; the person can delete it.
+- **Schedule's chat**: the chat in the owner's Open WebUI account that
+  a schedule's results and the gateway's messages are posted to: the one
+  it was asked for in, or the main chat. Open WebUI holds it; the person
+  can delete it.
+- **Main chat**: one chat per person per agent, made by the gateway,
+  where output goes when the person chooses it or when a schedule's own
+  chat is gone.
 - **Notification settings**: per person: quiet hours, the daily limit,
   on or off.
 
@@ -529,8 +566,10 @@ once.
 ## Assumptions
 
 - **Open WebUI can be written to by the gateway**: that it offers a
-  supported way to create a chat in a person's account and add a message
-  to it, and that such a chat can be continued through the relay. This
+  supported way to create a chat in a person's account, add a message to
+  an existing one, and pin one; that such a chat can be continued
+  through the relay; and that the relay can tell which chat a request
+  came from, which "this chat" needs. This
   is unverified, and the plan's first research item. If it can't be done
   with the pinned version, this spec comes back for a decision before
   anything is built.

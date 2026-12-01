@@ -35,8 +35,9 @@
   - a scheduled run may make any change, asking as a chat does;
   - every schedule ends within 90 days, with an offer to extend a week
     before;
-  - the chat is the surface for everything a schedule produces: one
-    Open WebUI chat per schedule, and no separate inbox;
+  - the chat is the surface for everything a schedule produces, with
+    no separate inbox; the person chooses, when approving, between the
+    chat they asked in and their main chat with that agent;
   - quiet hours, set by each person for themselves, hold a scheduled
     run's notifications, approval requests included, unless the person
     marked that schedule to ignore them.
