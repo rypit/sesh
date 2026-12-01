@@ -14,7 +14,7 @@ description: "Task list for feature 023: agents that know who they are and who t
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR `docs/decisions/0030-identity-and-profile.md` is drafted as Proposed: get the household's yes on decision 5 (an agent may mark a fact for the profile) or change it to "only the person marks", then set the status to Accepted. If it changes, update spec.md (FR-023, user story 2 scenario 2, Assumptions), contracts/connector.md (`remember`'s `profile`) and tasks T016 and T017 before starting slice 2.
+- [ ] T001 ADR `docs/decisions/0030-identity-and-profile.md` is drafted as Proposed: get the household's yes on decision 5 (an agent may mark a fact for the profile) or change it to "only the person marks", then set the status to Accepted. If it changes, update spec.md (FR-023, user story 2 scenario 2, Assumptions), contracts/connector.md (`remember`'s `profile`) and tasks T019 and T024 before starting slice 2.
 - [ ] T002 Tests first, then in `crates/sesh-core/src/lib.rs`: `IdentitySettings` under `[gateway.identity]` (`persona_max_chars`, `display_name_max_chars`) and `profile_max_facts`, `profile_max_chars` under `[gateway.memory]` (data-model.md "Gateway settings"), each with a default and a validation test; `SCHEMA_VERSION` 5.
 - [ ] T003 `deploy/postgres/gateway.sql` and a new `deploy/postgres/steps/5.sql`: data-model.md `memories.profile` with its partial index, and `page_grants.page`; step 5 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 4 (a backup first; existing rows get `false` and `schedules`).
 
