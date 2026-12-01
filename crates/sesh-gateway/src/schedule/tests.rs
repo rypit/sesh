@@ -434,8 +434,9 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     assert!(s.next_run_at.unwrap() > before);
     let t = threads(&w, "id-ana");
     assert_eq!(t.len(), 1);
-    assert_eq!(t[0].0, "anabot");
-    assert!(t[0].1[0].contains("main chat with anabot"));
+    // Named by the agent's display name, sesh by default (specs/023).
+    assert_eq!(t[0].0, "sesh");
+    assert!(t[0].1[0].contains("main chat with sesh"));
     assert!(t[0].1[1].starts_with("**sesh** · Ferry sailings\n\nThis schedule is approved."));
     assert!(t[0].1[1].contains("Tell me today's first three sailings."));
     assert!(t[0].1[1].contains("every day at 07:00"));
@@ -511,12 +512,16 @@ async fn a_due_schedule_runs_once_and_its_result_is_posted_with_a_content_free_n
     // The runtime got its own key, the gateway's words, then the request.
     let (auth, body) = w.runtime.lock().unwrap().seen[0].clone();
     assert_eq!(auth, "Bearer rk-ana");
+    // The identity block comes first, saying nobody is there (specs/023).
+    let block = body["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert!(block.starts_with("You are sesh, ") && block.contains("This is a scheduled run."));
     assert_eq!(
-        body["messages"][0],
+        body["messages"][1],
         json!({"role": "system", "content": run::SYSTEM})
     );
     assert_eq!(
-        body["messages"][1],
+        body["messages"][2],
         json!({"role": "user", "content": "Tell me today's first three sailings."})
     );
     assert_eq!(body["model"], "anabot");
@@ -779,7 +784,7 @@ async fn a_deleted_chat_moves_the_schedule_to_the_main_chat() {
     );
     let t = threads(&w, "id-ana");
     assert_eq!(t.len(), 1);
-    assert_eq!(t[0].0, "anabot");
+    assert_eq!(t[0].0, "sesh");
     let last = t[0].1.last().unwrap();
     assert!(last.contains("Three sailings") && last.contains("was deleted, so it posts here now"));
     // A deleted main chat is made again.

@@ -3,12 +3,34 @@
 
 use super::*;
 
+/// The request's heading as the person reads it: the gateway's stored
+/// text, with "Agent <id>" written as "<display name> (<id>)".
+pub(super) fn heading(r: &approvals::Request, shown: Option<&str>) -> String {
+    let rest = r
+        .shown_text
+        .strip_prefix("Agent ")
+        .and_then(|t| t.strip_prefix(r.agent.as_str()))
+        .filter(|t| t.starts_with(' '));
+    match (shown, rest) {
+        (Some(name), Some(rest)) => format!("{name} ({}){rest}", r.agent),
+        _ => r.shown_text.clone(),
+    }
+}
+
+/// The display name of the agent that asked, if it still exists.
+fn shown_name(gw: &Gateway, r: &approvals::Request) -> Option<String> {
+    gw.agents.get(&r.agent).map(|a| a.shown().to_string())
+}
+
 pub(super) async fn approve_page(
     State(gw): State<Arc<Gateway>>,
     Path(id): Path<String>,
 ) -> Response {
     match gw.approvals.get(&id).await {
-        Ok(Some(r)) => strict_page("Approve this action?", &approval_body(&r, approvals::now())),
+        Ok(Some(r)) => strict_page(
+            "Approve this action?",
+            &approval_body(&r, shown_name(&gw, &r).as_deref(), approvals::now()),
+        ),
         Ok(None) => (StatusCode::NOT_FOUND, "no such request").into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "approvals unavailable").into_response(),
     }
@@ -17,9 +39,13 @@ pub(super) async fn approve_page(
 /// The page for one request (specs/012 contracts/approvals.md): the
 /// gateway's heading, the stored call field by field, then the buttons
 /// while it waits, or what became of it.
-pub(super) fn approval_body(r: &approvals::Request, now: u64) -> String {
+///
+/// `shown` is the agent's display name, when the agent still exists: the
+/// person sees it with the id in brackets (specs/023 FR-003). The stored
+/// request is unchanged and names the id only.
+pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u64) -> String {
     use crate::approvals::{fields, render};
-    let mut b = format!("<p>{}</p>", escape(&r.shown_text));
+    let mut b = format!("<p>{}</p>", escape(&heading(r, shown)));
     let shown = r.fields.as_ref().map(fields::from_json);
     if let Some(f) = &shown {
         b.push_str(&render::fields_html(f));
@@ -672,7 +698,7 @@ pub(super) async fn card_state(
         );
     };
     match gw.approvals.get(&card.request).await {
-        Ok(Some(r)) => Json(json!({"state": r.state, "html": approval_body(&r, approvals::now())}))
+        Ok(Some(r)) => Json(json!({"state": r.state, "html": approval_body(&r, shown_name(&gw, &r).as_deref(), approvals::now())}))
             .into_response(),
         Ok(None) => msg(StatusCode::NOT_FOUND, "This request is gone."),
         Err(_) => msg(
@@ -721,5 +747,39 @@ pub(super) async fn card_decide(
     match rule {
         None => resp,
         Some(saved) => with_rule(resp, &saved).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_person_sees_the_display_name_with_the_id() {
+        // specs/023 FR-003, US4 scenario 5.
+        let mut r = approvals::Request::pending("r1".into(), "ana-main", "mail", "send", 0);
+        r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send an email.");
+        assert_eq!(
+            heading(&r, Some("sesh")),
+            "sesh (ana-main) wants to run mail.send: Send an email."
+        );
+        assert_eq!(
+            heading(&r, Some("max")),
+            "max (ana-main) wants to run mail.send: Send an email."
+        );
+        // An agent that is gone, or a request stored in other words, is
+        // shown as stored.
+        assert_eq!(heading(&r, None), r.shown_text);
+        r.shown_text = "Agent ana-mainframe wants to run x.y: z".into();
+        assert_eq!(heading(&r, Some("sesh")), r.shown_text);
+        // The name is the operator's text, and still escaped on the page.
+        r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send.");
+        let page = approval_body(&r, Some("<b>max"), 0);
+        assert!(
+            page.contains("&lt;b&gt;max (ana-main) wants to run"),
+            "{page}"
+        );
+        // The stored request still names the id only.
+        assert!(!r.shown_text.contains("max"));
     }
 }

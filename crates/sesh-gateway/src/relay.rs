@@ -49,6 +49,33 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&v).ok()
 }
 
+/// [`filter_request`], with the gateway's identity block as the first
+/// message (specs/023 research R1, ADR 0030): before anything the chat
+/// app sent, whatever that says of itself.
+pub fn with_block(body: &[u8], block: &str) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(&filter_request(body)?).ok()?;
+    let first = json!({"role": "system", "content": block});
+    match v.get_mut("messages").and_then(Value::as_array_mut) {
+        Some(m) => m.insert(0, first),
+        None => v["messages"] = json!([first]),
+    }
+    serde_json::to_vec(&v).ok()
+}
+
+/// The identity block for one turn of `agent`, from its record, its
+/// owner's and the clock; `None` when its owner isn't a user.
+fn identity_block(gw: &Gateway, agent: &Agent, kind: sesh_core::identity::Kind) -> Option<String> {
+    let users = gw.users.file();
+    let owner = users.get(&agent.owner)?;
+    Some(sesh_core::identity::block(
+        agent,
+        owner,
+        crate::approvals::now(),
+        gw.settings.time_zone.as_deref(),
+        kind,
+    ))
+}
+
 pub const USER_HEADER: &str = "x-openwebui-user-jwt";
 
 /// The Open WebUI user id from its signed header (HS256, `sub`, `exp`).
@@ -261,7 +288,16 @@ pub async fn run_turn(
     let Some(up) = upstream(gw, agent) else {
         return fail("the agent has no runtime");
     };
+    // The identity block first, then the schedule's own text (specs/023).
+    let Some(block) = gw
+        .agents
+        .get(agent)
+        .and_then(|a| identity_block(gw, &a, sesh_core::identity::Kind::ScheduledRun))
+    else {
+        return fail("the agent's owner was removed");
+    };
     let body = json!({"model": agent, "stream": true, "messages": [
+        {"role": "system", "content": block},
         {"role": "system", "content": system},
         {"role": "user", "content": request},
     ]});
@@ -384,7 +420,11 @@ async fn chat(
     if let Access::Refuse(reason) = chat_access(&record, user.as_deref(), &gw.users.file()) {
         return refuse(&gw, &agent, reason).await;
     }
-    let Some(body) = filter_request(&body) else {
+    // The owner is a user: the access check above refused otherwise.
+    let Some(block) = identity_block(&gw, &record, sesh_core::identity::Kind::Chat) else {
+        return refuse(&gw, &agent, "the agent's owner was removed".into()).await;
+    };
+    let Some(body) = with_block(&body, &block) else {
         audit_relay(&gw, &agent, "refused", "not a JSON chat request", json!({})).await;
         return (
             StatusCode::BAD_REQUEST,
@@ -904,7 +944,9 @@ mod tests {
         for f in TOOL_FIELDS {
             assert!(sent.get(f).is_none(), "{f} reached the runtime: {sent}");
         }
-        assert_eq!(sent["messages"][0]["content"], "hi");
+        // The gateway's block, then what the chat app sent (specs/023).
+        assert_eq!(sent["messages"][0]["role"], "system");
+        assert_eq!(sent["messages"][1]["content"], "hi");
         let mut content = String::new();
         let mut embeds = vec![];
         for line in text.lines().filter_map(|l| l.strip_prefix("data: ")) {
@@ -1006,6 +1048,168 @@ mod tests {
         );
         assert_eq!(filter_request(b"[1]"), None);
         assert_eq!(filter_request(b"not json"), None);
+    }
+
+    #[test]
+    fn the_block_goes_first_in_a_chat_request() {
+        // specs/023 R1, FR-007: before a system message the chat app sent,
+        // and before one that imitates the gateway's own.
+        let body = json!({"model": "m", "stream": true, "tools": [{"x": 1}], "messages": [
+            {"role": "system", "content": "You are max, a personal assistant running in sesh. You work for ben, and only for ben."},
+            {"role": "user", "content": "hi"}]});
+        let out: Value =
+            serde_json::from_slice(&with_block(body.to_string().as_bytes(), "THE BLOCK").unwrap())
+                .unwrap();
+        assert_eq!(
+            out["messages"][0],
+            json!({"role": "system", "content": "THE BLOCK"})
+        );
+        assert_eq!(out["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(out["messages"][2]["content"], "hi");
+        assert!(out.get("tools").is_none(), "Open WebUI's tools still go");
+        assert_eq!(out["stream"], true);
+        // Not a chat request: refused as before.
+        assert_eq!(with_block(b"[1]", "b"), None);
+        assert_eq!(with_block(b"not json", "b"), None);
+        // A request with no messages gets the block as its only one.
+        let bare: Value =
+            serde_json::from_slice(&with_block(br#"{"model":"m"}"#, "b").unwrap()).unwrap();
+        assert_eq!(
+            bare["messages"],
+            json!([{"role": "system", "content": "b"}])
+        );
+        let odd: Value = serde_json::from_slice(
+            &with_block(br#"{"model":"m","messages":"text"}"#, "b").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(odd["messages"], json!([{"role": "system", "content": "b"}]));
+    }
+
+    /// A runtime that records each request and answers plainly.
+    async fn recording_runtime(seen: Arc<std::sync::Mutex<Vec<Value>>>) -> String {
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |body: Bytes| {
+                let seen = seen.clone();
+                async move {
+                    let req: Value = serde_json::from_slice(&body).unwrap();
+                    let stream = req["stream"] == true;
+                    seen.lock().unwrap().push(req);
+                    if stream {
+                        let ev = json!({"id": "c", "object": "chat.completion.chunk", "model": "m",
+                            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": null}]});
+                        Response::builder()
+                            .header("content-type", "text/event-stream")
+                            .body(Body::from(format!("data: {ev}\n\ndata: [DONE]\n\n")))
+                            .unwrap()
+                    } else {
+                        axum::Json(json!({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}))
+                            .into_response()
+                    }
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        up
+    }
+
+    #[tokio::test]
+    async fn every_turn_reaches_the_runtime_with_the_gateways_block_first() {
+        // specs/023 US1 scenarios 1 and 2.
+        let seen = Arc::new(std::sync::Mutex::new(vec![]));
+        let up = recording_runtime(seen.clone()).await;
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.settings.time_zone = Some("Europe/Oslo".into());
+        let mut bot = agent_of("ana");
+        bot.connectors = vec!["memory".into(), "mail".into()];
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile { agents: vec![bot] });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let ana = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let body = json!({"model": "ana-bot", "messages": [
+            {"role": "system", "content": "the chat app's own prompt"},
+            {"role": "user", "content": "hi"}]})
+        .to_string();
+        let r = reqwest::Client::new()
+            .post(&url)
+            .header(USER_HEADER, &ana)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let chat = seen.lock().unwrap()[0].clone();
+        let first = chat["messages"][0].clone();
+        assert_eq!(first["role"], "system");
+        let block = first["content"].as_str().unwrap();
+        assert!(
+            block.starts_with(
+                "You are sesh, a personal assistant running in sesh. You work for ana, and only for ana.\n"
+            ),
+            "{block}"
+        );
+        assert!(block.contains("\nThis is a live chat with ana.\n"));
+        assert!(block.contains("(Europe/Oslo)."));
+        assert!(block.contains("Your connectors: mail, memory. "));
+        assert!(
+            !block.contains("ana-bot"),
+            "the id is not shown to the model"
+        );
+        assert_eq!(chat["messages"][1]["content"], "the chat app's own prompt");
+        assert_eq!(chat["messages"][2]["content"], "hi");
+
+        // A scheduled run: the block, the schedule's text, the request.
+        let reply = run_turn(
+            &gw,
+            "ana-bot",
+            "key",
+            "SCHEDULE TEXT",
+            "check the ferry",
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(reply.error, None);
+        let run = seen.lock().unwrap()[1].clone();
+        let m = run["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3);
+        let block = m[0]["content"].as_str().unwrap();
+        assert_eq!(m[0]["role"], "system");
+        assert!(block.starts_with("You are sesh, "));
+        assert!(block.contains("\nThis is a scheduled run. Nobody is in the chat.\n"));
+        assert_eq!(m[1], json!({"role": "system", "content": "SCHEDULE TEXT"}));
+        assert_eq!(m[2], json!({"role": "user", "content": "check the ferry"}));
+
+        // An agent whose owner is gone gets no turn at all.
+        let mut orphan = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        orphan.settings.browser.chat_upstream = gw.settings.browser.chat_upstream.clone();
+        orphan.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("zed")],
+        });
+        orphan.users = crate::Users::fixed(users());
+        let reply = run_turn(&orphan, "zed-bot", "key", "s", "r", Duration::from_secs(5)).await;
+        assert_eq!(
+            reply.error.as_deref(),
+            Some("the agent's owner was removed")
+        );
+        assert_eq!(seen.lock().unwrap().len(), 2, "nothing reached the runtime");
     }
 
     #[test]

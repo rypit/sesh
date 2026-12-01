@@ -91,15 +91,21 @@ fn labelled(name: &str, text: &str, cut_short: bool) -> String {
 /// Makes the owner's main chat with the schedule's agent, pins it and
 /// records it.
 async fn new_main(gw: &Gateway, s: &Schedule, key: &str, at: u64) -> Result<String, Error> {
+    // The chat is named as the person knows the agent: by its display
+    // name (specs/023 FR-003). The message's model stays the agent's id.
+    let shown = gw
+        .agents
+        .get(&s.agent)
+        .map(|a| a.shown().to_string())
+        .unwrap_or_else(|| s.agent.clone());
     let first = Post {
         content: format!(
-            "**sesh**\n\nThis is your main chat with {}. Results of its schedules are posted here, and you can reply to them.",
-            s.agent
+            "**sesh**\n\nThis is your main chat with {shown}. Results of its schedules are posted here, and you can reply to them."
         ),
         model: s.agent.clone(),
         embeds: vec![],
     };
-    let chat = gw.webui.create(key, &s.agent, &first, at).await?;
+    let chat = gw.webui.create(key, &shown, &first, at).await?;
     // Pinning is a convenience: the chat is still there without it.
     let _ = gw.webui.pin(key, &chat).await;
     gw.schedules
