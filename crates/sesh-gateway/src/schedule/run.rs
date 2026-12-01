@@ -34,6 +34,9 @@ pub struct Running {
     pub piece: u32,
     /// The agent called `task.checkpoint` during this piece: its note.
     pub checkpoint: Option<String>,
+    /// During this piece the agent tried to log in to this site, and no
+    /// login is stored for it: the task waits for one (specs/023 R6).
+    pub login: Option<String>,
 }
 
 /// Scheduled runs in progress, by agent: at most one per agent.
@@ -66,6 +69,18 @@ impl Runs {
                 ..Running::default()
             },
         );
+    }
+
+    /// Notes that `agent`'s piece needs a login for `site` that isn't
+    /// stored; false if it has no piece in progress.
+    pub fn needs_login(&self, agent: &str, site: &str) -> bool {
+        match self.inner.locked().get_mut(agent) {
+            Some(r) if !r.long_task.is_empty() => {
+                r.login = Some(site.to_string());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Notes that `agent`'s piece isn't the task's last; false if it has

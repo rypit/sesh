@@ -51,6 +51,25 @@ pub(super) async fn admin_site_login_form(
         )
             .into_response();
     }
+    let Some(url) = site_login_form(&gw, owner, site).await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    audit(
+        &gw,
+        "operator",
+        Some("browser"),
+        None,
+        "allowed",
+        format!("browser.login_form {owner} {site}"),
+    )
+    .await;
+    Json(json!({"url": url, "expires_in_secs": gw.settings.form_ttl_secs})).into_response()
+}
+
+/// Makes a one-time form for `owner`'s login to `site`; its address,
+/// with the form's secret in the fragment. The caller has checked who
+/// asks and audits it.
+pub(super) async fn site_login_form(gw: &Gateway, owner: &str, site: &str) -> Option<String> {
     let name = crate::browser::sites::credential_name(owner, site);
     gw.browser
         .site_forms
@@ -67,20 +86,9 @@ pub(super) async fn admin_site_login_form(
         expires_at: at + gw.settings.form_ttl_secs,
         used_at: None,
     };
-    if gw.approvals.insert_form(&f).await.is_err() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    audit(
-        &gw,
-        "operator",
-        Some("browser"),
-        None,
-        "allowed",
-        format!("browser.login_form {owner} {site}"),
-    )
-    .await;
+    gw.approvals.insert_form(&f).await.ok()?;
     let base = gw.settings.approvals_base_url.trim_end_matches('/');
-    Json(json!({"url": format!("{base}/form/{}#{secret}", f.id), "expires_in_secs": gw.settings.form_ttl_secs})).into_response()
+    Some(format!("{base}/form/{}#{secret}", f.id))
 }
 
 pub(super) async fn admin_form(

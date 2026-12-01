@@ -434,6 +434,11 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
                 "piece ended: waiting for an approval".to_string(),
             )
         }
+        (None, None, _) if run.login.is_some() => {
+            t.failures = 0;
+            t.wait("login", run.login.as_deref().unwrap_or_default(), now);
+            ("allowed", "piece ended: waiting for a login".to_string())
+        }
         (None, None, note) if note.is_some() || reply.cut_short => {
             t.failures = 0;
             t.next = note.unwrap_or_default();
@@ -453,7 +458,24 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
         tracing::warn!(task = %t.id, "a task's piece couldn't be recorded");
         return;
     }
-    if t.state == State::Waiting {
+    if t.waiting_for == "login" {
+        // FR-016: a card in the task's chat opens the gateway's own
+        // one-time form. The frame carries the person's grant, never the
+        // site or a secret of the store.
+        let frame = crate::schedule::run::page_frame(gw, &t.owner)
+            .await
+            .map(|f| {
+                f.replacen("/frame/", "/task-login/", 1)
+                    .replacen('#', &format!("/{}#", t.id), 1)
+            });
+        let text = format!(
+            "This task needs a login for {} that isn't stored yet. Add it with the button below; the task carries on once it is stored. Your agent never sees it.",
+            t.waiting_ref
+        );
+        if let Some(chat) = say(gw, &t, &text, frame.into_iter().collect()).await {
+            let _ = crate::notify::task(gw, &t.owner, &t.agent, TaskNote::NeedsYou, &chat).await;
+        }
+    } else if t.state == State::Waiting {
         // FR-014: the request is a card in the task's chat. Its own
         // notification was sent when it was asked.
         let card = card_for(gw, &t, &t.waiting_ref).await;
@@ -515,6 +537,32 @@ pub fn decided(req: &crate::approvals::Request) -> Option<&'static str> {
 /// If what waiting task `t` waits for is settled, records the outcome as
 /// a step and makes the task due again (FR-015). Returns whether it did.
 async fn wake(gw: &Gateway, mut t: LongTask) -> bool {
+    if t.waiting_for == "login" {
+        // Stored since: the task is told so, and carries on.
+        let key = sesh_core::credential_key(
+            "browser",
+            &crate::browser::sites::credential_name(&t.owner, &t.waiting_ref),
+        );
+        if !matches!(gw.secrets.get(&key).await, Ok(Some(_))) {
+            return false;
+        }
+        let step = Step {
+            long_task: Some(t.id.clone()),
+            piece: t.pieces,
+            at: crate::approvals::now(),
+            connector: "sesh".into(),
+            method: "login_stored".into(),
+            effect: "read".into(),
+            outcome: "ok".into(),
+            summary: t.waiting_ref.clone(),
+            ..Step::default()
+        };
+        if gw.tasks.add_step(&step).await.is_err() {
+            return false;
+        }
+        t.resume();
+        return gw.tasks.save(&t, State::Waiting).await.is_ok();
+    }
     if t.waiting_for != "approval" {
         return false;
     }

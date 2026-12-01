@@ -94,9 +94,11 @@ and rings the person's phone. The task waits. An hour later the person
 approves on the card. The gateway resumes the task; the agent finishes
 the booking and the result is posted.
 
-A site that needs a login the person hasn't stored doesn't make a task
-wait yet: the agent gets the same refusal as in a chat, and the task's
-result says a login is needed (see "Assumptions").
+The same happens when a site needs a login the person hasn't stored
+(decided 2026-12-01). The task waits. A card in the chat says which site
+needs a login, with a button that opens the gateway's own one-time form
+in a new tab. The person types the login there, the gateway stores it,
+and the task carries on. The agent never sees it.
 
 **Why this priority**: The errands that need a long task are the ones
 that change something, and a change needs the person. Without waiting
@@ -339,9 +341,16 @@ health check warn about a task that has been running past its limit.
 - **FR-015**: When the person decides, or the request expires, the
   gateway MUST resume the task with that outcome. Approve runs the
   stored call once, as today.
-- **FR-016**: (Put off.) A task that needs a site login the person
-  hasn't stored doesn't wait for one: the call is refused as in a chat,
-  and the result says so.
+- **FR-016**: When a task tries a site login that isn't stored, it MUST
+  wait, and resume once the login is stored. The person is told in the
+  task's chat by a card whose button opens the gateway's one-time login
+  form outside the chat's page, and by a notification.
+- **FR-016a**: The card carries the person's own page grant and nothing
+  else: no site name in its address, no secret of the store. The form is
+  made when the button is pressed, only for a task of that person that
+  is waiting for a login, and only for that task's site.
+- **FR-016b**: A login that isn't stored is refused before anyone is
+  asked to approve it, in a task and in a chat.
 - **FR-017**: Waiting and running tasks MUST survive a restart of the
   gateway and of the runtime.
 
@@ -472,10 +481,11 @@ health check warn about a task that has been running past its limit.
   steps are recorded in the same way.
 - The agent can't cancel a task and can't change its request. It can
   report that the task is finished or can't be finished, which ends it.
-- Waiting for a site login is put off. Asking for a login in the chat
-  means a password form inside Open WebUI's page, which needs its own
-  decision (constitution III); today the operator stores a login with
-  `sesh browser login`.
+- A login is never typed inside the chat's page (decided 2026-12-01):
+  the card only opens the gateway's own form in a new tab. Open WebUI is
+  not trusted with a password field.
+- In a chat, with no task, a login that isn't stored is still refused
+  with the operator's command (`sesh browser login`); only a task waits.
 - Activity doesn't decide an approval itself: the card in the chat and
   the notification's page already do, each bound to the person.
 - Files a task produces (a document, a spreadsheet) are a separate gap

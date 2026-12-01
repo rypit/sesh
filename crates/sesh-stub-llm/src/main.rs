@@ -172,11 +172,21 @@ const TASK_GATED: [&str; 2] = [
     "async () => await search.web({ query: \"hollin ferry\" })",
 ];
 
+/// A task that needs a site login nobody stored (specs/023 R6): it tries
+/// the login until the gateway has run it with the person's approval,
+/// then reads the account page.
+const TASK_START_LOGIN: &str = "async () => await task.start({ title: \"Statement\", request: \"[agent:task-login] Open my bank account page.\" })";
+const TASK_LOGIN: [&str; 2] = [
+    "async () => { await browser.open({ url: \"http://fake-bank.test:8000/login\" }); try { return await browser.login({ site: \"fake-bank.test\" }); } catch (e) { return String(e); } }",
+    "async () => { const p = await browser.open({ url: \"http://fake-bank.test:8000/account\" }); return p.title; }",
+];
+
 /// Which of a task's pieces this is, from the gateway's record in the
 /// request (specs/023 research R3).
 fn task_code(step: &str, text: &str) -> &'static str {
     match step {
         "task-work" => TASK_WORK[text.matches("- task.checkpoint: ok").count().min(2)],
+        "task-login" => TASK_LOGIN[usize::from(text.contains("- browser.login: approved"))],
         _ => {
             let decided = ["approved", "denied", "expired"]
                 .iter()
@@ -402,7 +412,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
-            "task" | "task-gated-start" | "tasks" | "task-work" | "task-gated" => "Task",
+            "task" | "task-gated-start" | "tasks" | "task-work" | "task-gated"
+            | "task-login-start" | "task-login" => "Task",
             _ => "Result",
         };
         let r: String = r.chars().take(1500).collect();
@@ -425,7 +436,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "task" => TASK_START,
         "task-gated-start" => TASK_START_GATED,
         "tasks" => TASKS,
-        "task-work" | "task-gated" => task_code(step, text),
+        "task-login-start" => TASK_START_LOGIN,
+        "task-work" | "task-gated" | "task-login" => task_code(step, text),
         "terminal" => {
             return Some(
                 json!({"role": "assistant", "content": null, "tool_calls": [{
@@ -1294,6 +1306,21 @@ mod tests {
         assert_eq!(code(&waiting), TASK_GATED[0]);
         let decided = format!("{waiting}- testgate.act: approved\n");
         assert_eq!(code(&decided), TASK_GATED[1]);
+        // A login nobody stored: tried again once it is stored (and asked
+        // of the person, the first time), then the account page.
+        assert_eq!(
+            code("[agent:task-login-start] my statement"),
+            TASK_START_LOGIN
+        );
+        let login = "[agent:task-login] Open my bank account page.";
+        assert_eq!(code(login), TASK_LOGIN[0]);
+        let stored = format!(
+            "{login}\n- browser.login: refused: no login\n- sesh.login_stored: ok: fake-bank.test\n"
+        );
+        assert_eq!(code(&stored), TASK_LOGIN[0]);
+        let in_ =
+            format!("{stored}- browser.login: pending: request x\n- browser.login: approved\n");
+        assert_eq!(code(&in_), TASK_LOGIN[1]);
     }
 
     #[test]

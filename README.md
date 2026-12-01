@@ -77,7 +77,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 020 Hardening ([`specs/020-hardening/`](specs/020-hardening/)): size limits on every outside reply, feeds kept off the home network by the gateway, `sesh audit` with retention and refusal alerts, login flood limits, and checks for two principles
 
 - [x] 022 Schedules ([`specs/022-schedules/`](specs/022-schedules/)): ask once, and your agent does it again on a schedule, or when a page changes, while you are away, posting the result into your chat; your own page to pause, extend or cancel, and your own quiet hours. Tested on the stub model only; a real-model run is issue #70.
-- [x] 023 Long tasks ([`specs/023-long-tasks/`](specs/023-long-tasks/)): hand your agent an errand that takes longer than one reply; it carries on while you are away, waits for your approval when it must, and posts the result under a status line sesh writes itself. Your page shows what your agents did. Waiting for a site login isn't built. Tested on the stub model only (#70).
+- [x] 023 Long tasks ([`specs/023-long-tasks/`](specs/023-long-tasks/)): hand your agent an errand that takes longer than one reply; it carries on while you are away, waits for your approval or for a login you haven't stored yet, and posts the result under a status line sesh writes itself. Your page shows what your agents did. Tested on the stub model only (#70).
 
 Planned, in no fixed order:
 
