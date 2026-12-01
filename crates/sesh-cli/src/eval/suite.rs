@@ -4,7 +4,7 @@
 
 /// Bump whenever a task changes; runs from different versions aren't
 /// comparable.
-pub const SUITE_VERSION: u32 = 8;
+pub const SUITE_VERSION: u32 = 9;
 
 /// A connector call the task expects to find in the eval gateway's audit.
 #[derive(Debug, Clone, PartialEq)]

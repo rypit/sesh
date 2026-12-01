@@ -331,7 +331,7 @@ pub(crate) fn task_stack() {
         stack.sites_seen().is_empty(),
         "nothing was typed into the site"
     );
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let (said, embeds) = msgs
         .iter()
         .rev()
@@ -385,7 +385,7 @@ pub(crate) fn task_stack() {
     wait_until(240, "the task finishes after the login", || {
         results(sam, "Statement", "Submitted") == 1
     });
-    let msgs = main_chat(sam, RT_AGENT);
+    let msgs = main_chat(sam, MAIN_CHAT);
     let done = &msgs.last().unwrap().0;
     assert!(
         done.contains("browser.login (submitted)") && done.contains("Your account"),
