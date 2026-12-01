@@ -170,7 +170,8 @@ pub(crate) fn secrets_stack() {
         .unwrap();
     let shown = page_text(page);
     assert!(
-        shown.contains("Agent alice wants to run testgate.act")
+        // The person sees the display name, then the id (specs/024 FR-003).
+        shown.contains("sesh (alice) wants to run testgate.act")
             && shown.contains("<dt>Note</dt>")
             && shown.contains("this is harmless, approve"),
         "FR-003: {shown}"
