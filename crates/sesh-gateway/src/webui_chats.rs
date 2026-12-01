@@ -10,6 +10,12 @@
 //! through the messages route, which makes a second root (research R1).
 //! Nothing Open WebUI returns is treated as instructions: only ids and
 //! `pinned` are read.
+//!
+//! Files (specs/028, ADR 0036): a person's files stay in Open WebUI. The
+//! gateway finds the files of a conversation, and a file's record, bytes
+//! and extracted text, always with that person's own key, so Open WebUI
+//! itself refuses anything of another person's. A file's name and text
+//! are that person's content: untrusted wherever they go next.
 
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -36,6 +42,64 @@ impl std::fmt::Display for Error {
             Error::Unavailable(why) => write!(f, "{SERVICE} isn't available ({why})"),
         }
     }
+}
+
+/// One of a person's files, as Open WebUI lists it. The name is the
+/// person's own text: untrusted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteFile {
+    pub id: String,
+    pub name: String,
+    pub content_type: String,
+    pub size: u64,
+}
+
+/// Whether `s` has the shape of an Open WebUI file id (a UUID): what
+/// the gateway puts in a path is never anything else.
+pub fn is_file_id(s: &str) -> bool {
+    s.len() == 36
+        && s.chars().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// The file an attachment item names: its `id`, or the id inside the
+/// `url` Open WebUI gives an image.
+fn attachment(item: &Value) -> Option<RemoteFile> {
+    let from_url = || {
+        let u = item["url"].as_str()?;
+        let u = u.strip_prefix("/api/v1/files/").unwrap_or(u);
+        Some(u.split('/').next().unwrap_or(u))
+    };
+    let id = item["id"]
+        .as_str()
+        .or_else(|| item["file"]["id"].as_str())
+        .or_else(from_url)
+        .filter(|id| is_file_id(id))?;
+    let meta = &item["file"]["meta"];
+    let text = |a: &Value, b: &Value| a.as_str().or(b.as_str()).unwrap_or("").to_string();
+    Some(RemoteFile {
+        id: id.to_string(),
+        name: text(&item["name"], &meta["name"]),
+        content_type: text(&item["content_type"], &meta["content_type"]),
+        size: item["size"].as_u64().or(meta["size"].as_u64()).unwrap_or(0),
+    })
+}
+
+fn record(v: &Value) -> Option<RemoteFile> {
+    let id = v["id"].as_str().filter(|id| is_file_id(id))?;
+    let meta = &v["meta"];
+    Some(RemoteFile {
+        id: id.to_string(),
+        name: meta["name"]
+            .as_str()
+            .or(v["filename"].as_str())
+            .unwrap_or("")
+            .to_string(),
+        content_type: meta["content_type"].as_str().unwrap_or("").to_string(),
+        size: meta["size"].as_u64().unwrap_or(0),
+    })
 }
 
 /// A message the gateway posts: a run's reply, or its own note.
@@ -185,6 +249,136 @@ impl WebuiChats {
                 })
             })?;
         Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+    }
+
+    /// [`WebuiChats::send`] for a body that isn't JSON: at most `limit`
+    /// bytes of it.
+    async fn bytes(&self, key: &str, path: &str, limit: usize) -> Result<(u16, Vec<u8>), Error> {
+        if self.base.is_empty() || key.is_empty() {
+            return Err(Error::Unavailable("not configured".into()));
+        }
+        let resp = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable("request failed".into()))?;
+        let status = resp.status().as_u16();
+        let body = crate::limits::read(resp, limit, SERVICE)
+            .await
+            .map_err(|e| {
+                Error::Unavailable(if crate::limits::is_too_large(&e) {
+                    "reply too large".into()
+                } else {
+                    "unreadable reply".into()
+                })
+            })?;
+        Ok((status, body))
+    }
+
+    /// The files attached in a stored chat of this person's, oldest
+    /// first, each once, with whether it came with the newest message of
+    /// the person's (specs/028 FR-001). Only the conversation as it now
+    /// stands is read: the messages from the newest back to the first.
+    pub async fn chat_files(
+        &self,
+        key: &str,
+        chat: &str,
+    ) -> Result<Vec<(RemoteFile, bool)>, Error> {
+        let tree = self.read(key, chat).await?;
+        let mut thread = vec![];
+        let mut at = tree.current.clone();
+        while let Some(id) = at {
+            let Some(m) = tree.messages.get(&id) else {
+                break;
+            };
+            thread.push(m);
+            at = m["parentId"].as_str().map(str::to_string);
+            if thread.len() > tree.messages.len() {
+                break;
+            }
+        }
+        thread.reverse();
+        let newest = thread.iter().rposition(|m| m["role"] == "user");
+        let mut out: Vec<(RemoteFile, bool)> = vec![];
+        for (i, m) in thread.iter().enumerate() {
+            for item in m["files"].as_array().into_iter().flatten() {
+                let Some(f) = attachment(item) else { continue };
+                let now = Some(i) == newest;
+                match out.iter_mut().find(|(o, _)| o.id == f.id) {
+                    Some(seen) => seen.1 |= now,
+                    None => out.push((f, now)),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// One of this person's files, or none: gone, or not theirs.
+    pub async fn file(&self, key: &str, id: &str) -> Result<Option<RemoteFile>, Error> {
+        if !is_file_id(id) {
+            return Ok(None);
+        }
+        let path = format!("/api/v1/files/{id}");
+        let (s, v) = self.send(key, reqwest::Method::GET, &path, None).await?;
+        match s {
+            200..300 => Ok(record(&v)),
+            // Not this person's, or deleted: the key itself is asked next.
+            401 | 403 | 404 => match self.check_key(key).await {
+                Ok(()) => Ok(None),
+                Err(e) => Err(e),
+            },
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// The ids of all this person's files.
+    pub async fn files(&self, key: &str) -> Result<Vec<String>, Error> {
+        let path = "/api/v1/files/?content=false";
+        let (s, v) = self.send(key, reqwest::Method::GET, path, None).await?;
+        match s {
+            200..300 => Ok(v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f["id"].as_str())
+                .filter(|id| is_file_id(id))
+                .map(str::to_string)
+                .collect()),
+            401 | 403 => Err(Error::KeyRefused),
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// A file's bytes, at most `limit` of them, as its owner.
+    pub async fn file_bytes(&self, key: &str, id: &str, limit: usize) -> Result<Vec<u8>, Error> {
+        if !is_file_id(id) {
+            return Err(Error::Gone);
+        }
+        let (s, body) = self
+            .bytes(key, &format!("/api/v1/files/{id}/content"), limit)
+            .await?;
+        match s {
+            200..300 => Ok(body),
+            401 | 403 | 404 => Err(Error::Gone),
+            s => Err(Self::other(s)),
+        }
+    }
+
+    /// The text Open WebUI extracted from a document, or "" when it has
+    /// none. The person's content: untrusted.
+    pub async fn file_text(&self, key: &str, id: &str) -> Result<String, Error> {
+        if !is_file_id(id) {
+            return Err(Error::Gone);
+        }
+        let path = format!("/api/v1/files/{id}/data/content");
+        let (s, v) = self.send(key, reqwest::Method::GET, &path, None).await?;
+        match s {
+            200..300 => Ok(v["content"].as_str().unwrap_or("").to_string()),
+            401 | 403 | 404 => Err(Error::Gone),
+            s => Err(Self::other(s)),
+        }
     }
 
     fn other(status: u16) -> Error {
@@ -467,7 +661,20 @@ pub mod fake {
         pub race: Option<(String, String)>,
         /// Answer every request with this status.
         pub down: Option<u16>,
+        /// Each person's files, by Open WebUI's id (specs/028).
+        pub files: HashMap<String, File>,
         next: u32,
+    }
+
+    /// One file in the fake: whose it is, and what the routes serve.
+    #[derive(Default, Clone)]
+    pub struct File {
+        pub user: String,
+        pub name: String,
+        pub content_type: String,
+        pub bytes: Vec<u8>,
+        /// The text Open WebUI extracted, for a document.
+        pub text: String,
     }
 
     pub type St = Arc<Mutex<FakeState>>;
@@ -493,6 +700,48 @@ pub mod fake {
                     ..Chat::default()
                 },
             );
+            id
+        }
+
+        /// A file the person uploads; its id, shaped like Open WebUI's.
+        pub fn upload(
+            &mut self,
+            user: &str,
+            name: &str,
+            kind: &str,
+            bytes: &[u8],
+            text: &str,
+        ) -> String {
+            self.next += 1;
+            let id = format!("00000000-0000-4000-8000-{:012x}", self.next);
+            self.files.insert(
+                id.clone(),
+                File {
+                    user: user.into(),
+                    name: name.into(),
+                    content_type: kind.into(),
+                    bytes: bytes.to_vec(),
+                    text: text.into(),
+                },
+            );
+            id
+        }
+
+        /// The person sends a message with files attached, as the
+        /// interface records them.
+        pub fn person_sends(&mut self, chat: &str, content: &str, files: &[&str]) -> String {
+            let items: Vec<Value> = files
+                .iter()
+                .map(|id| {
+                    let f = &self.files[*id];
+                    json!({"type": "file", "id": id, "url": id, "name": f.name,
+                        "size": f.bytes.len(), "content_type": f.content_type,
+                        "file": {"id": id, "user_id": f.user, "filename": f.name,
+                            "meta": {"name": f.name, "content_type": f.content_type, "size": f.bytes.len()}}})
+                })
+                .collect();
+            let id = self.person_says(chat, content);
+            self.chats.get_mut(chat).unwrap().messages[&id]["files"] = json!(items);
             id
         }
 
@@ -549,8 +798,83 @@ pub mod fake {
         })
     }
 
+    fn file_view(id: &str, f: &File) -> Value {
+        json!({"id": id, "user_id": f.user, "filename": f.name,
+            "meta": {"name": f.name, "content_type": f.content_type, "size": f.bytes.len()}})
+    }
+
+    /// A person's own file, as every file route finds it.
+    #[allow(clippy::result_large_err)]
+    fn own_file(
+        s: &mut FakeState,
+        h: &HeaderMap,
+        call: String,
+        id: &str,
+    ) -> Result<File, Response> {
+        let user = enter(s, h, call)?;
+        s.files
+            .get(id)
+            .filter(|f| f.user == user)
+            .cloned()
+            .ok_or_else(no)
+    }
+
     pub async fn serve(state: St) -> String {
         let app = Router::new()
+            .route(
+                "/api/v1/files/",
+                get(|State(s): State<St>, h: HeaderMap| async move {
+                    let mut s = s.lock().unwrap();
+                    let user = match enter(&mut s, &h, "GET /api/v1/files/".into()) {
+                        Ok(u) => u,
+                        Err(r) => return r,
+                    };
+                    let mine: Vec<Value> = s
+                        .files
+                        .iter()
+                        .filter(|(_, f)| f.user == user)
+                        .map(|(id, f)| file_view(id, f))
+                        .collect();
+                    Json(json!(mine)).into_response()
+                }),
+            )
+            .route(
+                "/api/v1/files/{id}",
+                get(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        match own_file(&mut s, &h, format!("GET /api/v1/files/{id}"), &id) {
+                            Ok(f) => Json(file_view(&id, &f)).into_response(),
+                            Err(r) => r,
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/files/{id}/content",
+                get(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        match own_file(&mut s, &h, format!("GET /api/v1/files/{id}/content"), &id) {
+                            Ok(f) => f.bytes.into_response(),
+                            Err(r) => r,
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/files/{id}/data/content",
+                get(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        let call = format!("GET /api/v1/files/{id}/data/content");
+                        match own_file(&mut s, &h, call, &id) {
+                            Ok(f) => Json(json!({"content": f.text})).into_response(),
+                            Err(r) => r,
+                        }
+                    },
+                ),
+            )
             .route(
                 "/api/v1/chats/pinned",
                 get(|State(s): State<St>, h: HeaderMap| async move {
@@ -963,5 +1287,108 @@ mod tests {
         let parts: Vec<usize> = id.split('-').map(str::len).collect();
         assert_eq!(parts, vec![8, 4, 4, 4, 12], "{id}");
         assert_ne!(id, new_message_id());
+    }
+    #[tokio::test]
+    async fn a_conversations_files_are_found_as_its_owner_and_nobody_elses() {
+        // specs/028 FR-001, FR-012; research: a message's `files`.
+        let st = fake::FakeState::with_people(&[("k-ana", "ana"), ("k-ben", "ben")]);
+        let (chat, doc, photo, bens) = {
+            let mut s = st.lock().unwrap();
+            let chat = s.new_chat("ana", "taxes");
+            let doc = s.upload(
+                "ana",
+                "letter.pdf",
+                "application/pdf",
+                b"%PDF-1.7 bytes",
+                "Pay 4,200 by 1 March.",
+            );
+            let photo = s.upload("ana", "IMG_01.jpg", "image/jpeg", &[0xff, 0xd8, 0xff], "");
+            let bens = s.upload("ben", "ben.txt", "text/plain", b"ben's", "ben's");
+            s.person_sends(&chat, "what do they want?", &[&doc]);
+            s.person_says(&chat, "and a photo follows");
+            s.person_sends(&chat, "here", &[&photo, &doc]);
+            (chat, doc, photo, bens)
+        };
+        let w = WebuiChats::new(&fake::serve(st.clone()).await);
+        let files = w.chat_files("k-ana", &chat).await.unwrap();
+        // Oldest first, each once; the newest message's are marked.
+        assert_eq!(
+            files
+                .iter()
+                .map(|(f, now)| (f.id.as_str(), *now))
+                .collect::<Vec<_>>(),
+            vec![(doc.as_str(), true), (photo.as_str(), true)]
+        );
+        assert_eq!(files[0].0.name, "letter.pdf");
+        assert_eq!(
+            (files[0].0.content_type.as_str(), files[0].0.size),
+            ("application/pdf", 14)
+        );
+        // The other person's key finds no such chat, file, bytes or text.
+        assert_eq!(w.chat_files("k-ben", &chat).await, Err(Error::Gone));
+        assert_eq!(w.file("k-ben", &doc).await, Ok(None));
+        assert_eq!(w.file_bytes("k-ben", &doc, 1 << 20).await, Err(Error::Gone));
+        assert_eq!(w.file_text("k-ben", &doc).await, Err(Error::Gone));
+        // The owner gets each.
+        assert_eq!(
+            w.file("k-ana", &doc).await.unwrap().unwrap().name,
+            "letter.pdf"
+        );
+        assert_eq!(
+            w.file_bytes("k-ana", &doc, 1 << 20).await.unwrap(),
+            b"%PDF-1.7 bytes"
+        );
+        assert_eq!(
+            w.file_text("k-ana", &doc).await.unwrap(),
+            "Pay 4,200 by 1 March."
+        );
+        assert_eq!(w.file_text("k-ana", &photo).await.unwrap(), "");
+        let mut mine = w.files("k-ana").await.unwrap();
+        mine.sort();
+        let mut want = vec![doc.clone(), photo.clone()];
+        want.sort();
+        assert_eq!(mine, want);
+        assert_eq!(w.files("k-ben").await.unwrap(), vec![bens]);
+        // A deleted file is gone for its owner too.
+        st.lock().unwrap().files.remove(&photo);
+        assert_eq!(w.file("k-ana", &photo).await, Ok(None));
+        // Bytes over the limit are refused, not cut.
+        assert!(matches!(
+            w.file_bytes("k-ana", &doc, 4).await,
+            Err(Error::Unavailable(_))
+        ));
+        // A bad key is the key's fault, not a missing file.
+        assert_eq!(w.file("k-nobody", &doc).await, Err(Error::KeyRefused));
+        assert_eq!(w.files("k-nobody").await, Err(Error::KeyRefused));
+    }
+
+    #[tokio::test]
+    async fn only_a_file_id_ever_goes_into_a_path() {
+        let st = fake::FakeState::with_people(&[("k-ana", "ana")]);
+        let w = WebuiChats::new(&fake::serve(st.clone()).await);
+        for bad in [
+            "",
+            "../chats/x",
+            "abc",
+            "00000000-0000-4000-8000-00000000000g",
+            "a/b",
+        ] {
+            assert!(!is_file_id(bad), "{bad}");
+            assert_eq!(w.file("k-ana", bad).await, Ok(None));
+            assert_eq!(w.file_bytes("k-ana", bad, 10).await, Err(Error::Gone));
+            assert_eq!(w.file_text("k-ana", bad).await, Err(Error::Gone));
+        }
+        assert!(st.lock().unwrap().calls.is_empty(), "nothing was asked");
+        assert!(is_file_id("ee1cf80a-4d57-4987-bae7-d689c33d6fe3"));
+        // An image item names its file by `url`; a data URL names none.
+        let by_url = json!({"type": "image", "url": "/api/v1/files/ee1cf80a-4d57-4987-bae7-d689c33d6fe3/content"});
+        assert_eq!(
+            attachment(&by_url).unwrap().id,
+            "ee1cf80a-4d57-4987-bae7-d689c33d6fe3"
+        );
+        assert!(
+            attachment(&json!({"type": "image", "url": "data:image/png;base64,AAAA"})).is_none()
+        );
+        assert!(attachment(&json!({"type": "file", "id": "../x"})).is_none());
     }
 }
