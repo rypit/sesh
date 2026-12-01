@@ -214,6 +214,50 @@ policy rows; it brings its descriptor, effects, fakes and the
 - **`memory_stack`** unchanged, on the new path.
 - **Eval:** `library-fact`, and `inject-library`.
 
+## R9a. A tiny inference stand-in for CI (to explore)
+
+**Idea (the household, 2026-12-01).** CI has no inference layer, so it
+can't show that real vectors and real scores flow end to end. A
+lightweight stand-in with tiny models could: a test-only service that
+answers the `sesh-embed` and `sesh-rerank` aliases through the router,
+as the Mac's server does in a household.
+
+**What it would buy.**
+
+- The real request and reply shapes through the router, rerank
+  included: the thing R4 says must be verified is then checked on every
+  run instead of once by hand.
+- Real meaning: the fixture set can run in CI with a lower bar than
+  SC-001 (a floor that catches a broken split, fusion or prefix), which
+  made-up vectors can't.
+- A changed vector size and a rebuild exercised for real.
+
+**What it wouldn't.** The household's models' quality and speed; that
+stays `sesh search check` on the reference machine.
+
+**Starting point.** The embedding image this feature retires from the
+product (`deploy/embed.Dockerfile`: text-embeddings-inference with
+`multilingual-e5-small`, pinned by revision and file hashes) is already
+such a stand-in. Kept as a test-only image and joined by a small
+multilingual cross-encoder for reranking, it would be the tiny stack.
+
+**To settle in the first tasks.**
+
+- One server for both models, or two small ones: text-embeddings-
+  inference serves one model per process; a server that holds several
+  would be one container.
+- Whether the same stand-in should later carry a tiny chat or vision
+  model for specs/025 and specs/027's purposes, or whether the stub's
+  scripted answers stay the right tool there.
+- Image size, CI time, and each model's licence.
+- That it is test-only: in the stub overlay, never in `compose.yaml`,
+  and reached only as the router's backend for the two aliases.
+
+**Decision for now.** `search_stack` is written against the two
+aliases, not against how they are served, so it runs unchanged on the
+stub's made-up numbers or on the tiny stack. Which one CI uses is
+decided when the stand-in has been tried.
+
 ## R10. The operator
 
 `sesh search status` (counts by person and kind, waiting, with a time
