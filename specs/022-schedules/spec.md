@@ -178,42 +178,98 @@ and returns one text; the inbox shows it as one result.
 2. **Given** a run, **When** it calls connectors, **Then** each call is
    scoped, gated and audited exactly as in a chat, and the audit row
    names the schedule.
-4. **Given** a run that asks to send a mail no rule allows, **When** the
-   person approves it an hour later from their phone, **Then** the mail
-   is sent once, and that run's result in the inbox says so.
 3. **Given** a run that reaches its step or time limit, **When** it
    stops, **Then** what it produced so far is stored, marked as cut
    short.
+4. **Given** a run that asks to send a mail no rule allows, **When** the
+   person approves it an hour later from their phone, **Then** the mail
+   is sent once, and that run's result in the inbox says so.
 
 ---
 
 ### User Story 5 - Notifications I can live with (Priority: P2)
 
-The person sets quiet hours (22:00 to 07:00) and a limit of five result
-notifications a day, on their page. A result that arrives at night waits
-silently in the inbox and one notification is sent at 07:00 for whatever
-arrived. Past the daily limit, results still arrive in the inbox without
-a buzz. They can turn result notifications off entirely. Approval
-requests are not affected by any of this.
+Each person sets their own quiet hours (say 22:00 to 07:00) and a limit
+of five result notifications a day, on their own page; nobody sets them
+for anyone else. A result that arrives at night waits silently, and one
+notification is sent at 07:00 for whatever arrived. An approval request
+from a scheduled run waits the same way, and stays open long enough to
+be answered in the morning. Past the daily limit, results still arrive
+without a buzz. They can turn result notifications off entirely.
+
+Some schedules matter more. The person marks the parcel watch as "may
+notify me during quiet hours", and that one still buzzes at night.
 
 **Why this priority**: An assistant that buzzes too often gets muted, and
 then approvals are missed too. It can follow the first release, with a
 sensible default in place.
 
 **Independent Test**: With quiet hours set, a run finishing inside them
-sends nothing; moving the clock to their end sends one notification.
+sends nothing; moving the clock to their end sends one notification. A
+second schedule marked to ignore quiet hours notifies at once.
 
 **Acceptance Scenarios**:
 
 1. **Given** quiet hours, **When** results arrive inside them, **Then**
    no notification is sent until they end, and then one is sent for all
    of them.
-2. **Given** the daily limit reached, **When** another result arrives,
-   **Then** it is in the inbox and no notification is sent.
-3. **Given** notifications off, **When** a result arrives, **Then** it is
-   in the inbox only.
-4. **Given** any of these settings, **When** a run asks for an approval,
-   **Then** the approval notification is sent as usual.
+2. **Given** quiet hours, **When** a scheduled run asks for an approval
+   inside them, **Then** no notification is sent until they end, and the
+   request is still open then for its usual lifetime.
+3. **Given** a schedule the person marked to ignore quiet hours,
+   **When** its result or its approval request arrives inside them,
+   **Then** the notification is sent at once.
+4. **Given** the daily limit reached, **When** another result arrives,
+   **Then** it is stored and no notification is sent. Approval requests
+   don't count against the limit.
+5. **Given** result notifications off, **When** a result arrives,
+   **Then** it is stored only; approval requests still notify.
+6. **Given** quiet hours, **When** the person's agent asks for an
+   approval during a chat they are in, **Then** it notifies as today:
+   quiet hours cover scheduled runs only.
+7. **Given** one person's settings, **When** another person or any agent
+   tries to read or change them, **Then** it is refused.
+8. **Given** a person with no quiet hours set, **When** anything
+   arrives, **Then** it notifies at once.
+
+---
+
+### User Story 6 - Read a result where I chat, and reply (Priority: P2)
+
+The morning brief also appears in Open WebUI, as a message from the
+person's agent in a chat named after the schedule. Each run adds to that
+chat. The person reads it there and replies "move the dentist to
+Thursday"; that reply is an ordinary chat with their agent, which can
+see the brief above it.
+
+**Why this priority**: Following up on a result is the natural next
+step, and the inbox page can't do it. It comes after the inbox because
+it gives the gateway a new route: writing into Open WebUI.
+
+**Independent Test**: In the stack, a run's result appears in the
+owner's Open WebUI account as one new message in the schedule's chat; a
+second user's account shows nothing; a reply in that chat reaches the
+owner's agent through the chat relay.
+
+**Acceptance Scenarios**:
+
+1. **Given** a stored result and an owner linked to their Open WebUI
+   account, **When** the run ends, **Then** the same text appears as one
+   message in that schedule's chat, in that account only.
+2. **Given** a schedule's chat, **When** the person replies there,
+   **Then** it is an ordinary chat turn through the relay, with the
+   owner check.
+3. **Given** a result with nothing to report, **When** the run ends,
+   **Then** nothing is posted.
+4. **Given** Open WebUI down, or an owner with no linked account,
+   **When** a run ends, **Then** the result is still in the inbox, and
+   the missed post is recorded.
+5. **Given** any agent or runtime, **When** it tries to post into a
+   chat, **Then** there is no way to: only the gateway posts, and only a
+   stored result.
+6. **Given** a posted result, **When** it is shown, **Then** it is plain
+   text under the same rules as a chat reply (specs/018): nothing in it
+   loads outside content.
 
 ---
 
@@ -230,7 +286,7 @@ sends nothing; moving the clock to their end sends one notification.
 - **A run asks for approval.** A run may make any change its agent may
   make in a chat, and it asks the same way. There is no chat to show a
   card in, so the person gets the phone notification and the approval
-  page. The run doesn't wait past the usual approval wait: it ends
+  page, after quiet hours if they have set them. The run doesn't wait past the usual approval wait: it ends
   saying what it asked for, and the outcome of a later decision is added
   to that run's result in the inbox.
 - **A schedule is about to end.** A week before, the person is offered
@@ -330,8 +386,16 @@ sends nothing; moving the clock to their end sends one notification.
 - **FR-017**: Each run's result MUST be stored in the owner's inbox, held
   by the gateway, and readable only by that owner and, through the
   command line, the operator.
-- **FR-018**: [NEEDS CLARIFICATION: is the inbox page the only place a
-  person reads results, or do they also appear in Open WebUI?]
+- **FR-018**: Each result MUST also be posted into the owner's Open
+  WebUI account, as a message from the agent in one chat per schedule,
+  when the owner is linked to an account. The inbox is the record: a
+  post that fails is recorded and never loses a result.
+- **FR-018a**: Only the gateway MUST be able to post into a chat, only
+  a stored result, only into its owner's account, and through one
+  module. No agent, runtime or Open WebUI feature can ask it to post.
+  Open WebUI's automations stay off.
+- **FR-018b**: A reply in a schedule's chat MUST be an ordinary chat
+  turn through the relay, under the owner check.
 - **FR-019**: The inbox MUST show a result as escaped plain text, marked
   as written by the agent, with the schedule it came from and its time.
   No link, image or markup in it is active.
@@ -340,9 +404,23 @@ sends nothing; moving the clock to their end sends one notification.
 - **FR-021**: When a result is stored, the gateway MUST notify the owner
   on their own topic, with no content: the agent's name, that a result
   is waiting, and a link (ADR 0016).
-- **FR-022**: Each person MUST be able to set quiet hours, a daily limit
-  on result notifications (10 by default), and off. These never affect
-  approval notifications.
+- **FR-022**: Each person MUST be able to set, on their own page, for
+  themselves only: quiet hours (off by default), a daily limit on result
+  notifications (10 by default), and result notifications on or off. No
+  agent and no other person can read or change them; the operator can
+  only read them.
+- **FR-022a**: When quiet hours are set, notifications from scheduled
+  runs (results, approval requests, an offer to extend, a schedule
+  pausing) MUST wait until they end, and then one notification is sent
+  for all that waited. An approval request that waited MUST stay open
+  for its usual lifetime from that moment.
+- **FR-022b**: The person MUST be able to mark a schedule as allowed to
+  notify during quiet hours, when approving it and later on their page.
+  A proposal may ask for it; the approval request then says so, and the
+  person can untick it. No agent can change it afterwards.
+- **FR-022c**: Quiet hours MUST NOT hold an approval asked during a chat
+  turn the person started, or an operator alert. The daily limit and the
+  off switch apply to results only.
 - **FR-023**: Results MUST be kept for a set time (90 days by default)
   and then deleted; a person can delete one sooner.
 
@@ -374,7 +452,8 @@ sends nothing; moving the clock to their end sends one notification.
   notification, a log or the audit log beyond what ADR 0016 allows (a
   URL as its host, text as its length).
 - **FR-031**: An ADR MUST record the new connector, the gateway starting
-  agent turns, and the inbox; the architecture document and diagram MUST
+  agent turns, the inbox, and the gateway writing results into Open
+  WebUI (a second module reaching it, so the principles map changes); the architecture document and diagram MUST
   change with the code.
 
 ### Key Entities
@@ -391,7 +470,9 @@ sends nothing; moving the clock to their end sends one notification.
 - **Inbox item**: a task's result as the owner reads it: the text, read
   or unread, and when it is deleted.
 - **Notification settings**: per person: quiet hours, the daily limit,
-  on or off.
+  on or off. Per schedule: whether it may notify during quiet hours.
+- **Schedule chat**: the Open WebUI chat a schedule's results are posted
+  to, in its owner's account.
 
 ## Success Criteria *(mandatory)*
 
@@ -412,6 +493,10 @@ sends nothing; moving the clock to their end sends one notification.
   and it never runs again.
 - **SC-007**: No notification, log line or audit row this feature adds
   carries request or result text (the stack tests' scans).
+- **SC-010**: A person can reply to a result in the chat where it
+  appears, and their agent answers with that result in view.
+- **SC-011**: With quiet hours set, no scheduled run buzzes the person's
+  phone inside them, except from schedules they marked.
 - **SC-008**: One person's schedules, results and settings are never
   shown to, run for, or changed by another person or their agent
   (negative tests).
@@ -440,6 +525,8 @@ sends nothing; moving the clock to their end sends one notification.
     task record);
   - Telegram or any other messaging channel;
   - notifications that carry content;
-  - schedules made in Open WebUI's own interface;
+  - schedules made in Open WebUI's own interface, and Open WebUI's
+    automations;
+  - rich results (files, images, cards) in a chat: a result is text;
   - sharing a schedule or a result between people;
   - a second, smaller model for triage.

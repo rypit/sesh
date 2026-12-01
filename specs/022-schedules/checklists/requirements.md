@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -34,8 +34,10 @@
 - Decided on 2026-12-01: a scheduled run may make any change, asking
   as a chat does; every schedule ends within 90 days, with an offer to
   extend a week before.
-- One clarification is open: whether results are read only in the
-  inbox, or also in Open WebUI (FR-018).
+  Results are read in the inbox and also posted into an Open WebUI
+  chat per schedule. Quiet hours, set by each person for themselves,
+  hold a scheduled run's notifications, approval requests included,
+  unless the person marked that schedule to ignore them.
 - sesh's own components (the `schedule` connector, ntfy, the approvals
   listener, `sesh` commands) are named, as earlier specs name them.
 - SC-009 depends on the real-model run in issue #70.
