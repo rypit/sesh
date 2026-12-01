@@ -98,15 +98,6 @@ pub static CHECK_RERANK: Purpose = Purpose {
 /// Every purpose there is. A later feature adds its own here.
 pub static PURPOSES: &[&Purpose] = &[&CHECK_TEXT, &CHECK_EMBED, &CHECK_RERANK];
 
-fn registered(p: &Purpose) -> bool {
-    let known = |list: &[&Purpose]| list.iter().any(|x| std::ptr::eq(*x, p));
-    #[cfg(test)]
-    if known(tests::TEST_PURPOSES) {
-        return true;
-    }
-    known(PURPOSES)
-}
-
 /// An image handed to a text purpose.
 #[derive(Clone, PartialEq)]
 pub struct Image {
@@ -548,6 +539,17 @@ pub async fn check(gw: &Gateway) -> Vec<Check> {
         });
     }
     out
+}
+
+/// Whether `p` is one of the purposes there are. (Kept last: the test
+/// purposes below are registered only in tests.)
+fn registered(p: &Purpose) -> bool {
+    let known = |list: &[&Purpose]| list.iter().any(|x| std::ptr::eq(*x, p));
+    #[cfg(test)]
+    if known(tests::TEST_PURPOSES) {
+        return true;
+    }
+    known(PURPOSES)
 }
 
 #[cfg(test)]
