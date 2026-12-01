@@ -2,7 +2,7 @@
 
 **Branch**: `claude/inspiring-mccarthy-0cn860` | **Date**: 2026-12-01 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `/specs/025-files/spec.md`
+**Input**: Feature specification from `/specs/026-files/spec.md`
 
 ## Summary
 
@@ -51,7 +51,7 @@ runtime or a model.
 | IX. Swappable inference | no model is added; no image reaches one |
 | X. Every guarantee is executable | each FR has a unit, stack or eval test; `inject-files`; the connector rules of AGENTS.md apply to `files` |
 
-**ADR 0032** (written with slice 1): the workspace and the `files`
+**ADR 0033** (written with slice 1): the workspace and the `files`
 connector; files in through the person's chat record and key, widening
 that key to `/api/v1/files` (amends ADR 0029); the relay removes images
 and adds a files message and file cards (amends ADR 0025); the
@@ -66,7 +66,7 @@ No gate fails. One complexity to justify, below.
 ### Documentation (this feature)
 
 ```text
-specs/025-files/
+specs/026-files/
 ├── plan.md
 ├── research.md
 ├── data-model.md
@@ -110,7 +110,7 @@ crates/sesh-cli/src/
 
 crates/sesh-stub-llm/src/  a fake extractor; the scripts for the three tasks
 deploy/                  compose.yaml (extract, gateway-files), postgres/steps/7.sql
-docs/                    ADR 0032, the architecture document and diagram, AGENTS.md
+docs/                    ADR 0033, the architecture document and diagram, AGENTS.md
 ```
 
 **Structure Decision**: a `files/` module in the gateway beside

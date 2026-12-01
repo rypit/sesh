@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Files in and out
+# Specification Quality Checklist: The gateway's model channel
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-01
@@ -31,14 +31,16 @@
 
 ## Notes
 
-- The four scope questions were answered by the household on
-  2026-12-01 (text extraction, no vision; a gateway workspace; rich
-  documents out; one feature) and are recorded in the spec's Input.
-- The spec names sesh's own terms (workspace, reference, card,
-  connector) and file formats, as earlier specs do; how text is
-  extracted and how documents are made is left to the plan.
+- This is infrastructure, so its "users" are the gateway's own
+  features and the operator. The spec names sesh's own terms (purpose,
+  alias, router, connector) as earlier specs do.
+- Decided by the household on 2026-12-01: a restricted channel for
+  single-purpose jobs with their own headers and instructions; usable
+  later for embeddings and memory; its own feature ahead of files.
+- Recorded under Assumptions rather than left open: purposes are code,
+  not configuration; no purpose for people ships here, only a
+  self-check; embeddings and memory move later; one shared default
+  alias; a concurrency limit of 1 by default.
 - Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
-  #72; this feature takes 025, ADR 0032 and step 7.
-- The unmerged draft `specs/025-plan-approval` (#69, closed as
-  deferred) is removed from this branch; it remains in the branch's
-  history.
+  #72; this feature takes 025 and ADR 0032; files is 026, ADR 0033,
+  step 7.

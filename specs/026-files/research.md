@@ -255,5 +255,5 @@ prints a file's content.
 
 Open PR #72 (specs/024) changes `relay.rs`, `calls.rs`, `webui.rs`
 and adds schema step 6 and ADR 0031. This feature takes step 7 and
-ADR 0032 and merges after it; its relay change (one more system
+ADR 0033 and merges after it; its relay change (one more system
 message) sits beside #72's identity block.

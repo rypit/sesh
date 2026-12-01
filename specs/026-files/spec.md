@@ -8,7 +8,7 @@
 
 **Input**: User description: "We need to address 5" (gap 5 of issue #68, files in and out): a person can send their agent a file in the chat, and the agent can hand files back. Decided on 2026-12-01: one feature for both directions; an image or scan is read as text extracted locally, and no image bytes reach the model (a vision model may come later); files are kept in a per-person workspace the gateway owns, for a limited time, with Paperless as the archive the person chooses to file into; the agent can hand back files it already holds a reference to, plain files its script writes, and rich documents (PDF and spreadsheet) the gateway makes from the agent's content.
 
-**Numbering**: open PR #72 holds `specs/024`, ADR 0031 and schema step 6. This feature is `specs/025`; its ADR will be 0032 and its schema step 7.
+**Numbering**: open PR #72 holds `specs/024` and ADR 0031 and schema step 6; `specs/025` (the gateway's model channel, ADR 0032) comes before this feature, which is `specs/026` with ADR 0033 and schema step 7.
 
 ## Context
 
@@ -383,7 +383,7 @@ can download it.
   per turn) are first guesses, operator settings where noted.
 - **The file card follows the approval card** (specs/015): the gateway
   adds it, bound to the owner's account.
-- **ADR 0032** will record the workspace, the files connector and the
+- **ADR 0033** will record the workspace, the files connector and the
   card, and amend ADR 0025 (the relay takes uploads from a request and
   adds file cards to a reply). No principle changes: the gateway owns
   the new state, and the runtime stays stateless and sees no bytes.
