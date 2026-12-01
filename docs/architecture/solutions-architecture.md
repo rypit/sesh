@@ -114,7 +114,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` |
 | embed | Inference | Embeddings for memory | text-embeddings-inference (CPU) with `intfloat/multilingual-e5-small`, baked into the image | Container | On the internal `embed` network with the gateway only; no outbound access; never swapped without re-embedding; stub mode uses the stub's embeddings |
-| LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; later: failover, a second engine |
+| LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
 
 The third custom build is the agent runtime's glue on the Agents SDK
 (`runtime/`, ADR 0027), which includes recall through the gateway (see
@@ -616,6 +616,9 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   and each executor's `exec-<agent>` network are as before.
 - Postgres is on database networks only. No service is on more than
   one non-internal network, so its only way out is unambiguous.
+- An internal `gateway-model` network joins the gateway with LiteLLM
+  only, for the gateway's model channel (ADR 0033). LiteLLM reaches no
+  gateway listener on it.
 - In stub mode only, an internal `stub` network joins the stub model
   server with LiteLLM and the gateway. With `SESH_INFERENCE_STACK`, a test stack
   also has an internal `inference` network joining the inference stack
@@ -740,6 +743,18 @@ Everything else is configuration.
   (ADR 0007, ADR 0018, ADR 0028).
 - **Credential form:** a one-time HTML page, Tailscale-only, that writes
   to Infisical.
+- **Model channel (ADR 0033):** the gateway's only way to a model, for
+  sesh's own single-purpose jobs (reading a file, vectors and scores
+  for search).
+  - It calls the alias router with a key of its own that reaches only
+    the `sesh-` aliases (`sesh-vision`, `sesh-embed`, `sesh-rerank`),
+    which no other key reaches.
+  - A job is a purpose written in the gateway's code, with fixed
+    instructions and limits. A call carries one person's content,
+    offers the model no tools, and returns only untrusted text or
+    numbers.
+  - Each call is audited without its content. Calls take turns, and
+    background ones wait for chat turns.
 - **Audit writer:** an insert-only Postgres table.
 - **Egress guard:** blocks private, LAN, Tailscale and localhost targets
   for `read(url)` and browser navigation.
