@@ -4,6 +4,10 @@
 
 ## Summary
 
+Renumbered on 2026-12-01: long tasks merged first as feature 023 with
+ADR 0030 and schema 5, so this is feature 024, ADR 0031, schema 6. A
+long task's piece is a third kind of turn for the identity block.
+
 - **The gateway writes who the agent is** (research R1): one pure
   function in `sesh-core` composes the identity block from the agents
   file, the users file and the clock. The relay puts it first in every
@@ -32,7 +36,7 @@
 
 **Primary Dependencies**: none new. `jiff` (specs/022) formats the block's date.
 
-**Storage**: two new columns in the gateway's database (data-model.md), schema step 5. Six new optional fields in the agents and users files.
+**Storage**: two new columns in the gateway's database (data-model.md), schema step 6. Six new optional fields in the agents and users files.
 
 **Testing**: unit tests of the block, the store's bounds, the relay's request and note, the page and the commands; the runtime's `node --test`; `agent_stack`, `memory_stack` and `isolation_stack`; `eval_stack` with four new tasks.
 
@@ -72,13 +76,13 @@ amendment to the constitution: no principle's text changes.
 ## Project Structure
 
 ```text
-specs/023-identity-and-memory/   spec, plan, research, data-model, contracts/, quickstart
+specs/024-identity-and-memory/   spec, plan, research, data-model, contracts/, quickstart
 
 crates/sesh-core/src/
 ├── identity.rs              new: block(), Kind, the default persona and name
 ├── lib.rs                   Agent: display_name, persona, shown(); User: home, language,
 │                            units, dates; their validation; MEMORY_HEADER; settings;
-│                            SCHEMA_VERSION 5
+│                            SCHEMA_VERSION 6
 crates/sesh-gateway/src/
 ├── relay.rs                 the block first in chat and run_turn; counting gw.remembered;
 │                            the note's embed
@@ -93,15 +97,15 @@ crates/sesh-gateway/src/
 crates/sesh-cli/src/
 ├── agent.rs, user.rs, memory.rs, main.rs   set, the new options, link, profile
 ├── webui.rs                 the entry's name; the sync fingerprint
-├── up/                      schema step 5
+├── up/                      schema step 6
 ├── doctor/                  agent-identity
 ├── eval/                    the block as the system prompt; the profile; four tasks
 crates/sesh-cli/tests/principles.rs      identity.rs: its inputs and callers
 crates/sesh-cli/tests/stack/             agent, memory, isolation
 crates/sesh-stub-llm/                    whoami and remember scripts; the eval tasks
 runtime/src/recall.js, agent.js          one call for profile and recall
-deploy/postgres/gateway.sql, deploy/postgres/steps/5.sql
-docs/decisions/0030-identity-and-profile.md
+deploy/postgres/gateway.sql, deploy/postgres/steps/6.sql
+docs/decisions/0031-identity-and-profile.md
 docs/decisions/0015-memory.md            "Amended by"
 docs/architecture/solutions-architecture.md
 AGENTS.md, README.md

@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Agents that know who they are and who they help (feature 023)": split an agent's id from its display name, which defaults to `sesh`; a gateway-written identity block on every turn, from operator configuration with sensible defaults; agents save what the person tells them about themselves without being asked; a small profile of the person on every turn; a page where the person sees and removes what is remembered. Decided on 2026-12-01: identity is configuration from the operator, never memory; nothing extracts facts in the background.
+**Input**: User description: "Agents that know who they are and who they help (feature 024)": split an agent's id from its display name, which defaults to `sesh`; a gateway-written identity block on every turn, from operator configuration with sensible defaults; agents save what the person tells them about themselves without being asked; a small profile of the person on every turn; a page where the person sees and removes what is remembered. Decided on 2026-12-01: identity is configuration from the operator, never memory; nothing extracts facts in the background.
 
 ## Context
 
@@ -515,7 +515,7 @@ unchanged.
 - **Limits are defaults the operator can change**: 20 profile facts,
   2,000 characters, a 500-character persona, a 32-character display
   name.
-- **This needs an ADR** (0030): it changes what the gateway sends to the
+- **This needs an ADR** (0031): it changes what the gateway sends to the
   model on every turn, adds a person's page and adds a route for the
   gateway to write into a chat reply. It amends ADR 0015 (how recall is
   filled) and specs/011, 016, 019 and 022 where they say an agent's

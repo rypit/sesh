@@ -10,9 +10,9 @@ use anyhow::{Result, bail};
 use sesh_core::{Agent, AgentsFile, token_hash, valid_agent_name};
 use std::path::{Path, PathBuf};
 
-pub const KNOWN_CONNECTORS: [&str; 10] = [
+pub const KNOWN_CONNECTORS: [&str; 11] = [
     "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "schedule",
+    "schedule", "task",
 ];
 /// Test-only connectors (specs/004 research.md R7), allowed in stub mode only.
 pub const TEST_CONNECTORS: [&str; 2] = ["testgate", "testcred"];
@@ -131,7 +131,7 @@ pub fn add(
     add_with(dir, name, connectors, owner, runtime, &Identity::default())
 }
 
-/// [`add`], with a display name and a persona (specs/023).
+/// [`add`], with a display name and a persona (specs/024).
 pub fn add_with(
     dir: &Path,
     name: &str,
@@ -178,7 +178,7 @@ pub fn add_with(
         bail!("agent {name} already exists; remove it first to change it");
     }
     let token = random_token()?;
-    // Checked before anything is written (specs/023 data-model.md).
+    // Checked before anything is written (specs/024 data-model.md).
     let mut new = Agent {
         name: name.to_string(),
         token_sha256: token_hash(&token),
@@ -247,7 +247,7 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
 }
 
 /// One line an agent: its id, owner, connectors, runtime and the name
-/// it is shown under (specs/023; `sesh` unless the operator set one).
+/// it is shown under (specs/024; `sesh` unless the operator set one).
 pub fn list(dir: &Path) -> Result<Vec<String>> {
     Ok(load(dir)?
         .agents
@@ -271,7 +271,7 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// What `sesh agent set` (and `add`'s options) change of an agent's
-/// identity (specs/023 contracts/pages-and-cli.md). For each: `None`
+/// identity (specs/024 contracts/pages-and-cli.md). For each: `None`
 /// leaves it, `Some(None)` clears it, `Some(Some(v))` sets it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Identity {
@@ -325,7 +325,7 @@ fn identity_limits(dir: &Path) -> sesh_core::IdentitySettings {
 
 /// Sets or clears an agent's display name and persona. Nothing else of
 /// the agent changes: its id, token, owner, connectors, runtime, secrets
-/// and data stay as they are (specs/023 FR-006). A value that breaks its
+/// and data stay as they are (specs/024 FR-006). A value that breaks its
 /// rule is refused and nothing is written.
 pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
     if change.is_empty() {
@@ -385,7 +385,7 @@ mod tests {
     /// A fresh data dir with the user ana.
     #[test]
     fn set_changes_only_how_an_agent_is_shown() {
-        // specs/023 US4 scenarios 1, 2 and 4; FR-006.
+        // specs/024 US4 scenarios 1, 2 and 4; FR-006.
         let d = tempdir("set");
         add(
             &d,

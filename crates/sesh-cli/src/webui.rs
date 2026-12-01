@@ -563,7 +563,7 @@ pub fn builtin_tools_off(meta: &Value) -> bool {
 
 /// Shows `model` to `readers` under `name` and turns its built-in tools
 /// off. `model` is the entry's id: an agent's id, never its display name
-/// (specs/023 FR-003).
+/// (specs/024 FR-003).
 pub fn set_model_entry(
     http: &dyn Http,
     base: &str,
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn a_changed_display_name_is_synced() {
-        // specs/023 R2: the fingerprint covers what each entry is named.
+        // specs/024 R2: the fingerprint covers what each entry is named.
         let users = UsersFile {
             users: vec![user("ana", Some("ana@example.org"))],
         };
@@ -768,7 +768,7 @@ mod tests {
                 agent("tool-only", "ana", false),
             ],
         };
-        // specs/023: ben's agent has a name of its own; the others don't.
+        // specs/024: ben's agent has a name of its own; the others don't.
         agents.agents[1].display_name = Some("max".into());
         let (changed, lines) = sync(
             &http,
@@ -788,7 +788,7 @@ mod tests {
         let ids: Vec<&str> = g.iter().map(|b| b["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["agent-main", "ana-bot", "ben-bot", "cy-bot"]);
         // Each entry keeps its id and is named by its display name: two
-        // people's agents can both be called sesh (specs/023 FR-003).
+        // people's agents can both be called sesh (specs/024 FR-003).
         let names: Vec<&str> = g.iter().map(|b| b["name"].as_str().unwrap()).collect();
         assert_eq!(names, vec!["agent-main", "sesh", "max", "sesh"]);
         assert_eq!(g[0]["access_grants"][0]["principal_id"], "*");

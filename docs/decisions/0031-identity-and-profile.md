@@ -1,8 +1,8 @@
-# 0030. The gateway tells each agent who it is; a profile of the person reaches every turn as untrusted notes
+# 0031. The gateway tells each agent who it is; a profile of the person reaches every turn as untrusted notes
 
 - **Status**: Accepted
 - **Date**: 2026-12-01
-- **Feature**: specs/023-identity-and-memory
+- **Feature**: specs/024-identity-and-memory
 - **Supersedes / Amends**: ADR 0015 (recall also returns a profile; an agent may mark a fact for it); ADR 0022 (an agent's name is split into an id and a display name); ADR 0027 (the runtime's call before a turn fetches the profile too)
 
 ## Context
@@ -85,6 +85,6 @@ chose to, which in practice meant when asked.
   as `sesh` after upgrading. Operator output keeps the id.
 - The agents and users files gain optional fields; an older gateway
   refuses them, as it refuses any data newer than itself.
-- Schema version 5: a mark on a fact and a page on a grant.
+- Schema version 6: a mark on a fact and a page on a grant.
 - The block's wording is tuned on a real model after the feature is
   accepted on the stub.

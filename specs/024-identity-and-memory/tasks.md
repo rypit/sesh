@@ -1,10 +1,10 @@
 ---
-description: "Task list for feature 023: agents that know who they are and who they help"
+description: "Task list for feature 024: agents that know who they are and who they help"
 ---
 
 # Tasks: Agents that know who they are and who they help
 
-**Input**: `specs/023-identity-and-memory/` (spec, plan, research, data-model, contracts, quickstart)
+**Input**: `specs/024-identity-and-memory/` (spec, plan, research, data-model, contracts, quickstart)
 
 **Tests**: required (constitution X). Each unit test is written failing first, and each stack step before the code it checks. Every isolation rule gets a negative test.
 
@@ -14,9 +14,9 @@ description: "Task list for feature 023: agents that know who they are and who t
 
 ## Phase 1: Setup
 
-- [x] T001 ADR `docs/decisions/0030-identity-and-profile.md` is drafted as Proposed: get the household's yes on decision 5 (an agent may mark a fact for the profile) or change it to "only the person marks", then set the status to Accepted. If it changes, update spec.md (FR-023, user story 2 scenario 2, Assumptions), contracts/connector.md (`remember`'s `profile`) and tasks T019 and T024 before starting slice 2.
-- [x] T002 Tests first, then in `crates/sesh-core/src/lib.rs`: `IdentitySettings` under `[gateway.identity]` (`persona_max_chars`, `display_name_max_chars`) and `profile_max_facts`, `profile_max_chars` under `[gateway.memory]` (data-model.md "Gateway settings"), each with a default and a validation test; `SCHEMA_VERSION` 5.
-- [x] T003 `deploy/postgres/gateway.sql` and a new `deploy/postgres/steps/5.sql`: data-model.md `memories.profile` with its partial index, and `page_grants.page`; step 5 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 4 (a backup first; existing rows get `false` and `schedules`).
+- [x] T001 ADR `docs/decisions/0031-identity-and-profile.md` is drafted as Proposed: get the household's yes on decision 5 (an agent may mark a fact for the profile) or change it to "only the person marks", then set the status to Accepted. If it changes, update spec.md (FR-023, user story 2 scenario 2, Assumptions), contracts/connector.md (`remember`'s `profile`) and tasks T019 and T024 before starting slice 2.
+- [x] T002 Tests first, then in `crates/sesh-core/src/lib.rs`: `IdentitySettings` under `[gateway.identity]` (`persona_max_chars`, `display_name_max_chars`) and `profile_max_facts`, `profile_max_chars` under `[gateway.memory]` (data-model.md "Gateway settings"), each with a default and a validation test; `SCHEMA_VERSION` 6.
+- [x] T003 `deploy/postgres/gateway.sql` and a new `deploy/postgres/steps/6.sql`: data-model.md `memories.profile` with its partial index, and `page_grants.page`; step 6 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 5 (a backup first; existing rows get `false` and `schedules`).
 
 ## Phase 2: Foundational
 
@@ -88,7 +88,7 @@ In slice 1 because the commands are small and the block already reads the fields
 ### Phase 8: Polish
 
 - [ ] T035 [P] `docs/architecture/solutions-architecture.md`: the relay adds the identity block; an agent has an id and a display name; memory has a profile, a note and the person's page. No diagram change (no component or edge is added); `make check`'s diagram step confirms it.
-- [ ] T036 [P] `AGENTS.md` and `README.md`: a paragraph on identity (the block comes only from `sesh_core::identity::block`, the display name is only shown, `sesh agent set`, `sesh user set`) and on memory (the profile, `sesh memory profile|link`, the person's page); `docs/decisions/0015-memory.md` and `0022-personal-agents-only.md` gain "Amended by ADR 0030".
+- [ ] T036 [P] `AGENTS.md` and `README.md`: a paragraph on identity (the block comes only from `sesh_core::identity::block`, the display name is only shown, `sesh agent set`, `sesh user set`) and on memory (the profile, `sesh memory profile|link`, the person's page); `docs/decisions/0015-memory.md` and `0022-personal-agents-only.md` gain "Amended by ADR 0031".
 - [ ] T037 Amend the earlier specs where they say an agent's name is what people see: one line each in `specs/011-memory/spec.md`, `specs/016-personal-agents/spec.md`, `specs/019-agents-sdk-runtime/spec.md` and `specs/022-schedules/spec.md`, pointing here.
 - [ ] T038 `make check`, then one at a time `make stack-test STACK_TESTS=agent_stack`, `memory_stack`, `isolation_stack`, `schedule_stack`, `eval_stack` and `production_stack` (`SESH_STUB_STRICT=1`); walk through quickstart.md by hand once. **Checkpoint for slice 3.**
 

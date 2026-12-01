@@ -22,18 +22,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-type Hook = Box<dyn Fn() + Send + Sync>;
+pub(crate) type Hook = Box<dyn Fn() + Send + Sync>;
 
 /// What the fake runtime does with a turn.
 #[derive(Default)]
-struct Runtime {
+pub(crate) struct Runtime {
     /// (authorization, body) of every turn.
-    seen: Vec<(String, Value)>,
-    reply: String,
-    status: u16,
-    delay: Duration,
+    pub(crate) seen: Vec<(String, Value)>,
+    pub(crate) reply: String,
+    pub(crate) status: u16,
+    pub(crate) delay: Duration,
     /// Run during the turn, as the agent's own calls would.
-    hook: Option<Hook>,
+    pub(crate) hook: Option<Hook>,
 }
 
 async fn runtime(state: Arc<Mutex<Runtime>>) -> String {
@@ -94,15 +94,15 @@ async fn runtime(state: Arc<Mutex<Runtime>>) -> String {
     url
 }
 
-struct World {
-    gw: Arc<Gateway>,
-    webui: webui::St,
-    runtime: Arc<Mutex<Runtime>>,
+pub(crate) struct World {
+    pub(crate) gw: Arc<Gateway>,
+    pub(crate) webui: webui::St,
+    pub(crate) runtime: Arc<Mutex<Runtime>>,
 }
 
 /// ana (linked, with a chat key) owns `anabot`, which has a runtime and
-/// the `schedule` connector; ben owns `benbot`.
-async fn world() -> World {
+/// the `schedule` and `task` connectors; ben owns `benbot`.
+pub(crate) async fn world() -> World {
     let rt = Arc::new(Mutex::new(Runtime {
         reply: "Three sailings: 07:10, 08:40, 10:15.".into(),
         status: 200,
@@ -119,7 +119,7 @@ async fn world() -> World {
         owner: owner.into(),
         name: n.into(),
         token_sha256: sesh_core::token_hash(&format!("tok-{n}")),
-        connectors: vec!["schedule".into(), "testgate".into()],
+        connectors: vec!["schedule".into(), "testgate".into(), "task".into()],
         runtime: Some("agents-sdk".into()),
         display_name: None,
         persona: None,
@@ -155,7 +155,7 @@ async fn world() -> World {
     }
 }
 
-fn scope(owner: &str) -> Scope {
+pub(crate) fn scope(owner: &str) -> Scope {
     Scope {
         owner: owner.into(),
         topic: format!("{owner}-topic"),
@@ -207,7 +207,7 @@ async fn approved(w: &World, approval: &str, args: Value, chosen: Value) -> Stri
     r["id"].as_str().unwrap().to_string()
 }
 
-fn threads(w: &World, user: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn threads(w: &World, user: &str) -> Vec<(String, Vec<String>)> {
     let s = w.webui.lock().unwrap();
     let mut out: Vec<(String, Vec<String>)> = s
         .chats
@@ -434,7 +434,7 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     assert!(s.next_run_at.unwrap() > before);
     let t = threads(&w, "id-ana");
     assert_eq!(t.len(), 1);
-    // Named by the agent's display name, sesh by default (specs/023).
+    // Named by the agent's display name, sesh by default (specs/024).
     assert_eq!(t[0].0, "sesh");
     assert!(t[0].1[0].contains("main chat with sesh"));
     assert!(t[0].1[1].starts_with("**sesh** · Ferry sailings\n\nThis schedule is approved."));
@@ -512,7 +512,7 @@ async fn a_due_schedule_runs_once_and_its_result_is_posted_with_a_content_free_n
     // The runtime got its own key, the gateway's words, then the request.
     let (auth, body) = w.runtime.lock().unwrap().seen[0].clone();
     assert_eq!(auth, "Bearer rk-ana");
-    // The identity block comes first, saying nobody is there (specs/023).
+    // The identity block comes first, saying nobody is there (specs/024).
     let block = body["messages"][0]["content"].as_str().unwrap();
     assert_eq!(body["messages"][0]["role"], "system");
     assert!(block.starts_with("You are sesh, ") && block.contains("This is a scheduled run."));
@@ -1428,7 +1428,7 @@ async fn a_page_that_cant_be_read_pauses_the_watch_and_a_failed_run_is_tried_aga
 
 /// The frame under the gateway's newest post in ana's account: the grant
 /// that opens her schedules page, as (id, secret).
-fn newest_grant(w: &World, user: &str) -> (String, String) {
+pub(crate) fn newest_grant(w: &World, user: &str) -> (String, String) {
     let s = w.webui.lock().unwrap();
     let chat = s.chats.values().find(|c| c.user == user).unwrap();
     let m = &chat.messages[chat.current.as_ref().unwrap()];
@@ -1444,7 +1444,7 @@ fn newest_grant(w: &World, user: &str) -> (String, String) {
     )
 }
 
-async fn serve_pages(w: &World) -> String {
+pub(crate) async fn serve_pages(w: &World) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let app = crate::pages::router(w.gw.clone());

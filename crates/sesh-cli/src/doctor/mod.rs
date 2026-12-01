@@ -144,6 +144,7 @@ pub fn run_with(
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.extend(schedules_checks(secrets, http));
+    checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
     checks.push(versions_check(secrets, http));
     checks.push(audit_check(compose, &config.gateway.audit));
@@ -832,6 +833,37 @@ mod tests {
                 .unwrap()
                 .contains("sesh secret rotate INFISICAL_GATEWAY_CLIENT_SECRET")
         );
+    }
+
+    #[test]
+    fn stuck_tasks_are_reported_by_what_the_gateway_says() {
+        // specs/023 contracts/pages-and-cli.md, `sesh doctor`.
+        let mut s = Secrets::default();
+        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
+        let reply = |body: Value| {
+            FakeHttp::new(move |_, url, _| {
+                assert!(url.ends_with("/admin/tasks/status"));
+                (200, body.clone())
+            })
+        };
+        let ok =
+            json!({"live": 2, "overdue": [], "waiting_to_post": 0, "oldest_waiting_secs": null});
+        let c = tasks_check(&s, &reply(ok.clone()));
+        assert_eq!((c.id, c.status), ("tasks", Status::Pass));
+        assert_eq!(tasks_check(&s, &reply(json!({}))).status, Status::Pass);
+        let mut stuck = ok.clone();
+        stuck["overdue"] = json!([{"owner": "ana", "id": "t1", "state": "running"}]);
+        stuck["waiting_to_post"] = json!(2);
+        stuck["oldest_waiting_secs"] = json!(7200);
+        let c = tasks_check(&s, &reply(stuck));
+        assert_eq!(c.status, Status::Warn);
+        for want in ["t1 of ana (running)", "2 results have waited over an hour"] {
+            assert!(c.detail.contains(want), "{}", c.detail);
+        }
+        let mut fresh = ok;
+        fresh["waiting_to_post"] = json!(1);
+        fresh["oldest_waiting_secs"] = json!(30);
+        assert_eq!(tasks_check(&s, &reply(fresh)).status, Status::Pass);
     }
 
     #[test]

@@ -171,7 +171,7 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// A user's own settings as `sesh user list` shows them (specs/023), or
+/// A user's own settings as `sesh user list` shows them (specs/024), or
 /// nothing when none is set.
 fn settings_text(u: &sesh_core::User) -> String {
     let mut parts = vec![];
@@ -194,7 +194,7 @@ fn settings_text(u: &sesh_core::User) -> String {
     }
 }
 
-/// What `sesh user set` changes (specs/023 contracts/pages-and-cli.md).
+/// What `sesh user set` changes (specs/024 contracts/pages-and-cli.md).
 /// For each: `None` leaves it, `Some(None)` clears it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn set_changes_only_what_describes_the_person() {
-        // specs/023 US4 scenarios 3 and 4.
+        // specs/024 US4 scenarios 3 and 4.
         let d = tempdir("set");
         add(&d, "ana", Some("ana@example.org")).unwrap();
         let before = load(&d).unwrap().users[0].clone();

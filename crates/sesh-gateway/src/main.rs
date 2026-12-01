@@ -165,6 +165,11 @@ async fn retention(gw: Arc<Gateway>) {
             Ok(0) | Err(_) => {}
             Ok(n) => tracing::info!("schedules: deleted {n} tasks older than {days} days"),
         }
+        // specs/023: ended long tasks and their steps, by their own period.
+        match sesh_gateway::task::prune(&gw, approvals::now()).await {
+            0 => {}
+            n => tracing::info!("tasks: deleted {n} ended tasks and their steps"),
+        }
     }
 }
 
@@ -219,6 +224,13 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         }
         _ => sesh_gateway::schedule::store::Store::memory(),
     };
+    // Long tasks (specs/023) too.
+    let tasks = match env("SESH_APPROVALS_DATABASE_URL")
+        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
+    {
+        Some(url) if url.starts_with("postgres") => sesh_gateway::task::store::Store::postgres(url),
+        _ => sesh_gateway::task::store::Store::memory(),
+    };
     let notifier = match env("SESH_NTFY_URL") {
         Some(url) => notify::Notifier::ntfy(
             &url,
@@ -271,6 +283,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         turns: Default::default(),
         keys: sesh_gateway::schedule::keys::Keys::Env,
         schedules,
+        tasks,
         webui: sesh_gateway::webui_chats::WebuiChats::new(&settings.schedules.webui_url),
         runs: Default::default(),
         pages: sesh_gateway::schedule::watch::Reader::Browser,

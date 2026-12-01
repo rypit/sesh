@@ -30,6 +30,7 @@ mod my_schedules;
 mod policy;
 mod schedules;
 mod status;
+mod tasks;
 
 use admin::*;
 use approve::*;
@@ -41,6 +42,7 @@ use my_schedules::*;
 use policy::*;
 use schedules::*;
 use status::*;
+use tasks::*;
 
 /// The approvals listener's pages (`:7002`, the one the phone reaches):
 /// approval pages and cards, one-time forms, Google consent and the live
@@ -103,6 +105,10 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/schedules", get(schedules_list))
         .route("/admin/schedules/status", get(schedules_status))
         .route("/admin/schedules/{action}", post(schedules_act))
+        // specs/023: long tasks, for `sesh task` and the doctor.
+        .route("/admin/tasks", get(tasks_list))
+        .route("/admin/tasks/status", get(tasks_status))
+        .route("/admin/tasks/cancel", post(tasks_cancel))
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
             refuse_agent_tokens,
@@ -608,6 +614,9 @@ mod tests {
             ("GET", "/admin/schedules/status"),
             ("POST", "/admin/schedules/run"),
             ("POST", "/admin/schedules/cancel"),
+            ("GET", "/admin/tasks"),
+            ("GET", "/admin/tasks/status"),
+            ("POST", "/admin/tasks/cancel"),
         ] {
             let r = http
                 .request(m.parse().unwrap(), format!("{url}{path}"))

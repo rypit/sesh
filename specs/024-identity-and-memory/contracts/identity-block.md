@@ -12,7 +12,7 @@ Inputs, and nothing else:
 | `agent` | the agents file: display name, persona, owner, connectors |
 | `user` | the users file: name, home, language, units, dates |
 | `when`, `zone` | the gateway's clock and `gateway.time_zone` |
-| `kind` | `Chat` or `ScheduledRun`, set by the caller in the gateway |
+| `kind` | `Chat`, `ScheduledRun` or `Task` (a piece of a long task, specs/023), set by the caller in the gateway |
 
 ## The text
 
@@ -42,7 +42,9 @@ Reply in plain text or Markdown.
   `(UTC; no time zone is set)`.
 - A scheduled run's fourth line reads `This is a scheduled run. Nobody
   is in the chat.` The schedule's own system text (specs/022) follows
-  as a second system message.
+  as a second system message. A long task's piece reads `This is a
+  background task. Nobody is in the chat.`, followed by the task's own
+  text.
 - `Home: <place>.` is added to the settings line only when set. A set
   language reads `Reply in <language>.`
 - Connectors are the agent's own, sorted by name.

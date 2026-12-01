@@ -309,7 +309,7 @@ fn configuration_and_rules_come_only_from_their_owners() {
     );
 }
 
-/// What the identity block's module may not touch (specs/023 FR-008): it
+/// What the identity block's module may not touch (specs/024 FR-008): it
 /// is a pure function of its arguments.
 const IDENTITY_FORBIDDEN: &[&str] = &[
     "std::fs",
@@ -324,7 +324,7 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
 ];
 
 /// Where `identity::block` may be called (the relay and the eval), and
-/// where an agent's display name may be read (specs/023 contracts,
+/// where an agent's display name may be read (specs/024 contracts,
 /// "Where the display name is shown").
 const BLOCK_CALLERS: &[(&str, &[&str])] =
     &[("sesh-gateway", &["relay.rs"]), ("sesh-cli", &["eval/"])];
@@ -363,7 +363,7 @@ fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) 
 
 #[test]
 fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
-    // Principle VI (specs/023 FR-003, FR-008, ADR 0030).
+    // Principle VI (specs/024 FR-003, FR-008, ADR 0031).
     let core = sources("sesh-core");
     let identity = core
         .iter()

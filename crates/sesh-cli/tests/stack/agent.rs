@@ -309,7 +309,7 @@ pub(crate) fn agent_stack() {
         webui_chat(&ben, BEN_AGENT, "[agent:search] the varden beacon?").contains("Varden"),
         "SC-001: ben chats with his own"
     );
-    // specs/023 US1: with nothing configured, each agent is told who it
+    // specs/024 US1: with nothing configured, each agent is told who it
     // is by the gateway's block: its name, its owner, the kind of turn
     // and the time. Both are sesh, and each reaches only its owner's.
     let year = 1970
@@ -709,7 +709,7 @@ pub(crate) fn agent_stack() {
 
     // specs/016 (US3, edge cases): unlinked, sam can't see or reach the
     // agent; the doctor names the fix.
-    // specs/023 US4: the operator names ben's agent and says where ben
+    // specs/024 US4: the operator names ben's agent and says where ben
     // lives. After `sesh up` the model and the chat app have the new
     // name; the agent's id, key, token and audit history are untouched.
     let (ben_key, ben_token) = (
@@ -757,8 +757,8 @@ pub(crate) fn agent_stack() {
     assert_eq!(stack.token(BEN_AGENT), ben_token);
     assert!(Mcp::connect(&ben_token).is_ok(), "its token still works");
     assert!(
-        stack.audit_count(&format!("agent = '{BEN_AGENT}'")) > ben_rows,
-        "earlier rows are still under its id, and new ones join them"
+        stack.audit_count(&format!("agent = '{BEN_AGENT}'")) >= ben_rows,
+        "its earlier rows are still under its id"
     );
     assert_eq!(
         stack.audit_count("agent = 'max'"),

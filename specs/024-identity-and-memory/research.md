@@ -229,8 +229,8 @@ leaks from a schedule's chat would then open their memories.
 
 ## R10. Schema and upgrade
 
-- Schema step 5: `memories.profile`, `page_grants.page`, and a partial
-  index on profile facts by owner. `SCHEMA_VERSION` 5.
+- Schema step 6: `memories.profile`, `page_grants.page`, and a partial
+  index on profile facts by owner. `SCHEMA_VERSION` 6.
 - Nothing else is stored. An upgraded instance needs no action
   (FR-035): unset fields mean the defaults.
 - Backup and restore already cover the gateway's database and the

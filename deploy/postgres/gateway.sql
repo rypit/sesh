@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS memories (
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
--- Part of its owner's profile (specs/023, ADR 0030): sent to the model on
+-- Part of its owner's profile (specs/024, ADR 0031): sent to the model on
 -- every turn. The gateway holds the bound on how many.
 ALTER TABLE memories ADD COLUMN IF NOT EXISTS profile boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS memories_owner_updated ON memories (owner, updated_at DESC);
@@ -335,7 +335,7 @@ CREATE TABLE IF NOT EXISTS page_grants (
   secret_sha256  text NOT NULL,
   expires_at     bigint NOT NULL
 );
--- The page a grant opens (specs/023): `schedules` or `memories`, never both.
+-- The page a grant opens (specs/024): `schedules` or `memories`, never both.
 ALTER TABLE page_grants ADD COLUMN IF NOT EXISTS page text NOT NULL DEFAULT 'schedules';
 
 REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM PUBLIC;
@@ -344,6 +344,64 @@ REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notif
 GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;
 GRANT INSERT, SELECT, UPDATE, DELETE ON tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants TO sesh_gateway;
 GRANT USAGE ON SEQUENCE notify_queue_id_seq TO sesh_gateway;
+
+-- Long tasks (specs/023, ADR 0030; data-model.md). A task is one errand
+-- an agent started in its owner's chat; the gateway works it in pieces.
+-- Its owner, agent, chat and request never change.
+CREATE TABLE IF NOT EXISTS long_tasks (
+  id             text PRIMARY KEY,
+  owner          text NOT NULL,
+  agent          text NOT NULL,
+  chat_id        text NOT NULL,
+  title          text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 60),
+  request        text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
+  state          text NOT NULL
+                 CHECK (state IN ('due', 'running', 'waiting', 'done', 'failed', 'cancelled', 'expired')),
+  waiting_for    text NOT NULL DEFAULT '' CHECK (waiting_for IN ('', 'approval', 'login')),
+  waiting_ref    text NOT NULL DEFAULT '',
+  waiting_since  bigint,
+  pieces         int NOT NULL DEFAULT 0,
+  failures       int NOT NULL DEFAULT 0,
+  next           text NOT NULL DEFAULT '' CHECK (char_length(next) <= 500),
+  created_at     bigint NOT NULL,
+  deadline       bigint NOT NULL,
+  ended_at       bigint,
+  ended_by       text NOT NULL DEFAULT ''
+                 CHECK (ended_by IN ('', 'agent', 'person', 'operator', 'limit', 'failures', 'agent_gone', 'unlinked')),
+  result         text,
+  posted_at      bigint,
+  CHECK (posted_at IS NULL OR result IS NULL),
+  CHECK ((state = 'waiting') = (waiting_for <> ''))
+);
+CREATE INDEX IF NOT EXISTS long_tasks_owner ON long_tasks (owner, created_at DESC);
+CREATE INDEX IF NOT EXISTS long_tasks_live ON long_tasks (created_at) WHERE state IN ('due', 'running', 'waiting');
+
+-- One row per call a task's piece or a scheduled run made. `summary`
+-- holds content the agent read: it is the owner's alone, and goes with
+-- its task or run.
+CREATE TABLE IF NOT EXISTS task_steps (
+  id         bigserial PRIMARY KEY,
+  long_task  text REFERENCES long_tasks (id) ON DELETE CASCADE,
+  run        text REFERENCES tasks (id) ON DELETE CASCADE,
+  piece      int NOT NULL DEFAULT 0,
+  at         bigint NOT NULL,
+  connector  text NOT NULL,
+  method     text NOT NULL,
+  effect     text NOT NULL CHECK (effect IN ('read', 'change')),
+  outcome    text NOT NULL
+             CHECK (outcome IN ('ok', 'refused', 'pending', 'approved', 'denied', 'expired', 'error', 'repeated')),
+  confirmed  boolean NOT NULL DEFAULT false,
+  digest     text NOT NULL DEFAULT '',
+  summary    text NOT NULL DEFAULT '' CHECK (char_length(summary) <= 500),
+  CHECK ((long_task IS NULL) <> (run IS NULL))
+);
+CREATE INDEX IF NOT EXISTS task_steps_task ON task_steps (long_task, id);
+CREATE INDEX IF NOT EXISTS task_steps_run ON task_steps (run, id);
+
+REVOKE ALL ON long_tasks, task_steps FROM PUBLIC;
+REVOKE ALL ON long_tasks, task_steps FROM sesh_gateway;
+GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;
+GRANT USAGE ON SEQUENCE task_steps_id_seq TO sesh_gateway;
 
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses

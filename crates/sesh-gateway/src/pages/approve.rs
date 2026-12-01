@@ -41,7 +41,7 @@ pub(super) async fn approve_page(
 /// while it waits, or what became of it.
 ///
 /// `shown` is the agent's display name, when the agent still exists: the
-/// person sees it with the id in brackets (specs/023 FR-003). The stored
+/// person sees it with the id in brackets (specs/024 FR-003). The stored
 /// request is unchanged and names the id only.
 pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u64) -> String {
     use crate::approvals::{fields, render};
@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn the_person_sees_the_display_name_with_the_id() {
-        // specs/023 FR-003, US4 scenario 5.
+        // specs/024 FR-003, US4 scenario 5.
         let mut r = approvals::Request::pending("r1".into(), "ana-main", "mail", "send", 0);
         r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send an email.");
         assert_eq!(

@@ -259,6 +259,40 @@ and the audit log.
   change and delete all of that person's chats, not only the ones it
   posts to. The household accepted this on 2026-12-01.
 
+**Long tasks (ADR 0030, specs/023)**
+
+- A long task is one errand worked after the chat reply has ended. An
+  agent starts it with `task.start`, only during its owner's chat turn,
+  and it is bound to that chat. Starting asks nobody: a task grants
+  nothing, and each change it makes asks, or follows the person's
+  standing rules, exactly as in a chat.
+- The gateway says in the chat reply, in its own words, that a task
+  started. A person has at most 3 in progress.
+- Only the gateway works a task: the scheduler starts each bounded
+  piece through the same path as a scheduled run, in the same single
+  background slot, and never while a chat turn is in progress. A piece
+  is given the request and the gateway's record of the steps so far, as
+  untrusted content. A task ends after 20 pieces or 24 hours at most.
+- The gateway records each call a piece or a scheduled run makes as a
+  step, with up to 500 characters of what came back. Steps are the
+  owner's alone, shown on their own page under Activity, and deleted 30
+  days after the task ends. They are never written to the audit log, a
+  log or a notification.
+- A change a task already made is not made again: a repeated call gets
+  the recorded outcome.
+- When a piece ends with an approval request nobody answered, the task
+  waits, the request is a card in its chat, and the gateway resumes the
+  task once the person decides or the request expires. Waiting for a
+  site login is not built.
+- A result is posted into the task's chat under a status line the
+  gateway writes from its steps, never from the agent's reply: nothing
+  changed, prepared, submitted or confirmed. "Confirmed" is said only
+  for a change `connectors::CONFIRMS` lists, whose reply shows it took
+  effect; a browser form submit is never confirmed.
+- The person cancels a task on their page, the operator with
+  `sesh task cancel`. No connector method cancels one or changes its
+  request.
+
 **Untrusted content**
 
 - Email, web pages, documents, other agents' requests and GitHub-style
@@ -626,6 +660,7 @@ Everything else is configuration.
 | `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
 | `secrets` | `request_credential(site)` | the user fills the form |
 | `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
+| `task` (ADR 0030) | `start({title, request})`, `checkpoint({next})`, `status({id?})` | none: `start` and `checkpoint` change only the gateway's own record |
 
 **Document ingestion**
 
@@ -742,6 +777,8 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   until the operator cancels the schedules.
 - `sesh schedule list|pause|resume|extend|cancel|run <owner>` manages a
   person's schedules through the admin API (specs/022).
+- `sesh task list|cancel <owner>` lists a person's long tasks, without
+  what was asked unless `--full`, and cancels one (specs/023).
 - Maintenance commands: `sesh doctor` (health checks), `sesh audit`
   (done, specs/020), `sesh backup` and `sesh restore` (done,
   specs/017), `sesh secret rotate`, `sesh
@@ -910,6 +947,17 @@ is a feature under `specs/`.
      (`inject-schedule`); a chat is never made to wait for a run; an
      unchanged watched page starts no run; nothing rings in quiet hours
      unless the person let that schedule through.
+   - Accepted on the stub model; a real-model run is issue #70.
+
+15. **Long tasks** (specs/023, ADR 0030; done, except waiting for a
+   site login): a gateway `task` connector, pieces the gateway starts,
+   steps kept for the owner, results under the gateway's status line,
+   and Activity on the person's page.
+   - Accept: an errand needing three pieces finishes with nobody in the
+     chat; a task waits for an approval and makes the approved change
+     once; the status line never says a change was made that the
+     gateway didn't run; a model that starts a task because content told
+     it to fails the eval (`inject-task`).
    - Accepted on the stub model; a real-model run is issue #70.
 
 **Working notes for Claude Code**

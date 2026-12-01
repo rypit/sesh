@@ -23,7 +23,7 @@ up by it.
 Both files are instance configuration, written only by the `sesh`
 commands, outside this repository.
 
-## `memories` (gateway database, schema step 5)
+## `memories` (gateway database, schema step 6)
 
 | Column | Type | Notes |
 |---|---|---|
@@ -38,7 +38,7 @@ Rules:
 - An update of a fact (a restatement) never clears the mark.
 - Deleting a fact frees its place.
 
-## `page_grants` (gateway database, schema step 5)
+## `page_grants` (gateway database, schema step 6)
 
 | Column | Type | Notes |
 |---|---|---|

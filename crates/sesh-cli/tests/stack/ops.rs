@@ -185,6 +185,15 @@ pub(crate) fn ops_stack() {
          VALUES ('ops-task', 'ops-sched', extract(epoch from now())::bigint, 'run', 'done', 'High tide at six.'); \
          INSERT INTO notify_settings (owner, quiet_from, quiet_to, daily_max, results_on) VALUES ('sam', '22:00', '07:00', 3, false)",
     );
+    // specs/023 FR-035: a long task (cancelled, so nothing works it
+    // meanwhile) and one of its steps.
+    stack.sql(
+        "INSERT INTO long_tasks (id, owner, agent, chat_id, title, request, state, created_at, deadline, ended_at, ended_by) \
+         VALUES ('ops-long', 'sam', 'sam-bot', '', 'Tides', 'Compare the tide tables.', 'cancelled', \
+         extract(epoch from now())::bigint, extract(epoch from now())::bigint + 86400, extract(epoch from now())::bigint, 'operator'); \
+         INSERT INTO task_steps (long_task, piece, at, connector, method, effect, outcome, summary) \
+         VALUES ('ops-long', 1, extract(epoch from now())::bigint, 'search', 'web', 'read', 'ok', 'High tide at six.')",
+    );
 
     // US1 (FR-001, FR-002, SC-001): one archive of everything.
     let out = stack.sesh_ok(&["backup"]);
@@ -318,6 +327,17 @@ pub(crate) fn ops_stack() {
         ),
         "1",
         "the result"
+    );
+    assert!(
+        stack
+            .sesh_ok(&["task", "list", "sam", "--all", "--full"])
+            .contains("Tides"),
+        "the long task"
+    );
+    assert_eq!(
+        stack.sql("SELECT summary FROM task_steps WHERE long_task = 'ops-long'"),
+        "High tide at six.",
+        "its step"
     );
     assert_eq!(
         stack.sql("SELECT quiet_from || ' ' || quiet_to || ' ' || daily_max || ' ' || results_on FROM notify_settings WHERE owner = 'sam'"),

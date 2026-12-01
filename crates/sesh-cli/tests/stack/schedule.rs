@@ -7,7 +7,7 @@ type Message = (String, Vec<String>);
 
 /// The id and messages of `token`'s chat with this title, oldest first.
 /// A main chat's title: the agent's display name, `sesh` unless the
-/// operator set one (specs/023 FR-003).
+/// operator set one (specs/024 FR-003).
 const MAIN_CHAT: &str = "sesh";
 
 fn chat_messages(token: &str, title: &str) -> Option<(String, Vec<Message>)> {
@@ -705,7 +705,7 @@ pub(crate) fn schedule_stack() {
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &quiet]);
     assert!(ran.contains("nothing to report"), "{ran}");
 
-    // specs/023 US1 scenario 2: a scheduled run is told who it is, and
+    // specs/024 US1 scenario 2: a scheduled run is told who it is, and
     // that nobody is in the chat, by the gateway's block.
     let a = webui_chat(sam, RT_AGENT, "[agent:schedule-whoami] say who you are");
     assert!(a.contains("approval_pending"), "{a}");
