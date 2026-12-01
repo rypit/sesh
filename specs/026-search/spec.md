@@ -340,10 +340,10 @@ during it still return results.
 
 **Models and privacy**
 
-- **FR-014**: Embedding and reranking MUST be done by local models
-  named by aliases the operator sets (constitution VII, IX), through
-  the gateway's model channel (specs/025) where a model is asked.
-  Nothing a person has may leave the stack to be indexed or searched.
+- **FR-014**: Embedding and reranking MUST be done by local models the
+  operator can replace (constitution VII, IX), each reached by the
+  gateway through one place of its own. Nothing a person has may leave
+  the stack to be indexed or searched.
 - **FR-015**: Questions, passages and results MUST NOT appear in the
   audit log, a notification or a log (ADR 0016). The audit log records
   that a search ran, its limits and how many results it returned.
@@ -411,11 +411,12 @@ during it still return results.
   and are not copied into this index.
 - **One tool for agents.** `memory.recall` stays, as a search limited
   to memory, so existing behaviour and prompts keep working.
-- **Reranking uses a small local model made for it**, chosen in the
-  plan, rather than the chat model: it must be fast enough to run on
-  every search. The plan also decides whether embedding stays on its
-  present service or moves behind the model channel; either way the
-  rules of FR-014 hold.
+- **Reranking uses a small local model made for it**, chosen by
+  measurement in the plan, rather than the chat model: it must be fast
+  enough to run on every search. Embedding stays on its present
+  service. Neither goes through the model channel (specs/025), which is
+  for jobs asked of a language model, so this feature doesn't depend on
+  it; either could move behind it later.
 - **The fixed question set is small** (tens of questions) and lives in
   the repository with a fixture document written for it; it holds no
   household data.
