@@ -438,6 +438,11 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
 /// Returns the runtimes whose files changed.
 pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String>> {
     let secrets = Secrets::load(dir)?;
+    // Every turn runs on `agent-main`: its limit is the runtime's (specs/030).
+    let context = Config::load(dir)?
+        .context_limits()
+        .get(crate::config::REQUIRED_ALIAS)
+        .copied();
     let mut changed = vec![];
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let n = &a.name;
@@ -457,6 +462,7 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
                 &get(secrets::ROUTER_KEY),
                 &get(secrets::API_KEY),
                 a.connectors.iter().any(|c| c == "memory"),
+                context,
             ),
             true,
         )?;

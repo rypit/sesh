@@ -2272,6 +2272,8 @@ mod tests {
             env.contains("SESH_ROUTER_KEY=sk-client\n"),
             "the env file has the new key"
         );
+        // specs/030: and its chat model's context limit (the stub's here).
+        assert!(env.contains("SESH_CONTEXT_LIMIT=8192\n"), "{env}");
         let token = std::fs::read_to_string(crate::agent::token_path(&dir, "house")).unwrap();
         assert!(env.contains(&format!("SESH_GATEWAY_TOKEN={}\n", token.trim())));
         assert!(env.contains(&format!(

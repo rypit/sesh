@@ -36,12 +36,21 @@ export function toModelMessages(messages) {
  * user and assistant turns as `messages`.
  */
 export function toPrompt(conversation, extra = []) {
+  const { instructions, messages } = parts(conversation, extra);
+  return { instructions, messages: budget(messages) };
+}
+
+/**
+ * The instructions and the whole conversation, uncut: what a turn's plan
+ * (specs/030, `budget.js`) works from when the model's limit is known.
+ */
+export function parts(conversation, extra = []) {
   const all = toModelMessages(conversation);
   const system = all.filter((m) => m.role === "system").map((m) => m.content);
   const instructions = [...system, ...extra].filter(Boolean).join("\n\n");
   return {
     instructions: instructions || undefined,
-    messages: budget(all.filter((m) => m.role !== "system")),
+    messages: all.filter((m) => m.role !== "system"),
   };
 }
 

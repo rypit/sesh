@@ -427,6 +427,26 @@ pub(crate) fn agent_stack() {
         1,
         "US1: one geo.forecast call"
     );
+    // specs/030: the runtime knows its chat model's context limit (the
+    // stub's here), and a message that can't fit it is answered plainly,
+    // without a model call.
+    let env_file =
+        std::fs::read_to_string(stack.dir.join("agents").join(format!("{RT_AGENT}.env"))).unwrap();
+    assert!(
+        env_file.contains("SESH_CONTEXT_LIMIT=8192\n"),
+        "specs/030 FR-001"
+    );
+    let model_calls = stack.stub_requests().len();
+    let a = webui_chat(&sam, RT_AGENT, &"far too long ".repeat(3000));
+    assert!(
+        a.contains("too long for the model this agent runs on"),
+        "specs/030 FR-006: {a}"
+    );
+    assert_eq!(
+        stack.stub_requests().len(),
+        model_calls,
+        "no model call was made"
+    );
     let a = webui_chat(&sam, RT_AGENT, "[agent:search] the varden beacon?");
     assert!(a.contains("Varden beacon"), "US1: {a}");
     assert_eq!(

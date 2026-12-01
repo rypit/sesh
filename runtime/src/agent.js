@@ -17,8 +17,10 @@ import {
   failure,
   finishReason,
   latestUserText,
+  parts,
   toPrompt,
 } from "./chat.js";
+import { TOO_LONG, fitMemory, limitFrom, plan, toolRoom } from "./budget.js";
 import { TOOL_TIMEOUT_MS, gatewayTools } from "./tools.js";
 import { contextFromReply, contextScript, formatBlock, resultText } from "./recall.js";
 
@@ -40,15 +42,22 @@ export class Runtime extends Agent {
     });
   }
 
-  /** The gateway's tools, connecting first if needed. */
-  async tools() {
+  /**
+   * The gateway's tools, connecting first if needed. `room`, when the
+   * model's limit is known, is what the turn's tool results share.
+   */
+  async tools(room) {
     if (!this.getMcpServers().servers?.sesh) await this.connect();
     await this.mcp.waitForConnections?.();
-    return gatewayTools(this.mcp, async () => {
-      await this.removeMcpServer("sesh").catch(() => {});
-      await this.connect();
-      await this.mcp.waitForConnections?.();
-    });
+    return gatewayTools(
+      this.mcp,
+      async () => {
+        await this.removeMcpServer("sesh").catch(() => {});
+        await this.connect();
+        await this.mcp.waitForConnections?.();
+      },
+      room,
+    );
   }
 
   connect() {
@@ -64,7 +73,7 @@ export class Runtime extends Agent {
    * untrusted block, or none (specs/019 R7, specs/024 R4). The profile is
    * fetched on every turn, a trivial message's too.
    */
-  async recall(messages) {
+  async recall(messages, limit) {
     if (this.env.SESH_MEMORY !== "1") return [];
     try {
       const r = await this.mcp.callTool({
@@ -73,11 +82,25 @@ export class Runtime extends Agent {
         arguments: { code: contextScript(latestUserText(messages)) },
       }, { timeout: TOOL_TIMEOUT_MS });
       const { profile, recalled } = contextFromReply(resultText(r));
-      const block = formatBlock(profile, recalled);
+      // On a small model the block takes at most a quarter of the
+      // window: recalled facts give way first (specs/030 FR-005).
+      const block = limit
+        ? fitMemory(profile, recalled, Math.floor(limit / 4), formatBlock)
+        : formatBlock(profile, recalled);
       return block ? [block] : [];
     } catch {
       return [];
     }
+  }
+
+  /** A reply of the runtime's own words, without a model call. */
+  say(body, id, name, text) {
+    if (!body.stream) return Response.json(completion(id, name, text));
+    const events =
+      chunk(id, name, { role: "assistant" }) + chunk(id, name, { content: text }) + chunk(id, name, {}, "stop") + DONE;
+    return new Response(events, {
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+    });
   }
 
   model() {
@@ -101,11 +124,28 @@ export class Runtime extends Agent {
       return Response.json({ error: { message: "not a JSON chat request" } }, { status: 400 });
     }
     const id = `chatcmpl-${crypto.randomUUID()}`;
+    // The chat model's context limit, as the operator said it (specs/030).
+    const limit = limitFrom(this.env.SESH_CONTEXT_LIMIT);
     let tools;
     let prompt;
     try {
-      tools = await this.tools();
-      prompt = toPrompt(body.messages, await this.recall(body.messages));
+      if (limit) {
+        // Plan the turn against the window: the tools' descriptions count,
+        // and the tool results share what the conversation leaves.
+        const room = toolRoom(0);
+        tools = await this.tools(room);
+        const whole = parts(body.messages, await this.recall(body.messages, limit));
+        const toolsText = JSON.stringify(
+          Object.entries(tools).map(([k, t]) => [k, t.description, t.inputSchema]),
+        );
+        const p = plan({ limit, instructions: whole.instructions, toolsText, messages: whole.messages });
+        if (p.tooLong) return this.say(body, id, name, TOO_LONG);
+        room.give(p.toolRoom);
+        prompt = { instructions: whole.instructions, messages: p.messages };
+      } else {
+        tools = await this.tools();
+        prompt = toPrompt(body.messages, await this.recall(body.messages));
+      }
     } catch (e) {
       return body.stream
         ? new Response(errorChunk(failure(e)) + DONE, {

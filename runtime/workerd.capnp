@@ -38,6 +38,8 @@ const agent :Workerd.Worker = (
     (name = "Runtime", durableObjectNamespace = "Runtime"),
     (name = "SESH_AGENT", fromEnvironment = "SESH_AGENT"),
     (name = "SESH_MEMORY", fromEnvironment = "SESH_MEMORY"),
+    # The chat model's context limit in tokens, 0 for unknown (specs/030).
+    (name = "SESH_CONTEXT_LIMIT", fromEnvironment = "SESH_CONTEXT_LIMIT"),
   ],
   durableObjectNamespaces = [ (className = "Runtime", uniqueKey = "sesh-runtime", enableSql = true) ],
   # A tmpfs in a read-only container: nothing outlives a restart (R2).
