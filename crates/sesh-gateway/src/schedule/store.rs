@@ -827,7 +827,7 @@ impl Store {
                     .cloned()
                     .collect();
                 out.reverse();
-                out.sort_by(|a, b| b.due_at.cmp(&a.due_at));
+                out.sort_by_key(|t| std::cmp::Reverse(t.due_at));
                 out.truncate(limit);
                 Ok(out)
             }
