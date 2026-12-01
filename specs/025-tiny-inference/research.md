@@ -1,0 +1,146 @@
+# Research: A tiny inference stack for tests
+
+Tried on 2026-12-01 in Docker, on a 4-core x86 machine without a GPU,
+with the router sesh pins (LiteLLM v1.111.0).
+
+## R1. The server
+
+**Finding.** llama.cpp's server (`ghcr.io/ggml-org/llama.cpp:server`,
+MIT, images for amd64 and arm64, 1.16 GB) serves one model per process
+with an OpenAI-style API: `/v1/chat/completions` (streamed too, tools
+with `--jinja`), `/v1/embeddings` with `--embedding`, `/v1/rerank` with
+`--reranking`, and images in a chat with `--mmproj`. It runs on the CPU
+and reads models in the GGUF format.
+
+**Decision.** One test-only image, `sesh-tiny:dev`
+(`deploy/tiny.Dockerfile`): llama.cpp's server, pinned by digest, with
+the models baked in and a small start script that runs one server
+process per model, each on its own port. One container, one adopted
+component, one kind of server for all four jobs.
+
+**Alternatives.** text-embeddings-inference (today's `embed` image) for
+embedding and reranking plus another server for chat: two server kinds
+and three images. A server that holds several models in one process
+(Infinity): Python, and no chat.
+
+## R2. The models
+
+| Job | Alias | Model (GGUF) | Size | Licence | Port |
+| --- | --- | --- | --- | --- | --- |
+| chat | `agent-main` | SmolLM2-135M-Instruct, Q4_K_M | 105 MB | Apache-2.0 | 8001 |
+| embedding | `sesh-embed` | all-MiniLM-L6-v2, Q8_0 (384 numbers) | 25 MB | Apache-2.0 | 8002 |
+| reranking | `sesh-rerank` | jina-reranker-v1-tiny-en, Q8_0 | 37 MB | Apache-2.0 | 8003 |
+| vision | `sesh-vision` | SmolVLM-256M-Instruct, Q8_0, with its projector | 175 + 104 MB | Apache-2.0 | 8004 |
+
+Sources, revisions and hashes are in `deploy/tiny/MODELS.md` and
+`deploy/tiny/models.sha256`.
+
+**Measured.**
+
+- Chat: a short answer in about 0.25 s.
+- Embedding: three sentences at once; "the cat sat on the mat" and "a
+  feline rested on the rug" at 0.56 cosine, the first and "quarterly
+  tax filing deadline" at 0.05.
+- Reranking: the passage about the dipstick above the ferry timetable
+  for "how do I check the engine oil level?".
+- Vision: a 64×64 red-and-blue image described (badly, with "red" in
+  it) in about 5 s.
+- Memory with all four loaded: about 620 MB. Image: about 1.6 GB.
+
+So a vision model fits (spec US6): it is included.
+
+**Limits accepted.** The embedding and reranking models are English
+ones; a multilingual stand-in can replace them when specs/027's fixture
+set needs it. The chat model answers badly and can't be relied on to
+call a tool; tests assert shape only (FR-009).
+
+## R3. The router (FR-017)
+
+**Finding.** With these entries the pinned router carries every call to
+the tiny stack and back:
+
+| Call | Router route | `litellm_params.model` | `api_base` | `model_info.mode` |
+| --- | --- | --- | --- | --- |
+| chat, streamed chat, chat with an image | `/v1/chat/completions` | `openai/<name>` | `http://tiny-llm:<port>/v1` | (none) |
+| embeddings | `/v1/embeddings` | `openai/<name>` | the same | `embedding` |
+| rerank | `/v1/rerank` | `hosted_vllm/<name>` | the same | `rerank` |
+
+- **Embeddings:** request `{model, input: [text, …]}`; reply
+  `{data: [{embedding: [...]}, …]}`, in order.
+- **Rerank:** request `{model, query, documents: [text, …]}`; reply
+  `{results: [{index, relevance_score}, …]}`, best first. The
+  `jina_ai/`, `infinity/`, `cohere/` and `huggingface/` prefixes also
+  worked; `hosted_vllm/` is the one meant for a self-hosted
+  OpenAI-style server.
+
+This answers specs/027 research R4's open question: the router carries
+a rerank call to an OpenAI-style inference server, and no fallback is
+needed for llama.cpp. Other servers a household might use (oMLX,
+Ollama, vLLM) are for the operator to check with specs/027's command.
+
+## R4. Choosing stub or tiny, alias by alias
+
+**Finding.** `render.rs` writes one router entry per alias in
+`sesh.toml`, all to one inference address; in stub mode that is the
+stub. Client keys are limited to those aliases.
+
+**Decision.** `SESH_TINY`, read by `sesh up` in stub mode only: a
+comma-separated list of the aliases the tiny stack serves
+(`agent-main`, `sesh-embed`, `sesh-rerank`, `sesh-vision`), or `all`.
+
+- Unset: nothing changes (FR-007).
+- Set: `compose.tiny.yaml` is added (the `tiny-llm` service on its own
+  internal network with the router only), and the router's file gets a
+  tiny entry for each listed alias: replacing the stub's entry for
+  `agent-main`, and adding the three others, which `sesh.toml` doesn't
+  name yet.
+- The three added aliases are in no client key (Open WebUI's, the
+  eval's, an agent runtime's): only the router's own master key reaches
+  them, which the tests hold. specs/026 gives the gateway its key.
+- With `SESH_STUB_STRICT=1`, or outside stub mode, `SESH_TINY` is
+  refused with an error: the strict stack is the household's shape
+  (FR-011).
+- An alias that isn't one of the four is refused.
+
+## R5. Keeping it out of a household
+
+- `deploy/compose.yaml` names nothing of it; a unit test and a
+  `make check` target (`no-tiny-in-production`) fail if it does.
+- `layout.rs` gets the `tiny` network as test-only, so `sesh doctor`'s
+  `network-layout` and `network_stack`'s rules know it; without
+  `SESH_TINY` the layout is exactly today's.
+- The container: read-only, all capabilities dropped, no new
+  privileges, 1 GB of memory, on one internal network, no ports
+  published.
+- `production_stack` asserts no `tiny-llm` container exists.
+
+## R6. Pinned and offline (FR-014)
+
+As `deploy/embed.Dockerfile` does: a first stage downloads each model
+file at a fixed revision and checks `models.sha256`; the build fails on
+a mismatch. The final image has no downloader and the container has no
+route out.
+
+## R7. Caps (FR-013)
+
+| Cap | Limit | Now | Checked by |
+| --- | --- | --- | --- |
+| image size | 2 GB | about 1.6 GB | `tiny_stack` (the image's size) |
+| memory | 3 GB | 1 GB limit, about 620 MB used | a unit test on the overlay's `mem_limit` |
+| CI time | 5 minutes | to measure | `tiny_stack` fails past it; the image is cached like `embed`'s |
+
+## R8. Tests
+
+- **Unit (CLI):** the router file with and without `SESH_TINY`;
+  refusals (strict, not stub, unknown alias); the overlay written only
+  when asked; nothing of it in `compose.yaml`; the memory cap; layout.
+- **`tiny_stack`:** first a stack without `SESH_TINY` (no tiny
+  container); then with `SESH_TINY=all`: the four calls through the
+  router, each repeated 20 times with the same result for embeddings
+  and rerank (FR-019); streamed chat; chat with tools offered; one
+  agent turn through a runtime; no route out of the container; the
+  size and time caps.
+- **`production_stack`:** no tiny container.
+
+FR-019's "20 times in a row" is met inside one CI run by repeating the
+checks 20 times, and again by every later run.
