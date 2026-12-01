@@ -41,8 +41,8 @@
   - quiet hours, set by each person for themselves, hold a scheduled
     run's notifications, approval requests included, unless the person
     marked that schedule to ignore them.
-- Open risk for the plan: whether the gateway can write into Open
-  WebUI's chats with the pinned version (Assumptions).
+- The gateway writing into Open WebUI's chats was verified against the
+  pinned version (research R1), and its cost accepted.
 - sesh's own components (the `schedule` connector, ntfy, the approvals
   listener, `sesh` commands) are named, as earlier specs name them.
 - SC-009 depends on the real-model run in issue #70.

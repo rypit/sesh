@@ -485,7 +485,8 @@ once.
   approval. An agent MUST NOT be able to resume, extend or change a
   schedule.
 - **FR-028**: The admin MUST have `sesh schedule
-  list|pause|resume|extend|cancel <owner>`, audited as the operator.
+  list|pause|resume|extend|cancel|run <owner>`, audited as the operator.
+  `run` runs one schedule now.
 - **FR-029**: `sesh doctor` MUST report schedules that are paused for
   failures, and runs that started and never ended.
 
@@ -565,14 +566,11 @@ once.
 
 ## Assumptions
 
-- **Open WebUI can be written to by the gateway**: that it offers a
-  supported way to create a chat in a person's account, add a message to
-  an existing one, and pin one; that such a chat can be continued
-  through the relay; and that the relay can tell which chat a request
-  came from, which "this chat" needs. This
-  is unverified, and the plan's first research item. If it can't be done
-  with the pinned version, this spec comes back for a decision before
-  anything is built.
+- **Open WebUI can be written to by the gateway**: verified against the
+  pinned version (research R1). The gateway acts as the person, with a
+  key the admin issues for them, limited to the chat routes; the
+  household accepted on 2026-12-01 that the gateway can then read,
+  change and delete all of that person's chats.
 - **Chat history is Open WebUI's**: once posted, a result lives in the
   chat, kept and deleted as the person's other chats are, and backed up
   with Open WebUI's database. The operator can't read it from the
