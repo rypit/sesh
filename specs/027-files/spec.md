@@ -8,7 +8,7 @@
 
 **Input**: User description: "We need to address 5" (gap 5 of issue #68, files in and out). Decided on 2026-12-01, in order: one feature for both directions; the agent can hand back files it holds a reference to, plain files it writes, and PDFs and spreadsheets the gateway makes; an uploaded file is read by a model in a call separate from the chat (the gateway's model channel, specs/025), which produces its text, a description and what it is about; the agent refers to files in the chat and reaches them through the gateway's tools; the chat uses Open WebUI's own file cards and its own screen for managing files as far as possible; **Open WebUI holds the bytes**, and the gateway holds only what it learned about each file.
 
-**Numbering**: open PR #72 holds `specs/024`, ADR 0031 and schema step 6; `specs/025` (the gateway's model channel, ADR 0032) and `specs/026` (search across everything a person has, ADR 0033, schema step 7) come before this feature, which is `specs/027` with ADR 0034 and schema step 8.
+**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests); `specs/025` (the gateway's model channel, ADR 0032) and `specs/026` (search across everything a person has, ADR 0033, schema step 7) come before this feature, which is `specs/027` with ADR 0034 and schema step 8.
 
 ## Context
 

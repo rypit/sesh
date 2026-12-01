@@ -87,6 +87,7 @@ the bytes in Open WebUI.
 
 ## Other work in flight
 
-Open PR #72 (specs/024) changes `relay.rs`, `calls.rs`, `webui.rs` and
-adds schema step 6 and ADR 0031. specs/025 (the model channel, ADR
-0032) comes first. This feature takes step 8 and ADR 0034.
+specs/024 (merged) changed `relay.rs`, `calls.rs` and `webui.rs`, added
+the gateway's identity block and the person's memories page, and took
+schema step 6 and ADR 0031. specs/025 (the model channel, ADR 0032) and
+specs/026 (search, ADR 0033, step 7) come first. This feature takes step 8 and ADR 0034.

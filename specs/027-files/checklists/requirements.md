@@ -38,8 +38,8 @@
 - The spec names sesh's own terms and Open WebUI's interface, as
   earlier specs do; how the gateway finds, reads and attaches files is
   left to the plan (research.md holds the findings so far).
-- Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
-  #72, and 025 with ADR 0032 to the gateway's model channel; this
+- Numbering: `main` holds up to `specs/024`, ADR 0031 and schema step 6
+  (checked 2026-12-01, no open pull requests); and 025 with ADR 0032 to the gateway's model channel; this
   feature takes 027, ADR 0034 and step 8, after search (026, ADR 0033,
   step 7).
 - The earlier plan (a gateway store and a text-extraction service) was
