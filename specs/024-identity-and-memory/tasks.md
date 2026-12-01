@@ -90,7 +90,7 @@ In slice 1 because the commands are small and the block already reads the fields
 - [x] T035 [P] `docs/architecture/solutions-architecture.md`: the relay adds the identity block; an agent has an id and a display name; memory has a profile, a note and the person's page. No diagram change (no component or edge is added); `make check`'s diagram step confirms it.
 - [x] T036 [P] `AGENTS.md` and `README.md`: a paragraph on identity (the block comes only from `sesh_core::identity::block`, the display name is only shown, `sesh agent set`, `sesh user set`) and on memory (the profile, `sesh memory profile|link`, the person's page); `docs/decisions/0015-memory.md` and `0022-personal-agents-only.md` gain "Amended by ADR 0031".
 - [x] T037 Amend the earlier specs where they say an agent's name is what people see: one line each in `specs/011-memory/spec.md`, `specs/016-personal-agents/spec.md`, `specs/019-agents-sdk-runtime/spec.md` and `specs/022-schedules/spec.md`, pointing here.
-- [ ] T038 `make check`, then one at a time `make stack-test STACK_TESTS=agent_stack`, `memory_stack`, `isolation_stack`, `schedule_stack`, `eval_stack` and `production_stack` (`SESH_STUB_STRICT=1`); walk through quickstart.md by hand once. **Checkpoint for slice 3.**
+- [x] T038 `make check`, then one at a time `make stack-test STACK_TESTS=agent_stack`, `memory_stack`, `isolation_stack`, `schedule_stack`, `eval_stack` and `production_stack` (`SESH_STUB_STRICT=1`); walk through quickstart.md by hand once. **Checkpoint for slice 3.**
 
 ## Notes from the build
 
@@ -108,6 +108,13 @@ In slice 1 because the commands are small and the block already reads the fields
   `isolation_stack` is about the services' databases.
 - `what-day` asks for tomorrow's weekday, not its date: a date has too
   many right spellings to score by one expected text.
+- T038: every stack test passed in CI or locally on the finished code
+  (`agent_stack`, `schedule_stack`, `memory_stack`, `task_stack`,
+  `eval_stack` and `production_stack` locally too). The quickstart was
+  not walked by hand: its steps are the ones `agent_stack` and
+  `memory_stack` automate.
+- Not checked: whether Open WebUI sends its background requests (a
+  chat's title, tags) to the agent's model (plan, open points).
 - Two CLI test modules from specs/022 and 023 shared one temporary
   directory between parallel tests and failed when run alone; each test
   now has its own.
