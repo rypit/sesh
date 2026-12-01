@@ -1,4 +1,4 @@
-# Specification Quality Checklist: One approval for a whole script
+# Specification Quality Checklist: Files in and out
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-01
@@ -31,13 +31,14 @@
 
 ## Notes
 
-- The spec names sesh's own terms (script, connector, standing rule,
-  approval page, card), as earlier specs do; no language, framework or
-  schema.
-- Four choices are recorded under Assumptions rather than left open:
-  planning is automatic; the unit is one script; the gateway runs the
-  script again after the decision; a step that depends on an unrun
-  change is asked about in the real run. Each can be revisited with
-  `/speckit-clarify` before planning.
+- The four scope questions were answered by the household on
+  2026-12-01 (text extraction, no vision; a gateway workspace; rich
+  documents out; one feature) and are recorded in the spec's Input.
+- The spec names sesh's own terms (workspace, reference, card,
+  connector) and file formats, as earlier specs do; how text is
+  extracted and how documents are made is left to the plan.
 - Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
-  #72; this feature takes 025, ADR 0032 and, if needed, step 7.
+  #72; this feature takes 025, ADR 0032 and step 7.
+- The unmerged draft `specs/025-plan-approval` (#69, closed as
+  deferred) is removed from this branch; it remains in the branch's
+  history.
