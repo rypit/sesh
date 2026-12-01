@@ -49,16 +49,17 @@ pub const MODELS: [Model; 4] = [
         name: "tiny-rerank",
     },
     Model {
+        // The chat model also takes images: one model, two aliases.
         alias: "sesh-vision",
-        port: 8004,
+        port: 8001,
         provider: "openai",
         mode: None,
-        name: "tiny-vision",
+        name: "tiny-chat",
     },
 ];
 
 /// The tiny models a value of `SESH_TINY` selects: none when unset or
-/// empty, all four for `all`, otherwise the listed aliases.
+/// empty, all four aliases for `all`, otherwise the listed ones.
 pub fn parse(value: Option<&str>) -> Result<Vec<Model>> {
     let v = value.unwrap_or("").trim();
     if v.is_empty() {
@@ -162,16 +163,20 @@ mod tests {
     }
 
     #[test]
-    fn each_model_has_its_own_port_and_the_rerank_one_its_provider() {
+    fn each_job_has_its_port_and_the_rerank_one_its_provider() {
+        // Chat and vision are one model on one port.
         let mut ports: Vec<u16> = MODELS.iter().map(|m| m.port).collect();
+        ports.sort_unstable();
         ports.dedup();
-        assert_eq!(ports, [8001, 8002, 8003, 8004]);
+        assert_eq!(ports, [8001, 8002, 8003]);
+        let port = |a: &str| MODELS.iter().find(|m| m.alias == a).unwrap().port;
+        assert_eq!(port("agent-main"), port("sesh-vision"));
         let rr = MODELS.iter().find(|m| m.alias == "sesh-rerank").unwrap();
         assert_eq!((rr.provider, rr.mode), ("hosted_vllm", Some("rerank")));
         assert_eq!(api_base(rr), "http://tiny-llm:8003/v1");
         // The layout's ports are the models' ports.
         assert_eq!(
-            MODELS.map(|m| m.port),
+            ports,
             sesh_core::layout::TINY_PORTS,
             "layout.rs and tiny.rs disagree"
         );

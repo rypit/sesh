@@ -211,7 +211,7 @@ pub struct Install<'a> {
 /// with the router only) and its ports (specs/025, ADR 0032).
 pub const TINY_SERVICE: &str = "tiny-llm";
 pub const TINY_NETWORK: &str = "tiny";
-pub const TINY_PORTS: [u16; 4] = [8001, 8002, 8003, 8004];
+pub const TINY_PORTS: [u16; 3] = [8001, 8002, 8003];
 
 pub fn tiny_nets() -> Vec<DynNet> {
     vec![DynNet {

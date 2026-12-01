@@ -82,7 +82,7 @@ mod tests {
         let some = crate::tiny::parse(Some("sesh-embed,sesh-rerank")).unwrap();
         let y = litellm_config_with(&c, &some);
         assert!(y.contains("stub-model") && y.contains("tiny-embed"));
-        assert!(!y.contains("tiny-chat") && !y.contains("tiny-vision"));
+        assert!(!y.contains("tiny-chat") && !y.contains("sesh-vision"));
     }
 
     #[test]

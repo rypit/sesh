@@ -20,7 +20,7 @@ with `SESH_STUB_STRICT=1`; a name that isn't one of the four.
 | `agent-main` | chat | `/v1/chat/completions` |
 | `sesh-embed` | embeddings | `/v1/embeddings` |
 | `sesh-rerank` | rerank | `/v1/rerank` |
-| `sesh-vision` | chat with an image | `/v1/chat/completions` |
+| `sesh-vision` | chat with an image (the same model as `agent-main`) | `/v1/chat/completions` |
 
 `sesh-embed`, `sesh-rerank` and `sesh-vision` exist only when asked for,
 and no client key includes them.
@@ -29,7 +29,7 @@ and no client key includes them.
 
 `tiny-llm`, image `sesh-tiny:dev` (`make images IMAGES=tiny`), in
 `compose.tiny.yaml` only: network `tiny` (internal; members `tiny-llm`
-and `litellm`), ports 8001 to 8004 inside that network, read-only, 1 GB.
+and `litellm`), ports 8001 to 8003 inside that network, read-only, 1 GB.
 
 ## What a test may assert
 

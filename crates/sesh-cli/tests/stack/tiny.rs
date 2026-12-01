@@ -5,7 +5,7 @@ use super::*;
 const TINY: (&str, &str) = ("SESH_TINY", "all");
 const TINY_AGENT: &str = "sam-agent";
 /// The image's size cap (specs/025 FR-013, research.md R7).
-const IMAGE_CAP_BYTES: u64 = 2_500_000_000;
+const IMAGE_CAP_BYTES: u64 = 2_000_000_000;
 /// The time the tiny stack's own checks may take (FR-013).
 const CHECKS_CAP: Duration = Duration::from_secs(300);
 /// A 64×64 PNG, red on the left and blue on the right.
@@ -224,7 +224,7 @@ pub(crate) fn tiny_stack() {
         _ => assert!(!text.trim().is_empty(), "neither an answer nor a call: {v}"),
     }
 
-    // US6: a tiny model that can see answers about an image.
+    // US6: the same tiny model takes an image, under its own alias.
     let (s, v) = router(
         &master,
         "/v1/chat/completions",

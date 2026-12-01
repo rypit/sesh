@@ -50,7 +50,8 @@ Stub mode's testing relaxations live only in `deploy/compose.relax.yaml`
 and `relax()`, each listed in `TEST_RELAXATIONS`;
 `SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
 The tiny inference stack (feature 025, ADR 0032) is test-only: llama.cpp's
-server with four tiny pinned models (`deploy/tiny.Dockerfile`,
+server with three tiny pinned models (a chat model that also takes
+images, an embedding and a reranking model; `deploy/tiny.Dockerfile`,
 `deploy/tiny/MODELS.md`; `make images IMAGES=tiny`). In stub mode
 `SESH_TINY=all` (or a list of `agent-main`, `sesh-embed`, `sesh-rerank`,
 `sesh-vision`) makes the router serve those aliases from it, beside the

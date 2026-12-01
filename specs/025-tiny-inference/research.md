@@ -16,7 +16,7 @@ and reads models in the GGUF format.
 (`deploy/tiny.Dockerfile`): llama.cpp's server, pinned by digest, with
 the models baked in and a small start script that runs one server
 process per model, each on its own port. One container, one adopted
-component, one kind of server for all four jobs.
+component, one kind of server for every job.
 
 **Alternatives.** text-embeddings-inference (today's `embed` image) for
 embedding and reranking plus another server for chat: two server kinds
@@ -27,17 +27,24 @@ and three images. A server that holds several models in one process
 
 | Job | Alias | Model (GGUF) | Size | Licence | Port |
 | --- | --- | --- | --- | --- | --- |
-| chat | `agent-main` | SmolLM2-135M-Instruct, Q4_K_M | 105 MB | Apache-2.0 | 8001 |
+| chat, and chat with an image | `agent-main`, `sesh-vision` | SmolVLM-256M-Instruct, Q8_0, with its projector | 175 + 104 MB | Apache-2.0 | 8001 |
 | embedding | `sesh-embed` | all-MiniLM-L6-v2, Q8_0 (384 numbers) | 25 MB | Apache-2.0 | 8002 |
 | reranking | `sesh-rerank` | jina-reranker-v1-tiny-en, Q8_0 | 37 MB | Apache-2.0 | 8003 |
-| vision | `sesh-vision` | SmolVLM-256M-Instruct, Q8_0, with its projector | 175 + 104 MB | Apache-2.0 | 8004 |
+
+**One model for chat and vision** (the household, 2026-12-01). A
+separate 135M text model (SmolLM2) was tried first and dropped: the
+vision model answers a plain chat and a chat with tools offered just as
+well formed, and a household's own chat model can see too. The two
+aliases stay distinct, as they do for a household, so each can be
+pointed at a different model. Its chat template ignores offered tools,
+so it never emits a tool call; tests accept an answer or a call.
 
 Sources, revisions and hashes are in `deploy/tiny/MODELS.md` and
 `deploy/tiny/models.sha256`.
 
 **Measured.**
 
-- Chat: a short answer in about 0.25 s.
+- Chat: a short answer in well under a second.
 - Embedding: three sentences at once; "the cat sat on the mat" and "a
   feline rested on the rug" at 0.56 cosine, the first and "quarterly
   tax filing deadline" at 0.05.
@@ -45,9 +52,9 @@ Sources, revisions and hashes are in `deploy/tiny/MODELS.md` and
   for "how do I check the engine oil level?".
 - Vision: a 64×64 red-and-blue image described (badly, with "red" in
   it) in about 5 s.
-- Memory with all four loaded: about 610 MB of a 1 GB limit. Image:
-  2.03 GB as Docker reports it (the server's image is 1.16 GB of that,
-  the models 446 MB).
+- Memory with all three loaded: about 540 MB of a 1 GB limit. Image:
+  1.82 GB as Docker reports it (the server's image is 1.16 GB of that,
+  the models 341 MB).
 
 So a vision model fits (spec US6): it is included.
 
@@ -127,8 +134,8 @@ route out.
 
 | Cap | Limit | Now | Checked by |
 | --- | --- | --- | --- |
-| image size | 2.5 GB (raised from the spec's first 2 GB once measured) | 2.03 GB | `tiny_stack` (the image's size) |
-| memory | 3 GB | 1 GB limit, about 620 MB used | a unit test on the overlay's `mem_limit` |
+| image size | 2 GB | 1.82 GB | `tiny_stack` (the image's size) |
+| memory | 3 GB | 1 GB limit, about 540 MB used | a unit test on the overlay's `mem_limit` |
 | CI time | 5 minutes | to measure | `tiny_stack` fails past it; the image is cached like `embed`'s |
 
 ## R8. Tests

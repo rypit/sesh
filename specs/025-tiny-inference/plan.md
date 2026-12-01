@@ -6,8 +6,9 @@
 
 ## Summary
 
-A test-only image, `sesh-tiny:dev`, runs llama.cpp's server with four
-tiny pinned models: chat, embedding, reranking and vision. In stub mode
+A test-only image, `sesh-tiny:dev`, runs llama.cpp's server with three
+tiny pinned models: a chat model that also takes images, an embedding
+model and a reranking model, behind four aliases. In stub mode
 `SESH_TINY` names the aliases it serves through the router, in place of
 or beside the stub. A new `tiny_stack` test proves each call end to
 end, and checks that none of it exists in a stack that didn't ask.
@@ -16,7 +17,7 @@ end, and checks that none of it exists in a stack that didn't ask.
 
 **Language/Version**: Rust (CLI, shared types), `#![forbid(unsafe_code)]`; a Dockerfile and a shell start script for the test image
 
-**Primary Dependencies**: no new crates. A new test-only component: llama.cpp's server (MIT), pinned by digest, and four models (Apache-2.0), pinned by revision and hash (research R1, R2)
+**Primary Dependencies**: no new crates. A new test-only component: llama.cpp's server (MIT), pinned by digest, and three models (Apache-2.0), pinned by revision and hash (research R1, R2)
 
 **Storage**: none
 

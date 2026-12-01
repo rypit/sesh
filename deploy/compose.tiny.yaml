@@ -3,8 +3,8 @@
 # SESH_STUB_STRICT=1 and never for a household. Build the image first:
 #   make images IMAGES=tiny
 services:
-  # llama.cpp's server with four tiny models (deploy/tiny/MODELS.md):
-  # chat :8001, embeddings :8002, rerank :8003, vision :8004. No secret,
+  # llama.cpp's server with three tiny models (deploy/tiny/MODELS.md):
+  # chat and images :8001, embeddings :8002, rerank :8003. No secret,
   # no route out; only the router reaches it.
   tiny-llm:
     image: sesh-tiny:dev
@@ -16,7 +16,7 @@ services:
     mem_limit: 1g
     pids_limit: 256
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'for p in 8001 8002 8003 8004; do exec 3<>/dev/tcp/127.0.0.1/$$p || exit 1; done'"]
+      test: ["CMD-SHELL", "bash -c 'for p in 8001 8002 8003; do exec 3<>/dev/tcp/127.0.0.1/$$p || exit 1; done'"]
       interval: 5s
       timeout: 5s
       retries: 40

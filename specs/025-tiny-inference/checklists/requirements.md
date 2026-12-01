@@ -39,8 +39,8 @@
   own issue (#76); taken on first.
 - Recorded under Assumptions rather than left open: it sits beside the
   stub and replaces none of its scripts; the eval suite stays on the
-  stub; a vision model only if one fits; the caps (2.5 GB, 3 GB, 5
-  minutes; the image's was 2 GB before the plan measured it).
+  stub; a vision model only if one fits; the caps (2 GB, 3 GB, 5
+  minutes).
 - Numbering: `main` holds up to `specs/024`, ADR 0031 and schema step 6
   (checked 2026-12-01, no open pull requests). This feature takes 025
   and ADR 0032; the model channel is 026 (ADR 0033), search 027 (ADR

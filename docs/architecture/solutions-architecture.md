@@ -326,8 +326,8 @@ and the audit log.
   `SESH_STUB_STRICT=1` runs the stub stack without them, and
   `production_stack` checks each protection holds.
 - Tests also have a tiny inference stack (ADR 0032): a test-only image
-  with llama.cpp's server and four tiny pinned models (chat, embedding,
-  reranking, vision). In stub mode `SESH_TINY` names the aliases it
+  with llama.cpp's server and three tiny pinned models (a chat model
+  that also takes images, embedding, reranking). In stub mode `SESH_TINY` names the aliases it
   serves through the router, beside the stub: the stub keeps every
   scripted conversation, and the tiny models prove the real path. It is
   never part of a household's stack, and the strict stack refuses it.

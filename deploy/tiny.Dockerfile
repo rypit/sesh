@@ -1,6 +1,6 @@
 # The tiny inference stack (specs/025, ADR 0032): TEST-ONLY. llama.cpp's
-# server with four tiny models baked in (chat, embedding, reranking,
-# vision; deploy/tiny/MODELS.md), so stub-mode tests can exercise real
+# server with three tiny models baked in (a chat model that also takes
+# images, embedding, reranking; deploy/tiny/MODELS.md), so stub-mode tests can exercise real
 # inference through the alias router. It is never part of a household's
 # stack: only deploy/compose.tiny.yaml names it.
 #
@@ -25,7 +25,6 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
     ca=; if [ -f /run/secrets/proxy_ca ]; then ca="--cacert /run/secrets/proxy_ca"; fi; \
     mkdir /models && cd /models \
  && get() { curl -fsSL --retry 5 $ca -o "$3" "https://huggingface.co/$1/resolve/$2/$3"; } \
- && get bartowski/SmolLM2-135M-Instruct-GGUF 09816acd5d99df7be770d85ea30822623dab342c SmolLM2-135M-Instruct-Q4_K_M.gguf \
  && get second-state/All-MiniLM-L6-v2-Embedding-GGUF 544f204f2eaa2d71361ffc74d6df7170285b286a all-MiniLM-L6-v2-Q8_0.gguf \
  && get gpustack/jina-reranker-v1-tiny-en-GGUF 34fdafe5a08b64246bcbfdbf0b8a23f818baf8e3 jina-reranker-v1-tiny-en-Q8_0.gguf \
  && get ggml-org/SmolVLM-256M-Instruct-GGUF b9e4379657e1450d04d02eec8e345667265b0a00 SmolVLM-256M-Instruct-Q8_0.gguf \
@@ -37,6 +36,6 @@ COPY --from=models /models /models
 COPY deploy/tiny/start.sh /start.sh
 ENV HOME=/tmp LLAMA_CACHE=/tmp
 USER 10001:10001
-EXPOSE 8001 8002 8003 8004
+EXPOSE 8001 8002 8003
 HEALTHCHECK NONE
 ENTRYPOINT ["/start.sh"]

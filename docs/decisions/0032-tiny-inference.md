@@ -23,13 +23,15 @@ and can't be in CI (#70).
 ## Decision
 
 1. **A test-only image, `sesh-tiny:dev`**: llama.cpp's server, pinned by
-   digest, with four tiny public models baked in, each pinned by
-   revision and file hash (`deploy/tiny/MODELS.md`): chat, embedding,
-   reranking and vision. One server process per model, each on its own
-   port. Nothing is downloaded when tests run.
+   digest, with three tiny public models baked in, each pinned by
+   revision and file hash (`deploy/tiny/MODELS.md`): a chat model that
+   also takes images, an embedding model and a reranking model. One
+   server process per model, each on its own port. Nothing is downloaded when tests run.
 2. **It stands where a household's inference server stands**, behind the
    router, and is reached only by alias: `agent-main`, `sesh-embed`,
-   `sesh-rerank`, `sesh-vision`.
+   `sesh-rerank`, `sesh-vision`. Chat and vision are two aliases for one
+   model, as they can be in a household whose chat model can see: the
+   aliases stay distinct so each can be pointed elsewhere.
 3. **`SESH_TINY` chooses, alias by alias**, in stub mode only: unset,
    the stub serves everything, as before; set, the listed aliases are
    served by the tiny stack. The three aliases `sesh.toml` doesn't name
@@ -43,7 +45,7 @@ and can't be in CI (#70).
    up` refuses `SESH_TINY` outside stub mode and with
    `SESH_STUB_STRICT=1`. Its container holds no secret, is on one
    internal network with the router only, and has no route out.
-6. **Caps**: 2.5 GB of image, 3 GB of memory, 5 minutes of CI time for
+6. **Caps**: 2 GB of image, 3 GB of memory, 5 minutes of CI time for
    its own checks, each checked.
 
 ## Alternatives
