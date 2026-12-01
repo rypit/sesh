@@ -952,3 +952,184 @@ async fn ended_tasks_and_their_steps_are_deleted_after_the_retention_period() {
     assert_eq!(super::prune(&w.gw, now() + 31 * 86_400).await, 1);
     assert!(w.gw.tasks.get("ana", &id).await.is_err());
 }
+
+// ---- Waiting for a site login (T019) ----
+
+/// During the next piece the agent tries a login nobody has stored.
+fn needs_a_login_in_piece_one(w: &World) {
+    let gw = w.gw.clone();
+    w.runtime.lock().unwrap().hook = Some(Box::new(move || {
+        if gw.runs.of("anabot").is_some_and(|r| r.piece == 1) {
+            // What the browser's gate does when no login is stored.
+            let (gw, scope) = (gw.clone(), scope("ana"));
+            tokio::spawn(async move {
+                let e = crate::browser::missing_login(&gw, &scope, "anabot", "fake-bank.test")
+                    .await
+                    .expect("no login is stored");
+                assert!(e.contains("will wait"), "{e}");
+            });
+        }
+    }));
+    w.runtime.lock().unwrap().delay = Duration::from_millis(30);
+}
+
+#[tokio::test]
+async fn a_login_that_isnt_stored_is_refused_before_anyone_is_asked() {
+    // In a chat: the refusal names the operator's command, as before.
+    let w = world().await;
+    let e = crate::browser::missing_login(&w.gw, &scope("ana"), "anabot", "fake-bank.test")
+        .await
+        .unwrap();
+    assert!(e.contains("no login is stored for fake-bank.test"), "{e}");
+    assert!(e.contains("sesh browser login ana fake-bank.test"), "{e}");
+    assert!(w.gw.runs.of("anabot").is_none());
+    // Stored: nothing is missing. Another person's login doesn't count.
+    let key = |owner: &str| {
+        sesh_core::credential_key(
+            "browser",
+            &crate::browser::sites::credential_name(owner, "fake-bank.test"),
+        )
+    };
+    w.gw.secrets.put(&key("ben"), "{}").await.unwrap();
+    assert!(
+        crate::browser::missing_login(&w.gw, &scope("ana"), "anabot", "fake-bank.test")
+            .await
+            .is_some()
+    );
+    w.gw.secrets.put(&key("ana"), "{}").await.unwrap();
+    assert_eq!(
+        crate::browser::missing_login(&w.gw, &scope("ana"), "anabot", "fake-bank.test").await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
+    // specs/023 FR-016; research R6.
+    use crate::schedule::tests::serve_pages;
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    needs_a_login_in_piece_one(&w);
+    w.runtime.lock().unwrap().reply = "I need the bank login.".into();
+    assert_eq!(tick(&w.gw, now()).await.pieces, 1);
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (t.state, t.waiting_for.as_str(), t.waiting_ref.as_str()),
+        (State::Waiting, "login", "fake-bank.test")
+    );
+    // A card in the task's chat, and a notification with no content.
+    let (said, frame) = {
+        let s = w.webui.lock().unwrap();
+        let c = &s.chats[&chat];
+        let m = &c.messages[c.current.as_ref().unwrap()];
+        (
+            m["content"].as_str().unwrap().to_string(),
+            m["embeds"][0].as_str().unwrap_or("").to_string(),
+        )
+    };
+    assert_eq!(
+        said,
+        "**sesh** · Crossings\n\nThis task needs a login for fake-bank.test that isn't stored yet. Add it with the button below; the task carries on once it is stored. Your agent never sees it."
+    );
+    let (path, secret) = frame.split_once('#').expect("a frame with its grant");
+    let mut parts = path.rsplit('/');
+    let (task_in_frame, grant) = (parts.next().unwrap(), parts.next().unwrap());
+    assert!(
+        path.contains("/task-login/") && task_in_frame == id,
+        "{frame}"
+    );
+    let n = w.gw.notifier.sent().last().unwrap().clone();
+    assert_eq!(n.title, "Your agent needs you");
+    assert!(
+        !format!("{} {}", n.title, n.message).contains("bank"),
+        "{n:?}"
+    );
+    // Waiting: no further piece.
+    assert_eq!(tick(&w.gw, now()).await.pieces, 0);
+
+    // The frame holds nothing itself; its button asks for a one-time form
+    // with the person's own grant. The site comes from the task alone.
+    let url = serve_pages(&w).await;
+    let http = reqwest::Client::new();
+    let html = http
+        .get(format!("{url}/task-login/{grant}/{id}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !html.contains("fake-bank") && !html.contains("Crossings"),
+        "{html}"
+    );
+    let act = |g: String, s: String, task: String| {
+        let r = http
+            .post(format!("{url}/schedules/{g}/act"))
+            .json(
+                &json!({"secret": s, "task": task, "action": "login_form", "site": "evil.example"}),
+            )
+            .send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (bens, bens_secret) = w.gw.schedules.grant("ben", now()).await.unwrap();
+    assert_eq!(
+        act(bens, bens_secret, id.clone()).await.0,
+        404,
+        "not ben's task"
+    );
+    assert_eq!(
+        act(grant.to_string(), "wrong".into(), id.clone()).await.0,
+        403
+    );
+    let (s, v) = act(grant.to_string(), secret.to_string(), id.clone()).await;
+    assert_eq!(s, 200, "{v}");
+    let form = v["url"].as_str().unwrap();
+    assert!(form.contains("/form/") && form.contains('#'), "{form}");
+    // The form is for ana's login to the task's site, whatever was sent.
+    let form_id = form
+        .split("/form/")
+        .nth(1)
+        .unwrap()
+        .split('#')
+        .next()
+        .unwrap();
+    let f = w.gw.approvals.get_form(form_id).await.unwrap().unwrap();
+    assert_eq!(
+        (f.connector.as_str(), f.name.as_str()),
+        (
+            "browser",
+            crate::browser::sites::credential_name("ana", "fake-bank.test").as_str()
+        )
+    );
+    let e = w.gw.audit.entries();
+    assert!(
+        e.iter()
+            .any(|x| x.reason.as_deref()
+                == Some("browser.login_form ana fake-bank.test, by its owner")),
+        "{e:?}"
+    );
+
+    // Once the login is stored, the task is resumed and told so.
+    let key = sesh_core::credential_key("browser", &f.name);
+    w.gw.secrets.put(&key, "{}").await.unwrap();
+    w.runtime.lock().unwrap().reply = "Statement filed.".into();
+    let out = tick(&w.gw, now()).await;
+    assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
+    let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
+    let asked = body["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        asked.contains("- sesh.login_stored: ok: fake-bank.test"),
+        "{asked}"
+    );
+    assert_eq!(w.gw.tasks.get("ana", &id).await.unwrap().state, State::Done);
+    // A task that isn't waiting for a login gets no form.
+    let (g, s2) = w.gw.schedules.grant("ana", now()).await.unwrap();
+    assert_eq!(act(g, s2, id.clone()).await.0, 409);
+}

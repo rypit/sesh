@@ -7,7 +7,13 @@
   times and steps (escaped).
 - `POST /schedules/{grant}/act` gains, with `{task, action}`:
   `cancel_task`, `delete_task` (an ended task's record).
-- A waiting task shows its approval card or login form.
+- `GET /task-login/{grant}/{task}`: the card under the message of a
+  task that waits for a login. No content.
+- `act` with `{task, action: "login_form"}` → `{url}`: a one-time login
+  form for the site that task waits on. 409 if the task isn't waiting
+  for a login; 404 if it isn't the grant owner's.
+- A task waiting for an approval says where to decide; one waiting for
+  a login has an "Add the login" button.
 
 Every bad grant gets the one answer it gets today.
 
