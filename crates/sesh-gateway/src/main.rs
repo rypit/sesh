@@ -247,6 +247,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         webui_jwt_secret: env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         pending: Default::default(),
         decided: Default::default(),
+        turns: Default::default(),
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

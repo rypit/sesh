@@ -182,6 +182,9 @@ pub struct Gateway {
     /// Woken whenever a request is decided, finishes running or expires,
     /// so a waiting `execute` reply re-reads its requests (specs/021 R1).
     pub decided: tokio::sync::Notify,
+    /// Chat turns in progress, and the chat each approval request was
+    /// asked in (specs/022 R4, R10).
+    pub turns: std::sync::Arc<relay::turns::Turns>,
 }
 
 impl Gateway {

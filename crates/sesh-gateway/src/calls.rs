@@ -405,6 +405,7 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
         Gate::Pending(req) => {
             gw.note_pending(&r.execution, &req);
             // A chat reply for this agent shows it as a card (specs/015).
+            gw.turns.note_request(&r.agent, &req.id);
             let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
@@ -418,6 +419,7 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
         Gate::Waiting(req) => {
             gw.note_pending(&r.execution, &req);
             // Asked again during a chat: the card shows there too.
+            gw.turns.note_request(&r.agent, &req.id);
             let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
@@ -687,6 +689,7 @@ pub mod tests {
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
             decided: Default::default(),
+            turns: Default::default(),
         }
     }
 
