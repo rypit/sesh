@@ -14,9 +14,9 @@ description: "Task list for feature 023: long tasks"
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR `docs/decisions/0030-long-tasks.md`: background tasks start without approval and why that is within principle V; the gateway keeps steps with content for the owner; "confirmed" is declared per connector method; the alternatives rejected (research R1, R4, R7).
-- [ ] T002 Tests first, then in `crates/sesh-core/src/lib.rs`: `TaskSettings` under `[gateway.tasks]` with the bounds of data-model.md "Settings", each with a validation test.
-- [ ] T003 `deploy/postgres/gateway.sql` and `deploy/postgres/steps/5.sql`: `long_tasks` and `task_steps` (data-model.md), with the gateway's grants; `SCHEMA_VERSION` 5 and step 5 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 4.
+- [x] T001 ADR `docs/decisions/0030-long-tasks.md`: background tasks start without approval and why that is within principle V; the gateway keeps steps with content for the owner; "confirmed" is declared per connector method; the alternatives rejected (research R1, R4, R7).
+- [x] T002 Tests first, then in `crates/sesh-core/src/lib.rs`: `TaskSettings` under `[gateway.tasks]` with the bounds of data-model.md "Settings", each with a validation test.
+- [x] T003 `deploy/postgres/gateway.sql` and `deploy/postgres/steps/5.sql`: `long_tasks` and `task_steps` (data-model.md), with the gateway's grants; `SCHEMA_VERSION` 5 and step 5 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 4.
 
 ## Phase 2: Foundational
 

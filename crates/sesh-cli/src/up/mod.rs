@@ -72,6 +72,7 @@ pub const STEPS: &[(u32, &str)] = &[
     (2, include_str!("../../../../deploy/postgres/steps/2.sql")),
     (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
     (4, include_str!("../../../../deploy/postgres/steps/4.sql")),
+    (5, include_str!("../../../../deploy/postgres/steps/5.sql")),
 ];
 
 /// What the gateway database says about its schema.
@@ -1073,6 +1074,8 @@ mod tests {
                 "GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE, DELETE ON tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE notify_queue_id_seq TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;",
+                "GRANT USAGE ON SEQUENCE task_steps_id_seq TO sesh_gateway;",
                 "GRANT SELECT ON schema_version TO sesh_gateway;",
             ]
         );
@@ -1793,8 +1796,8 @@ mod tests {
     #[test]
     fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
         // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2; specs/022:
-        // schema 4 (schedules) follows it.
-        assert_eq!(SCHEMA_VERSION, 4);
+        // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks).
+        assert_eq!(SCHEMA_VERSION, 5);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -1818,6 +1821,32 @@ mod tests {
                 && GATEWAY_SQL.contains("keep_days < 30"),
             "the function the step marks"
         );
+    }
+
+    #[test]
+    fn a_022_stack_is_stepped_to_the_long_tasks_schema() {
+        // specs/023 data-model.md: from version 4, one step, after a backup.
+        let dir = ready("step5");
+        let c = schema_fake(true, Some(4));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema 4 → 5"), "{out:?}");
+        assert!(!out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
+        let calls = c.calls.borrow().clone();
+        let backup = calls
+            .iter()
+            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
+            .expect("a backup first");
+        assert!((backup..calls.len()).any(|i| calls[i] == "sql gateway"));
+        for table in ["long_tasks", "task_steps"] {
+            assert!(
+                GATEWAY_SQL.contains(&format!("CREATE TABLE IF NOT EXISTS {table} (")),
+                "{table}"
+            );
+        }
+        // Steps hold content: the gateway may delete them, with their task.
+        assert!(GATEWAY_SQL.contains(
+            "GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;"
+        ));
     }
 
     #[test]
