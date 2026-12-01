@@ -277,7 +277,7 @@ pub(super) async fn memories_act(
     let gone = || msg(StatusCode::NOT_FOUND, "That memory is no longer there.");
     let unavailable = || msg(StatusCode::SERVICE_UNAVAILABLE, "Memories are unavailable.");
     let reason = match b["action"].as_str().unwrap_or("") {
-        "forget" => match gw.memory.forget(std::slice::from_ref(&owner), id).await {
+        "forget" => match crate::connectors::memory::forget(&gw, &owner, id).await {
             Ok(true) => format!("memory.page.forgotten {owner} 1 {id}"),
             Ok(false) => return gone(),
             Err(_) => return unavailable(),
@@ -289,18 +289,14 @@ pub(super) async fn memories_act(
                     "Nothing was removed: type \"forget everything\" to confirm.",
                 );
             }
-            match gw.memory.forget_all(&owner).await {
+            match crate::connectors::memory::forget_all(&gw, &owner).await {
                 Ok(n) => format!("memory.page.forgotten {owner} {n} all"),
                 Err(_) => return unavailable(),
             }
         }
         act @ ("profile_on" | "profile_off") => {
             let on = act == "profile_on";
-            match gw
-                .memory
-                .set_profile(&owner, id, on, set.profile_max_facts, set.profile_max_chars)
-                .await
-            {
+            match crate::connectors::memory::set_profile(&gw, &owner, id, on).await {
                 Ok(Marked::Done) => format!(
                     "memory.page.profile {owner} {id} {}",
                     if on { "on" } else { "off" }

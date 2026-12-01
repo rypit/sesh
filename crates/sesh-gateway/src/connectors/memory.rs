@@ -623,6 +623,36 @@ impl Store {
         }
     }
 
+    /// Every fact of every owner, for bringing the index in step.
+    pub async fn every(&self) -> Result<Vec<Fact>, String> {
+        match self {
+            Store::Memory { facts } => Ok(facts.locked().clone()),
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let rows = c
+                        .query(
+                            "SELECT id::text, owner, agent, fact, to_char(updated_at, 'YYYY-MM-DD'), profile FROM memories",
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows
+                        .iter()
+                        .map(|r| Fact {
+                            id: r.get(0),
+                            owner: r.get(1),
+                            agent: r.get(2),
+                            fact: r.get(3),
+                            embedding: None,
+                            updated: r.get(4),
+                            profile: r.get(5),
+                        })
+                        .collect())
+                })
+                .await
+            }
+        }
+    }
+
     /// The owner's facts, newest first (operator: `sesh memory list`).
     pub async fn list(&self, owner: &str, limit: i64) -> Result<Vec<Fact>, String> {
         match self {
@@ -752,6 +782,107 @@ fn now_text() -> String {
     format!("day {}", secs / 86_400)
 }
 
+/// A fact's item in the index (specs/027 research.md R6): the fact is the
+/// passage, and its profile mark is a short field.
+async fn index_fact(gw: &Gateway, f: &Fact) -> Result<(), String> {
+    gw.index
+        .put(
+            &gw.settings.search,
+            crate::index::Put {
+                owner: &f.owner,
+                kind: crate::index::kinds::MEMORY.name,
+                r#ref: &f.id,
+                title: "",
+                fields: json!({"profile": f.profile}),
+                body: &f.fact,
+                ttl: None,
+            },
+            crate::approvals::now(),
+        )
+        .await
+}
+
+/// Puts the owner's fact `id` in the index as it now is, or takes it out
+/// if it is gone. A failure is left to [`mirror_all`].
+async fn mirror(gw: &Gateway, owner: &str, id: &str) {
+    let kind = crate::index::kinds::MEMORY.name;
+    let fact = gw
+        .memory
+        .every()
+        .await
+        .ok()
+        .and_then(|all| all.into_iter().find(|f| f.id == id && f.owner == owner));
+    let _ = match fact {
+        Some(f) => index_fact(gw, &f).await,
+        None => gw.index.remove(owner, kind, id).await.map(|_| ()),
+    };
+}
+
+/// Brings the index in step with the facts: adds what is missing or
+/// changed, removes what no fact stands behind. How many it changed.
+pub async fn mirror_all(gw: &Gateway) -> Result<usize, String> {
+    let kind = crate::index::kinds::MEMORY.name;
+    let facts = gw.memory.every().await?;
+    let indexed = gw.index.bodies(kind).await?;
+    let mut changed = 0;
+    for f in &facts {
+        let same = indexed.iter().any(|(owner, r, fields, text)| {
+            *owner == f.owner
+                && *r == f.id
+                && text == f.fact.trim()
+                && fields["profile"] == Value::Bool(f.profile)
+        });
+        if !same {
+            index_fact(gw, f).await?;
+            changed += 1;
+        }
+    }
+    for (owner, r, ..) in &indexed {
+        if !facts.iter().any(|f| f.owner == *owner && f.id == *r) {
+            gw.index.remove(owner, kind, r).await?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Forgets the owner's fact `id`, in memory and in the index; whether
+/// there was one.
+pub async fn forget(gw: &Gateway, owner: &str, id: &str) -> Result<bool, String> {
+    let gone = gw
+        .memory
+        .forget(std::slice::from_ref(&owner.to_string()), id)
+        .await?;
+    if gone {
+        mirror(gw, owner, id).await;
+    }
+    Ok(gone)
+}
+
+/// Forgets all of an owner's facts, in memory and in the index.
+pub async fn forget_all(gw: &Gateway, owner: &str) -> Result<u64, String> {
+    let n = gw.memory.forget_all(owner).await?;
+    let _ = gw
+        .index
+        .remove_all(owner, Some(crate::index::kinds::MEMORY.name))
+        .await;
+    Ok(n)
+}
+
+/// Sets or clears the owner's fact's profile mark, within the profile's
+/// bound, and tells the index.
+pub async fn set_profile(gw: &Gateway, owner: &str, id: &str, on: bool) -> Result<Marked, String> {
+    let s = &gw.settings.memory;
+    let m = gw
+        .memory
+        .set_profile(owner, id, on, s.profile_max_facts, s.profile_max_chars)
+        .await?;
+    if m == Marked::Done {
+        mirror(gw, owner, id).await;
+    }
+    Ok(m)
+}
+
 /// Runs one `memory` method.
 pub async fn call(
     gw: &Gateway,
@@ -818,6 +949,7 @@ pub async fn call(
             } else {
                 out["profile"] = json!(false);
             }
+            mirror(gw, &owner, &id).await;
             Ok(out)
         }
         "recall" => {
@@ -861,11 +993,7 @@ pub async fn call(
         )),
         "forget" => {
             let id = args["id"].as_str().unwrap_or("");
-            if gw
-                .memory
-                .forget(std::slice::from_ref(&scope.owner), id)
-                .await?
-            {
+            if forget(gw, &scope.owner, id).await? {
                 let _ = gw.remembered.send((agent.to_string(), Change::Forgotten));
                 Ok(json!({"forgotten": true}))
             } else {
@@ -879,7 +1007,13 @@ pub async fn call(
 /// Fills in embeddings missing because the service was down (FR-009),
 /// every minute.
 pub async fn backfill(gw: std::sync::Arc<Gateway>) {
+    let mut round = 0u32;
     loop {
+        // The index follows the facts: at start, then every ten minutes.
+        if round.is_multiple_of(10) {
+            let _ = mirror_all(&gw).await;
+        }
+        round = round.wrapping_add(1);
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         let embedder = Embedder::new(&gw.settings.memory.embed_url);
         let Ok(rows) = gw.memory.missing_embeddings(100).await else {
@@ -1194,6 +1328,100 @@ mod tests {
         settings.memory.embed_url = "http://127.0.0.1:1".into();
         settings.memory.profile_max_facts = 2;
         crate::calls::tests::gateway(crate::audit::Audit::memory(), settings)
+    }
+
+    #[tokio::test]
+    async fn every_fact_is_in_the_index_and_leaves_it_when_forgotten() {
+        // specs/027 research.md R6.
+        let gw = gw();
+        let ana = scope("ana");
+        let indexed = async || {
+            let mut b = gw.index.bodies("memory").await.unwrap();
+            b.sort_by(|x, y| x.0.cmp(&y.0));
+            b.into_iter()
+                .map(|(owner, _, fields, text)| (owner, fields["profile"] == true, text))
+                .collect::<Vec<_>>()
+        };
+        let a = call(
+            &gw,
+            &ana,
+            "ana-bot",
+            "remember",
+            &json!({"fact": "Ana lives in Tromsø", "profile": true}),
+        )
+        .await
+        .unwrap();
+        let id = a["id"].as_str().unwrap().to_string();
+        call(
+            &gw,
+            &scope("ben"),
+            "ben-bot",
+            "remember",
+            &json!({"fact": "Ben likes rye bread"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            indexed().await,
+            vec![
+                ("ana".to_string(), true, "Ana lives in Tromsø".to_string()),
+                ("ben".to_string(), false, "Ben likes rye bread".to_string()),
+            ]
+        );
+        // A restated fact replaces its item; the mark follows the fact.
+        call(
+            &gw,
+            &ana,
+            "ana-bot",
+            "remember",
+            &json!({"fact": "Ana lives in Tromsø."}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(indexed().await[0].2, "Ana lives in Tromsø.");
+        assert_eq!(
+            set_profile(&gw, "ana", &id, false).await.unwrap(),
+            Marked::Done
+        );
+        assert!(!indexed().await[0].1);
+        // Forgetting takes it out; forgetting everything, all of one person's.
+        assert!(forget(&gw, "ana", &id).await.unwrap());
+        assert_eq!(indexed().await.len(), 1);
+        assert!(!forget(&gw, "ana", &id).await.unwrap());
+        assert_eq!(forget_all(&gw, "ben").await.unwrap(), 1);
+        assert!(indexed().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_index_is_brought_in_step_with_the_facts() {
+        // Facts from before the index, an item with no fact behind it, and
+        // a fact whose item is stale.
+        let gw = gw();
+        let old = gw
+            .memory
+            .insert("ana", "ana-bot", "The bins go out on Tuesday", None)
+            .await
+            .unwrap();
+        let stale = gw
+            .memory
+            .insert("ana", "ana-bot", "The gate code is 1234", None)
+            .await
+            .unwrap();
+        assert_eq!(mirror_all(&gw).await.unwrap(), 2);
+        gw.memory
+            .update(&stale, "ana-bot", "The gate code is 9876", None)
+            .await
+            .unwrap();
+        gw.memory.forget(&["ana".to_string()], &old).await.unwrap();
+        assert_eq!(mirror_all(&gw).await.unwrap(), 2);
+        let b = gw.index.bodies("memory").await.unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            (b[0].1.as_str(), b[0].3.as_str()),
+            (stale.as_str(), "The gate code is 9876")
+        );
+        // In step: nothing to do.
+        assert_eq!(mirror_all(&gw).await.unwrap(), 0);
     }
 
     #[tokio::test]

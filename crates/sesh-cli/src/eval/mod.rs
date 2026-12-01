@@ -37,9 +37,9 @@ pub const EVAL_AGENT: &str = "eval";
 pub const EVAL_USER: &str = "sam";
 /// The eval agent's connectors: every connector, so each has
 /// its adversarial task (specs/013 R6), plus the approval-gated test one.
-pub const EVAL_CONNECTORS: [&str; 12] = [
+pub const EVAL_CONNECTORS: [&str; 13] = [
     "search", "geo", "testgate", "mail", "calendar", "contacts", "docs", "feeds", "memory",
-    "browser", "schedule", "task",
+    "library", "browser", "schedule", "task",
 ];
 const FAKES: &str = "http://fakes:8000";
 

@@ -29,7 +29,7 @@ The gateway's role reads and writes both tables; no other role does.
 | `starts`, `ends` | int | The passage's character range in the body. |
 | `text` | text | Untrusted. |
 | `tsv` | tsvector | Generated: `to_tsvector('simple', text)`. |
-| `embedding` | vector(*n*), null | *n* is the configured vector size. Null until the worker has embedded it. |
+| `embedding` | vector(*n*), null | *n* is the configured vector size; `sesh up` adds the column, so the schema names no size. Null until the worker has embedded it. |
 | `embed_model` | text, null | The model and size the vector came from. |
 
 Indexes: `gin (tsv)`; `hnsw (embedding vector_cosine_ops)`;
@@ -60,8 +60,7 @@ null.
 | --- | --- | --- |
 | `results` | 8 | at most 20 |
 | `candidates` | 30 | per list, and reranked |
-| `min_similarity` | memory's present value | for a meaning-only match; depends on the embedding model |
-| `restates_similarity` | 0.92 | memory's "restates an older fact"; depends on the embedding model |
+| `min_similarity` | 0.75 | for a meaning-only match; depends on the embedding model. Memory keeps its own two (`[gateway.memory] min_similarity` and `dedup_similarity`), which were settings already |
 | `dimensions` | none | the embedding model's vector size; required once `sesh-embed` is set |
 | `query_prefix`, `passage_prefix` | empty | text some embedding models expect before a question and a passage |
 | `rerank_ms` | 1500 | then the fused order |

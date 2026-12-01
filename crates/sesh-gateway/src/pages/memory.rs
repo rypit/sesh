@@ -49,11 +49,10 @@ pub(super) async fn memory_forget(
         return StatusCode::NOT_FOUND.into_response();
     }
     let n = if b["all"] == true {
-        gw.memory.forget_all(&owner).await
+        crate::connectors::memory::forget_all(&gw, &owner).await
     } else {
         let id = b["id"].as_str().unwrap_or("");
-        gw.memory
-            .forget(std::slice::from_ref(&owner), id)
+        crate::connectors::memory::forget(&gw, &owner, id)
             .await
             .map(u64::from)
     };
@@ -91,11 +90,7 @@ pub(super) async fn memory_profile(
     let (id, on) = (b["id"].as_str().unwrap_or(""), b["on"] != false);
     let set = &gw.settings.memory;
     use crate::connectors::memory::Marked;
-    match gw
-        .memory
-        .set_profile(&owner, id, on, set.profile_max_facts, set.profile_max_chars)
-        .await
-    {
+    match crate::connectors::memory::set_profile(&gw, &owner, id, on).await {
         Ok(Marked::Done) => {
             audit(
                 &gw,

@@ -119,6 +119,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
+    tokio::spawn(sesh_gateway::index::sweeper(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
     // specs/022: the scheduler starts every scheduled run.
     tokio::spawn(sesh_gateway::schedule::scheduler(gw.clone()));
@@ -208,6 +209,13 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         Some(url) if url.starts_with("postgres") => connectors::memory::Store::postgres(url),
         _ => connectors::memory::Store::memory(),
     };
+    // The index (specs/027) too.
+    let index = match env("SESH_APPROVALS_DATABASE_URL")
+        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
+    {
+        Some(url) if url.starts_with("postgres") => sesh_gateway::index::Index::postgres(url),
+        _ => sesh_gateway::index::Index::memory(),
+    };
     // Standing rules (specs/015) too.
     let rules = match env("SESH_APPROVALS_DATABASE_URL")
         .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
@@ -293,6 +301,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         refs: Default::default(),
         browser: Default::default(),
         memory,
+        index,
         rules,
         asked: tokio::sync::broadcast::channel(64).0,
         remembered: tokio::sync::broadcast::channel(64).0,

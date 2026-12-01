@@ -9,6 +9,7 @@ pub mod docs;
 pub mod feeds;
 pub mod geo;
 pub mod google;
+pub mod library;
 pub mod memory;
 pub mod schedule;
 pub mod search;
@@ -112,6 +113,12 @@ pub trait Connector: Send + Sync {
         Ok(())
     }
 
+    /// A note for a successful call's audit entry, from its result: a
+    /// count, never content.
+    fn audit_note(&self, _method: &str, _result: &Value) -> Option<String> {
+        None
+    }
+
     /// Whether a call reaches an owner's own data; its audit entry then
     /// names the owner.
     fn reaches_owner_data(&self) -> bool {
@@ -128,6 +135,7 @@ static REGISTRY: &[&dyn Connector] = &[
     &feeds::Feeds,
     &crate::browser::Browser,
     &memory::Memory,
+    &library::Library,
     &schedule::ScheduleConnector,
     &task::TaskConnector,
     &TestConnectors,
@@ -831,7 +839,7 @@ mod registry_tests {
         for owner in ["mail", "calendar", "contacts", "docs", "feeds"] {
             assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");
         }
-        for not in ["search", "geo", "browser", "memory", "testgate"] {
+        for not in ["search", "geo", "browser", "memory", "library", "testgate"] {
             assert!(!of(not).unwrap().reaches_owner_data(), "{not}");
         }
     }

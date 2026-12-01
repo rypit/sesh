@@ -128,6 +128,12 @@ pub enum Content<'a> {
 pub struct Untrusted(String);
 
 impl Untrusted {
+    /// Text the gateway stored for a person (the index's titles and
+    /// passages): as much data as a model's reply is.
+    pub(crate) fn of(text: String) -> Self {
+        Untrusted(text)
+    }
+
     pub fn as_data(&self) -> &str {
         &self.0
     }
