@@ -31,13 +31,17 @@
 
 ## Notes
 
-- Decided on 2026-12-01: a scheduled run may make any change, asking
-  as a chat does; every schedule ends within 90 days, with an offer to
-  extend a week before.
-  Results are read in the inbox and also posted into an Open WebUI
-  chat per schedule. Quiet hours, set by each person for themselves,
-  hold a scheduled run's notifications, approval requests included,
-  unless the person marked that schedule to ignore them.
+- Decided on 2026-12-01:
+  - a scheduled run may make any change, asking as a chat does;
+  - every schedule ends within 90 days, with an offer to extend a week
+    before;
+  - the chat is the surface for everything a schedule produces: one
+    Open WebUI chat per schedule, and no separate inbox;
+  - quiet hours, set by each person for themselves, hold a scheduled
+    run's notifications, approval requests included, unless the person
+    marked that schedule to ignore them.
+- Open risk for the plan: whether the gateway can write into Open
+  WebUI's chats with the pinned version (Assumptions).
 - sesh's own components (the `schedule` connector, ntfy, the approvals
   listener, `sesh` commands) are named, as earlier specs name them.
 - SC-009 depends on the real-model run in issue #70.
