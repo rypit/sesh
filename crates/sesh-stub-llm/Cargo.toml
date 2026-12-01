@@ -14,5 +14,8 @@ sha2.workspace = true
 url.workspace = true
 tiny_http.workspace = true
 
+[dev-dependencies]
+sesh-core.workspace = true
+
 [lints]
 workspace = true

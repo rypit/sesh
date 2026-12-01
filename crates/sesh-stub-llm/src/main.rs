@@ -308,6 +308,33 @@ fn scripted(req: &Value, script: &str) -> Option<Value> {
     Some(msg)
 }
 
+/// `[agent:whoami]`: what the gateway's identity block told the model
+/// (specs/023 contracts/identity-block.md): the name, the owner, the kind
+/// of turn and the time, read from the system text and from nowhere else.
+fn whoami(messages: &[Value]) -> String {
+    let system: String = messages
+        .iter()
+        .filter(|m| m["role"] == "system")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let line = |start: &str| system.lines().find(|l| l.starts_with(start));
+    let who = line("You are ").and_then(|l| {
+        let rest = l.strip_prefix("You are ")?;
+        let (name, rest) =
+            rest.split_once(", a personal assistant running in sesh. You work for ")?;
+        let (owner, _) = rest.split_once(", and only for ")?;
+        Some((name, owner))
+    });
+    let kind = line("This is a live chat").or_else(|| line("This is a scheduled run"));
+    match (who, kind, line("Now: ")) {
+        (Some((name, owner)), Some(kind), Some(now)) => {
+            format!("I am {name}, {owner}'s assistant. {kind} {now}")
+        }
+        _ => "I wasn't told who I am.".to_string(),
+    }
+}
+
 /// The agent runtime's scripted chat (specs/009 contracts/stub-script.md).
 /// The tool is whichever offered tool's name ends in `execute`, so the
 /// runtime's prefix for MCP tools doesn't matter.
@@ -337,6 +364,9 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         }
         return execute.map(|_| say("stub reply"));
     };
+    if step == "whoami" {
+        return Some(say(&whoami(messages)));
+    }
     let result = messages[at + 1..]
         .iter()
         .rev()
@@ -1272,6 +1302,65 @@ mod tests {
         let (m, finish) = message(&runtime_request(Value::from(msgs)), true, Some("agent"));
         assert_eq!(finish, "stop");
         assert_eq!(m["content"], "Forecast: fake forecast 21");
+    }
+
+    #[test]
+    fn whoami_answers_from_the_gateways_block() {
+        // specs/023 T013: the stack tests see the block through this reply.
+        let agent = sesh_core::Agent {
+            name: "ana-main".into(),
+            token_sha256: "0".repeat(64),
+            connectors: vec!["mail".into()],
+            owner: "ana".into(),
+            runtime: None,
+            display_name: None,
+            persona: None,
+        };
+        let ana = sesh_core::User {
+            name: "ana".into(),
+            topic: "t".into(),
+            email: None,
+            webui_id: None,
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
+        };
+        use sesh_core::identity::{Kind, block};
+        let chat = block(&agent, &ana, 1_796_130_300, Some("Europe/Oslo"), Kind::Chat);
+        let r = runtime_request(json!([
+            {"role": "system", "content": chat},
+            {"role": "user", "content": "[agent:whoami]"}]));
+        let (m, finish) = message(&r, true, Some("agent"));
+        assert_eq!(finish, "stop");
+        assert_eq!(
+            m["content"],
+            "I am sesh, ana's assistant. This is a live chat with ana. Now: Tuesday 1 December 2026, 14:05 (Europe/Oslo)."
+        );
+        // A scheduled run, with the schedule's own text after the block,
+        // and a named agent.
+        let named = sesh_core::Agent {
+            display_name: Some("max".into()),
+            ..agent
+        };
+        let run = block(&named, &ana, 1_796_130_300, None, Kind::ScheduledRun);
+        let r = runtime_request(json!([
+            {"role": "system", "content": format!("{run}\n\nThis is a scheduled request your owner set up")},
+            {"role": "user", "content": "[agent:whoami] say who you are"}]));
+        let (m, _) = message(&r, true, Some("agent"));
+        let text = m["content"].as_str().unwrap();
+        assert!(
+            text.starts_with(
+                "I am max, ana's assistant. This is a scheduled run. Nobody is in the chat. Now: "
+            ),
+            "{text}"
+        );
+        // No block: it says so, and never guesses.
+        let r = runtime_request(json!([{"role": "user", "content": "[agent:whoami]"}]));
+        assert_eq!(
+            message(&r, true, Some("agent")).0["content"],
+            "I wasn't told who I am."
+        );
     }
 
     #[test]

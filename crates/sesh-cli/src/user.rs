@@ -166,9 +166,98 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
                 }
                 (None, _) => format!("not linked (`sesh user link {} --email …`)", u.name),
             };
-            format!("{}  {}  {link}", u.name, u.topic)
+            format!("{}  {}  {link}{}", u.name, u.topic, settings_text(u))
         })
         .collect())
+}
+
+/// A user's own settings as `sesh user list` shows them (specs/023), or
+/// nothing when none is set.
+fn settings_text(u: &sesh_core::User) -> String {
+    let mut parts = vec![];
+    if let Some(h) = &u.home {
+        parts.push(format!("home {h}"));
+    }
+    if let Some(l) = &u.language {
+        parts.push(format!("replies in {l}"));
+    }
+    if let Some(x) = u.units {
+        parts.push(format!("units {}", x.as_str()));
+    }
+    if let Some(x) = u.dates {
+        parts.push(format!("dates {}", x.as_str()));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("  {}", parts.join(", "))
+    }
+}
+
+/// What `sesh user set` changes (specs/023 contracts/pages-and-cli.md).
+/// For each: `None` leaves it, `Some(None)` clears it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settings {
+    pub home: Option<Option<String>>,
+    pub language: Option<Option<String>>,
+    pub units: Option<Option<sesh_core::Units>>,
+    pub dates: Option<Option<sesh_core::Dates>>,
+}
+
+/// A value, or the flag that clears it.
+pub fn option<T>(value: Option<T>, clear: bool) -> Option<Option<T>> {
+    if clear { Some(None) } else { value.map(Some) }
+}
+
+pub fn parse_units(s: &str) -> std::result::Result<sesh_core::Units, String> {
+    match s {
+        "metric" => Ok(sesh_core::Units::Metric),
+        "imperial" => Ok(sesh_core::Units::Imperial),
+        _ => Err("units are metric or imperial".into()),
+    }
+}
+
+pub fn parse_dates(s: &str) -> std::result::Result<sesh_core::Dates, String> {
+    match s {
+        "dmy" => Ok(sesh_core::Dates::Dmy),
+        "mdy" => Ok(sesh_core::Dates::Mdy),
+        "ymd" => Ok(sesh_core::Dates::Ymd),
+        _ => Err("dates are dmy, mdy or ymd".into()),
+    }
+}
+
+/// Sets or clears what describes a user to their agents. Their topic,
+/// email and account link are untouched; a value that breaks its rule is
+/// refused and nothing is written.
+pub fn set(dir: &Path, name: &str, change: &Settings) -> Result<String> {
+    if *change == Settings::default() {
+        bail!(
+            "nothing to change: give --home, --language, --units or --dates (or --no-… to clear one)"
+        );
+    }
+    let mut users = load(dir)?;
+    let Some(u) = users.users.iter_mut().find(|u| u.name == name) else {
+        bail!("no user named {name}");
+    };
+    if let Some(v) = &change.home {
+        u.home = v.clone();
+    }
+    if let Some(v) = &change.language {
+        u.language = v.clone();
+    }
+    if let Some(v) = change.units {
+        u.units = v;
+    }
+    if let Some(v) = change.dates {
+        u.dates = v;
+    }
+    let shown = settings_text(u);
+    users.save(&gateway_dir(dir))?;
+    Ok(if shown.is_empty() {
+        format!("{name}: every setting is at its default. Run `sesh up` to apply it.")
+    } else {
+        format!("{name}:{shown}. Run `sesh up` to apply it.")
+    })
 }
 
 #[cfg(test)]
@@ -180,6 +269,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         crate::secrets::ensure_private_dir(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn set_changes_only_what_describes_the_person() {
+        // specs/023 US4 scenarios 3 and 4.
+        let d = tempdir("set");
+        add(&d, "ana", Some("ana@example.org")).unwrap();
+        let before = load(&d).unwrap().users[0].clone();
+        let all = Settings {
+            home: Some(Some("Tromsø".into())),
+            language: Some(Some("Norwegian".into())),
+            units: Some(Some(sesh_core::Units::Imperial)),
+            dates: Some(Some(sesh_core::Dates::Ymd)),
+        };
+        let out = set(&d, "ana", &all).unwrap();
+        assert!(
+            out.contains("home Tromsø, replies in Norwegian, units imperial, dates ymd"),
+            "{out}"
+        );
+        let u = load(&d).unwrap().users[0].clone();
+        assert_eq!(
+            (&u.name, &u.topic, &u.email, &u.webui_id),
+            (&before.name, &before.topic, &before.email, &before.webui_id)
+        );
+        assert_eq!(u.home.as_deref(), Some("Tromsø"));
+        assert!(
+            list(&d).unwrap()[0]
+                .ends_with("home Tromsø, replies in Norwegian, units imperial, dates ymd")
+        );
+        // One cleared, the rest left.
+        let clear_home = Settings {
+            home: Some(None),
+            ..Settings::default()
+        };
+        set(&d, "ana", &clear_home).unwrap();
+        let u = load(&d).unwrap().users[0].clone();
+        assert_eq!((u.home, u.language.as_deref()), (None, Some("Norwegian")));
+        // All cleared: the file is as it was.
+        let none = Settings {
+            home: Some(None),
+            language: Some(None),
+            units: Some(None),
+            dates: Some(None),
+        };
+        assert!(set(&d, "ana", &none).unwrap().contains("default"));
+        assert_eq!(load(&d).unwrap().users[0], before);
+        // A refused value names the rule and changes nothing.
+        let long = Settings {
+            home: Some(Some("h".repeat(81))),
+            ..Settings::default()
+        };
+        let e = set(&d, "ana", &long).unwrap_err().to_string();
+        assert!(e.contains("home place must be 1-80"), "{e}");
+        let pad = Settings {
+            language: Some(Some(" nb".into())),
+            ..Settings::default()
+        };
+        assert!(
+            set(&d, "ana", &pad)
+                .unwrap_err()
+                .to_string()
+                .contains("language must be 1-40")
+        );
+        assert_eq!(load(&d).unwrap().users[0], before);
+        assert!(
+            set(&d, "zed", &all)
+                .unwrap_err()
+                .to_string()
+                .contains("no user named zed")
+        );
+        assert!(
+            set(&d, "ana", &Settings::default())
+                .unwrap_err()
+                .to_string()
+                .contains("nothing to change")
+        );
+        assert!(parse_units("furlongs").is_err() && parse_dates("dym").is_err());
+        assert_eq!(parse_units("imperial"), Ok(sesh_core::Units::Imperial));
+        assert_eq!(parse_dates("mdy"), Ok(sesh_core::Dates::Mdy));
+        assert_eq!(option(Some(1), true), Some(None));
+        assert_eq!(option(Some(1), false), Some(Some(1)));
+        assert_eq!(option::<u8>(None, false), None);
     }
 
     #[test]
