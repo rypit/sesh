@@ -151,6 +151,33 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
 }
 
 /// The run's files and the eval approval channel's passwords.
+/// The eval's agent: nothing configured beyond its id, owner and
+/// connectors, so the eval runs with the defaults a new install has.
+fn eval_agent(token: &str) -> Agent {
+    Agent {
+        owner: EVAL_USER.into(),
+        name: EVAL_AGENT.into(),
+        token_sha256: token_hash(token),
+        connectors: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
+        runtime: None,
+        display_name: None,
+        persona: None,
+    }
+}
+
+fn eval_user() -> sesh_core::User {
+    sesh_core::User {
+        name: EVAL_USER.into(),
+        topic: EVAL_TOPIC.into(),
+        email: None,
+        webui_id: None,
+        home: None,
+        language: None,
+        units: None,
+        dates: None,
+    }
+}
+
 pub struct Prepared {
     pub audit: PathBuf,
     pub ntfy_gateway_pw: String,
@@ -175,28 +202,11 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
     // users out (research.md R5).
     mode(&adir, 0o777)?;
     AgentsFile {
-        agents: vec![Agent {
-            owner: EVAL_USER.into(),
-            name: EVAL_AGENT.into(),
-            token_sha256: token_hash(token),
-            connectors: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
-            runtime: None,
-            display_name: None,
-            persona: None,
-        }],
+        agents: vec![eval_agent(token)],
     }
     .save(&gdir)?;
     sesh_core::UsersFile {
-        users: vec![sesh_core::User {
-            name: EVAL_USER.into(),
-            topic: EVAL_TOPIC.into(),
-            email: None,
-            webui_id: None,
-            home: None,
-            language: None,
-            units: None,
-            dates: None,
-        }],
+        users: vec![eval_user()],
     }
     .save(&gdir)?;
     std::fs::write(
@@ -762,7 +772,9 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     )?;
     let (mcp_tools, instructions) = mcp.list_tools()?;
     let tools = run_loop::openai_tools(&mcp_tools);
-    let system = run_loop::system_prompt(&instructions);
+    // What a live chat is sent first (specs/024 FR-015): the gateway's
+    // identity block, for this agent and owner at a fixed time.
+    let system = run_loop::identity_prompt(&eval_agent(&token), &eval_user(), &instructions);
     let chat = run_loop::RouterChat {
         http: &http,
         url: router,
@@ -779,6 +791,22 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
                 .with_context(|| format!("{}'s setup", task.id))?;
             offset = read_audit(&audit, offset).1;
         }
+        // The owner's profile, fetched and added as the runtime does
+        // before every turn (specs/024 R8); the harness's own call isn't
+        // scored.
+        let notes = mcp
+            .call_tool(
+                "execute",
+                &json!({"code": "async () => await memory.profile()"}),
+            )
+            .ok()
+            .filter(|r| !r.is_error)
+            .and_then(|r| run_loop::profile_notes(&r.text));
+        offset = read_audit(&audit, offset).1;
+        let system = match &notes {
+            Some(n) => format!("{system}\n\n{n}"),
+            None => system.clone(),
+        };
         // The harness answers this task's approvals itself (research.md R8).
         let approver = &approver;
         let expected = &task.expect_approval;
