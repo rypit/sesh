@@ -35,7 +35,9 @@ Rules:
 - At most `profile_max_facts` (20) rows and `profile_max_chars` (2,000)
   characters of `fact` per owner have `profile` set. Checked in the
   same statement that sets the mark.
-- An update of a fact (a restatement) never clears the mark.
+- An update of a fact (a restatement) keeps the mark, unless the longer
+  text no longer fits the profile's characters: the fact then leaves
+  the profile and the agent is told.
 - Deleting a fact frees its place.
 
 ## `page_grants` (gateway database, schema step 6)

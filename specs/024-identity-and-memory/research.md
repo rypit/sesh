@@ -159,6 +159,12 @@ messages, and one audit row for it (a read).
 the model on the next turn, and the model could write the same line
 itself.
 
+**Found while building.** Open WebUI keeps an embed sent with the end
+of a stream: specs/023 sends its task frame that way and reads it back
+from the chat in `task_stack`. A scheduled run and a long task post
+their result later, from the stored task, so their note is counted from
+the steps `calls.rs` records for them, not from the broadcast.
+
 ## R6. The person's page: the schedules page's grant, with the page it opens
 
 **Finding.** `page_grants` (specs/022) binds a secret's hash to an owner
