@@ -47,7 +47,8 @@ waits in the middle for the person.
 6. **The gateway writes the status line** of a result from its steps,
    never from the agent's reply: nothing changed, prepared, submitted or
    confirmed. "Confirmed" is said only for a method its connector
-   declares (`Connector::confirms()`), whose reply shows the change took
+   lists (`connectors::CONFIRMS`, where every change is on one side or
+   the other), whose reply shows the change took
    effect. A browser form submit is never confirmed.
 
 ## Alternatives

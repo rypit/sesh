@@ -131,6 +131,41 @@ static REGISTRY: &[&dyn Connector] = &[
     &TestConnectors,
 ];
 
+/// Every change, and whether its successful reply shows that it took
+/// effect (specs/023 FR-021, ADR 0030). A task's status line says
+/// "Confirmed" only for a `true` here; every other change that ran is
+/// "Submitted".
+pub const CONFIRMS: &[(&str, &str, bool)] = &[
+    // Gmail and Calendar answer with the id of what now exists.
+    ("mail", "draft", true),
+    ("mail", "send", true),
+    ("calendar", "create", true),
+    // Paperless takes the file and files it later.
+    ("docs", "upload", false),
+    // Miniflux answers with the new feed's id.
+    ("feeds", "add", true),
+    // The gateway can't tell what a web page's answer means.
+    ("browser", "open", false),
+    ("browser", "click", false),
+    ("browser", "type", false),
+    ("browser", "login", false),
+    ("browser", "upload", false),
+    // The gateway's own records.
+    ("memory", "remember", true),
+    ("memory", "forget", true),
+    ("schedule", "propose", true),
+    ("schedule", "cancel", true),
+    ("schedule", "nothing", true),
+    ("testgate", "act", true),
+];
+
+/// Whether a successful `connector.method` reply confirms the change.
+pub fn confirms(connector: &str, method: &str) -> bool {
+    CONFIRMS
+        .iter()
+        .any(|(c, m, yes)| *c == connector && *m == method && *yes)
+}
+
 /// What `connector.method` does, if the gateway offers it.
 pub fn effect(connector: &str, method: &str) -> Option<Effect> {
     of(connector)?
@@ -705,6 +740,37 @@ mod registry_tests {
         assert_eq!(effect("search", "web"), Some(Effect::Read));
         assert_eq!(effect("browser", "open"), Some(Effect::Change));
         assert_eq!(effect("nope", "x"), None);
+    }
+
+    #[test]
+    fn every_change_says_whether_its_reply_confirms_it() {
+        // specs/023 FR-021, ADR 0030: nothing is "confirmed" by default,
+        // and a new change must be put on one side knowingly.
+        let mut missing = vec![];
+        for c in REGISTRY {
+            for (d, m, e) in c.effects() {
+                let n = CONFIRMS
+                    .iter()
+                    .filter(|(cd, cm, _)| cd == d && cm == m)
+                    .count();
+                if *e == Effect::Change && n != 1 {
+                    missing.push(format!("{d}.{m}"));
+                }
+                assert!(*e == Effect::Change || n == 0, "{d}.{m} is a read");
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "not in CONFIRMS exactly once: {missing:?}"
+        );
+        for (d, m, _) in CONFIRMS {
+            assert_eq!(effect(d, m), Some(Effect::Change), "{d}.{m}");
+        }
+        assert!(confirms("mail", "send") && confirms("calendar", "create"));
+        // The gateway can't tell what a web page's answer means.
+        assert!(CONFIRMS.iter().all(|(d, _, yes)| *d != "browser" || !yes));
+        assert!(!confirms("browser", "click") && !confirms("nope", "x"));
+        assert!(!confirms("search", "web"), "a read confirms nothing");
     }
 
     #[test]

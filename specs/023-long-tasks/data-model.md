@@ -48,7 +48,7 @@ State transitions:
 | `connector`, `method` | text | |
 | `effect` | text | `read` or `change` |
 | `outcome` | text | `ok`, `refused`, `pending`, `approved`, `denied`, `expired`, `error`, `repeated` |
-| `confirmed` | boolean | the method is in `Connector::confirms()` and the reply succeeded |
+| `confirmed` | boolean | the method is in `connectors::CONFIRMS` and the reply succeeded |
 | `digest` | text | of method and arguments, for changes; `''` for reads |
 | `summary` | text | at most 500 characters of the result's text; content |
 

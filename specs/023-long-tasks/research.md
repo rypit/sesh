@@ -96,13 +96,13 @@ Nothing here was tested on a real model (issue #70).
 
 ## R7. "Confirmed"
 
-- **Decision**: `Connector::confirms()` lists the methods whose
-  successful reply shows the change took effect. Proposed: `mail.send`
-  (Gmail returns the sent message's id), `calendar.create` (the event's
-  id), `feeds` changes, `memory` changes, `docs` changes, `schedule`
-  changes. Not `browser.*` and not `terminal`. A test fails a connector
-  method that is a change and is in neither list knowingly (each change
-  is listed as confirming or not).
+- **Decision**: one table, `connectors::CONFIRMS`, holds every change
+  with whether its successful reply shows the change took effect. Yes:
+  `mail.draft`, `mail.send`, `calendar.create` (Google answers with the
+  id of what now exists), `feeds.add`, and the gateway's own records
+  (`memory`, `schedule`). No: every `browser` method, and `docs.upload`
+  (Paperless takes the file and files it later). A test fails a change
+  that isn't in the table exactly once.
 - **Status line**: from the task's steps: no change ran: "Finished,
   nothing was changed", or "Prepared" if a change is pending or was
   refused; changes ran: "Submitted" or "Confirmed" for each, named with

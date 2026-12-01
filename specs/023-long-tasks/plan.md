@@ -79,7 +79,7 @@ crates/sesh-core/src/lib.rs            CONNECTOR_NAMES, SCHEMA_VERSION 5, TaskSe
 deploy/postgres/gateway.sql, steps/5.sql
 crates/sesh-gateway/src/
 ├── connectors/task.rs                 the connector
-├── connectors/mod.rs                  Connector::confirms(), registry
+├── connectors/mod.rs                  connectors::CONFIRMS, registry
 ├── task/mod.rs                        pieces, resuming, the status line
 ├── task/store.rs                      long_tasks and task_steps (memory, Postgres)
 ├── schedule/mod.rs                    tick also takes due tasks
