@@ -60,6 +60,8 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules/{grant}/state", post(schedules_state))
         .route("/schedules/{grant}/act", post(schedules_person_act))
         .route("/schedules/{grant}/settings", post(schedules_settings))
+        // specs/023: the card of a task that waits for a site login.
+        .route("/task-login/{grant}/{task}", get(task_login_frame))
         .route("/form/{id}", get(form_page).post(form_submit))
         .route(
             "/google/start/{id}",

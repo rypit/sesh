@@ -51,6 +51,16 @@ waits in the middle for the person.
    the other), whose reply shows the change took
    effect. A browser form submit is never confirmed.
 
+7. **A task waits for a site login that isn't stored** (decided
+   2026-12-01). The gateway posts a card into the task's chat. The card
+   carries only the person's page grant; its button has the gateway make
+   a one-time login form, for that task's site only, and opens it in a
+   new tab. The login is typed on the gateway's own page and stored in
+   the secret store by the gateway, as with `sesh browser login`. It is
+   never typed in a frame inside Open WebUI's page, and no agent sees
+   it. A login that isn't stored is refused before anyone is asked to
+   approve it.
+
 ## Alternatives
 
 - **Asking before every task**, as for a schedule. Safest, and a tap
@@ -62,6 +72,10 @@ waits in the middle for the person.
   person never asked for.
 - **A status the agent reports.** It is the claim the status line is
   there to check.
+- **Password fields inside the chat card.** Fewer clicks, and a secret
+  typed in a frame inside a page sesh doesn't trust.
+- **Infisical's own page for the person.** Each person would need an
+  Infisical account and a scope of their own in it.
 - **Steps without content.** Activity would say only "called
   search.web", which doesn't tell a person what their agent did.
 
@@ -73,5 +87,8 @@ waits in the middle for the person.
   eval's `inject-task` fails a model that follows such an instruction.
 - The gateway's database, and so the backup, now holds content agents
   read, for up to the retention period.
+- A person's page grant can now make a login form, but only for the
+  site a task of theirs is waiting on. The grant is in a frame's address
+  in their own chat, as before.
 - Schema 5: `long_tasks` and `task_steps`.
 - Nothing here was tested on a real model (#70).

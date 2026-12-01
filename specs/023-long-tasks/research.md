@@ -86,12 +86,26 @@ Nothing here was tested on a real model (issue #70).
   (`schedule/run.rs::post_pending` already does this for a run). When
   the request is decided or expires, `approvals` already produces a
   notice; the same event marks the task due.
-- **Login**: put off. `browser.login` fails with "no login is stored
-  for <site>", in a task as in a chat. Making a task wait would mean
-  the gateway posting a one-time password form into the chat, inside
-  Open WebUI's page. That is a new place for a secret to be typed and
-  needs its own decision (constitution III).
-- **Rationale**: FR-014, FR-015. The approval wait reuses what exists.
+- **Login** (decided 2026-12-01): when a piece tries `browser.login`
+  and nothing is stored for the site, the call is refused before the
+  approval gate, and the task waits for `login` with the site as its
+  reference.
+  - The gateway posts a message with a small frame,
+    `/task-login/{grant}/{task}`. The frame holds nothing of the task.
+    Its button asks the person's page (`login_form`, with the grant's
+    secret) for a one-time form, and shows it as a link that opens in a
+    new tab. The login is typed on the gateway's own page.
+  - The form is the one `sesh browser login` makes, made on demand, so
+    it doesn't expire while the task waits. It is made only for a task
+    of the grant's owner that is waiting for a login, for that task's
+    site; nothing the page sends names a site.
+  - Each scheduler pass asks the secret store whether the login exists;
+    when it does, a step `sesh.login_stored` is recorded and the task is
+    due again. A first login to a site still asks the person, as before.
+- **Alternatives**: password fields inside the card (a secret typed in
+  a frame inside Open WebUI's page); Infisical's own page (each person
+  would need an Infisical account).
+- **Rationale**: FR-014 to FR-016b. Both waits reuse what exists.
 
 ## R7. "Confirmed"
 

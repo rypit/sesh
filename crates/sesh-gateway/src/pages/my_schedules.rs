@@ -68,6 +68,36 @@ pub(super) async fn schedules_frame(Path(_grant): Path<String>) -> Response {
     (headers(&nonce, true), Html(html)).into_response()
 }
 
+/// `GET /task-login/{grant}/{task}`: the card under the message of a
+/// task that waits for a site login (specs/023 R6). It holds nothing of
+/// the task. Its button asks, with the grant's secret from the frame's
+/// own address, for a one-time form, and then offers it as a link that
+/// opens outside the chat's page: the login is typed on the gateway's
+/// own page, never in a frame.
+pub(super) async fn task_login_frame(Path((_grant, _task)): Path<(String, String)>) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>A login is needed</title><style>body{{font:14px system-ui;margin:8px}}button{{font-size:14px;padding:5px 12px}}\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}a{{color:#9cf}}}}</style>\
+<button id=add>Add the login</button> <span id=out></span>\
+<script nonce={nonce}>{LOGIN_JS}</script>"
+    );
+    (headers(&nonce, true), Html(html)).into_response()
+}
+
+const LOGIN_JS: &str = r#"const parts = location.pathname.split("/"), task = parts.pop(), grant = parts.pop();
+document.getElementById("add").addEventListener("click", async () => {
+  const out = document.getElementById("out");
+  const r = await fetch("/schedules/" + grant + "/act", {method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({secret: location.hash.slice(1), task, action: "login_form"})});
+  const t = await r.json().catch(() => ({}));
+  if (r.status !== 200 || !t.url) { out.textContent = t.message || ("Error " + r.status); return; }
+  const a = document.createElement("a");
+  a.href = t.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the one-time login form";
+  out.replaceChildren(a);
+});"#;
+
 const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
 async function post(path, body) {
   const r = await fetch(base + path, {method: "POST", headers: {"content-type": "application/json"},
@@ -79,7 +109,12 @@ function wire() {
     b.addEventListener("click", async () => {
       for (const x of document.querySelectorAll("button")) x.disabled = true;
       const [s, t] = await post("/act", {schedule: b.dataset.id, task: b.dataset.id, action: b.dataset.act});
-      document.getElementById("result").textContent = t.message || ("Error " + s);
+      const result = document.getElementById("result");
+      if (t.url) {
+        const a = document.createElement("a");
+        a.href = t.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the one-time login form";
+        result.replaceChildren(a);
+      } else result.textContent = t.message || ("Error " + s);
       load();
     });
   const save = document.getElementById("save");
@@ -240,7 +275,11 @@ async fn task_html(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
             "Waiting for your approval since {}. Decide on the card in the chat, or from the notification",
             escape(&local(t.waiting_since.unwrap_or(t.created_at)))
         ),
-        (Task::Waiting, _) => "Waiting for you".to_string(),
+        (Task::Waiting, _) => format!(
+            "Waiting for a login for {} since {}. Add it below; your agent never sees it",
+            escape(&t.waiting_ref),
+            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
+        ),
         (Task::Done, _) => "Finished".to_string(),
         (Task::Failed, _) => "Stopped: it failed".to_string(),
         (Task::Cancelled, _) => match t.ended_by.as_str() {
@@ -251,7 +290,9 @@ async fn task_html(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
     };
     let (headline, _) = crate::task::status(&steps);
     let list: String = steps.iter().map(step_html).collect();
-    let buttons = if t.state.live() {
+    let buttons = if t.waiting_for == "login" {
+        button("login_form", &t.id, "Add the login") + &button("cancel_task", &t.id, "Cancel")
+    } else if t.state.live() {
         button("cancel_task", &t.id, "Cancel")
     } else {
         button("delete_task", &t.id, "Delete this record")
@@ -301,9 +342,35 @@ async fn activity_html(gw: &Gateway, owner: &str) -> String {
     html
 }
 
-/// `cancel_task` or `delete_task` on one of the owner's long tasks.
+/// `cancel_task`, `delete_task` or `login_form` on one of the owner's
+/// long tasks.
 async fn task_act(gw: &Gateway, owner: &str, id: &str, action: &str) -> Response {
     use crate::task::store::TaskError;
+    if action == "login_form" {
+        // A one-time form for the site this task waits on. The site is
+        // the task's own, never one the page sends.
+        let t = match gw.tasks.get(owner, id).await {
+            Ok(t) => t,
+            Err(TaskError::NotFound) => return msg(StatusCode::NOT_FOUND, "no such task"),
+            Err(_) => return msg(StatusCode::SERVICE_UNAVAILABLE, "Tasks are unavailable."),
+        };
+        if t.waiting_for != "login" {
+            return msg(StatusCode::CONFLICT, "This task isn't waiting for a login.");
+        }
+        let Some(url) = super::credentials::site_login_form(gw, owner, &t.waiting_ref).await else {
+            return msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable.");
+        };
+        audit(
+            gw,
+            &t.agent,
+            Some("browser"),
+            None,
+            "allowed",
+            format!("browser.login_form {owner} {}, by its owner", t.waiting_ref),
+        )
+        .await;
+        return Json(json!({"url": url})).into_response();
+    }
     let done = match action {
         "cancel_task" => crate::task::cancel(gw, owner, id, "person")
             .await
@@ -408,7 +475,7 @@ pub(super) async fn schedules_person_act(
         b["action"].as_str().unwrap_or(""),
     );
     // specs/023: the person's own long tasks, by the same grant.
-    if matches!(action, "cancel_task" | "delete_task") {
+    if matches!(action, "cancel_task" | "delete_task" | "login_form") {
         return task_act(&gw, &owner, b["task"].as_str().unwrap_or(""), action).await;
     }
     let now = approvals::now();

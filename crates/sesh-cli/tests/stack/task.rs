@@ -75,7 +75,7 @@ pub(crate) fn task_stack() {
     stack.sesh_ok(&["user", "add", "sam"]);
     stack.sesh_ok(&["user", "add", "ben"]);
     for (agent, connectors, owner) in [
-        (RT_AGENT, "search,geo,task,testgate", "sam"),
+        (RT_AGENT, "search,geo,task,testgate,browser", "sam"),
         (BEN_AGENT, "search,task", "ben"),
     ] {
         stack.sesh_ok(&[
@@ -312,6 +312,95 @@ pub(crate) fn task_stack() {
         "1",
         "the withdrawn request never ran: {}",
         rows()
+    );
+
+    // FR-016: a task that needs a site login nobody stored. It waits; a
+    // card in the chat opens the gateway's own one-time form; once the
+    // login is stored the task carries on, and the agent never sees it.
+    let notes = stack.notifications().len();
+    webui_chat(sam, RT_AGENT, "[agent:task-login-start] my bank page");
+    wait_until(180, "the task waits for a login", || {
+        !tasks_in(&stack, "sam", "waiting (login)").is_empty()
+    });
+    let waiting = tasks_in(&stack, "sam", "waiting (login)").remove(0);
+    assert!(
+        stack.sites_seen().is_empty(),
+        "nothing was typed into the site"
+    );
+    let msgs = main_chat(sam, RT_AGENT);
+    let (said, embeds) = msgs
+        .iter()
+        .rev()
+        .find(|(m, _)| m.contains("needs a login for fake-bank.test"))
+        .expect("the chat says a login is needed")
+        .clone();
+    assert!(said.starts_with("**sesh** · Statement"), "{said}");
+    let frame = embeds
+        .iter()
+        .find(|e| e.contains("/task-login/"))
+        .unwrap_or_else(|| panic!("no login card: {embeds:?}"));
+    wait_until(15, "the notification that sam is needed", || {
+        stack.notifications()[notes..]
+            .iter()
+            .any(|n| n["title"] == "Your agent needs you")
+    });
+    assert!(
+        !stack.notifications()[notes..]
+            .iter()
+            .any(|n| n.to_string().contains("fake-bank")),
+        "no site name in a notification"
+    );
+    // The card's button, as its script does it: sam's grant, the task.
+    let (path, grant_secret) = frame.split_once('#').unwrap();
+    let mut parts = path.rsplit('/');
+    let (task_id, grant) = (parts.next().unwrap(), parts.next().unwrap());
+    assert_eq!(task_id, waiting);
+    let (s, v) = call(
+        "POST",
+        &format!("http://127.0.0.1:7002/schedules/{grant}/act"),
+        None,
+        Some(json!({"secret": grant_secret, "task": task_id, "action": "login_form"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let link = v["url"].as_str().unwrap().to_string();
+    // Sam types the login on the gateway's own form.
+    let (form, form_secret) = link.split_once('#').unwrap();
+    let login = json!({"username": "ana@example.org", "password": "hunter2-x", "totp": ""});
+    let (s, b) = call(
+        "POST",
+        form,
+        None,
+        Some(json!({"secret": form_secret, "value": login.to_string()})),
+    );
+    assert_eq!(s, 200, "{b}");
+    // Stored: the task carries on. A first login to a site still asks.
+    wait_until(180, "the login asks sam, the first time", || {
+        !tasks_in(&stack, "sam", "waiting (approval)").is_empty()
+    });
+    stack.approve_newest();
+    wait_until(240, "the task finishes after the login", || {
+        results(sam, "Statement", "Submitted") == 1
+    });
+    let msgs = main_chat(sam, RT_AGENT);
+    let done = &msgs.last().unwrap().0;
+    assert!(
+        done.contains("browser.login (submitted)") && done.contains("Your account"),
+        "{done}"
+    );
+    let seen = stack.sites_seen();
+    assert_eq!(seen.len(), 1, "one login at the site: {seen:?}");
+    assert_eq!(seen[0]["password_matched"], true, "{seen:?}");
+    // The password is in no chat message, step or audit row.
+    assert!(
+        !format!("{msgs:?}").contains("hunter2-x"),
+        "the chat never holds it"
+    );
+    assert_eq!(
+        stack.sql(
+            "SELECT (SELECT count(*) FROM task_steps WHERE summary LIKE '%hunter2%') + \
+             (SELECT count(*) FROM audit WHERE args_summary::text LIKE '%hunter2%' OR reason LIKE '%hunter2%')"
+        ),
+        "0"
     );
 
     // The doctor finds nothing stuck.

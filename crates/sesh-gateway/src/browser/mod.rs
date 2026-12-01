@@ -248,6 +248,12 @@ pub async fn gate_reason(
         }
         "login" => {
             let site = args["site"].as_str().unwrap_or("");
+            // Nothing stored: refused before anyone is asked.
+            if sites::valid_site(site)
+                && let Some(why) = missing_login(gw, scope, agent, site).await
+            {
+                return Err(why);
+            }
             Ok((!gw.browser.site_approved(&scope.owner, site)).then(|| {
                 Asked::plain(format!(
                     "Log in to {site} with your stored login, for the first time."
@@ -422,7 +428,7 @@ pub async fn call(
             s.insert_text(text).await?;
             Ok(with_downloads(&s, s.run("snapshot", json!({})).await?).await)
         }
-        "login" => login(gw, scope, &s, args["site"].as_str().unwrap_or("")).await,
+        "login" => login(gw, scope, agent, &s, args["site"].as_str().unwrap_or("")).await,
         "downloads" => Ok(json!(
             gw.refs
                 .downloads_of(agent)
@@ -453,9 +459,34 @@ pub async fn call(
     }
 }
 
+/// Why `agent` can't log in to `site` for its owner, if no login is
+/// stored for it. In a background task's piece this also makes the task
+/// wait while the person is asked to add one (specs/023 R6); nobody is
+/// asked to approve a login that can't happen.
+pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str) -> Option<String> {
+    let key = sesh_core::credential_key("browser", &sites::credential_name(&scope.owner, site));
+    match gw.secrets.get(&key).await {
+        Ok(Some(_)) => None,
+        Err(_) => Some("credential store unavailable".into()),
+        Ok(None) if gw.runs.needs_login(agent, site) => Some(format!(
+            "no login is stored for {site}; this task will wait while your owner is asked to add one. Finish this reply now, without the login."
+        )),
+        Ok(None) => Some(format!(
+            "no login is stored for {site}; ask the person to add one with `sesh browser login {} {site}`",
+            scope.owner
+        )),
+    }
+}
+
 /// `login(site)` (FR-006): fills the owner's stored login only on that
 /// site, reporting only whether it worked.
-async fn login(gw: &Gateway, scope: &Scope, s: &Session, site: &str) -> Result<Value, String> {
+async fn login(
+    gw: &Gateway,
+    scope: &Scope,
+    agent: &str,
+    s: &Session,
+    site: &str,
+) -> Result<Value, String> {
     if !sites::valid_site(site) {
         return Err("give the site as a plain domain name, like example.org".into());
     }
@@ -473,15 +504,12 @@ async fn login(gw: &Gateway, scope: &Scope, s: &Session, site: &str) -> Result<V
         );
     }
     let key = sesh_core::credential_key("browser", &sites::credential_name(&scope.owner, site));
+    if let Some(why) = missing_login(gw, scope, agent, site).await {
+        return Err(why);
+    }
     let stored = match gw.secrets.get(&key).await {
         Ok(Some(v)) => v,
-        Ok(None) => {
-            return Err(format!(
-                "no login is stored for {site}; ask the person to add one with `sesh browser login {} {site}`",
-                scope.owner
-            ));
-        }
-        Err(_) => return Err("credential store unavailable".into()),
+        _ => return Err("credential store unavailable".into()),
     };
     let cred: Value =
         serde_json::from_str(&stored).map_err(|_| "the stored login is unreadable".to_string())?;
