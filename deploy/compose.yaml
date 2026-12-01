@@ -252,7 +252,7 @@ services:
       SESH_MINIFLUX_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
       # Its own router key, for its model channel (specs/026, ADR 0033):
       # limited to the sesh- aliases. Set by `sesh up`.
-      SESH_ROUTER_KEY: ${GATEWAY_ROUTER_KEY:-}
+      SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}
       # Checks Open WebUI's signed user header (specs/010 R2).
       SESH_WEBUI_JWT_SECRET: ${WEBUI_JWT_SECRET:-}
     volumes:

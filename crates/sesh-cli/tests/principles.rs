@@ -110,8 +110,18 @@ const COMPONENTS: &[Component] = &[
     },
     Component {
         name: "the embedding service",
+        // `model.rs` asks the alias router for vectors on the same
+        // OpenAI-style route (specs/026); specs/027 retires `embed.rs`.
         markers: &["/v1/embeddings"],
-        gateway: &["embed.rs"],
+        gateway: &["embed.rs", "model.rs"],
+        cli: &[],
+    },
+    // specs/026 (ADR 0033): the gateway reaches the alias router for
+    // models only through its model channel.
+    Component {
+        name: "the alias router (the gateway's model channel)",
+        markers: &["SESH_CHANNEL_KEY", "/v1/rerank", "X-Sesh-Purpose"],
+        gateway: &["model.rs", "main.rs"],
         cli: &[],
     },
     Component {
@@ -157,11 +167,7 @@ const COMPONENTS: &[Component] = &[
     // configured only by `inference_stack.rs` (its image, its service, its ports).
     Component {
         name: "the inference stack",
-        markers: &[
-            "sesh-inference:dev",
-            "compose.inference.yaml",
-            "hosted_vllm",
-        ],
+        markers: &["sesh-inference:dev", "compose.inference.yaml"],
         gateway: &[],
         cli: &["inference_stack.rs"],
     },
@@ -206,6 +212,7 @@ const CLIENT_MODULES: &[&str] = &[
     "browser/cdp.rs",
     "relay.rs",
     "webui_chats.rs",
+    "model.rs",
     "main.rs",
 ];
 

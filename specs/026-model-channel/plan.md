@@ -70,7 +70,7 @@ crates/sesh-cli/src/secrets.rs    GATEWAY_ROUTER_KEY
 crates/sesh-cli/src/doctor/       model-channel
 crates/sesh-cli/tests/stack/channel.rs   channel_stack
 crates/sesh-cli/tests/principles.rs      the component map
-deploy/compose.yaml               SESH_ROUTER_KEY, the network
+deploy/compose.yaml               SESH_CHANNEL_KEY, the network
 docs/                             ADR 0033, the architecture document and diagram, AGENTS.md
 ```
 

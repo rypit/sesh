@@ -73,7 +73,7 @@ pub async fn json(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The non-test part of each gateway source file, by path.

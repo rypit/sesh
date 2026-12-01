@@ -2759,7 +2759,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(gw.channel.aliases, ["sesh-vision"]);
-        assert!(COMPOSE_YAML.contains("SESH_ROUTER_KEY: ${GATEWAY_ROUTER_KEY:-}"));
+        assert!(COMPOSE_YAML.contains("SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}"));
         let row = secrets::secret("GATEWAY_ROUTER_KEY").unwrap();
         assert_eq!(row.readers, ["gateway"]);
     }

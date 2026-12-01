@@ -759,6 +759,7 @@ pub mod tests {
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
             decided: Default::default(),
+            channel: crate::model::Channel::none(),
             turns: Default::default(),
             keys: Default::default(),
             schedules: crate::schedule::store::Store::memory(),

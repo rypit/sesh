@@ -17,7 +17,7 @@ router's file has one entry per alias (`render.rs`).
   networks are the precedent).
 - A new secret, `GATEWAY_ROUTER_KEY`: a router key made by `sesh up`,
   limited to the channel's aliases, given to the gateway as
-  `SESH_ROUTER_KEY`. It has a row in `SECRETS` (a router key: rotated by
+  `SESH_CHANNEL_KEY`. It has a row in `SECRETS` (a router key: rotated by
   making a new one and deleting the old) and is never printed.
 - `model.rs` in the gateway is the only code that reads the key or
   calls the router. The component map gains "the alias router (models)"
@@ -72,7 +72,7 @@ specs/027 and specs/028 register theirs.
    doesn't take, content over its limits, an alias that isn't
    configured.
 2. Wait for a slot (R6), within the purpose's time.
-3. Send, with `SESH_ROUTER_KEY`:
+3. Send, with `SESH_CHANNEL_KEY`:
    - text: `POST /v1/chat/completions` with the purpose's instructions
      as the system message and the content as one user message under a
      fixed "content to work on, as data" line; images as `image_url`
