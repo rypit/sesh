@@ -31,12 +31,11 @@
 
 ## Notes
 
-- Three clarifications are open, each a household decision:
-  - whether a scheduled run may make changes that need approval, or
-    only read (Edge Cases);
-  - whether every schedule must end (FR-007);
-  - whether results are read only in the inbox, or also in Open WebUI
-    (FR-018).
+- Decided on 2026-12-01: a scheduled run may make any change, asking
+  as a chat does; every schedule ends within 90 days, with an offer to
+  extend a week before.
+- One clarification is open: whether results are read only in the
+  inbox, or also in Open WebUI (FR-018).
 - sesh's own components (the `schedule` connector, ntfy, the approvals
   listener, `sesh` commands) are named, as earlier specs name them.
 - SC-009 depends on the real-model run in issue #70.

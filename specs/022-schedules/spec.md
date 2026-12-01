@@ -58,7 +58,7 @@ topic that carries no content.
 
 1. **Given** an agent proposing a schedule, **When** the gateway asks the
    person, **Then** the request shows the stored request text in full,
-   the times it will run, its end date or "until you cancel", and which
+   the times it will run, its end date, and which
    agent will run it, all in text the gateway wrote.
 2. **Given** the person's yes, **When** the run time comes, **Then** the
    gateway starts one turn of that agent with the stored request, under
@@ -136,6 +136,13 @@ both run times produces no run.
 1. **Given** a person's schedules, **When** they open their page,
    **Then** they see only their own, each with its full request text,
    trigger, next run, last run's outcome and end date.
+6. **Given** a schedule within seven days of its end, **When** the
+   person opens their page, **Then** it offers Extend; tapping it moves
+   the end date on by the same period, and the request text is
+   unchanged.
+7. **Given** a schedule whose end date passes without an extension,
+   **When** its next run time comes, **Then** nothing runs and it is
+   shown as ended.
 2. **Given** a paused schedule, **When** its run time passes, **Then**
    nothing runs; resuming it runs it at the next time, not for the times
    it missed.
@@ -171,6 +178,9 @@ and returns one text; the inbox shows it as one result.
 2. **Given** a run, **When** it calls connectors, **Then** each call is
    scoped, gated and audited exactly as in a chat, and the audit row
    names the schedule.
+4. **Given** a run that asks to send a mail no rule allows, **When** the
+   person approves it an hour later from their phone, **Then** the mail
+   is sent once, and that run's result in the inbox says so.
 3. **Given** a run that reaches its step or time limit, **When** it
    stops, **Then** what it produced so far is stored, marked as cut
    short.
@@ -217,8 +227,15 @@ sends nothing; moving the clock to their end sends one notification.
   any, then carries on.
 - **A run is still going when the next is due.** The next is skipped and
   recorded as skipped.
-- **A run asks for approval.** [NEEDS CLARIFICATION: may a scheduled run
-  make changes that need approval, or only read?]
+- **A run asks for approval.** A run may make any change its agent may
+  make in a chat, and it asks the same way. There is no chat to show a
+  card in, so the person gets the phone notification and the approval
+  page. The run doesn't wait past the usual approval wait: it ends
+  saying what it asked for, and the outcome of a later decision is added
+  to that run's result in the inbox.
+- **A schedule is about to end.** A week before, the person is offered
+  an extension. If they don't take it, the schedule ends on its date and
+  stays in the history.
 - **The stored request was written by an agent that had been
   manipulated.** The person reads the whole request before the yes; it
   never changes afterwards. Changing a schedule means cancelling it and
@@ -264,8 +281,14 @@ sends nothing; moving the clock to their end sends one notification.
   schedules by default), with a request text over its length limit, or
   with a watched address that isn't public. Both numbers are operator
   settings.
-- **FR-007**: [NEEDS CLARIFICATION: must every schedule end, and if so
-  after how long without renewal?]
+- **FR-007**: Every schedule MUST end: on the end date the proposal
+  gave, and never later than 90 days after it was approved or last
+  extended (an operator setting). The approval request shows the date.
+- **FR-007a**: Seven days before a schedule ends, the gateway MUST offer
+  the person an extension: a content-free notification, and an Extend
+  button on their page beside the unchanged request text. Extending adds
+  the same period again. Only the person or the operator can extend; no
+  agent can, and a schedule not extended ends.
 
 **Running**
 
@@ -275,7 +298,12 @@ sends nothing; moving the clock to their end sends one notification.
 - **FR-009**: A run MUST be one turn of the schedule's agent, given the
   stored request, with exactly the scope that agent has at that moment.
   The request is marked as a scheduled request from the owner, and says
-  that no person is present.
+  that no person is present. A run may make any change that agent may
+  make in a chat: each is checked against the owner's standing rules
+  and, if it needs a yes, asks the owner by notification and approval
+  page.
+- **FR-009a**: When a change a run asked for is decided after the run
+  ended, the outcome MUST be added to that run's result in the inbox.
 - **FR-010**: Each run MUST be recorded as a task the gateway owns: the
   schedule, when it started and ended, its status (waiting, running,
   done, nothing to report, cut short, failed, skipped) and its result.
@@ -352,7 +380,7 @@ sends nothing; moving the clock to their end sends one notification.
 ### Key Entities
 
 - **Schedule**: one standing request. Its owner, its agent, the request
-  text, the trigger, the end date, its state (active, paused, cancelled,
+  text, the trigger, the end date (always set), its state (active, paused, cancelled,
   ended), who approved it and when, and its next run time.
 - **Trigger**: when a schedule runs: an interval, a time of day with
   days of the week, or a watched page with its interval.
