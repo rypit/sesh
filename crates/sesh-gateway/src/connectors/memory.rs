@@ -556,12 +556,10 @@ async fn index_fact(gw: &Gateway, f: &Fact) -> Result<(), String> {
 /// if it is gone. A failure is left to [`mirror_all`].
 async fn mirror(gw: &Gateway, owner: &str, id: &str) {
     let kind = crate::index::kinds::MEMORY.name;
-    let fact = gw
-        .memory
-        .every()
-        .await
-        .ok()
-        .and_then(|all| all.into_iter().find(|f| f.id == id && f.owner == owner));
+    let Ok(mut found) = gw.memory.by_ids(owner, &[id.to_string()]).await else {
+        return;
+    };
+    let fact = found.pop();
     let _ = match fact {
         Some(f) => index_fact(gw, &f).await,
         None => gw.index.remove(owner, kind, id).await.map(|_| ()),
