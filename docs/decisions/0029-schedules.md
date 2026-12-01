@@ -92,6 +92,19 @@ requests: "check this page every 4 hours and tell me if it changes"
   which of the two a call belonged to; those rows say so.
 - **An open chat doesn't refresh itself** when a result is posted; the
   notification's link opens it fresh, and the chat is marked unread.
+- **A run's limit is its time.** The gateway stops waiting at
+  `run_secs` and posts what arrived so far, marked as cut short. It
+  can't count an untrusted runtime's steps, so the runtime's own step
+  limit is a courtesy, not a control.
+- **The gateway's own messages are told apart by their first line**
+  (`**sesh** · <schedule>`), and a result by its schedule's name. Both
+  are posted as the agent's entry, so a reply in the chat goes to the
+  agent. A manipulated agent could imitate the first line in a result;
+  it gains nothing by it: the gateway acts on nothing a chat says, and
+  approvals are only ever cards and pages the gateway serves.
+- **Chat keys are not hidden from people.** Whether Open WebUI can hide
+  its API-key settings was not looked into; a person replacing their key
+  is handled, not prevented.
 - **One new crate**, `jiff`, for local times of day across daylight
   saving.
 - **Not tested on a real model.** The feature is accepted on the stub

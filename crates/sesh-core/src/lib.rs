@@ -604,7 +604,7 @@ mod tests {
         let s = GatewaySettings::default();
         let d = &s.schedules;
         assert_eq!((d.min_minutes, d.max_per_owner, d.max_days), (30, 20, 90));
-        assert_eq!((d.run_steps, d.run_secs, d.pause_after), (10, 300, 5));
+        assert_eq!((d.run_secs, d.pause_after), (300, 5));
         assert_eq!(s.time_zone, None, "unset means UTC, and the doctor warns");
         assert!(s.validate().is_ok());
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
@@ -632,7 +632,6 @@ mod tests {
             sched(|s| s.max_per_owner = 0),
             sched(|s| s.max_days = 0),
             sched(|s| s.max_days = 366),
-            sched(|s| s.run_steps = 0),
             sched(|s| s.run_secs = 5),
             sched(|s| s.pause_after = 0),
             sched(|s| s.webui_url = "open-webui:8080".into()),
@@ -792,8 +791,8 @@ pub struct ScheduleSettings {
     pub max_per_owner: u32,
     /// How long a schedule runs before it ends or is extended.
     pub max_days: u32,
-    /// A run's step and time limits.
-    pub run_steps: u32,
+    /// A run's time limit. The gateway can't count an untrusted
+    /// runtime's steps, so time is the limit it enforces (ADR 0029).
     pub run_secs: u64,
     /// Failed runs or checks in a row before a schedule pauses.
     pub pause_after: u32,
@@ -811,7 +810,6 @@ impl Default for ScheduleSettings {
             min_minutes: 30,
             max_per_owner: 20,
             max_days: 90,
-            run_steps: 10,
             run_secs: 300,
             pause_after: 5,
             webui_url: "http://open-webui:8080".into(),
@@ -1211,8 +1209,8 @@ impl GatewaySettings {
         if !(1..=365).contains(&d.max_days) {
             bail!("gateway.schedules.max_days must be 1-365");
         }
-        if !(1..=100).contains(&d.run_steps) || !(10..=3600).contains(&d.run_secs) {
-            bail!("gateway.schedules.run_steps must be 1-100, and run_secs 10 s-1 hour");
+        if !(10..=3600).contains(&d.run_secs) {
+            bail!("gateway.schedules.run_secs must be 10 s-1 hour");
         }
         if !(1..=100).contains(&d.pause_after) {
             bail!("gateway.schedules.pause_after must be 1-100");

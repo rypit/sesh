@@ -107,6 +107,19 @@ in stub mode and the eval) for the person, and later outcomes arrive as
 notices in the agent's next reply (feature 021, ADR 0028); an MCP
 elicitation only points at `/status/<id>`, which can't decide, and form
 mode is never sent.
+Schedules (feature 022, ADR 0029): the `schedule` connector's `propose`
+always asks the person and no standing rule can allow it; only the
+gateway starts a run (`crates/sesh-gateway/src/schedule/`), one at a
+time and never while a chat turn is in progress, and only the gateway
+posts a result, into the owner's own chat, through
+`crates/sesh-gateway/src/webui_chats.rs` with a key Open WebUI limits to
+its chat routes (`webui::CHAT_KEY_SETTINGS`; `sesh up` issues it as
+`WEBUI_CHAT_KEY_<NAME>`). A choice on an approval (`Asked::choices`) is
+only the person's: a connector reads it from `CallCx::chosen`, never
+from arguments. No request or result text goes into a notification, a
+log or the audit log. `sesh schedule list|pause|resume|extend|cancel|run
+<owner>` is the operator's side; `STUB_SCRIPT=agent` plays a scheduled
+run, and `schedule_stack` tests it.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
 (`runtime/`, image `sesh-runtime:dev`), configured only by

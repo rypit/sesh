@@ -110,5 +110,8 @@ A way in to a person's schedules page: `id`, `owner`, `secret_sha256`,
   private file in its config folder; and its other secrets already
   arrive this way.
 - **Settings** (`[gateway.schedules]` in `sesh.toml`): `min_minutes`,
-  `max_per_owner`, `max_days`, `run_steps`, `run_secs`, `pause_after`
-  (5); and `[gateway] time_zone`.
+  `max_per_owner`, `max_days`, `run_secs`, `pause_after` (5),
+  `webui_url` (Open WebUI as the gateway reaches it) and `chat_url`
+  (Open WebUI as people reach it, for a notification's link); and
+  `[gateway] time_zone`. A run has a time limit and no step limit of
+  the gateway's: the gateway can't count an untrusted runtime's steps.

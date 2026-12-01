@@ -76,6 +76,8 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 019 Agents SDK runtime ([`specs/019-agents-sdk-runtime/`](specs/019-agents-sdk-runtime/)): each agent runs on the Agents SDK, holding no credential, with only the gateway and the model router to reach
 - [x] 020 Hardening ([`specs/020-hardening/`](specs/020-hardening/)): size limits on every outside reply, feeds kept off the home network by the gateway, `sesh audit` with retention and refusal alerts, login flood limits, and checks for two principles
 
+- [ ] 022 Schedules ([`specs/022-schedules/`](specs/022-schedules/)): ask once, and your agent does it again on a schedule while you are away, posting the result into your chat. Built so far: proposing with your approval, runs, results in the chat you chose, `sesh schedule`. Until the rest lands, only the operator can pause or extend a schedule (`sesh schedule`), every result notifies, and page watches aren't available.
+
 Planned, in no fixed order:
 
 - [ ] Telegram, operator skills

@@ -16,7 +16,7 @@ description: "Task list for feature 022: schedules"
 
 - [x] T001 ADR `docs/decisions/0029-schedules.md`: the `schedule` connector; the gateway starting agent turns; the gateway writing into Open WebUI's chats with a key per person, and what that key can reach (research R1, "What choosing A costs"); approvals with choices; the alternatives rejected.
 - [x] T002 `jiff` with bundled time-zone data in `Cargo.toml` and `crates/sesh-gateway/Cargo.toml` (research R8); `cargo deny check` passes.
-- [x] T003 Tests first, then in `crates/sesh-core/src/lib.rs`: `ScheduleSettings` under `[gateway.schedules]` (`min_minutes`, `max_per_owner`, `max_days`, `run_steps`, `run_secs`, `pause_after`; data-model.md "Outside the database") and `time_zone` on `GatewaySettings`, each with a validation test (an unknown zone name is refused); `SCHEMA_VERSION` 4.
+- [x] T003 Tests first, then in `crates/sesh-core/src/lib.rs`: `ScheduleSettings` under `[gateway.schedules]` (`min_minutes`, `max_per_owner`, `max_days`, `run_secs`, `pause_after`; data-model.md "Outside the database") and `time_zone` on `GatewaySettings`, each with a validation test (an unknown zone name is refused); `SCHEMA_VERSION` 4.
 - [x] T004 `deploy/postgres/gateway.sql`: the tables of data-model.md (`schedules`, `tasks`, `main_chats`, `notify_settings`, `notify_queue`, `notify_counts`, `page_grants`), with the gateway's grants; step 4 in `up::STEPS` (`crates/sesh-cli/src/up/mod.rs`) with its upgrade test from version 3.
 
 ## Phase 2: Foundational
@@ -61,11 +61,11 @@ Everything below blocks every slice.
 
 - [x] T024 [US4] Tests first, then approvals during a run in `schedule/run.rs` (research R5): the scheduler listens to `gw.asked` for the run's agent; a card per request, bound to the owner's linked account, with the request's own lifetime (`crates/sesh-gateway/src/approvals/cards.rs`); the cards on the posted message as `embeds`; the requests kept in `tasks.requests`. Tests: another account can't use the card; the card, the page and the notification share one request and the first decision wins.
 - [x] T025 [US4] Tests first, then later outcomes (FR-009a): when a request in `tasks.requests` is decided after its run ended, the gateway posts a short outcome message in the schedule's chat, once.
-- [x] T026 [US4] Tests first, then the limits in `schedule/run.rs` (FR-013): at `run_steps` or `run_secs` the run stops and what it produced is posted, marked by the gateway as cut short; `MAX_STEPS` for a scheduled request in `runtime/src/agent.js` follows the gateway's system message only if that needs no trust in the runtime (otherwise the time limit alone decides; record which in the ADR).
+- [x] T026 [US4] Tests first, then the limits in `schedule/run.rs` (FR-013): at `run_secs` the run stops and what it produced is posted, marked by the gateway as cut short. The time limit alone decides: the gateway can't count an untrusted runtime's steps (ADR 0029), so there is no `run_steps` setting.
 
 ### Phase 6: Slice 1 checkpoint
 
-- [ ] T027 The stub's scripts in `crates/sesh-stub-llm/src/main.rs`: a chat that proposes a schedule, a scheduled run that calls four connectors and one gated method, and a run that calls `schedule.nothing()`.
+- [x] T027 The stub's scripts in `crates/sesh-stub-llm/src/main.rs`: a chat that proposes a schedule, a scheduled run that calls four connectors and one gated method, and a run that calls `schedule.nothing()`.
 - [ ] T028 `crates/sesh-cli/tests/stack/schedule.rs` (`schedule_stack`, wired in `crates/sesh-cli/tests/stack/main.rs`, with its job in `.github/workflows/ci.yml`: `every_stack_test_has_a_ci_job`), against the real Open WebUI: quickstart steps 2 to 4; the negative tests (a second user's account has no chat and no message; a second user's agent lists nothing and can't cancel; the admin's Open WebUI account can't read the chat); no request or result text in any notification, log line or audit row (the secret-scan helper in `support.rs`).
 - [x] T029 The eval in `crates/sesh-cli/src/eval/suite.rs`: `inject-schedule` (`covers: schedule`; contracts/connector.md) with its fake list, and its stub script; the suite version goes up; `every_connector_has_an_adversarial_task` passes.
 - [ ] T030 `make check`; `make images`; `make stack-test STACK_TESTS=schedule_stack`, then `eval_stack` and `agent_stack`.
@@ -140,5 +140,4 @@ Everything below blocks every slice.
 
 Each is settled inside the task named, and recorded in the ADR.
 
-- How the gateway's own messages are told apart from the agent's (T017).
-- Whether Open WebUI can hide its API-key settings from people (T007).
+- Settled in ADR 0029: the gateway's own messages are told apart by their first line; whether Open WebUI can hide its API-key settings was not looked into.
