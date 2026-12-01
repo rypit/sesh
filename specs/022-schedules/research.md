@@ -273,5 +273,5 @@ the runtime passes all of it to the model.
 **Decision.** The runtime keeps the system text and the newest messages
 up to a budget (40 messages or 24,000 characters, whichever is smaller;
 a runtime setting). This is about quality, not safety, so it can live in
-the untrusted runtime. The numbers are a first guess, to be tuned with
-the real-model run (issue #70).
+the untrusted runtime. The numbers are a first guess; tuning them on a
+real model is out of scope here (issue #70, afterwards).

@@ -125,4 +125,5 @@ The diagram changes: the gateway now calls Open WebUI.
 - Where exactly a chat key is kept in the secret store (per owner, as
   the owner's Google grant is).
 - The run's step and time limits, and the history budget (R12), are
-  first guesses to tune with the real-model run (issue #70).
+  settings with first-guess defaults. Tuning them on a real model is out
+  of scope (issue #70, afterwards).

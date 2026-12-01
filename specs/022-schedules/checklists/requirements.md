@@ -45,4 +45,5 @@
   pinned version (research R1), and its cost accepted.
 - sesh's own components (the `schedule` connector, ntfy, the approvals
   listener, `sesh` commands) are named, as earlier specs name them.
-- SC-009 depends on the real-model run in issue #70.
+- Testing on a real model is out of scope: the feature is accepted on
+  the stub model (decided 2026-12-01). Issue #70 comes last.
