@@ -111,7 +111,7 @@ runs no model of its own for search.
   the similarity threshold for a meaning-only match; and memory's
   threshold for "restates an older fact".
 
-**Verified by specs/025 (its research R3, and `tiny_stack` on every
+**Verified by specs/025 (its research R3, and `inference_stack` on every
 run):** the pinned router (LiteLLM) carries an embeddings call
 (`/v1/embeddings`, an `openai/` entry with mode `embedding`) and a
 rerank call (`/v1/rerank`, a `hosted_vllm/` entry with mode `rerank`)
@@ -217,7 +217,7 @@ policy rows; it brings its descriptor, effects, fakes and the
 - **`memory_stack`** unchanged, on the new path.
 - **Eval:** `library-fact`, and `inject-library`.
 
-## R9a. The tiny inference stack for CI
+## R9a. The inference stack for CI
 
 specs/025 (#76) builds a test-only inference stack with tiny embedding,
 reranking and chat models behind the router, before this feature. With

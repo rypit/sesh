@@ -202,22 +202,22 @@ pub fn reachable(from: &str, to: &str, port: u16, stub: bool) -> bool {
 pub struct Install<'a> {
     pub runtimes: &'a [&'a str],
     pub browsers: &'a [&'a str],
-    /// The test-only tiny inference stack is in this stack (specs/025):
-    /// stub mode with `SESH_TINY` only, never a household's.
-    pub tiny: bool,
+    /// The test-only inference stack is in this stack (specs/025):
+    /// stub mode with `SESH_INFERENCE_STACK` only, never a household's.
+    pub inference_stack: bool,
 }
 
-/// The test-only tiny inference stack's service, its one network (shared
+/// The test-only inference stack's service, its one network (shared
 /// with the router only) and its ports (specs/025, ADR 0032).
-pub const TINY_SERVICE: &str = "tiny-llm";
-pub const TINY_NETWORK: &str = "tiny";
-pub const TINY_PORTS: [u16; 3] = [8001, 8002, 8003];
+pub const INFERENCE_SERVICE: &str = "inference";
+pub const INFERENCE_NETWORK: &str = "inference";
+pub const INFERENCE_PORTS: [u16; 3] = [8001, 8002, 8003];
 
-pub fn tiny_nets() -> Vec<DynNet> {
+pub fn inference_nets() -> Vec<DynNet> {
     vec![DynNet {
-        name: TINY_NETWORK.into(),
+        name: INFERENCE_NETWORK.into(),
         internal: true,
-        members: vec![TINY_SERVICE.into(), "litellm".into()],
+        members: vec![INFERENCE_SERVICE.into(), "litellm".into()],
     }]
 }
 
@@ -288,8 +288,8 @@ pub fn nets(stub: bool, i: &Install) -> Vec<DynNet> {
     for b in i.browsers {
         out.extend(browser_nets(b));
     }
-    if i.tiny && stub {
-        out.extend(tiny_nets());
+    if i.inference_stack && stub {
+        out.extend(inference_nets());
     }
     out
 }
@@ -298,8 +298,8 @@ pub fn services_with(stub: bool, i: &Install) -> Vec<String> {
     let mut out: Vec<String> = services(stub).into_iter().map(String::from).collect();
     out.extend(i.runtimes.iter().map(|a| runtime_service(a)));
     out.extend(i.browsers.iter().map(|a| browser_service(a)));
-    if i.tiny && stub {
-        out.push(TINY_SERVICE.into());
+    if i.inference_stack && stub {
+        out.push(INFERENCE_SERVICE.into());
     }
     out
 }
@@ -326,8 +326,12 @@ pub fn listens_with(i: &Install) -> Vec<(String, u16)> {
             .map(|a| (runtime_service(a), RUNTIME_PORT)),
     );
     out.extend(i.browsers.iter().map(|a| (browser_service(a), CDP_PORT)));
-    if i.tiny {
-        out.extend(TINY_PORTS.iter().map(|p| (TINY_SERVICE.to_string(), *p)));
+    if i.inference_stack {
+        out.extend(
+            INFERENCE_PORTS
+                .iter()
+                .map(|p| (INFERENCE_SERVICE.to_string(), *p)),
+        );
     }
     out
 }
@@ -545,7 +549,7 @@ mod tests {
     const I: Install = Install {
         runtimes: AGENTS,
         browsers: AGENTS,
-        tiny: false,
+        inference_stack: false,
     };
 
     #[test]
@@ -710,37 +714,47 @@ mod tests {
     }
 
     #[test]
-    fn the_tiny_stack_is_in_the_layout_only_when_asked_and_only_in_stub_mode() {
+    fn the_inference_stack_is_in_the_layout_only_when_asked_and_only_in_stub_mode() {
         // specs/025 FR-011, FR-012.
         let none = Install::default();
-        let tiny = Install {
-            tiny: true,
+        let with = Install {
+            inference_stack: true,
             ..Default::default()
         };
         for stub in [false, true] {
-            assert!(!services_with(stub, &none).contains(&TINY_SERVICE.to_string()));
-            assert!(!nets(stub, &none).iter().any(|n| n.name == TINY_NETWORK));
+            assert!(!services_with(stub, &none).contains(&INFERENCE_SERVICE.to_string()));
+            assert!(
+                !nets(stub, &none)
+                    .iter()
+                    .any(|n| n.name == INFERENCE_NETWORK)
+            );
         }
         assert!(
-            !services_with(false, &tiny).contains(&TINY_SERVICE.to_string()),
+            !services_with(false, &with).contains(&INFERENCE_SERVICE.to_string()),
             "never outside stub mode"
         );
-        let n = nets(true, &tiny);
-        let t = n.iter().find(|n| n.name == TINY_NETWORK).unwrap();
+        let n = nets(true, &with);
+        let t = n.iter().find(|n| n.name == INFERENCE_NETWORK).unwrap();
         assert!(t.internal);
-        assert_eq!(t.members, [TINY_SERVICE, "litellm"]);
+        assert_eq!(t.members, [INFERENCE_SERVICE, "litellm"]);
         // Only the router reaches it, and it reaches nothing that listens.
-        assert!(reachable_with("litellm", TINY_SERVICE, 8003, true, &tiny));
+        assert!(reachable_with(
+            "litellm",
+            INFERENCE_SERVICE,
+            8003,
+            true,
+            &with
+        ));
         for from in ["gateway", "open-webui", "stub-llm", "postgres"] {
             assert!(
-                !reachable_with(from, TINY_SERVICE, 8001, true, &tiny),
+                !reachable_with(from, INFERENCE_SERVICE, 8001, true, &with),
                 "{from}"
             );
         }
         for (to, port) in LISTENS {
             if *to != "litellm" {
                 assert!(
-                    !reachable_with(TINY_SERVICE, to, *port, true, &tiny),
+                    !reachable_with(INFERENCE_SERVICE, to, *port, true, &with),
                     "{to}"
                 );
             }

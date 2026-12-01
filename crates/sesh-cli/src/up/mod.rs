@@ -257,8 +257,8 @@ impl<'a> Up<'a> {
     /// the approval channels' config.
     fn write_files(&mut self) -> Result<Written> {
         let dir = self.dir;
-        let tiny = crate::tiny::selected(&self.config)?;
-        let litellm = render::litellm_config_with(&self.config, &tiny);
+        let stack = crate::inference_stack::selected(&self.config)?;
+        let litellm = render::litellm_config_with(&self.config, &stack);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
         write_compose_files(dir, &self.config)?;
         // The approval channels (specs/004 R3, specs/005 R2, specs/016):
@@ -470,15 +470,15 @@ impl<'a> Up<'a> {
         if !is_stub(&self.config) || real_embed() {
             base.push("embed");
         }
-        // The test-only tiny inference stack (specs/025).
-        let tiny = crate::tiny::selected(&self.config)?;
-        if !tiny.is_empty() {
-            base.push(crate::tiny::SERVICE);
-            let aliases: Vec<&str> = tiny.iter().map(|m| m.alias).collect();
+        // The test-only inference stack (specs/025).
+        let stack = crate::inference_stack::selected(&self.config)?;
+        if !stack.is_empty() {
+            base.push(crate::inference_stack::SERVICE);
+            let aliases: Vec<&str> = stack.iter().map(|m| m.alias).collect();
             self.report.push(format!(
-                "test-only tiny models serve {} ({})",
+                "the test-only inference stack serves {} ({})",
                 aliases.join(", "),
-                crate::tiny::ENV
+                crate::inference_stack::ENV
             ));
         }
         if has_zim_files(dir) {

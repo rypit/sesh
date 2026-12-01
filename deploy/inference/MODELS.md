@@ -1,4 +1,4 @@
-# The tiny inference stack's parts
+# The inference stack's parts
 
 Test-only (specs/025, ADR 0032). Each model is a public model from
 Hugging Face, pinned to a revision and checked by hash at build
@@ -12,8 +12,8 @@ Hugging Face, pinned to a revision and checked by hash at build
 | reranking | `jina-reranker-v1-tiny-en-Q8_0.gguf` | `gpustack/jina-reranker-v1-tiny-en-GGUF` | `34fdafe5a08b64246bcbfdbf0b8a23f818baf8e3` | `jinaai/jina-reranker-v1-tiny-en` | Apache-2.0 |
 
 The server is llama.cpp's (`ghcr.io/ggml-org/llama.cpp:server`, MIT),
-pinned by digest in `deploy/tiny.Dockerfile`.
+pinned by digest in `deploy/inference.Dockerfile`.
 
 To change a model: change its repository, revision and file in the
 Dockerfile, its hash here and in `models.sha256`, and this table; then
-run `make stack-test STACK_TESTS=tiny_stack`.
+run `make stack-test STACK_TESTS=inference_stack`.

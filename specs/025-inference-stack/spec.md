@@ -1,4 +1,4 @@
-# Feature Specification: A tiny inference stack for tests
+# Feature Specification: An inference stack for tests
 
 **Feature Branch**: `claude/inspiring-mccarthy-0cn860`
 
@@ -9,6 +9,8 @@
 **Input**: User description: "For CI, we could explore a lightweight inference stack to use as a stand-in for testing. Tiny models. … We could also include a small/lightweight chat model to it. It needs to be tiny. … Make the small AI stack a separate issue and let's take that on first."
 
 **Issue**: #76
+
+**Name**: the inference stack (the household, 2026-12-01; first drafted as "the tiny stack"). "Tiny" describes its models. A household's own server is "the inference server".
 
 **Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests). This feature is `specs/025`, with ADR 0032 and no schema change. It is built first; the gateway's model channel (`specs/026`), search (`specs/027`, #75) and files (`specs/028`) follow and use it.
 
@@ -49,7 +51,7 @@ involved: nothing here ships to a household.
 
 ### User Story 1 - CI proves the real path for search's models (Priority: P1)
 
-A change is pushed. CI starts the test stack with the tiny stack in
+A change is pushed. CI starts the test stack with the inference stack in
 place of an inference server. A test asks the router for vectors for
 three sentences and gets three vectors of the size the tiny embedding
 model declares; two sentences that mean the same are closer than two
@@ -61,13 +63,13 @@ through the router with the aliases a household would use.
 depends on (does the router carry embeddings and rerank calls, and in
 what shape), and it is what lets search be tested on real numbers.
 
-**Independent Test**: With the tiny stack up, an embeddings call and a
+**Independent Test**: With the inference stack up, an embeddings call and a
 rerank call through the router succeed with the expected shapes and
 the two sanity comparisons hold.
 
 **Acceptance Scenarios**:
 
-1. **Given** the test stack with the tiny stack, **When** a caller with
+1. **Given** the test stack with the inference stack, **When** a caller with
    a router key asks the `sesh-embed` alias for embeddings of several
    texts, **Then** it gets one vector per text, all of the declared
    size.
@@ -95,13 +97,13 @@ model chose to call a tool.
 **Why this priority**: It is the one path every feature rests on, and
 today only scripted answers have ever travelled it in CI.
 
-**Independent Test**: With the tiny stack up, a plain chat, a streamed
+**Independent Test**: With the inference stack up, a plain chat, a streamed
 chat and a chat with tools offered each return a well-formed reply in
 time.
 
 **Acceptance Scenarios**:
 
-1. **Given** the tiny stack, **When** a chat is sent to `agent-main`
+1. **Given** the inference stack, **When** a chat is sent to `agent-main`
    through the router, **Then** a non-empty answer comes back in the
    standard reply shape.
 2. **Given** the same chat streamed, **When** the reply is read,
@@ -118,7 +120,7 @@ time.
 
 ### User Story 3 - It can never reach a household (Priority: P1)
 
-A household's operator runs `sesh up`. Nothing of the tiny stack is
+A household's operator runs `sesh up`. Nothing of the inference stack is
 started, pulled or referred to: it exists only in the test overlay.
 The stack that runs with the household's protections (`SESH_STUB_STRICT`,
 `production_stack`) doesn't include it either. The tiny models
@@ -127,53 +129,53 @@ themselves hold nothing of anyone's: they are public models, pinned.
 **Why this priority**: A test fixture that leaks into a real stack is
 worse than no fixture. The rule has to be checked, not assumed.
 
-**Independent Test**: The production Compose file names no tiny-stack
+**Independent Test**: The production Compose file names no inference-stack
 service or image; `production_stack` shows none running; `sesh doctor`
 on a non-test stack reports nothing about it.
 
 **Acceptance Scenarios**:
 
 1. **Given** the production Compose file, **When** it is read, **Then**
-   it names no tiny-stack service, image, network or setting.
+   it names no inference-stack service, image, network or setting.
 2. **Given** a stack started without the test overlay, **When** its
-   services are listed, **Then** none is the tiny stack.
-3. **Given** the tiny stack running in a test, **When** its network is
+   services are listed, **Then** none is the inference stack.
+3. **Given** the inference stack running in a test, **When** its network is
    inspected, **Then** it can be reached only by the router and can
    reach nothing itself.
 
 ---
 
-### User Story 4 - A developer chooses per test: stub or tiny (Priority: P2)
+### User Story 4 - A developer chooses per test: the stub or the inference stack (Priority: P2)
 
 A developer runs a stack test locally. By default the stub answers, as
 today, and nothing is slower. With one setting, the aliases are served
-by the tiny stack instead. A test that needs exact scripted behaviour
+by the inference stack instead. A test that needs exact scripted behaviour
 keeps the stub; a test that needs real inference says so. Both can be
 used in one test run: the stub for the agent's scripted conversation,
 the tiny models for embeddings and reranking.
 
-**Why this priority**: It makes the tiny stack usable day to day, and
+**Why this priority**: It makes the inference stack usable day to day, and
 keeps today's tests exactly as fast and exact as they are.
 
 **Independent Test**: The same stack test passes with the stub alone
-and, with the setting on, with embeddings served by the tiny stack
+and, with the setting on, with embeddings served by the inference stack
 while the scripted conversation still comes from the stub.
 
 **Acceptance Scenarios**:
 
 1. **Given** no setting, **When** the test stack starts, **Then** the
-   stub serves every alias as today and the tiny stack isn't started.
+   stub serves every alias as today and the inference stack isn't started.
 2. **Given** the setting, **When** the test stack starts, **Then** each
-   alias is served by the stub or by the tiny stack as the test asked,
+   alias is served by the stub or by the inference stack as the test asked,
    alias by alias.
-3. **Given** a developer's Mac or an x86 CI machine, **When** the tiny
-   stack is built and run, **Then** it works on both, on the CPU.
+3. **Given** a developer's Mac or an x86 CI machine, **When** the
+   inference stack is built and run, **Then** it works on both, on the CPU.
 
 ---
 
 ### User Story 5 - It stays tiny, pinned and legal (Priority: P2)
 
-The reviewer can see what the tiny stack is made of: which server and
+The reviewer can see what the inference stack is made of: which server and
 which models, each pinned to an exact revision and checked by hash when
 the image is built, each with its licence recorded. Nothing is
 downloaded when tests run. Its image size, memory and the time it adds
@@ -205,7 +207,7 @@ the licences are listed in the repository.
 
 Files will be read by a model that takes images (specs/028). If a
 vision model exists that is small enough for the caps and has a usable
-licence, the tiny stack serves it behind an alias and a test sends it a
+licence, the inference stack serves it behind an alias and a test sends it a
 small image and gets text back. If none fits, that purpose stays on the
 stub in tests, and this feature records why.
 
@@ -235,13 +237,13 @@ with the sizes and licences found.
 - **A tiny model returns nonsense or an empty answer**: an empty
   answer fails the "an answer came" check and is retried once; if a
   model does this often it is the wrong model.
-- **CI is slow on a busy runner**: time limits for tiny-stack tests are
+- **CI is slow on a busy runner**: time limits for inference-stack tests are
   generous, and a test that needs real speed doesn't belong here.
 - **The router refuses or reshapes a rerank call**: that is the finding
   this feature exists to make; it is recorded, with the way sesh will
   make the call instead.
-- **A test accidentally depends on the tiny stack**: with the setting
-  off it must fail clearly ("this test needs the tiny stack"), not
+- **A test accidentally depends on the inference stack**: with the setting
+  off it must fail clearly ("this test needs the inference stack"), not
   hang.
 - **The eval suite (`sesh eval`)**: stays on the stub's scripts in CI;
   running it against the tiny chat model would only measure a tiny
@@ -298,7 +300,7 @@ with the sizes and licences found.
 - **FR-013**: The stand-in's image size, its memory limit and the time
   it adds to CI MUST each have a cap, written down and checked.
   Values: 2 GB of image, 3 GB of memory, 5 minutes of CI time for the
-  tiny stack's own checks.
+  inference stack's own checks.
 - **FR-014**: Every model MUST be baked into the image at a pinned
   revision, each file checked against a recorded hash at build time;
   nothing is downloaded when tests run.
@@ -323,12 +325,12 @@ with the sizes and licences found.
 
 ### Key Entities
 
-- **Tiny stack**: the test-only inference stand-in: a server and its
+- **Inference stack**: the test-only inference stand-in: a server and its
   models, behind the router.
 - **Tiny model**: one pinned public model, for one job: embedding,
   reranking, chat, perhaps vision.
 - **Selection**: which aliases a test run serves from the stub and
-  which from the tiny stack.
+  which from the inference stack.
 - **Caps**: the limits on the image's size, the memory and the CI time.
 
 ## Success Criteria *(mandatory)*
@@ -342,7 +344,7 @@ with the sizes and licences found.
   answered in writing, with the request shape sesh will use.
 - **SC-003**: With the setting off, every existing stack test takes no
   longer than before, and its results are unchanged.
-- **SC-004**: 0 references to the tiny stack in the production Compose
+- **SC-004**: 0 references to the inference stack in the production Compose
   file or in a stack started without the test overlay.
 - **SC-005**: The image, its memory limit and its added CI time are
   within their caps.
@@ -356,8 +358,8 @@ with the sizes and licences found.
   the fakes of outside services.
 - **The existing embedding image is the starting point** for the
   embedding model: a small multilingual model, already pinned and
-  hashed, which specs/027 retires from the product. Whether the tiny
-  stack reuses that server or one that holds several models is for the
+  hashed, which specs/027 retires from the product. Whether the
+  inference stack reuses that server or one that holds several models is for the
   plan.
 - **"Tiny" for chat means small enough to answer a short prompt in a
   few seconds on a CI machine's CPU.** It will often answer badly; that

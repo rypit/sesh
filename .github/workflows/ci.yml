@@ -147,21 +147,21 @@ jobs:
           name: sesh-embed
           path: /tmp/embed/sesh-embed.tar
           retention-days: 1
-      # Test-only, and separate: only tiny_stack runs the tiny inference
+      # Test-only, and separate: only inference_stack runs the inference
       # stack (specs/025).
-      - name: Build the tiny inference image
+      - name: Build the inference stack image
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/tiny.Dockerfile
-          tags: sesh-tiny:dev
-          outputs: type=docker,dest=/tmp/tiny/sesh-tiny.tar
-          cache-from: type=gha,scope=tiny
-          cache-to: type=gha,scope=tiny,mode=max
+          file: deploy/inference.Dockerfile
+          tags: sesh-inference:dev
+          outputs: type=docker,dest=/tmp/inference/sesh-inference.tar
+          cache-from: type=gha,scope=inference
+          cache-to: type=gha,scope=inference,mode=max
       - uses: actions/upload-artifact@v7
         with:
-          name: sesh-tiny
-          path: /tmp/tiny/sesh-tiny.tar
+          name: sesh-inference
+          path: /tmp/inference/sesh-inference.tar
           retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
@@ -198,7 +198,7 @@ jobs:
           - hardening_stack
           - schedule_stack
           - task_stack
-          - tiny_stack
+          - inference_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -244,9 +244,9 @@ jobs:
           name: sesh-embed
           path: /tmp/images
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.tests == 'tiny_stack'
+        if: matrix.tests == 'inference_stack'
         with:
-          name: sesh-tiny
+          name: sesh-inference
           path: /tmp/images
       - name: Load the dev images
         run: |

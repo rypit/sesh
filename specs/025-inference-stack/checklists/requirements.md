@@ -1,4 +1,4 @@
-# Specification Quality Checklist: A tiny inference stack for tests
+# Specification Quality Checklist: An inference stack for tests
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-01

@@ -1,16 +1,16 @@
-//! The tiny inference stack (specs/025, ADR 0032): TEST-ONLY. In stub
-//! mode, `SESH_TINY` names the aliases served by tiny real models
-//! (`deploy/tiny.Dockerfile`, `deploy/compose.tiny.yaml`) through the
+//! The inference stack (specs/025, ADR 0032): TEST-ONLY. In stub
+//! mode, `SESH_INFERENCE_STACK` names the aliases served by tiny real models
+//! (`deploy/inference.Dockerfile`, `deploy/compose.inference.yaml`) through the
 //! router, in place of or beside the stub. It is never part of a
 //! household's stack: outside stub mode and in the strict stack it is
 //! refused.
 
 use anyhow::{Result, bail};
 
-pub const ENV: &str = "SESH_TINY";
-pub const SERVICE: &str = sesh_core::layout::TINY_SERVICE;
-pub const COMPOSE_FILE: &str = "compose.tiny.yaml";
-pub const COMPOSE_TINY_YAML: &str = include_str!("../../../deploy/compose.tiny.yaml");
+pub const ENV: &str = "SESH_INFERENCE_STACK";
+pub const SERVICE: &str = sesh_core::layout::INFERENCE_SERVICE;
+pub const COMPOSE_FILE: &str = "compose.inference.yaml";
+pub const COMPOSE_INFERENCE_YAML: &str = include_str!("../../../deploy/compose.inference.yaml");
 
 /// One tiny model: the alias it serves and how the router reaches it
 /// (specs/025 research.md R2, R3).
@@ -32,21 +32,21 @@ pub const MODELS: [Model; 4] = [
         port: 8001,
         provider: "openai",
         mode: None,
-        name: "tiny-chat",
+        name: "test-chat",
     },
     Model {
         alias: "sesh-embed",
         port: 8002,
         provider: "openai",
         mode: Some("embedding"),
-        name: "tiny-embed",
+        name: "test-embed",
     },
     Model {
         alias: "sesh-rerank",
         port: 8003,
         provider: "hosted_vllm",
         mode: Some("rerank"),
-        name: "tiny-rerank",
+        name: "test-rerank",
     },
     Model {
         // The chat model also takes images: one model, two aliases.
@@ -54,11 +54,11 @@ pub const MODELS: [Model; 4] = [
         port: 8001,
         provider: "openai",
         mode: None,
-        name: "tiny-chat",
+        name: "test-chat",
     },
 ];
 
-/// The tiny models a value of `SESH_TINY` selects: none when unset or
+/// The tiny models a value of `SESH_INFERENCE_STACK` selects: none when unset or
 /// empty, all four aliases for `all`, otherwise the listed ones.
 pub fn parse(value: Option<&str>) -> Result<Vec<Model>> {
     let v = value.unwrap_or("").trim();
@@ -72,7 +72,7 @@ pub fn parse(value: Option<&str>) -> Result<Vec<Model>> {
     for name in v.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let Some(m) = MODELS.iter().find(|m| m.alias == name) else {
             bail!(
-                "{ENV}: {name:?} isn't served by the tiny stack (choose from {}, or all)",
+                "{ENV}: {name:?} isn't served by the inference stack (choose from {}, or all)",
                 MODELS.map(|m| m.alias).join(", ")
             );
         };
@@ -83,7 +83,7 @@ pub fn parse(value: Option<&str>) -> Result<Vec<Model>> {
     Ok(out)
 }
 
-/// What `SESH_TINY` selects for this stack. It is refused outside stub
+/// What `SESH_INFERENCE_STACK` selects for this stack. It is refused outside stub
 /// mode and in the strict stack, which is the household's shape
 /// (specs/025 FR-011).
 pub fn selected_for(value: Option<&str>, stub: bool, strict: bool) -> Result<Vec<Model>> {
@@ -173,12 +173,12 @@ mod tests {
         assert_eq!(port("agent-main"), port("sesh-vision"));
         let rr = MODELS.iter().find(|m| m.alias == "sesh-rerank").unwrap();
         assert_eq!((rr.provider, rr.mode), ("hosted_vllm", Some("rerank")));
-        assert_eq!(api_base(rr), "http://tiny-llm:8003/v1");
+        assert_eq!(api_base(rr), "http://inference:8003/v1");
         // The layout's ports are the models' ports.
         assert_eq!(
             ports,
-            sesh_core::layout::TINY_PORTS,
-            "layout.rs and tiny.rs disagree"
+            sesh_core::layout::INFERENCE_PORTS,
+            "layout.rs and inference_stack.rs disagree"
         );
     }
 
@@ -186,9 +186,9 @@ mod tests {
     fn the_overlay_names_the_service_its_network_and_a_memory_cap() {
         // specs/025 FR-012, FR-013: one internal network with the router,
         // no published port, at most 3 GB.
-        let y = COMPOSE_TINY_YAML;
-        assert!(y.contains("  tiny-llm:") && y.contains("image: sesh-tiny:dev"));
-        assert!(y.contains("  tiny:\n    internal: true"), "{y}");
+        let y = COMPOSE_INFERENCE_YAML;
+        assert!(y.contains("  inference:") && y.contains("image: sesh-inference:dev"));
+        assert!(y.contains("  inference:\n    internal: true"), "{y}");
         assert!(!y.contains("ports:"), "no port is published");
         assert!(y.contains("read_only: true") && y.contains("cap_drop: [ALL]"));
         let mem = y
@@ -207,7 +207,12 @@ mod tests {
             ("compose.stub.yaml", crate::up::COMPOSE_STUB_YAML),
             ("compose.relax.yaml", crate::up::COMPOSE_RELAX_YAML),
         ] {
-            assert!(!y.contains("tiny"), "{name} names the tiny stack");
+            for mark in ["sesh-inference", "compose.inference", ENV, "\n  inference:"] {
+                assert!(
+                    !y.contains(mark),
+                    "{name} names the inference stack ({mark})"
+                );
+            }
         }
     }
 }

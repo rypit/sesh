@@ -115,7 +115,7 @@ impl Stack {
         let install = layout::Install {
             runtimes: &agents,
             browsers: &[],
-            tiny: false,
+            inference_stack: false,
         };
         let mut all: Vec<String> = layout::services_with(true, &install);
         all.push(executor.clone());
@@ -616,7 +616,7 @@ pub(crate) fn agent_stack() {
         &layout::Install {
             runtimes: &[RT_AGENT, BEN_AGENT],
             browsers: &[],
-            tiny: false,
+            inference_stack: false,
         },
     )
     .iter()

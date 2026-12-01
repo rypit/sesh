@@ -1,12 +1,12 @@
 use super::*;
 
-// ---- Feature 025: a tiny inference stack for tests (specs/025-tiny-inference) ----
+// ---- Feature 025: an inference stack for tests (specs/025-inference-stack) ----
 
-const TINY: (&str, &str) = ("SESH_TINY", "all");
-const TINY_AGENT: &str = "sam-agent";
+const STACK: (&str, &str) = ("SESH_INFERENCE_STACK", "all");
+const STACK_AGENT: &str = "sam-agent";
 /// The image's size cap (specs/025 FR-013, research.md R7).
 const IMAGE_CAP_BYTES: u64 = 2_000_000_000;
-/// The time the tiny stack's own checks may take (FR-013).
+/// The time the inference stack's own checks may take (FR-013).
 const CHECKS_CAP: Duration = Duration::from_secs(300);
 /// A 64×64 PNG, red on the left and blue on the right.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAUElEQVR4nO3PsQkAAAzDsPz/dHpFliLwbFCaTBvvu94DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAAcuOzw4j9XSHcAAAAASUVORK5CYII=";
@@ -46,15 +46,15 @@ fn message(reply: &Value) -> &Value {
 }
 
 #[test]
-#[ignore = "needs Docker and the dev images (with sesh-tiny:dev); run with `make stack-test`"]
-pub(crate) fn tiny_stack() {
-    let stack = Stack::new("tiny-stack");
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
+pub(crate) fn inference_stack() {
+    let stack = Stack::new("inference-stack");
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
     stack.sesh_ok(&["user", "add", "sam"]);
     stack.sesh_ok(&[
         "agent",
         "add",
-        TINY_AGENT,
+        STACK_AGENT,
         "--connectors",
         "search",
         "--runtime",
@@ -65,21 +65,21 @@ pub(crate) fn tiny_stack() {
 
     // US3 (FR-011): refused in the strict stack and for an unknown alias,
     // before anything starts.
-    let strict = stack.sesh_env(&[TINY, ("SESH_STUB_STRICT", "1")], &["up"]);
+    let strict = stack.sesh_env(&[STACK, ("SESH_STUB_STRICT", "1")], &["up"]);
     assert!(
         !strict.status.success(),
-        "FR-011: strict accepted SESH_TINY"
+        "FR-011: strict accepted SESH_INFERENCE_STACK"
     );
     assert!(
         String::from_utf8_lossy(&strict.stderr).contains("SESH_STUB_STRICT"),
         "{}",
         String::from_utf8_lossy(&strict.stderr)
     );
-    let unknown = stack.sesh_env(&[("SESH_TINY", "agent-small")], &["up"]);
+    let unknown = stack.sesh_env(&[("SESH_INFERENCE_STACK", "agent-small")], &["up"]);
     assert!(!unknown.status.success(), "an unknown alias was accepted");
 
-    // US4 (FR-008): the tiny stack serves the four aliases.
-    let up = stack.sesh_env(&[TINY], &["up"]);
+    // US4 (FR-008): the inference stack serves the four aliases.
+    let up = stack.sesh_env(&[STACK], &["up"]);
     let up_out = String::from_utf8_lossy(&up.stdout).into_owned();
     assert!(
         up.status.success(),
@@ -88,7 +88,7 @@ pub(crate) fn tiny_stack() {
     );
     assert!(
         up_out.contains(
-            "test-only tiny models serve agent-main, sesh-embed, sesh-rerank, sesh-vision"
+            "the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"
         ),
         "{up_out}"
     );
@@ -260,17 +260,17 @@ pub(crate) fn tiny_stack() {
         "stub-llm/8000",
     ] {
         let (ok, out) = stack.bash_in(
-            "tiny-llm",
+            "inference",
             &format!("timeout 5 bash -c 'exec 3<>/dev/tcp/{target}'"),
         );
-        assert!(!ok, "FR-012: the tiny stack reached {target}: {out}");
+        assert!(!ok, "FR-012: the inference stack reached {target}: {out}");
     }
     let (ok, out) = stack.bash_in(
         "open-webui",
-        "timeout 5 bash -c 'exec 3<>/dev/tcp/tiny-llm/8001'",
+        "timeout 5 bash -c 'exec 3<>/dev/tcp/inference/8001'",
     );
-    assert!(!ok, "FR-012: Open WebUI reached the tiny stack: {out}");
-    let doctor = stack.sesh_env(&[TINY], &["doctor", "--json"]);
+    assert!(!ok, "FR-012: Open WebUI reached the inference stack: {out}");
+    let doctor = stack.sesh_env(&[STACK], &["doctor", "--json"]);
     let checks_json: Value = serde_json::from_slice(&doctor.stdout).expect("doctor --json");
     assert_eq!(
         status_of(&checks_json, "network-layout"),
@@ -280,10 +280,10 @@ pub(crate) fn tiny_stack() {
 
     // US2: one agent turn through the runtime, on the tiny chat model. It
     // may answer anything; the turn must complete.
-    stack.chat_user("sam", &[TINY]);
+    stack.chat_user("sam", &[STACK]);
     let (s, body) = relay_chat(
         &stack,
-        TINY_AGENT,
+        STACK_AGENT,
         &stack.webui_id("sam"),
         "Say hello in a few words.",
     );
@@ -293,7 +293,13 @@ pub(crate) fn tiny_stack() {
 
     // US5 (FR-013): the caps.
     let size = Command::new("docker")
-        .args(["image", "inspect", "sesh-tiny:dev", "--format", "{{.Size}}"])
+        .args([
+            "image",
+            "inspect",
+            "sesh-inference:dev",
+            "--format",
+            "{{.Size}}",
+        ])
         .output()
         .expect("docker image inspect");
     let size: u64 = String::from_utf8_lossy(&size.stdout)
@@ -302,10 +308,10 @@ pub(crate) fn tiny_stack() {
         .expect("the image's size");
     assert!(
         size <= IMAGE_CAP_BYTES,
-        "FR-013: sesh-tiny:dev is {size} bytes, over {IMAGE_CAP_BYTES}"
+        "FR-013: sesh-inference:dev is {size} bytes, over {IMAGE_CAP_BYTES}"
     );
     assert!(
         checks <= CHECKS_CAP,
-        "FR-013: the tiny stack's checks took {checks:?}"
+        "FR-013: the inference stack's checks took {checks:?}"
     );
 }

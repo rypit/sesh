@@ -1,16 +1,16 @@
-# Implementation Plan: A tiny inference stack for tests
+# Implementation Plan: An inference stack for tests
 
 **Branch**: `claude/inspiring-mccarthy-0cn860` | **Date**: 2026-12-01 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `/specs/025-tiny-inference/spec.md`
+**Input**: Feature specification from `/specs/025-inference-stack/spec.md`
 
 ## Summary
 
-A test-only image, `sesh-tiny:dev`, runs llama.cpp's server with three
+A test-only image, `sesh-inference:dev`, runs llama.cpp's server with three
 tiny pinned models: a chat model that also takes images, an embedding
 model and a reranking model, behind four aliases. In stub mode
-`SESH_TINY` names the aliases it serves through the router, in place of
-or beside the stub. A new `tiny_stack` test proves each call end to
+`SESH_INFERENCE_STACK` names the aliases it serves through the router, in place of
+or beside the stub. A new `inference_stack` test proves each call end to
 end, and checks that none of it exists in a stack that didn't ask.
 
 ## Technical Context
@@ -21,13 +21,13 @@ end, and checks that none of it exists in a stack that didn't ask.
 
 **Storage**: none
 
-**Testing**: unit tests in the CLI and `sesh-core`; a new `tiny_stack`; an assertion in `production_stack`; a `make check` guard
+**Testing**: unit tests in the CLI and `sesh-core`; a new `inference_stack`; an assertion in `production_stack`; a `make check` guard
 
 **Target Platform**: the test stack (Docker Compose), amd64 and arm64, CPU only
 
 **Project Type**: test infrastructure for a service and CLI
 
-**Performance Goals**: the tiny stack's own checks within 5 minutes of CI time; the default test stack no slower
+**Performance Goals**: the inference stack's own checks within 5 minutes of CI time; the default test stack no slower
 
 **Constraints**: nothing of it in the production Compose file or a strict stack; no route out; nothing downloaded at test time; image at most 2 GB, memory at most 3 GB
 
@@ -37,14 +37,14 @@ end, and checks that none of it exists in a stack that didn't ask.
 
 | Principle | How this holds |
 | --- | --- |
-| I. Control plane only trusted | the tiny stack is an inference server, untrusted as any; it is reached only by the router |
+| I. Control plane only trusted | the inference stack is an inference server, untrusted as any; it is reached only by the router |
 | II. One way out | it has no route out and no agent reaches it but through the router's aliases |
 | III. No secrets to agents | it holds none |
 | IV. Per-user isolation | it holds no one's data; the models are public |
 | V. Side effects need approval | unchanged |
 | VI. Agent-authored content | unchanged; a tiny model's reply is model output like any |
 | VII. Local-first | models are baked into the image; nothing is fetched at test time |
-| VIII. Adopt before build | llama.cpp's server is adopted rather than a server of sesh's own; it is configured only by `tiny.rs` |
+| VIII. Adopt before build | llama.cpp's server is adopted rather than a server of sesh's own; it is configured only by `inference_stack.rs` |
 | IX. Swappable inference | it is reached only by alias, as a household's server is |
 | X. Every guarantee is executable | each FR has a unit, stack or `make check` test, the negative ones included |
 
@@ -56,17 +56,17 @@ No gate fails. Nothing to justify under Complexity Tracking.
 ## Project Structure
 
 ```text
-deploy/tiny.Dockerfile, deploy/tiny/{start.sh,models.sha256,MODELS.md}
-deploy/compose.tiny.yaml
-crates/sesh-core/src/layout.rs      the test-only tiny network
-crates/sesh-cli/src/tiny.rs         SESH_TINY, the aliases, the router entries
-crates/sesh-cli/src/render.rs       tiny entries in the router's file
+deploy/inference.Dockerfile, deploy/inference/{start.sh,models.sha256,MODELS.md}
+deploy/compose.inference.yaml
+crates/sesh-core/src/layout.rs      the test-only inference network
+crates/sesh-cli/src/inference_stack.rs         SESH_INFERENCE_STACK, the aliases, the router entries
+crates/sesh-cli/src/render.rs       the inference stack's entries in the router's file
 crates/sesh-cli/src/up/             the overlay, the service, the refusals
-crates/sesh-cli/tests/stack/tiny.rs tiny_stack
-crates/sesh-cli/tests/stack/production.rs   no tiny container
+crates/sesh-cli/tests/stack/inference.rs inference_stack
+crates/sesh-cli/tests/stack/production.rs   no inference stack container
 crates/sesh-cli/tests/principles.rs the component map
 scripts/dev-images.sh, Makefile, .github/workflows/  the image and the job
-docs/decisions/0032-tiny-inference.md, docs/architecture/, AGENTS.md
+docs/decisions/0032-inference-stack.md, docs/architecture/, AGENTS.md
 ```
 
 ## Complexity Tracking

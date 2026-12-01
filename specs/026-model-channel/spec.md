@@ -8,7 +8,7 @@
 
 **Input**: User description: "The gateway should support a channel to the model that is restricted to sesh capabilities only for tasks like this. They will include different headers and instructions for single purpose tasks like file indexing. Embeddings may also follow this path. Memory may also use this channel. Make it its own feature ahead of files."
 
-**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the tiny inference stack for tests (#76, ADR 0032), built first. This feature is `specs/026`; its ADR will be 0033. Search across everything a person has follows as `specs/027` (ADR 0034, schema step 7), and files in and out as `specs/028` (ADR 0035, schema step 8).
+**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the inference stack for tests (#76, ADR 0032), built first. This feature is `specs/026`; its ADR will be 0033. Search across everything a person has follows as `specs/027` (ADR 0034, schema step 7), and files in and out as `specs/028` (ADR 0035, schema step 8).
 
 ## Context
 

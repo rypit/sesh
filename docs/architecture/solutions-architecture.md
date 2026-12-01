@@ -325,9 +325,9 @@ and the audit log.
   one table and applied in one overlay and one function;
   `SESH_STUB_STRICT=1` runs the stub stack without them, and
   `production_stack` checks each protection holds.
-- Tests also have a tiny inference stack (ADR 0032): a test-only image
+- Tests also have an inference stack (ADR 0032): a test-only image
   with llama.cpp's server and three tiny pinned models (a chat model
-  that also takes images, embedding, reranking). In stub mode `SESH_TINY` names the aliases it
+  that also takes images, embedding, reranking). In stub mode `SESH_INFERENCE_STACK` names the aliases it
   serves through the router, beside the stub: the stub keeps every
   scripted conversation, and the tiny models prove the real path. It is
   never part of a household's stack, and the strict stack refuses it.
@@ -617,8 +617,8 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
 - Postgres is on database networks only. No service is on more than
   one non-internal network, so its only way out is unambiguous.
 - In stub mode only, an internal `stub` network joins the stub model
-  server with LiteLLM and the gateway. With `SESH_TINY`, a test stack
-  also has an internal `tiny` network joining the tiny inference stack
+  server with LiteLLM and the gateway. With `SESH_INFERENCE_STACK`, a test stack
+  also has an internal `inference` network joining the inference stack
   with LiteLLM only (ADR 0032).
 - Each agent runtime (`runtime-<agent>`, ADR 0027) is on two internal
   pair networks and nothing else: `agent-<agent>` (with the gateway) and

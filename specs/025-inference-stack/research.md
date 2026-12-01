@@ -1,4 +1,4 @@
-# Research: A tiny inference stack for tests
+# Research: An inference stack for tests
 
 Tried on 2026-12-01 in Docker, on a 4-core x86 machine without a GPU,
 with the router sesh pins (LiteLLM v1.111.0).
@@ -12,8 +12,8 @@ with `--jinja`), `/v1/embeddings` with `--embedding`, `/v1/rerank` with
 `--reranking`, and images in a chat with `--mmproj`. It runs on the CPU
 and reads models in the GGUF format.
 
-**Decision.** One test-only image, `sesh-tiny:dev`
-(`deploy/tiny.Dockerfile`): llama.cpp's server, pinned by digest, with
+**Decision.** One test-only image, `sesh-inference:dev`
+(`deploy/inference.Dockerfile`): llama.cpp's server, pinned by digest, with
 the models baked in and a small start script that runs one server
 process per model, each on its own port. One container, one adopted
 component, one kind of server for every job.
@@ -39,8 +39,8 @@ aliases stay distinct, as they do for a household, so each can be
 pointed at a different model. Its chat template ignores offered tools,
 so it never emits a tool call; tests accept an answer or a call.
 
-Sources, revisions and hashes are in `deploy/tiny/MODELS.md` and
-`deploy/tiny/models.sha256`.
+Sources, revisions and hashes are in `deploy/inference/MODELS.md` and
+`deploy/inference/models.sha256`.
 
 **Measured.**
 
@@ -66,11 +66,11 @@ call a tool; tests assert shape only (FR-009).
 ## R3. The router (FR-017)
 
 **Finding.** With these entries the pinned router carries every call to
-the tiny stack and back:
+the inference stack and back:
 
 | Call | Router route | `litellm_params.model` | `api_base` | `model_info.mode` |
 | --- | --- | --- | --- | --- |
-| chat, streamed chat, chat with an image | `/v1/chat/completions` | `openai/<name>` | `http://tiny-llm:<port>/v1` | (none) |
+| chat, streamed chat, chat with an image | `/v1/chat/completions` | `openai/<name>` | `http://inference:<port>/v1` | (none) |
 | embeddings | `/v1/embeddings` | `openai/<name>` | the same | `embedding` |
 | rerank | `/v1/rerank` | `hosted_vllm/<name>` | the same | `rerank` |
 
@@ -87,26 +87,26 @@ a rerank call to an OpenAI-style inference server, and no fallback is
 needed for llama.cpp. Other servers a household might use (oMLX,
 Ollama, vLLM) are for the operator to check with specs/027's command.
 
-## R4. Choosing stub or tiny, alias by alias
+## R4. Choosing the stub or the inference stack, alias by alias
 
 **Finding.** `render.rs` writes one router entry per alias in
 `sesh.toml`, all to one inference address; in stub mode that is the
 stub. Client keys are limited to those aliases.
 
-**Decision.** `SESH_TINY`, read by `sesh up` in stub mode only: a
-comma-separated list of the aliases the tiny stack serves
+**Decision.** `SESH_INFERENCE_STACK`, read by `sesh up` in stub mode only: a
+comma-separated list of the aliases the inference stack serves
 (`agent-main`, `sesh-embed`, `sesh-rerank`, `sesh-vision`), or `all`.
 
 - Unset: nothing changes (FR-007).
-- Set: `compose.tiny.yaml` is added (the `tiny-llm` service on its own
+- Set: `compose.inference.yaml` is added (the `inference` service on its own
   internal network with the router only), and the router's file gets a
-  tiny entry for each listed alias: replacing the stub's entry for
+  entry for each listed alias, pointing at the inference stack: replacing the stub's entry for
   `agent-main`, and adding the three others, which `sesh.toml` doesn't
   name yet.
 - The three added aliases are in no client key (Open WebUI's, the
   eval's, an agent runtime's): only the router's own master key reaches
   them, which the tests hold. specs/026 gives the gateway its key.
-- With `SESH_STUB_STRICT=1`, or outside stub mode, `SESH_TINY` is
+- With `SESH_STUB_STRICT=1`, or outside stub mode, `SESH_INFERENCE_STACK` is
   refused with an error: the strict stack is the household's shape
   (FR-011).
 - An alias that isn't one of the four is refused.
@@ -114,14 +114,14 @@ comma-separated list of the aliases the tiny stack serves
 ## R5. Keeping it out of a household
 
 - `deploy/compose.yaml` names nothing of it; a unit test and a
-  `make check` target (`no-tiny-in-production`) fail if it does.
-- `layout.rs` gets the `tiny` network as test-only, so `sesh doctor`'s
+  `make check` target (`no-inference-stack-in-production`) fail if it does.
+- `layout.rs` gets the `inference` network as test-only, so `sesh doctor`'s
   `network-layout` and `network_stack`'s rules know it; without
-  `SESH_TINY` the layout is exactly today's.
+  `SESH_INFERENCE_STACK` the layout is exactly today's.
 - The container: read-only, all capabilities dropped, no new
   privileges, 1 GB of memory, on one internal network, no ports
   published.
-- `production_stack` asserts no `tiny-llm` container exists.
+- `production_stack` asserts no `inference` container exists.
 
 ## R6. Pinned and offline (FR-014)
 
@@ -134,22 +134,22 @@ route out.
 
 | Cap | Limit | Now | Checked by |
 | --- | --- | --- | --- |
-| image size | 2 GB | 1.82 GB | `tiny_stack` (the image's size) |
+| image size | 2 GB | 1.82 GB | `inference_stack` (the image's size) |
 | memory | 3 GB | 1 GB limit, about 540 MB used | a unit test on the overlay's `mem_limit` |
-| CI time | 5 minutes | to measure | `tiny_stack` fails past it; the image is cached like `embed`'s |
+| CI time | 5 minutes | to measure | `inference_stack` fails past it; the image is cached like `embed`'s |
 
 ## R8. Tests
 
-- **Unit (CLI):** the router file with and without `SESH_TINY`;
+- **Unit (CLI):** the router file with and without `SESH_INFERENCE_STACK`;
   refusals (strict, not stub, unknown alias); the overlay written only
   when asked; nothing of it in `compose.yaml`; the memory cap; layout.
-- **`tiny_stack`:** first a stack without `SESH_TINY` (no tiny
-  container); then with `SESH_TINY=all`: the four calls through the
+- **`inference_stack`:** first a stack without `SESH_INFERENCE_STACK` (no
+  container); then with `SESH_INFERENCE_STACK=all`: the four calls through the
   router, each repeated 20 times with the same result for embeddings
   and rerank (FR-019); streamed chat; chat with tools offered; one
   agent turn through a runtime; no route out of the container; the
   size and time caps.
-- **`production_stack`:** no tiny container.
+- **`production_stack`:** no inference stack container.
 
 FR-019's "20 times in a row" is met inside one CI run by repeating the
 checks 20 times, and again by every later run.

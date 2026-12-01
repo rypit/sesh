@@ -10,7 +10,7 @@
 
 **Issue**: #75
 
-**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the tiny inference stack for tests (#76, ADR 0032), built first; `specs/026` is the gateway's model channel (ADR 0033). This feature is `specs/027`, with ADR 0034 and schema step 7. Files in and out follows as `specs/028`.
+**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the inference stack for tests (#76, ADR 0032), built first; `specs/026` is the gateway's model channel (ADR 0033). This feature is `specs/027`, with ADR 0034 and schema step 7. Files in and out follows as `specs/028`.
 
 ## Context
 

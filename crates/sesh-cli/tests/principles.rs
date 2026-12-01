@@ -153,13 +153,17 @@ const COMPONENTS: &[Component] = &[
         gateway: &[],
         cli: &["runtime.rs"],
     },
-    // specs/025 (ADR 0032): the test-only tiny inference stack is
-    // configured only by `tiny.rs` (its image, its service, its ports).
+    // specs/025 (ADR 0032): the test-only inference stack is
+    // configured only by `inference_stack.rs` (its image, its service, its ports).
     Component {
-        name: "the tiny inference stack",
-        markers: &["sesh-tiny:dev", "tiny-llm:", "hosted_vllm"],
+        name: "the inference stack",
+        markers: &[
+            "sesh-inference:dev",
+            "compose.inference.yaml",
+            "hosted_vllm",
+        ],
         gateway: &[],
-        cli: &["tiny.rs"],
+        cli: &["inference_stack.rs"],
     },
 ];
 

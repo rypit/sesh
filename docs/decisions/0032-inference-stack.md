@@ -1,8 +1,8 @@
-# 0032. Tests get a tiny inference stack of their own, which never ships
+# 0032. Tests get an inference stack of their own, which never ships
 
 - **Status**: Accepted
 - **Date**: 2026-12-01
-- **Feature**: specs/025-tiny-inference
+- **Feature**: specs/025-inference-stack
 - **Supersedes / Amends**: none (it adds a test-only component beside the stub model server)
 
 ## Context
@@ -22,9 +22,9 @@ and can't be in CI (#70).
 
 ## Decision
 
-1. **A test-only image, `sesh-tiny:dev`**: llama.cpp's server, pinned by
+1. **A test-only image, `sesh-inference:dev`**: llama.cpp's server, pinned by
    digest, with three tiny public models baked in, each pinned by
-   revision and file hash (`deploy/tiny/MODELS.md`): a chat model that
+   revision and file hash (`deploy/inference/MODELS.md`): a chat model that
    also takes images, an embedding model and a reranking model. One
    server process per model, each on its own port. Nothing is downloaded when tests run.
 2. **It stands where a household's inference server stands**, behind the
@@ -32,17 +32,17 @@ and can't be in CI (#70).
    `sesh-rerank`, `sesh-vision`. Chat and vision are two aliases for one
    model, as they can be in a household whose chat model can see: the
    aliases stay distinct so each can be pointed elsewhere.
-3. **`SESH_TINY` chooses, alias by alias**, in stub mode only: unset,
+3. **`SESH_INFERENCE_STACK` chooses, alias by alias**, in stub mode only: unset,
    the stub serves everything, as before; set, the listed aliases are
-   served by the tiny stack. The three aliases `sesh.toml` doesn't name
+   served by the inference stack. The three aliases `sesh.toml` doesn't name
    are added to the router's file and to no client key.
 4. **It sits beside the stub.** Scripted conversations, the eval
    suite's scripts and the fakes of outside services stay on the stub.
    A test against the tiny chat or vision model asserts only that a
    well-formed reply came in time; embeddings and rerank results may be
    compared exactly.
-5. **It never ships.** Only `deploy/compose.tiny.yaml` names it; `sesh
-   up` refuses `SESH_TINY` outside stub mode and with
+5. **It never ships.** Only `deploy/compose.inference.yaml` names it; `sesh
+   up` refuses `SESH_INFERENCE_STACK` outside stub mode and with
    `SESH_STUB_STRICT=1`. Its container holds no secret, is on one
    internal network with the router only, and has no route out.
 6. **Caps**: 2 GB of image, 3 GB of memory, 5 minutes of CI time for
@@ -67,4 +67,4 @@ and can't be in CI (#70).
   they prove mechanisms and a floor, not a household's quality, which
   stays the reference machine's job (#70).
 - A model or server upgrade is a change to a pin and its hash, checked
-  by `tiny_stack`.
+  by `inference_stack`.

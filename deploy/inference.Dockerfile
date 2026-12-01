@@ -1,10 +1,10 @@
-# The tiny inference stack (specs/025, ADR 0032): TEST-ONLY. llama.cpp's
+# The inference stack (specs/025, ADR 0032): TEST-ONLY. llama.cpp's
 # server with three tiny models baked in (a chat model that also takes
-# images, embedding, reranking; deploy/tiny/MODELS.md), so stub-mode tests can exercise real
+# images, embedding, reranking; deploy/inference/MODELS.md), so stub-mode tests can exercise real
 # inference through the alias router. It is never part of a household's
-# stack: only deploy/compose.tiny.yaml names it.
+# stack: only deploy/compose.inference.yaml names it.
 #
-#   docker build -f deploy/tiny.Dockerfile -t sesh-tiny:dev .
+#   docker build -f deploy/inference.Dockerfile -t sesh-inference:dev .
 #
 # It holds no secrets and stores nothing; only the router reaches it.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS models
@@ -19,8 +19,8 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
-COPY deploy/tiny/models.sha256 /models.sha256
-# Each file from its repository at a pinned revision (deploy/tiny/MODELS.md).
+COPY deploy/inference/models.sha256 /models.sha256
+# Each file from its repository at a pinned revision (deploy/inference/MODELS.md).
 RUN --mount=type=secret,id=proxy_ca,required=false \
     ca=; if [ -f /run/secrets/proxy_ca ]; then ca="--cacert /run/secrets/proxy_ca"; fi; \
     mkdir /models && cd /models \
@@ -33,7 +33,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
 
 FROM ghcr.io/ggml-org/llama.cpp:server@sha256:11db9939fa0e13f9710791550f6f1b9601ebb9a4c70d63b6aae828d69bb82e6f
 COPY --from=models /models /models
-COPY deploy/tiny/start.sh /start.sh
+COPY deploy/inference/start.sh /start.sh
 ENV HOME=/tmp LLAMA_CACHE=/tmp
 USER 10001:10001
 EXPOSE 8001 8002 8003
