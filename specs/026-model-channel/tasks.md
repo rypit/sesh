@@ -16,7 +16,7 @@ description: "Task list for feature 026: the gateway's model channel"
 - [x] T006 The three check purposes; `GET /admin/model/check`; `sesh doctor`'s `model-channel`, with tests.
 - [x] T007 `crates/sesh-cli/tests/stack/channel.rs` (`channel_stack`) and its CI job; `network_stack`'s expectations; the component map.
 - [x] T008 The architecture document and its diagram, `AGENTS.md`.
-- [ ] T009 `make check`; `make images`; `make stack-test STACK_TESTS=channel_stack`, then `network_stack` and `inference_stack`.
+- [x] T009 `make check`; `make images`; `make stack-test STACK_TESTS=channel_stack`, then `network_stack` and `inference_stack`.
 
 ## Dependencies
 
