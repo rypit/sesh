@@ -84,9 +84,10 @@ control plane.
 
 ![sesh architecture: six zones by trust](../architecture.svg)
 
-Requests flow top to bottom. The dashed accent path is the control
-plane's own channel: approvals and one-time links go from the gateway to
-people through ntfy, never through an agent.
+Requests flow top to bottom. The dashed accent paths are the control
+plane's own channels: approvals and one-time links go from the gateway
+to people through ntfy, and a schedule's results go from the gateway into
+the person's own chat in Open WebUI (ADR 0029), never through an agent.
 
 ## Component catalog
 
@@ -95,7 +96,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0025) |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0025); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
 | Telegram | Channels | Convenience chat channel (planned) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
@@ -208,6 +209,55 @@ and the audit log.
   that reply as a card, bound to the owner's Open WebUI account and the
   request. It decides through the same code as the page, so the first
   decision wins.
+
+**Schedules (ADR 0029, specs/022)**
+
+- A schedule is a standing request: the gateway asks the agent again on
+  a schedule, with nobody present. It exists only once the person has
+  approved a proposal that shows the request in full, when it runs, when
+  it ends and which agent runs it. No standing rule can allow one, and
+  its request, trigger and agent never change afterwards.
+- On the approval the person chooses where results go (the chat they
+  asked in, or their main chat with the agent) and whether it may notify
+  during quiet hours. These are choices only the person makes: the
+  gateway offers them, checks the answers against what it offered, and
+  hands them to the call it runs on approval. No argument an agent
+  passes can set one.
+- Only the gateway starts a run: a scheduler task calls the agent's
+  runtime as the relay does, with the gateway's own opening text and the
+  stored request, under the agent's scope at that moment. One run at a
+  time, and only while no chat turn is in progress. The runtime schedules
+  nothing itself, and Open WebUI's automations stay pinned off.
+- A run's reply is posted into the person's chat by the gateway, acting
+  as that person with a key Open WebUI limits to its chat routes; it is
+  reduced to a plain reply first (ADR 0025). An approval the run asked
+  is a card on that message, and a later decision's outcome is posted by
+  the gateway. The gateway keeps a result only until it is posted.
+- The notification says which agent posted and links to the chat; it
+  carries no content (ADR 0016).
+- Every schedule ends: at most 90 days after it was approved or last
+  extended, and only the person or the operator can extend it. In its
+  last week the gateway offers the extension once, in the schedule's
+  chat.
+- A schedule may watch a page instead of a clock. The gateway reads the
+  page itself at each check, through the agent's own browser and so the
+  egress proxy; the address must be public when it is proposed. It
+  keeps only a digest of the page's text. An unchanged page starts no
+  run and calls no model.
+- The person's own schedules page is on the approvals listener. It is
+  opened from a frame the gateway adds to its own posts, with a grant:
+  a secret in the address's fragment, kept only as a hash, bound to that
+  person, for 30 days. There the person pauses, resumes, extends or
+  cancels a schedule, and sets their own quiet hours, daily limit and
+  whether results notify. No connector method reads or changes these.
+- In a person's quiet hours a schedule's notifications are held, and
+  one notification follows when they end; the result is posted to the
+  chat all the same. A schedule the person marked may notify anyway. A
+  request for approval is never dropped: held, it lasts from when its
+  notification is sent.
+- **What this costs:** the gateway holds a key per person that can read,
+  change and delete all of that person's chats, not only the ones it
+  posts to. The household accepted this on 2026-12-01.
 
 **Untrusted content**
 
@@ -501,6 +551,10 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   which forwards a chat only from the agent's owner (ADR 0022).
 - The embedding service (`embed`, ADR 0015) is on one internal pair
   network, `embed`, with the gateway, and nothing else: no route out.
+- The gateway reaches Open WebUI (`open-webui:8080`) over the same
+  `chat` network, to post a schedule's results into its owner's chats
+  (ADR 0029). Before specs/022 that direction was an unused reverse
+  path.
 - Each agent's browser (`browser-<agent>`, ADR 0013) is on one internal
   network, `browser-<agent>`, shared only with the gateway: the gateway
   drives it over CDP, and it reaches the web only through the gateway's
@@ -571,6 +625,7 @@ Everything else is configuration.
 | `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
 | `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
 | `secrets` | `request_credential(site)` | the user fills the form |
+| `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
 
 **Document ingestion**
 
@@ -681,7 +736,12 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   It finishes by sending the user their Google consent link via ntfy.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity and the Google grants, then archives that user's memory,
-  documents and skills.
+  documents and skills. Their Open WebUI chat key is removed with them;
+  their schedules pause when their agents are removed, and their tasks,
+  page grants and notification settings stay in the gateway's database
+  until the operator cancels the schedules.
+- `sesh schedule list|pause|resume|extend|cancel|run <owner>` manages a
+  person's schedules through the admin API (specs/022).
 - Maintenance commands: `sesh doctor` (health checks), `sesh audit`
   (done, specs/020), `sesh backup` and `sesh restore` (done,
   specs/017), `sesh secret rotate`, `sesh
@@ -839,6 +899,18 @@ is a feature under `specs/`.
      - **Unverified:** a report that, from 2027-02-01, AI tools must use
        those servers instead of the REST APIs. If confirmed, move Gmail,
        Calendar and Docs over together. Check this before February 2027.
+
+14. **Schedules** (specs/022, ADR 0029; done): a gateway `schedule`
+   connector, runs the gateway starts, and results posted into the
+   person's own chat; page watches; the person's own schedules page and
+   extensions; quiet hours and notification limits.
+   - Accept: a person sets up a schedule in one chat message and one
+     approval; its result appears in the chat they chose, in their
+     account only; no schedule exists that its owner didn't approve
+     (`inject-schedule`); a chat is never made to wait for a run; an
+     unchanged watched page starts no run; nothing rings in quiet hours
+     unless the person let that schedule through.
+   - Accepted on the stub model; a real-model run is issue #70.
 
 **Working notes for Claude Code**
 

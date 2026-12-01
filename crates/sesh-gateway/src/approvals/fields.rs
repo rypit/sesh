@@ -43,6 +43,8 @@ pub struct Asked {
     pub description: String,
     pub read: Vec<Shown>,
     pub target: Option<Value>,
+    /// Choices only the person makes, on the page or the card.
+    pub choices: Vec<Choice>,
 }
 
 impl Asked {
@@ -51,8 +53,137 @@ impl Asked {
             description,
             read: vec![],
             target: None,
+            choices: vec![],
         }
     }
+}
+
+/// A choice only the person makes when they approve (specs/022 research
+/// R10, ADR 0029): the gateway offers it, the page and the card show it,
+/// and the gateway hands the answer to the connector when it runs the
+/// stored call. No argument an agent passes can set one: the connector
+/// reads choices only from the approval.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The connector's own name for it: lowercase letters and `_`.
+    pub key: String,
+    /// The gateway's label.
+    pub label: String,
+    pub kind: ChoiceKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChoiceKind {
+    /// A tick box, as first shown. `suggested`: the agent asked for it to
+    /// be ticked, and the page says so.
+    Flag { value: bool, suggested: bool },
+    /// One of `options` (value, label); `value` is the one first chosen.
+    OneOf {
+        options: Vec<(String, String)>,
+        value: String,
+    },
+}
+
+/// The choices as stored with a request.
+pub fn choices_to_json(choices: &[Choice]) -> Value {
+    Value::Array(
+        choices
+            .iter()
+            .map(|c| match &c.kind {
+                ChoiceKind::Flag { value, suggested } => json!({
+                    "key": c.key, "label": c.label, "kind": "flag",
+                    "value": value, "suggested": suggested,
+                }),
+                ChoiceKind::OneOf { options, value } => json!({
+                    "key": c.key, "label": c.label, "kind": "one_of", "value": value,
+                    "options": options.iter().map(|(v, l)| json!({"value": v, "label": l})).collect::<Vec<_>>(),
+                }),
+            })
+            .collect(),
+    )
+}
+
+/// The stored choices; anything unreadable is left out, so it can't be
+/// answered.
+pub fn choices_from_json(v: &Value) -> Vec<Choice> {
+    let mut out = vec![];
+    for c in v.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let (Some(key), Some(label)) = (c["key"].as_str(), c["label"].as_str()) else {
+            continue;
+        };
+        let kind = match c["kind"].as_str() {
+            Some("flag") => ChoiceKind::Flag {
+                value: c["value"].as_bool().unwrap_or(false),
+                suggested: c["suggested"].as_bool().unwrap_or(false),
+            },
+            Some("one_of") => {
+                let options: Vec<(String, String)> = c["options"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|o| {
+                        Some((
+                            o["value"].as_str()?.to_string(),
+                            o["label"].as_str()?.to_string(),
+                        ))
+                    })
+                    .collect();
+                let Some(value) = c["value"]
+                    .as_str()
+                    .filter(|v| options.iter().any(|(o, _)| o == v))
+                else {
+                    continue;
+                };
+                ChoiceKind::OneOf {
+                    value: value.to_string(),
+                    options,
+                }
+            }
+            _ => continue,
+        };
+        out.push(Choice {
+            key: key.into(),
+            label: label.into(),
+            kind,
+        });
+    }
+    out
+}
+
+/// The person's answers, checked against what they were offered: every
+/// offered choice gets a value (the answer, or what was first shown), and
+/// an answer to anything else, or of the wrong kind, is refused. With
+/// nothing offered, any answer at all is refused.
+pub fn accept(offered: &[Choice], answers: &Value) -> Result<Value, String> {
+    let empty = serde_json::Map::new();
+    let given = match answers {
+        Value::Null => &empty,
+        Value::Object(o) => o,
+        _ => return Err("choices must be an object".into()),
+    };
+    if let Some(k) = given.keys().find(|k| !offered.iter().any(|c| c.key == **k)) {
+        return Err(format!(
+            "this request offers no such choice ({} characters)",
+            k.len()
+        ));
+    }
+    let mut out = serde_json::Map::new();
+    for c in offered {
+        let v = match (&c.kind, given.get(&c.key)) {
+            (ChoiceKind::Flag { value, .. }, None) => json!(value),
+            (ChoiceKind::Flag { .. }, Some(Value::Bool(b))) => json!(b),
+            (ChoiceKind::OneOf { value, .. }, None) => json!(value),
+            (ChoiceKind::OneOf { options, .. }, Some(Value::String(s)))
+                if options.iter().any(|(o, _)| o == s) =>
+            {
+                json!(s)
+            }
+            _ => return Err(format!("that isn't one of the choices for \"{}\"", c.label)),
+        };
+        out.insert(c.key.clone(), v);
+    }
+    Ok(Value::Object(out))
 }
 
 /// The fields for a call, in the order the page shows them.
@@ -115,6 +246,84 @@ pub fn from_json(v: &Value) -> Vec<Shown> {
 
 #[cfg(test)]
 mod tests {
+    fn offered() -> Vec<Choice> {
+        vec![
+            Choice {
+                key: "where".into(),
+                label: "Where results go".into(),
+                kind: ChoiceKind::OneOf {
+                    options: vec![
+                        ("this".into(), "This chat".into()),
+                        ("main".into(), "My main chat".into()),
+                    ],
+                    value: "this".into(),
+                },
+            },
+            Choice {
+                key: "loud".into(),
+                label: "May notify me during quiet hours".into(),
+                kind: ChoiceKind::Flag {
+                    value: false,
+                    suggested: true,
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn choices_are_stored_and_read_back_and_an_unreadable_one_is_left_out() {
+        let c = offered();
+        assert_eq!(choices_from_json(&choices_to_json(&c)), c);
+        assert_eq!(choices_from_json(&Value::Null), vec![]);
+        let mut j = choices_to_json(&c);
+        // A first value that isn't one of the options, an unknown kind, no
+        // label: none of them can be answered.
+        j[0]["value"] = json!("elsewhere");
+        j.as_array_mut()
+            .unwrap()
+            .push(json!({"key": "x", "label": "X", "kind": "text"}));
+        j.as_array_mut()
+            .unwrap()
+            .push(json!({"key": "y", "kind": "flag"}));
+        assert_eq!(choices_from_json(&j), vec![c[1].clone()]);
+    }
+
+    #[test]
+    fn answers_are_taken_only_for_what_was_offered() {
+        let c = offered();
+        // Everything answered.
+        assert_eq!(
+            accept(&c, &json!({"where": "main", "loud": true})),
+            Ok(json!({"where": "main", "loud": true}))
+        );
+        // Unanswered choices keep what the page first showed.
+        assert_eq!(
+            accept(&c, &Value::Null),
+            Ok(json!({"where": "this", "loud": false}))
+        );
+        assert_eq!(
+            accept(&c, &json!({"loud": true})),
+            Ok(json!({"where": "this", "loud": true}))
+        );
+        for bad in [
+            json!({"where": "everywhere"}),
+            json!({"where": true}),
+            json!({"loud": "yes"}),
+            json!({"loud": 1}),
+            json!({"owner": "ben"}),
+            json!({"where": "main", "chat_id": "someone-elses"}),
+            json!(["main"]),
+            json!("main"),
+        ] {
+            let e = accept(&c, &bad).unwrap_err();
+            assert!(!e.contains("someone-elses") && !e.contains("ben"), "{e}");
+        }
+        // Nothing offered: nothing is taken.
+        assert_eq!(accept(&[], &Value::Null), Ok(json!({})));
+        assert_eq!(accept(&[], &json!({})), Ok(json!({})));
+        assert!(accept(&[], &json!({"loud": true})).is_err());
+    }
+
     use super::*;
     use crate::connectors;
 

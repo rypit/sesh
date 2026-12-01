@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub mod reply;
+pub mod turns;
 
 /// Request fields Open WebUI uses to offer its own tools; removed before a
 /// request reaches the runtime (specs/018 research.md R2).
@@ -214,6 +215,93 @@ pub fn embed_event(url: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// What a turn the gateway started itself came back with (specs/022
+/// research R3).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RunReply {
+    /// The reply's text so far: only the plain reply, as the relay passes
+    /// it to a chat (specs/018).
+    pub text: String,
+    /// The time limit passed before the reply ended.
+    pub cut_short: bool,
+    /// Why there is no usable reply: a short reason, with no content.
+    pub error: Option<String>,
+}
+
+/// The most of a scheduled run's reply that is kept.
+const RUN_TEXT_MAX: usize = 64 * 1024;
+
+/// The text a reduced reply event adds, if any.
+fn delta_text(ev: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(ev);
+    let payload = text.trim().strip_prefix("data:")?.trim();
+    let v: Value = serde_json::from_str(payload).ok()?;
+    v["choices"][0]["delta"]["content"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Starts one turn of `agent`'s runtime for the gateway itself (a
+/// scheduled run): `system` is the gateway's own text and `request` the
+/// stored request. `key` is the runtime's API key. Only the plain reply
+/// is kept, by the same reduction a chat's reply goes through; at `limit`
+/// the turn is dropped and what arrived so far is returned.
+pub async fn run_turn(
+    gw: &Gateway,
+    agent: &str,
+    key: &str,
+    system: &str,
+    request: &str,
+    limit: Duration,
+) -> RunReply {
+    let fail = |why: &str| RunReply {
+        error: Some(why.into()),
+        ..RunReply::default()
+    };
+    let Some(up) = upstream(gw, agent) else {
+        return fail("the agent has no runtime");
+    };
+    let body = json!({"model": agent, "stream": true, "messages": [
+        {"role": "system", "content": system},
+        {"role": "user", "content": request},
+    ]});
+    let mut out = RunReply::default();
+    let work = async {
+        let r = client()
+            .post(format!("{up}/v1/chat/completions"))
+            .bearer_auth(key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| "the agent isn't reachable".to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("the agent answered {}", r.status().as_u16()));
+        }
+        let mut upstream = r.bytes_stream();
+        let mut events = Events::default();
+        while let Some(chunk) = upstream.next().await {
+            let chunk = chunk.map_err(|_| "the agent's reply broke off".to_string())?;
+            for ev in events.push(&chunk) {
+                if let (Some(ev), _) = reply::reduce_event(&ev)
+                    && let Some(t) = delta_text(&ev)
+                {
+                    out.text.push_str(&t);
+                    if out.text.len() > RUN_TEXT_MAX {
+                        return Err("the agent's reply was too long".to_string());
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(limit, work).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => out.error = Some(why),
+        Err(_) => out.cut_short = true,
+    }
+    out
+}
+
 pub fn router() -> Router<Arc<Gateway>> {
     Router::new()
         .route("/agent/{agent}/v1/chat/completions", post(chat))
@@ -304,6 +392,17 @@ async fn chat(
         )
             .into_response();
     };
+    // The turn is in progress from here until its reply ends (specs/022
+    // R4): scheduled runs wait for it, and a request asked during it is
+    // noted against its chat.
+    let turn = gw.turns.begin(
+        &agent,
+        turns::stored_chat(
+            headers
+                .get(turns::CHAT_HEADER)
+                .and_then(|v| v.to_str().ok()),
+        ),
+    );
     // Listen before forwarding, so a browser call or an approval early in
     // the turn counts.
     let mut in_use = gw.browser.in_use.subscribe();
@@ -343,6 +442,8 @@ async fn chat(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let gw2 = gw.clone();
     tokio::spawn(async move {
+        // Held until the stream ends, or Open WebUI goes away.
+        let _turn = turn;
         let mut upstream = r.bytes_stream();
         let mut events = Events::default();
         let mut pending_embeds: Vec<Vec<u8>> = vec![];
@@ -647,6 +748,108 @@ mod tests {
         let up = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, fake).await });
         up
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_in_progress_from_the_owner_check_until_its_reply_ends() {
+        // specs/022 R4, R10: scheduled runs wait for chat turns, and a
+        // request asked during one is noted against its chat.
+        let release = Arc::new(tokio::sync::Notify::new());
+        let r2 = release.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let r = r2.clone();
+                async move {
+                    r.notified().await;
+                    axum::Json(
+                        json!({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}),
+                    )
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let body = json!({"model": "ana-bot", "messages": [{"role": "user", "content": "hi"}]})
+            .to_string();
+        let http = reqwest::Client::new();
+        let chat = "00d7ee0b-769f-497b-a8cb-dc6a36f3e41e";
+
+        // Not the owner: refused, and never a turn.
+        let ben = jwt("s3cret", json!({"sub": "id-ben", "exp": u64::MAX / 2}));
+        let r = http
+            .post(&url)
+            .header(USER_HEADER, &ben)
+            .header(turns::CHAT_HEADER, chat)
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403);
+        assert_eq!(gw.turns.in_progress(), 0);
+
+        let ana = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let pending = tokio::spawn(
+            http.post(&url)
+                .header(USER_HEADER, &ana)
+                .header(turns::CHAT_HEADER, chat)
+                .header("content-type", "application/json")
+                .body(body.clone())
+                .send(),
+        );
+        for _ in 0..200 {
+            if gw.turns.in_progress() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(gw.turns.in_progress(), 1);
+        assert!(gw.turns.chat_busy(chat) && gw.turns.agent_busy("ana-bot"));
+        gw.turns.note_request("ana-bot", "req-1");
+        release.notify_one();
+        assert_eq!(pending.await.unwrap().unwrap().status(), 200);
+        assert_eq!(gw.turns.in_progress(), 0, "the turn ended with its reply");
+        assert_eq!(gw.turns.chat_of_request("req-1").as_deref(), Some(chat));
+
+        // A temporary chat is a turn, but not a chat to post to.
+        let pending = tokio::spawn(
+            http.post(&url)
+                .header(USER_HEADER, &ana)
+                .header(turns::CHAT_HEADER, "temporary:abc:def")
+                .header("content-type", "application/json")
+                .body(body)
+                .send(),
+        );
+        for _ in 0..200 {
+            if gw.turns.in_progress() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(gw.turns.in_progress(), 1);
+        gw.turns.note_request("ana-bot", "req-2");
+        release.notify_one();
+        pending.await.unwrap().unwrap();
+        assert_eq!(gw.turns.chat_of_request("req-2"), None);
     }
 
     #[tokio::test]

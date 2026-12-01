@@ -128,8 +128,91 @@ pub fn fields_html(fields: &[Shown]) -> String {
     out
 }
 
+/// The choices the person makes on this request (specs/022 research
+/// R10), as form controls the page's script reads by `data-choice`.
+pub fn choices_html(choices: &[super::fields::Choice]) -> String {
+    use super::fields::ChoiceKind;
+    if choices.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("<fieldset id=choices><legend>Your choices</legend>");
+    for c in choices {
+        let key = text_html(&c.key, FieldKind::Other);
+        let label = text_html(&c.label, FieldKind::Other);
+        match &c.kind {
+            ChoiceKind::Flag { value, suggested } => out.push_str(&format!(
+                "<p><label><input type=checkbox data-choice=\"{key}\"{}> {label}</label>{}</p>",
+                if *value { " checked" } else { "" },
+                if *suggested {
+                    " <span class=note>(the agent suggested this)</span>"
+                } else {
+                    ""
+                }
+            )),
+            ChoiceKind::OneOf { options, value } => {
+                out.push_str(&format!("<p>{label}<br>"));
+                for (v, l) in options {
+                    out.push_str(&format!(
+                        "<label><input type=radio name=\"c-{key}\" data-choice=\"{key}\" value=\"{}\"{}> {}</label><br>",
+                        text_html(v, FieldKind::Other),
+                        if v == value { " checked" } else { "" },
+                        text_html(l, FieldKind::Other)
+                    ));
+                }
+                out.push_str("</p>");
+            }
+        }
+    }
+    out.push_str("</fieldset>");
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn choices_are_form_controls_with_the_gateways_labels_escaped() {
+        use crate::approvals::fields::{Choice, ChoiceKind};
+        assert_eq!(choices_html(&[]), "");
+        let html = choices_html(&[
+            Choice {
+                key: "where".into(),
+                label: "Where results go".into(),
+                kind: ChoiceKind::OneOf {
+                    options: vec![
+                        ("this".into(), "This chat".into()),
+                        ("main".into(), "My main chat with <b>anabot</b>".into()),
+                    ],
+                    value: "main".into(),
+                },
+            },
+            Choice {
+                key: "loud".into(),
+                label: "May notify me during quiet hours".into(),
+                kind: ChoiceKind::Flag {
+                    value: false,
+                    suggested: true,
+                },
+            },
+        ]);
+        assert!(html.starts_with("<fieldset id=choices>") && html.ends_with("</fieldset>"));
+        assert!(
+            html.contains(
+                r#"<input type=radio name="c-where" data-choice="where" value="this"> This chat"#
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"data-choice="where" value="main" checked>"#),
+            "{html}"
+        );
+        assert!(html.contains("&lt;b&gt;anabot&lt;/b&gt;") && !html.contains("<b>anabot"));
+        assert!(
+            html.contains(r#"<input type=checkbox data-choice="loud"> May notify"#),
+            "{html}"
+        );
+        assert!(html.contains("(the agent suggested this)"));
+    }
+
     use super::*;
     use serde_json::json;
 

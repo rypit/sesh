@@ -226,6 +226,9 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
             ))
         }
         Apply::InfisicalClientSecret => Ok(format!("issued a new {key}")),
+        Apply::WebuiChatKey => Ok(format!(
+            "set the old {key} aside; Open WebUI issues the new one next, which ends the old"
+        )),
     }
 }
 
@@ -435,6 +438,9 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
             // A router key is made again by `sesh up`, which then
             // recreates its readers; the old one is deleted after.
             Apply::RouterKey => (None, vec![]),
+            // Open WebUI issues a chat key, in `sesh up`; sesh never
+            // makes one itself.
+            Apply::WebuiChatKey => (None, vec![]),
             _ => (Some(secrets::new_value(key)?), vec![]),
         };
         if file_hash(dir)? != before {

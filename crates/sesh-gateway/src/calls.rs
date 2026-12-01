@@ -169,6 +169,11 @@ struct Resolved<'g> {
     conn: &'static dyn Connector,
     desc: &'g sesh_core::MethodDescriptor,
     creds: std::collections::BTreeMap<String, String>,
+    /// The person's choices on the approval this call runs under; never
+    /// set for a call an agent makes (specs/022 R10).
+    chosen: Option<Value>,
+    /// The approval request an approved call runs under.
+    approval: Option<String>,
 }
 
 impl Resolved<'_> {
@@ -181,6 +186,8 @@ impl Resolved<'_> {
             method: &call.method,
             args: &call.args,
             creds: &self.creds,
+            chosen: self.chosen.as_ref(),
+            approval: self.approval.as_deref(),
         }
     }
 }
@@ -208,6 +215,15 @@ async fn resolve<'g>(
         })?;
     entry.agent = grant.agent.clone();
     entry.execution = Some(grant.execution.clone());
+    // specs/022 R3: while this agent has a scheduled run in progress, its
+    // calls name the schedule. Calls carry only the agent's token, so if
+    // its owner is chatting with it too, the row says it could be either.
+    if let (Some(run), Some(o)) = (gw.runs.of(&grant.agent), entry.args_summary.as_object_mut()) {
+        o.insert("schedule".into(), json!(run.schedule));
+        if gw.turns.agent_busy(&grant.agent) {
+            o.insert("schedule_or_chat".into(), json!(true));
+        }
+    }
     if gw.executor_peer_check && !from_own_executor(gw, &grant.agent, peer).await {
         return Err(refused(403, "call from outside the agent's executor"));
     }
@@ -267,6 +283,8 @@ async fn check_agent_call<'g>(
         }
     }
     Ok(Resolved {
+        chosen: None,
+        approval: None,
         agent: agent.name.clone(),
         execution: execution.into(),
         conn,
@@ -315,6 +333,8 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             args,
             fields: Value::Null,
             target: None,
+            choices: None,
+            quiet_until: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -331,9 +351,9 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(Passage::Run(None));
     }
-    let (description, read, target) = match dynamic {
-        Some(a) => (a.description, a.read, a.target),
-        None => (r.desc.description.clone(), vec![], None),
+    let (description, read, target, choices) = match dynamic {
+        Some(a) => (a.description, a.read, a.target, a.choices),
+        None => (r.desc.description.clone(), vec![], None, vec![]),
     };
     if reads_first {
         let probe = Ask {
@@ -346,6 +366,8 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             args,
             fields: Value::Null,
             target: target.clone(),
+            choices: None,
+            quiet_until: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -384,6 +406,10 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
         args,
         fields: fields::to_json(&fields::shown_fields(r.desc, &read, args)),
         target,
+        // What only the person chooses (specs/022 R10).
+        choices: (!choices.is_empty()).then(|| fields::choices_to_json(&choices)),
+        // A scheduled run's request waits out its owner's quiet hours.
+        quiet_until: crate::notify::approval_held_until(gw, &r.scope.owner, &r.agent, now).await,
     };
     let g = approvals::ask_person(&gw.approvals, &gw.notifier, &limits, &ask, now).await;
     answer(gw, r, call, g)
@@ -405,6 +431,7 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
         Gate::Pending(req) => {
             gw.note_pending(&r.execution, &req);
             // A chat reply for this agent shows it as a card (specs/015).
+            gw.turns.note_request(&r.agent, &req.id);
             let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
@@ -418,6 +445,7 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
         Gate::Waiting(req) => {
             gw.note_pending(&r.execution, &req);
             // Asked again during a chat: the card shows there too.
+            gw.turns.note_request(&r.agent, &req.id);
             let _ = gw.asked.send((r.agent.clone(), req.id.clone()));
             Err(Stop {
                 status: 202,
@@ -461,7 +489,11 @@ fn answer(gw: &Gateway, r: &Resolved<'_>, call: &Call, g: Gate) -> Result<Passag
 /// the same checks as an agent's call, the browser's page re-check, the
 /// connector, and the audit entry, under the execution that asked. Never
 /// runs a request twice: the caller has won `start_run`.
-pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
+pub async fn run_approved(
+    gw: &Gateway,
+    req: &approvals::Request,
+    chosen: Option<&Value>,
+) -> Outcome {
     let refused_outcome = |why: &str| Outcome {
         kind: "refused",
         text: format!("Refused: {why}; nothing was done."),
@@ -491,7 +523,9 @@ pub async fn run_approved(gw: &Gateway, req: &approvals::Request) -> Outcome {
     let mut word = "done".to_string();
     let mut attempt_failed = false;
     let res = async {
-        let r = check_agent_call(gw, &req.agent, &execution, &call).await?;
+        let mut r = check_agent_call(gw, &req.agent, &execution, &call).await?;
+        r.chosen = chosen.cloned();
+        r.approval = Some(req.id.clone());
         word = r.desc.done_word.clone().unwrap_or(word.clone());
         precheck(gw, &r, &call).await?;
         if let Some(t) = &req.target {
@@ -687,6 +721,12 @@ pub mod tests {
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
             decided: Default::default(),
+            turns: Default::default(),
+            keys: Default::default(),
+            schedules: crate::schedule::store::Store::memory(),
+            webui: crate::webui_chats::WebuiChats::new(""),
+            runs: Default::default(),
+            pages: Default::default(),
         }
     }
 
@@ -945,7 +985,7 @@ pub mod tests {
             panic!("not approvable")
         };
         assert!(gw.approvals.start_run(id, now).await.unwrap());
-        let o = run_approved(gw, &r).await;
+        let o = run_approved(gw, &r, None).await;
         gw.approvals.finish_run(id, &o, now + 86_400).await.unwrap();
         o
     }
@@ -1152,7 +1192,7 @@ pub mod tests {
         };
         gw.approvals.start_run(&id, now).await.unwrap();
         req.agent = "bob".into(); // as if the grant had gone
-        let o = run_approved(&gw, &req).await;
+        let o = run_approved(&gw, &req, None).await;
         gw.approvals
             .finish_run(&id, &o, now + 86_400)
             .await
@@ -1315,7 +1355,7 @@ pub mod tests {
             settings_with(&fake_upstream().await),
         );
         broken.approvals = gw.approvals;
-        let o = run_approved(&broken, &req).await;
+        let o = run_approved(&broken, &req, None).await;
         assert_eq!(o.kind, "refused");
         assert!(
             o.text.contains("audit log is unavailable") && o.text.contains("nothing was done"),

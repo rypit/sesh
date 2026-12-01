@@ -6,7 +6,7 @@
 //! anything it can't read.
 
 use super::*;
-use crate::webui::{PINS, Source};
+use crate::webui::{CHAT_KEY_SETTINGS, KeySource, PINS, Source};
 
 const ID: &str = "webui-features";
 
@@ -84,6 +84,31 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
             ));
         }
     }
+    // specs/022: API keys are on, and limited to the chat routes.
+    for k in CHAT_KEY_SETTINGS {
+        let value = match k.source {
+            KeySource::Feature(f) => s.config.pointer(&format!("/features/{f}")),
+            KeySource::Permission(path) => s
+                .permissions
+                .pointer(&format!("/{}", path.replace('.', "/"))),
+            KeySource::Admin(key) => s.admin.as_ref().and_then(|a| a.get(key)),
+        };
+        let ok = match (k.value, value) {
+            (_, None) => {
+                out.push(format!("can't read {} (an Open WebUI upgrade?)", k.env));
+                continue;
+            }
+            ("True", Some(Value::Bool(b))) => *b,
+            (want, Some(Value::String(got))) => got.trim() == want,
+            _ => false,
+        };
+        if !ok {
+            out.push(format!(
+                "{} isn't {} (specs/022: {})",
+                k.env, k.value, k.reason
+            ));
+        }
+    }
     match &s.tools {
         Some(Value::Array(t)) if t.is_empty() => {}
         Some(Value::Array(t)) => out.push(format!(
@@ -145,7 +170,28 @@ pub(crate) mod tests {
                 }
             }
         }
+        let mut admin = serde_json::Map::new();
+        for k in CHAT_KEY_SETTINGS {
+            let on = if k.value == "True" {
+                json!(true)
+            } else {
+                json!(k.value)
+            };
+            match k.source {
+                KeySource::Feature(f) => {
+                    features.insert(f.into(), on);
+                }
+                KeySource::Permission(path) => {
+                    let (a, b) = path.split_once('.').unwrap();
+                    permissions[a][b] = on;
+                }
+                KeySource::Admin(key) => {
+                    admin.insert(key.into(), on);
+                }
+            }
+        }
         Features {
+            admin: Some(Value::Object(admin)),
             config: json!({"features": features}),
             permissions,
             connections: Value::Object(connections),
@@ -161,6 +207,45 @@ pub(crate) mod tests {
     #[test]
     fn a_pinned_open_webui_passes() {
         assert_eq!(problems(&pinned(), POLICY), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_chat_key_setting_off_or_unreadable_fails_by_name() {
+        // specs/022: above all the restriction, without which a chat key
+        // reaches every route.
+        for k in CHAT_KEY_SETTINGS {
+            let mut s = pinned();
+            let off = if k.value == "True" {
+                json!(false)
+            } else {
+                json!("")
+            };
+            match k.source {
+                KeySource::Feature(f) => s.config["features"][f] = off,
+                KeySource::Permission(path) => {
+                    let (a, b) = path.split_once('.').unwrap();
+                    s.permissions[a][b] = off;
+                }
+                KeySource::Admin(key) => s.admin.as_mut().unwrap()[key] = off,
+            }
+            let got = problems(&s, POLICY);
+            assert_eq!(got.len(), 1, "{}: {got:?}", k.env);
+            assert!(
+                got[0].starts_with(&format!("{} isn't {} (specs/022", k.env, k.value)),
+                "{got:?}"
+            );
+        }
+        // A wider allowance is a failure too.
+        let mut s = pinned();
+        s.admin.as_mut().unwrap()["API_KEYS_ALLOWED_ENDPOINTS"] =
+            json!("/api/v1/chats,/api/v1/users");
+        assert_eq!(problems(&s, POLICY).len(), 1);
+        // The admin's settings can't be read: each setting there is named.
+        let mut s = pinned();
+        s.admin = None;
+        let got = problems(&s, POLICY);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().all(|g| g.starts_with("can't read ")));
     }
 
     #[test]
@@ -234,6 +319,7 @@ pub(crate) mod tests {
             }
             ("GET", "/api/v1/configs/machines") => (200, json!({"MACHINE_CONNECTIONS": []})),
             ("GET", "/api/v1/tools/") => (200, json!([])),
+            ("GET", crate::webui::ADMIN_CONFIG_PATH) => (200, s.admin.unwrap_or(Value::Null)),
             ("GET", p) if p.starts_with("/api/v1/models/model?id=") => {
                 (200, json!({"meta": crate::webui::entry_meta()}))
             }

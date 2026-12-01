@@ -233,6 +233,7 @@ pub async fn gate_reason(
                 return Ok(None);
             }
             Ok(Some(Asked {
+                choices: vec![],
                 description: format!(
                     "Submit a form on {} by clicking \"{}\".",
                     t["host"].as_str().unwrap_or("?"),
@@ -263,6 +264,7 @@ pub async fn gate_reason(
                 return Err(format!("element {} isn't a file field", args["n"]));
             }
             Ok(Some(Asked {
+                choices: vec![],
                 description: format!(
                     "Upload the file \"{}\" ({}, {}) to {}, into the field \"{}\".",
                     a.filename,

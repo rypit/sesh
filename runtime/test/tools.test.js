@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, withTimeout } from "../src/tools.js";
+import { TOOL_TIMEOUT_MS, SCRIPT_DEADLINE_MS, LONGEST_WAIT_MS, gatewayTools, withTimeout } from "../src/tools.js";
 
 function fakeMcp(reply) {
   const calls = [];
@@ -47,4 +47,56 @@ test("an error reply is thrown with its text, as the SDK does", async () => {
 test("a tool from anywhere else is left out", () => {
   const tools = withTimeout({ ...sdkTools(), tool_other_x: { execute: async () => 1 } }, fakeMcp({}));
   assert.ok(!("tool_other_x" in tools));
+});
+
+// The SDK can leave a restored connection "connected" with no tools
+// loaded (its discovery failed); a turn must not run without them.
+function loadingMcp(loads) {
+  let n = 0;
+  const seen = [];
+  return {
+    seen,
+    getAITools: () => (loads[Math.min(n, loads.length - 1)] ? sdkTools() : {}),
+    discoverIfConnected: async (id) => {
+      seen.push(`discover ${id}`);
+      n += 1;
+    },
+    callTool: async () => ({ content: [] }),
+    step: () => {
+      n += 1;
+    },
+  };
+}
+
+test("loaded tools are returned as they are", async () => {
+  const mcp = loadingMcp([true]);
+  const tools = await gatewayTools(mcp, async () => assert.fail("no reconnect needed"));
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+  assert.deepEqual(mcp.seen, []);
+});
+
+test("an empty tool list is discovered again", async () => {
+  const mcp = loadingMcp([false, true]);
+  const tools = await gatewayTools(mcp, async () => assert.fail("discovery was enough"));
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+  assert.deepEqual(mcp.seen, ["discover sesh"]);
+});
+
+test("if discovery does not load them, the connection is made again", async () => {
+  const mcp = loadingMcp([false, false, true]);
+  let again = 0;
+  const tools = await gatewayTools(mcp, async () => {
+    again += 1;
+    mcp.step();
+  });
+  assert.equal(again, 1);
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+});
+
+test("a turn never runs without the gateway's tools", async () => {
+  const mcp = loadingMcp([false]);
+  await assert.rejects(
+    gatewayTools(mcp, async () => {}),
+    /gateway's tools could not be loaded/,
+  );
 });

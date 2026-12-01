@@ -157,6 +157,8 @@ ALTER TABLE approvals ADD COLUMN IF NOT EXISTS execution    text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS args         jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS fields       jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS target       jsonb;
+-- specs/022 (ADR 0029): the choices only the person makes on a request.
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS choices      jsonb;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS ran_at       bigint;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome      text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS outcome_text text;
@@ -235,6 +237,107 @@ REVOKE ALL ON policy_rules FROM PUBLIC;
 REVOKE ALL ON policy_rules FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;
 GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;
+
+-- Schedules (specs/022, ADR 0029; data-model.md). A schedule is made only
+-- by the gateway running an approved `schedule.propose`; its request,
+-- trigger, owner and agent never change. Times are seconds since 1970.
+CREATE TABLE IF NOT EXISTS schedules (
+  id                text PRIMARY KEY,
+  owner             text NOT NULL,
+  agent             text NOT NULL,
+  name              text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+  request           text NOT NULL CHECK (char_length(request) BETWEEN 1 AND 2000),
+  trigger           jsonb NOT NULL,
+  ends_at           bigint NOT NULL,
+  period_secs       bigint NOT NULL CHECK (period_secs > 0),
+  state             text NOT NULL CHECK (state IN ('active', 'paused', 'cancelled', 'ended')),
+  paused_why        text NOT NULL DEFAULT ''
+                    CHECK (paused_why IN ('', 'person', 'operator', 'failures', 'agent_gone', 'unlinked')),
+  chat_id           text NOT NULL DEFAULT '',
+  loud              boolean NOT NULL DEFAULT false,
+  next_run_at       bigint,
+  failures          int NOT NULL DEFAULT 0,
+  page_digest       text NOT NULL DEFAULT '',
+  approved_request  text NOT NULL UNIQUE,
+  created_at        bigint NOT NULL,
+  ended_by          text NOT NULL DEFAULT ''
+                    CHECK (ended_by IN ('', 'person', 'agent', 'operator', 'date')),
+  extend_offered    boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS schedules_owner ON schedules (owner);
+CREATE INDEX IF NOT EXISTS schedules_due ON schedules (next_run_at) WHERE state = 'active';
+
+-- One row per run or check. `result` holds a reply only until it is
+-- posted to the person's chat.
+CREATE TABLE IF NOT EXISTS tasks (
+  id          text PRIMARY KEY,
+  schedule    text NOT NULL REFERENCES schedules (id),
+  due_at      bigint NOT NULL,
+  started_at  bigint,
+  ended_at    bigint,
+  kind        text NOT NULL CHECK (kind IN ('run', 'check')),
+  status      text NOT NULL
+              CHECK (status IN ('waiting', 'running', 'done', 'nothing', 'cut_short', 'failed', 'skipped')),
+  result      text,
+  posted_at   bigint,
+  requests    jsonb NOT NULL DEFAULT '[]',
+  error       text NOT NULL DEFAULT '' CHECK (char_length(error) <= 120),
+  CHECK (posted_at IS NULL OR result IS NULL)
+);
+CREATE INDEX IF NOT EXISTS tasks_schedule ON tasks (schedule, due_at DESC);
+CREATE INDEX IF NOT EXISTS tasks_unposted ON tasks (due_at) WHERE result IS NOT NULL;
+
+-- The main chat the gateway made for a person and one of their agents.
+CREATE TABLE IF NOT EXISTS main_chats (
+  owner    text NOT NULL,
+  agent    text NOT NULL,
+  chat_id  text NOT NULL,
+  PRIMARY KEY (owner, agent)
+);
+
+-- A person's own notification settings: quiet hours as local times
+-- ("22:00"), both empty for off.
+CREATE TABLE IF NOT EXISTS notify_settings (
+  owner       text PRIMARY KEY,
+  quiet_from  text NOT NULL DEFAULT '',
+  quiet_to    text NOT NULL DEFAULT '',
+  daily_max   int NOT NULL DEFAULT 10 CHECK (daily_max BETWEEN 0 AND 1000),
+  results_on  boolean NOT NULL DEFAULT true,
+  CHECK ((quiet_from = '') = (quiet_to = ''))
+);
+
+-- Notifications held by quiet hours; emptied per owner when they end.
+CREATE TABLE IF NOT EXISTS notify_queue (
+  id         bigserial PRIMARY KEY,
+  owner      text NOT NULL,
+  kind       text NOT NULL CHECK (kind IN ('result', 'approval', 'extend', 'paused')),
+  subject    text NOT NULL,
+  queued_at  bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notify_queue_owner ON notify_queue (owner);
+
+-- Result notifications sent per owner per local day ("2026-12-01").
+CREATE TABLE IF NOT EXISTS notify_counts (
+  owner      text NOT NULL,
+  local_day  text NOT NULL,
+  sent       int NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner, local_day)
+);
+
+-- A way in to a person's schedules page: only the secret's hash is kept.
+CREATE TABLE IF NOT EXISTS page_grants (
+  id             text PRIMARY KEY,
+  owner          text NOT NULL,
+  secret_sha256  text NOT NULL,
+  expires_at     bigint NOT NULL
+);
+
+REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM PUBLIC;
+REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM sesh_gateway;
+-- No DELETE on schedules: a cancelled or ended one stays in the history.
+GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;
+GRANT INSERT, SELECT, UPDATE, DELETE ON tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants TO sesh_gateway;
+GRANT USAGE ON SEQUENCE notify_queue_id_seq TO sesh_gateway;
 
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses

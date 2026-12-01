@@ -105,6 +105,9 @@ pub struct Request {
     pub args: Option<Value>,
     pub fields: Option<Value>,
     pub target: Option<Value>,
+    /// The choices only the person makes on this request (specs/022 R10),
+    /// as `fields::choices_to_json` stores them.
+    pub choices: Option<Value>,
     /// The run on approval and its outcome, delivered to the agent once.
     pub ran_at: Option<u64>,
     pub outcome: Option<String>,
@@ -135,6 +138,7 @@ impl Request {
             args: None,
             fields: None,
             target: None,
+            choices: None,
             ran_at: None,
             outcome: None,
             outcome_text: None,
@@ -150,6 +154,7 @@ impl Request {
         self.fields = None;
         self.target = None;
         self.result = None;
+        self.choices = None;
     }
 }
 
@@ -195,10 +200,10 @@ pub enum Store {
 }
 
 const REQ_COLS: &str = "id, agent, connector, method, fingerprint, shown_text, secret_sha256, created_at, expires_at, state, reason, decided_at, used_at, \
-execution, args::text, fields::text, target::text, ran_at, outcome, outcome_text, result::text, hold_until, delivered_at";
+execution, args::text, fields::text, target::text, ran_at, outcome, outcome_text, result::text, hold_until, delivered_at, choices::text";
 
 /// The columns erased once a request no longer needs its call (FR-002).
-const ERASE: &str = "args = NULL, fields = NULL, target = NULL, result = NULL";
+const ERASE: &str = "args = NULL, fields = NULL, target = NULL, result = NULL, choices = NULL";
 
 fn to_json(v: &Option<Value>) -> Option<String> {
     v.as_ref().map(Value::to_string)
@@ -235,6 +240,7 @@ fn row_req(r: &tokio_postgres::Row) -> Request {
         result: j(20),
         hold_until: o(21),
         delivered_at: o(22),
+        choices: j(23),
     }
 }
 
@@ -278,12 +284,12 @@ impl Store {
                 let r = r.clone();
                 { let mut g = db.lock().await?; let res = { let c = g.as_ref().expect("connected");
                     c.execute(
-                        "INSERT INTO approvals (id, agent, connector, method, fingerprint, shown_text, secret_sha256, created_at, expires_at, state, reason, decided_at, used_at, execution, args, fields, target) \
-                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::text::jsonb,$16::text::jsonb,$17::text::jsonb)",
+                        "INSERT INTO approvals (id, agent, connector, method, fingerprint, shown_text, secret_sha256, created_at, expires_at, state, reason, decided_at, used_at, execution, args, fields, target, choices) \
+                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::text::jsonb,$16::text::jsonb,$17::text::jsonb,$18::text::jsonb)",
                         &[&r.id, &r.agent, &r.connector, &r.method, &r.fingerprint, &r.shown_text, &r.secret_sha256,
                           &(r.created_at as i64), &(r.expires_at as i64), &r.state, &r.reason,
                           &r.decided_at.map(|v| v as i64), &r.used_at.map(|v| v as i64),
-                          &r.execution, &to_json(&r.args), &to_json(&r.fields), &to_json(&r.target)],
+                          &r.execution, &to_json(&r.args), &to_json(&r.fields), &to_json(&r.target), &to_json(&r.choices)],
                     )
                     .await
                 }; Ok(crate::db::Db::done(&mut g, res)?) }
@@ -768,6 +774,12 @@ pub struct Ask<'a> {
     /// part of the call's identity: the same element number on another
     /// page is another call.
     pub target: Option<Value>,
+    /// Choices only the person makes (`fields::choices_to_json`), if any.
+    pub choices: Option<Value>,
+    /// Set for a request a scheduled run asks during its owner's quiet
+    /// hours (specs/022 FR-025a): when they end. No notification is sent
+    /// now, and the request stays open its usual time from then.
+    pub quiet_until: Option<u64>,
 }
 
 impl Ask<'_> {
@@ -873,11 +885,12 @@ pub async fn ask_person(
     r.fingerprint = fp;
     r.shown_text = shown_text(ask.agent, ask.connector, ask.method, ask.description);
     r.secret_sha256 = sha256_hex(&secret);
-    r.expires_at = at + limits.ttl_secs;
+    r.expires_at = ask.quiet_until.unwrap_or(at).max(at) + limits.ttl_secs;
     r.execution = Some(ask.execution.into());
     r.args = Some(ask.args.clone());
     r.fields = Some(ask.fields.clone());
     r.target = ask.target.clone();
+    r.choices = ask.choices.clone();
     if store.insert(&r).await.is_err() {
         return Gate::Refused(UNAVAILABLE.into());
     }
@@ -892,6 +905,11 @@ pub async fn ask_person(
             r.id
         ),
     };
+    // Held by quiet hours: the person hears when they end, and decides
+    // on the card in the chat.
+    if ask.quiet_until.is_some() {
+        return Gate::Pending(r);
+    }
     if notifier.send(&note).await.is_err() {
         let _ = store
             .transition(
@@ -985,6 +1003,8 @@ mod tests {
 
     fn ask<'a>(agent: &'a str, args: &'a Value) -> Ask<'a> {
         Ask {
+            choices: None,
+            quiet_until: None,
             agent,
             execution: "exec_1",
             topic: "sesh-approvals-test",
@@ -1172,6 +1192,8 @@ mod tests {
         let (s, n, l) = (Store::memory(), Notifier::memory(), limits());
         let args = json!({"n": 5});
         let on = |host: &str| Ask {
+            choices: None,
+            quiet_until: None,
             agent: "alice",
             execution: "exec_1",
             topic: "t",

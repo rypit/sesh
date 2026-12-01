@@ -28,8 +28,10 @@ pub mod policy;
 pub mod redact;
 pub mod refs;
 pub mod relay;
+pub mod schedule;
 pub mod schema;
 pub mod secrets;
+pub mod webui_chats;
 
 use sesh_core::util::Locked;
 use sesh_core::{Agent, AgentsFile, ConnectorDescriptor, GatewaySettings, User, UsersFile};
@@ -180,6 +182,19 @@ pub struct Gateway {
     /// Woken whenever a request is decided, finishes running or expires,
     /// so a waiting `execute` reply re-reads its requests (specs/021 R1).
     pub decided: tokio::sync::Notify,
+    /// Chat turns in progress, and the chat each approval request was
+    /// asked in (specs/022 R4, R10).
+    pub turns: std::sync::Arc<relay::turns::Turns>,
+    /// Each runtime's API key and each person's chat key (specs/022).
+    pub keys: schedule::keys::Keys,
+    /// Schedules and their tasks (specs/022), in the gateway's database.
+    pub schedules: schedule::store::Store,
+    /// Open WebUI's chats, where a schedule's results are posted.
+    pub webui: webui_chats::WebuiChats,
+    /// Scheduled runs in progress, by agent.
+    pub runs: schedule::run::Runs,
+    /// How a watched page is read (the agent's browser).
+    pub pages: schedule::watch::Reader,
 }
 
 impl Gateway {

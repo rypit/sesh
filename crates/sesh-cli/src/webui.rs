@@ -422,6 +422,93 @@ pub const PINS: &[Pin] = &[
     ),
 ];
 
+/// Where `sesh doctor` reads a chat-key setting back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeySource {
+    /// A flag under `features` in `/api/config`.
+    Feature(&'static str),
+    /// A default user permission, `section.key`.
+    Permission(&'static str),
+    /// A key in the admin's `/api/v1/auths/admin/config`.
+    Admin(&'static str),
+}
+
+/// One Open WebUI setting sesh turns on (unlike [`PINS`], which are off).
+#[derive(Debug, Clone, Copy)]
+pub struct KeySetting {
+    pub env: &'static str,
+    pub value: &'static str,
+    pub source: KeySource,
+    pub reason: &'static str,
+}
+
+/// The admin's settings route, where the key restriction is read back.
+pub const ADMIN_CONFIG_PATH: &str = "/api/v1/auths/admin/config";
+
+/// The one route prefix a key may use (specs/022 contracts/webui-chats.md).
+pub const CHAT_KEY_ENDPOINTS: &str = "/api/v1/chats";
+
+/// Open WebUI's API keys, on and limited to the chat routes (specs/022,
+/// ADR 0029): the gateway posts a schedule's results into its owner's
+/// chats with a key the admin issues for that person. The restriction is
+/// what keeps such a key off every other route, so `sesh doctor`'s
+/// `webui-features` fails without it.
+pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
+    KeySetting {
+        env: "ENABLE_API_KEYS",
+        value: "True",
+        source: KeySource::Feature("enable_api_keys"),
+        reason: "the gateway posts results with a key per person",
+    },
+    KeySetting {
+        env: "USER_PERMISSIONS_FEATURES_API_KEYS",
+        value: "True",
+        source: KeySource::Permission("features.api_keys"),
+        reason: "Open WebUI issues a key only for a person who may hold one",
+    },
+    KeySetting {
+        env: "ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS",
+        value: "True",
+        source: KeySource::Admin("ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS"),
+        reason: "without it a chat key reaches every Open WebUI route",
+    },
+    KeySetting {
+        env: "API_KEYS_ALLOWED_ENDPOINTS",
+        value: CHAT_KEY_ENDPOINTS,
+        source: KeySource::Admin("API_KEYS_ALLOWED_ENDPOINTS"),
+        reason: "a chat key may reach the chat routes and nothing else",
+    },
+];
+
+/// Whether Open WebUI accepts a person's chat key (specs/022
+/// contracts/webui-chats.md). An error means it couldn't be told (Open
+/// WebUI down, an odd answer): a key is never replaced on that alone.
+pub fn chat_key_works(http: &dyn Http, base: &str, key: &str) -> Result<bool> {
+    let r = http.get(&format!("{base}{CHAT_KEY_ENDPOINTS}/pinned"), Some(key))?;
+    match r.status {
+        200 => Ok(true),
+        401 | 403 => Ok(false),
+        s => bail!("Open WebUI answered {s} to a chat key check"),
+    }
+}
+
+/// Issues a chat key for the account `webui_id`, as the admin. Open WebUI
+/// keeps one key per person, so this ends that person's old one.
+pub fn issue_chat_key(http: &dyn Http, base: &str, token: &str, webui_id: &str) -> Result<String> {
+    let r = http.post(
+        &format!("{base}/api/v1/users/{webui_id}/api_key/rotate"),
+        Some(token),
+        &json!({}),
+    )?;
+    match r.body["api_key"].as_str() {
+        Some(k) if r.status == 200 && k.starts_with("sk-") => Ok(k.to_string()),
+        _ => bail!(
+            "Open WebUI wouldn't issue a chat key ({}); check `sesh doctor`'s webui-features",
+            r.status
+        ),
+    }
+}
+
 /// Open WebUI v0.13.5's built-in tool categories (`utils/tools.py`).
 pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
     "automations",
@@ -506,6 +593,9 @@ pub struct Features {
     pub models: Vec<(String, Option<Value>)>,
     /// The `content-security-policy` header on Open WebUI's page.
     pub policy: Option<String>,
+    /// The admin's settings ([`ADMIN_CONFIG_PATH`]), for the key
+    /// restriction (specs/022).
+    pub admin: Option<Value>,
 }
 
 /// Reads [`Features`] from the running Open WebUI.
@@ -542,6 +632,7 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
         tools,
         models: entries,
         policy: page.header("content-security-policy").map(String::from),
+        admin: get(ADMIN_CONFIG_PATH).ok(),
     })
 }
 
@@ -867,6 +958,72 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_key_is_checked_on_the_chat_routes_and_issued_by_the_admin() {
+        // specs/022 contracts/webui-chats.md.
+        let http = FakeHttp::new(|method, url, _| match (method, url) {
+            ("GET", "http://w/api/v1/chats/pinned") => (200, json!([])),
+            ("POST", "http://w/api/v1/users/id-ana/api_key/rotate") => {
+                (200, json!({"api_key": "sk-abc"}))
+            }
+            ("POST", "http://w/api/v1/users/id-ben/api_key/rotate") => {
+                (403, json!({"detail": "not allowed"}))
+            }
+            ("POST", "http://w/api/v1/users/id-odd/api_key/rotate") => {
+                (200, json!({"api_key": "not-a-key"}))
+            }
+            _ => (404, json!({})),
+        });
+        assert!(chat_key_works(&http, "http://w", "sk-abc").unwrap());
+        assert_eq!(
+            issue_chat_key(&http, "http://w", "t", "id-ana").unwrap(),
+            "sk-abc"
+        );
+        // Refused (API keys off, or the person may not hold one): an
+        // error that names the status, never a key.
+        let e = issue_chat_key(&http, "http://w", "t", "id-ben")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("403") && e.contains("webui-features"), "{e}");
+        assert!(issue_chat_key(&http, "http://w", "t", "id-odd").is_err());
+        for (status, want) in [
+            (401, Some(false)),
+            (403, Some(false)),
+            (500, None),
+            (404, None),
+        ] {
+            let http = FakeHttp::new(move |_, _, _| (status, json!({})));
+            assert_eq!(
+                chat_key_works(&http, "http://w", "sk-x").ok(),
+                want,
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn compose_turns_api_keys_on_only_for_the_chat_routes() {
+        // specs/022 contracts/webui-chats.md.
+        let env = webui_env();
+        let get = |k: &str| env.iter().find(|(e, _)| e == k).map(|(_, v)| v.as_str());
+        for s in CHAT_KEY_SETTINGS {
+            assert_eq!(
+                get(s.env),
+                Some(s.value),
+                "{} in deploy/compose.yaml",
+                s.env
+            );
+            assert!(
+                !PINS.iter().any(|p| p.env == s.env),
+                "{} is on, not pinned off",
+                s.env
+            );
+        }
+        assert_eq!(get("ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS"), Some("True"));
+        assert_eq!(get("API_KEYS_ALLOWED_ENDPOINTS"), Some("/api/v1/chats"));
+        assert_eq!(CHAT_KEY_SETTINGS.len(), 4);
+    }
+
+    #[test]
     fn every_switch_read_in_open_webui_is_pinned_or_left_with_a_reason() {
         let list = include_str!("webui/switches.txt");
         let mut seen = vec![];
@@ -884,9 +1041,20 @@ mod tests {
                     "{env} is listed as pinned"
                 ),
                 "left" => assert!(!rest.is_empty(), "{env} is left alone without a reason"),
+                "set" => assert!(
+                    CHAT_KEY_SETTINGS.iter().any(|s| s.env == env),
+                    "{env} is listed as set"
+                ),
                 other => panic!("{env}: unknown status {other:?}"),
             }
             seen.push(env);
+        }
+        for s in CHAT_KEY_SETTINGS {
+            assert!(
+                seen.contains(&s.env),
+                "{} isn't in webui/switches.txt",
+                s.env
+            );
         }
         for p in PINS {
             assert!(

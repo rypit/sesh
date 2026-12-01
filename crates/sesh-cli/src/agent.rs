@@ -10,8 +10,9 @@ use anyhow::{Result, bail};
 use sesh_core::{Agent, AgentsFile, token_hash, valid_agent_name};
 use std::path::{Path, PathBuf};
 
-pub const KNOWN_CONNECTORS: [&str; 9] = [
+pub const KNOWN_CONNECTORS: [&str; 10] = [
     "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
+    "schedule",
 ];
 /// Test-only connectors (specs/004 research.md R7), allowed in stub mode only.
 pub const TEST_CONNECTORS: [&str; 2] = ["testgate", "testcred"];
@@ -256,6 +257,21 @@ fn restrict(_path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_can_be_given_every_connector_the_gateway_serves() {
+        // A new connector fails this until `agent add` accepts it.
+        let mut known: Vec<&str> = KNOWN_CONNECTORS.to_vec();
+        known.extend(TEST_CONNECTORS);
+        known.sort();
+        let mut served: Vec<&str> = sesh_core::CONNECTOR_NAMES.to_vec();
+        served.sort();
+        assert_eq!(known, served);
+        assert_eq!(
+            TEST_CONNECTORS.to_vec(),
+            sesh_core::TEST_CONNECTOR_NAMES.to_vec()
+        );
+    }
+
     use super::*;
 
     /// A fresh data dir with the user ana.

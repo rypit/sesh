@@ -19,7 +19,7 @@ import {
   latestUserText,
   toPrompt,
 } from "./chat.js";
-import { TOOL_TIMEOUT_MS, withTimeout } from "./tools.js";
+import { TOOL_TIMEOUT_MS, gatewayTools } from "./tools.js";
 import { factsFromReply, formatBlock, isTrivial, recallScript, resultText } from "./recall.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
@@ -42,15 +42,21 @@ export class Runtime extends Agent {
 
   /** The gateway's tools, connecting first if needed. */
   async tools() {
-    if (!this.getMcpServers().servers?.sesh) {
-      await this.addMcpServer("sesh", GATEWAY_MCP, {
-        id: "sesh",
-        callbackHost: "http://runtime.invalid",
-        transport: { type: "streamable-http" },
-      });
-    }
+    if (!this.getMcpServers().servers?.sesh) await this.connect();
     await this.mcp.waitForConnections?.();
-    return withTimeout(this.mcp.getAITools(), this.mcp);
+    return gatewayTools(this.mcp, async () => {
+      await this.removeMcpServer("sesh").catch(() => {});
+      await this.connect();
+      await this.mcp.waitForConnections?.();
+    });
+  }
+
+  connect() {
+    return this.addMcpServer("sesh", GATEWAY_MCP, {
+      id: "sesh",
+      callbackHost: "http://runtime.invalid",
+      transport: { type: "streamable-http" },
+    });
   }
 
   /** Recalled facts, as the untrusted block, or none (research R7). */

@@ -1,0 +1,425 @@
+//! Scheduled runs (specs/022 research R3, R5; ADR 0029): the gateway
+//! starts one turn of the schedule's agent with the stored request,
+//! keeps the reply as the task's result, and posts it into the chat the
+//! person chose, acting as them. Nothing an agent or a runtime says
+//! decides where a result goes or whether a run happens.
+
+use super::store::{Kind, PausedWhy, Schedule, Status, Task};
+use crate::Gateway;
+use crate::audit::Entry;
+use crate::webui_chats::{Error, Post};
+use serde_json::json;
+use sesh_core::util::Locked;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// What the gateway tells the agent before the stored request.
+pub const SYSTEM: &str = "This is a scheduled request your owner set up and approved earlier. \
+Nobody is in the chat right now: do what it asks, then reply with what your owner should read when they come back. \
+If you ask for an approval, say what you asked for; they will decide later. \
+If there is nothing worth telling them this time, call schedule.nothing() and reply in a few words.";
+
+/// A scheduled run in progress for one agent.
+#[derive(Debug, Clone, Default)]
+pub struct Running {
+    pub schedule: String,
+    pub task: String,
+    /// The agent called `schedule.nothing()` during this run.
+    pub nothing: bool,
+}
+
+/// Scheduled runs in progress, by agent: at most one per agent.
+#[derive(Default)]
+pub struct Runs {
+    inner: Mutex<HashMap<String, Running>>,
+    /// One scheduled run uses the model at a time (FR-014).
+    pub one_at_a_time: tokio::sync::Mutex<()>,
+}
+
+impl Runs {
+    pub fn begin(&self, agent: &str, schedule: &str, task: &str) {
+        self.inner.locked().insert(
+            agent.to_string(),
+            Running {
+                schedule: schedule.into(),
+                task: task.into(),
+                nothing: false,
+            },
+        );
+    }
+
+    /// The run of `agent` ends; returns it as it was.
+    pub fn end(&self, agent: &str) -> Option<Running> {
+        self.inner.locked().remove(agent)
+    }
+
+    /// The run in progress for `agent`, if any.
+    pub fn of(&self, agent: &str) -> Option<Running> {
+        self.inner.locked().get(agent).cloned()
+    }
+
+    /// Marks `agent`'s run as having nothing to report; false if it has
+    /// no run in progress.
+    pub fn nothing(&self, agent: &str) -> bool {
+        match self.inner.locked().get_mut(agent) {
+            Some(r) => {
+                r.nothing = true;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// How the gateway's own messages are told from the agent's (FR-019).
+fn own(name: &str, text: &str) -> String {
+    format!("**sesh** · {name}\n\n{text}")
+}
+
+/// A run's reply as it is posted: labelled with its schedule's name
+/// (FR-017c), so several schedules can share a chat.
+fn labelled(name: &str, text: &str, cut_short: bool) -> String {
+    let cut = if cut_short {
+        "\n\n*sesh: this run reached its time limit, so the reply above may be incomplete.*"
+    } else {
+        ""
+    };
+    format!("**{name}** · scheduled\n\n{text}{cut}")
+}
+
+/// Makes the owner's main chat with the schedule's agent, pins it and
+/// records it.
+async fn new_main(gw: &Gateway, s: &Schedule, key: &str, at: u64) -> Result<String, Error> {
+    let first = Post {
+        content: format!(
+            "**sesh**\n\nThis is your main chat with {}. Results of its schedules are posted here, and you can reply to them.",
+            s.agent
+        ),
+        model: s.agent.clone(),
+        embeds: vec![],
+    };
+    let chat = gw.webui.create(key, &s.agent, &first, at).await?;
+    // Pinning is a convenience: the chat is still there without it.
+    let _ = gw.webui.pin(key, &chat).await;
+    gw.schedules
+        .set_main_chat(&s.owner, &s.agent, &chat)
+        .await
+        .map_err(|_| Error::Unavailable("schedules unavailable".into()))?;
+    Ok(chat)
+}
+
+/// Posts `post` for schedule `s`: into the chat the person chose, or
+/// their main chat with the agent. A chat they deleted is replaced by
+/// the main chat, with a line saying so (FR-017c). Returns the chat.
+async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result<String, Error> {
+    let key = gw.keys.chat(&s.owner).ok_or(Error::KeyRefused)?;
+    let mut own_chat = (!s.chat_id.is_empty()).then(|| s.chat_id.clone());
+    // The schedule's own chat, then the main chat, then a new main chat.
+    for _ in 0..3 {
+        let (chat, is_main) = match &own_chat {
+            Some(c) => (c.clone(), false),
+            None => {
+                let known = gw
+                    .schedules
+                    .main_chat(&s.owner, &s.agent)
+                    .await
+                    .map_err(|_| Error::Unavailable("schedules unavailable".into()))?;
+                match known {
+                    Some(c) => (c, true),
+                    None => (new_main(gw, s, &key, at).await?, true),
+                }
+            }
+        };
+        // Never in the middle of a turn of that chat (research R1).
+        let _ = tokio::time::timeout(Duration::from_secs(120), gw.turns.chat_idle(&chat)).await;
+        match gw.webui.add(&key, &chat, &post, at).await {
+            Ok(_) => {
+                let _ = gw.webui.mark_unread(&key, &chat).await;
+                return Ok(chat);
+            }
+            Err(Error::Gone) if !is_main => {
+                // The person deleted that chat: from now on, the main chat.
+                let _ = gw.schedules.set_chat(&s.owner, &s.id, "").await;
+                own_chat = None;
+                post.content.push_str(
+                    "\n\n*sesh: the chat this schedule posted to was deleted, so it posts here now.*",
+                );
+            }
+            Err(Error::Gone) => {
+                // The main chat itself is gone: make it again.
+                new_main(gw, s, &key, at).await?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::Unavailable("the chat kept disappearing".into()))
+}
+
+/// The frame that opens `owner`'s schedules page (research R6), with a
+/// new grant. It goes on a message as an embed, never in its text: text
+/// reaches the model when the person replies, embeds don't.
+async fn page_frame(gw: &Gateway, owner: &str) -> Option<String> {
+    let (id, secret) = gw
+        .schedules
+        .grant(owner, crate::approvals::now())
+        .await
+        .ok()?;
+    Some(format!(
+        "{}/frame/{id}#{secret}",
+        gw.settings.approvals_base_url.trim_end_matches('/')
+    ))
+}
+
+/// Posts a message of the gateway's own for schedule `s`, with the way
+/// in to the owner's schedules page under it (FR-023).
+pub async fn note(gw: &Gateway, s: &Schedule, text: &str) -> Result<String, Error> {
+    let post = Post {
+        content: own(&s.name, text),
+        model: s.agent.clone(),
+        embeds: page_frame(gw, &s.owner).await.into_iter().collect(),
+    };
+    post_for(gw, s, post, crate::approvals::now()).await
+}
+
+async fn audit(
+    gw: &Gateway,
+    s: &Schedule,
+    task: &str,
+    outcome: &'static str,
+    reason: &str,
+) -> bool {
+    gw.audit
+        .write(&Entry {
+            agent: s.agent.clone(),
+            execution: None,
+            connector: Some("schedule".into()),
+            method: Some("run".into()),
+            // Ids only (ADR 0016): never the request or the result.
+            args_summary: json!({"schedule": s.id, "task": task, "owner": s.owner}),
+            outcome,
+            reason: Some(reason.into()),
+            call_id: Some(task.into()),
+        })
+        .await
+        .is_ok()
+}
+
+/// Whether schedule `s` can run at all right now, or why it must pause:
+/// its agent still exists with a runtime and the `schedule` connector,
+/// and its owner is still linked with a chat key (spec "Edge Cases").
+pub fn blocked(gw: &Gateway, s: &Schedule) -> Option<PausedWhy> {
+    let agent_ok = gw.agents.get(&s.agent).is_some_and(|a| {
+        a.owner == s.owner && a.runtime.is_some() && a.connectors.iter().any(|c| c == "schedule")
+    });
+    if !agent_ok {
+        return Some(PausedWhy::AgentGone);
+    }
+    let linked = gw.users.get(&s.owner).is_some_and(|u| u.webui_id.is_some());
+    if !linked || gw.keys.chat(&s.owner).is_none() {
+        return Some(PausedWhy::Unlinked);
+    }
+    None
+}
+
+/// Runs schedule `s` once, for the time it was due: one turn of its
+/// agent, recorded as a task. The result is left on the task for
+/// [`post_pending`]. Returns the task as it ended.
+pub async fn run_one(gw: &Gateway, s: &Schedule, due: u64) -> Task {
+    let mut t = Task::new(&s.id, Kind::Run, due);
+    let now = crate::approvals::now;
+    t.started_at = Some(now());
+    let fail = |mut t: Task, why: &str| {
+        t.status = Status::Failed;
+        t.ended_at = Some(crate::approvals::now());
+        t.error = why.into();
+        t
+    };
+    let Some(key) = gw.keys.runtime(&s.agent) else {
+        let t = fail(t, "the gateway has no key for the agent's runtime");
+        let _ = gw.schedules.save_task(&t).await;
+        return t;
+    };
+    // Recorded before it starts: if it can't be, nothing runs (FR-011).
+    if !audit(gw, s, &t.id, "attempted", "attempt").await {
+        let t = fail(t, "the audit log is unavailable; nothing was run");
+        let _ = gw.schedules.save_task(&t).await;
+        return t;
+    }
+    t.status = Status::Running;
+    if gw.schedules.save_task(&t).await.is_err() {
+        let _ = audit(
+            gw,
+            s,
+            &t.id,
+            "failed",
+            "run not started: schedules unavailable",
+        )
+        .await;
+        return fail(t, "schedules unavailable");
+    }
+    // The run's approval requests become cards on its result (R5).
+    let mut asked = gw.asked.subscribe();
+    gw.runs.begin(&s.agent, &s.id, &t.id);
+    let reply = crate::relay::run_turn(
+        gw,
+        &s.agent,
+        &key,
+        SYSTEM,
+        &s.request,
+        Duration::from_secs(gw.settings.schedules.run_secs),
+    )
+    .await;
+    let run = gw.runs.end(&s.agent).unwrap_or_default();
+    while let Ok((agent, request)) = asked.try_recv() {
+        if agent == s.agent && !t.requests.contains(&request) {
+            t.requests.push(request);
+        }
+    }
+    t.ended_at = Some(now());
+    let text = reply.text.trim();
+    (t.status, t.error) = match (&reply.error, reply.cut_short) {
+        (Some(why), _) => (Status::Failed, why.clone()),
+        (None, true) => (Status::CutShort, String::new()),
+        (None, false) if run.nothing && t.requests.is_empty() => (Status::Nothing, String::new()),
+        (None, false) if text.is_empty() => {
+            (Status::Failed, "the agent replied with nothing".into())
+        }
+        (None, false) => (Status::Done, String::new()),
+    };
+    t.result = match t.status {
+        Status::Done => Some(labelled(&s.name, text, false)),
+        // What it produced so far is posted too (FR-013).
+        Status::CutShort => Some(labelled(
+            &s.name,
+            if text.is_empty() {
+                "(no reply yet)"
+            } else {
+                text
+            },
+            true,
+        )),
+        _ => None,
+    };
+    let (outcome, reason) = match t.status {
+        Status::Failed => ("failed", format!("run failed: {}", t.error)),
+        other => ("allowed", format!("run {}", other.as_str())),
+    };
+    let _ = audit(gw, s, &t.id, outcome, &reason).await;
+    let _ = gw.schedules.save_task(&t).await;
+    t
+}
+
+/// A content-free notification that something was posted for `s`
+/// (FR-024, ADR 0016): the agent's name and a link to the chat.
+async fn notify_posted(gw: &Gateway, s: &Schedule, chat: &str) {
+    let _ = crate::notify::scheduled(gw, s, crate::notify::Scheduled::Result, chat).await;
+}
+
+/// Posts every result still waiting, the oldest first, so a chat reads in
+/// order. A result that can't be posted stays where it is (FR-022).
+/// Returns how many were posted.
+pub async fn post_pending(gw: &Gateway) -> usize {
+    let Ok(waiting) = gw.schedules.unposted().await else {
+        return 0;
+    };
+    let mut posted = 0;
+    for mut t in waiting {
+        let Ok(s) = gw.schedules.by_id(&t.schedule).await else {
+            continue;
+        };
+        let Some(text) = t.result.clone() else {
+            continue;
+        };
+        // A card for each approval the run asked, bound to the owner's
+        // own account and lasting as long as the request (R5).
+        let mut embeds = vec![];
+        if let Some(user) = gw.users.get(&s.owner).and_then(|u| u.webui_id) {
+            for r in &t.requests {
+                if let Ok(Some(req)) = gw.approvals.get(r).await
+                    && req.state == "pending"
+                {
+                    let left = req.expires_at.saturating_sub(crate::approvals::now());
+                    let (id, secret) =
+                        gw.cards
+                            .issue_lasting(r, &s.agent, &user, Duration::from_secs(left));
+                    embeds.push(crate::relay::card_url(gw, &id, &secret));
+                }
+            }
+        }
+        let post = Post {
+            content: text,
+            model: s.agent.clone(),
+            embeds,
+        };
+        match post_for(gw, &s, post, crate::approvals::now()).await {
+            Ok(chat) => {
+                t.posted_at = Some(crate::approvals::now());
+                // Posted: the text now lives in the chat only.
+                let _ = gw.schedules.save_task(&t).await;
+                notify_posted(gw, &s, &chat).await;
+                posted += 1;
+            }
+            // Open WebUI is down, or the key was replaced: every later
+            // result would fail the same way, and order matters.
+            Err(e) => {
+                tracing::warn!(schedule = %s.id, "a result is waiting to be posted: {e}");
+                break;
+            }
+        }
+    }
+    posted
+}
+
+/// Tells the chat what became of approval requests a run asked, once
+/// each is decided after the run ended (FR-009a).
+pub async fn report_outcomes(gw: &Gateway) {
+    let Ok(tasks) = gw.schedules.with_requests().await else {
+        return;
+    };
+    for mut t in tasks {
+        // The result, with its cards, goes first.
+        if t.result.is_some() && t.posted_at.is_none() {
+            continue;
+        }
+        let Ok(s) = gw.schedules.by_id(&t.schedule).await else {
+            continue;
+        };
+        let mut left = vec![];
+        for r in std::mem::take(&mut t.requests) {
+            let said = match gw.approvals.get(&r).await {
+                Ok(Some(req)) => {
+                    let call = format!("{}.{}", req.connector, req.method);
+                    match req.state.as_str() {
+                        "pending" | "running" | "approved" => None,
+                        // The gateway's own words for the outcome; never
+                        // the call's arguments or its result.
+                        "done" | "used" => Some(format!(
+                            "You approved {call}. {}",
+                            req.outcome_text.as_deref().unwrap_or("Done.")
+                        )),
+                        "denied" => Some(format!("You denied {call}; nothing was done.")),
+                        _ => Some(format!(
+                            "The request to run {call} expired; nothing was done."
+                        )),
+                    }
+                }
+                Ok(None) => Some(String::new()),
+                Err(_) => None,
+            };
+            match said {
+                None => left.push(r),
+                Some(text) if text.is_empty() => {}
+                Some(text) => {
+                    if note(gw, &s, &text).await.is_err() {
+                        left.push(r);
+                    }
+                }
+            }
+        }
+        if left.len() != t.requests.len() || !left.is_empty() {
+            t.requests = left;
+        }
+        let _ = gw.schedules.save_task(&t).await;
+    }
+}

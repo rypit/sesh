@@ -134,8 +134,15 @@ const COMPONENTS: &[Component] = &[
     },
     Component {
         name: "Open WebUI",
-        markers: &["/api/v1/auths", "/api/v1/models", "/api/v1/users"],
-        gateway: &[],
+        // specs/022 (ADR 0029): the gateway posts into a person's chats,
+        // through its one module; the CLI still does the admin's work.
+        markers: &[
+            "/api/v1/auths",
+            "/api/v1/models",
+            "/api/v1/users",
+            "/api/v1/chats",
+        ],
+        gateway: &["webui_chats.rs"],
         cli: &["webui.rs"],
     },
     // specs/019: the agent runtime is configured only by `runtime.rs`
@@ -186,6 +193,7 @@ const CLIENT_MODULES: &[&str] = &[
     "notify.rs",
     "browser/cdp.rs",
     "relay.rs",
+    "webui_chats.rs",
     "main.rs",
 ];
 

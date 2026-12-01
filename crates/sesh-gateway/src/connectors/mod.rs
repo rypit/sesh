@@ -10,6 +10,7 @@ pub mod feeds;
 pub mod geo;
 pub mod google;
 pub mod memory;
+pub mod schedule;
 pub mod search;
 
 use serde_json::{Value, json};
@@ -31,6 +32,13 @@ pub struct CallCx<'a> {
     pub args: &'a Value,
     /// The credentials the descriptor declares, read by the gateway only.
     pub creds: &'a BTreeMap<String, String>,
+    /// What the person chose on the approval this call runs under
+    /// (specs/022 R10): present only when the gateway runs an approved
+    /// call, never for a call an agent makes.
+    pub chosen: Option<&'a Value>,
+    /// The approval request this call runs under, when the gateway runs
+    /// an approved call; never for a call an agent makes.
+    pub approval: Option<&'a str>,
 }
 
 /// What the gateway needs from a connector. Everything but the
@@ -119,6 +127,7 @@ static REGISTRY: &[&dyn Connector] = &[
     &feeds::Feeds,
     &crate::browser::Browser,
     &memory::Memory,
+    &schedule::ScheduleConnector,
     &TestConnectors,
 ];
 
@@ -210,6 +219,15 @@ const APPROVAL_DISPLAY: &[Display] = {
             "add",
             &[("url", "Address", Address), ("name", "Name", Other)],
             "added",
+        ),
+        (
+            "schedule",
+            "propose",
+            &[
+                ("title", "Name", Other),
+                ("request", "Each time, the agent is asked", Text),
+            ],
+            "scheduled",
         ),
         (
             "browser",
@@ -358,9 +376,16 @@ impl Connector for TestConnectors {
     }
 
     async fn call(&self, gw: &crate::Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
-        gw.upstream
+        let mut out = gw
+            .upstream
             .call(cx.connector, cx.method, cx.args, cx.creds)
-            .await
+            .await?;
+        // So tests can see the person's choices reach an approved call,
+        // and only an approved call (specs/022 R10).
+        if let (Some(chosen), Some(o)) = (cx.chosen, out.as_object_mut()) {
+            o.insert("chosen".into(), chosen.clone());
+        }
+        Ok(out)
     }
 }
 
