@@ -10,13 +10,13 @@
 
 **Issue**: #75
 
-**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests); `specs/025` is the gateway's model channel (ADR 0032). This feature is `specs/026`, with ADR 0033 and schema step 7. Files in and out follows as `specs/027`.
+**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the tiny inference stack for tests (#76, ADR 0032), built first; `specs/026` is the gateway's model channel (ADR 0033). This feature is `specs/027`, with ADR 0034 and schema step 7. Files in and out follows as `specs/028`.
 
 ## Context
 
 sesh keeps things for each person that an agent should be able to find
 again: what it remembers about them (specs/011), soon the files they
-send and the files their agents make (specs/027), and more later.
+send and the files their agents make (specs/028), and more later.
 
 Today only memory can be searched, by its own code. It combines
 closeness in meaning with word matching, which suits short facts. It
@@ -184,7 +184,7 @@ stopped every search still returns results.
 
 ### User Story 5 - A new kind of thing plugs in (Priority: P2)
 
-A later feature adds something a person has: files (specs/027), then
+A later feature adds something a person has: files (specs/028), then
 perhaps saved pages or notes. Its author says what the kind is called,
 what text of each item is searchable, how a result is shown and how an
 item is fetched in full. From then on the kind is found by the same
@@ -345,7 +345,7 @@ during it still return results.
 - **FR-014**: Embedding and reranking MUST be done by models the
   household's inference layer serves, named only by aliases the
   operator sets (constitution VII, IX), and reached by the gateway only
-  through its model channel (specs/025). Nothing in sesh may assume a
+  through its model channel (specs/026). Nothing in sesh may assume a
   particular model, vector size or wording. Nothing a person has may
   leave the household's stack to be indexed or searched.
 - **FR-014a**: With no embedding model configured, phrase and word
@@ -414,7 +414,7 @@ during it still return results.
 ## Assumptions
 
 - **Memory and files are the first kinds.** Memory moves here in this
-  feature; files register in specs/027. Mail, calendar, feeds and web
+  feature; files register in specs/028. Mail, calendar, feeds and web
   pages are searched at their source by their own connectors, as today,
   and are not copied into this index.
 - **One tool for agents.** `memory.recall` stays, as a search limited
@@ -425,7 +425,7 @@ during it still return results.
   configured with their aliases. sesh's own embedding container
   (specs/011) is removed, and memory's vectors come from the same
   alias. Which models is the operator's choice.
-- **Depends on specs/025**, the model channel, which carries both
+- **Depends on specs/026**, the model channel, which carries both
   calls.
 - **Quality is measured where the models are.** The targets of SC-001,
   SC-002 and SC-005 are checked on the reference machine with a command
@@ -448,8 +448,8 @@ during it still return results.
 - **Search is not an answer.** It returns passages; the agent writes
   the answer. Nothing here summarises results with a model.
 - **Open WebUI's own knowledge and document search stay off**
-  (specs/018, specs/027); this is the one search.
-- **ADR 0033** will record the shared index, kinds, the search tool and
+  (specs/018, specs/028); this is the one search.
+- **ADR 0034** will record the shared index, kinds, the search tool and
   its ranking, memory's move onto it, and embedding and reranking from
   the inference layer in place of sesh's own embedding container
   (supersedes that part of ADR 0015). No principle changes.

@@ -2,7 +2,7 @@
 
 **Branch**: `claude/inspiring-mccarthy-0cn860` | **Date**: 2026-12-01 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `/specs/026-search/spec.md`
+**Input**: Feature specification from `/specs/027-search/spec.md`
 
 ## Summary
 
@@ -15,14 +15,14 @@ Kinds of thing register in code; memory moves onto the index as the
 first, keeping its own table and rules. Agents get `library.search`;
 `memory.recall` is unchanged for them. Embedding and reranking are done
 by models the inference layer serves, behind two aliases, reached on
-the gateway's model channel (specs/025); sesh's own embedding container
+the gateway's model channel (specs/026); sesh's own embedding container
 is removed.
 
 ## Technical Context
 
 **Language/Version**: Rust (gateway, CLI, shared types), `#![forbid(unsafe_code)]`
 
-**Primary Dependencies**: no new crates and no new service. specs/025 (the model channel) with two purposes registered here, `embed` and `rerank`, served by the inference layer behind the aliases `sesh-embed` and `sesh-rerank`. The `embed` container is removed (research R4)
+**Primary Dependencies**: no new crates and no new service. specs/026 (the model channel) with two purposes registered here, `embed` and `rerank`, served by the inference layer behind the aliases `sesh-embed` and `sesh-rerank`. The `embed` container is removed (research R4)
 
 **Storage**: the gateway's Postgres database (pgvector 0.8.7), schema 7: `index_items`, `index_passages`, with the vector size taken from configuration (data-model.md)
 
@@ -42,8 +42,8 @@ is removed.
 
 | Principle | How this holds |
 | --- | --- |
-| I. Control plane only trusted | the gateway owns the index and decides scope and order; the two models return numbers only, on a channel that can't act (specs/025) |
-| II. One way out | `library` is a gateway connector; the runtime and executor gain no route; the gateway's only new route is specs/025's, to the router |
+| I. Control plane only trusted | the gateway owns the index and decides scope and order; the two models return numbers only, on a channel that can't act (specs/026) |
+| II. One way out | `library` is a gateway connector; the runtime and executor gain no route; the gateway's only new route is specs/026's, to the router |
 | III. No secrets to agents | none involved |
 | IV. Per-user isolation | every row has one owner and every query filters on the owner from the caller's token; negative tests for each argument, for counts, and for `in` naming another person's item |
 | V. Side effects need approval | search changes nothing; no policy row |
@@ -53,7 +53,7 @@ is removed.
 | IX. Swappable inference | both models are aliases, as the chat model is; nothing in the code assumes a model, a vector size or a prefix; each passage records what its vector came from, and `sesh search rebuild` re-embeds |
 | X. Every guarantee is executable | each FR has a unit, stack or eval test; the fixture set fails the build when search gets worse; `inject-library`; the connector rules of AGENTS.md apply to `library` |
 
-**ADR 0033** (written with slice 1): the shared index and its kinds;
+**ADR 0034** (written with slice 1): the shared index and its kinds;
 how a search matches and orders; `library.search`; embedding and
 reranking from the inference layer behind aliases, and the embedding
 container's removal (a component leaves: the architecture document, its
@@ -68,7 +68,7 @@ the feature removes a component and adds none.
 ### Documentation (this feature)
 
 ```text
-specs/026-search/
+specs/027-search/
 ├── plan.md
 ├── research.md
 ├── data-model.md
@@ -93,7 +93,7 @@ crates/sesh-gateway/src/
 │   ├── passages.rs      splitting a body; places
 │   ├── query.rs         quotes and words; the three lists; fusion; tiers
 │   └── worker.rs        embedding what is waiting; rebuild
-├── index/models.rs      the embed and rerank purposes on the model channel (specs/025)
+├── index/models.rs      the embed and rerank purposes on the model channel (specs/026)
 ├── embed.rs             removed (its vector helpers move to index/)
 ├── connectors/library.rs  library.search
 ├── connectors/memory.rs   facts written through to the index; recall on it
@@ -110,12 +110,12 @@ crates/sesh-cli/src/
 
 crates/sesh-stub-llm/src/  rerank answers beside its embeddings; the scripts for the two tasks
 deploy/                  embed.Dockerfile and the embed service removed, postgres/steps/7.sql
-docs/                    ADR 0033, the architecture document and diagram, AGENTS.md
+docs/                    ADR 0034, the architecture document and diagram, AGENTS.md
 ```
 
 **Structure Decision**: an `index/` module in the gateway beside
 `schedule/` and `task/`, and a connector under `connectors/`, as the
-repository already does. Model calls go only through specs/025's
+repository already does. Model calls go only through specs/026's
 channel.
 
 ## Complexity Tracking

@@ -9,7 +9,7 @@ The gateway's role reads and writes both tables; no other role does.
 | --- | --- | --- |
 | `id` | uuid, primary key | |
 | `owner` | text | The person. Every query filters on it. |
-| `kind` | text | A registered kind (`memory`; `file` with specs/027). |
+| `kind` | text | A registered kind (`memory`; `file` with specs/028). |
 | `ref` | text | The kind's own reference to the thing. Unique with `owner` and `kind`. |
 | `title` | text | Untrusted. |
 | `fields` | jsonb | Short fields the kind gives (for a file: description, subjects; for a fact: its profile mark). |
@@ -52,7 +52,7 @@ null.
 | Kind | Reference | Title | Fields | Body | Default time to live |
 | --- | --- | --- | --- | --- | --- |
 | `memory` | the fact's id | none | `profile` | the fact | none |
-| `file` (specs/027) | the file's reference | its name | description, subjects | its text | none |
+| `file` (specs/028) | the file's reference | its name | description, subjects | its text | none |
 
 ## Settings (`[gateway.search]`)
 
@@ -68,7 +68,7 @@ null.
 | `passage_chars` | 1200 | with 150 of overlap |
 
 The models are the aliases `sesh-embed` and `sesh-rerank` in
-`sesh.toml`, reached on the model channel (specs/025). In stub mode the
+`sesh.toml`, reached on the model channel (specs/026). In stub mode the
 stub model answers both.
 
 ## Counters (in memory, for status)

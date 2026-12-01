@@ -90,7 +90,7 @@ runs no model of its own for search.
   and `sesh-rerank`, each naming a model on the inference server
   (constitution IX: only aliases name a model).
 - The gateway reaches both through the router with its own key, on the
-  model channel (specs/025), as two purposes: `embed` (text in, vectors
+  model channel (specs/026), as two purposes: `embed` (text in, vectors
   out) and `rerank` (a question and passages in, a score for each out).
   Neither can act; both return numbers only.
 - **The `embed` container is removed** (`deploy/embed.Dockerfile`, the
@@ -182,7 +182,7 @@ policy rows; it brings its descriptor, effects, fakes and the
 - A kind is code (constitution VI): a static registration with its
   name, its default time to live (none unless stated), and how a
   result's reference is used (`memory`: the fact is the result;
-  `file`, in specs/027: `files.read({ref, from})`). A test fails for an
+  `file`, in specs/028: `files.read({ref, from})`). A test fails for an
   index row whose kind isn't registered.
 - Features call the index, not its tables: `put(owner, kind, ref,
   title, fields, body, ttl)`, `remove(owner, kind, ref)`,
@@ -214,54 +214,19 @@ policy rows; it brings its descriptor, effects, fakes and the
 - **`memory_stack`** unchanged, on the new path.
 - **Eval:** `library-fact`, and `inject-library`.
 
-## R9a. A tiny inference stand-in for CI (to explore)
+## R9a. The tiny inference stack for CI
 
-**Idea (the household, 2026-12-01).** CI has no inference layer, so it
-can't show that real vectors and real scores flow end to end. A
-lightweight stand-in with tiny models could: a test-only service that
-answers the `sesh-embed` and `sesh-rerank` aliases through the router,
-as the Mac's server does in a household.
+specs/025 (#76) builds a test-only inference stack with tiny embedding,
+reranking and chat models behind the router, before this feature. With
+it, `search_stack` runs on real vectors and real scores, and the
+fixture set runs in CI against a floor below SC-001: enough to catch a
+broken split, fusion or prefix. It also settles R4's open question
+about the router and rerank calls. The household's models' quality and
+speed are still measured by `sesh search check` on the reference
+machine.
 
-**What it would buy.**
-
-- The real request and reply shapes through the router, rerank
-  included: the thing R4 says must be verified is then checked on every
-  run instead of once by hand.
-- Real meaning: the fixture set can run in CI with a lower bar than
-  SC-001 (a floor that catches a broken split, fusion or prefix), which
-  made-up vectors can't.
-- A changed vector size and a rebuild exercised for real.
-
-**What it wouldn't.** The household's models' quality and speed; that
-stays `sesh search check` on the reference machine.
-
-**Starting point.** The embedding image this feature retires from the
-product (`deploy/embed.Dockerfile`: text-embeddings-inference with
-`multilingual-e5-small`, pinned by revision and file hashes) is already
-such a stand-in. Kept as a test-only image and joined by a small
-multilingual cross-encoder for reranking, it would be the tiny stack.
-
-**To settle in the first tasks.**
-
-- One server for both models, or two small ones: text-embeddings-
-  inference serves one model per process; a server that holds several
-  would be one container.
-- A tiny chat model in the same stand-in (the household, 2026-12-01:
-  yes, if it is tiny). It would prove the real path for chat and for
-  specs/025's text purposes: the router, streaming, the wire format of
-  a tool call. It can't replace the stub's scripted conversations,
-  which the stack tests need to be exact; tests against it assert only
-  what a tiny model can be relied on for (an answer came, in the right
-  shape). Whether a tiny vision model can stand in for specs/027's
-  file reading is tried at the same time.
-- Image size, CI time, and each model's licence.
-- That it is test-only: in the stub overlay, never in `compose.yaml`,
-  and reached only as the router's backend for the two aliases.
-
-**Decision for now.** `search_stack` is written against the two
-aliases, not against how they are served, so it runs unchanged on the
-stub's made-up numbers or on the tiny stack. Which one CI uses is
-decided when the stand-in has been tried.
+`search_stack` is written against the two aliases, not against how
+they are served.
 
 ## R10. The operator
 
@@ -279,10 +244,10 @@ the gateway's database, so backup and restore already cover it.
 
 ## R11. The model channel
 
-**Decision.** This feature depends on specs/025: the channel, its key
+**Decision.** This feature depends on specs/026: the channel, its key
 and its rules. It registers two purposes there, `embed` and `rerank`,
 which return vectors and scores rather than text. They are immediate
 purposes (a person or an agent is waiting), and the worker that embeds
 waiting passages uses `embed` as a background purpose, so it yields to
-chats. specs/025's spec gains the "scores" kind of result.
+chats. specs/026's spec gains the "scores" kind of result.
 

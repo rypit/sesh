@@ -42,5 +42,5 @@
   self-check; embeddings and memory move later; one shared default
   alias; a concurrency limit of 1 by default.
 - Numbering: `main` holds up to `specs/024`, ADR 0031 and schema step 6
-  (checked 2026-12-01, no open pull requests); this feature takes 025 and ADR 0032; search is 026 (ADR 0033,
-  step 7) and files 027 (ADR 0034, step 8).
+  (checked 2026-12-01, no open pull requests); this feature takes 026 and ADR 0033; search is 027 (ADR 0034,
+  step 7) and files 028 (ADR 0035, step 8).

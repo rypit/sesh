@@ -8,7 +8,7 @@
 
 **Input**: User description: "The gateway should support a channel to the model that is restricted to sesh capabilities only for tasks like this. They will include different headers and instructions for single purpose tasks like file indexing. Embeddings may also follow this path. Memory may also use this channel. Make it its own feature ahead of files."
 
-**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests). This feature is `specs/025`; its ADR will be 0032. Search across everything a person has follows as `specs/026` (ADR 0033, schema step 7), and files in and out as `specs/027` (ADR 0034, schema step 8).
+**Numbering**: `main` holds up to `specs/024`, ADR 0031 and schema step 6 (checked 2026-12-01, no open pull requests), and `specs/025` is the tiny inference stack for tests (#76, ADR 0032), built first. This feature is `specs/026`; its ADR will be 0033. Search across everything a person has follows as `specs/027` (ADR 0034, schema step 7), and files in and out as `specs/028` (ADR 0035, schema step 8).
 
 ## Context
 
@@ -18,8 +18,8 @@ conversations in which the model may act.
 
 sesh itself now needs a model for jobs that are neither: reading a
 photographed letter and saying what it is, so that a sent file can be
-found and used (specs/027); turning text into vectors and ordering
-results for search (specs/026; the gateway gets vectors from a
+found and used (specs/028); turning text into vectors and ordering
+results for search (specs/027; the gateway gets vectors from a
 container of its own today)
 (embeddings, which the gateway gets from a separate service today), and
 tidying what an agent remembers (specs/011).
@@ -42,7 +42,7 @@ model alias. Nothing else can use the channel, and a call on it can't
 act.
 
 This feature builds the channel. The purposes that use it arrive with
-their own features: search (specs/026) and file indexing (specs/027).
+their own features: search (specs/027) and file indexing (specs/028).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -329,7 +329,7 @@ it.
   the stack and each purpose's own feature can be tested without a real
   model.
 - **FR-020**: The channel MUST carry embedding and reranking calls
-  (specs/026 registers both purposes and moves the gateway's embeddings
+  (specs/027 registers both purposes and moves the gateway's embeddings
   onto it) and memory's own jobs, without changing these rules.
 
 ### Key Entities
@@ -365,8 +365,8 @@ it.
 
 - **No purpose ships for people here.** The channel ships with one
   purpose of its own, a self-check `sesh doctor` uses, so it can be
-  tested end to end. Search's purposes are specs/026 and file indexing
-  is specs/027.
+  tested end to end. Search's purposes are specs/027 and file indexing
+  is specs/028.
 - **Purposes are part of sesh's code**, added by a feature with its
   instructions reviewed like any code. They are not configuration, and
   no person or agent can add one (constitution VI). The operator
@@ -377,7 +377,7 @@ it.
 - **The inference layer serves every model sesh uses** (decided
   2026-12-01): the chat model, and an embedding and a reranking model
   beside it, each behind an alias. The channel is how the gateway
-  reaches the last two; specs/026 registers them and retires sesh's own
+  reaches the last two; specs/027 registers them and retires sesh's own
   embedding container (specs/011).
 - **Memory's rule is untouched**: facts are written only from the
   person's own words. A memory purpose on the channel would process
@@ -385,7 +385,7 @@ it.
 - **Calls aren't kept across a restart**; a feature that needs a job
   done eventually keeps its own "not done yet" state, as file indexing
   will.
-- **ADR 0032** will record the new boundary (the gateway reaches the
+- **ADR 0033** will record the new boundary (the gateway reaches the
   model router, through one module and with its own key) and the rules
   above. No principle changes: the channel adds a trusted caller of
   models, not a new trusted party.

@@ -42,9 +42,9 @@
   time to live, after which it is left out of results and pruned.
 - Decided by the household on 2026-12-01: the inference layer serves
   the embedding and reranking models, behind aliases; sesh's own
-  embedding container is removed; this feature depends on specs/025.
+  embedding container is removed; this feature depends on specs/026.
 - The targets in SC-001, SC-002 and SC-005 are first guesses to be
   confirmed against the fixture set in the plan.
 - Numbering: `main` holds up to `specs/024`, ADR 0031 and schema step 6
-  (checked 2026-12-01, no open pull requests); 025 with ADR 0032 is the model channel; this feature takes 026,
-  ADR 0033 and step 7; files is 027, ADR 0034, step 8.
+  (checked 2026-12-01, no open pull requests); 026 with ADR 0033 is the model channel; this feature takes 027,
+  ADR 0034 and step 7; files is 028, ADR 0035, step 8.

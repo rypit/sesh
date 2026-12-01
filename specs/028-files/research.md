@@ -1,7 +1,7 @@
 # Research: Files in and out
 
 Findings so far, read on 2026-12-01 in Open WebUI v0.13.5's source (the
-pinned version). The plan (`/speckit-plan`, after specs/025 is planned)
+pinned version). The plan (`/speckit-plan`, after specs/026 is planned)
 adds the decisions; an earlier plan built on a gateway-owned store and
 a text-extraction service was dropped when the household chose to leave
 the bytes in Open WebUI.
@@ -89,5 +89,5 @@ the bytes in Open WebUI.
 
 specs/024 (merged) changed `relay.rs`, `calls.rs` and `webui.rs`, added
 the gateway's identity block and the person's memories page, and took
-schema step 6 and ADR 0031. specs/025 (the model channel, ADR 0032) and
-specs/026 (search, ADR 0033, step 7) come first. This feature takes step 8 and ADR 0034.
+schema step 6 and ADR 0031. specs/026 (the model channel, ADR 0033) and
+specs/027 (search, ADR 0034, step 7) come first. This feature takes step 8 and ADR 0035.
