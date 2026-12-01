@@ -111,6 +111,8 @@ async fn start(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         .insert(&t, gw.settings.tasks.max_per_owner)
         .await
         .map_err(|e| e.to_string())?;
+    // The relay adds the gateway's own line to this turn's reply.
+    gw.turns.note_started(cx.agent, &t.title);
     Ok(json!({
         "id": t.id,
         "state": t.state.as_str(),

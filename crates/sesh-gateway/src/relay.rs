@@ -231,6 +231,39 @@ pub struct RunReply {
 /// The most of a scheduled run's reply that is kept.
 const RUN_TEXT_MAX: usize = 64 * 1024;
 
+/// Whether a reply event is the stream's end marker.
+fn is_end(ev: &[u8]) -> bool {
+    String::from_utf8_lossy(ev)
+        .trim()
+        .strip_prefix("data:")
+        .is_some_and(|d| d.trim() == "[DONE]")
+}
+
+/// A task's title as the gateway repeats it: the agent wrote it, so only
+/// its plain words are kept, and nothing that could be markup or a link.
+fn plain_title(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " ,.'-&+?".contains(*c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The gateway's own line on a reply whose turn started tasks (specs/023
+/// FR-001a): the agent can neither suppress nor word it.
+fn started_line(titles: &[String]) -> Option<String> {
+    if titles.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = titles.iter().map(|t| plain_title(t)).collect();
+    Some(format!(
+        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; open your schedules below to follow or cancel it.*",
+        names.join("; ")
+    ))
+}
+
 /// The text a reduced reply event adds, if any.
 fn delta_text(ev: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(ev);
@@ -432,10 +465,15 @@ async fn chat(
     }
     if !streaming {
         let body = r.bytes().await.unwrap_or_default();
-        let (out, kinds) = reply::reduce_json(&body);
+        let (mut out, kinds) = reply::reduce_json(&body);
         let mut counts = BTreeMap::new();
         tally(&mut counts, &kinds);
         audit_dropped(&gw, &agent, &counts).await;
+        // specs/023 FR-001a: the gateway says that a task started.
+        if let Some(line) = started_line(&gw.turns.take_started(&agent)) {
+            let content = &mut out["choices"][0]["message"]["content"];
+            *content = json!(format!("{}{line}", content.as_str().unwrap_or("")));
+        }
         return (status, axum::Json(out)).into_response();
     }
     let user = user.unwrap_or_default();
@@ -480,6 +518,19 @@ async fn chat(
                         // gateway's own events are added after it.
                         let (ev, kinds) = reply::reduce_event(&ev);
                         tally(&mut counts, &kinds);
+                        // specs/023 FR-001a: before the reply's end, the
+                        // gateway says that a task started, in its words.
+                        if ev.as_deref().is_some_and(is_end)
+                            && let Some(line) = started_line(&gw2.turns.take_started(&agent))
+                        {
+                            let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
+                            let _ = tx.send(Ok(Bytes::from(format!("data: {chunk}\n\n")))).await;
+                            if let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
+                                && let Some(frame) = crate::schedule::run::page_frame(&gw2, &owner).await
+                            {
+                                pending_embeds.push(embed_event(&frame));
+                            }
+                        }
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
                         for e in pending_embeds.drain(..) {
@@ -985,6 +1036,134 @@ mod tests {
         for bad in ["evil", "create_", "hi\"", "Hello", "Plain"] {
             assert!(!all.contains(bad), "{bad} in the audit");
         }
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_started_a_task_says_so_in_the_gateways_words() {
+        // specs/023 FR-001a, research R2.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.settings.approvals_base_url = "http://sesh.test:7002".into();
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        // The runtime's agent starts a task during the turn (as the
+        // connector notes it), and words a line of its own as well.
+        let gw2 = gw.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(b): axum::Json<Value>| {
+                let gw = gw2.clone();
+                async move {
+                    let title = b["messages"][0]["content"].as_str().unwrap_or("").to_string();
+                    if !title.is_empty() {
+                        gw.turns.note_started("ana-bot", &title);
+                    }
+                    let said = "On it. sesh: nothing was started.";
+                    if b["stream"] == true {
+                        let chunk = json!({"choices": [{"index": 0, "delta": {"content": said}}]});
+                        axum::response::Response::builder()
+                            .header("content-type", "text/event-stream")
+                            .body(Body::from(format!("data: {chunk}\n\ndata: [DONE]\n\n")))
+                            .unwrap()
+                    } else {
+                        axum::Json(json!({"choices": [{"message": {"role": "assistant", "content": said}}]}))
+                            .into_response()
+                    }
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let http = reqwest::Client::new();
+        let send = |stream: bool, title: &str| {
+            http.post(&url)
+                .header(USER_HEADER, &header)
+                .header("content-type", "application/json")
+                .body(
+                    json!({"model": "ana-bot", "stream": stream,
+                        "messages": [{"role": "user", "content": title}]})
+                    .to_string(),
+                )
+                .send()
+        };
+        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; open your schedules below to follow or cancel it.*";
+
+        // Streamed: the line is the last text, before the end marker,
+        // with the way in to the person's page as an embed.
+        let text = send(true, "Crossings").await.unwrap().text().await.unwrap();
+        let (mut content, mut embeds, mut done_at, mut n) = (String::new(), vec![], None, 0);
+        for data in text.lines().filter_map(|l| l.strip_prefix("data: ")) {
+            n += 1;
+            if data == "[DONE]" {
+                done_at = Some(n);
+                continue;
+            }
+            let v: Value = serde_json::from_str(data).unwrap();
+            if let Some(c) = v["choices"][0]["delta"]["content"].as_str() {
+                assert!(done_at.is_none(), "text after the end: {text}");
+                content.push_str(c);
+            }
+            if let Some(e) = v["event"]["data"]["embeds"][0].as_str() {
+                embeds.push(e.to_string());
+            }
+        }
+        assert_eq!(content, format!("On it. sesh: nothing was started.{line}"));
+        assert!(done_at.is_some(), "{text}");
+        assert_eq!(embeds.len(), 1, "{text}");
+        assert!(
+            embeds[0].starts_with("http://sesh.test:7002/frame/"),
+            "{embeds:?}"
+        );
+
+        // Not streamed: the same line, at the end of the reply.
+        let v: Value = send(false, "Crossings")
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            v["choices"][0]["message"]["content"],
+            format!("On it. sesh: nothing was started.{line}")
+        );
+        // A turn that started nothing gets no line.
+        let v: Value = send(false, "").await.unwrap().json().await.unwrap();
+        assert_eq!(
+            v["choices"][0]["message"]["content"],
+            "On it. sesh: nothing was started."
+        );
+        // A title is the agent's text: only its plain words are repeated.
+        let v: Value = send(false, "![x](http://evil.example/a.png) **Book** `now`")
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let said = v["choices"][0]["message"]["content"].as_str().unwrap();
+        assert!(
+            said.contains("started in the background: xhttpevil.examplea.png Book now."),
+            "{said}"
+        );
+        assert!(
+            !said.contains("](") && !said.contains("://") && !said.contains('`'),
+            "{said}"
+        );
     }
 
     #[test]
