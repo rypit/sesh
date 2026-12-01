@@ -35,6 +35,7 @@ mod rotation;
 mod schedule;
 mod secrets_google;
 mod support;
+mod task;
 
 pub(crate) use agent::*;
 pub(crate) use feeds::*;
