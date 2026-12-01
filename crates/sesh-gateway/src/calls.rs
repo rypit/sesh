@@ -753,6 +753,7 @@ pub mod tests {
             memory: crate::connectors::memory::Store::memory(),
             rules: crate::policy::Rules::memory(),
             asked: tokio::sync::broadcast::channel(64).0,
+            remembered: tokio::sync::broadcast::channel(64).0,
             cards: Default::default(),
             paperless: crate::connectors::docs::Paperless::new("", ""),
             miniflux: crate::connectors::feeds::Miniflux::new("", ""),

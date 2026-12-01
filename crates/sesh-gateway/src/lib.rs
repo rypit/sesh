@@ -173,6 +173,9 @@ pub struct Gateway {
     /// Requests just asked, by agent (specs/015 R6): the chat relay adds
     /// a card for each to the owner's reply.
     pub asked: tokio::sync::broadcast::Sender<(String, String)>,
+    /// Memory changes just made, by agent (specs/024 R5): the chat relay
+    /// counts them for the turn in progress and adds a note to the reply.
+    pub remembered: tokio::sync::broadcast::Sender<(String, connectors::memory::Change)>,
     /// Approval cards' grants.
     pub cards: approvals::cards::Cards,
     pub paperless: connectors::docs::Paperless,
