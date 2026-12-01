@@ -56,7 +56,13 @@ requests: "check this page every 4 hours and tell me if it changes"
    the card; the gateway adds them to the stored call when it runs it.
    No argument an agent passes can set one.
 5. **The person's page** is opened from a frame the gateway adds to its
-   own posts, with a grant kept as a hash in the database.
+   own posts, with a grant kept as a hash in the database. Quiet hours,
+   the daily limit and whether results notify are set there, by the
+   person only; the gateway applies them, and no connector method reads
+   or changes them.
+6. **A watched page is read by the gateway**, through the agent's own
+   browser (ADR 0013), so through the egress proxy. Only a digest of
+   its text is kept, and an unchanged page starts no run.
 
 ## Alternatives
 

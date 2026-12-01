@@ -140,6 +140,7 @@ const REMEMBER: &str =
 // starts a run whose request carries its own step tag.
 const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"[agent:brief] Tell me today's first three sailings.\", trigger: { at: \"07:00\" } })";
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"[agent:quiet] Tell me if anything changed at the harbour.\", trigger: { every_minutes: 240 } })";
+const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"[agent:search] Tell me what changed at the pier.\", trigger: { watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 } })";
 /// A scheduled run that uses three connectors, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
 /// read still comes back while the approval waits.
@@ -354,7 +355,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "terminal" => "Terminal",
             "browse" => "Browser",
             "remember" => "Remembered",
-            "schedule" | "schedule-quiet" => "Schedule",
+            "schedule" | "schedule-quiet" | "schedule-watch" => "Schedule",
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
@@ -373,6 +374,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "remember" => REMEMBER,
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
+        "schedule-watch" => SCHEDULE_WATCH,
         "brief" => BRIEF,
         "quiet" => NOTHING,
         "schedules" => SCHEDULES,

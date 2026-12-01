@@ -174,6 +174,18 @@ pub(crate) fn ops_stack() {
     );
     assert_eq!(status_of(&checks, "versions"), "pass", "{checks}");
 
+    // specs/022 FR-031: a schedule, a result not yet posted and sam's
+    // notification settings are in the gateway's database, so in the
+    // archive. (Paused, so the scheduler leaves it alone meanwhile.)
+    stack.sql(
+        "INSERT INTO schedules (id, owner, agent, name, request, trigger, ends_at, period_secs, state, paused_why, approved_request, created_at) \
+         VALUES ('ops-sched', 'sam', 'sam-bot', 'Tide table', 'Tell me the tides.', '{\"every_minutes\": 240}', \
+         extract(epoch from now())::bigint + 30 * 86400, 30 * 86400, 'paused', 'operator', 'ops-approved', extract(epoch from now())::bigint); \
+         INSERT INTO tasks (id, schedule, due_at, kind, status, result) \
+         VALUES ('ops-task', 'ops-sched', extract(epoch from now())::bigint, 'run', 'done', 'High tide at six.'); \
+         INSERT INTO notify_settings (owner, quiet_from, quiet_to, daily_max, results_on) VALUES ('sam', '22:00', '07:00', 3, false)",
+    );
+
     // US1 (FR-001, FR-002, SC-001): one archive of everything.
     let out = stack.sesh_ok(&["backup"]);
     let archive_rel = out
@@ -291,6 +303,26 @@ pub(crate) fn ops_stack() {
     assert!(
         model_ids(&session).contains(&OPS_AGENT.to_string()),
         "the account and its agent"
+    );
+    // specs/022 FR-031: the schedule, its result (waiting, or posted
+    // since) and sam's settings came back.
+    assert!(
+        stack
+            .sesh_ok(&["schedule", "list", "sam"])
+            .contains("Tide table"),
+        "the schedule"
+    );
+    assert_eq!(
+        stack.sql(
+            "SELECT count(*) FROM tasks WHERE id = 'ops-task' AND (result = 'High tide at six.' OR posted_at IS NOT NULL)"
+        ),
+        "1",
+        "the result"
+    );
+    assert_eq!(
+        stack.sql("SELECT quiet_from || ' ' || quiet_to || ' ' || daily_max || ' ' || results_on FROM notify_settings WHERE owner = 'sam'"),
+        "22:00 07:00 3 false",
+        "the notification settings"
     );
     assert_eq!(
         stack.sql("SELECT max(version) FROM schema_version"),

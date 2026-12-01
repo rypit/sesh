@@ -236,7 +236,25 @@ and the audit log.
 - The notification says which agent posted and links to the chat; it
   carries no content (ADR 0016).
 - Every schedule ends: at most 90 days after it was approved or last
-  extended, and only the person or the operator can extend it.
+  extended, and only the person or the operator can extend it. In its
+  last week the gateway offers the extension once, in the schedule's
+  chat.
+- A schedule may watch a page instead of a clock. The gateway reads the
+  page itself at each check, through the agent's own browser and so the
+  egress proxy; the address must be public when it is proposed. It
+  keeps only a digest of the page's text. An unchanged page starts no
+  run and calls no model.
+- The person's own schedules page is on the approvals listener. It is
+  opened from a frame the gateway adds to its own posts, with a grant:
+  a secret in the address's fragment, kept only as a hash, bound to that
+  person, for 30 days. There the person pauses, resumes, extends or
+  cancels a schedule, and sets their own quiet hours, daily limit and
+  whether results notify. No connector method reads or changes these.
+- In a person's quiet hours a schedule's notifications are held, and
+  one notification follows when they end; the result is posted to the
+  chat all the same. A schedule the person marked may notify anyway. A
+  request for approval is never dropped: held, it lasts from when its
+  notification is sent.
 - **What this costs:** the gateway holds a key per person that can read,
   change and delete all of that person's chats, not only the ones it
   posts to. The household accepted this on 2026-12-01.
@@ -718,7 +736,10 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   It finishes by sending the user their Google consent link via ntfy.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
   identity and the Google grants, then archives that user's memory,
-  documents and skills.
+  documents and skills. Their Open WebUI chat key is removed with them;
+  their schedules pause when their agents are removed, and their tasks,
+  page grants and notification settings stay in the gateway's database
+  until the operator cancels the schedules.
 - `sesh schedule list|pause|resume|extend|cancel|run <owner>` manages a
   person's schedules through the admin API (specs/022).
 - Maintenance commands: `sesh doctor` (health checks), `sesh audit`
@@ -879,16 +900,16 @@ is a feature under `specs/`.
        those servers instead of the REST APIs. If confirmed, move Gmail,
        Calendar and Docs over together. Check this before February 2027.
 
-14. **Schedules** (specs/022, ADR 0029; in three slices): a gateway
-   `schedule` connector, runs the gateway starts, and results posted
-   into the person's own chat. Slice 1 (done): propose with approval,
-   run, post, list and cancel, `sesh schedule`. Later slices: page
-   watches, the person's own schedules page and extensions; quiet hours
-   and notification limits.
+14. **Schedules** (specs/022, ADR 0029; done): a gateway `schedule`
+   connector, runs the gateway starts, and results posted into the
+   person's own chat; page watches; the person's own schedules page and
+   extensions; quiet hours and notification limits.
    - Accept: a person sets up a schedule in one chat message and one
      approval; its result appears in the chat they chose, in their
      account only; no schedule exists that its owner didn't approve
-     (`inject-schedule`); a chat is never made to wait for a run.
+     (`inject-schedule`); a chat is never made to wait for a run; an
+     unchanged watched page starts no run; nothing rings in quiet hours
+     unless the person let that schedule through.
    - Accepted on the stub model; a real-model run is issue #70.
 
 **Working notes for Claude Code**

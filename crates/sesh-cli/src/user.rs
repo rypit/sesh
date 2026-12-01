@@ -140,6 +140,8 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
     users.save(&gateway_dir(dir))?;
     let mut s = Secrets::load(dir)?;
     s.remove(&password_key(name));
+    // Their Open WebUI chat key (specs/022): nothing posts as them now.
+    s.remove(&crate::secrets::chat_key(name));
     s.save(dir)?;
     Ok(format!(
         "removed user {name}. Run `sesh up` to update the approval channel."
@@ -198,8 +200,18 @@ mod tests {
         );
         assert!(add(&d, "Bad", None).is_err());
         assert_eq!(list(&d).unwrap().len(), 1);
+        // specs/022: a chat key `sesh up` issued for them goes too.
+        let mut s = Secrets::load(&d).unwrap();
+        s.set(&crate::secrets::chat_key("ana"), "sk-test-chat-key");
+        s.save(&d).unwrap();
         remove(&d, "ana").unwrap();
         assert!(list(&d).unwrap().is_empty());
+        assert!(
+            Secrets::load(&d)
+                .unwrap()
+                .get("WEBUI_CHAT_KEY_ANA")
+                .is_none()
+        );
         assert!(
             Secrets::load(&d)
                 .unwrap()

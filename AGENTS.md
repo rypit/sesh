@@ -117,9 +117,15 @@ its chat routes (`webui::CHAT_KEY_SETTINGS`; `sesh up` issues it as
 `WEBUI_CHAT_KEY_<NAME>`). A choice on an approval (`Asked::choices`) is
 only the person's: a connector reads it from `CallCx::chosen`, never
 from arguments. No request or result text goes into a notification, a
-log or the audit log. `sesh schedule list|pause|resume|extend|cancel|run
-<owner>` is the operator's side; `STUB_SCRIPT=agent` plays a scheduled
-run, and `schedule_stack` tests it.
+log or the audit log. A watched page is read by the gateway
+(`schedule/watch.rs`), which keeps only a digest of its text. The
+person's own page (`pages/my_schedules.rs`) is opened by a grant in a
+frame on the gateway's posts; pausing, extending, quiet hours and the
+notification limits are set only there or by the operator, never by a
+connector method, and `notify.rs` applies them. `sesh schedule
+list|pause|resume|extend|cancel|run <owner>` is the operator's side;
+`STUB_SCRIPT=agent` plays a scheduled run, and `schedule_stack` tests
+it.
 `sesh agent add … --runtime agents-sdk` also runs an agent runtime for
 the agent (feature 019, ADR 0027): the Agents SDK in workerd
 (`runtime/`, image `sesh-runtime:dev`), configured only by

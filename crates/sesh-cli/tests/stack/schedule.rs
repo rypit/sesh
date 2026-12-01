@@ -1,6 +1,6 @@
 use super::*;
 
-// ---- Feature 022: schedules (specs/022-schedules/tasks.md, slice 1) ----
+// ---- Feature 022: schedules (specs/022-schedules/tasks.md) ----
 
 /// A message's text and the addresses embedded under it.
 type Message = (String, Vec<String>);
@@ -58,6 +58,27 @@ fn schedule_id(stack: &Stack, owner: &str, name: &str) -> String {
         .to_string()
 }
 
+/// Changes what the stub's fake pier page says.
+fn set_pier(stack: &Stack, notice: &str) {
+    let (ok, out) = stack.bash_in(
+        "gateway",
+        &format!(
+            "exec 3<>/dev/tcp/stub-llm/8000 && printf 'POST /pier HTTP/1.1\\r\\nHost: fake-news.test:8000\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{notice}' >&3 && cat <&3",
+            notice.len()
+        ),
+    );
+    assert!(ok && out.contains("Changed."), "{out}");
+}
+
+/// The doctor's row for check `id`.
+fn check_row(checks: &Value, id: &str) -> String {
+    checks
+        .as_array()
+        .and_then(|a| a.iter().find(|c| c["id"] == id))
+        .map(|c| c.to_string())
+        .unwrap_or_default()
+}
+
 #[test]
 #[ignore = "needs Docker and the dev images"]
 pub(crate) fn schedule_stack() {
@@ -70,7 +91,7 @@ pub(crate) fn schedule_stack() {
         "add",
         RT_AGENT,
         "--connectors",
-        "search,geo,schedule,testgate",
+        "search,geo,schedule,testgate,browser",
         "--runtime",
         "agents-sdk",
         "--owner",
@@ -363,6 +384,214 @@ pub(crate) fn schedule_stack() {
         "{body}"
     );
 
+    // US3: the gateway's own posts carry a frame that opens sam's own
+    // schedules page. The grant's secret is in the frame's fragment only,
+    // and no post has the page's address in its text.
+    let (_, msgs) = chat_messages(sam, RT_AGENT).unwrap();
+    let frame = msgs
+        .iter()
+        .flat_map(|m| m.1.iter())
+        .find(|e| e.contains("/frame/"))
+        .unwrap_or_else(|| panic!("no frame on the gateway's posts: {msgs:?}"))
+        .clone();
+    assert!(
+        msgs.iter()
+            .all(|m| !m.0.contains("/schedules/") && !m.0.contains("/frame/")),
+        "{msgs:?}"
+    );
+    let (path, grant_secret) = frame.split_once('#').unwrap();
+    let mine = format!(
+        "http://127.0.0.1:7002/schedules/{}",
+        path.split("/frame/").nth(1).unwrap()
+    );
+    let person = |route: &str, mut body: Value| {
+        body["secret"] = json!(grant_secret);
+        call("POST", &format!("{mine}/{route}"), None, Some(body))
+    };
+    let (s, v) = person("state", json!({}));
+    let shown = v["html"].as_str().unwrap_or("").to_string();
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        shown.contains("Ferry sailings") && shown.contains("Harbour watch"),
+        "{shown}"
+    );
+    let (s, _) = call(
+        "POST",
+        &format!("{mine}/state"),
+        None,
+        Some(json!({"secret": "0".repeat(64)})),
+    );
+    assert_eq!(s, 403, "the page's address alone opens nothing");
+    // Sam pauses and resumes one; the operator sees who did it.
+    let (s, v) = person("act", json!({"schedule": quiet, "action": "pause"}));
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        stack
+            .sesh_ok(&["schedule", "list", "sam"])
+            .contains("paused (person)")
+    );
+    let (s, v) = person("act", json!({"schedule": quiet, "action": "resume"}));
+    assert_eq!(s, 200, "{v}");
+    let (s, _) = person("act", json!({"schedule": quiet, "action": "run"}));
+    assert_eq!(s, 400, "the page offers only the person's actions");
+
+    // FR-007a: in a schedule's last week the gateway offers, once, to
+    // extend it; only sam (or the operator) can.
+    let notes = stack.notifications().len();
+    stack.sql(&format!(
+        "UPDATE schedules SET ends_at = extract(epoch from now())::bigint + 3 * 86400 WHERE id = '{quiet}'"
+    ));
+    wait_until(60, "the offer to extend", || {
+        chat_messages(sam, RT_AGENT)
+            .unwrap()
+            .1
+            .iter()
+            .any(|(m, _)| m.contains("choose Extend"))
+    });
+    wait_until(15, "the offer's notification", || {
+        stack.notifications()[notes..]
+            .iter()
+            .any(|n| n["title"] == "A schedule is about to end")
+    });
+    let (s, v) = person("act", json!({"schedule": quiet, "action": "extend"}));
+    assert_eq!((s, v["message"].as_str()), (200, Some("Extended.")), "{v}");
+    assert_eq!(
+        stack.sql(&format!(
+            "SELECT ends_at - extract(epoch from now())::bigint > 7 * 86400 FROM schedules WHERE id = '{quiet}'"
+        )),
+        "t"
+    );
+
+    // US2: a schedule that watches a page. The gateway reads the page
+    // itself; an unchanged page starts no run and posts nothing.
+    let a = webui_chat(sam, RT_AGENT, "[agent:schedule-watch] watch the pier");
+    assert!(a.contains("approval_pending"), "{a}");
+    let (page, _) = stack.newest_link();
+    let text = page_text(&page);
+    assert!(
+        text.contains("Watches this page") && text.contains("http://fake-news.test:8000/pier"),
+        "{text}"
+    );
+    stack.approve_newest();
+    let watch = schedule_id(&stack, "sam", "Pier notice");
+    let check_now = || {
+        stack.sql(&format!(
+            "UPDATE schedules SET next_run_at = extract(epoch from now())::bigint WHERE id = '{watch}'"
+        ));
+    };
+    let tasks_of = |kind: &str| {
+        stack
+            .sql(&format!(
+                "SELECT count(*) FROM tasks WHERE schedule = '{watch}' AND kind = '{kind}' AND status = 'done'"
+            ))
+            .parse::<u32>()
+            .unwrap()
+    };
+    let (notes, count) = (
+        stack.notifications().len(),
+        chat_messages(sam, RT_AGENT).unwrap().1.len(),
+    );
+    for seen in 1..=2 {
+        check_now();
+        wait_until(120, "a check of the page", || tasks_of("check") == seen);
+    }
+    let first = stack.sql(&format!(
+        "SELECT page_digest FROM schedules WHERE id = '{watch}'"
+    ));
+    assert_eq!(first.len(), 64, "only a digest of the page is kept");
+    assert_eq!(tasks_of("run"), 0, "an unchanged page starts no run");
+    assert_eq!(chat_messages(sam, RT_AGENT).unwrap().1.len(), count);
+    assert_eq!(stack.notifications().len(), notes);
+    // The page changes: one run, and its result is in the chat.
+    set_pier(&stack, "Closed for repairs until Friday.");
+    check_now();
+    wait_until(120, "the run a changed page starts", || {
+        chat_messages(sam, RT_AGENT)
+            .unwrap()
+            .1
+            .last()
+            .unwrap()
+            .0
+            .starts_with("**Pier notice** · scheduled\n\nFound: ")
+    });
+    assert_eq!((tasks_of("check"), tasks_of("run")), (2, 1));
+    let second = stack.sql(&format!(
+        "SELECT page_digest FROM schedules WHERE id = '{watch}'"
+    ));
+    assert!(second.len() == 64 && second != first);
+    check_now();
+    wait_until(120, "a check after the change", || tasks_of("check") == 3);
+    assert_eq!(tasks_of("run"), 1, "the same page again starts no run");
+
+    // US5: sam's own quiet hours, set on sam's page. Inside them a run
+    // still posts, and nothing rings: not its result, not its request.
+    let (s, _) = person(
+        "settings",
+        json!({"quiet_from": "22:00", "quiet_to": "", "daily_max": 10, "results_on": true}),
+    );
+    assert_eq!(s, 400, "quiet hours have both ends or neither");
+    let hour = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 3600;
+    let at = |h: u64| format!("{:02}:00", h % 24);
+    let quiet_hours = json!({"quiet_from": at(hour + 21), "quiet_to": at(hour + 3), "daily_max": 10, "results_on": true});
+    let (s, v) = person("settings", quiet_hours);
+    assert_eq!(s, 200, "{v}");
+    let results = || {
+        stack
+            .notifications()
+            .iter()
+            .filter(|n| n["title"] == "Your agent posted a result")
+            .count()
+    };
+    let (notes, count, rang) = (
+        stack.notifications().len(),
+        chat_messages(sam, RT_AGENT).unwrap().1.len(),
+        results(),
+    );
+    let ran = stack.sesh_ok(&["schedule", "run", "sam", &id]);
+    assert!(ran.contains("posted to the chat"), "{ran}");
+    assert_eq!(chat_messages(sam, RT_AGENT).unwrap().1.len(), count + 1);
+    assert_eq!(
+        stack.notifications().len(),
+        notes,
+        "nothing rings in quiet hours"
+    );
+    // A schedule sam lets through rings all the same.
+    let (s, v) = person("act", json!({"schedule": id, "action": "loud_on"}));
+    assert_eq!(s, 200, "{v}");
+    let ran = stack.sesh_ok(&["schedule", "run", "sam", &id]);
+    assert!(ran.contains("posted to the chat"), "{ran}");
+    wait_until(15, "the loud schedule's notification", || {
+        results() == rang + 1
+    });
+    // When quiet hours end, one notification says something waits, and
+    // not what.
+    let (s, v) = person(
+        "settings",
+        json!({"quiet_from": "", "quiet_to": "", "daily_max": 10, "results_on": true}),
+    );
+    assert_eq!(s, 200, "{v}");
+    wait_until(90, "the notification after quiet hours", || {
+        stack
+            .notifications()
+            .iter()
+            .any(|n| n["title"] == "While your notifications were quiet")
+    });
+    let after: Vec<Value> = stack
+        .notifications()
+        .into_iter()
+        .filter(|n| n["title"] == "While your notifications were quiet")
+        .collect();
+    assert_eq!(after.len(), 1, "one notification for all of it: {after:?}");
+    let said = after[0].to_string();
+    assert!(said.contains("ask for your approval"), "{said}");
+    for leak in ["Ferry", "sailing", "Brief", "testgate"] {
+        assert!(!said.contains(leak), "content in a notification: {said}");
+    }
+
     // The operator pauses, resumes and cancels; a cancelled one never
     // runs again, and the chat says who did it.
     assert!(
@@ -434,6 +663,43 @@ pub(crate) fn schedule_stack() {
         "SELECT count(*) FROM audit WHERE args_summary::text ILIKE '%Ferry%' OR args_summary::text ILIKE '%Harbour%' OR reason ILIKE '%Ferry%'",
     );
     assert_eq!(names.trim(), "0");
+
+    // The doctor: nothing is stuck (it notes that no time zone is set),
+    // and each person's chat key is accepted. A key replaced behind
+    // sesh's back is reported, and `sesh up` has a new one issued.
+    let (_, checks) = stack.doctor();
+    let row = check_row(&checks, "schedules");
+    assert!(
+        row.contains("no time zone is set") && !row.contains("paused") && !row.contains("waited"),
+        "{row}"
+    );
+    assert_eq!(status_of(&checks, "webui-chat-keys"), "pass", "{checks}");
+    let (s, _) = call(
+        "POST",
+        &format!(
+            "{WEBUI}/api/v1/users/{}/api_key/rotate",
+            stack.webui_id("sam")
+        ),
+        Some(&stack.webui_admin()),
+        None,
+    );
+    assert_eq!(s, 200, "the key is replaced in Open WebUI");
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-chat-keys"), "fail", "{checks}");
+    assert!(
+        check_row(&checks, "webui-chat-keys").contains("sam"),
+        "{checks}"
+    );
+    let up = stack.sesh_env(&env, &["up"]);
+    let up_out = String::from_utf8_lossy(&up.stdout).into_owned();
+    assert!(up.status.success(), "{up_out}");
+    assert!(up_out.contains("issued an Open WebUI chat key"), "{up_out}");
+    assert_ne!(stack.secret("WEBUI_CHAT_KEY_SAM"), key);
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "webui-chat-keys"), "pass", "{checks}");
+    // The schedules are where they were, and run with the new key.
+    let ran = stack.sesh_ok(&["schedule", "run", "sam", &quiet]);
+    assert!(ran.contains("nothing to report"), "{ran}");
 
     stack.sesh_ok(&["down"]);
 }
