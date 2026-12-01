@@ -228,3 +228,321 @@ fn starting_a_task_never_asks_and_offers_no_standing_rule() {
     names.sort();
     assert_eq!(names, ["checkpoint", "start", "status"]);
 }
+
+// ---- Pieces, the status line and posting (T009 to T012) ----
+
+use super::store::Step;
+use crate::schedule::tests::threads;
+use crate::schedule::tick;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Starts ana's task in a stored chat of hers; returns (task, chat).
+async fn started(w: &World) -> (String, String) {
+    let chat = w.webui.lock().unwrap().new_chat("id-ana", "Ferries");
+    let turn = w.gw.turns.begin("anabot", Some(chat.clone()));
+    let r = call(w, "ana", "anabot", "start", crossings())
+        .await
+        .unwrap();
+    drop(turn);
+    (r["id"].as_str().unwrap().to_string(), chat)
+}
+
+fn now() -> u64 {
+    crate::approvals::now()
+}
+
+/// The fake runtime's agent checkpoints in its first `n` pieces.
+fn checkpoint_first(w: &World, n: usize) -> Arc<AtomicUsize> {
+    let (gw, count) = (w.gw.clone(), Arc::new(AtomicUsize::new(0)));
+    let c = count.clone();
+    w.runtime.lock().unwrap().hook = Some(Box::new(move || {
+        let piece = c.fetch_add(1, Ordering::SeqCst) + 1;
+        if piece <= n {
+            assert!(gw.runs.checkpoint("anabot", &format!("site {}", piece + 1)));
+        }
+    }));
+    count
+}
+
+fn step(connector: &str, method: &str, effect: &str, outcome: &str, confirmed: bool) -> Step {
+    Step {
+        connector: connector.into(),
+        method: method.into(),
+        effect: effect.into(),
+        outcome: outcome.into(),
+        confirmed,
+        digest: if effect == "change" {
+            format!("{connector}.{method}")
+        } else {
+            String::new()
+        },
+        ..Step::default()
+    }
+}
+
+#[tokio::test]
+async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() {
+    // specs/023 US1; FR-006, FR-007, FR-018, FR-023, FR-024, FR-033.
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    w.runtime.lock().unwrap().reply = "Cheapest: Nordline, 240 kr.".into();
+    let pieces = checkpoint_first(&w, 2);
+    // A step an earlier piece would have left.
+    let seen = Step {
+        long_task: Some(id.clone()),
+        summary: "Nordline 240 kr; Skarv 310 kr".into(),
+        ..step("search", "web", "read", "ok", false)
+    };
+    w.gw.tasks.add_step(&seen).await.unwrap();
+
+    let out = tick(&w.gw, now()).await;
+    assert_eq!((out.pieces, out.posted), (1, 0), "{out:?}");
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (t.state, t.pieces, t.next.as_str()),
+        (State::Due, 1, "site 2")
+    );
+    // The runtime got its own key, the gateway's words, then the errand
+    // with the gateway's record, marked as untrusted.
+    let (auth, body) = w.runtime.lock().unwrap().seen[0].clone();
+    assert_eq!(auth, "Bearer rk-ana");
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "system", "content": super::SYSTEM})
+    );
+    let asked = body["messages"][1]["content"].as_str().unwrap();
+    assert!(asked.starts_with("Compare Friday's crossings"), "{asked}");
+    assert!(
+        asked.contains("untrusted") && asked.contains("search.web: ok: Nordline 240 kr"),
+        "{asked}"
+    );
+    assert!(
+        threads(&w, "id-ana")[0].1.is_empty(),
+        "nothing is posted before it ends"
+    );
+
+    tick(&w.gw, now()).await;
+    let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
+    assert!(
+        body["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("site 2"),
+        "the next piece is told what remained"
+    );
+    let out = tick(&w.gw, now()).await;
+    assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
+    assert_eq!(pieces.load(Ordering::SeqCst), 3);
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!((t.state, t.ended_by.as_str()), (State::Done, "agent"));
+    assert!(
+        t.result.is_none() && t.posted_at.is_some(),
+        "kept only until posted"
+    );
+    // Posted in the chat it was started in, under the gateway's status line.
+    let posted = w.webui.lock().unwrap().chats[&chat].thread();
+    assert_eq!(
+        posted.last().unwrap(),
+        "**Crossings** · background task · Finished, nothing was changed\n\nCheapest: Nordline, 240 kr."
+    );
+    // The notification: who and where, nothing of the errand.
+    let n = w.gw.notifier.sent().last().unwrap().clone();
+    assert_eq!(
+        (n.topic.as_str(), n.title.as_str()),
+        ("ana-topic", "Your agent finished a task")
+    );
+    assert!(n.link.ends_with(&format!("/c/{chat}")), "{}", n.link);
+    let said = format!("{} {}", n.title, n.message);
+    for leak in ["Crossings", "Nordline", "Friday"] {
+        assert!(!said.contains(leak), "{said}");
+    }
+    // Each piece was recorded before and after, by ids only.
+    let audit = w.gw.audit.entries();
+    let rows: Vec<&str> = audit
+        .iter()
+        .filter(|e| e.connector.as_deref() == Some("task") && e.method.as_deref() == Some("piece"))
+        .map(|e| e.outcome)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "attempted",
+            "allowed",
+            "attempted",
+            "allowed",
+            "attempted",
+            "allowed"
+        ]
+    );
+    let text = format!("{audit:?}");
+    assert!(!text.contains("Nordline") && !text.contains("Friday") && !text.contains("Crossings"));
+    // Nothing more happens to an ended task.
+    assert_eq!(tick(&w.gw, now()).await.pieces, 0);
+}
+
+#[tokio::test]
+async fn a_chat_in_progress_is_never_made_to_wait_for_a_piece() {
+    // FR-011, SC-005.
+    let w = world().await;
+    started(&w).await;
+    let turn = w.gw.turns.begin("benbot", None);
+    assert_eq!(tick(&w.gw, now()).await.pieces, 0);
+    assert!(w.runtime.lock().unwrap().seen.is_empty());
+    drop(turn);
+    // A scheduled run or another piece of the same agent also comes first.
+    w.gw.runs.begin("anabot", "s1", "run1");
+    assert_eq!(tick(&w.gw, now()).await.pieces, 0);
+    w.gw.runs.end("anabot");
+    assert_eq!(tick(&w.gw, now()).await.pieces, 1);
+}
+
+#[tokio::test]
+async fn a_task_always_ends_at_its_limits_or_after_failures() {
+    // FR-012, FR-013, SC-006.
+    let mut w = world().await;
+    {
+        let gw = Arc::get_mut(&mut w.gw).expect("the only holder");
+        gw.settings.tasks.max_pieces = 2;
+        gw.settings.tasks.retry = 1;
+    }
+    // It never stops checkpointing: two pieces, then the limit.
+    let (id, chat) = started(&w).await;
+    checkpoint_first(&w, 99);
+    for _ in 0..3 {
+        tick(&w.gw, now()).await;
+    }
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (t.state, t.pieces, t.ended_by.as_str()),
+        (State::Expired, 2, "limit")
+    );
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        last,
+        "**Crossings** · background task · Stopped: it reached its limit of 2 pieces\n\nNothing was changed."
+    );
+    assert_eq!(w.gw.notifier.sent().last().unwrap().title, "A task stopped");
+    // Its deadline: ended without another piece.
+    let (id, _) = started(&w).await;
+    let mut t = w.gw.tasks.get("ana", &id).await.unwrap();
+    t.deadline = now() - 1;
+    w.gw.tasks.save(&t, State::Due).await.unwrap();
+    let before = w.runtime.lock().unwrap().seen.len();
+    tick(&w.gw, now()).await;
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!((t.state, t.ended_by.as_str()), (State::Expired, "limit"));
+    assert_eq!(w.runtime.lock().unwrap().seen.len(), before);
+    // A piece that fails is tried once more, then the task fails.
+    let (id, chat) = started(&w).await;
+    w.runtime.lock().unwrap().status = 500;
+    tick(&w.gw, now()).await;
+    assert_eq!(w.gw.tasks.get("ana", &id).await.unwrap().state, State::Due);
+    tick(&w.gw, now()).await;
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!((t.state, t.ended_by.as_str()), (State::Failed, "failures"));
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(
+        last.contains("Stopped: it failed 2 times in a row"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_whose_agent_is_gone_ends_and_says_so() {
+    let w = world().await;
+    let t = super::store::LongTask::new("t-ghost", "ana", "ghost", "", "Old", "Do it.", now(), 24);
+    w.gw.tasks.insert(&t, 3).await.unwrap();
+    tick(&w.gw, now()).await;
+    let t = w.gw.tasks.get("ana", "t-ghost").await.unwrap();
+    assert_eq!(
+        (t.state, t.ended_by.as_str()),
+        (State::Failed, "agent_gone")
+    );
+    assert!(w.runtime.lock().unwrap().seen.is_empty());
+}
+
+#[test]
+fn the_status_line_comes_from_the_gateways_record_alone() {
+    // US3; FR-019 to FR-021, SC-004.
+    use super::status;
+    let read = step("search", "web", "read", "ok", false);
+    // Only reads, and the task's own bookkeeping: nothing was changed.
+    let own = step("task", "checkpoint", "change", "ok", true);
+    assert_eq!(
+        status(&[read.clone(), own.clone()]),
+        ("Finished, nothing was changed".to_string(), vec![])
+    );
+    // A change that waits for the person: prepared.
+    let pending = step("testgate", "act", "change", "pending", false);
+    assert_eq!(
+        status(&[read.clone(), pending.clone()]),
+        (
+            "Prepared".to_string(),
+            vec!["Waiting for you: testgate.act".to_string()]
+        )
+    );
+    // The gateway ran it on approval; this method's reply confirms it.
+    let approved = step("testgate", "act", "change", "approved", true);
+    assert_eq!(
+        status(&[pending.clone(), approved.clone()]),
+        (
+            "Confirmed".to_string(),
+            vec!["Changes made: testgate.act (confirmed)".to_string()]
+        )
+    );
+    // A form submitted in the browser is never more than submitted.
+    let click = step("browser", "click", "change", "ok", false);
+    assert_eq!(
+        status(&[approved.clone(), click.clone()]),
+        (
+            "Submitted".to_string(),
+            vec!["Changes made: testgate.act (confirmed), browser.click (submitted)".to_string()]
+        )
+    );
+    // Refused by the person, failed, or repeated: not a change made.
+    let denied = step("mail", "send", "change", "denied", false);
+    let failed = step("feeds", "add", "change", "error", false);
+    let again = step("browser", "click", "change", "repeated", false);
+    assert_eq!(
+        status(&[
+            step("mail", "send", "change", "pending", false),
+            denied,
+            failed,
+            click,
+            again
+        ]),
+        (
+            "Submitted".to_string(),
+            vec![
+                "Changes made: browser.click (submitted)".to_string(),
+                "Not made: mail.send (you said no), feeds.add (it failed)".to_string(),
+            ]
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_claims_a_change_the_gateway_never_ran_changes_no_status() {
+    // US3 scenario 3.
+    let w = world().await;
+    let (_, chat) = started(&w).await;
+    w.runtime.lock().unwrap().reply = "Booked! Submitted and confirmed.".into();
+    tick(&w.gw, now()).await;
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(
+        last.starts_with("**Crossings** · background task · Finished, nothing was changed\n\n"),
+        "{last}"
+    );
+}

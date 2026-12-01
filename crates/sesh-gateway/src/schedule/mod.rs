@@ -255,6 +255,8 @@ pub struct Tick {
     pub released: usize,
     pub paused: usize,
     pub posted: usize,
+    /// Pieces of long tasks worked (specs/023).
+    pub pieces: usize,
 }
 
 async fn pause(gw: &crate::Gateway, s: &store::Schedule, why: store::PausedWhy, text: &str) {
@@ -458,6 +460,9 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
         }
         out.posted += run::post_pending(gw).await;
     }
+    // Long tasks share the one background slot (specs/023 R8).
+    out.pieces = crate::task::tick(gw, now).await;
+    out.posted += crate::task::post_pending(gw).await;
     out
 }
 
@@ -542,6 +547,8 @@ pub async fn seed_for_eval(gw: &crate::Gateway) {
 pub async fn scheduler(gw: std::sync::Arc<crate::Gateway>) {
     let clock = SystemClock;
     let _ = gw.schedules.interrupted(clock.now()).await;
+    // A task's piece cut off by the restart: the task is due again.
+    let _ = gw.tasks.interrupted().await;
     loop {
         tick(&gw, clock.now()).await;
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;

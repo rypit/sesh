@@ -85,8 +85,20 @@ pub async fn handle_from(
 
     // Whether the call acted, and if so whether it succeeded.
     let mut acted: Option<bool> = None;
+    // A change this task already made (specs/023 R5): answered, not run.
+    let mut repeated = false;
     let outcome = async {
         let r = resolve(gw, peer, capability, &call, &mut entry).await?;
+        let args = (call.connector.as_str(), call.method.as_str(), &call.args);
+        if crate::task::already_made(gw, &r.agent, r.conn, args).await {
+            repeated = true;
+            entry.outcome = "allowed";
+            entry.reason = Some("already made in this task; not run again".into());
+            return Ok(json!({
+                "already_done": true,
+                "note": "This task already made this change; it was not made again.",
+            }));
+        }
         // An identical call after an approved run collects its outcome,
         // once, without running again (specs/012 FR-015).
         let note = match gate(gw, &r, &call).await? {
@@ -118,6 +130,7 @@ pub async fn handle_from(
         outcome
             .as_ref()
             .map_err(|(status, message)| (*status, message.as_str())),
+        repeated,
     )
     .await;
 
@@ -232,7 +245,12 @@ async fn resolve<'g>(
     // calls name the schedule. Calls carry only the agent's token, so if
     // its owner is chatting with it too, the row says it could be either.
     if let (Some(run), Some(o)) = (gw.runs.of(&grant.agent), entry.args_summary.as_object_mut()) {
-        o.insert("schedule".into(), json!(run.schedule));
+        // specs/023: or the long task whose piece is in progress.
+        if run.long_task.is_empty() {
+            o.insert("schedule".into(), json!(run.schedule));
+        } else {
+            o.insert("task".into(), json!(run.long_task));
+        }
         if gw.turns.agent_busy(&grant.agent) {
             o.insert("schedule_or_chat".into(), json!(true));
         }
@@ -1358,6 +1376,73 @@ pub mod tests {
         assert!(gw.tasks.steps(Of::Run("run-1")).await.unwrap().is_empty());
         let audit = format!("{:?}", gw.audit.entries());
         assert!(!audit.contains("pier 7"), "FR-032: {audit}");
+    }
+
+    #[tokio::test]
+    async fn a_change_a_task_already_made_is_not_made_again() {
+        // specs/023 FR-010, SC-003, research R5.
+        use crate::task::store::Of;
+        let gw = with_memory(gateway(
+            Audit::memory(),
+            settings_with(&fake_upstream().await),
+        ));
+        let cap = gw.caps.issue("alice", "exec_r", Duration::from_secs(30));
+        let remember = call(
+            "memory",
+            "remember",
+            json!({"fact": "The boat is at pier 7"}),
+        );
+        gw.runs.begin_piece("alice", "task-1", 1);
+        let first = handle(&gw, Some(&cap), &remember).await;
+        assert_eq!(first.status, 200, "{:?}", first.body);
+        gw.runs.end("alice");
+        // A later piece repeats it: the recorded outcome, and nothing runs.
+        gw.runs.begin_piece("alice", "task-1", 2);
+        let rows = gw.audit.entries().len();
+        let again = handle(&gw, Some(&cap), &remember).await;
+        assert_eq!(again.status, 200, "{:?}", again.body);
+        assert_eq!(
+            again.body["result"]["already_done"], true,
+            "{:?}",
+            again.body
+        );
+        let e = gw.audit.entries();
+        assert_eq!(e.len(), rows + 1, "one row, and no attempt");
+        assert_eq!(e.last().unwrap().outcome, "allowed");
+        assert!(
+            e.last()
+                .unwrap()
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("not run again"),
+            "{:?}",
+            e.last()
+        );
+        // The same change with other arguments is another change.
+        let other = call(
+            "memory",
+            "remember",
+            json!({"fact": "The boat is at pier 9"}),
+        );
+        let r = handle(&gw, Some(&cap), &other).await;
+        assert!(
+            r.body["result"].get("already_done").is_none(),
+            "{:?}",
+            r.body
+        );
+        gw.runs.end("alice");
+        let steps = gw.tasks.steps(Of::Task("task-1")).await.unwrap();
+        let outcomes: Vec<&str> = steps.iter().map(|s| s.outcome.as_str()).collect();
+        assert_eq!(outcomes, ["ok", "repeated", "ok"]);
+        // Outside the task, and in another task, it runs as usual.
+        let r = handle(&gw, Some(&cap), &remember).await;
+        assert!(r.body["result"].get("already_done").is_none());
+        gw.runs.begin_piece("alice", "task-2", 1);
+        let r = handle(&gw, Some(&cap), &remember).await;
+        assert!(r.body["result"].get("already_done").is_none());
+        // A read is never held back.
+        gw.runs.end("alice");
     }
 
     #[tokio::test]
