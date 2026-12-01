@@ -20,6 +20,7 @@ mod policy;
 mod runtime;
 mod schedule;
 mod task;
+mod tiny;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
 mod ntfy;

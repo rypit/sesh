@@ -1,0 +1,30 @@
+# TEST-ONLY (specs/025, ADR 0032): the tiny inference stack. `sesh up`
+# adds this file only in stub mode with SESH_TINY set, never with
+# SESH_STUB_STRICT=1 and never for a household. Build the image first:
+#   make images IMAGES=tiny
+services:
+  # llama.cpp's server with four tiny models (deploy/tiny/MODELS.md):
+  # chat :8001, embeddings :8002, rerank :8003, vision :8004. No secret,
+  # no route out; only the router reaches it.
+  tiny-llm:
+    image: sesh-tiny:dev
+    networks: [tiny]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'for p in 8001 8002 8003 8004; do exec 3<>/dev/tcp/127.0.0.1/$$p || exit 1; done'"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+  litellm:
+    networks:
+      tiny: {}
+
+networks:
+  tiny:
+    internal: true

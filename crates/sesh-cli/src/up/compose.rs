@@ -378,6 +378,15 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
             files.push(relax_file);
         }
     }
+    // The test-only tiny inference stack (specs/025): written only when
+    // asked for, and removed otherwise.
+    let tiny_file = cdir.join(crate::tiny::COMPOSE_FILE);
+    if crate::tiny::selected(config)?.is_empty() {
+        let _ = std::fs::remove_file(&tiny_file);
+    } else {
+        std::fs::write(&tiny_file, crate::tiny::COMPOSE_TINY_YAML)?;
+        files.push(tiny_file);
+    }
     std::fs::write(
         cdir.join("generated.yaml"),
         generated_overlay(&agents, has_zim_files(dir)),
