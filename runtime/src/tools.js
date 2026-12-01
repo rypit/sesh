@@ -17,7 +17,7 @@ const PREFIX = `tool_${SERVER}_`;
  * The SDK's tools for the gateway, each calling `mcp.callTool` with
  * `TOOL_TIMEOUT_MS`. Only the gateway's tools are kept.
  */
-export function withTimeout(tools, mcp) {
+export function withTimeout(tools, mcp, room) {
   const out = {};
   for (const [key, tool] of Object.entries(tools)) {
     if (!key.startsWith(PREFIX)) continue;
@@ -33,11 +33,26 @@ export function withTimeout(tools, mcp) {
           const first = result.content?.[0];
           throw new Error(first?.type === "text" && first.text ? first.text : "Tool call failed");
         }
-        return result;
+        return room ? fitted(result, room) : result;
       },
     };
   }
   return out;
+}
+
+/**
+ * A tool result with its text within the turn's room (specs/030 FR-004):
+ * each text part goes through the turn's counter, which cuts it and says
+ * so, or replaces it with a note when nothing is left.
+ */
+export function fitted(result, room) {
+  if (!Array.isArray(result?.content)) return result;
+  return {
+    ...result,
+    content: result.content.map((p) =>
+      p?.type === "text" && typeof p.text === "string" ? { ...p, text: room.take(p.text) } : p,
+    ),
+  };
 }
 
 /**
@@ -46,14 +61,14 @@ export function withTimeout(tools, mcp) {
  * tools; a turn must not run like that. Discover again, then connect
  * again (`reconnect`), and fail the turn if there are still none.
  */
-export async function gatewayTools(mcp, reconnect) {
-  let tools = withTimeout(mcp.getAITools(), mcp);
+export async function gatewayTools(mcp, reconnect, room) {
+  let tools = withTimeout(mcp.getAITools(), mcp, room);
   if (Object.keys(tools).length) return tools;
   await mcp.discoverIfConnected?.(SERVER);
-  tools = withTimeout(mcp.getAITools(), mcp);
+  tools = withTimeout(mcp.getAITools(), mcp, room);
   if (Object.keys(tools).length) return tools;
   await reconnect();
-  tools = withTimeout(mcp.getAITools(), mcp);
+  tools = withTimeout(mcp.getAITools(), mcp, room);
   if (Object.keys(tools).length) return tools;
   throw new Error("The gateway's tools could not be loaded");
 }

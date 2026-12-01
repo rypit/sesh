@@ -84,3 +84,12 @@ test("a long chat is sent as its newest part, starting at a user's message", () 
   assert.equal(p.instructions, "be brief");
   assert.deepEqual(p.messages, kept);
 });
+
+test("the uncut parts are what a turn's plan works from (specs/030)", async () => {
+  const { parts } = await import("../src/chat.js");
+  const many = Array.from({ length: 100 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
+  const p = parts([{ role: "system", content: "You are sesh." }, ...many], ["notes"]);
+  assert.equal(p.instructions, "You are sesh.\n\nnotes");
+  assert.equal(p.messages.length, 100, "nothing is cut here");
+  assert.equal(parts([]).instructions, undefined);
+});

@@ -100,3 +100,22 @@ test("a turn never runs without the gateway's tools", async () => {
     /gateway's tools could not be loaded/,
   );
 });
+
+test("a turn's tool results share its room and say when they were cut (specs/030 FR-004)", async () => {
+  const { toolRoom, CUT_LINE } = await import("../src/budget.js");
+  const big = { content: [{ type: "text", text: "z".repeat(60000) }, { type: "image", data: "x" }] };
+  const room = toolRoom(2000);
+  const tools = withTimeout(sdkTools(), fakeMcp(big), room);
+  const r = await tools.tool_sesh_execute.execute({});
+  assert.ok(r.content[0].text.endsWith(CUT_LINE));
+  assert.ok(r.content[0].text.length < 4000);
+  assert.deepEqual(r.content[1], { type: "image", data: "x" }, "other parts are left as they are");
+  // A result that fits is unchanged, and without a room nothing is cut.
+  const small = { content: [{ type: "text", text: "ok" }] };
+  assert.deepEqual(await withTimeout(sdkTools(), fakeMcp(small), toolRoom(2000)).tool_sesh_execute.execute({}), small);
+  const whole = await withTimeout(sdkTools(), fakeMcp(big)).tool_sesh_execute.execute({});
+  assert.equal(whole.content[0].text.length, 60000);
+  // An error is still thrown, uncut.
+  const bad = fakeMcp({ isError: true, content: [{ type: "text", text: "approval_pending" }] });
+  await assert.rejects(withTimeout(sdkTools(), bad, toolRoom(2000)).tool_sesh_search.execute({}), /approval_pending/);
+});

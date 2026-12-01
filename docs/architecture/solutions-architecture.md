@@ -449,6 +449,13 @@ Each store has one job:
 - Paperless holds original documents.
 - Kiwix holds reference knowledge.
 - The agent runtime keeps nothing: it is stateless per chat (ADR 0027).
+- **A turn fits its model** (specs/030): each runtime is given its chat
+  model's context limit (ADR 0035) and plans every turn against it. The
+  instructions and the tools are always sent; what the agent remembers
+  takes at most a quarter; the newest part of the conversation takes
+  half of the rest; the turn's tool results share what remains, each
+  cut to fit and saying so. A message that can't fit gets a plain reply
+  without a model call.
 
 | Store | Holds | Scoping | Reached by |
 | --- | --- | --- | --- |

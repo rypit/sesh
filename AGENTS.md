@@ -134,6 +134,15 @@ a text call that can't fit fails as `TooLong` before it is sent, and
 texts to embed or score are cut. A new purpose needs nothing more; a
 new alias the gateway calls needs its limit required in
 `missing_inference`.
+A turn within its model (feature 030): `sesh up` gives each runtime
+`agent-main`'s limit as `SESH_CONTEXT_TOKENS` (0 for unknown), bound to
+the `agent` worker only. `runtime/src/budget.js` plans each turn against
+it: a reserve for the reply, the instructions and tools always, the
+memory block within a quarter, the newest conversation in half of the
+rest, and the remainder shared by the turn's tool results, each cut to
+at most half of what is left and saying so. A message that can't fit is
+answered by the runtime without a model call. It is about a turn
+working, not safety: no gateway limit rests on it.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and

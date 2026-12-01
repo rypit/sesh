@@ -80,6 +80,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 023 Long tasks ([`specs/023-long-tasks/`](specs/023-long-tasks/)): hand your agent an errand that takes longer than one reply; it carries on while you are away, waits for your approval or for a login you haven't stored yet, and posts the result under a status line sesh writes itself. Your page shows what your agents did. Tested on the stub model only (#70).
 - [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
 - [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
+- [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
 
 Planned, in no fixed order:
 
