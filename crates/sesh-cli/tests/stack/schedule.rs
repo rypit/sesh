@@ -290,10 +290,11 @@ pub(crate) fn schedule_stack() {
     assert!(embeds[0].contains("/card/"), "{embeds:?}");
     // FR-024: the notification says who and where, never what.
     let all = stack.notifications();
+    let titles: Vec<&str> = all.iter().filter_map(|n| n["title"].as_str()).collect();
     assert_eq!(
         all.len(),
         notes + 2,
-        "the run's approval request, and its result"
+        "the run's approval request, and its result: {titles:?}"
     );
     let posted = all
         .iter()
