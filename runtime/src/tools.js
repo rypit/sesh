@@ -39,3 +39,21 @@ export function withTimeout(tools, mcp) {
   }
   return out;
 }
+
+/**
+ * The gateway's tools, loaded. The SDK can leave a connection it restored
+ * "connected" with nothing discovered, and `getAITools` then returns no
+ * tools; a turn must not run like that. Discover again, then connect
+ * again (`reconnect`), and fail the turn if there are still none.
+ */
+export async function gatewayTools(mcp, reconnect) {
+  let tools = withTimeout(mcp.getAITools(), mcp);
+  if (Object.keys(tools).length) return tools;
+  await mcp.discoverIfConnected?.(SERVER);
+  tools = withTimeout(mcp.getAITools(), mcp);
+  if (Object.keys(tools).length) return tools;
+  await reconnect();
+  tools = withTimeout(mcp.getAITools(), mcp);
+  if (Object.keys(tools).length) return tools;
+  throw new Error("The gateway's tools could not be loaded");
+}
