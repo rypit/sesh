@@ -350,7 +350,7 @@ unchanged.
   | Persona | the agent | "A personal assistant for {owner}. Be brief and direct." |
   | Reply language | the user | the language the person writes in |
   | Home place | the user | unset: the block says nothing of place |
-  | Units and date style | the user | from the time zone's region |
+  | Units and date style | the user | metric; day before month |
 
 - **FR-012**: The block MUST NOT contain: other users or their agents;
   credential names or anything about secrets; the network layout; the
@@ -485,7 +485,7 @@ unchanged.
 - **SC-009**: An instance upgraded from before this feature needs zero
   operator actions for its agents to keep working.
 - **SC-010**: The identity block and a full profile together take no
-  more than a tenth of the conversation budget the model is sent.
+  more than a fifth of the conversation budget the model is sent.
 
 ## Assumptions
 
