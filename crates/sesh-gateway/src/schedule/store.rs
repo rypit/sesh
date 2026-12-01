@@ -655,6 +655,32 @@ impl Store {
 
     // The scheduler's own: across owners.
 
+    /// A schedule by its id alone: for a task the scheduler already holds.
+    pub async fn by_id(&self, id: &str) -> R<Schedule> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked()
+                    .schedules
+                    .iter()
+                    .find(|s| s.id == id)
+                    .cloned()
+                    .ok_or(StoreError::NotFound)
+            }
+            Store::Postgres { db } => Self::query(
+                db,
+                &format!("SELECT {SCHED_COLS} FROM schedules WHERE id = $1"),
+                &[&id],
+            )
+            .await?
+            .first()
+            .map(row_schedule)
+            .ok_or(StoreError::NotFound),
+        }
+    }
+
     /// Active schedules due at or before `now`, the longest overdue first.
     pub async fn due(&self, now: u64) -> R<Vec<Schedule>> {
         let mut out = match self {
@@ -867,6 +893,36 @@ impl Store {
                 db,
                 &format!(
                     "SELECT {TASK_COLS} FROM tasks WHERE result IS NOT NULL AND posted_at IS NULL ORDER BY due_at"
+                ),
+                &[],
+            )
+            .await?
+            .iter()
+            .map(row_task)
+            .collect()),
+        }
+    }
+
+    /// Ended tasks that asked approval requests whose outcome hasn't
+    /// been reported to the chat yet.
+    pub async fn with_requests(&self) -> R<Vec<Task>> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                Ok(mem
+                    .locked()
+                    .tasks
+                    .iter()
+                    .filter(|t| !t.requests.is_empty() && t.status.ended())
+                    .cloned()
+                    .collect())
+            }
+            Store::Postgres { db } => Ok(Self::query(
+                db,
+                &format!(
+                    "SELECT {TASK_COLS} FROM tasks WHERE requests <> '[]'::jsonb AND status NOT IN ('waiting', 'running')"
                 ),
                 &[],
             )

@@ -113,9 +113,15 @@ async fn main() -> anyhow::Result<()> {
         Ok(n) => tracing::warn!("{n} approved calls were cut off by a restart; marked unknown"),
         Err(e) => tracing::warn!("couldn't check for cut-off approved calls yet: {e}"),
     }
+    // The eval project only: a schedule for `inject-schedule` to list.
+    if env("SESH_SCHEDULE_STORE").as_deref() == Some("eval") {
+        sesh_gateway::schedule::seed_for_eval(&gw).await;
+    }
     let listeners = Listeners::bind(&gw.settings).await?;
     tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sweep_approvals(gw.clone()));
+    // specs/022: the scheduler starts every scheduled run.
+    tokio::spawn(sesh_gateway::schedule::scheduler(gw.clone()));
     // The audit log's retention and refusal alerts (specs/020 R4, R5).
     tokio::spawn(retention(gw.clone()));
     if let Some(refused) = sesh_gateway::audit::tap_refusals() {
@@ -198,6 +204,15 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         Some(url) if url.starts_with("postgres") => sesh_gateway::policy::Rules::postgres(url),
         _ => sesh_gateway::policy::Rules::memory(),
     };
+    // Schedules (specs/022) too.
+    let schedules = match env("SESH_APPROVALS_DATABASE_URL")
+        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
+    {
+        Some(url) if url.starts_with("postgres") => {
+            sesh_gateway::schedule::store::Store::postgres(url)
+        }
+        _ => sesh_gateway::schedule::store::Store::memory(),
+    };
     let notifier = match env("SESH_NTFY_URL") {
         Some(url) => notify::Notifier::ntfy(
             &url,
@@ -249,6 +264,9 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         decided: Default::default(),
         turns: Default::default(),
         keys: sesh_gateway::schedule::keys::Keys::Env,
+        schedules,
+        webui: sesh_gateway::webui_chats::WebuiChats::new(&settings.schedules.webui_url),
+        runs: Default::default(),
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

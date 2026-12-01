@@ -137,6 +137,23 @@ impl Turns {
         self.wait(|i| !i.chat_busy(chat)).await
     }
 
+    /// The one stored chat `agent` has turns in progress in: none when it
+    /// has no turn, only temporary chats, or two different chats at once.
+    pub fn current_chat(&self, agent: &str) -> Option<String> {
+        let g = self.inner.locked();
+        let mut chats: Vec<&String> = g
+            .by_agent
+            .get(agent)
+            .map(|v| v.iter().flatten().collect())
+            .unwrap_or_default();
+        chats.sort();
+        chats.dedup();
+        match chats.as_slice() {
+            [chat] => Some((*chat).clone()),
+            _ => None,
+        }
+    }
+
     /// `agent` just asked approval request `request`. If the agent has
     /// turns in progress in exactly one stored chat, the request is noted
     /// against it; with none, or with two different chats, nothing is

@@ -114,6 +114,47 @@ impl Notifier {
     }
 }
 
+/// What a scheduled run's notification is about (specs/022 FR-024,
+/// FR-007a, FR-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheduled {
+    /// A run's result was posted.
+    Result,
+    /// A schedule paused after failing.
+    Paused,
+}
+
+/// The one path every notification from a scheduled run takes (specs/022
+/// research R11), so a person's settings apply in one place. It is
+/// content-free (ADR 0016): the agent's name, what happened, and a link;
+/// never a schedule's name, its request or a result.
+pub async fn scheduled(
+    gw: &crate::Gateway,
+    topic: &str,
+    what: Scheduled,
+    agent: &str,
+    link: &str,
+) -> anyhow::Result<()> {
+    let (title, message) = match what {
+        Scheduled::Result => (
+            "Your agent posted a result".to_string(),
+            format!("{agent} posted a scheduled result. Tap to read."),
+        ),
+        Scheduled::Paused => (
+            "A schedule was paused".to_string(),
+            format!("One of {agent}'s schedules was paused. Tap to see why."),
+        ),
+    };
+    gw.notifier
+        .send(&Note {
+            topic: topic.to_string(),
+            title,
+            message,
+            link: link.to_string(),
+        })
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -295,7 +295,7 @@ pub enum Effect {
 /// or the other until both are done.
 pub const CONNECTOR_NAMES: &[&str] = &[
     "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "testgate", "testcred",
+    "schedule", "testgate", "testcred",
 ];
 
 /// Connectors only test stacks have; no eval covers them.
@@ -635,6 +635,8 @@ mod tests {
             sched(|s| s.run_steps = 0),
             sched(|s| s.run_secs = 5),
             sched(|s| s.pause_after = 0),
+            sched(|s| s.webui_url = "open-webui:8080".into()),
+            sched(|s| s.chat_url = String::new()),
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
@@ -795,6 +797,12 @@ pub struct ScheduleSettings {
     pub run_secs: u64,
     /// Failed runs or checks in a row before a schedule pauses.
     pub pause_after: u32,
+    /// Open WebUI as the gateway reaches it, to post results (specs/022
+    /// contracts/webui-chats.md).
+    pub webui_url: String,
+    /// Open WebUI as people reach it: the base of a notification's link
+    /// to a chat. `sesh up` sets it from the chat's published address.
+    pub chat_url: String,
 }
 
 impl Default for ScheduleSettings {
@@ -806,6 +814,8 @@ impl Default for ScheduleSettings {
             run_steps: 10,
             run_secs: 300,
             pause_after: 5,
+            webui_url: "http://open-webui:8080".into(),
+            chat_url: "http://127.0.0.1:3000".into(),
         }
     }
 }
@@ -1206,6 +1216,11 @@ impl GatewaySettings {
         }
         if !(1..=100).contains(&d.pause_after) {
             bail!("gateway.schedules.pause_after must be 1-100");
+        }
+        for (name, url) in [("webui_url", &d.webui_url), ("chat_url", &d.chat_url)] {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                bail!("gateway.schedules.{name} must be an http(s) URL");
+            }
         }
         if let Some(z) = &self.time_zone
             && jiff::tz::TimeZone::get(z).is_err()

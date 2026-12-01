@@ -172,6 +172,8 @@ struct Resolved<'g> {
     /// The person's choices on the approval this call runs under; never
     /// set for a call an agent makes (specs/022 R10).
     chosen: Option<Value>,
+    /// The approval request an approved call runs under.
+    approval: Option<String>,
 }
 
 impl Resolved<'_> {
@@ -185,6 +187,7 @@ impl Resolved<'_> {
             args: &call.args,
             creds: &self.creds,
             chosen: self.chosen.as_ref(),
+            approval: self.approval.as_deref(),
         }
     }
 }
@@ -212,6 +215,15 @@ async fn resolve<'g>(
         })?;
     entry.agent = grant.agent.clone();
     entry.execution = Some(grant.execution.clone());
+    // specs/022 R3: while this agent has a scheduled run in progress, its
+    // calls name the schedule. Calls carry only the agent's token, so if
+    // its owner is chatting with it too, the row says it could be either.
+    if let (Some(run), Some(o)) = (gw.runs.of(&grant.agent), entry.args_summary.as_object_mut()) {
+        o.insert("schedule".into(), json!(run.schedule));
+        if gw.turns.agent_busy(&grant.agent) {
+            o.insert("schedule_or_chat".into(), json!(true));
+        }
+    }
     if gw.executor_peer_check && !from_own_executor(gw, &grant.agent, peer).await {
         return Err(refused(403, "call from outside the agent's executor"));
     }
@@ -272,6 +284,7 @@ async fn check_agent_call<'g>(
     }
     Ok(Resolved {
         chosen: None,
+        approval: None,
         agent: agent.name.clone(),
         execution: execution.into(),
         conn,
@@ -508,6 +521,7 @@ pub async fn run_approved(
     let res = async {
         let mut r = check_agent_call(gw, &req.agent, &execution, &call).await?;
         r.chosen = chosen.cloned();
+        r.approval = Some(req.id.clone());
         word = r.desc.done_word.clone().unwrap_or(word.clone());
         precheck(gw, &r, &call).await?;
         if let Some(t) = &req.target {
@@ -705,6 +719,9 @@ pub mod tests {
             decided: Default::default(),
             turns: Default::default(),
             keys: Default::default(),
+            schedules: crate::schedule::store::Store::memory(),
+            webui: crate::webui_chats::WebuiChats::new(""),
+            runs: Default::default(),
         }
     }
 

@@ -215,6 +215,93 @@ pub fn embed_event(url: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// What a turn the gateway started itself came back with (specs/022
+/// research R3).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RunReply {
+    /// The reply's text so far: only the plain reply, as the relay passes
+    /// it to a chat (specs/018).
+    pub text: String,
+    /// The time limit passed before the reply ended.
+    pub cut_short: bool,
+    /// Why there is no usable reply: a short reason, with no content.
+    pub error: Option<String>,
+}
+
+/// The most of a scheduled run's reply that is kept.
+const RUN_TEXT_MAX: usize = 64 * 1024;
+
+/// The text a reduced reply event adds, if any.
+fn delta_text(ev: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(ev);
+    let payload = text.trim().strip_prefix("data:")?.trim();
+    let v: Value = serde_json::from_str(payload).ok()?;
+    v["choices"][0]["delta"]["content"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Starts one turn of `agent`'s runtime for the gateway itself (a
+/// scheduled run): `system` is the gateway's own text and `request` the
+/// stored request. `key` is the runtime's API key. Only the plain reply
+/// is kept, by the same reduction a chat's reply goes through; at `limit`
+/// the turn is dropped and what arrived so far is returned.
+pub async fn run_turn(
+    gw: &Gateway,
+    agent: &str,
+    key: &str,
+    system: &str,
+    request: &str,
+    limit: Duration,
+) -> RunReply {
+    let fail = |why: &str| RunReply {
+        error: Some(why.into()),
+        ..RunReply::default()
+    };
+    let Some(up) = upstream(gw, agent) else {
+        return fail("the agent has no runtime");
+    };
+    let body = json!({"model": agent, "stream": true, "messages": [
+        {"role": "system", "content": system},
+        {"role": "user", "content": request},
+    ]});
+    let mut out = RunReply::default();
+    let work = async {
+        let r = client()
+            .post(format!("{up}/v1/chat/completions"))
+            .bearer_auth(key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| "the agent isn't reachable".to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("the agent answered {}", r.status().as_u16()));
+        }
+        let mut upstream = r.bytes_stream();
+        let mut events = Events::default();
+        while let Some(chunk) = upstream.next().await {
+            let chunk = chunk.map_err(|_| "the agent's reply broke off".to_string())?;
+            for ev in events.push(&chunk) {
+                if let (Some(ev), _) = reply::reduce_event(&ev)
+                    && let Some(t) = delta_text(&ev)
+                {
+                    out.text.push_str(&t);
+                    if out.text.len() > RUN_TEXT_MAX {
+                        return Err("the agent's reply was too long".to_string());
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(limit, work).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => out.error = Some(why),
+        Err(_) => out.cut_short = true,
+    }
+    out
+}
+
 pub fn router() -> Router<Arc<Gateway>> {
     Router::new()
         .route("/agent/{agent}/v1/chat/completions", post(chat))

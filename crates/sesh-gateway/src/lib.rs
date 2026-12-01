@@ -187,6 +187,12 @@ pub struct Gateway {
     pub turns: std::sync::Arc<relay::turns::Turns>,
     /// Each runtime's API key and each person's chat key (specs/022).
     pub keys: schedule::keys::Keys,
+    /// Schedules and their tasks (specs/022), in the gateway's database.
+    pub schedules: schedule::store::Store,
+    /// Open WebUI's chats, where a schedule's results are posted.
+    pub webui: webui_chats::WebuiChats,
+    /// Scheduled runs in progress, by agent.
+    pub runs: schedule::run::Runs,
 }
 
 impl Gateway {

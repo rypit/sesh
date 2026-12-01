@@ -27,6 +27,7 @@ mod feeds;
 mod google;
 mod memory;
 mod policy;
+mod schedules;
 mod status;
 
 use admin::*;
@@ -36,6 +37,7 @@ use feeds::*;
 use google::*;
 use memory::*;
 use policy::*;
+use schedules::*;
 use status::*;
 
 /// The approvals listener's pages (`:7002`, the one the phone reaches):
@@ -90,6 +92,9 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/memory/status", get(memory_status))
         .route("/admin/policy", get(policy_list).post(policy_create))
         .route("/admin/policy/revoke", post(policy_revoke))
+        .route("/admin/schedules", get(schedules_list))
+        .route("/admin/schedules/status", get(schedules_status))
+        .route("/admin/schedules/{action}", post(schedules_act))
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
             refuse_agent_tokens,
@@ -590,6 +595,10 @@ mod tests {
             ("GET", "/admin/memory"),
             ("GET", "/admin/feeds"),
             ("GET", "/admin/secret-store"),
+            ("GET", "/admin/schedules"),
+            ("GET", "/admin/schedules/status"),
+            ("POST", "/admin/schedules/run"),
+            ("POST", "/admin/schedules/cancel"),
         ] {
             let r = http
                 .request(m.parse().unwrap(), format!("{url}{path}"))

@@ -10,6 +10,7 @@ pub mod feeds;
 pub mod geo;
 pub mod google;
 pub mod memory;
+pub mod schedule;
 pub mod search;
 
 use serde_json::{Value, json};
@@ -35,6 +36,9 @@ pub struct CallCx<'a> {
     /// (specs/022 R10): present only when the gateway runs an approved
     /// call, never for a call an agent makes.
     pub chosen: Option<&'a Value>,
+    /// The approval request this call runs under, when the gateway runs
+    /// an approved call; never for a call an agent makes.
+    pub approval: Option<&'a str>,
 }
 
 /// What the gateway needs from a connector. Everything but the
@@ -123,6 +127,7 @@ static REGISTRY: &[&dyn Connector] = &[
     &feeds::Feeds,
     &crate::browser::Browser,
     &memory::Memory,
+    &schedule::ScheduleConnector,
     &TestConnectors,
 ];
 
@@ -214,6 +219,15 @@ const APPROVAL_DISPLAY: &[Display] = {
             "add",
             &[("url", "Address", Address), ("name", "Name", Other)],
             "added",
+        ),
+        (
+            "schedule",
+            "propose",
+            &[
+                ("name", "Name", Other),
+                ("request", "Each time, the agent is asked", Text),
+            ],
+            "scheduled",
         ),
         (
             "browser",

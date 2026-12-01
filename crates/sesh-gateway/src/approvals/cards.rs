@@ -19,6 +19,10 @@ pub struct Card {
     pub webui_user: String,
     secret_sha256: String,
     issued: Instant,
+    /// A card posted with a scheduled run's result lasts as long as its
+    /// request (specs/022 R5); a chat reply's card, as long as the caller
+    /// says.
+    own_ttl: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -35,8 +39,30 @@ impl Cards {
         webui_user: &str,
         ttl: Duration,
     ) -> (String, String) {
+        self.issue_with(request, agent, webui_user, ttl, None)
+    }
+
+    /// A card that lasts `lasts`, whatever limit it is later checked with.
+    pub fn issue_lasting(
+        &self,
+        request: &str,
+        agent: &str,
+        webui_user: &str,
+        lasts: Duration,
+    ) -> (String, String) {
+        self.issue_with(request, agent, webui_user, lasts, Some(lasts))
+    }
+
+    fn issue_with(
+        &self,
+        request: &str,
+        agent: &str,
+        webui_user: &str,
+        ttl: Duration,
+        own_ttl: Option<Duration>,
+    ) -> (String, String) {
         let mut m = self.map.locked();
-        m.retain(|_, c| c.issued.elapsed() < ttl);
+        m.retain(|_, c| c.issued.elapsed() < c.own_ttl.unwrap_or(ttl));
         let id = super::new_id();
         let secret = super::new_secret();
         m.insert(
@@ -48,6 +74,7 @@ impl Cards {
                 webui_user: webui_user.into(),
                 secret_sha256: super::sha256_hex(&secret),
                 issued: Instant::now(),
+                own_ttl,
             },
         );
         (id, secret)
@@ -57,7 +84,7 @@ impl Cards {
     pub fn check(&self, id: &str, secret: &str, ttl: Duration) -> Option<Card> {
         let mut m = self.map.locked();
         let c = m.get(id)?;
-        if c.issued.elapsed() >= ttl {
+        if c.issued.elapsed() >= c.own_ttl.unwrap_or(ttl) {
             m.remove(id);
             return None;
         }
@@ -86,5 +113,24 @@ mod tests {
             "expired"
         );
         assert!(cards.check(&id, &secret, ttl).is_none(), "and gone");
+    }
+
+    #[test]
+    fn a_lasting_card_keeps_its_own_lifetime() {
+        // specs/022 R5: posted with a run's result, read much later.
+        let cards = Cards::default();
+        let (id, secret) =
+            cards.issue_lasting("req1", "anabot", "id-ana", Duration::from_secs(900));
+        // A short limit at the check doesn't end it early.
+        assert!(cards.check(&id, &secret, Duration::ZERO).is_some());
+        assert!(cards.check(&id, "wrong", Duration::ZERO).is_none());
+        // Issuing another card doesn't sweep it away either.
+        cards.issue("req2", "anabot", "id-ana", Duration::ZERO);
+        assert!(cards.check(&id, &secret, Duration::ZERO).is_some());
+        let (gone, s2) = cards.issue_lasting("req3", "anabot", "id-ana", Duration::ZERO);
+        assert!(
+            cards.check(&gone, &s2, Duration::from_secs(900)).is_none(),
+            "its own limit"
+        );
     }
 }

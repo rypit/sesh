@@ -18,6 +18,7 @@ mod init;
 mod memory;
 mod policy;
 mod runtime;
+mod schedule;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
 mod ntfy;
@@ -155,6 +156,11 @@ enum Command {
     Policy {
         #[command(subcommand)]
         command: PolicyCommand,
+    },
+    /// List, pause, resume, extend, cancel or run a person's schedules.
+    Schedule {
+        #[command(subcommand)]
+        command: ScheduleCommand,
     },
     /// Manage users (each has their own approval topic and agents).
     User {
@@ -301,6 +307,28 @@ enum PolicyCommand {
     Deny(RuleArgs),
     /// Revoke a rule: the next matching call asks again.
     Revoke { id: String },
+}
+
+#[derive(Subcommand)]
+enum ScheduleCommand {
+    /// One owner's schedules (--all adds cancelled and ended ones; --full shows what each asks).
+    List {
+        owner: String,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        full: bool,
+    },
+    /// Stop a schedule running until it is resumed.
+    Pause { owner: String, id: String },
+    /// Let a paused schedule run again, from its next time.
+    Resume { owner: String, id: String },
+    /// Move a schedule's end date on by its own period.
+    Extend { owner: String, id: String },
+    /// End a schedule: it never runs again.
+    Cancel { owner: String, id: String },
+    /// Run a schedule now, without moving its next time.
+    Run { owner: String, id: String },
 }
 
 #[derive(Subcommand)]
@@ -598,6 +626,33 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         http: &http,
                     };
                     secret_cmd::reset_store(&ctx, yes)?
+                }
+            };
+            for line in lines {
+                println!("{line}");
+            }
+        }
+        Command::Schedule { command } => {
+            // A run waits for the agent's reply, up to its time limit.
+            let http = UreqHttp::new(Duration::from_secs(3700));
+            let lines = match command {
+                ScheduleCommand::List { owner, all, full } => {
+                    schedule::list(&dir, &http, &owner, all, full)?
+                }
+                ScheduleCommand::Pause { owner, id } => {
+                    vec![schedule::act(&dir, &http, "pause", &owner, &id)?]
+                }
+                ScheduleCommand::Resume { owner, id } => {
+                    vec![schedule::act(&dir, &http, "resume", &owner, &id)?]
+                }
+                ScheduleCommand::Extend { owner, id } => {
+                    vec![schedule::act(&dir, &http, "extend", &owner, &id)?]
+                }
+                ScheduleCommand::Cancel { owner, id } => {
+                    vec![schedule::act(&dir, &http, "cancel", &owner, &id)?]
+                }
+                ScheduleCommand::Run { owner, id } => {
+                    vec![schedule::act(&dir, &http, "run", &owner, &id)?]
                 }
             };
             for line in lines {
