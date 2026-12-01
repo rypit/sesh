@@ -1123,7 +1123,7 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     let out = tick(&w.gw, now()).await;
     assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
     let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
-    let asked = body["messages"][1]["content"].as_str().unwrap();
+    let asked = body["messages"][2]["content"].as_str().unwrap();
     assert!(
         asked.contains("- sesh.login_stored: ok: fake-bank.test"),
         "{asked}"
