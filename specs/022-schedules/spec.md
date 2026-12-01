@@ -453,8 +453,8 @@ owner's agent through the chat relay.
   URL as its host, text as its length).
 - **FR-031**: An ADR MUST record the new connector, the gateway starting
   agent turns, the inbox, and the gateway writing results into Open
-  WebUI (a second module reaching it, so the principles map changes); the architecture document and diagram MUST
-  change with the code.
+  WebUI; the principles map, the architecture document and the diagram
+  MUST change with the code.
 
 ### Key Entities
 
