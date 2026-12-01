@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,4 +31,9 @@
 
 ## Notes
 
-- Two questions are open (how a task starts; what "confirmed" means). They are marked in the spec and were put to the user on 2026-12-01.
+- Decided on 2026-12-01:
+  - the agent starts a task without asking; a task has no more authority
+    than the chat, and the reply says in the gateway's words that one
+    started;
+  - "Confirmed" means the service's own reply to the change said it took
+    effect; a browser form submit stays "Submitted".
