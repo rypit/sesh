@@ -915,7 +915,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .filter(|a| a.runtime.is_some())
                 .map(|a| a.owner.clone())
                 .collect();
-            let agents: Vec<String> = all.into_iter().map(|a| a.name).collect();
+            let agents: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
             let users = user::load(&dir)?;
             let checks = doctor::run_with(
                 &config,
@@ -926,6 +926,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     browsers: &browsers,
                     users: Some(&users),
                     runtime_owners: &runtime_owners,
+                    records: &all,
                 },
                 &compose_for(&dir)?,
                 &http,
