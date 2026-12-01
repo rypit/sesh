@@ -14,7 +14,7 @@ description: "Task list for feature 029: inference configuration is required at 
 - [x] T004 Tests first, then `up/`: an incomplete install is refused before any Compose or database call; the gateway's settings hold the limits. `doctor/`: `inference-setup`.
 - [x] T005 Tests first (the fake router), then `model.rs`: `TooLong`; the estimate; the reply's budget; texts and passages cut at a character boundary; no limit known sends as before.
 - [x] T006 `channel_stack`: the gateway's settings hold a limit for each channel alias. The architecture document, `AGENTS.md`, the README's setup lines, specs/028's ADR number.
-- [ ] T007 `make check`; `make images IMAGES="gateway"`; `make stack-test STACK_TESTS=channel_stack`, then `search_stack` and `production_stack`.
+- [x] T007 `make check`; `make images IMAGES="gateway"`; `make stack-test STACK_TESTS=channel_stack`, then `search_stack` and `production_stack`.
 
 ## Dependencies
 
