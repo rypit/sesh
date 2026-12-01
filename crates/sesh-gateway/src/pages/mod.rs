@@ -26,6 +26,7 @@ mod credentials;
 mod feeds;
 mod google;
 mod memory;
+mod my_schedules;
 mod policy;
 mod schedules;
 mod status;
@@ -36,6 +37,7 @@ use credentials::*;
 use feeds::*;
 use google::*;
 use memory::*;
+use my_schedules::*;
 use policy::*;
 use schedules::*;
 use status::*;
@@ -50,6 +52,12 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
         .route("/status/{id}", get(status_page))
+        // specs/022: a person's own schedules, opened from their chat.
+        .route("/frame/{grant}", get(schedules_frame))
+        .route("/schedules/{grant}", get(schedules_page))
+        .route("/schedules/{grant}/state", post(schedules_state))
+        .route("/schedules/{grant}/act", post(schedules_person_act))
+        .route("/schedules/{grant}/settings", post(schedules_settings))
         .route("/form/{id}", get(form_page).post(form_submit))
         .route(
             "/google/start/{id}",
@@ -540,6 +548,7 @@ mod tests {
             .clone();
         let ask = approvals::Ask {
             choices: None,
+            quiet_until: None,
             agent: "alice",
             execution: "exec_page",
             topic: "t",
@@ -1048,6 +1057,7 @@ mod tests {
         ]);
         let ask = approvals::Ask {
             choices: Some(choices),
+            quiet_until: None,
             agent: "alice",
             execution: "exec_page",
             topic: "t",

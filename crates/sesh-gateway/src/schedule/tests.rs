@@ -122,8 +122,11 @@ async fn world() -> World {
         connectors: vec!["schedule".into(), "testgate".into()],
         runtime: Some("agents-sdk".into()),
     };
+    // anabot also has a browser, so it can watch a page.
+    let mut ana = agent("anabot", "ana");
+    ana.connectors.push("browser".into());
     gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
-        agents: vec![agent("anabot", "ana"), agent("benbot", "ben")],
+        agents: vec![ana, agent("benbot", "ben")],
     });
     let user = |n: &str| sesh_core::User {
         name: n.into(),
@@ -242,9 +245,23 @@ async fn a_proposal_that_cant_stand_never_reaches_the_person() {
         (
             with(
                 "trigger",
-                json!({"watch": "https://a.example", "every_minutes": 60}),
+                json!({"watch": "http://192.168.1.10/status", "every_minutes": 60}),
             ),
-            "isn't available yet",
+            "isn't on the public internet",
+        ),
+        (
+            with(
+                "trigger",
+                json!({"watch": "ftp://203.0.113.9/status", "every_minutes": 60}),
+            ),
+            "plain http or https",
+        ),
+        (
+            with(
+                "trigger",
+                json!({"watch": "https://u:p@203.0.113.9/", "every_minutes": 60}),
+            ),
+            "plain http or https",
         ),
         (with("title", json!("x".repeat(61))), "title"),
         (with("title", json!("  ")), "title"),
@@ -1225,5 +1242,934 @@ fn the_audit_log_keeps_nothing_a_person_wrote_in_a_proposal() {
         d.methods["propose"].input["properties"]
             .get("name")
             .is_none()
+    );
+}
+
+/// A page ana's agent may watch: a public address, by number, so no name
+/// is looked up in a test.
+const PAGE: &str = "https://93.184.216.34/track/1";
+
+fn watch() -> Value {
+    json!({"title": "Parcel", "request": "Tell me when the parcel's status changes.",
+           "trigger": {"watch": PAGE, "every_minutes": 60}})
+}
+
+#[tokio::test]
+async fn a_page_watch_needs_a_browser_and_shows_its_address_in_the_gateways_words() {
+    let w = world().await;
+    assert_eq!(precheck(&w, "ana", "anabot", watch()).await, Ok(()));
+    // benbot has no browser: the gateway couldn't read the page as it does.
+    let e = precheck(&w, "ben", "benbot", watch()).await.unwrap_err();
+    assert!(e.contains("needs the browser connector"), "{e}");
+    let s = scope("ana");
+    let creds = BTreeMap::new();
+    let args = watch();
+    let cx = CallCx {
+        scope: &s,
+        agent: "anabot",
+        connector: "schedule",
+        method: "propose",
+        args: &args,
+        creds: &creds,
+        chosen: None,
+        approval: None,
+    };
+    let a = ScheduleConnector.asked(&w.gw, &cx).await.unwrap().unwrap();
+    assert_eq!(a.read[0].label, "Watches this page");
+    assert_eq!(a.read[0].value, json!(PAGE));
+    assert_eq!(a.read[0].kind, sesh_core::FieldKind::Address);
+    assert_eq!(
+        a.read[1].value,
+        json!("checks the page every hour, and runs when it changes")
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_page_costs_no_run_and_a_changed_one_runs_once() {
+    // research R7, SC-005.
+    let w = world().await;
+    let id = approved(&w, "req-1", watch(), json!({WHERE: MAIN, LOUD: false})).await;
+    let due = |w: &World| {
+        let (gw, id) = (w.gw.clone(), id.clone());
+        async move {
+            gw.schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap()
+        }
+    };
+    let msgs = threads(&w, "id-ana")[0].1.len();
+    w.gw.pages.set(PAGE, Ok("Status: In transit"));
+    // The first check records the page and runs nothing.
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.checked, out.ran, out.posted), (1, 0, 0));
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!(s.page_digest, watch::digest("Status: In transit"));
+    assert_eq!(s.page_digest.len(), 64, "a digest, never the text");
+    // The same text, even reflowed: checks only.
+    w.gw.pages.set(PAGE, Ok("Status:   In transit\n"));
+    for _ in 0..100 {
+        let out = tick(&w.gw, due(&w).await).await;
+        assert_eq!((out.checked, out.ran), (1, 0));
+    }
+    assert!(
+        w.runtime.lock().unwrap().seen.is_empty(),
+        "100 checks, no model call"
+    );
+    assert_eq!(threads(&w, "id-ana")[0].1.len(), msgs, "and nothing posted");
+    assert_eq!(w.gw.notifier.sent().len(), 0);
+    let tasks = w.gw.schedules.tasks(&id, 3).await.unwrap();
+    assert!(
+        tasks
+            .iter()
+            .all(|t| t.kind == store::Kind::Check && t.status == Status::Done)
+    );
+    // The text changes: one run, posted, and the new page is remembered.
+    w.gw.pages.set(PAGE, Ok("Status: Out for delivery"));
+    w.runtime.lock().unwrap().reply = "It is out for delivery.".into();
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.checked, out.ran, out.posted), (0, 1, 1));
+    assert_eq!(w.runtime.lock().unwrap().seen.len(), 1);
+    assert!(
+        threads(&w, "id-ana")[0]
+            .1
+            .last()
+            .unwrap()
+            .ends_with("It is out for delivery.")
+    );
+    assert_eq!(
+        w.gw.schedules.get("ana", &id).await.unwrap().page_digest,
+        watch::digest("Status: Out for delivery")
+    );
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!(
+        (out.checked, out.ran),
+        (1, 0),
+        "the new text is now the known one"
+    );
+}
+
+#[tokio::test]
+async fn a_page_that_cant_be_read_pauses_the_watch_and_a_failed_run_is_tried_again() {
+    let w = world().await;
+    let id = approved(&w, "req-1", watch(), json!({WHERE: MAIN, LOUD: false})).await;
+    let due = |w: &World| {
+        let (gw, id) = (w.gw.clone(), id.clone());
+        async move {
+            gw.schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap()
+        }
+    };
+    w.gw.pages.set(PAGE, Ok("one"));
+    tick(&w.gw, due(&w).await).await;
+    // The page changed, but the run failed: the old page stays the known
+    // one, so the next check finds the change again.
+    w.gw.pages.set(PAGE, Ok("two"));
+    w.runtime.lock().unwrap().status = 500;
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.ran, out.posted), (1, 0));
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (s.page_digest.clone(), s.failures),
+        (watch::digest("one"), 1)
+    );
+    w.runtime.lock().unwrap().status = 200;
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.ran, out.posted), (1, 1));
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (s.page_digest.clone(), s.failures),
+        (watch::digest("two"), 0)
+    );
+    // The page stops loading (or now resolves to the home network, which
+    // the browser's proxy refuses): failures, then a pause that says why.
+    w.gw.pages.set(PAGE, Err("the page didn't load"));
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.checked, out.paused), (1, 0));
+    let t = &w.gw.schedules.tasks(&id, 1).await.unwrap()[0];
+    assert_eq!(
+        (t.status, t.error.as_str()),
+        (Status::Failed, "the page didn't load")
+    );
+    let out = tick(&w.gw, due(&w).await).await;
+    assert_eq!((out.checked, out.paused), (1, 1));
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (s.state, s.paused_why.as_str()),
+        (State::Paused, "failures")
+    );
+    assert!(
+        threads(&w, "id-ana")[0]
+            .1
+            .last()
+            .unwrap()
+            .contains("couldn't be read 2 times")
+    );
+}
+
+/// The frame under the gateway's newest post in ana's account: the grant
+/// that opens her schedules page, as (id, secret).
+fn newest_grant(w: &World, user: &str) -> (String, String) {
+    let s = w.webui.lock().unwrap();
+    let chat = s.chats.values().find(|c| c.user == user).unwrap();
+    let m = &chat.messages[chat.current.as_ref().unwrap()];
+    let frame = m["embeds"][0]
+        .as_str()
+        .expect("a frame under the post")
+        .to_string();
+    let (path, secret) = frame.split_once('#').unwrap();
+    assert!(path.contains("/frame/"), "{frame}");
+    (
+        path.rsplit('/').next().unwrap().to_string(),
+        secret.to_string(),
+    )
+}
+
+async fn serve_pages(w: &World) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let app = crate::pages::router(w.gw.clone());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    url
+}
+
+#[tokio::test]
+async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
+    // contracts/pages-and-cli.md, research R6.
+    let w = world().await;
+    let mut args = ferry();
+    args["request"] = json!("Tell me <b>today's</b> sailings & nothing else.");
+    let id = approved(&w, "req-1", args, json!({WHERE: MAIN, LOUD: false})).await;
+    let (grant, secret) = newest_grant(&w, "id-ana");
+    // The way in is under the message, never in its text.
+    for (_, thread) in threads(&w, "id-ana") {
+        assert!(
+            thread
+                .iter()
+                .all(|m| !m.contains(&secret) && !m.contains("/frame/"))
+        );
+    }
+    let url = serve_pages(&w).await;
+    let http = reqwest::Client::new();
+    let post = |path: String, body: Value| {
+        let r = http.post(format!("{url}{path}")).json(&body).send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    // The page and the frame hold no schedule themselves; the page can't
+    // be framed, the frame can.
+    let page = http
+        .get(format!("{url}/schedules/{grant}"))
+        .send()
+        .await
+        .unwrap();
+    let csp = page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        csp.contains("frame-ancestors 'none'") && csp.contains("default-src 'none'"),
+        "{csp}"
+    );
+    let html = page.text().await.unwrap();
+    assert!(!html.contains("Ferry") && !html.contains("sailings"));
+    let frame = http
+        .get(format!("{url}/frame/{grant}"))
+        .send()
+        .await
+        .unwrap();
+    let csp = frame.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(!csp.contains("frame-ancestors"), "{csp}");
+    assert!(
+        frame
+            .text()
+            .await
+            .unwrap()
+            .contains("Manage your schedules")
+    );
+
+    // With the grant's secret: the list, every value escaped.
+    let (s, v) = post(
+        format!("/schedules/{grant}/state"),
+        json!({"secret": secret}),
+    )
+    .await;
+    assert_eq!((s, v["count"].as_u64()), (200, Some(1)));
+    let html = v["html"].as_str().unwrap();
+    assert!(html.contains("<h2>Ferry sailings</h2>"), "{html}");
+    assert!(
+        html.contains("Tell me &lt;b&gt;today&#39;s&lt;/b&gt; sailings &amp; nothing else."),
+        "{html}"
+    );
+    assert!(!html.contains("<b>today"));
+    assert!(html.contains("every day at 07:00") && html.contains("Next run:"));
+    assert!(html.contains(&format!("data-act=pause data-id=\"{id}\"")));
+    assert!(
+        html.contains("data-act=cancel") && !html.contains("data-act=extend"),
+        "{html}"
+    );
+    // Any bad grant gets one answer, on every route.
+    for (g, sec) in [
+        (grant.as_str(), "wrong"),
+        ("nope", secret.as_str()),
+        (grant.as_str(), ""),
+    ] {
+        for path in ["state", "act"] {
+            let (s, v) = post(
+                format!("/schedules/{g}/{path}"),
+                json!({"secret": sec, "schedule": id, "action": "cancel"}),
+            )
+            .await;
+            assert_eq!(s, 403, "{g} {path}");
+            assert!(
+                v["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("This link has expired.")
+            );
+        }
+    }
+    assert_eq!(
+        w.gw.schedules.get("ana", &id).await.unwrap().state,
+        State::Active
+    );
+
+    // Pause and resume are the person's own.
+    let act = |action: &str| {
+        post(
+            format!("/schedules/{grant}/act"),
+            json!({"secret": secret, "schedule": id, "action": action}),
+        )
+    };
+    assert_eq!(act("pause").await.0, 200);
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!((s.state, s.paused_why.as_str()), (State::Paused, "person"));
+    assert_eq!(act("pause").await.0, 409);
+    assert_eq!(act("resume").await.0, 200);
+    assert!(
+        w.gw.schedules
+            .get("ana", &id)
+            .await
+            .unwrap()
+            .next_run_at
+            .unwrap()
+            > crate::approvals::now()
+    );
+    assert_eq!(act("explode").await.0, 400);
+
+    // Ben's grant opens ben's page only: ana's schedule isn't there.
+    let bens = approved_as(&w, "ben", "benbot", "req-b").await;
+    let (bgrant, bsecret) = {
+        let s = w.webui.lock().unwrap();
+        let chat = s.chats.values().find(|c| c.user == "id-ben").unwrap();
+        let m = &chat.messages[chat.current.as_ref().unwrap()];
+        let f = m["embeds"][0].as_str().unwrap().to_string();
+        let (p, sec) = f.split_once('#').unwrap();
+        (p.rsplit('/').next().unwrap().to_string(), sec.to_string())
+    };
+    let (s, v) = post(
+        format!("/schedules/{bgrant}/state"),
+        json!({"secret": bsecret}),
+    )
+    .await;
+    assert_eq!((s, v["count"].as_u64()), (200, Some(1)));
+    assert!(!v["html"].as_str().unwrap().contains(&id));
+    let (s, _) = post(
+        format!("/schedules/{bgrant}/act"),
+        json!({"secret": bsecret, "schedule": id, "action": "cancel"}),
+    )
+    .await;
+    assert_eq!(s, 404, "the owner comes from the grant alone");
+    // And ana's secret doesn't open ben's grant.
+    assert_eq!(
+        post(
+            format!("/schedules/{bgrant}/state"),
+            json!({"secret": secret})
+        )
+        .await
+        .0,
+        403
+    );
+    let _ = bens;
+
+    // Cancel: by the person, said in the chat, and audited as theirs.
+    assert_eq!(act("cancel").await.0, 200);
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    assert_eq!((s.state, s.ended_by.as_str()), (State::Cancelled, "person"));
+    let t = threads(&w, "id-ana");
+    assert!(
+        t[0].1
+            .last()
+            .unwrap()
+            .contains("You cancelled this schedule.")
+    );
+    assert_eq!(act("resume").await.0, 409, "nothing leaves cancelled");
+    let reasons: Vec<String> =
+        w.gw.audit
+            .entries()
+            .into_iter()
+            .filter_map(|e| e.reason)
+            .collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r == &format!("schedule {id} cancel by its owner")),
+        "{reasons:?}"
+    );
+    assert!(!format!("{reasons:?}").contains("sailings"));
+}
+
+/// A schedule approved for another person's agent; its id.
+async fn approved_as(w: &World, owner: &str, agent: &str, approval: &str) -> String {
+    let r = call(
+        w,
+        owner,
+        agent,
+        "propose",
+        ferry(),
+        Some((approval, json!({WHERE: MAIN, LOUD: false}))),
+    )
+    .await
+    .unwrap();
+    r["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_grant_opens_only_with_its_secret_and_only_until_it_expires() {
+    let st = store::Store::memory();
+    let (id, secret) = st.grant("ana", 1000).await.unwrap();
+    assert_eq!(
+        st.grant_owner(&id, &secret, 1001).await.unwrap().as_deref(),
+        Some("ana")
+    );
+    assert_eq!(st.grant_owner(&id, "wrong", 1001).await.unwrap(), None);
+    assert_eq!(st.grant_owner("nope", &secret, 1001).await.unwrap(), None);
+    let last = 1000 + store::GRANT_SECS;
+    assert!(
+        st.grant_owner(&id, &secret, last - 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        st.grant_owner(&id, &secret, last).await.unwrap(),
+        None,
+        "30 days"
+    );
+    // Each post carries its own; an older one still works until it expires.
+    let (id2, secret2) = st.grant("ana", 2000).await.unwrap();
+    assert_ne!(
+        (id.as_str(), secret.as_str()),
+        (id2.as_str(), secret2.as_str())
+    );
+    assert!(st.grant_owner(&id, &secret, 2001).await.unwrap().is_some());
+    assert_eq!(st.grant_owner(&id2, &secret, 2001).await.unwrap(), None);
+    assert!(store::Store::broken().grant("ana", 1).await.is_err());
+}
+
+#[tokio::test]
+async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes_it() {
+    // FR-007, FR-007a.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    // Early on: no offer.
+    assert_eq!(tick(&w.gw, s.ends_at - 8 * 86_400).await.offered, 0);
+    let notes = w.gw.notifier.sent().len();
+    let msgs = threads(&w, "id-ana")[0].1.len();
+    // In its last week: one message and one content-free notification.
+    let out = tick(&w.gw, s.ends_at - 6 * 86_400).await;
+    assert_eq!(out.offered, 1);
+    let t = threads(&w, "id-ana");
+    assert!(
+        t[0].1
+            .iter()
+            .any(|m| m.contains("To keep it, open your schedules below and choose Extend"))
+    );
+    let offer =
+        w.gw.notifier
+            .sent()
+            .into_iter()
+            .skip(notes)
+            .find(|n| n.title == "A schedule is about to end")
+            .expect("the offer rings");
+    assert!(!offer.message.contains("Ferry"));
+    assert_eq!(tick(&w.gw, s.ends_at - 5 * 86_400).await.offered, 0, "once");
+    assert!(threads(&w, "id-ana")[0].1.len() > msgs);
+    // An agent has no way to extend: the connector has no such method.
+    let e = call(&w, "ana", "anabot", "extend", json!({"id": id}), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e, "unknown method");
+    assert!(
+        !ScheduleConnector
+            .effects()
+            .iter()
+            .any(|(_, m, _)| *m == "extend" || *m == "resume")
+    );
+    // Not extended: it ends on its date.
+    let out = tick(&w.gw, s.ends_at).await;
+    assert_eq!(out.ended, 1);
+    assert_eq!(
+        w.gw.schedules.get("ana", &id).await.unwrap().state,
+        State::Ended
+    );
+
+    // A schedule in its last week shows Extend on the person's page, and
+    // extending adds its own period again.
+    let mut soon = ferry();
+    let day = jiff::Timestamp::from_second((crate::approvals::now() + 3 * 86_400) as i64)
+        .unwrap()
+        .to_zoned_datetime(time_zone(Some("Europe/Oslo")))
+        .strftime("%Y-%m-%d")
+        .to_string();
+    soon["ends"] = json!(day);
+    let id2 = approved(&w, "req-2", soon, json!({WHERE: MAIN, LOUD: false})).await;
+    let before = w.gw.schedules.get("ana", &id2).await.unwrap();
+    assert!(before.period_secs <= 4 * 86_400, "its own, shorter period");
+    // Made for under a week: no offer, its end was just chosen.
+    assert_eq!(tick(&w.gw, crate::approvals::now()).await.offered, 0);
+    let (grant, secret) = newest_grant(&w, "id-ana");
+    let url = serve_pages(&w).await;
+    let http = reqwest::Client::new();
+    let state: Value = http
+        .post(format!("{url}/schedules/{grant}/state"))
+        .json(&json!({"secret": secret}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        state["html"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("data-act=extend data-id=\"{id2}\""))
+    );
+    let r = http
+        .post(format!("{url}/schedules/{grant}/act"))
+        .json(&json!({"secret": secret, "schedule": id2, "action": "extend"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let after = w.gw.schedules.get("ana", &id2).await.unwrap();
+    assert_eq!(after.ends_at, before.ends_at + before.period_secs);
+    assert_eq!(
+        (after.request.as_str(), after.trigger.clone()),
+        (before.request.as_str(), before.trigger),
+        "nothing else changes"
+    );
+}
+
+/// Quiet hours for ana that include this moment (an hour either side,
+/// local time), or none.
+async fn quiet_now(w: &World, on: bool, daily_max: u32, results_on: bool) {
+    let tz = time_zone(Some("Europe/Oslo"));
+    let hhmm = |t: u64| {
+        jiff::Timestamp::from_second(t as i64)
+            .unwrap()
+            .to_zoned_datetime(tz.clone())
+            .strftime("%H:%M")
+            .to_string()
+    };
+    let now = crate::approvals::now();
+    let set = store::NotifySettings {
+        quiet_from: if on { hhmm(now - 3600) } else { String::new() },
+        quiet_to: if on { hhmm(now + 3600) } else { String::new() },
+        daily_max,
+        results_on,
+    };
+    w.gw.schedules
+        .set_notify_settings("ana", &set)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn quiet_hours_are_local_and_may_run_past_midnight() {
+    use crate::notify::quiet_until;
+    let tz = time_zone(Some("Europe/Oslo"));
+    let at = |d: i8, h: i8, m: i8| {
+        jiff::civil::date(2026, 12, d)
+            .at(h, m, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap()
+            .timestamp()
+            .as_second() as u64
+    };
+    let set = |from: &str, to: &str| store::NotifySettings {
+        quiet_from: from.into(),
+        quiet_to: to.into(),
+        ..Default::default()
+    };
+    // 22:00 to 07:00: the evening, and the next morning.
+    let night = set("22:00", "07:00");
+    assert_eq!(quiet_until(&night, at(1, 23, 30), &tz), Some(at(2, 7, 0)));
+    assert_eq!(quiet_until(&night, at(2, 3, 0), &tz), Some(at(2, 7, 0)));
+    assert_eq!(
+        quiet_until(&night, at(1, 22, 0), &tz),
+        Some(at(2, 7, 0)),
+        "from its first minute"
+    );
+    assert_eq!(
+        quiet_until(&night, at(2, 7, 0), &tz),
+        None,
+        "over at its end"
+    );
+    assert_eq!(quiet_until(&night, at(1, 12, 0), &tz), None);
+    // A window within one day.
+    let nap = set("13:00", "15:00");
+    assert_eq!(quiet_until(&nap, at(1, 14, 0), &tz), Some(at(1, 15, 0)));
+    assert_eq!(quiet_until(&nap, at(1, 15, 0), &tz), None);
+    assert_eq!(quiet_until(&nap, at(1, 9, 0), &tz), None);
+    // Off, unset, or a window of no length.
+    assert_eq!(
+        quiet_until(&store::NotifySettings::default(), at(1, 3, 0), &tz),
+        None
+    );
+    assert_eq!(quiet_until(&set("08:00", "08:00"), at(1, 8, 0), &tz), None);
+    // The settings' own rules.
+    assert!(set("22:00", "").check().is_err());
+    assert!(set("25:00", "07:00").check().is_err());
+    assert!(set("10pm", "7am").check().is_err());
+    assert!(set("", "").check().is_ok() && night.check().is_ok());
+    let mut many = night.clone();
+    many.daily_max = 1001;
+    assert!(many.check().is_err());
+}
+
+#[tokio::test]
+async fn quiet_hours_hold_a_runs_notifications_until_they_end() {
+    // FR-025a to FR-025c.
+    let w = world().await;
+    let mut hourly = ferry();
+    hourly["trigger"] = json!({"every_minutes": 60});
+    let id = approved(
+        &w,
+        "req-1",
+        hourly.clone(),
+        json!({WHERE: MAIN, LOUD: false}),
+    )
+    .await;
+    let due = |w: &World, id: &str| {
+        let (gw, id) = (w.gw.clone(), id.to_string());
+        async move {
+            gw.schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap()
+        }
+    };
+    quiet_now(&w, true, 10, true).await;
+    let msgs = threads(&w, "id-ana")[0].1.len();
+    // Inside quiet hours: the result is posted, and nothing rings.
+    let out = tick(&w.gw, due(&w, &id).await).await;
+    assert_eq!((out.ran, out.posted, out.released), (1, 1, 0));
+    assert_eq!(
+        threads(&w, "id-ana")[0].1.len(),
+        msgs + 1,
+        "posting never waits"
+    );
+    assert_eq!(w.gw.notifier.sent().len(), 0);
+    let out = tick(&w.gw, due(&w, &id).await).await;
+    assert_eq!((out.posted, out.released), (1, 0));
+    assert_eq!(w.gw.notifier.sent().len(), 0);
+    assert_eq!(w.gw.schedules.held().await.unwrap()[0].1.len(), 2);
+
+    // A schedule the person marked may ring during quiet hours.
+    let loud = approved(&w, "req-2", hourly, json!({WHERE: MAIN, LOUD: true})).await;
+    w.gw.schedules
+        .ran(&id, u64::MAX / 8, 0, None)
+        .await
+        .unwrap();
+    let out = tick(&w.gw, due(&w, &loud).await).await;
+    assert_eq!(out.ran, 1);
+    let sent = w.gw.notifier.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].title, "Your agent posted a result");
+
+    // An approval a scheduled run asks is held too, and stays open its
+    // usual time from when the quiet hours end.
+    let now = crate::approvals::now();
+    w.gw.runs.begin("anabot", &id, "task-1");
+    let until = crate::notify::approval_held_until(&w.gw, "ana", "anabot", now).await;
+    assert!(
+        until.is_some_and(|t| t > now && t <= now + 3700),
+        "{until:?}"
+    );
+    // Never one asked during a chat the person started, never for a
+    // schedule that may ring, never for someone else.
+    {
+        let _turn = w.gw.turns.begin("anabot", None);
+        assert_eq!(
+            crate::notify::approval_held_until(&w.gw, "ana", "anabot", now).await,
+            None
+        );
+    }
+    assert_eq!(
+        crate::notify::approval_held_until(&w.gw, "ben", "anabot", now).await,
+        None
+    );
+    w.gw.runs.end("anabot");
+    assert_eq!(
+        crate::notify::approval_held_until(&w.gw, "ana", "anabot", now).await,
+        None,
+        "no run"
+    );
+    w.gw.runs.begin("anabot", &loud, "task-2");
+    assert_eq!(
+        crate::notify::approval_held_until(&w.gw, "ana", "anabot", now).await,
+        None
+    );
+    w.gw.runs.end("anabot");
+    let args = json!({"note": "x"});
+    let ask = crate::approvals::Ask {
+        agent: "anabot",
+        execution: "e1",
+        topic: "ana-topic",
+        connector: "testgate",
+        method: "act",
+        description: "A side effect.",
+        args: &args,
+        fields: json!([]),
+        target: None,
+        choices: None,
+        quiet_until: until,
+    };
+    let before = w.gw.notifier.sent().len();
+    let crate::approvals::Gate::Pending(r) = crate::approvals::ask_person(
+        &w.gw.approvals,
+        &w.gw.notifier,
+        &w.gw.approval_limits(),
+        &ask,
+        now,
+    )
+    .await
+    else {
+        panic!("asked")
+    };
+    assert_eq!(
+        w.gw.notifier.sent().len(),
+        before,
+        "no ring during quiet hours"
+    );
+    assert_eq!(
+        r.expires_at,
+        until.unwrap() + w.gw.settings.approval_ttl_secs
+    );
+
+    // Quiet hours end: one notification for everything that waited,
+    // saying how many and that an approval is among them, and no more.
+    quiet_now(&w, false, 10, true).await;
+    let out = tick(&w.gw, crate::approvals::now()).await;
+    assert_eq!(out.released, 1);
+    let sent = w.gw.notifier.sent();
+    let n = sent.last().unwrap();
+    assert_eq!(n.title, "While your notifications were quiet");
+    assert_eq!(
+        n.message,
+        "3 updates from your agents are waiting in your chats; 1 of them ask for your approval."
+    );
+    assert_eq!(n.topic, "ana-topic");
+    assert!(!n.message.contains("Ferry"));
+    assert_eq!(sent.len(), before + 1);
+    assert_eq!(w.gw.schedules.held().await.unwrap(), vec![]);
+    assert_eq!(
+        tick(&w.gw, crate::approvals::now()).await.released,
+        0,
+        "once"
+    );
+}
+
+#[tokio::test]
+async fn the_daily_limit_and_the_switch_silence_results_only() {
+    let w = world().await;
+    let mut hourly = ferry();
+    hourly["trigger"] = json!({"every_minutes": 60});
+    let id = approved(&w, "req-1", hourly, json!({WHERE: MAIN, LOUD: false})).await;
+    let run = |w: &World| {
+        let (gw, id) = (w.gw.clone(), id.clone());
+        async move {
+            let due = gw
+                .schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap();
+            tick(&gw, due).await
+        }
+    };
+    let results = |w: &World| {
+        w.gw.notifier
+            .sent()
+            .iter()
+            .filter(|n| n.title == "Your agent posted a result")
+            .count()
+    };
+    // Two a day: the third result is posted without a ring.
+    quiet_now(&w, false, 2, true).await;
+    for _ in 0..3 {
+        assert_eq!(run(&w).await.posted, 1);
+    }
+    assert_eq!(results(&w), 2);
+    // Off: posted, never rung.
+    quiet_now(&w, false, 10, false).await;
+    assert_eq!(run(&w).await.posted, 1);
+    assert_eq!(results(&w), 2);
+    // Neither silences a schedule pausing, nor an approval request.
+    w.runtime.lock().unwrap().status = 500;
+    run(&w).await;
+    run(&w).await;
+    assert!(
+        w.gw.notifier
+            .sent()
+            .iter()
+            .any(|n| n.title == "A schedule was paused")
+    );
+    let now = crate::approvals::now();
+    w.gw.runs.begin("anabot", &id, "t");
+    assert_eq!(
+        crate::notify::approval_held_until(&w.gw, "ana", "anabot", now).await,
+        None,
+        "no quiet hours: an approval rings at once"
+    );
+    // Ben's settings are his own: ana's limit doesn't apply to him.
+    assert_eq!(
+        w.gw.schedules.notify_settings("ben").await.unwrap(),
+        store::NotifySettings::default()
+    );
+}
+
+#[tokio::test]
+async fn only_the_person_sets_their_own_notification_settings() {
+    // FR-025.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let (grant, secret) = newest_grant(&w, "id-ana");
+    let url = serve_pages(&w).await;
+    let http = reqwest::Client::new();
+    let post = |path: &str, body: Value| {
+        let r = http
+            .post(format!("{url}/schedules/{grant}/{path}"))
+            .json(&body)
+            .send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (s, v) = post("state", json!({"secret": secret})).await;
+    assert_eq!(s, 200);
+    let html = v["html"].as_str().unwrap();
+    assert!(
+        html.contains("<section id=settings>")
+            && html.contains("id=daily_max min=0 max=1000 value=10")
+    );
+    assert!(html.contains("id=results_on checked"));
+    assert!(html.contains("data-act=loud_on"), "{html}");
+    let save = |body: Value| post("settings", body);
+    let good = json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "07:00", "daily_max": 5, "results_on": false});
+    assert_eq!(save(good).await.0, 200);
+    let set = w.gw.schedules.notify_settings("ana").await.unwrap();
+    assert_eq!(
+        (
+            set.quiet_from.as_str(),
+            set.quiet_to.as_str(),
+            set.daily_max,
+            set.results_on
+        ),
+        ("22:00", "07:00", 5, false)
+    );
+    let html = post("state", json!({"secret": secret})).await.1["html"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        html.contains("id=quiet_from value=\"22:00\"") && !html.contains("id=results_on checked")
+    );
+    for bad in [
+        json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "", "daily_max": 5, "results_on": true}),
+        json!({"secret": secret, "quiet_from": "late", "quiet_to": "early", "daily_max": 5, "results_on": true}),
+        json!({"secret": secret, "quiet_from": "", "quiet_to": "", "daily_max": 5000, "results_on": true}),
+        json!({"secret": secret, "quiet_from": "", "quiet_to": "", "daily_max": 5}),
+    ] {
+        assert_eq!(save(bad.clone()).await.0, 400, "{bad}");
+    }
+    assert_eq!(
+        save(json!({"secret": "wrong", "quiet_from": "", "quiet_to": "", "daily_max": 1, "results_on": true})).await.0,
+        403
+    );
+    assert_eq!(
+        w.gw.schedules
+            .notify_settings("ana")
+            .await
+            .unwrap()
+            .daily_max,
+        5,
+        "unchanged"
+    );
+    assert_eq!(
+        w.gw.schedules.notify_settings("ben").await.unwrap(),
+        store::NotifySettings::default()
+    );
+    // Whether a schedule may ring in quiet hours is the person's too.
+    assert_eq!(
+        post(
+            "act",
+            json!({"secret": secret, "schedule": id, "action": "loud_on"})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(w.gw.schedules.get("ana", &id).await.unwrap().loud);
+    assert_eq!(
+        post(
+            "act",
+            json!({"secret": secret, "schedule": id, "action": "loud_off"})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(!w.gw.schedules.get("ana", &id).await.unwrap().loud);
+    // No agent reads or changes any of it: the connector has no such
+    // method, and what `list` returns holds none of it.
+    for m in ["settings", "quiet", "loud_on"] {
+        assert_eq!(
+            call(&w, "ana", "anabot", m, json!({}), None)
+                .await
+                .unwrap_err(),
+            "unknown method"
+        );
+    }
+    let listed = call(&w, "ana", "anabot", "list", json!({}), None)
+        .await
+        .unwrap()
+        .to_string();
+    assert!(
+        !listed.contains("quiet") && !listed.contains("daily_max") && !listed.contains("22:00")
     );
 }

@@ -193,6 +193,8 @@ pub struct Gateway {
     pub webui: webui_chats::WebuiChats,
     /// Scheduled runs in progress, by agent.
     pub runs: schedule::run::Runs,
+    /// How a watched page is read (the agent's browser).
+    pub pages: schedule::watch::Reader,
 }
 
 impl Gateway {

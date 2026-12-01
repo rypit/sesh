@@ -334,6 +334,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             fields: Value::Null,
             target: None,
             choices: None,
+            quiet_until: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -366,6 +367,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             fields: Value::Null,
             target: target.clone(),
             choices: None,
+            quiet_until: None,
         };
         if let Some(g) = approvals::lookup(&gw.approvals, &limits, &probe, now).await {
             return answer(gw, r, call, g);
@@ -406,6 +408,8 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
         target,
         // What only the person chooses (specs/022 R10).
         choices: (!choices.is_empty()).then(|| fields::choices_to_json(&choices)),
+        // A scheduled run's request waits out its owner's quiet hours.
+        quiet_until: crate::notify::approval_held_until(gw, &r.scope.owner, &r.agent, now).await,
     };
     let g = approvals::ask_person(&gw.approvals, &gw.notifier, &limits, &ask, now).await;
     answer(gw, r, call, g)
@@ -722,6 +726,7 @@ pub mod tests {
             schedules: crate::schedule::store::Store::memory(),
             webui: crate::webui_chats::WebuiChats::new(""),
             runs: Default::default(),
+            pages: Default::default(),
         }
     }
 

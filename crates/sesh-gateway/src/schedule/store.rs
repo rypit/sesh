@@ -118,6 +118,8 @@ pub struct Schedule {
     pub approved_request: String,
     pub created_at: u64,
     pub ended_by: String,
+    /// The person has been offered an extension for the current end date.
+    pub extend_offered: bool,
 }
 
 /// A change of state (data-model.md "States").
@@ -319,19 +321,84 @@ fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// A way in to a person's schedules page (data-model.md `page_grants`).
+struct Grant {
+    id: String,
+    owner: String,
+    secret_sha256: String,
+    expires_at: u64,
+}
+
+/// A person's own notification settings (data-model.md
+/// `notify_settings`). Quiet hours are local times ("22:00"), both empty
+/// for off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotifySettings {
+    pub quiet_from: String,
+    pub quiet_to: String,
+    pub daily_max: u32,
+    pub results_on: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        NotifySettings {
+            quiet_from: String::new(),
+            quiet_to: String::new(),
+            daily_max: 10,
+            results_on: true,
+        }
+    }
+}
+
+/// "HH:MM" as (hour, minute).
+pub fn clock(s: &str) -> Option<(i8, i8)> {
+    let (h, m) = s
+        .split_once(':')
+        .filter(|(h, m)| h.len() == 2 && m.len() == 2)?;
+    let (h, m) = (h.parse::<i8>().ok()?, m.parse::<i8>().ok()?);
+    ((0..24).contains(&h) && (0..60).contains(&m)).then_some((h, m))
+}
+
+impl NotifySettings {
+    /// The rules of data-model.md `notify_settings`.
+    pub fn check(&self) -> Result<(), StoreError> {
+        let both_empty = self.quiet_from.is_empty() && self.quiet_to.is_empty();
+        let both_times = clock(&self.quiet_from).is_some() && clock(&self.quiet_to).is_some();
+        if !(both_empty || both_times) {
+            return Err(StoreError::Invalid(
+                "quiet hours are two times like 22:00 and 07:00, or both empty",
+            ));
+        }
+        if self.daily_max > 1000 {
+            return Err(StoreError::Invalid("the daily limit is at most 1000"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct Mem {
     schedules: Vec<Schedule>,
     tasks: Vec<Task>,
     main: HashMap<(String, String), String>,
+    grants: Vec<Grant>,
+    settings: HashMap<String, NotifySettings>,
+    /// Held notifications: (owner, kind).
+    queue: Vec<(String, String)>,
+    /// (owner, local day) → result notifications sent.
+    counts: HashMap<(String, String), u32>,
 }
+
+/// How long a page grant lasts: 30 days from the post that carries it.
+pub const GRANT_SECS: u64 = 30 * 86_400;
 
 pub enum Store {
     Postgres { db: crate::db::Db },
     Memory { mem: Mutex<Mem>, broken: bool },
 }
 
-const SCHED_COLS: &str = "id, owner, agent, name, request, trigger::text, ends_at, period_secs, state, paused_why, chat_id, loud, next_run_at, failures, page_digest, approved_request, created_at, ended_by";
+const SCHED_COLS: &str = "id, owner, agent, name, request, trigger::text, ends_at, period_secs, state, paused_why, chat_id, loud, next_run_at, failures, page_digest, approved_request, created_at, ended_by, extend_offered";
 const TASK_COLS: &str = "id, schedule, due_at, started_at, ended_at, kind, status, result, posted_at, requests::text, error";
 
 fn row_schedule(r: &tokio_postgres::Row) -> Schedule {
@@ -365,6 +432,7 @@ fn row_schedule(r: &tokio_postgres::Row) -> Schedule {
         approved_request: r.get(15),
         created_at: r.get::<_, i64>(16) as u64,
         ended_by: r.get(17),
+        extend_offered: r.get(18),
     }
 }
 
@@ -600,6 +668,10 @@ impl Store {
         s.ends_at = (s.ends_at + s.period_secs).min(latest).max(s.ends_at);
         self.set(owner, id, "ends_at", Field::Num(s.ends_at))
             .await?;
+        // A new end date can be offered an extension of its own.
+        s.extend_offered = false;
+        self.set(owner, id, "extend_offered", Field::Bool(false))
+            .await?;
         Ok(s)
     }
 
@@ -608,6 +680,235 @@ impl Store {
     pub async fn set_chat(&self, owner: &str, id: &str, chat: &str) -> R<()> {
         self.set(owner, id, "chat_id", Field::Text(chat.into()))
             .await
+    }
+
+    /// Records that `owner` was offered an extension of this schedule.
+    pub async fn offered_extension(&self, owner: &str, id: &str) -> R<()> {
+        self.set(owner, id, "extend_offered", Field::Bool(true))
+            .await
+    }
+
+    /// A new way in to `owner`'s schedules page, lasting [`GRANT_SECS`]:
+    /// its id and its secret. Only the secret's hash is kept.
+    pub async fn grant(&self, owner: &str, now: u64) -> R<(String, String)> {
+        let (id, secret) = (crate::approvals::new_id(), crate::approvals::new_secret());
+        let sha = crate::approvals::sha256_hex(&secret);
+        let expires = now + GRANT_SECS;
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                let mut m = mem.locked();
+                m.grants.retain(|g| g.expires_at > now);
+                m.grants.push(Grant {
+                    id: id.clone(),
+                    owner: owner.into(),
+                    secret_sha256: sha,
+                    expires_at: expires,
+                });
+            }
+            Store::Postgres { db } => {
+                Self::query(
+                    db,
+                    "WITH gone AS (DELETE FROM page_grants WHERE expires_at <= $5) \
+                     INSERT INTO page_grants (id, owner, secret_sha256, expires_at) VALUES ($1, $2, $3, $4) RETURNING id",
+                    &[&id, &owner, &sha, &(expires as i64), &(now as i64)],
+                )
+                .await?;
+            }
+        }
+        Ok((id, secret))
+    }
+
+    /// Whose schedules page grant `id` opens, if `secret` is its secret
+    /// and it hasn't expired. A wrong secret, an unknown id and an expired
+    /// grant all get the same answer.
+    pub async fn grant_owner(&self, id: &str, secret: &str, now: u64) -> R<Option<String>> {
+        let found: Option<(String, String, u64)> = match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked()
+                    .grants
+                    .iter()
+                    .find(|g| g.id == id)
+                    .map(|g| (g.owner.clone(), g.secret_sha256.clone(), g.expires_at))
+            }
+            Store::Postgres { db } => Self::query(
+                db,
+                "SELECT owner, secret_sha256, expires_at FROM page_grants WHERE id = $1",
+                &[&id],
+            )
+            .await?
+            .first()
+            .map(|r| (r.get(0), r.get(1), r.get::<_, i64>(2) as u64)),
+        };
+        Ok(found.and_then(|(owner, sha, expires)| {
+            let ok = crate::approvals::ct_eq(&crate::approvals::sha256_hex(secret), &sha);
+            (ok && expires > now).then_some(owner)
+        }))
+    }
+
+    /// `owner`'s notification settings, or the defaults.
+    pub async fn notify_settings(&self, owner: &str) -> R<NotifySettings> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                Ok(mem.locked().settings.get(owner).cloned().unwrap_or_default())
+            }
+            Store::Postgres { db } => Ok(Self::query(
+                db,
+                "SELECT quiet_from, quiet_to, daily_max, results_on FROM notify_settings WHERE owner = $1",
+                &[&owner],
+            )
+            .await?
+            .first()
+            .map(|r| NotifySettings {
+                quiet_from: r.get(0),
+                quiet_to: r.get(1),
+                daily_max: r.get::<_, i32>(2) as u32,
+                results_on: r.get(3),
+            })
+            .unwrap_or_default()),
+        }
+    }
+
+    /// Saves `owner`'s notification settings.
+    pub async fn set_notify_settings(&self, owner: &str, set: &NotifySettings) -> R<()> {
+        set.check()?;
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked().settings.insert(owner.to_string(), set.clone());
+                Ok(())
+            }
+            Store::Postgres { db } => {
+                Self::query(
+                    db,
+                    "INSERT INTO notify_settings (owner, quiet_from, quiet_to, daily_max, results_on) VALUES ($1, $2, $3, $4, $5) \
+                     ON CONFLICT (owner) DO UPDATE SET quiet_from = $2, quiet_to = $3, daily_max = $4, results_on = $5 RETURNING owner",
+                    &[&owner, &set.quiet_from, &set.quiet_to, &(set.daily_max as i32), &set.results_on],
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Holds a notification of `kind` for `owner` until their quiet hours
+    /// end. Only that something waits is kept, never what.
+    pub async fn hold(&self, owner: &str, kind: &str, now: u64) -> R<()> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked()
+                    .queue
+                    .push((owner.to_string(), kind.to_string()));
+                Ok(())
+            }
+            Store::Postgres { db } => {
+                Self::query(
+                    db,
+                    "INSERT INTO notify_queue (owner, kind, subject, queued_at) VALUES ($1, $2, '', $3) RETURNING id",
+                    &[&owner, &kind, &(now as i64)],
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Everyone with held notifications: each owner and the kinds held.
+    pub async fn held(&self) -> R<Vec<(String, Vec<String>)>> {
+        let rows: Vec<(String, String)> = match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked().queue.clone()
+            }
+            Store::Postgres { db } => {
+                Self::query(db, "SELECT owner, kind FROM notify_queue ORDER BY id", &[])
+                    .await?
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1)))
+                    .collect()
+            }
+        };
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        for (owner, kind) in rows {
+            match out.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, kinds)) => kinds.push(kind),
+                None => out.push((owner, vec![kind])),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Forgets what was held for `owner`, once they have been told.
+    pub async fn release(&self, owner: &str) -> R<()> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                mem.locked().queue.retain(|(o, _)| o != owner);
+                Ok(())
+            }
+            Store::Postgres { db } => {
+                Self::query(
+                    db,
+                    "DELETE FROM notify_queue WHERE owner = $1 RETURNING id",
+                    &[&owner],
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Counts one more result notification for `owner` on local day
+    /// `day`, unless `max` have been sent already; whether it may be sent.
+    pub async fn count_result(&self, owner: &str, day: &str, max: u32) -> R<bool> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                let mut m = mem.locked();
+                let n = m
+                    .counts
+                    .entry((owner.to_string(), day.to_string()))
+                    .or_insert(0);
+                if *n >= max {
+                    return Ok(false);
+                }
+                *n += 1;
+                Ok(true)
+            }
+            Store::Postgres { db } => {
+                if max == 0 {
+                    return Ok(false);
+                }
+                Ok(!Self::query(
+                    db,
+                    "INSERT INTO notify_counts (owner, local_day, sent) VALUES ($1, $2, 1) \
+                     ON CONFLICT (owner, local_day) DO UPDATE SET sent = notify_counts.sent + 1 \
+                     WHERE notify_counts.sent < $3 RETURNING sent",
+                    &[&owner, &day, &(max as i32)],
+                )
+                .await?
+                .is_empty())
+            }
+        }
     }
 
     /// Whether one of `owner`'s schedules may notify during quiet hours.
@@ -631,12 +932,13 @@ impl Store {
                     ("ends_at", Field::Num(n)) => s.ends_at = n,
                     ("chat_id", Field::Text(t)) => s.chat_id = t,
                     ("loud", Field::Bool(b)) => s.loud = b,
+                    ("extend_offered", Field::Bool(b)) => s.extend_offered = b,
                     _ => return Err(StoreError::Invalid("unknown field")),
                 }
                 Ok(())
             }
             Store::Postgres { db } => {
-                // `col` is one of this file's own three names, never input.
+                // `col` is one of this file's own names, never input.
                 let sql = format!(
                     "UPDATE schedules SET {col} = $3 WHERE id = $1 AND owner = $2 RETURNING id"
                 );
@@ -933,6 +1235,32 @@ impl Store {
         }
     }
 
+    /// Deletes tasks that ended before `before`, except one whose result
+    /// still waits to be posted. The history is kept as long as the audit
+    /// log (data-model.md `tasks`). Returns how many went.
+    pub async fn prune_tasks(&self, before: u64) -> R<usize> {
+        match self {
+            Store::Memory { mem, broken } => {
+                if *broken {
+                    return Err(StoreError::Unavailable);
+                }
+                let mut m = mem.locked();
+                let had = m.tasks.len();
+                m.tasks.retain(|t| {
+                    !(t.status.ended() && t.ended_at.is_some_and(|e| e < before) && t.result.is_none())
+                });
+                Ok(had - m.tasks.len())
+            }
+            Store::Postgres { db } => Ok(Self::query(
+                db,
+                "DELETE FROM tasks WHERE ended_at < $1 AND result IS NULL AND status NOT IN ('waiting', 'running') RETURNING id",
+                &[&(before as i64)],
+            )
+            .await?
+            .len()),
+        }
+    }
+
     /// Runs a restart left `running`: they become `failed`. Returns how
     /// many.
     pub async fn interrupted(&self, now: u64) -> R<usize> {
@@ -1045,6 +1373,7 @@ pub mod tests {
             approved_request: format!("req-{id}"),
             created_at: 1000,
             ended_by: String::new(),
+            extend_offered: false,
         }
     }
 
@@ -1351,6 +1680,42 @@ pub mod tests {
         );
         assert_eq!(st.interrupted(999).await.unwrap(), 0);
         assert!(Status::Failed.ended() && !Status::Running.ended());
+    }
+
+    #[tokio::test]
+    async fn old_tasks_are_pruned_but_never_a_result_still_waiting() {
+        let st = Store::memory();
+        let task = |due: u64, result: Option<&str>, status: Status| {
+            let mut t = Task::new("s1", Kind::Run, due);
+            t.status = status;
+            t.ended_at = Some(due + 10);
+            t.result = result.map(String::from);
+            t
+        };
+        st.save_task(&task(100, None, Status::Done)).await.unwrap();
+        st.save_task(&task(200, Some("waiting"), Status::Done))
+            .await
+            .unwrap();
+        st.save_task(&task(900, None, Status::Nothing))
+            .await
+            .unwrap();
+        let mut running = task(50, None, Status::Running);
+        running.ended_at = None;
+        st.save_task(&running).await.unwrap();
+        assert_eq!(st.prune_tasks(500).await.unwrap(), 1);
+        let left: Vec<u64> = st
+            .tasks("s1", 10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|t| t.due_at)
+            .collect();
+        assert_eq!(
+            left,
+            vec![900, 200, 50],
+            "the unposted result and the newer task stay"
+        );
+        assert_eq!(st.prune_tasks(500).await.unwrap(), 0);
     }
 
     #[tokio::test]

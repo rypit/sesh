@@ -159,6 +159,12 @@ async fn retention(gw: Arc<Gateway>) {
             }
             Err(e) => tracing::warn!("audit retention: {e}"),
         }
+        // specs/022: a schedule's run history is kept as long.
+        let before = approvals::now().saturating_sub(days as u64 * 86_400);
+        match gw.schedules.prune_tasks(before).await {
+            Ok(0) | Err(_) => {}
+            Ok(n) => tracing::info!("schedules: deleted {n} tasks older than {days} days"),
+        }
     }
 }
 
@@ -267,6 +273,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         schedules,
         webui: sesh_gateway::webui_chats::WebuiChats::new(&settings.schedules.webui_url),
         runs: Default::default(),
+        pages: sesh_gateway::schedule::watch::Reader::Browser,
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

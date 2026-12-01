@@ -41,8 +41,36 @@ export function toPrompt(conversation, extra = []) {
   const instructions = [...system, ...extra].filter(Boolean).join("\n\n");
   return {
     instructions: instructions || undefined,
-    messages: all.filter((m) => m.role !== "system"),
+    messages: budget(all.filter((m) => m.role !== "system")),
   };
+}
+
+/** The most of a conversation the model is sent (specs/022 research R12). */
+export const HISTORY_MESSAGES = 40;
+export const HISTORY_CHARS = 24000;
+
+/**
+ * The newest messages of a conversation, within a budget: a chat that
+ * collects a schedule's results for months would otherwise cost the local
+ * model its whole context on every reply. The latest message is always
+ * kept, and a cut chat starts at a user's message when there is one, so
+ * the model never starts mid-answer. This is about quality, not
+ * safety: the gateway's limits don't rest on it.
+ */
+export function budget(messages, maxMessages = HISTORY_MESSAGES, maxChars = HISTORY_CHARS) {
+  const kept = [];
+  let chars = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const size = messages[i].content.length;
+    if (kept.length > 0 && (kept.length >= maxMessages || chars + size > maxChars)) break;
+    kept.unshift(messages[i]);
+    chars += size;
+  }
+  // A chat sent whole keeps its first message, even a posted result:
+  // the reply is about it. Only a cut chat is moved on to a user's turn.
+  if (kept.length === messages.length) return kept;
+  const first = kept.findIndex((m) => m.role === "user");
+  return first > 0 ? kept.slice(first) : kept;
 }
 
 /** The latest user message's text, for recall. */

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toModelMessages, toPrompt, latestUserText, finishReason, chunk, errorChunk, completion, DONE, failure } from "../src/chat.js";
+import { toModelMessages, toPrompt, latestUserText, finishReason, chunk, errorChunk, completion, DONE, failure, budget, HISTORY_MESSAGES, HISTORY_CHARS } from "../src/chat.js";
 
 test("only system, user and assistant text reaches the model", () => {
   const m = toModelMessages([
@@ -54,4 +54,33 @@ test("system text goes to the instructions, the conversation's first, then the r
   assert.ok(p.messages.every((m) => m.role !== "system"), "the SDK refuses system messages");
   const none = toPrompt([{ role: "user", content: "hi" }]);
   assert.equal(none.instructions, undefined);
+});
+
+test("a long chat is sent as its newest part, starting at a user's message", () => {
+  // specs/022 research R12: a chat that collects results for months.
+  const turn = (i) => [
+    { role: "assistant", content: `result ${i}` },
+    { role: "user", content: `question ${i}` },
+    { role: "assistant", content: `answer ${i}` },
+  ];
+  const long = Array.from({ length: 60 }, (_, i) => turn(i)).flat();
+  long.push({ role: "user", content: "and today?" });
+  const kept = budget(long);
+  assert.ok(kept.length <= HISTORY_MESSAGES, `${kept.length}`);
+  assert.equal(kept.at(-1).content, "and today?", "the latest message is always kept");
+  assert.equal(kept[0].role, "user", "never starts mid-answer");
+  assert.deepEqual(kept, long.slice(long.length - kept.length), "the newest part, in order");
+  // A short chat is sent whole, even when it opens with a posted result.
+  const short = [{ role: "assistant", content: "posted result" }, { role: "user", content: "thanks, and?" }];
+  assert.deepEqual(budget(short), short);
+  // The size budget counts too, and one oversized message still goes.
+  const big = [{ role: "user", content: "a".repeat(HISTORY_CHARS) }, { role: "assistant", content: "b" }, { role: "user", content: "c" }];
+  assert.deepEqual(budget(big).map((m) => m.content), ["c"]);
+  const huge = [{ role: "user", content: "x".repeat(HISTORY_CHARS * 2) }];
+  assert.equal(budget(huge).length, 1);
+  assert.deepEqual(budget([]), []);
+  // The prompt uses it, and the system text is never counted against it.
+  const p = toPrompt([{ role: "system", content: "be brief" }, ...long]);
+  assert.equal(p.instructions, "be brief");
+  assert.deepEqual(p.messages, kept);
 });

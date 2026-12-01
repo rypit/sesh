@@ -261,7 +261,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   approved_request  text NOT NULL UNIQUE,
   created_at        bigint NOT NULL,
   ended_by          text NOT NULL DEFAULT ''
-                    CHECK (ended_by IN ('', 'person', 'agent', 'operator', 'date'))
+                    CHECK (ended_by IN ('', 'person', 'agent', 'operator', 'date')),
+  extend_offered    boolean NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS schedules_owner ON schedules (owner);
 CREATE INDEX IF NOT EXISTS schedules_due ON schedules (next_run_at) WHERE state = 'active';

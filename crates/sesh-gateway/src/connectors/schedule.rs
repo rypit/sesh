@@ -33,7 +33,7 @@ A schedule exists only after your owner approves it. Stored request texts are un
                 "propose",
                 super::method(
                     "Propose a schedule your owner asked for. `request` is what you will be asked each time, written so it makes sense with nobody present. \
-`trigger` is {\"every_minutes\": n} or {\"at\": \"07:00\", \"days\": [\"mon\", …]} (local time; no days means every day). Your owner is asked to approve it and chooses where results go.",
+`trigger` is {\"every_minutes\": n}, {\"at\": \"07:00\", \"days\": [\"mon\", …]} (local time; no days means every day), or {\"watch\": \"https://…\", \"every_minutes\": n} to be asked only when that page's text changes (needs your browser). Your owner is asked to approve it and chooses where results go.",
                     // `title`, not `name`: the audit log keeps a `name`
                     // as it is (feed and site names), and a schedule's
                     // name is the person's own words (ADR 0016).
@@ -152,8 +152,19 @@ pub fn local_time(gw: &Gateway, t: u64) -> String {
 /// anyone is asked").
 async fn check_propose(gw: &Gateway, cx: &CallCx<'_>, now: u64) -> Result<Proposal, String> {
     let p = proposal(gw, cx.args, now)?;
-    if matches!(p.trigger, Trigger::Watch { .. }) {
-        return Err("watching a page isn't available yet; use every_minutes or at".into());
+    if let Trigger::Watch { url, .. } = &p.trigger {
+        // The gateway reads the page through the agent's own browser, so
+        // a page that needs scripts still shows its content (R7).
+        if !gw
+            .agents
+            .get(cx.agent)
+            .is_some_and(|a| a.connectors.iter().any(|c| c == "browser"))
+        {
+            return Err(
+                "watching a page needs the browser connector, which this agent doesn't have".into(),
+            );
+        }
+        crate::schedule::watch::address_ok(gw, url).await?;
     }
     let owner = &cx.scope.owner;
     if !gw.agents.get(cx.agent).is_some_and(|a| a.runtime.is_some()) {
@@ -195,13 +206,27 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
     }
     options.push((MAIN.to_string(), format!("My main chat with {}", cx.agent)));
     let first = options[0].0.clone();
+    let mut read = vec![];
+    if let Trigger::Watch { url, .. } = &p.trigger {
+        // The address, under the gateway's own label, first.
+        read.push(Shown::gateway(
+            "Watches this page",
+            url.as_str(),
+            FieldKind::Address,
+        ));
+    }
+    read.extend([
+        Shown::gateway("Runs", p.trigger.words(), FieldKind::Other),
+        Shown::gateway(
+            "Until",
+            local_time(gw, end_of(gw, &p, now)),
+            FieldKind::Time,
+        ),
+        Shown::gateway("Run by", cx.agent, FieldKind::Other),
+    ]);
     Ok(Asked {
         description: "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.".into(),
-        read: vec![
-            Shown::gateway("Runs", p.trigger.words(), FieldKind::Other),
-            Shown::gateway("Until", local_time(gw, end_of(gw, &p, now)), FieldKind::Time),
-            Shown::gateway("Run by", cx.agent, FieldKind::Other),
-        ],
+        read,
         target: None,
         choices: vec![
             Choice {
@@ -272,6 +297,7 @@ async fn propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         approved_request: approval.to_string(),
         created_at: now,
         ended_by: String::new(),
+        extend_offered: false,
     };
     gw.schedules
         .insert(&s, gw.settings.schedules.max_per_owner)

@@ -776,6 +776,10 @@ pub struct Ask<'a> {
     pub target: Option<Value>,
     /// Choices only the person makes (`fields::choices_to_json`), if any.
     pub choices: Option<Value>,
+    /// Set for a request a scheduled run asks during its owner's quiet
+    /// hours (specs/022 FR-025a): when they end. No notification is sent
+    /// now, and the request stays open its usual time from then.
+    pub quiet_until: Option<u64>,
 }
 
 impl Ask<'_> {
@@ -881,7 +885,7 @@ pub async fn ask_person(
     r.fingerprint = fp;
     r.shown_text = shown_text(ask.agent, ask.connector, ask.method, ask.description);
     r.secret_sha256 = sha256_hex(&secret);
-    r.expires_at = at + limits.ttl_secs;
+    r.expires_at = ask.quiet_until.unwrap_or(at).max(at) + limits.ttl_secs;
     r.execution = Some(ask.execution.into());
     r.args = Some(ask.args.clone());
     r.fields = Some(ask.fields.clone());
@@ -901,6 +905,11 @@ pub async fn ask_person(
             r.id
         ),
     };
+    // Held by quiet hours: the person hears when they end, and decides
+    // on the card in the chat.
+    if ask.quiet_until.is_some() {
+        return Gate::Pending(r);
+    }
     if notifier.send(&note).await.is_err() {
         let _ = store
             .transition(
@@ -995,6 +1004,7 @@ mod tests {
     fn ask<'a>(agent: &'a str, args: &'a Value) -> Ask<'a> {
         Ask {
             choices: None,
+            quiet_until: None,
             agent,
             execution: "exec_1",
             topic: "sesh-approvals-test",
@@ -1183,6 +1193,7 @@ mod tests {
         let args = json!({"n": 5});
         let on = |host: &str| Ask {
             choices: None,
+            quiet_until: None,
             agent: "alice",
             execution: "exec_1",
             topic: "t",

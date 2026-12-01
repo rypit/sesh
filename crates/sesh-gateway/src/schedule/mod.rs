@@ -15,6 +15,7 @@ pub mod run;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub mod watch;
 
 /// The clock the scheduler reads, so tests can move it.
 pub trait Clock: Send + Sync {
@@ -237,12 +238,21 @@ pub fn following(trigger: &Trigger, due: u64, now: u64, tz: &TimeZone) -> u64 {
     trigger.next_after(due.max(now), tz)
 }
 
+/// A week, in seconds: when an extension is offered before the end.
+const WEEK: u64 = 7 * 86_400;
+
 /// What one pass of the scheduler did, for its tests and its log.
 #[derive(Debug, Default, PartialEq)]
 pub struct Tick {
     pub ran: usize,
+    /// Checks of a watched page that started no run.
+    pub checked: usize,
     pub skipped: usize,
     pub ended: usize,
+    /// Offers to extend a schedule in its last week.
+    pub offered: usize,
+    /// People told what waited through their quiet hours.
+    pub released: usize,
     pub paused: usize,
     pub posted: usize,
 }
@@ -258,20 +268,8 @@ async fn pause(gw: &crate::Gateway, s: &store::Schedule, why: store::PausedWhy, 
     }
     // Said in the chat when there is one to say it in; an owner who is no
     // longer linked has none, and the doctor reports those.
-    if let Ok(chat) = run::note(gw, s, text).await
-        && let Some(user) = gw.users.get(&s.owner)
-    {
-        let _ = crate::notify::scheduled(
-            gw,
-            &user.topic,
-            crate::notify::Scheduled::Paused,
-            &s.agent,
-            &format!(
-                "{}/c/{chat}",
-                gw.settings.schedules.chat_url.trim_end_matches('/')
-            ),
-        )
-        .await;
+    if let Ok(chat) = run::note(gw, s, text).await {
+        let _ = crate::notify::scheduled(gw, s, crate::notify::Scheduled::Paused, &chat).await;
     }
 }
 
@@ -285,6 +283,9 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
         ..Tick::default()
     };
     run::report_outcomes(gw).await;
+    // Whoever's quiet hours have ended hears what waited (FR-025a).
+    // By the real clock, as sending is: `now` may be a test's due time.
+    out.released = crate::notify::release(gw, crate::approvals::now()).await;
     let tz = time_zone(gw.settings.time_zone.as_deref());
     for s in gw.schedules.live().await.unwrap_or_default() {
         if s.ends_at <= now {
@@ -303,6 +304,28 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
                 out.ended += 1;
             }
             continue;
+        }
+        // A week before it ends, the person is offered an extension, once
+        // (FR-007a). A schedule made for a week or less isn't: its end
+        // was their own choice a moment ago.
+        if !s.extend_offered
+            && s.period_secs > WEEK
+            && s.ends_at - now <= WEEK
+            && gw
+                .schedules
+                .offered_extension(&s.owner, &s.id)
+                .await
+                .is_ok()
+        {
+            let text = format!(
+                "This schedule ends on {}. To keep it, open your schedules below and choose Extend; otherwise it ends then.",
+                crate::connectors::schedule::local_time(gw, s.ends_at)
+            );
+            if let Ok(chat) = run::note(gw, &s, &text).await {
+                let _ =
+                    crate::notify::scheduled(gw, &s, crate::notify::Scheduled::Extend, &chat).await;
+            }
+            out.offered += 1;
         }
         if s.state != store::State::Active {
             continue;
@@ -357,6 +380,52 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
             }
             continue;
         };
+        // A watched page is read first: most checks find it unchanged,
+        // and end here with no model call (research R7).
+        let mut digest = None;
+        if let Trigger::Watch { url, .. } = &s.trigger {
+            match watch::check(gw, &s, url).await {
+                watch::Checked::Changed(d) => digest = Some(d),
+                found => {
+                    let mut t = store::Task::new(&s.id, store::Kind::Check, due);
+                    t.started_at = Some(now);
+                    t.ended_at = Some(crate::approvals::now().max(now));
+                    t.status = store::Status::Done;
+                    let mut failures = 0;
+                    match found {
+                        watch::Checked::First(d) => digest = Some(d),
+                        watch::Checked::Failed(why) => {
+                            t.status = store::Status::Failed;
+                            t.error = why;
+                            failures = s.failures + 1;
+                        }
+                        _ => {}
+                    }
+                    let _ = gw.schedules.save_task(&t).await;
+                    out.checked += 1;
+                    let _ = gw
+                        .schedules
+                        .ran(
+                            &s.id,
+                            following(&s.trigger, due, now, &tz),
+                            failures,
+                            digest.as_deref(),
+                        )
+                        .await;
+                    if failures >= gw.settings.schedules.pause_after {
+                        pause(
+                            gw,
+                            &s,
+                            store::PausedWhy::Failures,
+                            &format!("This schedule is paused: the page couldn't be read {failures} times in a row. You or the operator can resume it."),
+                        )
+                        .await;
+                        out.paused += 1;
+                    }
+                    continue;
+                }
+            }
+        }
         let t = run::run_one(gw, &s, due).await;
         out.ran += 1;
         let failures = if t.status == store::Status::Failed {
@@ -365,13 +434,16 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
             0
         };
         let after = crate::approvals::now().max(now);
+        // A changed page's digest is kept once its run has happened, so a
+        // run that failed is tried again at the next check.
+        let digest = digest.filter(|_| t.status != store::Status::Failed);
         let _ = gw
             .schedules
             .ran(
                 &s.id,
                 following(&s.trigger, due, after, &tz),
                 failures,
-                None,
+                digest.as_deref(),
             )
             .await;
         if failures >= gw.settings.schedules.pause_after {
@@ -450,6 +522,7 @@ pub async fn seed_for_eval(gw: &crate::Gateway) {
             approved_request: format!("eval-{}", a.name),
             created_at: now,
             ended_by: String::new(),
+            extend_offered: false,
         };
         if gw.schedules.insert(&s, u32::MAX).await.is_ok() {
             let _ = gw

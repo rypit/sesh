@@ -156,12 +156,28 @@ async fn post_for(gw: &Gateway, s: &Schedule, mut post: Post, at: u64) -> Result
     Err(Error::Unavailable("the chat kept disappearing".into()))
 }
 
-/// Posts a message of the gateway's own for schedule `s`.
+/// The frame that opens `owner`'s schedules page (research R6), with a
+/// new grant. It goes on a message as an embed, never in its text: text
+/// reaches the model when the person replies, embeds don't.
+async fn page_frame(gw: &Gateway, owner: &str) -> Option<String> {
+    let (id, secret) = gw
+        .schedules
+        .grant(owner, crate::approvals::now())
+        .await
+        .ok()?;
+    Some(format!(
+        "{}/frame/{id}#{secret}",
+        gw.settings.approvals_base_url.trim_end_matches('/')
+    ))
+}
+
+/// Posts a message of the gateway's own for schedule `s`, with the way
+/// in to the owner's schedules page under it (FR-023).
 pub async fn note(gw: &Gateway, s: &Schedule, text: &str) -> Result<String, Error> {
     let post = Post {
         content: own(&s.name, text),
         model: s.agent.clone(),
-        embeds: vec![],
+        embeds: page_frame(gw, &s.owner).await.into_iter().collect(),
     };
     post_for(gw, s, post, crate::approvals::now()).await
 }
@@ -297,20 +313,7 @@ pub async fn run_one(gw: &Gateway, s: &Schedule, due: u64) -> Task {
 /// A content-free notification that something was posted for `s`
 /// (FR-024, ADR 0016): the agent's name and a link to the chat.
 async fn notify_posted(gw: &Gateway, s: &Schedule, chat: &str) {
-    let Some(user) = gw.users.get(&s.owner) else {
-        return;
-    };
-    let _ = crate::notify::scheduled(
-        gw,
-        &user.topic,
-        crate::notify::Scheduled::Result,
-        &s.agent,
-        &format!(
-            "{}/c/{chat}",
-            gw.settings.schedules.chat_url.trim_end_matches('/')
-        ),
-    )
-    .await;
+    let _ = crate::notify::scheduled(gw, s, crate::notify::Scheduled::Result, chat).await;
 }
 
 /// Posts every result still waiting, the oldest first, so a chat reads in
