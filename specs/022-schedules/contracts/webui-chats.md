@@ -39,5 +39,9 @@ embeds?: [<card or frame address>]}`.
 `API_KEYS_ALLOWED_ENDPOINTS=/api/v1/chats`.
 
 **Issuing keys** stays in the CLI's `webui.rs`, as the admin: `POST
-/api/v1/users/{id}/api_key/rotate`, only for a linked person whose key
-the gateway reports missing or refused.
+/api/v1/users/{id}/api_key/rotate`, in `sesh up`, only for a linked
+person who owns an agent with a runtime and whose key is missing or
+refused (401 or 403 on `GET /api/v1/chats/pinned`). If Open WebUI can't
+be asked, the key is left as it is. A new key reaches the gateway in its
+environment, so `sesh up` then recreates the gateway and restarts the
+runtimes.

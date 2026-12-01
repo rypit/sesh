@@ -248,6 +248,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         pending: Default::default(),
         decided: Default::default(),
         turns: Default::default(),
+        keys: sesh_gateway::schedule::keys::Keys::Env,
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

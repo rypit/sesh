@@ -10,6 +10,7 @@ use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+pub mod keys;
 pub mod store;
 
 /// The clock the scheduler reads, so tests can move it.

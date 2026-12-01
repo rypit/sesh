@@ -480,6 +480,35 @@ pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
     },
 ];
 
+/// Whether Open WebUI accepts a person's chat key (specs/022
+/// contracts/webui-chats.md). An error means it couldn't be told (Open
+/// WebUI down, an odd answer): a key is never replaced on that alone.
+pub fn chat_key_works(http: &dyn Http, base: &str, key: &str) -> Result<bool> {
+    let r = http.get(&format!("{base}{CHAT_KEY_ENDPOINTS}/pinned"), Some(key))?;
+    match r.status {
+        200 => Ok(true),
+        401 | 403 => Ok(false),
+        s => bail!("Open WebUI answered {s} to a chat key check"),
+    }
+}
+
+/// Issues a chat key for the account `webui_id`, as the admin. Open WebUI
+/// keeps one key per person, so this ends that person's old one.
+pub fn issue_chat_key(http: &dyn Http, base: &str, token: &str, webui_id: &str) -> Result<String> {
+    let r = http.post(
+        &format!("{base}/api/v1/users/{webui_id}/api_key/rotate"),
+        Some(token),
+        &json!({}),
+    )?;
+    match r.body["api_key"].as_str() {
+        Some(k) if r.status == 200 && k.starts_with("sk-") => Ok(k.to_string()),
+        _ => bail!(
+            "Open WebUI wouldn't issue a chat key ({}); check `sesh doctor`'s webui-features",
+            r.status
+        ),
+    }
+}
+
 /// Open WebUI v0.13.5's built-in tool categories (`utils/tools.py`).
 pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
     "automations",
@@ -926,6 +955,49 @@ mod tests {
             Some("False"),
             "the environment must win over stored settings"
         );
+    }
+
+    #[test]
+    fn a_chat_key_is_checked_on_the_chat_routes_and_issued_by_the_admin() {
+        // specs/022 contracts/webui-chats.md.
+        let http = FakeHttp::new(|method, url, _| match (method, url) {
+            ("GET", "http://w/api/v1/chats/pinned") => (200, json!([])),
+            ("POST", "http://w/api/v1/users/id-ana/api_key/rotate") => {
+                (200, json!({"api_key": "sk-abc"}))
+            }
+            ("POST", "http://w/api/v1/users/id-ben/api_key/rotate") => {
+                (403, json!({"detail": "not allowed"}))
+            }
+            ("POST", "http://w/api/v1/users/id-odd/api_key/rotate") => {
+                (200, json!({"api_key": "not-a-key"}))
+            }
+            _ => (404, json!({})),
+        });
+        assert!(chat_key_works(&http, "http://w", "sk-abc").unwrap());
+        assert_eq!(
+            issue_chat_key(&http, "http://w", "t", "id-ana").unwrap(),
+            "sk-abc"
+        );
+        // Refused (API keys off, or the person may not hold one): an
+        // error that names the status, never a key.
+        let e = issue_chat_key(&http, "http://w", "t", "id-ben")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("403") && e.contains("webui-features"), "{e}");
+        assert!(issue_chat_key(&http, "http://w", "t", "id-odd").is_err());
+        for (status, want) in [
+            (401, Some(false)),
+            (403, Some(false)),
+            (500, None),
+            (404, None),
+        ] {
+            let http = FakeHttp::new(move |_, _, _| (status, json!({})));
+            assert_eq!(
+                chat_key_works(&http, "http://w", "sk-x").ok(),
+                want,
+                "{status}"
+            );
+        }
     }
 
     #[test]

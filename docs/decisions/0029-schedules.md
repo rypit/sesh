@@ -36,14 +36,15 @@ requests: "check this page every 4 hours and tell me if it changes"
 2. **Only the gateway starts runs.** A scheduler task in the gateway
    calls the agent's runtime itself, as the relay does, with a system
    message the gateway writes and the stored request. The gateway reads
-   each runtime's API key for this. One run at a time, and only when no
+   each runtime's API key for this, from its environment. One run at a time, and only when no
    chat turn is in progress. The runtime still schedules nothing, and
    Open WebUI's automations stay pinned off.
 3. **The gateway posts results into the person's chat, acting as them.**
    - Open WebUI's API keys are switched on and limited to
      `/api/v1/chats`. `sesh up`, as Open WebUI's admin, issues a key for
-     each linked person; the gateway alone reads it, from the secret
-     store.
+     each linked person who owns an agent with a runtime, and keeps it
+     in `secrets.env` like every secret sesh writes; the gateway alone
+     reads it, from its environment.
    - One gateway module, `webui_chats.rs`, holds every call, over the
      existing `chat` network.
    - A result is posted as a plain reply, reduced by the relay's rules

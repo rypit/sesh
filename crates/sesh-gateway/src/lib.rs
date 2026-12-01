@@ -185,6 +185,8 @@ pub struct Gateway {
     /// Chat turns in progress, and the chat each approval request was
     /// asked in (specs/022 R4, R10).
     pub turns: std::sync::Arc<relay::turns::Turns>,
+    /// Each runtime's API key and each person's chat key (specs/022).
+    pub keys: schedule::keys::Keys,
 }
 
 impl Gateway {

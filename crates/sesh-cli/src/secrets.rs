@@ -61,6 +61,9 @@ pub enum Apply {
     /// The gateway's Infisical client secret: issued, checked, then the
     /// old one revoked.
     InfisicalClientSecret,
+    /// A person's Open WebUI chat key (specs/022): Open WebUI issues it,
+    /// through its admin, in `sesh up`; issuing one replaces the old.
+    WebuiChatKey,
     /// Not applied by sesh (keep and setup-only values).
     Nothing,
 }
@@ -221,8 +224,18 @@ pub const SECRETS: &[Secret] = &[
         generated: false,
         ..rotate(
             "AGENT_*_API_KEY",
-            &["runtime-{name}", "open-webui"],
-            "the key Open WebUI sends to an agent runtime",
+            // The gateway starts scheduled runs with it (specs/022 R3).
+            &["runtime-{name}", "open-webui", "gateway"],
+            "the key Open WebUI and the gateway send to an agent runtime",
+        )
+    },
+    Secret {
+        apply: Apply::WebuiChatKey,
+        generated: false,
+        ..rotate(
+            "WEBUI_CHAT_KEY_*",
+            &["gateway"],
+            "the key the gateway posts into a person's Open WebUI chats with",
         )
     },
     signs_out(
@@ -474,6 +487,13 @@ pub fn agent_key(agent: &str, what: &str) -> String {
         agent.to_ascii_uppercase().replace('-', "_")
     )
 }
+/// A person's Open WebUI chat key in `secrets.env` (specs/022, ADR 0029):
+/// `WEBUI_CHAT_KEY_<NAME>`, issued by Open WebUI for that person and
+/// limited to its chat routes.
+pub fn chat_key(user: &str) -> String {
+    format!("WEBUI_CHAT_KEY_{}", sesh_core::util::env_part(user))
+}
+
 /// The key Open WebUI sends to an agent's runtime, which requires it.
 pub const API_KEY: &str = "API_KEY";
 /// The agent runtime's own router key, limited to the aliases.
@@ -636,7 +656,10 @@ pub fn refuse(msg: impl Into<String>) -> anyhow::Error {
 /// Keys `sesh up` makes again itself, consistently, when missing: a new
 /// router key, a new runtime key. Losing one loses nothing.
 fn self_healing(row: &Secret) -> bool {
-    row.apply == Apply::RouterKey || row.name == "AGENT_*_API_KEY"
+    // A chat key too (specs/022): Open WebUI issues another.
+    row.apply == Apply::RouterKey
+        || row.apply == Apply::WebuiChatKey
+        || row.name == "AGENT_*_API_KEY"
 }
 
 pub fn backup_hint(dir: &Path, key: &str) -> String {

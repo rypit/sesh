@@ -704,6 +704,7 @@ pub mod tests {
             pending: Default::default(),
             decided: Default::default(),
             turns: Default::default(),
+            keys: Default::default(),
         }
     }
 

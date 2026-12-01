@@ -95,11 +95,20 @@ A way in to a person's schedules page: `id`, `owner`, `secret_sha256`,
 
 ## Outside the database
 
-- **Chat keys**: one per linked person, issued by Open WebUI's admin
-  route in `sesh up`, kept in the secret store and read only by the
-  gateway. A `SECRETS` row describes the class.
-- **Runtime API keys**: already made by `sesh up` for each runtime; the
-  gateway becomes a reader, from its read-only config folder.
+- **Chat keys**: one per linked person who owns an agent with a
+  runtime, issued by Open WebUI's admin route in `sesh up` and kept in
+  `secrets.env` as `WEBUI_CHAT_KEY_<NAME>`, like every secret sesh
+  writes (a `SECRETS` row; `sesh secret rotate` has Open WebUI issue
+  another). The gateway reads it from its environment
+  (`SESH_CHAT_KEY_<NAME>`) and nothing else does.
+- **Runtime API keys**: already made by `sesh up` for each runtime
+  (`AGENT_<NAME>_API_KEY`); the gateway becomes a reader, from its
+  environment (`SESH_RUNTIME_KEY_<NAME>`).
+- **Why the environment, not the secret store or a file**: the secret
+  store holds a household's own credentials, which the CLI never
+  writes; the gateway runs as an unprivileged user that can't read a
+  private file in its config folder; and its other secrets already
+  arrive this way.
 - **Settings** (`[gateway.schedules]` in `sesh.toml`): `min_minutes`,
   `max_per_owner`, `max_days`, `run_steps`, `run_secs`, `pause_after`
   (5); and `[gateway] time_zone`.

@@ -55,7 +55,8 @@ the ADR:
 - **The gateway holds a key per person that can read, change and delete
   all of that person's chats,** not only the ones it posts to. Today the
   gateway sees a chat only as it is relayed. The key is a new secret: a
-  row in `SECRETS`, kept in the secret store, never given to an agent.
+  row in `SECRETS`, kept in `secrets.env` and passed to the gateway
+  alone (settled in T008), never given to an agent.
 - **API keys are switched on in Open WebUI.** A person can then make a
   key of their own in Open WebUI's settings. It is limited to their own
   chats by the same restriction.
@@ -235,7 +236,7 @@ with `chrono-tz`: two crates for the same job.
 (`deploy/postgres/gateway.sql`), a step in `up::STEPS`, and
 `SCHEMA_VERSION` 4: see [data-model.md](data-model.md). `sesh backup`
 dumps the gateway's database whole, so they are covered; the chat keys
-are in the secret store, which is backed up too.
+are in `secrets.env`, which is backed up too.
 
 ## R10. The connector
 

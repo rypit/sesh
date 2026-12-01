@@ -670,6 +670,72 @@ impl<'a> Up<'a> {
         Ok(())
     }
 
+    /// Makes sure each linked person who owns an agent with a runtime has
+    /// a chat key Open WebUI accepts (specs/022 contracts/webui-chats.md).
+    /// A key is issued only when there is none, or Open WebUI refuses the
+    /// one there is; never because Open WebUI couldn't be asked. Returns
+    /// whether any was issued. No key is ever in the report.
+    fn chat_keys(
+        &mut self,
+        users: &sesh_core::UsersFile,
+        admin: &(String, String),
+    ) -> Result<bool> {
+        let base = crate::webui::base_url(self.config.ports.webui);
+        let owners: std::collections::BTreeSet<&str> = self
+            .agents
+            .agents
+            .iter()
+            .filter(|a| a.runtime.is_some())
+            .map(|a| a.owner.as_str())
+            .collect();
+        let mut token: Option<String> = None;
+        let mut issued = false;
+        for u in &users.users {
+            let Some(id) = u
+                .webui_id
+                .as_deref()
+                .filter(|_| owners.contains(u.name.as_str()))
+            else {
+                continue;
+            };
+            let key = secrets::chat_key(&u.name);
+            if let Some(k) = self.secrets.get(&key) {
+                match crate::webui::chat_key_works(self.http, &base, k) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => {
+                        self.report.push(format!(
+                            "warning: couldn't check {}'s Open WebUI chat key ({e}); left as it is",
+                            u.name
+                        ));
+                        continue;
+                    }
+                }
+            }
+            if token.is_none() {
+                token = Some(crate::webui::sign_in(self.http, &base, &admin.0, &admin.1)?);
+            }
+            match crate::webui::issue_chat_key(self.http, &base, token.as_deref().unwrap_or(""), id) {
+                Ok(new) => {
+                    self.secrets.set(&key, &new);
+                    issued = true;
+                    self.report.push(format!(
+                        "issued an Open WebUI chat key for {} (scheduled results post to their chats)",
+                        u.name
+                    ));
+                }
+                Err(e) => self.report.push(format!(
+                    "warning: no Open WebUI chat key for {}: {e}; schedules can't post to their chats",
+                    u.name
+                )),
+            }
+        }
+        if issued {
+            self.secrets.save(self.dir)?;
+        }
+        Ok(issued)
+    }
+
     /// Open WebUI, then the networks Compose no longer declares.
     fn finish(mut self) -> Result<Vec<String>> {
         let compose = self.compose;
@@ -713,6 +779,16 @@ impl<'a> Up<'a> {
                 now,
             )?;
             self.report.extend(lines);
+        }
+        // specs/022 (ADR 0029): a chat key for each linked person whose
+        // agent has a runtime. A new key reaches the gateway only in its
+        // environment, so the gateway is recreated, and with it the
+        // runtimes' connections to it.
+        if self.chat_keys(&users, &admin)? {
+            compose.up(&["gateway"])?;
+            for a in self.agents.agents.iter().filter(|a| a.runtime.is_some()) {
+                compose.restart(&crate::runtime::service(&a.name))?;
+            }
         }
         // A removed agent's networks: Compose doesn't remove a network it no
         // longer declares.
@@ -2283,6 +2359,156 @@ mod tests {
             });
         }
         f
+    }
+
+    #[test]
+    fn the_gateway_is_given_each_runtimes_key_and_each_owners_chat_key_by_name() {
+        // specs/022 research R1, R3: from secrets.env, never a value here.
+        let y = generated_overlay(&runtime_agents(), false);
+        let gw = block(&y, "gateway");
+        assert!(
+            gw.contains("    environment:\n      SESH_RUNTIME_KEY_HOUSE: ${AGENT_HOUSE_API_KEY:-}\n      SESH_CHAT_KEY_ANA: ${WEBUI_CHAT_KEY_ANA:-}\n    networks:\n"),
+            "{gw}"
+        );
+        assert!(!gw.contains("BOB"), "no runtime, no key: {gw}");
+        // Two runtimes of one owner: one chat key.
+        let mut two = runtime_agents();
+        two.agents[1].runtime = Some("agents-sdk".into());
+        let gw2 = generated_overlay(&two, false);
+        assert_eq!(gw2.matches("SESH_CHAT_KEY_ANA").count(), 1);
+        assert_eq!(gw2.matches("SESH_RUNTIME_KEY_").count(), 2);
+        // No runtime anywhere: nothing for the gateway to hold.
+        let mut none = runtime_agents();
+        none.agents.retain(|a| a.runtime.is_none());
+        assert!(!generated_overlay(&none, false).contains("_KEY_"));
+        let row = secrets::secret("AGENT_HOUSE_API_KEY").unwrap();
+        assert!(row.readers.contains(&"gateway"), "the gateway reads it too");
+        let row = secrets::secret("WEBUI_CHAT_KEY_ANA").unwrap();
+        assert_eq!(row.readers, &["gateway"]);
+        assert_eq!(secrets::chat_key("ana-maria"), "WEBUI_CHAT_KEY_ANA_MARIA");
+    }
+
+    /// Open WebUI with ana's account, answering chat-key checks with
+    /// `check` and issuing `sk-chat-<n>`; `issued` counts the keys.
+    fn chat_key_webui(
+        check: std::rc::Rc<std::cell::Cell<u16>>,
+        issued: std::rc::Rc<std::cell::Cell<u32>>,
+    ) -> FakeHttp {
+        FakeHttp::new(move |method, url, _| {
+            if let Some(r) = crate::infisical::tests::reply(url) {
+                return r;
+            }
+            if url.ends_with("/key/generate") {
+                (200, json!({"key": "sk-client"}))
+            } else if url.ends_with("/api/v1/auths/signin") {
+                (200, json!({"token": "webui-admin"}))
+            } else if url.ends_with("/api_key/rotate") {
+                assert_eq!(method, "POST");
+                assert!(url.contains("/api/v1/users/id-ana/"), "{url}");
+                issued.set(issued.get() + 1);
+                (200, json!({"api_key": format!("sk-chat-{}", issued.get())}))
+            } else if url.ends_with("/api/v1/chats/pinned") {
+                (check.get(), json!([]))
+            } else if url.contains("/api/v1/users/?page=") {
+                (
+                    200,
+                    json!({"total": 1, "users": [{"id": "id-ana", "email": "ana@example.org"}]}),
+                )
+            } else {
+                (200, json!({}))
+            }
+        })
+    }
+
+    #[test]
+    fn a_chat_key_is_issued_when_missing_or_refused_and_never_on_a_guess() {
+        // specs/022 contracts/webui-chats.md, "Issuing keys".
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let dir = ready("chat-keys");
+        crate::user::link(&dir, "ana", "ana@example.org").unwrap();
+        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        let (check, issued) = (Rc::new(Cell::new(200)), Rc::new(Cell::new(0)));
+        let http = chat_key_webui(check.clone(), issued.clone());
+
+        // First run: ana is linked and has no key, so one is issued, and
+        // the gateway is recreated with it, then the runtime restarted.
+        let compose = fake();
+        let report = run(&dir, &compose, &http).unwrap();
+        assert_eq!(issued.get(), 1);
+        let s = Secrets::load(&dir).unwrap();
+        assert_eq!(s.get("WEBUI_CHAT_KEY_ANA"), Some("sk-chat-1"));
+        assert!(
+            report.iter().any(|l| l
+                == "issued an Open WebUI chat key for ana (scheduled results post to their chats)"),
+            "{report:?}"
+        );
+        assert!(
+            !report.iter().any(|l| l.contains("sk-chat")),
+            "no key in the report"
+        );
+        let calls = compose.calls.borrow().clone();
+        let webui = calls.iter().position(|c| c == "up open-webui").unwrap();
+        let again = (webui..calls.len())
+            .find(|i| calls[*i] == "up gateway")
+            .expect("the gateway is recreated with the key");
+        assert!(
+            (again..calls.len()).any(|i| calls[i] == "restart runtime-house"),
+            "{calls:?}"
+        );
+
+        // Later runs: Open WebUI accepts the key, so nothing is issued and
+        // nothing more is recreated for it.
+        let compose = fake();
+        run(&dir, &compose, &http).unwrap();
+        assert_eq!(issued.get(), 1);
+        let calls = compose.calls.borrow().clone();
+        let webui = calls.iter().position(|c| c == "up open-webui").unwrap();
+        assert!(
+            !calls[webui..].iter().any(|c| c == "up gateway"),
+            "{calls:?}"
+        );
+
+        // Open WebUI can't be asked: the key is left alone, with a warning.
+        check.set(503);
+        let report = run(&dir, &fake(), &http).unwrap();
+        assert_eq!(issued.get(), 1);
+        assert!(
+            report
+                .iter()
+                .any(|l| l.starts_with("warning: couldn't check ana's Open WebUI chat key")),
+            "{report:?}"
+        );
+
+        // The person replaced their key: ours is refused, so a new one is
+        // issued.
+        check.set(401);
+        run(&dir, &fake(), &http).unwrap();
+        assert_eq!(issued.get(), 2);
+        assert_eq!(
+            Secrets::load(&dir).unwrap().get("WEBUI_CHAT_KEY_ANA"),
+            Some("sk-chat-2")
+        );
+    }
+
+    #[test]
+    fn nobody_gets_a_chat_key_without_a_linked_account_and_a_runtime() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        // Not linked: ana has no Open WebUI account to issue a key for.
+        let dir = ready("chat-keys-unlinked");
+        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        let issued = Rc::new(Cell::new(0));
+        let http = chat_key_webui(Rc::new(Cell::new(200)), issued.clone());
+        run(&dir, &fake(), &http).unwrap();
+        assert_eq!(issued.get(), 0);
+        // Linked, but her agent has no runtime: nothing to post for.
+        let dir = ready("chat-keys-no-runtime");
+        crate::user::link(&dir, "ana", "ana@example.org").unwrap();
+        crate::agent::add(&dir, "bob", &["search".into()], "ana", None).unwrap();
+        run(&dir, &fake(), &http).unwrap();
+        assert_eq!(issued.get(), 0);
+        assert_eq!(Secrets::load(&dir).unwrap().get("WEBUI_CHAT_KEY_ANA"), None);
     }
 
     #[test]

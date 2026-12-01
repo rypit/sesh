@@ -30,7 +30,7 @@
 
 **Primary Dependencies**: one new crate, `jiff` with bundled time-zone data (R8): local times of day across daylight saving, which the gateway can't do today. Licence "Unlicense OR MIT".
 
-**Storage**: seven new tables in the gateway's database (data-model.md); schema step 4. Chat keys in the secret store.
+**Storage**: seven new tables in the gateway's database (data-model.md); schema step 4. Chat keys in `secrets.env`.
 
 **Testing**: gateway unit tests (the scheduler with an injected clock; Open WebUI faked at `webui_chats.rs`; the notifier in memory); a new `schedule_stack` against the real Open WebUI, using `sesh schedule run`; `eval_stack` with `inject-schedule`; the runtime's `node --test` for the budget.
 
@@ -122,8 +122,9 @@ The diagram changes: the gateway now calls Open WebUI.
   model name first.
 - Whether Open WebUI's settings can hide the API-key section from
   people, so that nobody replaces the gateway's key by accident.
-- Where exactly a chat key is kept in the secret store (per owner, as
-  the owner's Google grant is).
+- Settled in T008: a chat key is kept in `secrets.env` and reaches the
+  gateway in its environment, not through the secret store
+  (data-model.md, "Outside the database").
 - The run's step and time limits, and the history budget (R12), are
   settings with first-guess defaults. Tuning them on a real model is out
   of scope (issue #70, afterwards).

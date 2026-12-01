@@ -138,3 +138,34 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+/// A name as part of an environment variable: upper-cased, `-` as `_`
+/// (an agent's or a user's name).
+pub fn env_part(name: &str) -> String {
+    name.to_ascii_uppercase().replace('-', "_")
+}
+
+/// The gateway's environment variable for an agent runtime's API key
+/// (specs/022 research R3): the gateway starts scheduled runs with it.
+pub fn runtime_key_env(agent: &str) -> String {
+    format!("SESH_RUNTIME_KEY_{}", env_part(agent))
+}
+
+/// The gateway's environment variable for a person's Open WebUI chat key
+/// (specs/022, ADR 0029): the gateway posts into that person's chats
+/// with it.
+pub fn chat_key_env(owner: &str) -> String {
+    format!("SESH_CHAT_KEY_{}", env_part(owner))
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn env_names_follow_the_agents_and_the_owners_names() {
+        assert_eq!(env_part("ana-bot"), "ANA_BOT");
+        assert_eq!(runtime_key_env("ana-bot"), "SESH_RUNTIME_KEY_ANA_BOT");
+        assert_eq!(chat_key_env("ana"), "SESH_CHAT_KEY_ANA");
+    }
+}
