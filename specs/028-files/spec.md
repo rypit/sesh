@@ -404,7 +404,7 @@ download it.
   search index (this feature registers files as a kind of thing it
   holds). Finding files is specs/027's tool; this feature adds no
   search of its own.
-- **ADR 0035** will record: files stay in Open WebUI and are reached as
+- **ADR 0036** will record: files stay in Open WebUI and are reached as
   the owner (amends ADR 0029: the per-person key also reaches file
   routes); the relay removes images and adds a files message and
   Open WebUI's own files event (amends ADR 0025); the index and the

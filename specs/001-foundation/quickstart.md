@@ -21,7 +21,10 @@ Expect: Open WebUI at http://127.0.0.1:3000; the admin password is in
 ## With your inference server
 
 ```bash
-sesh init --inference-url http://<server>:<port>/v1 --model <model-name>
+sesh init --inference-url http://<server>:<port>/v1 \
+  --model <chat model> --context <tokens> \
+  --embed-model <embedding model> --embed-dimensions <size> --embed-context <tokens> \
+  --rerank-model <reranking model> --rerank-context <tokens>   # all required since specs/029
 sesh up
 sesh doctor
 tailscale serve --bg 3000

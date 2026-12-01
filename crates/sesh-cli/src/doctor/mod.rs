@@ -140,7 +140,8 @@ pub fn run_with(
         runtime_owners,
         records,
     } = agents;
-    let mut checks = alias_checks(config, secrets, http);
+    let mut checks = vec![inference_setup_check(config)];
+    checks.extend(alias_checks(config, secrets, http));
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
     checks.push(credentials_check(secrets, http));
@@ -417,7 +418,7 @@ mod tests {
         let config = if stub {
             Config::new(crate::init::STUB_URL, "stub-model")
         } else {
-            Config::new("http://srv/v1", "m")
+            Config::new("http://srv/v1", "m").complete()
         };
         let mut s = Secrets::default();
         s.set("WEBUI_ROUTER_KEY", "sk-client");
@@ -1006,6 +1007,28 @@ mod tests {
         assert!(c.detail.contains("3 facts wait"));
         let c = memory_check(&s, &reply(json!({"state": "unavailable", "embed": true})));
         assert_eq!(c.status, Status::Warn);
+    }
+
+    #[test]
+    fn inference_setup_fails_with_what_to_add() {
+        // specs/029 FR-006.
+        let c = inference_setup_check(&Config::new("http://srv/v1", "m"));
+        assert_eq!(c.status, Status::Fail);
+        assert!(
+            c.detail
+                .contains("the embedding model, the reranking model"),
+            "{}",
+            c.detail
+        );
+        let fix = c.fix.unwrap();
+        assert!(
+            fix.contains("sesh-embed = ") && fix.contains("dimensions = "),
+            "{fix}"
+        );
+        let whole = Config::new("http://srv/v1", "m").complete();
+        assert_eq!(inference_setup_check(&whole).status, Status::Pass);
+        let stub = Config::new(crate::init::STUB_URL, "stub-model");
+        assert_eq!(inference_setup_check(&stub).status, Status::Pass);
     }
 
     #[test]

@@ -216,6 +216,8 @@ pub enum Failure {
     NotConfigured,
     /// Refused before anything was sent.
     Refused(&'static str),
+    /// The content can't fit the model's context limit (specs/029).
+    TooLong,
     /// No turn came within the purpose's time.
     Busy,
     /// The router or the model couldn't be reached, or answered an error.
@@ -230,6 +232,7 @@ impl Failure {
         match self {
             Failure::NotConfigured => "not configured".into(),
             Failure::Refused(why) => format!("refused: {why}"),
+            Failure::TooLong => "too long for the model's context limit".into(),
             Failure::Busy => "busy: no turn within its time".into(),
             Failure::Unavailable(why) => format!("unavailable: {why}"),
             Failure::BadReply(why) => format!("bad reply: {why}"),
@@ -243,6 +246,8 @@ pub struct Channel {
     url: String,
     key: Option<String>,
     aliases: Vec<String>,
+    /// Tokens the model behind each alias takes in one call (specs/029).
+    context: std::collections::BTreeMap<String, u32>,
     slots: Semaphore,
     http: reqwest::Client,
 }
@@ -252,6 +257,7 @@ impl Channel {
         Channel {
             url: settings.router_url.trim_end_matches('/').to_string(),
             key: key.filter(|k| !k.is_empty()),
+            context: settings.context.clone(),
             aliases: settings.aliases.clone(),
             slots: Semaphore::new(settings.concurrency.max(1) as usize),
             http: reqwest::Client::builder()
@@ -269,6 +275,36 @@ impl Channel {
     pub fn serves(&self, alias: &str) -> bool {
         self.key.is_some() && self.aliases.iter().any(|a| a == alias)
     }
+
+    /// The context limit of the model behind `alias`, if the operator's
+    /// settings reached the gateway; none sends calls as they are.
+    pub fn limit(&self, alias: &str) -> Option<u32> {
+        self.context.get(alias).copied()
+    }
+}
+
+/// An estimate of the tokens in `bytes` of text: one for every three
+/// bytes, which over-counts for most languages. The gateway never asks a
+/// model to count (specs/029).
+pub fn tokens(bytes: usize) -> usize {
+    bytes / 3 + 1
+}
+
+/// What an image is counted as, in tokens.
+const IMAGE_TOKENS: usize = 512;
+/// The least reply a text call is worth sending for.
+const LEAST_REPLY_TOKENS: usize = 16;
+
+/// `text` cut to at most `bytes`, at a character boundary.
+fn cut(text: &str, bytes: usize) -> &str {
+    if text.len() <= bytes {
+        return text;
+    }
+    let mut end = bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// The line a text purpose's content sits under.
@@ -281,7 +317,9 @@ fn request(
     p: &Purpose,
     owner: &str,
     c: &Content<'_>,
+    limit: Option<u32>,
 ) -> Result<(&'static str, Value, usize, usize), Failure> {
+    let limit = limit.map(|l| l as usize);
     let user = format!("sesh:{}:{owner}", p.name);
     match (p.kind, c) {
         (Kind::Text, Content::Text { text, images }) => {
@@ -311,11 +349,22 @@ fn request(
                     "url": format!("data:{};base64,{}", i.mime, b64.encode(&i.bytes))}}));
             }
             let bytes = text.len() + images.iter().map(|i| i.bytes.len()).sum::<usize>();
+            // The reply's budget is the purpose's, or what the model's
+            // window leaves; content that leaves none isn't sent.
+            let mut reply = (p.max_reply_bytes / 3).max(LEAST_REPLY_TOKENS);
+            if let Some(limit) = limit {
+                let asked = tokens(p.instructions.len() + DATA_LINE.len() + text.len())
+                    + images.len() * IMAGE_TOKENS;
+                if asked + LEAST_REPLY_TOKENS > limit {
+                    return Err(Failure::TooLong);
+                }
+                reply = reply.min(limit - asked);
+            }
             Ok((
                 "/v1/chat/completions",
                 // Never `tools` or `tool_choice`: a call can't act (FR-006).
                 json!({"model": p.alias, "temperature": 0, "stream": false,
-                    "max_tokens": (p.max_reply_bytes / 3).max(16), "user": user,
+                    "max_tokens": reply, "user": user,
                     "messages": [
                         {"role": "system", "content": p.instructions},
                         {"role": "user", "content": parts}]}),
@@ -328,10 +377,14 @@ fn request(
             if texts.is_empty() || bytes > p.max_content_bytes {
                 return Err(Failure::Refused("the content is over the purpose's size"));
             }
+            // A text longer than the model takes is cut: a vector is made
+            // from a passage's start either way.
+            let room = limit.map_or(usize::MAX, |l| l.saturating_sub(1) * 3);
+            let sent: Vec<&str> = texts.iter().map(|t| cut(t, room)).collect();
             Ok((
                 "/v1/embeddings",
-                json!({"model": p.alias, "input": texts, "user": user}),
-                bytes,
+                json!({"model": p.alias, "input": sent, "user": user}),
+                sent.iter().map(|t| t.len()).sum(),
                 0,
             ))
         }
@@ -340,10 +393,20 @@ fn request(
             if passages.is_empty() || bytes > p.max_content_bytes {
                 return Err(Failure::Refused("the content is over the purpose's size"));
             }
+            // Each passage is scored with the question: together they
+            // must fit, so a passage is cut to the room the question leaves.
+            let room = match limit {
+                None => usize::MAX,
+                Some(l) if tokens(query.len()) + LEAST_REPLY_TOKENS > l => {
+                    return Err(Failure::TooLong);
+                }
+                Some(l) => (l - tokens(query.len())) * 3,
+            };
+            let sent: Vec<&str> = passages.iter().map(|t| cut(t, room)).collect();
             Ok((
                 "/v1/rerank",
-                json!({"model": p.alias, "query": query, "documents": passages}),
-                bytes,
+                json!({"model": p.alias, "query": query, "documents": sent}),
+                query.len() + sent.iter().map(|t| t.len()).sum::<usize>(),
                 0,
             ))
         }
@@ -439,7 +502,8 @@ pub async fn call(
     content: Content<'_>,
 ) -> Result<Reply, Failure> {
     let started = Instant::now();
-    let sizes = request(purpose, owner, &content)
+    let limit = gw.channel.limit(purpose.alias);
+    let sizes = request(purpose, owner, &content, limit)
         .map(|(_, _, b, i)| (b, i))
         .unwrap_or((0, 0));
     let result = attempt(gw, purpose, owner, &content).await;
@@ -481,8 +545,8 @@ async fn attempt(
     {
         return Err(Failure::Refused("a call is for one person"));
     }
-    let (route, body, _, _) = request(p, owner, c)?;
     let ch = &gw.channel;
+    let (route, body, _, _) = request(p, owner, c, ch.limit(p.alias))?;
     let Some(key) = ch.key.as_deref().filter(|_| ch.serves(p.alias)) else {
         return Err(Failure::NotConfigured);
     };
@@ -640,7 +704,22 @@ pub(crate) mod tests {
         background: true,
         alias: "sesh-vision",
     };
-    pub static TEST_PURPOSES: &[&Purpose] = &[&BACKGROUND];
+    /// A text purpose with room for long content and a long reply.
+    pub static ROOMY: Purpose = Purpose {
+        name: "test-roomy",
+        version: 1,
+        kind: Kind::Text,
+        instructions: "Say what the content is.",
+        images: true,
+        max_content_bytes: 16 * 1024,
+        max_images: 2,
+        max_image_bytes: 4096,
+        max_reply_bytes: 3000,
+        secs: 5,
+        background: false,
+        alias: "sesh-vision",
+    };
+    pub static TEST_PURPOSES: &[&Purpose] = &[&BACKGROUND, &ROOMY];
     static ROGUE: Purpose = Purpose {
         name: "rogue",
         version: 1,
@@ -727,6 +806,7 @@ pub(crate) mod tests {
         let settings = ChannelSettings {
             router_url: url,
             aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            context: base.channel.context.clone(),
             ..Default::default()
         };
         let gw = Gateway {
@@ -998,6 +1078,125 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(out, Err(Failure::BadReply("not one score per passage")));
+    }
+
+    /// A gateway whose settings say how much each model takes.
+    async fn limited(limits: &[(&str, u32)]) -> (Arc<Gateway>, Arc<Router_>) {
+        let mut base = GatewaySettings::default();
+        for (alias, tokens) in limits {
+            base.channel.context.insert(alias.to_string(), *tokens);
+        }
+        gateway_with(ALL, Some("k"), base).await
+    }
+
+    #[tokio::test]
+    async fn a_text_call_that_cant_fit_its_model_is_refused_as_too_long() {
+        // specs/029 FR-009, FR-010.
+        let (gw, r) = limited(&[("sesh-vision", 600)]).await;
+        let long = "word ".repeat(800);
+        assert_eq!(
+            call(&gw, &ROOMY, "ana", words(&long)).await,
+            Err(Failure::TooLong)
+        );
+        assert!(r.seen.locked().is_empty(), "nothing was sent");
+        let e = gw.audit.entries();
+        assert_eq!(e[0].outcome, "failed");
+        assert_eq!(
+            e[0].reason.as_deref(),
+            Some("too long for the model's context limit")
+        );
+        // Content that fits is sent, with a reply budget of what is left.
+        let fits = "word ".repeat(200);
+        call(&gw, &ROOMY, "ana", words(&fits)).await.unwrap();
+        let sent = r.seen.locked()[0].2.clone();
+        let asked = tokens(ROOMY.instructions.len() + DATA_LINE.len() + fits.len());
+        assert_eq!(sent["max_tokens"], 600 - asked);
+        assert!(
+            600 - asked < ROOMY.max_reply_bytes / 3,
+            "the window caps it"
+        );
+        // An image counts against the window too.
+        let image = [Image {
+            mime: "image/png",
+            bytes: vec![1, 2, 3],
+        }];
+        let with_image = Content::Text {
+            text: &fits,
+            images: &image,
+        };
+        assert_eq!(
+            call(&gw, &ROOMY, "ana", with_image).await,
+            Err(Failure::TooLong)
+        );
+        // A roomier model takes the long content, with the purpose's budget.
+        let (gw, r) = limited(&[("sesh-vision", 32768)]).await;
+        call(&gw, &ROOMY, "ana", words(&long)).await.unwrap();
+        assert_eq!(
+            r.seen.locked()[0].2["max_tokens"],
+            ROOMY.max_reply_bytes / 3
+        );
+        // No limit known: sent as before (FR-012).
+        let (gw, r) = gateway(ALL, Some("k")).await;
+        call(&gw, &ROOMY, "ana", words(&long)).await.unwrap();
+        assert_eq!(
+            r.seen.locked()[0].2["max_tokens"],
+            ROOMY.max_reply_bytes / 3
+        );
+    }
+
+    #[tokio::test]
+    async fn texts_to_embed_and_passages_to_score_are_cut_to_what_the_model_takes() {
+        // specs/029 FR-011.
+        let (gw, r) = limited(&[("sesh-embed", 512), ("sesh-rerank", 512)]).await;
+        // Multi-byte text: the cut is at a character boundary.
+        let long = "ö".repeat(1500);
+        let texts = vec![long.clone(), "short".to_string()];
+        let out = call(&gw, &EMBED_QUERY, "ana", Content::Texts(&texts)).await;
+        assert!(matches!(out, Ok(Reply::Vectors(v)) if v.len() == 2));
+        let sent = r.seen.locked()[0].2["input"].clone();
+        let first = sent[0].as_str().unwrap();
+        assert!(
+            first.len() <= 511 * 3 && first.len() > 1500,
+            "{}",
+            first.len()
+        );
+        assert!(first.chars().all(|c| c == 'ö'));
+        assert_eq!(sent[1], "short");
+        // The audit row counts what was sent.
+        assert_eq!(
+            gw.audit.entries()[0].args_summary["bytes_in"],
+            first.len() + 5
+        );
+        // A passage is cut to the room the question leaves.
+        let passages = vec!["p".repeat(4000), "fits".to_string()];
+        let rank = Content::Rank {
+            query: "when is the timing belt due",
+            passages: &passages,
+        };
+        call(&gw, &RERANK, "ana", rank).await.unwrap();
+        let docs = r.seen.locked()[1].2["documents"].clone();
+        let room = (512 - tokens(27)) * 3;
+        assert_eq!(docs[0].as_str().unwrap().len(), room);
+        assert_eq!(docs[1], "fits");
+        // A question that alone exceeds the limit fails the call.
+        let question = "q ".repeat(1000);
+        let rank = Content::Rank {
+            query: &question,
+            passages: &passages,
+        };
+        assert_eq!(call(&gw, &RERANK, "ana", rank).await, Err(Failure::TooLong));
+        assert_eq!(r.seen.locked().len(), 2, "nothing more was sent");
+        // No limit known: whole texts, as before.
+        let (gw, r) = gateway(ALL, Some("k")).await;
+        call(&gw, &EMBED_QUERY, "ana", Content::Texts(&texts))
+            .await
+            .unwrap();
+        assert_eq!(
+            r.seen.locked()[0].2["input"][0].as_str().unwrap().len(),
+            3000
+        );
+        assert_eq!(cut("añb", 2), "a");
+        assert_eq!(tokens(0), 1);
     }
 
     #[tokio::test]

@@ -7,6 +7,32 @@ pub(super) fn chat_reply(body: &Value) -> Option<&Value> {
     body.pointer("/choices/0/message")
 }
 
+/// specs/029 FR-006: the inference configuration is whole. Read from
+/// `sesh.toml` alone, so it says what to add even while nothing runs.
+pub(super) fn inference_setup_check(config: &Config) -> Check {
+    const ID: &str = "inference-setup";
+    let missing = config.missing_inference();
+    if missing.is_empty() {
+        return Check::pass(
+            ID,
+            "three models, the embedding model's vector size and a context limit for each",
+        );
+    }
+    let list: Vec<&str> = missing.iter().map(|m| m.what).collect();
+    Check::fail(
+        ID,
+        format!("sesh.toml lacks {}", list.join(", ")),
+        format!(
+            "add to sesh.toml, then `sesh up`: {}",
+            crate::config::missing_toml(&missing)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+    )
+}
+
 pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) -> Vec<Check> {
     let url = router_url(config);
     let Some(key) = secrets.get(secrets::WEBUI_ROUTER_KEY) else {

@@ -90,4 +90,4 @@ the bytes in Open WebUI.
 specs/024 (merged) changed `relay.rs`, `calls.rs` and `webui.rs`, added
 the gateway's identity block and the person's memories page, and took
 schema step 6 and ADR 0031. specs/026 (the model channel, ADR 0033) and
-specs/027 (search, ADR 0034, step 7) come first. This feature takes step 8 and ADR 0035.
+specs/027 (search, ADR 0034, step 7) come first. This feature takes step 8 and ADR 0036 (ADR 0035 is specs/029, inference setup, built first).

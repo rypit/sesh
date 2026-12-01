@@ -119,6 +119,21 @@ into the audit log, a log or a status. In stub mode the stub answers
 both aliases. `sesh search status|rebuild|check` is the operator's side;
 `check` runs the fixed question set in `index/fixture/`, which the unit
 tests run too. `search_stack` tests it on the inference stack.
+The inference configuration (feature 029, ADR 0035): a real install is
+whole only with `agent-main`, `sesh-embed` and `sesh-rerank`, the
+embedding model's vector size and a context limit (tokens) for each,
+and for any other chat alias, under `[context]` in `sesh.toml`. The
+operator says them; sesh asks the inference server for none. `Config::missing_inference` is the one
+list of what is lacking: `sesh init` refuses to write an incomplete
+`sesh.toml`, `sesh up` refuses to start one (`up::require_inference`,
+before anything else), and `sesh doctor`'s `inference-setup` fails;
+commands that don't start the stack still load it. Stub mode asks for
+none of it. `sesh up` writes the limits into the gateway's settings
+(`channel.context`), and `model.rs` keeps each call within its model's:
+a text call that can't fit fails as `TooLong` before it is sent, and
+texts to embed or score are cut. A new purpose needs nothing more; a
+new alias the gateway calls needs its limit required in
+`missing_inference`.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and

@@ -121,8 +121,6 @@ mod tests {
         c.aliases.insert("sesh-vision".into(), "small-vlm".into());
         c.aliases.insert("sesh-embed".into(), "embedder".into());
         c.aliases.insert("sesh-rerank".into(), "reranker".into());
-        // An embedding model's size is the operator's to say (specs/027).
-        assert!(c.validate().is_err());
         c.gateway.search.dimensions = Some(1024);
         c.validate().unwrap();
         let y = litellm_config(&c);
