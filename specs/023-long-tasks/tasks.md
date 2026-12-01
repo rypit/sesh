@@ -41,9 +41,9 @@ description: "Task list for feature 023: long tasks"
 ## Phase 4: Slice 2, user stories 2 and 4 (waiting, Activity)
 
 - [x] T018 [US2] Tests first, then waiting on an approval in `crates/sesh-gateway/src/task/mod.rs` (research R6; data-model.md `long_tasks.waiting_for`, `long_tasks.waiting_ref`): a piece that ends with a request pending makes the task `waiting` and posts the card; a decision or an expiry makes it `due` with that outcome as a step; approve runs the call once; the notification "Your agent needs you".
-- [ ] T019 [US2] Tests first, then waiting on a login (research R6): during a piece, `browser.login` with no stored login makes a wait and posts the one-time form into the chat as a card bound to the owner; supplying it makes the task `due`.
-- [ ] T020 [US4] Tests first, then Activity in `crates/sesh-gateway/src/pages/my_schedules.rs` (contracts/pages-and-cli.md): tasks and scheduled runs with their steps, escaped; `cancel_task` withdraws a pending approval and says so in the chat; `delete_task`; another owner's grant, id or agent reaches nothing (negative tests).
-- [ ] T021 [US4] Tests first, then retention (research R11): the gateway's daily task deletes ended tasks and their steps after `retention_days`.
+- [ ] T019 [US2] Put off, not built (spec "Assumptions"): waiting on a login. A password form in the chat needs its own decision; a task that needs a login gets the same refusal as a chat.
+- [x] T020 [US4] Tests first, then Activity in `crates/sesh-gateway/src/pages/my_schedules.rs` (contracts/pages-and-cli.md): tasks and scheduled runs with their steps, escaped; `cancel_task` withdraws a pending approval and says so in the chat; `delete_task`; another owner's grant, id or agent reaches nothing (negative tests).
+- [x] T021 [US4] Tests first, then retention (research R11): the gateway's daily task deletes ended tasks and their steps after `retention_days`.
 - [ ] T022 [US2] `task_stack` gains quickstart steps 4 and 5; `ops_stack` gains a task and its steps through backup and restore.
 - [ ] T023 `docs/architecture/solutions-architecture.md`, `AGENTS.md`, `README.md`; `crates/sesh-cli/tests/principles.rs` if a module map changes.
 - [ ] T024 `make check`; `make images`; `make stack-test` one at a time: `task_stack`, `schedule_stack`, `eval_stack`, `ops_stack`.

@@ -165,6 +165,11 @@ async fn retention(gw: Arc<Gateway>) {
             Ok(0) | Err(_) => {}
             Ok(n) => tracing::info!("schedules: deleted {n} tasks older than {days} days"),
         }
+        // specs/023: ended long tasks and their steps, by their own period.
+        match sesh_gateway::task::prune(&gw, approvals::now()).await {
+            0 => {}
+            n => tracing::info!("tasks: deleted {n} ended tasks and their steps"),
+        }
     }
 }
 

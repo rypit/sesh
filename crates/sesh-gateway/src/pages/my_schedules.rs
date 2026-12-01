@@ -78,7 +78,7 @@ function wire() {
   for (const b of document.querySelectorAll("button[data-act]"))
     b.addEventListener("click", async () => {
       for (const x of document.querySelectorAll("button")) x.disabled = true;
-      const [s, t] = await post("/act", {schedule: b.dataset.id, action: b.dataset.act});
+      const [s, t] = await post("/act", {schedule: b.dataset.id, task: b.dataset.id, action: b.dataset.act});
       document.getElementById("result").textContent = t.message || ("Error " + s);
       load();
     });
@@ -203,6 +203,141 @@ async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
     )
 }
 
+fn step_html(s: &crate::task::store::Step) -> String {
+    let outcome = match s.outcome.as_str() {
+        "pending" => "waiting for you",
+        "approved" => "done, with your approval",
+        "denied" => "you said no",
+        "expired" => "the request expired",
+        "repeated" => "already done, not done again",
+        "error" => "failed",
+        other => other,
+    };
+    // A pending step's summary is only the request's id.
+    let summary = if s.outcome == "pending" || s.summary.is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", escape(&s.summary))
+    };
+    format!(
+        "<li>{}.{}: {outcome}{summary}</li>",
+        escape(&s.connector),
+        escape(&s.method)
+    )
+}
+
+/// One long task as its owner sees it (specs/023 US4). Everything an
+/// agent or a page wrote is escaped; the words around it are the
+/// gateway's.
+async fn task_html(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
+    use crate::task::store::{Of, State as Task};
+    let local = |at: u64| crate::connectors::schedule::local_time(gw, at);
+    let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
+    let state = match (t.state, t.waiting_for.as_str()) {
+        (Task::Due, _) => "In progress".to_string(),
+        (Task::Running, _) => "Working on it now".to_string(),
+        (Task::Waiting, "approval") => format!(
+            "Waiting for your approval since {}. Decide on the card in the chat, or from the notification",
+            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
+        ),
+        (Task::Waiting, _) => "Waiting for you".to_string(),
+        (Task::Done, _) => "Finished".to_string(),
+        (Task::Failed, _) => "Stopped: it failed".to_string(),
+        (Task::Cancelled, _) => match t.ended_by.as_str() {
+            "operator" => "Cancelled by the operator".to_string(),
+            _ => "Cancelled by you".to_string(),
+        },
+        (Task::Expired, _) => "Stopped at its limit".to_string(),
+    };
+    let (headline, _) = crate::task::status(&steps);
+    let list: String = steps.iter().map(step_html).collect();
+    let buttons = if t.state.live() {
+        button("cancel_task", &t.id, "Cancel")
+    } else {
+        button("delete_task", &t.id, "Delete this record")
+    };
+    format!(
+        "<section><h3>{}</h3><p class=note>Asked of {} · started {}</p><div class=req dir=auto>{}</div>\
+<p>{state}. {}.</p><ol>{list}</ol>{buttons}</section>",
+        escape(&t.title),
+        escape(&t.agent),
+        escape(&local(t.created_at)),
+        escape(&t.request),
+        escape(&headline),
+    )
+}
+
+/// The Activity section: the owner's long tasks, newest first, and their
+/// schedules' latest runs, each with its steps.
+async fn activity_html(gw: &Gateway, owner: &str) -> String {
+    use crate::task::store::Of;
+    let mut html = String::from(
+        "<h2>Activity</h2><p class=note>What your agents did while you were away. Steps are kept here for a while after a task ends, and only you can see them.</p>",
+    );
+    let tasks = gw.tasks.list(owner, true).await.unwrap_or_default();
+    for t in tasks.iter().take(20) {
+        html.push_str(&task_html(gw, t).await);
+    }
+    // The latest run of each schedule that recorded steps.
+    let mut runs = String::new();
+    for s in gw.schedules.list(owner, true).await.unwrap_or_default() {
+        for run in gw.schedules.tasks(&s.id, 2).await.unwrap_or_default() {
+            let steps = gw.tasks.steps(Of::Run(&run.id)).await.unwrap_or_default();
+            if steps.is_empty() {
+                continue;
+            }
+            let list: String = steps.iter().map(step_html).collect();
+            runs.push_str(&format!(
+                "<section><h3>{}</h3><p class=note>Scheduled run · {}</p><ol>{list}</ol></section>",
+                escape(&s.name),
+                escape(&crate::connectors::schedule::local_time(gw, run.due_at)),
+            ));
+        }
+    }
+    if tasks.is_empty() && runs.is_empty() {
+        html.push_str("<p>Nothing yet.</p>");
+    }
+    html.push_str(&runs);
+    html
+}
+
+/// `cancel_task` or `delete_task` on one of the owner's long tasks.
+async fn task_act(gw: &Gateway, owner: &str, id: &str, action: &str) -> Response {
+    use crate::task::store::TaskError;
+    let done = match action {
+        "cancel_task" => crate::task::cancel(gw, owner, id, "person")
+            .await
+            .map(|t| (t.agent, "Cancelled. It does nothing more.")),
+        _ => match gw.tasks.get(owner, id).await {
+            Ok(t) => gw
+                .tasks
+                .delete(owner, id)
+                .await
+                .map(|()| (t.agent, "Deleted.")),
+            Err(e) => Err(e),
+        },
+    };
+    match done {
+        Ok((agent, said)) => {
+            audit(
+                gw,
+                &agent,
+                Some("task"),
+                Some(action),
+                "allowed",
+                format!("task {id} {action} by its owner"),
+            )
+            .await;
+            msg(StatusCode::OK, said)
+        }
+        Err(TaskError::NotFound) => msg(StatusCode::NOT_FOUND, "no such task"),
+        Err(TaskError::Unavailable) => {
+            msg(StatusCode::SERVICE_UNAVAILABLE, "Tasks are unavailable.")
+        }
+        Err(_) => msg(StatusCode::CONFLICT, "That can't be done to this task now."),
+    }
+}
+
 /// `POST /schedules/{grant}/state`: the owner's active and paused
 /// schedules, rendered by the gateway.
 pub(super) async fn schedules_state(
@@ -231,6 +366,8 @@ pub(super) async fn schedules_state(
     if list.is_empty() {
         html.push_str("<p>You have no schedules. Ask one of your agents to set one up.</p>");
     }
+    // specs/023: what their agents did while they were away.
+    html.push_str(&activity_html(&gw, &owner).await);
     // The person's own notification settings (FR-025): theirs alone.
     let set = gw
         .schedules
@@ -270,6 +407,10 @@ pub(super) async fn schedules_person_act(
         b["schedule"].as_str().unwrap_or(""),
         b["action"].as_str().unwrap_or(""),
     );
+    // specs/023: the person's own long tasks, by the same grant.
+    if matches!(action, "cancel_task" | "delete_task") {
+        return task_act(&gw, &owner, b["task"].as_str().unwrap_or(""), action).await;
+    }
     let now = approvals::now();
     let done: Result<(Schedule, &str), StoreError> = match action {
         "pause" => gw

@@ -86,13 +86,12 @@ Nothing here was tested on a real model (issue #70).
   (`schedule/run.rs::post_pending` already does this for a run). When
   the request is decided or expires, `approvals` already produces a
   notice; the same event marks the task due.
-- **Login**: `browser.login` today fails with "no login is stored for
-  <site>". During a piece it instead makes a wait: the gateway issues
-  the one-time login form (`sesh browser login`'s form route) and posts
-  it into the chat as a card. Supplying the login marks the task due.
-- **Rationale**: FR-014 to FR-016. Both reuse routes that exist.
-- **To verify in the build**: that the form route can be bound to the
-  owner's chat account as a card is (specs/015 `cards.rs`).
+- **Login**: put off. `browser.login` fails with "no login is stored
+  for <site>", in a task as in a chat. Making a task wait would mean
+  the gateway posting a one-time password form into the chat, inside
+  Open WebUI's page. That is a new place for a secret to be typed and
+  needs its own decision (constitution III).
+- **Rationale**: FR-014, FR-015. The approval wait reuses what exists.
 
 ## R7. "Confirmed"
 

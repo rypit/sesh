@@ -94,9 +94,9 @@ and rings the person's phone. The task waits. An hour later the person
 approves on the card. The gateway resumes the task; the agent finishes
 the booking and the result is posted.
 
-The same happens when a site needs the person to sign in: the task
-waits, the person is asked in the chat, and the task resumes when the
-login has been supplied.
+A site that needs a login the person hasn't stored doesn't make a task
+wait yet: the agent gets the same refusal as in a chat, and the task's
+result says a login is needed (see "Assumptions").
 
 **Why this priority**: The errands that need a long task are the ones
 that change something, and a change needs the person. Without waiting
@@ -205,8 +205,8 @@ open it with another person's grant and see none of them.
    **Then** each task shows its request, agent, status, when it started
    and its steps so far.
 2. **Given** a task is waiting on the person, **When** they open
-   Activity, **Then** it says what it waits for and since when, and they
-   can decide there.
+   Activity, **Then** it says what it waits for and since when, and
+   where to decide.
 3. **Given** a task is running or waiting, **When** the person cancels
    it, **Then** no further piece starts, a pending approval it asked for
    is withdrawn, and the chat says the person cancelled it.
@@ -339,8 +339,9 @@ health check warn about a task that has been running past its limit.
 - **FR-015**: When the person decides, or the request expires, the
   gateway MUST resume the task with that outcome. Approve runs the
   stored call once, as today.
-- **FR-016**: When a task needs a site login the person hasn't supplied,
-  it MUST wait in the same way, and resume once the login is supplied.
+- **FR-016**: (Put off.) A task that needs a site login the person
+  hasn't stored doesn't wait for one: the call is refused as in a chat,
+  and the result says so.
 - **FR-017**: Waiting and running tasks MUST survive a restart of the
   gateway and of the runtime.
 
@@ -375,7 +376,8 @@ health check warn about a task that has been running past its limit.
   from specs/022, listing their tasks and scheduled runs: the request,
   the agent, the status, the times and the steps so far.
 - **FR-026**: A waiting task MUST show what it waits for and since when,
-  and let the person decide there.
+  and say where the person decides (the card in the chat, or the
+  notification).
 - **FR-027**: The person MUST be able to cancel a running or waiting
   task from Activity. Cancelling starts no further piece, withdraws an
   approval the task is waiting on, and is said in the chat.
@@ -470,6 +472,12 @@ health check warn about a task that has been running past its limit.
   steps are recorded in the same way.
 - The agent can't cancel a task and can't change its request. It can
   report that the task is finished or can't be finished, which ends it.
+- Waiting for a site login is put off. Asking for a login in the chat
+  means a password form inside Open WebUI's page, which needs its own
+  decision (constitution III); today the operator stores a login with
+  `sesh browser login`.
+- Activity doesn't decide an approval itself: the card in the chat and
+  the notification's page already do, each bound to the person.
 - Files a task produces (a document, a spreadsheet) are a separate gap
   (issue #68, gap 5) and out of scope. A task's result is text.
 - Paying is out of scope: a purchase is still a gated form submit in the

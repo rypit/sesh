@@ -619,6 +619,13 @@ pub async fn tick(gw: &Gateway, now: u64) -> usize {
     pieces
 }
 
+/// Deletes tasks that ended more than the retention period before `now`,
+/// with their steps (FR-030). Returns how many.
+pub async fn prune(gw: &Gateway, now: u64) -> usize {
+    let keep = u64::from(gw.settings.tasks.retention_days) * 86_400;
+    gw.tasks.prune(now.saturating_sub(keep)).await.unwrap_or(0)
+}
+
 /// Posts every task result still waiting, the oldest first, into the
 /// chat the task was started in (FR-018). A result that can't be posted
 /// stays where it is. Returns how many were posted.

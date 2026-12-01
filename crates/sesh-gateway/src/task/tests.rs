@@ -815,3 +815,137 @@ async fn a_piece_in_progress_when_its_task_is_cancelled_changes_nothing_afterwar
     assert_eq!((t.state, t.ended_by.as_str()), (State::Cancelled, "person"));
     assert_eq!(tick(&w.gw, now()).await.pieces, 0);
 }
+
+// ---- Activity, on the person's own page (T020) ----
+
+#[tokio::test]
+async fn a_person_sees_what_their_agents_did_and_stops_a_task_from_their_page() {
+    // specs/023 US4; FR-025 to FR-028, SC-008, SC-009.
+    use crate::schedule::tests::serve_pages;
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    let read = Step {
+        long_task: Some(id.clone()),
+        piece: 1,
+        summary: "<b>Nordline</b> 240 kr & more".into(),
+        ..step("search", "web", "read", "ok", false)
+    };
+    w.gw.tasks.add_step(&read).await.unwrap();
+    // What the call handler records when the gate asks.
+    let pending = Step {
+        long_task: Some(id.clone()),
+        piece: 1,
+        summary: "request act-req".into(),
+        ..step("testgate", "act", "change", "pending", false)
+    };
+    w.gw.tasks.add_step(&pending).await.unwrap();
+    asks_during_the_piece(&w, "act-req");
+    tick(&w.gw, now()).await;
+    let (grant, secret) = w.gw.schedules.grant("ana", now()).await.unwrap();
+    let (bens, bens_secret) = w.gw.schedules.grant("ben", now()).await.unwrap();
+    let url = serve_pages(&w).await;
+    let http = reqwest::Client::new();
+    let post = |path: String, body: Value| {
+        let r = http.post(format!("{url}{path}")).json(&body).send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    let state = |g: &str, s: &str| post(format!("/schedules/{g}/state"), json!({"secret": s}));
+    let (s, v) = state(&grant, &secret).await;
+    assert_eq!(s, 200);
+    let html = v["html"].as_str().unwrap();
+    for want in [
+        "<h2>Activity</h2>",
+        "Crossings",
+        "Compare Friday&#39;s crossings",
+        "Asked of anabot",
+        "Waiting for your approval since",
+        "Prepared.",
+        "search.web: ok",
+        // A step's text is content: shown, and only as text.
+        "&lt;b&gt;Nordline&lt;/b&gt; 240 kr &amp; more",
+        "testgate.act: waiting for you",
+        "data-act=cancel_task",
+    ] {
+        assert!(html.contains(want), "Activity shows {want:?}: {html}");
+    }
+    assert!(!html.contains("<b>Nordline"), "{html}");
+    assert!(
+        !html.contains("data-act=delete_task"),
+        "a task in progress isn't deleted"
+    );
+    // Ben's page shows none of it, and his grant can't touch it.
+    let (_, v) = state(&bens, &bens_secret).await;
+    let theirs = v["html"].as_str().unwrap();
+    assert!(
+        !theirs.contains("Crossings") && !theirs.contains("Nordline"),
+        "{theirs}"
+    );
+    let act = |g: &str, s: &str, action: &str| {
+        post(
+            format!("/schedules/{g}/act"),
+            json!({"secret": s, "task": id, "action": action}),
+        )
+    };
+    assert_eq!(act(&bens, &bens_secret, "cancel_task").await.0, 404);
+    assert_eq!(act(&grant, "wrong", "cancel_task").await.0, 403);
+    assert_eq!(
+        act(&grant, &secret, "delete_task").await.0,
+        409,
+        "still in progress"
+    );
+    // Ana cancels it: withdrawn, said in the chat, audited as hers.
+    let (s, v) = act(&grant, &secret, "cancel_task").await;
+    assert_eq!(
+        (s, v["message"].as_str()),
+        (200, Some("Cancelled. It does nothing more.")),
+        "{v}"
+    );
+    assert_eq!(
+        w.gw.approvals.get("act-req").await.unwrap().unwrap().state,
+        "denied"
+    );
+    tick(&w.gw, now()).await;
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(last.contains("Stopped: you cancelled it"), "{last}");
+    let e = w.gw.audit.entries();
+    assert!(
+        e.iter().any(|x| x.connector.as_deref() == Some("task")
+            && x.method.as_deref() == Some("cancel_task")
+            && x.reason
+                .as_deref()
+                .is_some_and(|r| r.contains("by its owner"))),
+        "{e:?}"
+    );
+    // Ended: its record can be deleted, steps and all.
+    let (_, v) = state(&grant, &secret).await;
+    assert!(v["html"].as_str().unwrap().contains("data-act=delete_task"));
+    let (s, _) = act(&grant, &secret, "delete_task").await;
+    assert_eq!(s, 200);
+    assert!(w.gw.tasks.get("ana", &id).await.is_err());
+    assert!(w.gw.tasks.steps(Of::Task(&id)).await.unwrap().is_empty());
+    let (_, v) = state(&grant, &secret).await;
+    assert!(!v["html"].as_str().unwrap().contains("Crossings"));
+}
+
+#[tokio::test]
+async fn ended_tasks_and_their_steps_are_deleted_after_the_retention_period() {
+    // FR-030, research R11.
+    let w = world().await;
+    let (id, _) = started(&w).await;
+    tick(&w.gw, now()).await;
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert!(t.posted_at.is_some());
+    assert_eq!(super::prune(&w.gw, now()).await, 0, "inside 30 days");
+    assert_eq!(super::prune(&w.gw, now() + 31 * 86_400).await, 1);
+    assert!(w.gw.tasks.get("ana", &id).await.is_err());
+}
