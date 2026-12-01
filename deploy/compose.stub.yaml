@@ -30,7 +30,7 @@ services:
       retries: 20
     restart: unless-stopped
   litellm:
-    networks: [litellm-db, models, litellm-edge, stub]
+    networks: [litellm-db, models, gateway-model, litellm-edge, stub]
   # Fetch errors are logged only at debug level. (Fetching the fake
   # publisher's private address is a relaxation: compose.relax.yaml.)
   miniflux:
@@ -39,7 +39,7 @@ services:
   # The gateway reaches the stub's fakes. (Its test connectors are a
   # relaxation: compose.relax.yaml.)
   gateway:
-    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-edge, stub]
+    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-model, gateway-edge, stub]
 
 # Development and CI only (specs/008 research.md R6).
 networks:

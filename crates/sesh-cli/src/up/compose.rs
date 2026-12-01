@@ -275,10 +275,26 @@ pub fn real_embed() -> bool {
     std::env::var("SESH_REAL_EMBED").is_ok_and(|v| v == "1")
 }
 
+/// The gateway's model channel's aliases as the router serves them
+/// (specs/026): `sesh.toml`'s, `sesh-vision`, and in a test stack those the
+/// inference stack serves (specs/025).
+pub fn channel_aliases(config: &Config) -> Result<Vec<String>> {
+    let mut out: Vec<String> = config.channel_aliases().into_keys().collect();
+    for m in crate::inference_stack::selected(config)? {
+        if sesh_core::is_channel_alias(m.alias) && !out.iter().any(|a| a == m.alias) {
+            out.push(m.alias.to_string());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// The gateway's settings as it should run them: in stub mode every
 /// upstream is the stub's fakes, so nothing reaches the internet.
 pub fn effective_gateway(config: &Config) -> GatewaySettings {
     let mut g = config.gateway.clone();
+    // Which channel aliases the router serves (specs/026).
+    g.channel.aliases = channel_aliases(config).unwrap_or_default();
     if is_stub(config) {
         for u in [
             &mut g.upstreams.searxng,

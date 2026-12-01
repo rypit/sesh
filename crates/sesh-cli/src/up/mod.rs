@@ -536,7 +536,9 @@ impl<'a> Up<'a> {
     /// The aliases a client key may use, the router's URL and its master key.
     fn router(&self) -> (Vec<String>, String, String) {
         (
-            self.config.aliases.keys().cloned().collect(),
+            // Chat aliases only: the `sesh-` ones are the gateway's own
+            // (specs/026 research R2).
+            self.config.chat_aliases(),
             router_url(&self.config),
             self.secrets
                 .get("LITELLM_MASTER_KEY")
@@ -546,10 +548,27 @@ impl<'a> Up<'a> {
     }
 
     /// Open WebUI's key, and the one `sesh eval` uses (specs/003 research
-    /// R9): both limited to the aliases, never printed.
+    /// R9): both limited to the aliases, never printed. And the gateway's
+    /// own, for its model channel (specs/026): limited to the `sesh-`
+    /// aliases, which no other key reaches.
     fn router_keys(&mut self) -> Result<()> {
         let (aliases, url, master) = self.router();
         let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        let channel = compose::channel_aliases(&self.config)?;
+        let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
+        match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
+            None => {
+                let key = create_client_key(self.http, &url, &master, "sesh-gateway", &channel)?;
+                self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
+                self.secrets.save(self.dir)?;
+                // The key reaches the gateway through its environment.
+                self.compose.up(&["gateway"])?;
+                self.report.push(
+                    "created the gateway's router key (limited to its own sesh- aliases)".into(),
+                );
+            }
+            Some(key) => update_client_key(self.http, &url, &master, key, &channel)?,
+        }
         for (name, label, who) in [
             (secrets::WEBUI_ROUTER_KEY, "open-webui", "Open WebUI's"),
             (secrets::EVAL_ROUTER_KEY, "sesh-eval", "the eval's"),
@@ -1507,7 +1526,14 @@ mod tests {
                 return r;
             }
             if url.ends_with("/key/generate") {
-                assert_eq!(body.unwrap()["models"], json!(["agent-main"]));
+                // specs/026: the gateway's own key is for the sesh- aliases
+                // only; every client key for the chat aliases only.
+                let body = body.unwrap();
+                if body["key_alias"] == "sesh-gateway" {
+                    assert_eq!(body["models"], json!(["sesh-vision"]));
+                } else {
+                    assert_eq!(body["models"], json!(["agent-main"]));
+                }
                 (200, json!({"key": "sk-client"}))
             } else if url.ends_with("/api/v1/auths/signin") {
                 (200, json!({"token": "webui-admin"}))
@@ -1967,6 +1993,8 @@ mod tests {
                 "reload postgres",
                 "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux gateway executor-alice stub-llm",
                 "restart gateway",
+                // specs/026: the gateway gets its own router key.
+                "up gateway",
                 "up open-webui"
             ]
         );
@@ -2680,5 +2708,59 @@ mod tests {
             agent_listen(&runtime_agents()),
             vec!["gateway-agent-house".to_string()]
         );
+    }
+
+    #[test]
+    fn the_gateway_gets_its_own_router_key_for_its_own_aliases_only() {
+        // specs/026 FR-009, research R1 and R2.
+        let dir = ready("channel-key");
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let seen2 = seen.clone();
+        let http = FakeHttp::new(move |_, url, body| {
+            if let Some(r) = crate::infisical::tests::reply(url) {
+                return r;
+            }
+            if url.ends_with("/key/generate") {
+                let b = body.unwrap();
+                seen2.borrow_mut().push((
+                    b["key_alias"].as_str().unwrap().to_string(),
+                    b["models"].clone(),
+                ));
+                let key = format!("sk-{}", b["key_alias"].as_str().unwrap());
+                (200, json!({"key": key}))
+            } else if url.ends_with("/api/v1/auths/signin") {
+                (200, json!({"token": "webui-admin"}))
+            } else if url.contains("/api/v1/users/") {
+                (200, json!({"total": 0, "users": []}))
+            } else {
+                (200, json!({}))
+            }
+        });
+        let compose = fake();
+        run(&dir, &compose, &http).unwrap();
+        let seen = seen.borrow();
+        let models = |alias: &str| {
+            seen.iter()
+                .find(|(a, _)| a == alias)
+                .unwrap_or_else(|| panic!("no key for {alias}: {seen:?}"))
+                .1
+                .clone()
+        };
+        assert_eq!(models("sesh-gateway"), json!(["sesh-vision"]));
+        assert_eq!(models("open-webui"), json!(["agent-main"]));
+        assert_eq!(models("sesh-eval"), json!(["agent-main"]));
+        assert_eq!(
+            Secrets::load(&dir).unwrap().get("GATEWAY_ROUTER_KEY"),
+            Some("sk-sesh-gateway")
+        );
+        // The gateway's settings name the aliases it may ask for.
+        let gw: sesh_core::GatewaySettings = toml::from_str(
+            &std::fs::read_to_string(crate::agent::gateway_dir(&dir).join("gateway.toml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(gw.channel.aliases, ["sesh-vision"]);
+        assert!(COMPOSE_YAML.contains("SESH_ROUTER_KEY: ${GATEWAY_ROUTER_KEY:-}"));
+        let row = secrets::secret("GATEWAY_ROUTER_KEY").unwrap();
+        assert_eq!(row.readers, ["gateway"]);
     }
 }

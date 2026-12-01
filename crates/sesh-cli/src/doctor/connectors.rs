@@ -55,7 +55,9 @@ pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) 
     };
     let mut answers = Vec::new();
     let mut tools = Vec::new();
-    for alias in config.aliases.keys() {
+    // Chat aliases only: the gateway's own (specs/026) are checked by
+    // `model-channel`.
+    for alias in &config.chat_aliases() {
         if !listed.contains(alias) {
             answers.push(format!("{alias}: not listed by the router"));
             continue;

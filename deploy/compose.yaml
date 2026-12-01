@@ -118,9 +118,10 @@ services:
       - "127.0.0.1:${SESH_ROUTER_PORT:-4000}:4000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Its database; `models` for Open WebUI; its edge for its port and the
+    # Its database; `models` for Open WebUI; `gateway-model` for the
+    # gateway's model channel (specs/026); its edge for its port and the
     # inference server (specs/008).
-    networks: [litellm-db, models, litellm-edge]
+    networks: [litellm-db, models, gateway-model, litellm-edge]
     read_only: true
     tmpfs: [/tmp, /root/.cache]
     cap_drop: [ALL]
@@ -249,6 +250,9 @@ services:
       # enforces owners itself.
       SESH_MINIFLUX_USER: sesh-gateway
       SESH_MINIFLUX_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
+      # Its own router key, for its model channel (specs/026, ADR 0033):
+      # limited to the sesh- aliases. Set by `sesh up`.
+      SESH_ROUTER_KEY: ${GATEWAY_ROUTER_KEY:-}
       # Checks Open WebUI's signed user header (specs/010 R2).
       SESH_WEBUI_JWT_SECRET: ${WEBUI_JWT_SECRET:-}
     volumes:
@@ -264,7 +268,7 @@ services:
     # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
     # networks, and its edge for its ports and Google, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
-    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-edge]
+    networks: [gateway-db, secrets, notify, chat, embed, search, docs, feeds, gateway-model, gateway-edge]
     mem_limit: 512m
     pids_limit: 512
     read_only: true
@@ -502,6 +506,8 @@ networks:
     internal: true
   # One link each.
   models:
+    internal: true
+  gateway-model:
     internal: true
   secrets:
     internal: true
