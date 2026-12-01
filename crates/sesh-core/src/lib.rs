@@ -866,8 +866,8 @@ pub struct TaskSettings {
     pub piece_secs: u64,
     /// Times a failed piece is tried again before the task fails.
     pub retry: u32,
-    /// Days an ended task and its steps are kept; 0 deletes them once
-    /// the result is posted.
+    /// Days an ended task and its steps are kept; with 0 they go at the
+    /// gateway's next daily pass after the result is posted.
     pub retention_days: u32,
 }
 

@@ -149,5 +149,5 @@ Nothing here was tested on a real model (issue #70).
 - A small model may never call `task.checkpoint`, so tasks end after one
   piece. This is safe, and its usefulness is a question for issue #70.
 - Steps hold content. If the household would rather not keep it, the
-  retention can be set to 0 days after ending (steps deleted when the
-  result is posted), at the cost of an empty Activity history.
+  retention can be set to 0 days (an ended task and its steps go at the
+  gateway's next daily pass), at the cost of an empty Activity history.
