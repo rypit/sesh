@@ -175,6 +175,8 @@ pub fn add(
         connectors: connectors.to_vec(),
         runtime: runtime.map(str::to_string),
         owner: owner.to_string(),
+        display_name: None,
+        persona: None,
     });
     std::fs::create_dir_all(gateway_dir(dir))?;
     file.save(&gateway_dir(dir))?;

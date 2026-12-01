@@ -121,6 +121,8 @@ async fn world() -> World {
         token_sha256: sesh_core::token_hash(&format!("tok-{n}")),
         connectors: vec!["schedule".into(), "testgate".into()],
         runtime: Some("agents-sdk".into()),
+        display_name: None,
+        persona: None,
     };
     // anabot also has a browser, so it can watch a page.
     let mut ana = agent("anabot", "ana");
@@ -133,6 +135,10 @@ async fn world() -> World {
         topic: format!("{n}-topic"),
         email: None,
         webui_id: Some(format!("id-{n}")),
+        home: None,
+        language: None,
+        units: None,
+        dates: None,
     };
     gw.users = crate::Users::fixed(sesh_core::UsersFile {
         users: vec![user("ana"), user("ben")],
@@ -281,6 +287,8 @@ async fn a_proposal_that_cant_stand_never_reaches_the_person() {
             token_sha256: "0".repeat(64),
             connectors: vec!["schedule".into()],
             runtime: Some("agents-sdk".into()),
+            display_name: None,
+            persona: None,
         }],
     });
     let unlinked = World {

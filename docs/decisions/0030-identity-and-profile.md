@@ -1,6 +1,6 @@
 # 0030. The gateway tells each agent who it is; a profile of the person reaches every turn as untrusted notes
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-01
 - **Feature**: specs/023-identity-and-memory
 - **Supersedes / Amends**: ADR 0015 (recall also returns a profile; an agent may mark a fact for it); ADR 0022 (an agent's name is split into an id and a display name); ADR 0027 (the runtime's call before a turn fetches the profile too)

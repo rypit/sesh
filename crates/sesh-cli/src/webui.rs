@@ -659,6 +659,10 @@ mod tests {
             topic: format!("t-{name}"),
             email: email.map(String::from),
             webui_id: None,
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
         }
     }
 
@@ -714,6 +718,8 @@ mod tests {
             connectors: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
+            display_name: None,
+            persona: None,
         };
         let agents = AgentsFile {
             agents: vec![

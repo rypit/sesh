@@ -181,6 +181,8 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
             token_sha256: token_hash(token),
             connectors: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
             runtime: None,
+            display_name: None,
+            persona: None,
         }],
     }
     .save(&gdir)?;
@@ -190,6 +192,10 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
             topic: EVAL_TOPIC.into(),
             email: None,
             webui_id: None,
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
         }],
     }
     .save(&gdir)?;

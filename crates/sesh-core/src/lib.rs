@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub mod identity;
 pub mod layout;
 pub mod util;
 
@@ -16,8 +17,10 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// (specs/017 research.md R6, ADR 0024). Step N is
 /// `deploy/postgres/steps/N.sql`; `gateway.sql` always makes the newest
 /// schema. 2: the audit's `dropped` outcome (specs/018, ADR 0025). 3:
-/// audit retention, `audit_prune()` (specs/020, ADR 0026).
-pub const SCHEMA_VERSION: u32 = 4;
+/// audit retention, `audit_prune()` (specs/020, ADR 0026). 4: schedules
+/// (specs/022, ADR 0029). 5: a fact's profile mark and a grant's page
+/// (specs/023, ADR 0030).
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -38,7 +41,102 @@ pub struct Agent {
     /// for an identity only (tests, the eval). The gateway ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// The name the model and the person see (specs/023, ADR 0030); unset
+    /// means `sesh`. Only shown: nothing looks an agent up by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// The operator's line on the agent's role and manner (specs/023);
+    /// unset means [`identity::default_persona`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
 }
+
+impl Agent {
+    /// The name to show for this agent: its display name, or `sesh`
+    /// (specs/023 FR-002). Never an identifier.
+    pub fn shown(&self) -> &str {
+        self.display_name
+            .as_deref()
+            .unwrap_or(identity::DEFAULT_DISPLAY_NAME)
+    }
+
+    /// Why this agent's display name or persona breaks its rule
+    /// (specs/023 data-model.md), if either does.
+    pub fn validate_identity(&self, limits: &IdentitySettings) -> Result<()> {
+        if let Some(n) = &self.display_name {
+            let len = n.chars().count();
+            if len == 0 || len > limits.display_name_max_chars || !one_line(n) || n.trim() != n {
+                bail!(
+                    "agent {}'s display name must be 1-{} characters on one line, with no control characters or spaces around it",
+                    self.name,
+                    limits.display_name_max_chars
+                );
+            }
+        }
+        if let Some(p) = &self.persona {
+            let len = p.chars().count();
+            if len == 0
+                || len > limits.persona_max_chars
+                || p.chars().any(|c| c.is_control() && c != '\n')
+                || p.trim().is_empty()
+            {
+                bail!(
+                    "agent {}'s persona must be 1-{} characters, with no control characters",
+                    self.name,
+                    limits.persona_max_chars
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Text on one line with no control characters.
+fn one_line(s: &str) -> bool {
+    !s.chars().any(char::is_control)
+}
+
+/// The units a user's agents use (specs/023 data-model.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    #[default]
+    Metric,
+    Imperial,
+}
+
+impl Units {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Units::Metric => "metric",
+            Units::Imperial => "imperial",
+        }
+    }
+}
+
+/// The order a user's agents write dates in (specs/023 data-model.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dates {
+    #[default]
+    Dmy,
+    Mdy,
+    Ymd,
+}
+
+impl Dates {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Dates::Dmy => "dmy",
+            Dates::Mdy => "mdy",
+            Dates::Ymd => "ymd",
+        }
+    }
+}
+
+/// The most characters of a user's home place and reply language.
+pub const HOME_MAX_CHARS: usize = 80;
+pub const LANGUAGE_MAX_CHARS: usize = 40;
 
 pub const USERS_FILE: &str = "users.toml";
 
@@ -55,6 +153,16 @@ pub struct User {
     /// That account's id, written only by `sesh up` when it finds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webui_id: Option<String>,
+    /// Where "near me" is, as the operator wrote it (specs/023).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    /// The language their agents reply in; unset means the one they write in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<Units>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dates: Option<Dates>,
 }
 
 /// An email as a link stores it: trimmed and lower-cased, or `None` when
@@ -136,6 +244,20 @@ impl UsersFile {
                 }
                 if !ids.insert(id) {
                     bail!("two users are linked to one Open WebUI account");
+                }
+            }
+            for (what, value, max) in [
+                ("home place", &u.home, HOME_MAX_CHARS),
+                ("language", &u.language, LANGUAGE_MAX_CHARS),
+            ] {
+                if let Some(v) = value {
+                    let len = v.chars().count();
+                    if len == 0 || len > max || !one_line(v) || v.trim() != v {
+                        bail!(
+                            "user {}'s {what} must be 1-{max} characters on one line, with no control characters or spaces around it",
+                            u.name
+                        );
+                    }
                 }
             }
             if !valid_user_name(&u.name) {
@@ -385,6 +507,10 @@ mod tests {
             topic: format!("sesh-{name}-01"),
             email: None,
             webui_id: None,
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
         }
     }
 
@@ -470,6 +596,8 @@ mod tests {
             token_sha256: token_hash(&format!("tok-{name}")),
             connectors: vec!["search".into()],
             runtime: None,
+            display_name: None,
+            persona: None,
         }
     }
 
@@ -639,7 +767,6 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
-        assert_eq!(SCHEMA_VERSION, 4);
     }
 
     #[test]
@@ -779,6 +906,9 @@ pub struct GatewaySettings {
     /// day (specs/022 research R8). Unset means UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
+    /// Limits on an agent's display name and persona (specs/023).
+    #[serde(default)]
+    pub identity: IdentitySettings,
 }
 
 /// Schedules' limits (specs/022 data-model.md, "Outside the database").
@@ -891,6 +1021,9 @@ pub struct MemorySettings {
     pub min_similarity: f64,
     /// Meaning matches more than this below the best one are dropped.
     pub similarity_margin: f64,
+    /// The most facts and characters of one owner's profile (specs/023).
+    pub profile_max_facts: u32,
+    pub profile_max_chars: usize,
 }
 
 impl Default for MemorySettings {
@@ -902,6 +1035,26 @@ impl Default for MemorySettings {
             dedup_similarity: 0.92,
             min_similarity: 0.75,
             similarity_margin: 0.05,
+            profile_max_facts: 20,
+            profile_max_chars: 2000,
+        }
+    }
+}
+
+/// The limits on what the operator may say of an agent (specs/023
+/// data-model.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct IdentitySettings {
+    pub persona_max_chars: usize,
+    pub display_name_max_chars: usize,
+}
+
+impl Default for IdentitySettings {
+    fn default() -> Self {
+        IdentitySettings {
+            persona_max_chars: 500,
+            display_name_max_chars: 32,
         }
     }
 }
@@ -1127,6 +1280,7 @@ impl Default for GatewaySettings {
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
             time_zone: None,
+            identity: IdentitySettings::default(),
         }
     }
 }
@@ -1220,6 +1374,20 @@ impl GatewaySettings {
                 bail!("gateway.schedules.{name} must be an http(s) URL");
             }
         }
+        let i = &self.identity;
+        if !(1..=2000).contains(&i.persona_max_chars) {
+            bail!("gateway.identity.persona_max_chars must be 1-2000");
+        }
+        if !(1..=64).contains(&i.display_name_max_chars) {
+            bail!("gateway.identity.display_name_max_chars must be 1-64");
+        }
+        let m = &self.memory;
+        if !(1..=100).contains(&m.profile_max_facts) {
+            bail!("gateway.memory.profile_max_facts must be 1-100");
+        }
+        if !(100..=10_000).contains(&m.profile_max_chars) {
+            bail!("gateway.memory.profile_max_chars must be 100-10000");
+        }
         if let Some(z) = &self.time_zone
             && jiff::tz::TimeZone::get(z).is_err()
         {
@@ -1228,5 +1396,199 @@ impl GatewaySettings {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn agent(text: &str) -> Agent {
+        let f: AgentsFile = toml::from_str(text).unwrap();
+        f.agents[0].clone()
+    }
+
+    const OLD_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nconnectors = [\"mail\"]\nowner = \"ana\"\n";
+
+    #[test]
+    fn identity_and_profile_settings_default_and_validate() {
+        // specs/023 data-model.md, "Gateway settings".
+        let s = GatewaySettings::default();
+        assert_eq!(
+            (
+                s.identity.persona_max_chars,
+                s.identity.display_name_max_chars
+            ),
+            (500, 32)
+        );
+        assert_eq!(
+            (s.memory.profile_max_facts, s.memory.profile_max_chars),
+            (20, 2000)
+        );
+        assert!(s.validate().is_ok());
+        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(
+            old.identity,
+            IdentitySettings::default(),
+            "older files load"
+        );
+        let with = |f: fn(&mut GatewaySettings)| {
+            let mut g = GatewaySettings::default();
+            f(&mut g);
+            g
+        };
+        for bad in [
+            with(|g| g.identity.persona_max_chars = 0),
+            with(|g| g.identity.persona_max_chars = 2001),
+            with(|g| g.identity.display_name_max_chars = 0),
+            with(|g| g.identity.display_name_max_chars = 65),
+            with(|g| g.memory.profile_max_facts = 0),
+            with(|g| g.memory.profile_max_facts = 101),
+            with(|g| g.memory.profile_max_chars = 99),
+        ] {
+            assert!(
+                bad.validate().is_err(),
+                "{:?} {:?}",
+                bad.identity,
+                bad.memory
+            );
+        }
+        assert_eq!(SCHEMA_VERSION, 5);
+    }
+
+    #[test]
+    fn an_agent_from_before_the_split_loads_and_shows_as_sesh() {
+        // FR-035, FR-002.
+        let a = agent(OLD_AGENT);
+        assert_eq!((a.display_name.clone(), a.persona.clone()), (None, None));
+        assert_eq!(a.shown(), "sesh");
+        assert!(a.validate_identity(&IdentitySettings::default()).is_ok());
+        // Unset fields stay out of the file.
+        let f = AgentsFile { agents: vec![a] };
+        let text = toml::to_string_pretty(&f).unwrap();
+        assert!(!text.contains("display_name") && !text.contains("persona"));
+    }
+
+    #[test]
+    fn a_display_name_is_shown_as_written_and_held_to_its_rule() {
+        let limits = IdentitySettings::default();
+        let named = |n: &str| Agent {
+            display_name: Some(n.into()),
+            ..agent(OLD_AGENT)
+        };
+        assert_eq!(named("max").shown(), "max");
+        assert_eq!(named("Sesh").shown(), "Sesh", "stored as written");
+        assert!(named(&"m".repeat(32)).validate_identity(&limits).is_ok());
+        assert!(named("Måns Ø").validate_identity(&limits).is_ok());
+        for bad in [
+            "",
+            &"m".repeat(33),
+            "two\nlines",
+            "tab\there",
+            " padded",
+            "bell\u{7}",
+        ] {
+            let e = named(bad)
+                .validate_identity(&limits)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("ana-main") && e.contains("1-32 characters on one line"),
+                "{bad:?}: {e}"
+            );
+        }
+        // The name round-trips through the file.
+        let f = AgentsFile {
+            agents: vec![named("max")],
+        };
+        let back = AgentsFile::parse(&toml::to_string_pretty(&f).unwrap()).unwrap();
+        assert_eq!(back.agents[0].shown(), "max");
+    }
+
+    #[test]
+    fn a_persona_is_held_to_its_rule() {
+        let limits = IdentitySettings::default();
+        let with = |p: &str| Agent {
+            persona: Some(p.into()),
+            ..agent(OLD_AGENT)
+        };
+        assert!(
+            with("Dry humour.\nShort answers.")
+                .validate_identity(&limits)
+                .is_ok()
+        );
+        assert!(with(&"p".repeat(500)).validate_identity(&limits).is_ok());
+        for bad in ["", "   ", &"p".repeat(501), "bell\u{7}"] {
+            let e = with(bad)
+                .validate_identity(&limits)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("persona must be 1-500 characters"),
+                "{bad:?}: {e}"
+            );
+        }
+        let tight = IdentitySettings {
+            persona_max_chars: 10,
+            display_name_max_chars: 3,
+        };
+        assert!(with("eleven chars").validate_identity(&tight).is_err());
+    }
+
+    const OLD_USER: &str = "[[user]]\nname = \"ana\"\ntopic = \"t1\"\n";
+
+    #[test]
+    fn a_user_from_before_loads_and_settings_round_trip() {
+        let f = UsersFile::parse(OLD_USER).unwrap();
+        let u = &f.users[0];
+        assert_eq!(
+            (u.home.clone(), u.language.clone(), u.units, u.dates),
+            (None, None, None, None)
+        );
+        assert!(!toml::to_string_pretty(&f).unwrap().contains("home"));
+        let set = UsersFile::parse(&format!(
+            "{OLD_USER}home = \"Tromsø\"\nlanguage = \"Norwegian\"\nunits = \"imperial\"\ndates = \"ymd\"\n"
+        ))
+        .unwrap();
+        let u = &set.users[0];
+        assert_eq!(u.home.as_deref(), Some("Tromsø"));
+        assert_eq!(
+            (u.units, u.dates),
+            (Some(Units::Imperial), Some(Dates::Ymd))
+        );
+        let back = UsersFile::parse(&toml::to_string_pretty(&set).unwrap()).unwrap();
+        assert_eq!(back, set);
+    }
+
+    #[test]
+    fn a_bad_user_setting_is_refused_not_ignored() {
+        for (bad, why) in [
+            ("home = \"\"", "home place must be 1-80"),
+            ("home = \"two\\nlines\"", "home place must be 1-80"),
+            (
+                &format!("home = \"{}\"", "h".repeat(81)),
+                "home place must be 1-80",
+            ),
+            (
+                &format!("language = \"{}\"", "l".repeat(41)),
+                "language must be 1-40",
+            ),
+            ("language = \" nb\"", "language must be 1-40"),
+        ] {
+            let e = UsersFile::parse(&format!("{OLD_USER}{bad}\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        for unknown in [
+            "units = \"furlongs\"",
+            "dates = \"dym\"",
+            "units = \"Metric\"",
+        ] {
+            assert!(
+                UsersFile::parse(&format!("{OLD_USER}{unknown}\n")).is_err(),
+                "{unknown}"
+            );
+        }
     }
 }

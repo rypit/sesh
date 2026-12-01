@@ -207,7 +207,11 @@ CREATE TABLE IF NOT EXISTS memories (
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
+-- Part of its owner's profile (specs/023, ADR 0030): sent to the model on
+-- every turn. The gateway holds the bound on how many.
+ALTER TABLE memories ADD COLUMN IF NOT EXISTS profile boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS memories_owner_updated ON memories (owner, updated_at DESC);
+CREATE INDEX IF NOT EXISTS memories_profile ON memories (owner) WHERE profile;
 CREATE INDEX IF NOT EXISTS memories_tsv ON memories USING gin (tsv);
 CREATE INDEX IF NOT EXISTS memories_embedding ON memories USING hnsw (embedding vector_cosine_ops);
 REVOKE ALL ON memories FROM PUBLIC;
@@ -331,6 +335,8 @@ CREATE TABLE IF NOT EXISTS page_grants (
   secret_sha256  text NOT NULL,
   expires_at     bigint NOT NULL
 );
+-- The page a grant opens (specs/023): `schedules` or `memories`, never both.
+ALTER TABLE page_grants ADD COLUMN IF NOT EXISTS page text NOT NULL DEFAULT 'schedules';
 
 REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM PUBLIC;
 REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM sesh_gateway;

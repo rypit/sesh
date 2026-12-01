@@ -568,6 +568,10 @@ mod tests {
             topic: format!("t-{name}"),
             email: id.map(|_| format!("{name}@x.org")),
             webui_id: id.map(String::from),
+            home: None,
+            language: None,
+            units: None,
+            dates: None,
         };
         UsersFile {
             users: vec![
@@ -585,6 +589,8 @@ mod tests {
             connectors: vec![],
             owner: owner.into(),
             runtime: Some("agents-sdk".into()),
+            display_name: None,
+            persona: None,
         }
     }
 

@@ -50,6 +50,10 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
         topic: topic.clone(),
         email: email.clone(),
         webui_id: None,
+        home: None,
+        language: None,
+        units: None,
+        dates: None,
     });
     std::fs::create_dir_all(gateway_dir(dir))?;
     users.save(&gateway_dir(dir))?;
