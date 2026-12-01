@@ -31,6 +31,7 @@ pub mod relay;
 pub mod schedule;
 pub mod schema;
 pub mod secrets;
+pub mod task;
 pub mod webui_chats;
 
 use sesh_core::util::Locked;
