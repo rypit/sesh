@@ -140,6 +140,7 @@ const REMEMBER: &str =
 // starts a run whose request carries its own step tag.
 const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"[agent:brief] Tell me today's first three sailings.\", trigger: { at: \"07:00\" } })";
 const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"[agent:quiet] Tell me if anything changed at the harbour.\", trigger: { every_minutes: 240 } })";
+const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", request: \"[agent:whoami] Say who you are.\", trigger: { every_minutes: 240 } })";
 const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"[agent:search] Tell me what changed at the pier.\", trigger: { watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 } })";
 /// A scheduled run that uses three connectors, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
@@ -327,9 +328,14 @@ fn whoami(messages: &[Value]) -> String {
         Some((name, owner))
     });
     let kind = line("This is a live chat").or_else(|| line("This is a scheduled run"));
+    // The person's home, when the operator set one.
+    let home = line("Home: ")
+        .and_then(|l| l.split_once(". "))
+        .map(|(h, _)| format!(" {h}."))
+        .unwrap_or_default();
     match (who, kind, line("Now: ")) {
         (Some((name, owner)), Some(kind), Some(now)) => {
-            format!("I am {name}, {owner}'s assistant. {kind} {now}")
+            format!("I am {name}, {owner}'s assistant. {kind} {now}{home}")
         }
         _ => "I wasn't told who I am.".to_string(),
     }
@@ -385,7 +391,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "terminal" => "Terminal",
             "browse" => "Browser",
             "remember" => "Remembered",
-            "schedule" | "schedule-quiet" | "schedule-watch" => "Schedule",
+            "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami" => "Schedule",
             "brief" => "Brief",
             "quiet" => "Nothing",
             "schedules" => "Schedules",
@@ -405,6 +411,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
         "schedule-watch" => SCHEDULE_WATCH,
+        "schedule-whoami" => SCHEDULE_WHOAMI,
         "brief" => BRIEF,
         "quiet" => NOTHING,
         "schedules" => SCHEDULES,
@@ -1354,6 +1361,28 @@ mod tests {
                 "I am max, ana's assistant. This is a scheduled run. Nobody is in the chat. Now: "
             ),
             "{text}"
+        );
+        // The person's home is quoted when the operator set one.
+        let mut bergen = ana.clone();
+        bergen.home = Some("Bergen".into());
+        let r = runtime_request(json!([
+            {"role": "system", "content": block(&named, &bergen, 1_796_130_300, None, Kind::Chat)},
+            {"role": "user", "content": "[agent:whoami]"}]));
+        let text = message(&r, true, Some("agent")).0["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            text.ends_with("(UTC; no time zone is set). Home: Bergen."),
+            "{text}"
+        );
+        // The schedule that asks it on a run.
+        let r = runtime_request(json!([{"role": "user", "content": "[agent:schedule-whoami] go"}]));
+        let call = message(&r, true, Some("agent")).0["tool_calls"][0]["function"]["arguments"]
+            .to_string();
+        assert!(
+            call.contains("Roll call") && call.contains("[agent:whoami]"),
+            "{call}"
         );
         // No block: it says so, and never guesses.
         let r = runtime_request(json!([{"role": "user", "content": "[agent:whoami]"}]));

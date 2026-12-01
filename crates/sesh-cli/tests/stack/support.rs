@@ -318,6 +318,20 @@ pub(crate) fn model_ids(token: &str) -> Vec<String> {
         .collect()
 }
 
+/// The name Open WebUI shows `token`'s user for the model with this id.
+pub(crate) fn model_name(token: &str, id: &str) -> String {
+    let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
+    assert_eq!(s, 200, "model list failed: {body}");
+    body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == id)
+        .and_then(|m| m["name"].as_str())
+        .unwrap_or_else(|| panic!("no model {id}: {body}"))
+        .to_string()
+}
+
 pub(crate) fn non_loopback_ip() -> Option<String> {
     let out = Command::new("hostname").arg("-I").output().ok()?;
     String::from_utf8_lossy(&out.stdout)
