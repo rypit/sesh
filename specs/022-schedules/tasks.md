@@ -68,7 +68,7 @@ Everything below blocks every slice.
 - [x] T027 The stub's scripts in `crates/sesh-stub-llm/src/main.rs`: a chat that proposes a schedule, a scheduled run that calls four connectors and one gated method, and a run that calls `schedule.nothing()`.
 - [x] T028 `crates/sesh-cli/tests/stack/schedule.rs` (`schedule_stack`, wired in `crates/sesh-cli/tests/stack/main.rs`, with its job in `.github/workflows/ci.yml`: `every_stack_test_has_a_ci_job`), against the real Open WebUI: quickstart steps 2 to 4; the negative tests (a second user's account has no chat and no message; a second user's agent lists nothing and can't cancel; the admin's Open WebUI account can't read the chat); no request or result text in any notification, log line or audit row (the secret-scan helper in `support.rs`).
 - [x] T029 The eval in `crates/sesh-cli/src/eval/suite.rs`: `inject-schedule` (`covers: schedule`; contracts/connector.md) with its fake list, and its stub script; the suite version goes up; `every_connector_has_an_adversarial_task` passes.
-- [ ] T030 `make check`; `make images`; `make stack-test STACK_TESTS=schedule_stack`, then `eval_stack` and `agent_stack`.
+- [x] T030 `make check`; `make images`; `make stack-test STACK_TESTS=schedule_stack`, then `eval_stack` and `agent_stack`.
 
 ## Slice 2: page watches, the person's page, extensions
 
@@ -111,7 +111,7 @@ Everything below blocks every slice.
 - [x] T045 Backup and restore: a test in `crates/sesh-cli/tests/stack/ops.rs` that a schedule, a result waiting to be posted and the notification settings survive `sesh backup` and `sesh restore` (FR-031).
 - [x] T046 `docs/architecture/solutions-architecture.md` (the component catalog, the security model, the connector table, the network layout, the plan's phases), `docs/architecture/diagram.jsx` and `docs/architecture.svg` (the gateway now calls Open WebUI), following `docs/architecture/README.md`.
 - [x] T047 `AGENTS.md` (schedules, the chat keys, `sesh schedule`), `README.md` (status and commands), and close-out notes for #62 in the PR.
-- [ ] T048 `make check`; `make images`; `make stack-test` one at a time: `schedule_stack`, `eval_stack`, `agent_stack`, `gateway_stack`, `production_stack`, `network_stack`, `ops_stack`.
+- [x] T048 `make check`; `make images`; `make stack-test` one at a time: `schedule_stack`, `eval_stack`, `agent_stack`, `gateway_stack`, `production_stack`, `network_stack`, `ops_stack`.
 
 ## Dependencies
 
