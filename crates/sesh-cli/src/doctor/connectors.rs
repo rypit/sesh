@@ -351,6 +351,57 @@ pub(super) fn schedules_checks(secrets: &Secrets, http: &dyn Http) -> Vec<Check>
     vec![schedules, chat_keys]
 }
 
+/// Long tasks (specs/023 contracts/pages-and-cli.md): warns about tasks
+/// still in progress past their deadline, and results that have waited
+/// over an hour to be posted.
+pub(super) fn tasks_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    const ID: &str = "tasks";
+    let body = match admin_status(ID, secrets, http, "/tasks/status") {
+        Ok(b) => b,
+        Err(c) => return c,
+    };
+    let mut problems = vec![];
+    let overdue = body["overdue"].as_array().cloned().unwrap_or_default();
+    if !overdue.is_empty() {
+        let which: Vec<String> = overdue
+            .iter()
+            .map(|t| {
+                format!(
+                    "{} of {} ({})",
+                    t["id"].as_str().unwrap_or("?"),
+                    t["owner"].as_str().unwrap_or("?"),
+                    t["state"].as_str().unwrap_or("?")
+                )
+            })
+            .collect();
+        problems.push(format!(
+            "in progress past their deadline: {}",
+            which.join(", ")
+        ));
+    }
+    let waiting = body["waiting_to_post"].as_u64().unwrap_or(0);
+    if waiting > 0 && body["oldest_waiting_secs"].as_u64().unwrap_or(0) > 3600 {
+        problems.push(format!(
+            "{waiting} results have waited over an hour to be posted"
+        ));
+    }
+    if problems.is_empty() {
+        Check::pass(
+            ID,
+            format!(
+                "{} tasks in progress, none stuck",
+                body["live"].as_u64().unwrap_or(0)
+            ),
+        )
+    } else {
+        Check::warn(
+            ID,
+            problems.join("; "),
+            "see `sesh task list <owner>`; cancel one with `sesh task cancel`; check that Open WebUI is up and the chat keys are accepted (`webui-chat-keys`)",
+        )
+    }
+}
+
 /// Memory (specs/011): the embedding service answers, and no fact waits
 /// for its embedding (recall falls back to words until it has one).
 pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {

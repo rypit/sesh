@@ -312,6 +312,42 @@ async fn stop(gw: &Gateway, mut t: LongTask, from: State, state: State, by: &str
     }
 }
 
+/// Cancels one of `owner`'s tasks in progress, as `by` (`person` or
+/// `operator`): no further piece starts, an approval it waits on is
+/// withdrawn, and the chat is told when the result is posted (FR-027).
+pub async fn cancel(
+    gw: &Gateway,
+    owner: &str,
+    id: &str,
+    by: &str,
+) -> Result<LongTask, store::TaskError> {
+    let t = gw.tasks.get(owner, id).await?;
+    if !t.state.live() {
+        return Err(store::TaskError::State);
+    }
+    if t.waiting_for == "approval" {
+        // Withdrawn, so approving it later runs nothing.
+        let _ = gw
+            .approvals
+            .transition(
+                &t.waiting_ref,
+                "pending",
+                "denied",
+                Some("its task was cancelled"),
+                crate::approvals::now(),
+            )
+            .await;
+    }
+    let why = if by == "operator" {
+        "the operator cancelled it"
+    } else {
+        "you cancelled it"
+    };
+    let from = t.state;
+    stop(gw, t, from, State::Cancelled, by, why).await;
+    gw.tasks.get(owner, id).await
+}
+
 /// Works one piece of `t`, which is due: one turn of its agent. Leaves
 /// the task due again, waiting, or ended with its result held for
 /// [`post_pending`].
@@ -415,7 +451,117 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
     let _ = audit(gw, &t, outcome, &reason).await;
     if gw.tasks.save(&t, State::Running).await.is_err() {
         tracing::warn!(task = %t.id, "a task's piece couldn't be recorded");
+        return;
     }
+    if t.state == State::Waiting {
+        // FR-014: the request is a card in the task's chat. Its own
+        // notification was sent when it was asked.
+        let card = card_for(gw, &t, &t.waiting_ref).await;
+        let _ = say(
+            gw,
+            &t,
+            "This task is waiting for your approval. It carries on once you decide.",
+            card.into_iter().collect(),
+        )
+        .await;
+    }
+}
+
+/// A card for approval request `request`, bound to the task's owner's
+/// own chat account and lasting as long as the request.
+async fn card_for(gw: &Gateway, t: &LongTask, request: &str) -> Option<String> {
+    let user = gw.users.get(&t.owner).and_then(|u| u.webui_id)?;
+    let req = gw.approvals.get(request).await.ok()??;
+    if req.state != "pending" {
+        return None;
+    }
+    let left = req.expires_at.saturating_sub(crate::approvals::now());
+    let (id, secret) = gw
+        .cards
+        .issue_lasting(request, &t.agent, &user, Duration::from_secs(left));
+    Some(crate::relay::card_url(gw, &id, &secret))
+}
+
+/// Posts a message of the gateway's own about task `t` into its chat.
+/// Returns the chat.
+async fn say(gw: &Gateway, t: &LongTask, text: &str, embeds: Vec<String>) -> Option<String> {
+    let post = Post {
+        content: format!("**sesh** · {}\n\n{text}", t.title),
+        model: t.agent.clone(),
+        embeds,
+    };
+    let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
+    crate::schedule::run::post_to(gw, to, post, crate::approvals::now(), "")
+        .await
+        .ok()
+        .map(|(chat, _)| chat)
+}
+
+/// What became of an approval request a task waits on, as a step's
+/// outcome; none while the person hasn't decided or the approved call is
+/// still running.
+pub fn decided(req: &crate::approvals::Request) -> Option<&'static str> {
+    match (req.state.as_str(), req.outcome.as_deref()) {
+        ("denied", _) => Some("denied"),
+        ("expired", _) => Some("expired"),
+        ("done", Some("done")) => Some("approved"),
+        ("done", Some("refused")) => Some("refused"),
+        // Failed, or the gateway couldn't record what happened.
+        ("done", _) => Some("error"),
+        _ => None,
+    }
+}
+
+/// If what waiting task `t` waits for is settled, records the outcome as
+/// a step and makes the task due again (FR-015). Returns whether it did.
+async fn wake(gw: &Gateway, mut t: LongTask) -> bool {
+    if t.waiting_for != "approval" {
+        return false;
+    }
+    let req = match gw.approvals.get(&t.waiting_ref).await {
+        Ok(r) => r,
+        // Not known just now: asked again at the next pass.
+        Err(_) => return false,
+    };
+    let outcome = match &req {
+        Some(r) => match decided(r) {
+            Some(o) => o,
+            None => return false,
+        },
+        // The request is gone: it can no longer be approved.
+        None => "expired",
+    };
+    // The step the call handler recorded when the gate asked names the
+    // same change; the request's own arguments may already be erased.
+    let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
+    let asked = steps
+        .iter()
+        .rev()
+        .find(|s| s.summary == format!("request {}", t.waiting_ref));
+    let (connector, method) = match (&req, asked) {
+        (Some(r), _) => (r.connector.clone(), r.method.clone()),
+        (None, Some(s)) => (s.connector.clone(), s.method.clone()),
+        (None, None) => ("unknown".to_string(), "unknown".to_string()),
+    };
+    let step = Step {
+        long_task: Some(t.id.clone()),
+        piece: t.pieces,
+        at: crate::approvals::now(),
+        effect: "change".into(),
+        outcome: outcome.into(),
+        confirmed: outcome == "approved" && crate::connectors::confirms(&connector, &method),
+        digest: asked
+            .map(|s| s.digest.clone())
+            .unwrap_or_else(|| digest(&connector, &method, &Value::Null)),
+        connector,
+        method,
+        ..Step::default()
+    };
+    if gw.tasks.add_step(&step).await.is_err() {
+        return false;
+    }
+    t.resume();
+    gw.tasks.save(&t, State::Waiting).await.is_ok()
 }
 
 /// One pass over long tasks at `now`, from the scheduler's tick: end what
@@ -443,6 +589,8 @@ pub async fn tick(gw: &Gateway, now: u64) -> usize {
                 &format!("it reached its limit of {hours} hours"),
             )
             .await;
+        } else if t.state == State::Waiting {
+            wake(gw, t).await;
         } else if t.state == State::Due && t.pieces >= set.max_pieces {
             let n = set.max_pieces;
             stop(

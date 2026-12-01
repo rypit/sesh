@@ -9,6 +9,7 @@ use crate::schedule::tests::{World, scope, world};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A call to the `task` connector as `agent` (owned by `owner`).
 pub(crate) async fn call(
@@ -545,4 +546,272 @@ async fn a_reply_that_claims_a_change_the_gateway_never_ran_changes_no_status() 
         last.starts_with("**Crossings** · background task · Finished, nothing was changed\n\n"),
         "{last}"
     );
+}
+
+// ---- Waiting for the person and resuming (T018) ----
+
+/// During the next piece the agent makes a gated call nobody answers.
+fn asks_during_the_piece(w: &World, request: &'static str) {
+    let gw = w.gw.clone();
+    w.runtime.lock().unwrap().hook = Some(Box::new(move || {
+        if gw.runs.of("anabot").is_none_or(|r| r.piece != 1) {
+            return;
+        }
+        let mut r = crate::approvals::Request::pending(
+            request.into(),
+            "anabot",
+            "testgate",
+            "act",
+            crate::approvals::now(),
+        );
+        r.expires_at = crate::approvals::now() + 900;
+        r.fields = Some(json!([]));
+        r.args = Some(json!({"note": "x"}));
+        let gw2 = gw.clone();
+        let _ = gw2.asked.send(("anabot".into(), r.id.clone()));
+        tokio::spawn(async move { gw2.approvals.insert(&r).await.unwrap() });
+    }));
+}
+
+#[tokio::test]
+async fn a_task_waits_for_an_approval_and_resumes_with_its_outcome() {
+    // specs/023 US2; FR-014, FR-015, FR-017.
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    asks_during_the_piece(&w, "task-req");
+    // What the call handler records when the gate asks.
+    let pending = Step {
+        long_task: Some(id.clone()),
+        piece: 1,
+        summary: "request task-req".into(),
+        ..step("testgate", "act", "change", "pending", false)
+    };
+    w.gw.tasks.add_step(&pending).await.unwrap();
+    w.runtime.lock().unwrap().reply = "I asked to book it.".into();
+
+    assert_eq!(tick(&w.gw, now()).await.pieces, 1);
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (t.state, t.waiting_for.as_str(), t.waiting_ref.as_str()),
+        (State::Waiting, "approval", "task-req")
+    );
+    // The request is a card in the task's chat, bound to ana's account.
+    let (said, card) = {
+        let s = w.webui.lock().unwrap();
+        let c = &s.chats[&chat];
+        let m = &c.messages[c.current.as_ref().unwrap()];
+        (
+            m["content"].as_str().unwrap().to_string(),
+            m["embeds"][0].as_str().unwrap_or("").to_string(),
+        )
+    };
+    assert_eq!(
+        said,
+        "**sesh** · Crossings\n\nThis task is waiting for your approval. It carries on once you decide."
+    );
+    let (path, secret) = card.split_once('#').expect("a card");
+    let c =
+        w.gw.cards
+            .check(path.rsplit('/').next().unwrap(), secret, Duration::ZERO)
+            .unwrap();
+    assert_eq!(
+        (c.request.as_str(), c.webui_user.as_str()),
+        ("task-req", "id-ana")
+    );
+    // Undecided: no further piece, however often the scheduler passes.
+    for _ in 0..2 {
+        assert_eq!(tick(&w.gw, now()).await.pieces, 0);
+    }
+    assert_eq!(w.runtime.lock().unwrap().seen.len(), 1);
+    // A restart in between changes nothing for a waiting task.
+    assert_eq!(w.gw.tasks.interrupted().await.unwrap(), 0);
+
+    // The person says no: the task is resumed once, with that outcome.
+    w.gw.approvals
+        .transition(
+            "task-req",
+            "pending",
+            "denied",
+            Some("denied by the person"),
+            now(),
+        )
+        .await
+        .unwrap();
+    w.runtime.lock().unwrap().reply = "Not booked, as you said no.".into();
+    let out = tick(&w.gw, now()).await;
+    assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");
+    let (_, body) = w.runtime.lock().unwrap().seen[1].clone();
+    let asked = body["messages"][1]["content"].as_str().unwrap();
+    assert!(asked.contains("- testgate.act: denied"), "{asked}");
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!((t.state, t.waiting_for.as_str()), (State::Done, ""));
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        last,
+        "**Crossings** · background task · Finished, nothing was changed\n\nNot made: testgate.act (you said no)\n\nNot booked, as you said no."
+    );
+}
+
+#[test]
+fn a_decided_request_becomes_the_step_the_status_line_reads() {
+    use super::decided;
+    let req = |state: &str, outcome: Option<&str>| {
+        let mut r = crate::approvals::Request::pending("r1".into(), "anabot", "testgate", "act", 1);
+        r.state = state.into();
+        r.outcome = outcome.map(str::to_string);
+        r
+    };
+    assert_eq!(decided(&req("pending", None)), None);
+    assert_eq!(
+        decided(&req("running", None)),
+        None,
+        "the approved call is still running"
+    );
+    assert_eq!(decided(&req("denied", None)), Some("denied"));
+    assert_eq!(decided(&req("expired", None)), Some("expired"));
+    assert_eq!(decided(&req("done", Some("done"))), Some("approved"));
+    assert_eq!(decided(&req("done", Some("failed"))), Some("error"));
+    assert_eq!(decided(&req("done", Some("refused"))), Some("refused"));
+    assert_eq!(decided(&req("done", Some("unknown"))), Some("error"));
+}
+
+// ---- Cancelling, and the operator's side (T014) ----
+
+#[tokio::test]
+async fn the_operator_lists_and_cancels_one_owners_tasks_and_it_is_audited() {
+    // specs/023 US5; contracts/pages-and-cli.md, "Admin API".
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    asks_during_the_piece(&w, "op-req");
+    tick(&w.gw, now()).await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let app = crate::pages::admin_router(w.gw.clone());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let http = reqwest::Client::new();
+    let get = |path: &str, token: &str| {
+        let r = http.get(format!("{url}{path}")).bearer_auth(token).send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    let cancel = |owner: &str, id: &str| {
+        let r = http
+            .post(format!("{url}/admin/tasks/cancel"))
+            .bearer_auth("admin-token")
+            .json(&json!({"owner": owner, "id": id}))
+            .send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    // Only with the admin token.
+    assert_eq!(get("/admin/tasks?owner=ana", "tok-anabot").await.0, 403);
+    assert_eq!(get("/admin/tasks?owner=ana", "wrong").await.0, 401);
+    let (s, v) = get("/admin/tasks?owner=ana", "admin-token").await;
+    assert_eq!(s, 200);
+    let row = &v["tasks"][0];
+    assert_eq!(
+        (
+            row["id"].as_str(),
+            row["state"].as_str(),
+            row["waiting_for"].as_str()
+        ),
+        (Some(id.as_str()), Some("waiting"), Some("approval"))
+    );
+    assert_eq!(
+        (row["agent"].as_str(), row["pieces"].as_u64()),
+        (Some("anabot"), Some(1))
+    );
+    assert_eq!(
+        get("/admin/tasks?owner=ben", "admin-token").await.1["tasks"],
+        json!([])
+    );
+    assert_eq!(get("/admin/tasks?owner=nobody", "admin-token").await.0, 404);
+    // The doctor's view: nothing stuck, no content.
+    let (s, st) = get("/admin/tasks/status", "admin-token").await;
+    assert_eq!(
+        (
+            s,
+            st["live"].as_u64(),
+            st["overdue"].as_array().map(Vec::len)
+        ),
+        (200, Some(1), Some(0))
+    );
+    assert!(!st.to_string().contains("Crossings"), "{st}");
+
+    // A cancel is for the named owner's task only.
+    assert_eq!(cancel("ben", &id).await.0, 404);
+    let (s, v) = cancel("ana", &id).await;
+    assert_eq!(
+        (s, v["task"]["state"].as_str()),
+        (200, Some("cancelled")),
+        "{v}"
+    );
+    assert_eq!(cancel("ana", &id).await.0, 409, "already ended");
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!(
+        (t.state, t.ended_by.as_str()),
+        (State::Cancelled, "operator")
+    );
+    // The approval it waited on is withdrawn, so it can't run later.
+    let req = w.gw.approvals.get("op-req").await.unwrap().unwrap();
+    assert_eq!(req.state, "denied");
+    // No further piece, and the chat says who cancelled it.
+    let before = w.runtime.lock().unwrap().seen.len();
+    let out = tick(&w.gw, now()).await;
+    assert_eq!((out.pieces, out.posted), (0, 1));
+    assert_eq!(w.runtime.lock().unwrap().seen.len(), before);
+    let last = w.webui.lock().unwrap().chats[&chat]
+        .thread()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(
+        last.starts_with("**Crossings** · background task · Stopped: the operator cancelled it"),
+        "{last}"
+    );
+    // Audited as the operator, by id only.
+    let e = w.gw.audit.entries();
+    let row = e
+        .iter()
+        .find(|x| x.agent == "operator" && x.connector.as_deref() == Some("task"))
+        .expect("an audit row");
+    assert_eq!(
+        (row.method.as_deref(), row.outcome),
+        (Some("cancel"), "allowed")
+    );
+    assert!(!format!("{row:?}").contains("Crossings"));
+}
+
+#[tokio::test]
+async fn a_piece_in_progress_when_its_task_is_cancelled_changes_nothing_afterwards() {
+    // FR-027: no further piece, and the cancelled task stays cancelled.
+    let w = world().await;
+    let (id, _) = started(&w).await;
+    let gw = w.gw.clone();
+    let id2 = id.clone();
+    w.runtime.lock().unwrap().hook = Some(Box::new(move || {
+        let (gw, id) = (gw.clone(), id2.clone());
+        tokio::spawn(async move {
+            super::cancel(&gw, "ana", &id, "person").await.unwrap();
+        });
+    }));
+    w.runtime.lock().unwrap().delay = Duration::from_millis(50);
+    tick(&w.gw, now()).await;
+    let t = w.gw.tasks.get("ana", &id).await.unwrap();
+    assert_eq!((t.state, t.ended_by.as_str()), (State::Cancelled, "person"));
+    assert_eq!(tick(&w.gw, now()).await.pieces, 0);
 }
