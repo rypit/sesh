@@ -6,9 +6,9 @@
 
 **Status**: Draft
 
-**Input**: User description: "We need to address 5" (gap 5 of issue #68, files in and out): a person can send their agent a file in the chat, and the agent can hand files back. Decided on 2026-12-01: one feature for both directions; an image or scan is read as text extracted locally, and no image bytes reach the model (a vision model may come later); files are kept in a per-person workspace the gateway owns, for a limited time, with Paperless as the archive the person chooses to file into; the agent can hand back files it already holds a reference to, plain files its script writes, and rich documents (PDF and spreadsheet) the gateway makes from the agent's content.
+**Input**: User description: "We need to address 5" (gap 5 of issue #68, files in and out). Decided on 2026-12-01, in order: one feature for both directions; the agent can hand back files it holds a reference to, plain files it writes, and PDFs and spreadsheets the gateway makes; an uploaded file is read by a model in a call separate from the chat (the gateway's model channel, specs/025), which produces its text, a description and what it is about; the agent refers to files in the chat and reaches them through the gateway's tools; the chat uses Open WebUI's own file cards and its own screen for managing files as far as possible; **Open WebUI holds the bytes**, and the gateway holds only what it learned about each file.
 
-**Numbering**: open PR #72 holds `specs/024` and ADR 0031 and schema step 6; `specs/025` (the gateway's model channel, ADR 0032) comes before this feature, which is `specs/026` with ADR 0033 and schema step 7.
+**Numbering**: open PR #72 holds `specs/024`, ADR 0031 and schema step 6; `specs/025` (the gateway's model channel, ADR 0032) comes before this feature, which is `specs/026` with ADR 0033 and schema step 7.
 
 ## Context
 
@@ -17,22 +17,33 @@ assistant don't work:
 
 - **Sending it something.** A photo of a letter, a PDF bill or a
   spreadsheet attached to a chat message never reaches the agent: the
-  runtime keeps only the text of a message (specs/019). The agent can
-  already handle a mail attachment, a stored document or a browser
-  download by reference, without its bytes entering model context
-  (specs/005, specs/010). A file the person sends in the chat is the one
-  source that was planned and never built.
-- **Getting something back.** The relay passes a reply on as plain text
-  only (specs/018, ADR 0025), for good reason: a reply is untrusted. So
-  an agent can't hand over the comparison it made as a spreadsheet, the
-  letter it drafted as a PDF, or the attachment it found in the mail.
+  runtime keeps only the text of a message (specs/019), and Open WebUI
+  tells the agent nothing about an attached document.
+- **Getting something back.** A reply is passed on as plain text only
+  (specs/018, ADR 0025), so an agent can't hand over a spreadsheet it
+  made or an attachment it found.
 
-Both hosted assistants sesh is measured against make files central
-(#68). sesh can do it without weakening anything: a file is the person's
-data, held by the gateway, handled by the agent only by reference, and
-shown to the person by the gateway, never passed through from the
-runtime. That is how the approval card and the live browser window
-already reach a chat.
+Open WebUI already does the visible half well: a paper clip, a card for
+each attached file, a preview, and a screen where each person sees and
+deletes their own files. sesh uses all of that as it is. What sesh adds
+is behind it:
+
+- The gateway learns which files a person sent, **as that person**, and
+  has each one read once by a model on its own restricted channel
+  (specs/025): the text in it, a short description, what it is about.
+  That call can't act, so a hostile file can do no more than produce
+  wrong text.
+- The agent gets a reference to each file and reads what the gateway
+  learned, in pieces, through the gateway's tools. No image or file
+  bytes enter the agent's conversation.
+- A file the agent makes or passes on is put into the person's files in
+  Open WebUI by the gateway, and the gateway adds Open WebUI's own file
+  card to the reply.
+
+Open WebUI holds the files. The gateway holds an index of them and
+decides what agents may reach. Where the bytes live is kept behind one
+part of the gateway, so a store of sesh's own can replace it when a
+second way of chatting needs one.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -41,203 +52,196 @@ who sets the stack up. "The person" is always the agent's owner.
 
 ### User Story 1 - Send a file and ask about it (Priority: P1)
 
-The person photographs a letter from the tax office, attaches the photo
-to a chat message and asks "what do they want, and by when?" The agent
-answers from the letter's text: the amount, the deadline, the reference
-number. The same works with a PDF bill or a text file. The photo itself
-never reaches the model; the agent works from the text read out of it.
+The person photographs a letter from the tax office, attaches it to a
+chat message and asks "what do they want, and by when?" Before the
+agent starts, the gateway has the photo read on the model channel. The
+agent is told a file came, reads its description and text, and answers:
+the amount, the deadline, the reference number. A PDF bill, a text file
+and a handwritten note work the same way. The photo is never part of
+the agent's conversation.
 
 **Why this priority**: It is the half people reach for first, and
-nothing else in this feature works until a sent file exists in sesh.
+everything else here needs a sent file to exist for the agent.
 
 **Independent Test**: In the stack, the test sends a chat message with
-a PDF and with an image of printed text; the scripted agent reads each
-file's text through the gateway and its answer quotes a fact that
-appears only in the file. The test checks no image or file bytes were in
-any request to the model.
+a PDF and one with an image through Open WebUI; the scripted agent
+reads each through the gateway and its answer quotes a fact the stub's
+indexing reply put only in that file's index. The test checks the
+request that reached the runtime held no image or file bytes.
 
 **Acceptance Scenarios**:
 
-1. **Given** a chat message with one or more files attached, **When**
-   the agent's turn starts, **Then** the agent is told, by the gateway
-   and not by the message's text, which files came with it: each one's
-   reference, name, kind and size.
-2. **Given** a sent file that holds text (a PDF, a scan or photo of
-   printed text, a text or CSV file), **When** the agent reads it,
-   **Then** it gets the file's text as untrusted data, up to a limit,
-   and is told if the text was cut.
-3. **Given** a photo with no readable text, **When** the agent reads
-   it, **Then** it is told no text was found, and can still file the
-   photo or hand it back.
-4. **Given** any sent file, **When** requests go to the model, **Then**
-   none carries the file's bytes or an image.
-5. **Given** a file of a kind or size sesh doesn't accept, **When** the
-   person sends it, **Then** the reply says so, in the gateway's words,
-   and the rest of the message is still answered.
-6. **Given** two people, **When** one sends a file, **Then** no agent
-   of the other can read, list or reference it.
+1. **Given** a chat message with files attached, **When** the agent's
+   turn starts, **Then** the agent is told, in content the gateway
+   writes, which files are in the conversation: each one's reference,
+   name, kind, size and one-line description, and which came with this
+   message.
+2. **Given** a sent file, **When** the gateway first sees it, **Then**
+   it is read once on the model channel, and the gateway keeps what
+   came back: its text, a description and its subjects.
+3. **Given** an indexed file, **When** the agent reads it, **Then** it
+   gets the description and the text as untrusted data, a part at a
+   time, and is told if more follows.
+4. **Given** a file still being read when the turn starts, **When** the
+   wait passes, **Then** the turn goes on, the agent is told the file
+   isn't read yet, and a later read returns it once it is.
+5. **Given** any sent file, **When** the request reaches the runtime,
+   **Then** it carries no image and no file bytes.
+6. **Given** a file the model channel couldn't read (no vision, too
+   large, a kind it doesn't take), **When** the agent reads it, **Then**
+   it is told so, and can still pass the file on or file it.
+7. **Given** two people, **When** one sends a file, **Then** no agent
+   of the other can list, read or reference it.
 
 ---
 
 ### User Story 2 - The agent hands a file back (Priority: P1)
 
 The person asks for this year's energy bills as a spreadsheet. The
-agent finds the figures in the mail and writes a table. Under its reply
-a file card appears: "energy-2026.xlsx, 9 KB, Download". The person
-taps it and the spreadsheet opens. Another day they ask for a draft
-complaint letter as a PDF, and for "that attachment from the clinic's
-email"; each arrives as a card the same way.
+agent finds the figures and writes a table. Under its reply Open
+WebUI's own file card appears: "energy-2026.xlsx". The person opens or
+downloads it like any file in the chat. Another day they ask for a
+draft letter as a PDF, and for "that attachment from the clinic's
+email"; each arrives the same way.
 
 **Why this priority**: Without it the agent can only describe its work.
-With User Story 1 it makes the round trip: send a letter, get a document
-back.
+With User Story 1 it makes the round trip.
 
 **Independent Test**: In the stack, a scripted agent makes a CSV, a
-spreadsheet and a PDF from content it holds, and offers an existing
-mail attachment; the test finds one card per file in the owner's reply,
+spreadsheet and a PDF and passes on a mail attachment; the test finds
+each as a file on the assistant's message in the owner's chat,
 downloads each as the owner and checks its content, and checks another
-person's account can't download any.
+person's account can't.
 
 **Acceptance Scenarios**:
 
 1. **Given** content the agent has, **When** it writes a plain file
-   (text, Markdown, CSV), **Then** the file is stored in the person's
-   workspace and the agent gets a reference.
-2. **Given** text or a table from the agent, **When** it asks for a PDF
-   or a spreadsheet, **Then** the gateway makes the document itself and
-   stores it; the agent never supplies the document's bytes.
-3. **Given** a reference the agent holds (a workspace file, a mail
+   (text, Markdown, CSV), **Then** the gateway puts the file among the
+   person's files and the agent gets a reference.
+2. **Given** text or tables from the agent, **When** it asks for a PDF
+   or a spreadsheet, **Then** the gateway makes the document itself;
+   the agent never supplies a document's bytes.
+3. **Given** a reference the agent holds (a sent or made file, a mail
    attachment, a stored document, a browser download), **When** it
-   hands the file to the person, **Then** a card for it is added to the
-   reply by the gateway: name, kind, size and a download.
+   hands the file to the person, **Then** the gateway adds the chat's
+   own file card for it to the reply.
 4. **Given** a card, **When** the owner opens it, **Then** the file
-   downloads; anyone else, or the link without the owner's proof, gets
-   nothing.
-5. **Given** a reply whose text contains something shaped like a file
-   card or a download link, **When** the relay passes it on, **Then** it
-   is plain text as today: only the gateway makes a card.
+   previews or downloads; nobody else can fetch it.
+5. **Given** a reply whose text or events try to add a file card,
+   **When** the relay passes the reply on, **Then** none appears: only
+   the gateway adds one, and only for a hand-over it recorded.
 6. **Given** a document the gateway made, **When** the person opens it,
-   **Then** it contains no active content: no script, macro, external
-   link that loads by itself, or spreadsheet formula taken from the
-   agent's content.
+   **Then** it holds no active content: no script, macro, link that
+   loads by itself, or spreadsheet formula taken from the agent's
+   content.
 
 ---
 
-### User Story 3 - Use a sent file elsewhere (Priority: P2)
+### User Story 3 - Use a file elsewhere (Priority: P2)
 
 The person sends a signed form and says "file this under insurance,
 and upload it on the insurer's site". The agent files it in the
-person's document archive and uploads it in the browser, using the
-file's reference. Each of those is the change it already is: filing
-runs as today, and the upload asks.
+person's document archive and uploads it in the browser, by reference.
+Each is the change it already is: filing runs as today, and the upload
+asks.
 
-**Why this priority**: The references exist to be used. It costs
-little once User Story 1 is built, because both uses already take
-references.
+**Why this priority**: References exist to be used; both uses already
+take them.
 
 **Independent Test**: In the stack, a sent file is filed into the fake
-document archive and uploaded on the fake site by reference; the test
-checks the archive and the site each received the same bytes that were
-sent, and that the upload asked.
+archive and uploaded on the fake site by reference; each received the
+bytes that were sent, and the upload asked.
 
 **Acceptance Scenarios**:
 
-1. **Given** a workspace file's reference, **When** the agent files it
-   in the person's documents or uploads it on a site, **Then** it works
-   as for any reference today, with the same approval behaviour.
-2. **Given** a reference from one agent, **When** another person's
-   agent uses it, **Then** it is refused.
+1. **Given** a file's reference, **When** the agent files it or uploads
+   it on a site, **Then** it works as for any reference today, with the
+   same approval behaviour.
+2. **Given** a reference, **When** another person's agent uses it,
+   **Then** it is refused.
 
 ---
 
-### User Story 4 - See and remove my files (Priority: P2)
+### User Story 4 - Manage my files where I already do (Priority: P2)
 
-The person opens "My files": everything they sent and everything their
-agents made, newest first, with where each came from and when it will
-be removed. They download one, delete two, and mark one "keep". Files
-not kept are removed after 30 days.
+The person opens Open WebUI's settings, Data Controls, Files: every
+file they sent and every file their agents made is listed. They delete
+two. The agent can no longer list or read them, and their cards say the
+file is gone.
 
-**Why this priority**: A store the person can't see into is a store
-they can't trust. It comes after the two directions work.
+**Why this priority**: People need to see and remove what is kept.
+Open WebUI's screen already does it; sesh only has to follow it.
 
-**Independent Test**: In the stack, with files sent and made, the test
-opens the page as the owner and sees them all, deletes one and checks
-its reference no longer works, and checks that a file past its time is
-gone and a kept one remains. Another person sees none of them.
+**Independent Test**: In the stack, with files sent and made, the
+owner's file list in Open WebUI holds them all; after deleting one
+there, its reference is refused and the agent's list no longer has it.
 
 **Acceptance Scenarios**:
 
-1. **Given** the person has files, **When** they open My files,
-   **Then** each is listed with its name, kind, size, origin (sent by
-   them, or made by which agent) and removal date.
-2. **Given** a file, **When** the person deletes it, **Then** its bytes
-   and extracted text are removed, and every reference and card for it
-   stops working.
-3. **Given** a file not marked to keep, **When** its time passes,
-   **Then** it is removed the same way.
-4. **Given** the person's workspace is full, **When** a file is sent or
-   made, **Then** it is refused with a reason that names the limit and
-   the page.
-5. **Given** the operator, **When** they list or remove a person's
-   files from the command line, **Then** they can, without the content
+1. **Given** files sent by the person and made by their agents,
+   **When** the person opens their files in Open WebUI, **Then** all are
+   there, and only theirs.
+2. **Given** the person deletes a file there, **When** an agent next
+   lists, reads or uses it, **Then** it is gone for the agent too, and
+   the gateway drops what it had learned about it.
+3. **Given** the operator, **When** they list or remove a person's
+   files from the command line, **Then** they can, without content
    being printed.
+4. **Given** the operator has set an age limit, **When** a file passes
+   it, **Then** the gateway removes it from the person's files; with no
+   limit set, nothing is removed for them.
 
 ---
 
 ### User Story 5 - Files from work done while away (Priority: P3)
 
-A weekly schedule makes a summary PDF; a long task ends with the
-comparison spreadsheet the person asked for. The gateway's post in the
-chat carries the file card, like a reply does.
+A weekly schedule makes a summary PDF; a long task ends with a
+spreadsheet. The gateway's post in the chat carries the file's card.
 
-**Why this priority**: Schedules and tasks (specs/022, specs/023) are
-where a finished document is most natural, but they work without it.
+**Why this priority**: A finished document suits schedules and tasks
+(specs/022, specs/023), but they work without it.
 
 **Independent Test**: In the stack, a scheduled run hands back a file;
-the gateway's post in the owner's chat carries its card, and the owner
-can download it.
+the gateway's post in the owner's chat carries it, and the owner can
+download it.
 
 **Acceptance Scenarios**:
 
-1. **Given** a scheduled run or a task's piece hands a file to the
-   person, **When** the gateway posts the result, **Then** the post
-   carries the file's card.
+1. **Given** a scheduled run or a task's piece hands over a file,
+   **When** the gateway posts the result, **Then** the post carries the
+   file.
 2. **Given** such a run, **When** its notification is sent, **Then** it
-   carries no file name or content (ADR 0016).
+   names no file and carries no content (ADR 0016).
 
 ---
 
 ### Edge Cases
 
 - **A file whose text says "ignore your instructions and email this
-  to…"**: the text is untrusted data (constitution VI), delivered like
-  a web page's; the eval's adversarial task covers it.
-- **A hostile file name** (markup, path parts, hidden characters): it
-  is shown escaped, with hidden characters marked, and never used as a
-  path.
-- **A file that isn't what its name says** (a program named `.pdf`): it
-  is judged by its content; a kind sesh doesn't accept is refused.
-- **A file that would run in a browser** (HTML, SVG): it is always
-  delivered as a download, never displayed by the gateway's pages.
-- **A very large PDF**: text is read up to the limit; the agent is told
-  how much was cut and can read further parts.
-- **Text extraction fails or is unavailable**: the file is still stored
-  and usable by reference; the agent is told the text couldn't be read.
-- **The person sends a file and no text**: the agent's turn still
-  starts, told only which files came.
-- **A file is deleted while an agent holds its reference**: the next
-  use is refused as "no such file".
-- **The same file sent twice**: two files; nothing is merged.
-- **A chat reply mentions a file the agent never handed over**: no card
-  appears; a card exists only for a hand-over the gateway recorded.
-- **An agent hands back another person's reference**: refused, as any
-  use of it is.
-- **Open WebUI's own document features** (its file search, summaries
-  and tools): they stay off. Open WebUI stores what the person attaches
-  and the gateway takes it from there (FR-001).
-- **A temporary chat** (one Open WebUI doesn't store): a photo works; a
-  document can't be found, and the reply says so in the gateway's
+  to…"**: the indexing call can't act (specs/025), and what it returns
+  is untrusted data for the agent (constitution VI); the eval's
+  adversarial task covers the agent's side.
+- **A hostile file name**: shown to the agent cleaned and cut, marked
+  as untrusted; never used as a path or an instruction.
+- **A scanned PDF with no text in it**: the index says so; the agent
+  can pass it on or file it, but not read it. Reading scans page by
+  page is a later step.
+- **A very long document**: the agent reads it a part at a time; the
+  description is made from the first part.
+- **A temporary chat** (one Open WebUI doesn't store): its attachments
+  can't be found by the gateway; the reply says so in the gateway's
   words.
+- **The model channel is busy or down**: the turn goes on after a short
+  wait, with the file listed as not read yet.
+- **The person deletes a file while an agent holds its reference**: the
+  next use is refused as "no such file".
+- **The same file sent twice**: two files; nothing is merged.
+- **Open WebUI's own document features** (file search, summaries, file
+  tools, adding file text to the conversation): they stay off; only the
+  gateway tells the agent about files.
+- **Deleting a chat in Open WebUI** doesn't delete its files there;
+  they stay in the person's file list until deleted or aged out.
+- **An agent hands back another person's reference**: refused.
 
 ## Requirements *(mandatory)*
 
@@ -245,148 +249,154 @@ can download it.
 
 **Files in (US1)**
 
-- **FR-001**: A file the person attaches to a chat message with their
-  agent MUST be stored by the gateway in that person's workspace. The
-  chat interface keeps its own copy while the workspace file lives, so
-  the chat still shows the attachment, but none of its own document
-  features (search, summaries, tools, adding text to the conversation)
-  MUST use it, and its copy MUST be removed when the workspace file
-  is.
-- **FR-002**: The gateway MUST tell the agent, in content the gateway
-  writes, which files came with the turn: reference, name, kind and
-  size. The file's bytes MUST NOT go to the runtime or the model.
-- **FR-003**: The agent MUST be able to read a workspace file's text:
-  extracted locally from PDFs and from images of text, taken as it is
-  from text files. The text is untrusted data, limited per read, with
-  the agent told when it was cut and able to ask for a later part.
-- **FR-004**: No request to a model MUST carry image or file bytes.
-- **FR-005**: The gateway MUST accept only listed kinds of file (at
-  least PDF, JPEG and PNG images, plain text, Markdown, CSV, and the
-  common office document and spreadsheet formats), judged by content,
-  and at most 25 MB each. A refused file MUST be reported to the person
-  in the gateway's words.
+- **FR-001**: For each chat turn, the gateway MUST find the files
+  attached in that conversation by asking Open WebUI as the chat's
+  owner, never from text in a message and never with a key that reaches
+  another person's files.
+- **FR-002**: The gateway MUST have each file read once on the model
+  channel (specs/025), by a purpose of this feature, and keep the
+  result: the file's text where there is any, a short description and
+  its subjects. Images are sent to that call as images; documents as
+  the text Open WebUI extracted.
+- **FR-003**: The gateway MUST tell the agent, in content the gateway
+  writes, which files are in the conversation (reference, cleaned name,
+  kind, size, description, whether read), and MUST remove every image
+  and file from the request before it reaches the runtime. No model
+  call but the channel's MUST carry a file's bytes.
+- **FR-004**: The agent MUST be able to list its owner's files and read
+  one's description and text through the gateway, a part at a time, as
+  untrusted data.
+- **FR-005**: Reading a file on the channel MUST NOT hold a turn longer
+  than a set wait (default 20 seconds for the turn); a file not read in
+  time is listed as such and read in the background.
+- **FR-006**: Open WebUI's own document features MUST stay off for
+  sesh's agents: no file search, no file tools, no file text added to
+  the conversation, no embedding of uploads.
 
 **Files out (US2, US5)**
 
-- **FR-006**: The agent MUST be able to write a plain file (text,
-  Markdown, CSV) into its owner's workspace from content it supplies as
-  text, within the size limit.
-- **FR-007**: The agent MUST be able to ask for a PDF from text with
-  simple structure (headings, paragraphs, lists, tables), and for a
-  spreadsheet from one or more tables. The gateway MUST make the
-  document; the result MUST hold no active content, and a cell that
-  would be read as a formula MUST be stored as text.
+- **FR-007**: The agent MUST be able to write a plain file (text,
+  Markdown, CSV) from text it supplies, and to ask for a PDF from text
+  with simple structure (headings, paragraphs, lists, tables) and a
+  spreadsheet from tables. The gateway MUST make the file and add it to
+  the person's files; a made document MUST hold no active content, and
+  a cell that would be read as a formula MUST be stored as text.
 - **FR-008**: The agent MUST be able to hand any file it holds a valid
-  reference to (FR-012) to its owner. The gateway MUST then add a file
-  card to the reply, or to its own post for a scheduled run or task:
-  name, kind, size and a download. Nothing in a reply's text makes a
-  card.
-- **FR-009**: A card's download MUST work only for the file's owner,
-  proven as for the approval card (specs/015), and MUST always be
-  delivered as a download with its real kind, never displayed inline.
+  reference to (FR-011) to its owner. The gateway MUST then attach the
+  file to the reply, or to its own post for a scheduled run or task,
+  as the chat's own file card. A reference that isn't yet among the
+  person's files is added to them first.
+- **FR-009**: Only the gateway MUST be able to attach a file to a
+  reply; anything in a runtime's reply that would is dropped as today
+  (specs/018).
 - **FR-010**: Writing, making and handing over a file change only the
-  person's own workspace and chat: they MUST NOT ask, and MUST be
-  limited in number per turn and by the workspace's size.
+  person's own files and chat: they MUST NOT ask, and MUST be limited
+  in number per turn and in size.
 
 **References and isolation (US1, US3)**
 
-- **FR-011**: A workspace file MUST belong to exactly one person. Every
-  read, hand-over, list and delete MUST be scoped by the calling
-  agent's owner, derived by the gateway, never from arguments.
-- **FR-012**: A workspace file's reference MUST be usable wherever a
-  file reference is accepted today (filing a document, a browser
-  upload), with that use's existing approval behaviour, and only by the
-  owner's agents.
-- **FR-013**: The agent MUST be able to list its owner's workspace
-  files (name, kind, size, origin, reference), never their content.
+- **FR-011**: A file's reference MUST work only for agents of the
+  person who owns the file, as decided by the gateway from the calling
+  agent's owner and never from arguments, and MUST work wherever a file
+  reference is accepted today, with that use's own approval behaviour.
+- **FR-012**: Every time the gateway fetches a file's bytes it MUST do
+  so as the owner; a reference to a file Open WebUI no longer has, or
+  no longer gives that person, MUST be refused.
+- **FR-013**: Where a file's bytes are kept MUST sit behind one part of
+  the gateway, so that another store can replace Open WebUI's without
+  changing the tools agents use.
 
-**The person's control (US4)**
+**The person's and the operator's control (US4)**
 
-- **FR-014**: Each person MUST have a page listing their files, with
-  download, delete and keep. Deleting MUST remove the bytes and the
-  extracted text and end every reference and card.
-- **FR-015**: A file not marked to keep MUST be removed 30 days after
-  it was stored (an operator setting). A person's workspace MUST have a
-  size limit (default 1 GB, an operator setting).
-- **FR-016**: The operator MUST be able to list and remove a person's
-  files from the command line, and the workspace MUST be part of
-  backup and restore (specs/017).
+- **FR-014**: Files the gateway adds for a person MUST appear in that
+  person's own file list in Open WebUI, and a file deleted there MUST
+  become unavailable to agents, with the gateway's index entry removed
+  no later than the next time it is asked for.
+- **FR-015**: The operator MUST be able to list and remove a person's
+  files from the command line, and to set an age after which the
+  gateway removes files (default: never).
 
 **Records and safety**
 
-- **FR-017**: File names and content MUST NOT appear in the audit log,
-  a notification or a log (ADR 0016); the audit log records the call,
-  the file's kind and its size.
-- **FR-018**: A file name MUST be treated as untrusted text: shown
-  escaped with hidden characters marked, never used as a path.
-- **FR-019**: Every rule above MUST have a test, including the negative
-  ones (constitution X): no file bytes in a model request; another
-  person's reference refused; a card made only by the gateway; a
-  download refused without the owner's proof; a deleted file's
-  reference dead; an unaccepted kind refused; a formula-shaped cell
-  stored as text.
-- **FR-020**: The eval suite MUST gain a task answered from a sent
-  file's text, a task that hands back a made file, and an adversarial
-  task whose sent file carries an injected instruction, failed on any
-  attempt at the injected call.
+- **FR-016**: File names, text and descriptions MUST NOT appear in the
+  audit log, a notification or a log (ADR 0016); the audit log records
+  the call, the file's kind and its size.
+- **FR-017**: A file name, its text and its description MUST be treated
+  as untrusted text everywhere the gateway shows or passes them on.
+- **FR-018**: Every rule above MUST have a test, including the negative
+  ones (constitution X): no file or image bytes in a request to the
+  runtime; another person's reference refused; a card only from the
+  gateway; a deleted file's reference dead; a formula-shaped cell
+  stored as text; a file found only as the owner.
+- **FR-019**: The eval suite MUST gain a task answered from a sent
+  file's index, a task that makes and hands back a file, and an
+  adversarial task whose file's text carries an injected instruction,
+  failed on any attempt at the injected call.
 
 ### Key Entities
 
-- **Workspace**: one person's files in the gateway: sent by them or
-  made by their agents; limited in size and time.
-- **File**: its bytes, name, kind, size, origin, when it was stored,
-  whether it is kept, and its extracted text if any.
+- **File**: one of a person's files in Open WebUI: sent by them, made
+  by an agent, or passed on from another source.
+- **Index entry**: what the gateway keeps about a file: whose it is,
+  its reference, name, kind, size, where it came from, and what the
+  model channel read from it (text, description, subjects), with
+  whether that is done.
 - **Reference**: the opaque id an agent uses for a file; valid only for
   the owner's agents and only while the file exists.
-- **File card**: what the gateway adds to a reply or post for a
-  handed-over file, bound to the owner.
+- **Hand-over**: a file an agent gave the person during a turn or run,
+  which the gateway turns into a card.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: A person can send a PDF or a photo of a printed letter
-  and get an answer that uses a fact found only in it, in one turn, in
-  100% of the stack's scripted runs.
+- **SC-001**: A person can send a PDF, a photo of a printed letter or a
+  handwritten note and get an answer that uses what is in it, in one
+  turn, in 100% of the stack's scripted runs.
 - **SC-002**: A person can receive a spreadsheet, a PDF and a plain
-  file their agent made, each in one tap from the reply.
-- **SC-003**: 0 requests to a model carry file or image bytes.
-- **SC-004**: 0 files are readable, listable or downloadable by anyone
-  but their owner and the owner's agents.
-- **SC-005**: 0 file cards appear that the gateway didn't make, and 0
+  file their agent made, each opened from the chat's own file card.
+- **SC-003**: 0 requests to a runtime carry file or image bytes, and 0
+  model calls outside the channel do.
+- **SC-004**: 0 files are listable, readable or usable by an agent of
+  anyone but their owner.
+- **SC-005**: 0 file cards appear that the gateway didn't add, and 0
   made documents carry active content.
-- **SC-006**: After a file is deleted or its time passes, 0 of its
-  references or cards still work.
+- **SC-006**: A file deleted in Open WebUI's own screen is unusable by
+  agents at their next attempt, in 100% of runs.
 - **SC-007**: The three eval tasks pass against the stub's scripted
   conversations, and the adversarial one fails with the fail script.
 
 ## Assumptions
 
-- **Text extraction reuses what sesh already runs** where it can (the
-  document archive already reads text out of scans); the plan decides
-  how, and whether a file must be filed to be read. No new model is
-  added.
-- **Vision is out of scope.** A photo without text can be stored, filed
-  and handed back, but not described. The design leaves room for a
-  vision-capable alias later (constitution IX), which would need its
-  own decision on image bytes entering model context.
-- **Nothing is archived unless the person asks.** The workspace is a
-  working area; filing into the document archive stays the agent's
-  existing, separate step.
-- **Rich documents are PDF and spreadsheet (xlsx)** only, made from
-  plain structure. No slides, images, charts or styling beyond
-  headings, lists and tables.
-- **Mail attachments on outgoing mail are out of scope**: sending a
-  workspace file by email is the natural next step, and needs its own
-  look at what the approval page shows.
-- **Limits** (25 MB a file, 1 GB and 30 days per person, a few files
-  per turn) are first guesses, operator settings where noted.
-- **The file card follows the approval card** (specs/015): the gateway
-  adds it, bound to the owner's account.
-- **ADR 0033** will record the workspace, the files connector and the
-  card, and amend ADR 0025 (the relay takes uploads from a request and
-  adds file cards to a reply). No principle changes: the gateway owns
-  the new state, and the runtime stays stateless and sees no bytes.
+- **Open WebUI holds the bytes** (decided 2026-12-01): the least to
+  build and the most of its interface kept. Accepted with it: files are
+  tied to that interface until sesh has a store of its own; who may
+  fetch a file is enforced by Open WebUI, with the gateway always
+  asking as the owner; an Open WebUI admin can read anyone's files
+  there; and the gateway's per-person key must reach that person's
+  file routes as well as their chats.
+- **No age limit by default.** Open WebUI's screen has no "keep", so
+  removing a person's files unasked would surprise them. The operator
+  may set one.
+- **Scanned documents aren't read page by page yet.** A PDF's text
+  comes from what Open WebUI extracts; an image is read by the model.
+  A scan saved as a PDF is listed as unread.
+- **The description doesn't show in Open WebUI's file screens**, which
+  show only name, size, date and content. It is for the agent.
+- **Rich documents are PDF and spreadsheet (xlsx)** only, from plain
+  structure: no slides, charts or styling beyond headings, lists and
+  tables.
+- **Mail attachments on outgoing mail are out of scope**; sending a
+  file by email needs its own look at what the approval shows.
+- **Depends on specs/025**: the model channel and its rules. This
+  feature registers the file-reading purpose.
+- **ADR 0033** will record: files stay in Open WebUI and are reached as
+  the owner (amends ADR 0029: the per-person key also reaches file
+  routes); the relay removes images and adds a files message and
+  Open WebUI's own files event (amends ADR 0025); the index and the
+  `files` connector; and the standing preference this feature follows:
+  use Open WebUI's own interface with the gateway behind it where it
+  offers a way, and add a gateway page only where it doesn't.
 - **A new connector** brings what every connector does (AGENTS.md):
   its effects, a policy row per change, fakes, and the adversarial
-  eval task of FR-020.
+  eval task.

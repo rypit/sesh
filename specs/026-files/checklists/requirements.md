@@ -31,12 +31,15 @@
 
 ## Notes
 
-- The four scope questions were answered by the household on
-  2026-12-01 (text extraction, no vision; a gateway workspace; rich
-  documents out; one feature) and are recorded in the spec's Input.
-- The spec names sesh's own terms (workspace, reference, card,
-  connector) and file formats, as earlier specs do; how text is
-  extracted and how documents are made is left to the plan.
+- Decided by the household on 2026-12-01 and recorded in the spec's
+  Input: one feature; rich documents out; files read on the gateway's
+  model channel (specs/025); Open WebUI's own file cards and file
+  screen; Open WebUI holds the bytes.
+- The spec names sesh's own terms and Open WebUI's interface, as
+  earlier specs do; how the gateway finds, reads and attaches files is
+  left to the plan (research.md holds the findings so far).
 - Numbering: `specs/024`, ADR 0031 and schema step 6 belong to open PR
   #72, and 025 with ADR 0032 to the gateway's model channel; this
   feature takes 026, ADR 0033 and step 7.
+- The earlier plan (a gateway store and a text-extraction service) was
+  removed with this revision; plan again after specs/025 is planned.
