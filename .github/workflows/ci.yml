@@ -202,10 +202,12 @@ jobs:
           cache-from: type=gha,scope=in-docker
           cache-to: type=gha,scope=in-docker,mode=max
 
-  # One job per stack test, in parallel: the run takes about as long as the
-  # image jobs plus the slowest test. A test that restarts the stack many
-  # times is split in two (agent, foundation, eval), so that none sets the
-  # run's time by itself. Each test starts
+  # The stack tests, in parallel: the run takes about as long as the image
+  # jobs plus the slowest test. A test that restarts the stack many times
+  # is split in two (agent, foundation, eval), so that none sets the run's
+  # time by itself. GitHub runs at most 20 jobs at once here, and a job
+  # past that waits in a queue: with the two image jobs that leaves 18, so
+  # the shortest tests share a job (`the_stack_jobs_fit_the_runners`). Each test starts
   # and removes its own stack. The repository is public, so the extra jobs
   # cost no Actions minutes. A new stack test gets its own entry here; the
   # `every_stack_test_has_a_ci_job` test fails until it does.
@@ -230,23 +232,20 @@ jobs:
           - eval_failing_stack
           - agent_stack
           - agent_lifecycle_stack
-          - feeds_stack
-          - foundation_stack
           - foundation_rotation_stack
-          - gateway_stack
           - secrets_stack
           - google_docs_stack
-          - browser_stack
-          - memory_stack
-          - production_stack
           - ops_stack
-          - hardening_stack
           - schedule_stack
           - task_stack
-          - inference_stack
-          - channel_stack
           - search_stack
-          - files_stack
+          # Two short tests in one job, one after the other, each with a
+          # stack of its own: together still shorter than the longest test.
+          - files_stack memory_stack
+          - feeds_stack gateway_stack
+          - production_stack foundation_stack
+          - inference_stack channel_stack
+          - hardening_stack browser_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -296,7 +295,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WANT: >-
             sesh-images sesh-browser
-            ${{ contains(fromJSON('["inference_stack", "channel_stack", "memory_stack", "search_stack"]'), matrix.tests) && 'sesh-inference' || '' }}
+            ${{ (contains(matrix.tests, 'inference_stack') || contains(matrix.tests, 'channel_stack') || contains(matrix.tests, 'memory_stack') || contains(matrix.tests, 'search_stack')) && 'sesh-inference' || '' }}
         run: |
           run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           for i in $(seq 1 180); do
@@ -321,7 +320,7 @@ jobs:
           name: sesh-browser
           path: /tmp/images
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: contains(fromJSON('["inference_stack", "channel_stack", "memory_stack", "search_stack"]'), matrix.tests)
+        if: (contains(matrix.tests, 'inference_stack') || contains(matrix.tests, 'channel_stack') || contains(matrix.tests, 'memory_stack') || contains(matrix.tests, 'search_stack'))
         with:
           name: sesh-inference
           path: /tmp/images
