@@ -74,14 +74,26 @@ jobs:
       - name: make check
         run: make check
 
-  # The dev images, built once (with Docker's layer cache) and handed
-  # to every stack job.
+  # sesh's own images, built once and handed to every stack job. Their
+  # binaries are compiled first, outside the image build
+  # (scripts/ci-binaries.sh): the same compiler image and cargo command
+  # as the Dockerfile's, with cargo's cache kept between runs, so a run
+  # compiles only what changed, a new dependency included.
   images:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: images
+          workspaces: ". -> .ci/target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Compile the binaries
+        run: scripts/ci-binaries.sh
       - uses: docker/setup-buildx-action@v4
       - name: Build the stub model server image
         uses: docker/build-push-action@v7
@@ -91,6 +103,7 @@ jobs:
           target: stub
           tags: sesh-stub-llm:dev
           outputs: type=docker,dest=/tmp/sesh-stub-llm.tar
+          build-args: BINARIES=prebuilt
           cache-from: type=gha,scope=stub
           cache-to: type=gha,scope=stub,mode=max
       - name: Build the gateway image
@@ -101,6 +114,7 @@ jobs:
           target: gateway
           tags: sesh-gateway:dev
           outputs: type=docker,dest=/tmp/sesh-gateway.tar
+          build-args: BINARIES=prebuilt
           cache-from: type=gha,scope=gateway
           cache-to: type=gha,scope=gateway,mode=max
       - name: Build the executor image
@@ -111,6 +125,7 @@ jobs:
           target: executor
           tags: sesh-executor:dev
           outputs: type=docker,dest=/tmp/sesh-executor.tar
+          build-args: BINARIES=prebuilt
           cache-from: type=gha,scope=executor
           cache-to: type=gha,scope=executor,mode=max
       - name: Build the agent runtime image
@@ -121,19 +136,34 @@ jobs:
           target: runtime
           tags: sesh-runtime:dev
           outputs: type=docker,dest=/tmp/sesh-runtime.tar
+          build-args: BINARIES=prebuilt
           cache-from: type=gha,scope=runtime
           cache-to: type=gha,scope=runtime,mode=max
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sesh-images
+          path: /tmp/sesh-*.tar
+          retention-days: 1
+
+  # The two images that share nothing with the Rust build, beside it
+  # rather than after it. Only four stack tests run the inference stack
+  # (specs/025), so it is an artifact of its own.
+  images-extra:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@v4
       - name: Build the browser image
         uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/browser.Dockerfile
           tags: sesh-browser:dev
-          outputs: type=docker,dest=/tmp/sesh-browser.tar
+          outputs: type=docker,dest=/tmp/browser/sesh-browser.tar
           cache-from: type=gha,scope=browser
           cache-to: type=gha,scope=browser,mode=max
-      # Test-only, and separate: only inference_stack runs the inference
-      # stack (specs/025).
       - name: Build the inference stack image
         uses: docker/build-push-action@v7
         with:
@@ -145,22 +175,40 @@ jobs:
           cache-to: type=gha,scope=inference,mode=max
       - uses: actions/upload-artifact@v7
         with:
-          name: sesh-inference
-          path: /tmp/inference/sesh-inference.tar
+          name: sesh-browser
+          path: /tmp/browser/sesh-browser.tar
           retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
-          name: sesh-images
-          path: /tmp/sesh-*.tar
+          name: sesh-inference
+          path: /tmp/inference/sesh-inference.tar
           retention-days: 1
 
+  # `make images` compiles inside the image build (the Dockerfile's
+  # default). The jobs above don't, so main checks that path still works.
+  images-in-docker:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the gateway image, compiling in the build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/sesh.Dockerfile
+          target: gateway
+          tags: sesh-gateway:in-docker
+          cache-from: type=gha,scope=in-docker
+          cache-to: type=gha,scope=in-docker,mode=max
+
   # One job per stack test, in parallel: the run takes about as long as the
-  # slowest test (isolation_stack, ~8 minutes) plus setup. Each test starts
+  # slowest test (agent_stack, ~12 minutes) plus the image jobs. Each test starts
   # and removes its own stack. The repository is public, so the extra jobs
   # cost no Actions minutes. A new stack test gets its own entry here; the
   # `every_stack_test_has_a_ci_job` test fails until it does.
   stack:
-    needs: images
+    needs: [images, images-extra]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -226,6 +274,10 @@ jobs:
           name: sesh-images
           path: /tmp/images
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sesh-browser
+          path: /tmp/images
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: contains(fromJSON('["inference_stack", "channel_stack", "memory_stack", "search_stack"]'), matrix.tests)
         with:
           name: sesh-inference
@@ -251,6 +303,7 @@ jobs:
         env:
           SESH_TEST_NO_INTERNET: "1"
           SESH_STACK_STATS: /tmp/stack-stats.md
+          SESH_UP_TIMINGS: /tmp/up-timings.txt
         run: make stack-test STACK_TESTS="${{ matrix.tests }}"
       # Each container's memory at the end of the test (docker stats).
       - name: Container memory
@@ -259,6 +312,14 @@ jobs:
           if [ -s /tmp/stack-stats.md ]; then
             { echo "### Container memory: ${{ matrix.tests }}"; cat /tmp/stack-stats.md; } >> "$GITHUB_STEP_SUMMARY"
             cat /tmp/stack-stats.md
+          fi
+      # How long each `sesh up` took, by stage, in seconds.
+      - name: Start-up times
+        if: always()
+        run: |
+          if [ -s /tmp/up-timings.txt ]; then
+            { echo "### sesh up, by stage (seconds): ${{ matrix.tests }}"; echo '```'; cat /tmp/up-timings.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/up-timings.txt
           fi
       - name: Disk usage
         if: failure()

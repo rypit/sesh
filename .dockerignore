@@ -9,3 +9,7 @@ docs/
 .github/
 .specify/
 .claude/
+# CI's cargo cache and build output (scripts/ci-binaries.sh); only the
+# binaries are part of an image.
+.ci/*
+!.ci/bin
