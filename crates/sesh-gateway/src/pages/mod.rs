@@ -24,6 +24,7 @@ mod admin;
 mod approve;
 mod credentials;
 mod feeds;
+mod files;
 mod google;
 mod memory;
 mod my_memories;
@@ -109,6 +110,9 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/feeds", get(feeds_list))
         .route("/admin/feeds/add", post(feeds_add))
         .route("/admin/feeds/remove", post(feeds_remove))
+        .route("/admin/files", get(files::files_list))
+        .route("/admin/files/remove", post(files::files_remove))
+        .route("/admin/files/status", get(files::files_status))
         .route("/admin/memory", get(memory_list))
         .route("/admin/memory/forget", post(memory_forget))
         .route("/admin/memory/status", get(memory_status))

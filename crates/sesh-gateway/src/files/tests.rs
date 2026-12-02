@@ -667,3 +667,54 @@ async fn a_reference_from_another_source_is_added_to_the_persons_files_when_hand
     st.lock().unwrap().files.remove(&e.webui_id);
     assert!(crate::connectors::file_bytes(&gw, &a).await.is_err());
 }
+
+#[tokio::test]
+async fn the_operator_removes_a_file_and_the_age_limit_removes_old_ones() {
+    // specs/028 FR-015, US4 scenarios 3 and 4.
+    let (gw, st, _) = gateway(&[]).await;
+    let old = out::write(&gw, "ana", "ana-main", "old.txt", "an old marmalade note")
+        .await
+        .unwrap();
+    let new = out::write(&gw, "ana", "ana-main", "new.txt", "a new one")
+        .await
+        .unwrap();
+    let bens = out::write(&gw, "ben", "ben-main", "bens.txt", "his")
+        .await
+        .unwrap();
+    // Removing is by owner and reference: another person's reference,
+    // and one that never was, remove nothing.
+    assert!(!delete(&gw, "ben", &old.r#ref).await.unwrap());
+    assert!(
+        !delete(&gw, "ana", "f_00000000000000000000000000000000")
+            .await
+            .unwrap()
+    );
+    assert_eq!(st.lock().unwrap().files.len(), 3);
+    assert!(delete(&gw, "ana", &new.r#ref).await.unwrap());
+    assert!(!st.lock().unwrap().files.contains_key(&new.webui_id));
+    assert_eq!(gw.files.get("ana", &new.r#ref).await.unwrap(), None);
+    // With no age limit, nothing is ever removed.
+    let later = crate::approvals::now() + 400 * 86_400;
+    assert_eq!(sweep(&gw, later).await, 0);
+    assert_eq!(st.lock().unwrap().files.len(), 2);
+    // With one, files past it go from Open WebUI, the entries and the
+    // index; younger ones stay.
+    let mut gw = Arc::try_unwrap(gw).ok().expect("one holder");
+    gw.settings.files.max_age_days = 30;
+    let gw = Arc::new(gw);
+    let now = crate::approvals::now();
+    assert_eq!(sweep(&gw, now + 29 * 86_400).await, 0);
+    // Open WebUI down: nothing is forgotten, and the sweep tries again.
+    st.lock().unwrap().down = Some(503);
+    assert_eq!(sweep(&gw, now + 31 * 86_400).await, 0);
+    assert!(gw.files.get("ana", &old.r#ref).await.unwrap().is_some());
+    st.lock().unwrap().down = None;
+    assert_eq!(sweep(&gw, now + 31 * 86_400).await, 2);
+    assert!(st.lock().unwrap().files.is_empty());
+    assert_eq!(gw.files.get("ana", &old.r#ref).await.unwrap(), None);
+    assert_eq!(gw.files.get("ben", &bens.r#ref).await.unwrap(), None);
+    let bodies = gw.index.bodies("file").await.unwrap();
+    assert!(bodies.is_empty(), "{bodies:?}");
+    assert_eq!(gw.files.aged.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert!(gw.files.counts().await.unwrap().is_empty());
+}
