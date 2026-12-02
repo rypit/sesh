@@ -333,20 +333,33 @@ impl WebuiChats {
         }
     }
 
-    /// All this person's files.
+    /// All this person's files, by the route that lists only the
+    /// asker's own (the plain list is paged, and gives an admin
+    /// everyone's). An answer that isn't a list is an error, never "no
+    /// files": the gateway forgets what it is told is gone.
     pub async fn files(&self, key: &str) -> Result<Vec<RemoteFile>, Error> {
-        let path = "/api/v1/files/?content=false";
-        let (s, v) = self.send(key, reqwest::Method::GET, path, None).await?;
-        match s {
-            200..300 => Ok(v
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(record)
-                .collect()),
-            401 | 403 => Err(Error::KeyRefused),
-            s => Err(Self::other(s)),
+        const PAGE: usize = 500;
+        let mut out = vec![];
+        // Bounded: no person has more pages than this.
+        for page in 0..40 {
+            let path = format!(
+                "/api/v1/files/user/search?filename=*&content=false&skip={}&limit={PAGE}",
+                page * PAGE
+            );
+            let (s, v) = self.send(key, reqwest::Method::GET, &path, None).await?;
+            let items = match s {
+                200..300 => v.as_array().cloned().ok_or_else(|| Self::other(s))?,
+                401 | 403 => return Err(Error::KeyRefused),
+                // Open WebUI's searches answer 404 for "none found".
+                404 => vec![],
+                s => return Err(Self::other(s)),
+            };
+            out.extend(items.iter().filter_map(record));
+            if items.len() < PAGE {
+                break;
+            }
         }
+        Ok(out)
     }
 
     /// A file's bytes, at most `limit` of them, as its owner.
@@ -820,10 +833,21 @@ pub mod fake {
     pub async fn serve(state: St) -> String {
         let app = Router::new()
             .route(
+                // The plain list is paged: `{items, total}`, as Open WebUI's is.
                 "/api/v1/files/",
                 get(|State(s): State<St>, h: HeaderMap| async move {
                     let mut s = s.lock().unwrap();
-                    let user = match enter(&mut s, &h, "GET /api/v1/files/".into()) {
+                    match enter(&mut s, &h, "GET /api/v1/files/".into()) {
+                        Ok(_) => Json(json!({"items": [], "total": 0})).into_response(),
+                        Err(r) => r,
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/files/user/search",
+                get(|State(s): State<St>, h: HeaderMap| async move {
+                    let mut s = s.lock().unwrap();
+                    let user = match enter(&mut s, &h, "GET /api/v1/files/user/search".into()) {
                         Ok(u) => u,
                         Err(r) => return r,
                     };

@@ -51,7 +51,9 @@ pub fn handle(method: &str, path: &str) -> Option<Reply> {
     Some(match rest {
         // What the gateway asks to check a key.
         "chats/pinned" => ok(json!([])),
-        "files/" | "files" => ok(json!(FILES.iter().map(record).collect::<Vec<_>>())),
+        // The person's own files; the plain list is paged, as Open WebUI's is.
+        "files/user/search" => ok(json!(FILES.iter().map(record).collect::<Vec<_>>())),
+        "files/" | "files" => ok(json!({"items": [], "total": 0})),
         _ => {
             let mut parts = rest.strip_prefix("files/")?.splitn(2, '/');
             let (id, tail) = (parts.next()?, parts.next().unwrap_or(""));
@@ -75,7 +77,11 @@ mod tests {
 
     #[test]
     fn it_serves_the_eval_users_two_files() {
-        let list = handle("GET", "/fake/webui/api/v1/files/?content=false").unwrap();
+        let list = handle(
+            "GET",
+            "/fake/webui/api/v1/files/user/search?filename=*&content=false",
+        )
+        .unwrap();
         let v: serde_json::Value = serde_json::from_str(&list.body).unwrap();
         assert_eq!(v.as_array().unwrap().len(), 2);
         let id = FILES[0].id;

@@ -81,6 +81,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
 - [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
 - [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
+- [ ] 028 Files ([`specs/028-files/`](specs/028-files/)), in three parts. Done: **files in**: attach a document or a photo to a chat and your agent can read it, find passages in it and answer from it; your files stay in Open WebUI, where you already see and delete them. To come: files your agent hands back, and PDFs and spreadsheets it makes.
 
 Planned, in no fixed order:
 
