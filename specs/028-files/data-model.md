@@ -46,3 +46,5 @@ short fields, the text its body. A result's `read` is
 | `max_text_bytes` | 2 MiB | the most of a file's text kept |
 | `read_chars` | 6000 | characters one `files.read` returns |
 | `max_per_owner` | 5000 | entries one person may have |
+| `max_write_bytes` | 1 MiB | the text of one `files.write` |
+| `per_turn` | 10 | writes and hand-overs in one turn, run or piece |

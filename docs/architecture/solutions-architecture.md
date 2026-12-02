@@ -556,6 +556,13 @@ Each store has one job:
 - **Agents call `files.list` and `files.read`**, and `library.search`
   to find a passage. A reference works only for its owner's agents. A
   file deleted in Open WebUI is gone for agents at its next use.
+- **Files out.** `files.write` makes a plain file from text, uploaded
+  into the owner's files as the owner; `files.give` hands a file over.
+  Only the gateway attaches a file to a reply: the relay adds Open
+  WebUI's `files` event from the hand-overs it recorded in the turn,
+  and a scheduled run's or a task's post carries those in its steps.
+  A file's reference is also taken by `docs.upload` and
+  `browser.upload`.
 
 **Recall across stores**
 
@@ -768,7 +775,7 @@ Everything else is configuration.
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
 | `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
 | `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
-| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})` | none (reads of the owner's own files) |
+| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |

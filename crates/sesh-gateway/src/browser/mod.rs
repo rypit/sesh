@@ -261,7 +261,8 @@ pub async fn gate_reason(
             }))
         }
         "upload" => {
-            let Some(a) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), agent) else {
+            let r = args["ref"].as_str().unwrap_or("");
+            let Some(a) = crate::connectors::attachment(gw, agent, &scope.owner, r).await else {
                 return Err("that file reference isn't yours or has expired".into());
             };
             let s = gw.browser.session(gw, agent, &scope.owner).await?;
@@ -437,7 +438,8 @@ pub async fn call(
                 .collect::<Vec<_>>()
         )),
         "upload" => {
-            let Some(a) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), agent) else {
+            let r = args["ref"].as_str().unwrap_or("");
+            let Some(a) = crate::connectors::attachment(gw, agent, &scope.owner, r).await else {
                 return Err("that file reference isn't yours or has expired".into());
             };
             if a.size > session::DOWNLOAD_MAX_BYTES {

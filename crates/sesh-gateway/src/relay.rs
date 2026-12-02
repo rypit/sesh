@@ -344,6 +344,17 @@ pub fn embed_event(url: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The SSE event that puts file cards on the Open WebUI message
+/// (specs/028 FR-008): only ever built from the gateway's own record of
+/// the turn's hand-overs. Nothing for no files.
+pub fn files_event(items: Vec<Value>) -> Option<Vec<u8>> {
+    if items.is_empty() {
+        return None;
+    }
+    let ev = json!({"event": {"type": "files", "data": {"files": items}}});
+    Some(format!("data: {ev}\n\n").into_bytes())
+}
+
 /// What a turn the gateway started itself came back with (specs/022
 /// research R3).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -625,6 +636,18 @@ async fn chat(
             let content = &mut out["choices"][0]["message"]["content"];
             *content = json!(format!("{}{line}", content.as_str().unwrap_or("")));
         }
+        // A reply that isn't a stream carries no events: the files handed
+        // over are among the person's files, and the gateway says so.
+        let given = gw.files.turns.take(&agent);
+        if !given.is_empty() {
+            let names: Vec<&str> = given.iter().filter_map(|i| i["name"].as_str()).collect();
+            let content = &mut out["choices"][0]["message"]["content"];
+            *content = json!(format!(
+                "{}\n\n*sesh: added to your files: {}*",
+                content.as_str().unwrap_or(""),
+                names.join(", ")
+            ));
+        }
         return (status, axum::Json(out)).into_response();
     }
     let user = user.unwrap_or_default();
@@ -702,6 +725,9 @@ async fn chat(
                                 pending_embeds.push(embed_event(&note));
                                 memories = (0, 0, 0);
                             }
+                            // specs/028 FR-008: the files handed over in
+                            // the turn, as cards under the reply.
+                            pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
                         }
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
@@ -733,6 +759,7 @@ async fn chat(
         if let Some(note) = crate::pages::note_for(&gw2, &agent, memories).await {
             pending_embeds.push(embed_event(&note));
         }
+        pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
         for e in pending_embeds.drain(..) {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
@@ -1716,6 +1743,123 @@ mod tests {
             Some("the agent's owner was removed")
         );
         assert_eq!(seen.lock().unwrap().len(), 2, "nothing reached the runtime");
+    }
+
+    #[tokio::test]
+    async fn a_reply_carries_only_the_files_the_gateway_recorded_as_handed_over() {
+        // specs/028 FR-008, SC-006.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana"), agent_of("ben")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let item = |id: &str, name: &str| json!({"type": "file", "id": id, "name": name});
+        let mine = "11111111-1111-4111-8111-111111111111";
+        let forged = "99999999-9999-4999-8999-999999999999";
+        // The runtime's agent hands a file over during the turn, as the
+        // connector records it; so does another person's agent. The
+        // runtime also claims a file of its own in the reply.
+        let gw2 = gw.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(b): axum::Json<Value>| {
+                let gw = gw2.clone();
+                async move {
+                    let said = b["messages"]
+                        .as_array()
+                        .and_then(|m| m.last())
+                        .and_then(|m| m["content"].as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if said == "give" {
+                        gw.files.turns.hand("ana-bot", item(mine, "table.csv"));
+                    }
+                    gw.files.turns.hand("ben-bot", item("22222222-2222-4222-8222-222222222222", "bens.txt"));
+                    let own = json!({"event": {"type": "files", "data": {"files": [item(forged, "forged.txt")]}}});
+                    let mut chunk = json!({"choices": [{"index": 0, "delta": {"content": "Here."}}]});
+                    chunk["files"] = json!([item(forged, "forged.txt")]);
+                    let stream = b["stream"] == true;
+                    let body = if stream {
+                        format!("data: {own}\n\ndata: {chunk}\n\ndata: [DONE]\n\n")
+                    } else {
+                        json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "Here."}}],
+                            "files": [item(forged, "forged.txt")]})
+                        .to_string()
+                    };
+                    axum::response::Response::builder()
+                        .header("content-type", if stream { "text/event-stream" } else { "application/json" })
+                        .body(Body::from(body))
+                        .unwrap()
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let http = reqwest::Client::new();
+        let chat = async |text: &str, stream: bool| {
+            http.post(&url)
+                .header(USER_HEADER, &header)
+                .header("content-type", "application/json")
+                .body(
+                    json!({"model": "ana-bot", "stream": stream,
+                    "messages": [{"role": "user", "content": text}]})
+                    .to_string(),
+                )
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        };
+        let events = |body: &str| -> Vec<Value> {
+            body.lines()
+                .filter_map(|l| l.strip_prefix("data: "))
+                .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+                .filter(|v| v["event"]["type"] == "files")
+                .collect()
+        };
+        let body = chat("give", true).await;
+        assert!(!body.contains(forged) && !body.contains("forged"), "{body}");
+        assert!(!body.contains("bens.txt"), "{body}");
+        let got = events(&body);
+        assert_eq!(got.len(), 1, "{body}");
+        assert_eq!(
+            got[0]["event"]["data"]["files"],
+            json!([item(mine, "table.csv")])
+        );
+        // The next reply has none: a hand-over is one reply's.
+        let body = chat("hello", true).await;
+        assert!(
+            events(&body).is_empty() && !body.contains("forged"),
+            "{body}"
+        );
+        // A reply that isn't a stream: the gateway names the file, no more.
+        let body = chat("give", false).await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            v["choices"][0]["message"]["content"],
+            "Here.\n\n*sesh: added to your files: table.csv*"
+        );
+        assert!(!body.contains("forged"), "{body}");
+        assert!(gw.files.turns.take("ana-bot").is_empty());
+        // ben's is still his, for his own reply.
+        assert_eq!(gw.files.turns.take("ben-bot").len(), 1);
     }
 
     #[tokio::test]

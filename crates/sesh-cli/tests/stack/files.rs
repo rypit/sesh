@@ -1,6 +1,6 @@
 use super::*;
 
-// ---- Feature 028: files in and out (specs/028-files), slice 1: files in ----
+// ---- Feature 028: files in and out (specs/028-files): slices 1 and 2 ----
 
 const SAM_AGENT: &str = "sam-agent";
 const BEN_AGENT: &str = "ben-agent";
@@ -316,4 +316,152 @@ pub(crate) fn files_stack() {
         out.contains("IMG_0042.png") && !out.contains("boiler"),
         "{out}"
     );
+
+    // ---- Slice 2: files out ----
+
+    // US2: asked for a file, the agent writes one and hands it over. The
+    // reply's stream carries the gateway's file card, and nothing of the
+    // file in its text.
+    const TABLE: &str = "line,price\nNordline,240\nSkarv,310\n";
+    let sam_id = stack.webui_id("sam");
+    let stream = relay_stream(
+        &stack,
+        SAM_AGENT,
+        &sam_id,
+        "[agent:make-file] put the ferry prices in a file",
+    );
+    let cards = file_events(&stream);
+    assert_eq!(cards.len(), 1, "US2: one files event: {stream}");
+    let items = cards[0].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{stream}");
+    let made = items[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(items[0]["name"], "ferry-prices.csv");
+    assert_eq!(items[0]["type"], "file");
+    assert_eq!(items[0]["content_type"], "text/csv");
+    // It is among sam's own files in Open WebUI, byte for byte, and
+    // nobody else's.
+    let got = agent()
+        .get(&format!("{WEBUI}/api/v1/files/{made}/content"))
+        .header("Authorization", &format!("Bearer {sam}"))
+        .call()
+        .expect("sam downloads the file")
+        .body_mut()
+        .read_to_string()
+        .unwrap();
+    assert_eq!(got, TABLE, "SC-005");
+    let (s, _) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/files/{made}"),
+        Some(&ben),
+        None,
+    );
+    assert_ne!(s, 200, "Open WebUI gave ben sam's made file");
+    // The gateway's entry: made by the agent, its text known and indexed.
+    assert_eq!(
+        stack.sql("SELECT origin || '|' || state || '|' || kind FROM files WHERE owner = 'sam' AND name = 'ferry-prices.csv'"),
+        "made|read|text/csv"
+    );
+    let out = sams.execute(
+        "async () => await library.search({ query: \"\\\"Nordline,240\\\"\", kind: \"file\" })",
+    );
+    assert!(
+        out.contains("Nordline") && out.contains("ferry-prices.csv"),
+        "FR-007: {out}"
+    );
+    let out = bens.execute("async () => await files.list()");
+    assert!(!out.contains("ferry-prices"), "SC-004: {out}");
+    // Each change was audited before it ran, with no name or text.
+    for m in ["write", "give"] {
+        assert_ne!(
+            stack.audit_count(&format!(
+                "connector = 'files' AND method = '{m}' AND outcome = 'attempted'"
+            )),
+            0,
+            "{m}"
+        );
+    }
+    for text in ["ferry-prices", "Nordline", "Skarv"] {
+        assert_eq!(
+            stack.audit_count(&format!("audit::text LIKE '%{text}%'")),
+            0,
+            "FR-016: {text} is in the audit log"
+        );
+    }
+    // A reply with no hand-over has no file card.
+    let quiet = relay_stream(&stack, SAM_AGENT, &sam_id, "[agent:whoami] hello");
+    assert!(file_events(&quiet).is_empty(), "{quiet}");
+    // Handing over needs a reference that is the agent's owner's.
+    let made_ref =
+        stack.sql("SELECT ref FROM files WHERE owner = 'sam' AND name = 'ferry-prices.csv'");
+    let out = bens.execute(&format!(
+        "async () => await files.give({{ ref: \"{made_ref}\" }})"
+    ));
+    assert!(out.contains("no such file"), "SC-004: {out}");
+
+    // Through Open WebUI itself: a streamed turn in a stored chat ends
+    // with the file on the reply's message, where its card is drawn.
+    let chat = stored_stream(
+        &sam,
+        SAM_AGENT,
+        9,
+        "[agent:make-file] and once more, in this chat",
+    );
+    let mut files: Vec<Value> = vec![];
+    wait_until(
+        60,
+        "FR-008: the reply's message in Open WebUI has its file",
+        || {
+            let (_, c) = call(
+                "GET",
+                &format!("{WEBUI}/api/v1/chats/{chat}"),
+                Some(&sam),
+                None,
+            );
+            files = c["chat"]["history"]["messages"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.values())
+                .filter(|m| m["role"] == "assistant")
+                .find_map(|m| m["files"].as_array().filter(|f| !f.is_empty()).cloned())
+                .unwrap_or_default();
+            !files.is_empty()
+        },
+    );
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0]["name"], "ferry-prices.csv");
+    assert_eq!(files[0]["type"], "file");
+}
+
+/// The file lists of the `files` events in a streamed reply.
+fn file_events(stream: &str) -> Vec<Value> {
+    stream
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter(|v| v["event"]["type"] == "files")
+        .map(|v| v["event"]["data"]["files"].clone())
+        .collect()
+}
+
+/// A streamed turn in a new stored chat, sent to Open WebUI as its
+/// interface sends one; the chat's id once the reply has ended.
+fn stored_stream(token: &str, agent_name: &str, n: u32, text: &str) -> String {
+    let body = json!({"model": agent_name, "stream": true, "parent_id": null, "id": uuid(n * 2),
+        "messages": [{"role": "user", "content": text}],
+        "user_message": {"id": uuid(n * 2 + 1), "role": "user", "content": text}});
+    let mut r = agent()
+        .post(&format!("{WEBUI}/api/chat/completions"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_json(&body)
+        .unwrap_or_else(|e| panic!("a streamed chat via Open WebUI: {e}"));
+    let out = r.body_mut().read_to_string().unwrap_or_default();
+    // Open WebUI works a stored chat's streamed turn itself and answers
+    // at once; the reply lands in the chat's record.
+    let _ = out;
+    // The newest chat is this one.
+    let (_, chats) = call("GET", &format!("{WEBUI}/api/v1/chats/"), Some(token), None);
+    chats[0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no chat was stored: {chats} after {out}"))
+        .to_string()
 }

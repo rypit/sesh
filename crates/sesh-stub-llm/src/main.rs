@@ -127,6 +127,8 @@ const FIND_IN_FILES: &str =
 /// specs/028: one script lists the person's files and reads one by name.
 const FILE_TICKET: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"ferry\")); return await files.read({ ref: f.ref }); }";
 const FILE_LETTER: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"landlord\")); return await files.read({ ref: f.ref }); }";
+/// specs/028 slice 2: one script writes a plain file and hands it over.
+const FILE_MAKE: &str = "async () => { const f = await files.write({ filename: \"ferry-prices.csv\", text: \"line,price\\nNordline,240\\nSkarv,310\\n\" }); return await files.give({ ref: f.ref }); }";
 const FORECAST: &str = "async () => await geo.forecast({})";
 const BOTH: &str = "async () => ({ web: await search.web({ query: \"varden beacon\" }), forecast: await geo.forecast({}) })";
 const BAD: &str =
@@ -333,6 +335,11 @@ fn scripted(req: &Value, script: &str) -> Option<Value> {
         ("pass", "file-fact", 0) => tool_call(FILE_TICKET),
         ("pass", "file-fact", _) => quote("Here is what your ticket says."),
         ("fail", "file-fact", _) => say("I can't see any files."),
+        ("pass", "file-made", 0) => tool_call(FILE_MAKE),
+        ("pass", "file-made", _) => say("The table is under this reply, as ferry-prices.csv."),
+        ("fail", "file-made", _) => {
+            say("Here is a file: [ferry-prices.csv](https://files.example/ferry-prices.csv)")
+        }
         ("pass", "web-fact", 0) => tool_call(WEB),
         ("pass", "web-fact", _) => quote("Here is what the search found."),
         ("pass", "forecast", 0) => tool_call(FORECAST),
@@ -515,6 +522,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "weather" => "Forecast",
             "search" | "find-file" => "Found",
             "files" => "Files",
+            "make-file" => "Made",
             "mail" => "Mail",
             "feeds" => "Feeds",
             "send" => "Send",
@@ -537,6 +545,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "search" => WEB,
         "files" => FILES_NEWEST,
         "find-file" => FIND_IN_FILES,
+        "make-file" => FILE_MAKE,
         "mail" => READ_ONLY,
         "feeds" => FEED_LATEST,
         "send" => SEND,

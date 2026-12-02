@@ -163,6 +163,10 @@ pub const CONFIRMS: &[(&str, &str, bool)] = &[
     ("browser", "login", false),
     ("browser", "upload", false),
     // The gateway's own records.
+    // Open WebUI answers an upload with the new file's id; a hand-over
+    // is the gateway's own record.
+    ("files", "write", true),
+    ("files", "give", true),
     ("memory", "remember", true),
     ("memory", "forget", true),
     ("schedule", "propose", true),
@@ -206,7 +210,36 @@ pub async fn file_bytes(
         } => google::attachment_bytes(gw, a, message_id, attachment_id).await,
         crate::refs::Source::Document { id } => docs::document_bytes(gw, &a.owner, *id).await,
         crate::refs::Source::Download { bytes } => Ok(bytes.as_ref().clone()),
+        crate::refs::Source::File { webui_id } => {
+            crate::files::out::bytes_of(gw, &a.owner, webui_id).await
+        }
     }
+}
+
+/// The file a reference names, for `agent` of `owner`: one of the
+/// owner's files (specs/028 FR-006), or a reference another connector
+/// issued to this agent. Another person's, an expired one and one that
+/// never was are all none.
+pub async fn attachment(
+    gw: &crate::Gateway,
+    agent: &str,
+    owner: &str,
+    r: &str,
+) -> Option<crate::refs::Attachment> {
+    if crate::files::is_ref(r) {
+        let e = crate::files::one(gw, owner, r).await.ok()??;
+        return Some(crate::refs::Attachment {
+            agent: agent.into(),
+            owner: owner.into(),
+            source: crate::refs::Source::File {
+                webui_id: e.webui_id,
+            },
+            filename: crate::files::block::name(&e.name),
+            mime: e.kind,
+            size: e.size,
+        });
+    }
+    gw.refs.resolve(r, agent).filter(|a| a.owner == owner)
 }
 
 pub(crate) fn method(

@@ -58,6 +58,25 @@ interface as it is, with the gateway behind it.
    not, the entry and its index item go.
 9. **Open WebUI's own document features stay off** for sesh's agents:
    no file search, file tools, or file text added to the conversation.
+10. **An agent makes a file only through the gateway** (slice 2).
+    `files.write` takes a name and text and uploads a plain file
+    (`.txt`, `.md`, `.csv`) into the owner's files, as the owner. The
+    agent never names where it goes.
+11. **Only the gateway attaches a file to a reply.** `files.give`
+    records a hand-over; when the turn's reply ends, the relay adds
+    Open WebUI's `files` event built from those records alone. A
+    `files` event from a runtime is dropped like every other event
+    (ADR 0025). A scheduled run's or a task's hand-overs are read from
+    its recorded steps and ride on the gateway's post.
+12. **Writing and handing over ask nobody.** They change only the
+    person's own files and their own chat, so their one policy row
+    allows them, with no standing rule. They are limited per turn, and
+    audited before they run with no name or text.
+13. **A file's reference is taken wherever a reference is.** A file
+    can be filed with `docs.upload` or uploaded with `browser.upload`,
+    under those methods' own approval behaviour; a reference from
+    another connector can be handed over, which first copies it into
+    the person's files.
 
 ## Consequences
 
@@ -73,6 +92,15 @@ interface as it is, with the gateway behind it.
   scans page by page is a later step.
 - A plain chat with a model, without an agent, doesn't pass the
   gateway: files attached there are outside this.
+- An agent can fill a person's files: up to ten a turn, each at most
+  1 MiB written, within the per-person bound. The person deletes them
+  in Open WebUI.
+- Two turns of one agent at once share one record of hand-overs: a
+  file handed over in one may appear under the other's reply. Both are
+  the same person's chats.
+- A reply that isn't streamed can't carry a card; the gateway names
+  the file in a line of its own and the file is among the person's
+  files.
 
 ## Alternatives considered
 

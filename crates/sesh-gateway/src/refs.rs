@@ -20,6 +20,9 @@ pub enum Source {
     Document { id: u64 },
     /// A browser download, held by the gateway.
     Download { bytes: std::sync::Arc<Vec<u8>> },
+    /// One of the owner's files (specs/028), by Open WebUI's id: fetched
+    /// as the owner when used.
+    File { webui_id: String },
 }
 
 impl std::fmt::Debug for Source {
@@ -28,6 +31,7 @@ impl std::fmt::Debug for Source {
             Source::Gmail { message_id, .. } => write!(f, "Gmail({message_id})"),
             Source::Document { id } => write!(f, "Document({id})"),
             Source::Download { bytes } => write!(f, "Download({} bytes)", bytes.len()),
+            Source::File { .. } => write!(f, "File"),
         }
     }
 }

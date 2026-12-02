@@ -112,6 +112,16 @@ pub struct Post {
     /// gateway's own frame). They are message data: a reply to the chat
     /// sends the model each message's role and content only.
     pub embeds: Vec<String>,
+    /// Files handed over in the run (specs/028): Open WebUI's own file
+    /// items, shown as cards under the message.
+    pub files: Vec<Value>,
+}
+
+/// Open WebUI's file item for one of a person's files: what a message's
+/// `files` holds, and what its `files` event takes (specs/028 research).
+pub fn file_item(f: &RemoteFile) -> Value {
+    json!({"type": "file", "id": f.id, "url": f.id, "name": f.name, "size": f.size,
+        "content_type": f.content_type, "meta": {"content_type": f.content_type}})
 }
 
 /// A random id in the form Open WebUI gives its own messages and chats.
@@ -141,6 +151,9 @@ fn message(id: &str, parent: Option<&str>, p: &Post, at: u64) -> Value {
     });
     if !p.embeds.is_empty() {
         m["embeds"] = json!(p.embeds);
+    }
+    if !p.files.is_empty() {
+        m["files"] = json!(p.files);
     }
     m
 }
@@ -360,6 +373,64 @@ impl WebuiChats {
             }
         }
         Ok(out)
+    }
+
+    /// Adds a file to this person's files, as that person (specs/028
+    /// FR-007, FR-008). With `extract`, Open WebUI extracts its text, as
+    /// it does for a file the person attaches; without, it keeps the
+    /// file as it is.
+    pub async fn upload(
+        &self,
+        key: &str,
+        name: &str,
+        kind: &str,
+        bytes: Vec<u8>,
+        extract: bool,
+    ) -> Result<RemoteFile, Error> {
+        if self.base.is_empty() || key.is_empty() {
+            return Err(Error::Unavailable("not configured".into()));
+        }
+        let size = bytes.len() as u64;
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.to_string())
+            .mime_str(kind)
+            .map_err(|_| Error::Unavailable("not a content type".into()))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let resp = self
+            .http
+            // A file whose text the gateway doesn't have is processed
+            // before the reply, so its text is there when it is read.
+            .post(format!(
+                "{}/api/v1/files/?process={extract}&process_in_background=false",
+                self.base
+            ))
+            .bearer_auth(key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable("request failed".into()))?;
+        let status = resp.status().as_u16();
+        let body = crate::limits::read(resp, self.reply_limit, SERVICE)
+            .await
+            .map_err(|_| Error::Unavailable("unreadable reply".into()))?;
+        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        match status {
+            200..300 => {
+                let id = v["id"]
+                    .as_str()
+                    .filter(|id| is_file_id(id))
+                    .ok_or_else(|| Self::other(status))?;
+                // The gateway chose the name and kind and knows the size.
+                Ok(RemoteFile {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    content_type: kind.to_string(),
+                    size,
+                })
+            }
+            401 | 403 => Err(Error::KeyRefused),
+            s => Err(Self::other(s)),
+        }
     }
 
     /// A file's bytes, at most `limit` of them, as its owner.
@@ -809,6 +880,32 @@ pub mod fake {
         })
     }
 
+    /// The one file of a multipart upload: its name, kind and bytes.
+    fn multipart_file(h: &HeaderMap, body: &[u8]) -> Option<(String, String, Vec<u8>)> {
+        let ctype = h.get("content-type")?.to_str().ok()?;
+        let boundary = format!("--{}", ctype.split("boundary=").nth(1)?);
+        let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+        let head_end = find(body, b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&body[..head_end]).to_string();
+        let name = head
+            .split("filename=\"")
+            .nth(1)?
+            .split('"')
+            .next()?
+            .to_string();
+        let kind = head
+            .lines()
+            .find_map(|l| {
+                l.to_ascii_lowercase()
+                    .strip_prefix("content-type: ")
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        let rest = &body[head_end + 4..];
+        let end = find(rest, format!("\r\n{boundary}").as_bytes())?;
+        Some((name, kind, rest[..end].to_vec()))
+    }
+
     fn file_view(id: &str, f: &File) -> Value {
         json!({"id": id, "user_id": f.user, "filename": f.name,
             "meta": {"name": f.name, "content_type": f.content_type, "size": f.bytes.len()}})
@@ -841,7 +938,21 @@ pub mod fake {
                         Ok(_) => Json(json!({"items": [], "total": 0})).into_response(),
                         Err(r) => r,
                     }
-                }),
+                })
+                .post(
+                    |State(s): State<St>, h: HeaderMap, body: axum::body::Bytes| async move {
+                        let mut s = s.lock().unwrap();
+                        let user = match enter(&mut s, &h, "POST /api/v1/files/".into()) {
+                            Ok(u) => u,
+                            Err(r) => return r,
+                        };
+                        let Some((name, kind, bytes)) = multipart_file(&h, &body) else {
+                            return StatusCode::BAD_REQUEST.into_response();
+                        };
+                        let id = s.upload(&user, &name, &kind, &bytes, "");
+                        Json(file_view(&id, &s.files[&id])).into_response()
+                    },
+                ),
             )
             .route(
                 "/api/v1/files/user/search",
@@ -1071,6 +1182,7 @@ mod tests {
             content: text.into(),
             model: "anabot".into(),
             embeds: vec![],
+            files: vec![],
         }
     }
 
@@ -1144,6 +1256,7 @@ mod tests {
             .unwrap();
         let p = Post {
             embeds: vec!["https://gw.example/card/c1#secret".into()],
+            files: vec![],
             ..post("result")
         };
         let id = w.add("key-ana", &chat, &p, 101).await.unwrap();
@@ -1157,6 +1270,45 @@ mod tests {
             .values()
             .find(|m| m["content"] == "approved");
         assert!(first.unwrap().get("embeds").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_posts_files_ride_on_the_message_as_open_webuis_items() {
+        // specs/028 FR-009.
+        let (st, w) = setup().await;
+        let f = w
+            .upload(
+                "key-ana",
+                "prices.csv",
+                "text/csv",
+                b"a,b\n".to_vec(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(is_file_id(&f.id));
+        assert_eq!((f.name.as_str(), f.size), ("prices.csv", 4));
+        let chat = w
+            .create("key-ana", "Ferry", &post("hello"), 100)
+            .await
+            .unwrap();
+        let p = Post {
+            files: vec![file_item(&f)],
+            ..post("the prices")
+        };
+        let id = w.add("key-ana", &chat, &p, 101).await.unwrap();
+        // The chat's files now include it, found as any attached file is.
+        let found = w.chat_files("key-ana", &chat).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0.id, f.id);
+        let s = st.lock().unwrap();
+        let m = &s.chats[&chat].messages[&id];
+        assert_eq!(m["files"][0]["type"], "file");
+        assert_eq!(m["files"][0]["id"], f.id.as_str());
+        assert_eq!(m["files"][0]["name"], "prices.csv");
+        assert_eq!(s.files[&f.id].user, "ana");
+        // Another person's key uploads only into their own files.
+        assert!(s.files.values().all(|x| x.user == "ana"));
     }
 
     #[tokio::test]

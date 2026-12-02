@@ -707,7 +707,8 @@ async fn get(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// the scope's owner.
 async fn upload(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let (gw, p, base) = (c.gw, &c.gw.paperless, &c.base);
-    let Some(att) = gw.refs.resolve(args["ref"].as_str().unwrap_or(""), c.agent) else {
+    let r = args["ref"].as_str().unwrap_or("");
+    let Some(att) = super::attachment(gw, c.agent, &c.scope.owner, r).await else {
         return Err("unknown or expired attachment reference".into());
     };
     if !UPLOAD_TYPES.contains(&att.mime.as_str()) {

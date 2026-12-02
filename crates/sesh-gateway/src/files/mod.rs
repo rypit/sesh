@@ -9,6 +9,7 @@
 //! model's reading of it: untrusted everywhere (constitution VI).
 
 pub mod block;
+pub mod out;
 pub mod read;
 pub mod store;
 
@@ -120,6 +121,8 @@ pub struct Files {
     /// Woken when entries may be waiting to be read, and when one was.
     pub wake: tokio::sync::Notify,
     pub done: tokio::sync::Notify,
+    /// What each agent wrote and handed over in its current turn.
+    pub turns: out::Turns,
 }
 
 const UNAVAILABLE: &str = "the file index is unavailable";
@@ -175,6 +178,7 @@ impl Files {
             store,
             wake: tokio::sync::Notify::new(),
             done: tokio::sync::Notify::new(),
+            turns: out::Turns::default(),
         }
     }
 

@@ -103,6 +103,24 @@ reaches the file routes once the allow-list is widened, and only that
 person's files; a `files` event the relay adds is saved and shown as a
 card that downloads.
 
+## Verified for slice 2 (2026-12-02, Open WebUI v0.13.5)
+
+- **Upload as the person:** `POST /api/v1/files/?process=<bool>&process_in_background=false`,
+  multipart, with the person's key. With `process=false` the file is
+  kept as it is; with `process=true` and not in the background, its
+  text is extracted before the reply, so the gateway's reader finds it.
+- **The `files` event:** Open WebUI's middleware passes an `event` in a
+  streamed chunk to its emitter, which for `files` saves the items on
+  the reply's message, added to any already there. So the gateway
+  sends one event with all the turn's files.
+- **Through the real interface's route:** a streamed turn in a stored
+  chat (`POST /api/chat/completions` with `parent_id: null`) is worked
+  by Open WebUI itself, which answers at once; the reply's message in
+  the chat's record then holds the file item (`files_stack`).
+- **A handed-over file is then one of the conversation's files:** the
+  relay's next turn in that chat lists it in its block, as any file
+  attached there.
+
 ## Other work in flight
 
 Merged before this feature: specs/026 (the model channel, ADR 0033),

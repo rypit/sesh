@@ -1280,6 +1280,10 @@ pub struct FilesSettings {
     pub read_chars: usize,
     /// The most files of one person the gateway keeps an entry for.
     pub max_per_owner: u32,
+    /// The largest plain file an agent may write, in bytes.
+    pub max_write_bytes: usize,
+    /// The most files one agent may write, and hand over, in a turn.
+    pub per_turn: u32,
 }
 
 impl Default for FilesSettings {
@@ -1290,6 +1294,8 @@ impl Default for FilesSettings {
             max_text_bytes: 2 << 20,
             read_chars: 6000,
             max_per_owner: 5000,
+            max_write_bytes: 1 << 20,
+            per_turn: 10,
         }
     }
 }
@@ -1310,6 +1316,12 @@ impl FilesSettings {
         }
         if !(1..=100_000).contains(&self.max_per_owner) {
             bail!("gateway.files.max_per_owner must be 1-100000");
+        }
+        if !(1024..=16 << 20).contains(&self.max_write_bytes) {
+            bail!("gateway.files.max_write_bytes must be 1 KiB to 16 MiB");
+        }
+        if !(1..=100).contains(&self.per_turn) {
+            bail!("gateway.files.per_turn must be 1-100");
         }
         Ok(())
     }
@@ -1966,7 +1978,9 @@ mod identity_tests {
         assert!(d.validate().is_ok());
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(old.files, d);
-        let bad: [fn(&mut FilesSettings); 5] = [
+        let bad: [fn(&mut FilesSettings); 7] = [
+            |f| f.max_write_bytes = 10,
+            |f| f.per_turn = 0,
             |f| f.wait_secs = 121,
             |f| f.max_image_bytes = 10,
             |f| f.max_text_bytes = 10,

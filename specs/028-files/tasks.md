@@ -22,11 +22,11 @@ description: "Task list for feature 028: files in and out"
 
 ## Slice 2: files out
 
-- [ ] T010 `files.write` (plain text, Markdown, CSV) and its upload as the owner; limits per turn and in size; policy rows and `CONFIRMS`.
-- [ ] T011 `files.give` and the hand-over: the relay adds Open WebUI's `files` event for hand-overs it recorded, and drops any other; a reference not yet among the person's files is added first.
-- [ ] T012 `refs.rs`: a file's reference wherever one is taken (`docs.upload`, `browser.upload`), with that use's approval behaviour.
-- [ ] T013 A scheduled run's and a task's post carries the file; its notification names none.
-- [ ] T014 The eval's hand-back task; `files_stack` grows the round trip; documents.
+- [x] T010 `files.write` (plain text, Markdown, CSV) and its upload as the owner; limits per turn and in size; policy rows and `CONFIRMS`.
+- [x] T011 `files.give` and the hand-over: the relay adds Open WebUI's `files` event for hand-overs it recorded, and drops any other; a reference not yet among the person's files is added first.
+- [x] T012 `refs.rs`: a file's reference wherever one is taken (`docs.upload`, `browser.upload`), with that use's approval behaviour.
+- [x] T013 A scheduled run's and a task's post carries the file; its notification names none.
+- [x] T014 The eval's hand-back task; `files_stack` grows the round trip; documents.
 
 ## Slice 3: made documents and the operator
 
