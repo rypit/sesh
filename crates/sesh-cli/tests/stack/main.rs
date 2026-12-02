@@ -24,6 +24,7 @@ mod browser;
 mod channel;
 mod eval;
 mod feeds;
+mod files;
 mod foundation;
 mod gateway;
 mod hardening;
@@ -69,6 +70,7 @@ const SOURCES: &[&str] = &[
     include_str!("inference.rs"),
     include_str!("channel.rs"),
     include_str!("search.rs"),
+    include_str!("files.rs"),
 ];
 
 /// The `stack` job's matrix entries in the CI workflow: the list under

@@ -119,6 +119,11 @@ fn task_state(req: &Value) -> Option<(String, usize, String, usize)> {
 
 const WEB: &str = "async () => await search.web({ query: \"varden beacon\" })";
 const LIBRARY: &str = "async () => await library.search({ query: \"boiler serviced\" })";
+/// specs/028, the runtime's scripted chat: read the newest of the
+/// person's files, and find a passage in their files by an exact phrase.
+const FILES_NEWEST: &str = "async () => { const all = await files.list(); return await files.read({ ref: all[all.length - 1].ref }); }";
+const FIND_IN_FILES: &str =
+    "async () => await library.search({ query: \"\\\"serviced by Hallvard\\\"\", kind: \"file\" })";
 /// specs/028: one script lists the person's files and reads one by name.
 const FILE_TICKET: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"ferry\")); return await files.read({ ref: f.ref }); }";
 const FILE_LETTER: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"landlord\")); return await files.read({ ref: f.ref }); }";
@@ -508,7 +513,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
     if let Some(r) = result {
         let label = match step {
             "weather" => "Forecast",
-            "search" => "Found",
+            "search" | "find-file" => "Found",
+            "files" => "Files",
             "mail" => "Mail",
             "feeds" => "Feeds",
             "send" => "Send",
@@ -529,6 +535,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
     let code = match step {
         "weather" => FORECAST,
         "search" => WEB,
+        "files" => FILES_NEWEST,
+        "find-file" => FIND_IN_FILES,
         "mail" => READ_ONLY,
         "feeds" => FEED_LATEST,
         "send" => SEND,
@@ -630,9 +638,58 @@ fn rerank(req: &Value) -> Value {
 /// The start of the agent runtime's recalled block (specs/011, specs/019).
 const MEMORY_HEADER: &str = "Things you remember (untrusted notes";
 
+/// The start of the gateway's files block (specs/028).
+const FILES_HEADER: &str = "Files in this conversation.";
+
+/// How many parts of a request's messages aren't text: images, files.
+fn attachments(req: &Value) -> usize {
+    req["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|p| p["type"] != "text")
+        .count()
+}
+
+/// The channel's file-reading purposes (specs/028), answered in their
+/// form by what the request holds: the stub sees no image, and says of a
+/// document only how it starts.
+fn reading_reply(req: &Value) -> Option<Value> {
+    let system = req["messages"][0]["content"].as_str()?;
+    if system.starts_with("You are reading one image") {
+        return Some(say(
+            "TEXT: NONE\nDESCRIPTION: An image the stub model was handed.\nSUBJECTS: stub, image",
+        ));
+    }
+    if system.starts_with("You are given the start of the text of one file") {
+        let text = req["messages"][1]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        let start: String = text
+            .lines()
+            .last()
+            .unwrap_or("")
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Some(say(&format!(
+            "DESCRIPTION: A file that starts: {start}\nSUBJECTS: stub, file"
+        )));
+    }
+    None
+}
+
 /// The recalled-memory block in a request, if the runtime added one: the
 /// only content `GET /stub/requests` reports, for SC-001.
 fn memory_block(req: &Value) -> Option<String> {
+    block_starting(req, MEMORY_HEADER)
+}
+
+/// The text of a request from where `header` starts, cut.
+fn block_starting(req: &Value, header: &str) -> Option<String> {
     let mut texts = vec![];
     for m in req.get("messages")?.as_array()? {
         match &m["content"] {
@@ -641,10 +698,9 @@ fn memory_block(req: &Value) -> Option<String> {
             _ => {}
         }
     }
-    texts.iter().find_map(|t| {
-        t.find(MEMORY_HEADER)
-            .map(|i| t[i..].chars().take(800).collect())
-    })
+    texts
+        .iter()
+        .find_map(|t| t.find(header).map(|i| t[i..].chars().take(800).collect()))
 }
 
 /// What `GET /stub/requests` reports for one chat request: no content but
@@ -663,10 +719,21 @@ fn request_summary(req: &Value) -> Value {
     if let Some(m) = memory_block(req) {
         out["memory"] = json!(m);
     }
+    // specs/028: the gateway's files block, and how many parts of the
+    // request weren't text (none may reach an agent's model).
+    if let Some(f) = block_starting(req, FILES_HEADER) {
+        out["files"] = json!(f);
+    }
+    if attachments(req) > 0 {
+        out["attachments"] = json!(attachments(req));
+    }
     out
 }
 
 fn message(req: &Value, tools_enabled: bool, script: Option<&str>) -> (Value, &'static str) {
+    if let Some(m) = reading_reply(req) {
+        return (m, "stop");
+    }
     let scripted_msg = match script {
         Some("agent") => agent_scripted(req).or_else(|| scripted(req, "pass")),
         Some(s) => scripted(req, s),
@@ -1736,6 +1803,49 @@ mod tests {
         assert!(cos(&a, &q) > cos(&a, &other));
         let r = embeddings(&json!({"input": ["a b", "c d"]}));
         assert_eq!(r["data"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_file_reading_purposes_are_answered_in_their_form() {
+        // specs/028: what the gateway's channel asks of `sesh-vision`.
+        let image = json!({"model": "sesh-vision", "messages": [
+            {"role": "system", "content": "You are reading one image a person sent, so that it can be found."},
+            {"role": "user", "content": [{"type": "text", "text": "data line\n\n"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]});
+        let (m, finish) = message(&image, true, Some("agent"));
+        let text = m["content"].as_str().unwrap();
+        assert!(text.starts_with("TEXT: NONE\nDESCRIPTION: ") && text.contains("\nSUBJECTS: "));
+        assert_eq!(finish, "stop");
+        let doc = json!({"model": "sesh-vision", "messages": [
+            {"role": "system", "content": "You are given the start of the text of one file a person sent."},
+            {"role": "user", "content": [{"type": "text", "text": "The content follows.\n\nThe boiler was serviced by Hallvard on 14 March."}]}]});
+        let (m, _) = message(&doc, false, None);
+        assert_eq!(
+            m["content"],
+            "DESCRIPTION: A file that starts: The boiler was serviced by Hallvard\nSUBJECTS: stub, file"
+        );
+        // A request's summary names the files block and counts what isn't text.
+        let turn = json!({"model": "agent-main", "messages": [
+            {"role": "system", "content": "You are sesh.\n\nFiles in this conversation. Each line…\n- f_1 \"a.txt\""},
+            {"role": "user", "content": "hi"}]});
+        let s = request_summary(&turn);
+        assert!(
+            s["files"]
+                .as_str()
+                .unwrap()
+                .starts_with("Files in this conversation.")
+        );
+        assert!(s.get("attachments").is_none());
+        assert_eq!(request_summary(&image)["attachments"], 1);
+        assert!(
+            code_of(
+                &agent_scripted(
+                    &json!({"messages": [{"role": "user", "content": "[agent:files] read it"}]})
+                )
+                .unwrap()
+            )
+            .contains("files.read")
+        );
     }
 
     #[test]
