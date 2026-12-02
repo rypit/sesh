@@ -4,6 +4,13 @@
 
 use super::*;
 
+/// The day, in UTC, of a time in seconds.
+fn day(at: u64) -> String {
+    jiff::Timestamp::from_second(at as i64)
+        .map(|t| t.strftime("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
 /// `sesh files list <owner>`: the person's files, oldest first, brought
 /// in step with Open WebUI first.
 pub(super) async fn files_list(
@@ -24,7 +31,7 @@ pub(super) async fn files_list(
                 .iter()
                 .map(|e| {
                     json!({"ref": e.r#ref, "kind": e.kind, "size": e.size,
-                        "from": e.origin.as_str(), "state": e.state.as_str(), "added": e.created_at})
+                        "from": e.origin.as_str(), "state": e.state.as_str(), "added": day(e.created_at)})
                 })
                 .collect();
             Json(json!({"owner": owner, "files": files})).into_response()

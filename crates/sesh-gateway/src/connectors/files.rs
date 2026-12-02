@@ -670,6 +670,92 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_admin_routes_list_and_remove_without_a_name() {
+        // specs/028 FR-015, US4 scenario 3.
+        let (gw, st) = gw().await;
+        run(
+            &gw,
+            "ana-main",
+            "write",
+            json!({"filename": "secret-plans.txt", "text": "the marmalade plan"}),
+        )
+        .await;
+        run(
+            &gw,
+            "ben-main",
+            "write",
+            json!({"filename": "bens.txt", "text": "his"}),
+        )
+        .await;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let app = crate::pages::admin_router(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let http = reqwest::Client::new();
+        let get = async |path: &str, token: &str| {
+            let r = http
+                .get(format!("{url}{path}"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            (r.status().as_u16(), r.text().await.unwrap())
+        };
+        assert_eq!(get("/admin/files?owner=ana", "wrong").await.0, 401);
+        assert_eq!(get("/admin/files?owner=zed", "admin-token").await.0, 404);
+        let (s, body) = get("/admin/files?owner=ana", "admin-token").await;
+        assert_eq!(s, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let files = v["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "only ana's: {body}");
+        assert_eq!(files[0]["kind"], "text/plain");
+        assert_eq!(files[0]["from"], "made");
+        assert!(
+            !body.contains("secret-plans") && !body.contains("marmalade"),
+            "{body}"
+        );
+        let (s, body) = get("/admin/files/status", "admin-token").await;
+        assert_eq!(s, 200);
+        assert!(
+            body.contains("\"owner\":\"ana\"") && !body.contains("secret"),
+            "{body}"
+        );
+        let post = async |token: &str, b: Value| {
+            let r = http
+                .post(format!("{url}/admin/files/remove"))
+                .bearer_auth(token)
+                .json(&b)
+                .send()
+                .await
+                .unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        };
+        let r = files[0]["ref"].as_str().unwrap();
+        assert_eq!(
+            post("wrong", json!({"owner": "ana", "all": true})).await.0,
+            401
+        );
+        // ben's name with ana's reference removes nothing.
+        let (s, out) = post("admin-token", json!({"owner": "ben", "ref": r})).await;
+        assert_eq!((s, out["removed"].as_u64()), (200, Some(0)));
+        let (s, out) = post("admin-token", json!({"owner": "ana", "ref": r})).await;
+        assert_eq!((s, out["removed"].as_u64()), (200, Some(1)));
+        let (s, out) = post("admin-token", json!({"owner": "ben", "all": true})).await;
+        assert_eq!((s, out["removed"].as_u64()), (200, Some(1)));
+        assert!(st.lock().unwrap().files.is_empty());
+        let e = gw.audit.entries();
+        let rows: Vec<_> = e
+            .iter()
+            .filter(|x| x.agent == "admin" && x.method.as_deref() == Some("remove"))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(!format!("{rows:?}").contains("secret-plans"));
+    }
+
     #[test]
     fn reads_ask_nobody_and_changes_are_the_persons_own() {
         use crate::connectors::Connector;
