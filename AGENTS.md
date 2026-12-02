@@ -158,7 +158,14 @@ and indexed as kind `file`. Agents use `files.list` and `files.read`; a
 reference works only for its owner's agents, and a file deleted in Open
 WebUI is gone at its next use. No name, description or text goes into
 the audit log, a log or a notification. The eval's fake of Open WebUI's
-file routes is `crates/sesh-stub-llm/src/fake_webui.rs`.
+file routes is `crates/sesh-stub-llm/src/fake_webui.rs`. Files out
+(slice 2, `files/out.rs`): `files.write` uploads a plain file as the
+owner and `files.give` records a hand-over; only the relay attaches a
+file to a reply (`relay::files_event`, from `gw.files.turns` alone), and
+a run's or a task's post takes its hand-overs from its steps
+(`out::given`). `write`'s name argument is `filename`, because the audit
+log keeps `name` verbatim. A connector that takes a reference resolves it
+with `connectors::attachment`, never `gw.refs.resolve` alone.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and
