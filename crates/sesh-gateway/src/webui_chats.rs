@@ -376,14 +376,16 @@ impl WebuiChats {
     }
 
     /// Adds a file to this person's files, as that person (specs/028
-    /// FR-007, FR-008). Open WebUI keeps it as it is: nothing there
-    /// processes or embeds it.
+    /// FR-007, FR-008). With `extract`, Open WebUI extracts its text, as
+    /// it does for a file the person attaches; without, it keeps the
+    /// file as it is.
     pub async fn upload(
         &self,
         key: &str,
         name: &str,
         kind: &str,
         bytes: Vec<u8>,
+        extract: bool,
     ) -> Result<RemoteFile, Error> {
         if self.base.is_empty() || key.is_empty() {
             return Err(Error::Unavailable("not configured".into()));
@@ -396,7 +398,12 @@ impl WebuiChats {
         let form = reqwest::multipart::Form::new().part("file", part);
         let resp = self
             .http
-            .post(format!("{}/api/v1/files/?process=false", self.base))
+            // A file whose text the gateway doesn't have is processed
+            // before the reply, so its text is there when it is read.
+            .post(format!(
+                "{}/api/v1/files/?process={extract}&process_in_background=false",
+                self.base
+            ))
             .bearer_auth(key)
             .multipart(form)
             .send()
@@ -1270,7 +1277,13 @@ mod tests {
         // specs/028 FR-009.
         let (st, w) = setup().await;
         let f = w
-            .upload("key-ana", "prices.csv", "text/csv", b"a,b\n".to_vec())
+            .upload(
+                "key-ana",
+                "prices.csv",
+                "text/csv",
+                b"a,b\n".to_vec(),
+                false,
+            )
             .await
             .unwrap();
         assert!(is_file_id(&f.id));

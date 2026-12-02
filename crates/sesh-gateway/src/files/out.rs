@@ -186,7 +186,7 @@ pub async fn write(
         ));
     }
     gw.files.turns.count(agent, s.per_turn)?;
-    let f = store::upload(gw, owner, &name, kind, text.as_bytes().to_vec()).await?;
+    let f = store::upload(gw, owner, &name, kind, text.as_bytes().to_vec(), false).await?;
     enter(gw, owner, &f, Origin::Made, Some(text)).await
 }
 
@@ -216,7 +216,7 @@ pub async fn give(gw: &Gateway, owner: &str, agent: &str, r#ref: &str) -> Result
             } else {
                 name
             };
-            let f = store::upload(gw, owner, &name, &a.mime, bytes).await?;
+            let f = store::upload(gw, owner, &name, &a.mime, bytes, true).await?;
             enter(gw, owner, &f, Origin::Passed, None).await?
         }
     };

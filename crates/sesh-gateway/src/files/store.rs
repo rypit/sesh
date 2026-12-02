@@ -49,9 +49,10 @@ pub async fn upload(
     name: &str,
     kind: &str,
     bytes: Vec<u8>,
+    extract: bool,
 ) -> Result<RemoteFile, String> {
     gw.webui
-        .upload(&key(gw, owner)?, name, kind, bytes)
+        .upload(&key(gw, owner)?, name, kind, bytes, extract)
         .await
         .map_err(words)
 }
