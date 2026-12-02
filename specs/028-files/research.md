@@ -132,10 +132,13 @@ card that downloads.
   `rust_xlsxwriter` was the alternative: a good crate, but it brings
   `zip` and a dozen crates into the trusted plane for a job of 200
   lines.
-- **PDF: `pdf-writer` and `ttf-parser`** (both MIT or Apache-2.0, by
-  the Typst and RazrFalcon authors; no dependencies not already in the
-  tree). `pdf-writer` writes objects; the layout (wrapping, pages,
-  tables) is here. `ttf-parser` gives glyphs and widths.
+- **PDF: `pdf-writer`** (MIT or Apache-2.0, by the Typst authors; its
+  own dependencies were already in the tree). It writes a PDF's
+  objects; the layout (wrapping, pages, tables) is here.
+- **The font's tables are read here** (`make/font.rs`): the character
+  map, the widths and a few measures, from the gateway's own font file.
+  `ttf-parser` was tried first and dropped: its author has declared it
+  unmaintained (RUSTSEC-2026-0192), and `make check` refuses that.
 - **The font is DejaVu Sans**, kept in `crates/sesh-gateway/assets/`
   with its licence (Bitstream Vera's, free to embed and to cut down).
   It covers Latin, Greek and Cyrillic, as decided on 2026-12-02. Other

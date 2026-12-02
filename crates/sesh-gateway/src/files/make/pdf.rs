@@ -37,7 +37,7 @@ const CELL_LINES: usize = 40;
 pub const NOT_SET: &str = "a PDF made here holds Latin, Greek and Cyrillic text; this content has characters it can't set. Use a plain file or a spreadsheet for them";
 
 struct Writer {
-    font: Font,
+    font: &'static Font,
     pages: Vec<Content>,
     y: f32,
     /// Each glyph used, and a character it stands for.

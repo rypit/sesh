@@ -21,12 +21,11 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-# specs/028: the documents the gateway makes. Both were already in the
-# tree; the spreadsheet writer zips with them, the PDF writer packs its
-# font.
+# specs/028: the documents the gateway makes. flate2 and crc32fast were
+# already in the tree: the spreadsheet writer zips with them and the PDF
+# writer packs its font. pdf-writer writes a PDF's objects.
 crc32fast = "1"
 pdf-writer = "0.15"
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 anyhow = "1"
 async-trait = "0.1.92"
 axum = "0.8"

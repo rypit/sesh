@@ -113,8 +113,9 @@ interface as it is, with the gateway behind it.
 - Two turns of one agent at once share one record of hand-overs: a
   file handed over in one may appear under the other's reply. Both are
   the same person's chats.
-- Two crates join the trusted plane, `pdf-writer` and `ttf-parser`,
-  and a 760 kB font file joins the gateway's binary.
+- One crate joins the trusted plane, `pdf-writer`, and a 760 kB font
+  file joins the gateway's binary. The gateway reads that font's
+  tables with code of its own.
 - The age limit counts from when the gateway first saw a file, and it
   removes files the person sent as well as ones agents made.
 - A reply that isn't streamed can't carry a card; the gateway names

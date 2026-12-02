@@ -3,7 +3,8 @@
 //! copy cut down to the glyphs a document uses. The font is the
 //! gateway's own file, never anything an agent or a person supplied.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 pub static DATA: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
 
@@ -11,9 +12,14 @@ pub static DATA: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
 pub const NAME: &str = "DejaVuSans";
 
 pub struct Font {
-    face: ttf_parser::Face<'static>,
+    /// The glyph for each character the font has.
+    glyphs: HashMap<char, u16>,
+    /// Each glyph's advance, in font units; the last stands for the rest.
+    advances: Vec<u16>,
     /// Font units to thousandths of the text size.
     scale: f32,
+    /// Ascent, descent, capital height and the bounding box, in font units.
+    shape: [i16; 7],
 }
 
 /// Scripts the font has glyphs for but this writer can't set: they run
@@ -22,11 +28,97 @@ fn unsupported_script(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x0FFF | 0x1780..=0x18AF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
 
+fn i16_at(d: &[u8], at: usize) -> Option<i16> {
+    Some(i16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]))
+}
+
+/// The font's character map: its table for all of Unicode if it has
+/// one, else the one for the first 65,536 characters.
+fn char_map(cmap: &[u8]) -> Option<HashMap<char, u16>> {
+    let n = be16(cmap, 2)?;
+    let table = |platform: usize, encoding: usize| {
+        (0..n).find_map(|i| {
+            let rec = 4 + 8 * i;
+            (be16(cmap, rec)? == platform && be16(cmap, rec + 2)? == encoding)
+                .then(|| cmap.get(be32(cmap, rec + 4)?..))
+                .flatten()
+        })
+    };
+    let mut map = HashMap::new();
+    if let Some(t) = table(3, 10).filter(|t| be16(t, 0) == Some(12)) {
+        for g in 0..be32(t, 12)? {
+            let at = 16 + 12 * g;
+            let (first, last, glyph) = (be32(t, at)?, be32(t, at + 4)?, be32(t, at + 8)?);
+            for (i, code) in (first..=last.min(0x10_FFFF)).enumerate() {
+                if let (Some(c), Ok(g)) = (char::from_u32(code as u32), u16::try_from(glyph + i)) {
+                    map.insert(c, g);
+                }
+            }
+        }
+        return Some(map);
+    }
+    let t = table(3, 1).filter(|t| be16(t, 0) == Some(4))?;
+    let segs = be16(t, 6)? / 2;
+    let (ends, starts) = (14, 16 + 2 * segs);
+    let (deltas, offsets) = (starts + 2 * segs, starts + 4 * segs);
+    for s in 0..segs {
+        let (first, last) = (be16(t, starts + 2 * s)?, be16(t, ends + 2 * s)?);
+        let (delta, offset) = (be16(t, deltas + 2 * s)?, be16(t, offsets + 2 * s)?);
+        for code in first..=last.min(0xFFFE) {
+            let glyph = if offset == 0 {
+                (code + delta) & 0xFFFF
+            } else {
+                match be16(t, offsets + 2 * s + offset + 2 * (code - first))? {
+                    0 => 0,
+                    g => (g + delta) & 0xFFFF,
+                }
+            };
+            if let Some(c) = char::from_u32(code as u32) {
+                map.insert(c, glyph as u16);
+            }
+        }
+    }
+    Some(map)
+}
+
+fn parse() -> Option<Font> {
+    let (head, hhea, hmtx) = (
+        table(DATA, b"head")?,
+        table(DATA, b"hhea")?,
+        table(DATA, b"hmtx")?,
+    );
+    let advances = (0..be16(hhea, 34)?)
+        .map(|g| be16(hmtx, 4 * g).map(|a| a as u16))
+        .collect::<Option<Vec<u16>>>()?;
+    let (up, down) = (i16_at(hhea, 4)?, i16_at(hhea, 6)?);
+    // The capital height, where the font says it.
+    let cap = table(DATA, b"OS/2")
+        .filter(|t| be16(t, 0).is_some_and(|v| v >= 2))
+        .and_then(|t| i16_at(t, 88))
+        .unwrap_or(up);
+    Some(Font {
+        glyphs: char_map(table(DATA, b"cmap")?)?,
+        advances,
+        scale: 1000.0 / f32::from(be16(head, 18).filter(|u| *u > 0)? as u16),
+        shape: [
+            up,
+            down,
+            cap,
+            i16_at(head, 36)?,
+            i16_at(head, 38)?,
+            i16_at(head, 40)?,
+            i16_at(head, 42)?,
+        ],
+    })
+}
+
 impl Font {
-    pub fn load() -> Result<Font, String> {
-        let face = ttf_parser::Face::parse(DATA, 0).map_err(|_| "the PDF font is unreadable")?;
-        let scale = 1000.0 / f32::from(face.units_per_em());
-        Ok(Font { face, scale })
+    /// The font, read once.
+    pub fn load() -> Result<&'static Font, String> {
+        static FONT: OnceLock<Option<Font>> = OnceLock::new();
+        FONT.get_or_init(parse)
+            .as_ref()
+            .ok_or_else(|| "the PDF font is unreadable".to_string())
     }
 
     /// The glyph for a character this writer can set, or none.
@@ -34,29 +126,25 @@ impl Font {
         if unsupported_script(c) {
             return None;
         }
-        self.face.glyph_index(c).map(|g| g.0).filter(|g| *g != 0)
+        self.glyphs.get(&c).copied().filter(|g| *g != 0)
     }
 
     /// A glyph's advance, in thousandths of the text size.
     pub fn advance(&self, glyph: u16) -> f32 {
-        f32::from(
-            self.face
-                .glyph_hor_advance(ttf_parser::GlyphId(glyph))
-                .unwrap_or(0),
-        ) * self.scale
+        let a = self
+            .advances
+            .get(usize::from(glyph))
+            .or(self.advances.last())
+            .copied()
+            .unwrap_or(0);
+        f32::from(a) * self.scale
     }
 
     /// Ascent, descent, capital height and the bounding box, in
     /// thousandths of the text size.
     pub fn metrics(&self) -> (f32, f32, f32, [f32; 4]) {
-        let b = self.face.global_bounding_box();
-        let s = self.scale;
-        (
-            f32::from(self.face.ascender()) * s,
-            f32::from(self.face.descender()) * s,
-            f32::from(self.face.capital_height().unwrap_or(self.face.ascender())) * s,
-            [b.x_min, b.y_min, b.x_max, b.y_max].map(|v| f32::from(v) * s),
-        )
+        let v = self.shape.map(|v| f32::from(v) * self.scale);
+        (v[0], v[1], v[2], [v[3], v[4], v[5], v[6]])
     }
 }
 
@@ -158,7 +246,7 @@ pub fn subset(font: &[u8], used: &BTreeSet<u16>) -> Option<Vec<u8>> {
         if keep.contains(&(g as u16)) {
             let (a, b) = place(g)?;
             new_glyf.extend(&glyf[a..b]);
-            while new_glyf.len() % 4 != 0 {
+            while !new_glyf.len().is_multiple_of(4) {
                 new_glyf.push(0);
             }
         }
@@ -204,7 +292,7 @@ pub fn subset(font: &[u8], used: &BTreeSet<u16>) -> Option<Vec<u8>> {
     }
     for (_, data) in &tables {
         out.extend(data);
-        while out.len() % 4 != 0 {
+        while !out.len().is_multiple_of(4) {
             out.push(0);
         }
     }
@@ -245,20 +333,46 @@ mod tests {
             small.len(),
             DATA.len()
         );
-        let cut = ttf_parser::Face::parse(&small, 0).expect("still a font");
-        assert_eq!(cut.number_of_glyphs(), f.face.number_of_glyphs());
-        let boxed =
-            |face: &ttf_parser::Face, g: u16| face.glyph_bounding_box(ttf_parser::GlyphId(g));
-        for g in &used {
-            assert_eq!(boxed(&cut, *g), boxed(&f.face, *g), "glyph {g}");
-            assert_eq!(
-                cut.glyph_hor_advance(ttf_parser::GlyphId(*g)),
-                f.face.glyph_hor_advance(ttf_parser::GlyphId(*g))
+        // Still a font with every glyph number; a used glyph's outline is
+        // the original's, byte for byte, and an unused one has none.
+        let count = |font: &[u8]| be16(table(font, b"maxp").unwrap(), 4).unwrap();
+        assert_eq!(count(&small), count(DATA));
+        let outline = |font: &[u8], g: u16| -> Vec<u8> {
+            let (head, loca, glyf) = (
+                table(font, b"head").unwrap(),
+                table(font, b"loca").unwrap(),
+                table(font, b"glyf").unwrap(),
             );
+            let long = be16(head, 50).unwrap() != 0;
+            let at = |i: usize| {
+                if long {
+                    be32(loca, 4 * i).unwrap()
+                } else {
+                    be16(loca, 2 * i).unwrap() * 2
+                }
+            };
+            glyf[at(usize::from(g))..at(usize::from(g) + 1)].to_vec()
+        };
+        let trimmed = |mut v: Vec<u8>| {
+            while v.last() == Some(&0) {
+                v.pop();
+            }
+            v
+        };
+        for g in &used {
+            let whole = outline(DATA, *g);
+            assert!(!whole.is_empty(), "glyph {g}");
+            assert_eq!(trimmed(outline(&small, *g)), trimmed(whole), "glyph {g}");
         }
-        // A glyph that wasn't used has no outline now.
+        // The parts "é" is built from came along.
+        let e = f.glyph('e').unwrap();
+        assert!(!outline(&small, e).is_empty());
         let z = f.glyph('Z').unwrap();
-        assert!(boxed(&f.face, z).is_some() && boxed(&cut, z).is_none());
+        assert!(!outline(DATA, z).is_empty() && outline(&small, z).is_empty());
+        for kept in [b"hmtx", b"hhea", b"maxp"] {
+            assert_eq!(table(&small, kept), table(DATA, kept));
+        }
+        assert!(table(&small, b"cmap").is_none() && table(&small, b"GSUB").is_none());
         // The file's checksum comes out as the format asks.
         assert_eq!(checksum(&small), 0xB1B0_AFBA);
         // Not a font: nothing, and no panic.
