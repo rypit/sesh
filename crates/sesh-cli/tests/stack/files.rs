@@ -78,15 +78,15 @@ fn chat_with_files(
         .to_string()
 }
 
-/// The newest request the stub got for the agent's model.
+/// The newest agent turn the stub got: the one request kind that offers
+/// tools. (The router names the model behind an alias, so the stub
+/// can't tell aliases apart by name.)
 fn last_turn(stack: &Stack) -> Value {
     stack
         .stub_requests()
         .into_iter()
         .rev()
-        .find(|r| {
-            r["model"] == "agent-main" && r["tools"].as_array().is_some_and(|t| !t.is_empty())
-        })
+        .find(|r| r["tools"].as_array().is_some_and(|t| !t.is_empty()))
         .expect("an agent's turn reached the model")
 }
 
@@ -202,12 +202,13 @@ pub(crate) fn files_stack() {
         stack.audit_count("connector = 'model' AND method = 'read-image' AND outcome = 'allowed'"),
         0
     );
-    // The image went to the channel's alias, as an image.
+    // The image went to a model as an image, in a call that offers no
+    // tools: the channel's.
     assert!(
         stack
             .stub_requests()
             .iter()
-            .any(|r| r["model"] == "sesh-vision" && r["attachments"] == 1),
+            .any(|r| r["attachments"] == 1 && r["tools"].as_array().is_some_and(Vec::is_empty)),
         "FR-002: the image wasn't read as an image"
     );
 
