@@ -75,6 +75,7 @@ pub const STEPS: &[(u32, &str)] = &[
     (5, include_str!("../../../../deploy/postgres/steps/5.sql")),
     (6, include_str!("../../../../deploy/postgres/steps/6.sql")),
     (7, include_str!("../../../../deploy/postgres/steps/7.sql")),
+    (8, include_str!("../../../../deploy/postgres/steps/8.sql")),
 ];
 
 /// Gives `index_passages` its vector column at `dimensions`, or replaces
@@ -1229,6 +1230,7 @@ mod tests {
                 "GRANT USAGE ON SEQUENCE task_steps_id_seq TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE, DELETE ON index_items, index_passages TO sesh_gateway;",
                 "GRANT USAGE ON SEQUENCE index_passages_id_seq TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE, DELETE ON files TO sesh_gateway;",
                 "GRANT SELECT ON schema_version TO sesh_gateway;",
             ]
         );
@@ -1961,8 +1963,9 @@ mod tests {
     fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
         // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2; specs/022:
         // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks);
-        // specs/024: schema 6 (the profile); specs/027: schema 7 (the index).
-        assert_eq!(SCHEMA_VERSION, 7);
+        // specs/024: schema 6 (the profile); specs/027: schema 7 (the
+        // index); specs/028: schema 8 (files).
+        assert_eq!(SCHEMA_VERSION, 8);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -2078,6 +2081,31 @@ mod tests {
             !index.contains(" vector("),
             "the index names no vector size"
         );
+        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
+    }
+
+    #[test]
+    fn a_027_stack_is_stepped_to_the_files_schema() {
+        // specs/028 data-model.md: from version 7, one step, after a backup.
+        let dir = ready("step8");
+        let c = schema_fake(true, Some(7));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema 7 → 8"), "{out:?}");
+        assert!(!out.iter().any(|l| l == "schema 6 → 7"), "{out:?}");
+        let calls = c.calls.borrow().clone();
+        assert!(
+            calls
+                .iter()
+                .any(|x| x.starts_with("exec_to_file postgres pg_dump")),
+            "a backup first"
+        );
+        for part in [
+            "CREATE TABLE IF NOT EXISTS files (",
+            "UNIQUE (owner, webui_id)",
+            "origin IN ('sent', 'made', 'passed')",
+        ] {
+            assert!(GATEWAY_SQL.contains(part), "{part}");
+        }
         assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
     }
 

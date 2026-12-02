@@ -170,13 +170,15 @@ services:
       USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING: "False"
-      # specs/022 (ADR 0029): API keys on, limited to the chat routes. The
-      # gateway posts a schedule's results into its owner's chats with a key
-      # `sesh up` issues for that person; `webui::CHAT_KEY_SETTINGS`.
+      # specs/022 (ADR 0029): API keys on, limited to the chat routes and,
+      # since specs/028 (ADR 0036), the file routes. The gateway posts a
+      # schedule's results into its owner's chats, and reaches that
+      # person's files, with a key `sesh up` issues for that person;
+      # `webui::CHAT_KEY_SETTINGS`.
       ENABLE_API_KEYS: "True"
       USER_PERMISSIONS_FEATURES_API_KEYS: "True"
       ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS: "True"
-      API_KEYS_ALLOWED_ENDPOINTS: /api/v1/chats
+      API_KEYS_ALLOWED_ENDPOINTS: /api/v1/chats,/api/v1/files
       # A reply loads images, media and frames only from Open WebUI and the
       # gateway's live window (specs/018 R5); `sesh up` computes it.
       CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}

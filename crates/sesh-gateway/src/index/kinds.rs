@@ -24,6 +24,15 @@ pub const MEMORY: Kind = Kind {
     searchable: true,
 };
 
+/// One of the person's files (specs/028): its name is the title, its
+/// description and subjects the short fields, its text the body.
+pub const FILE: Kind = Kind {
+    name: "file",
+    ttl: None,
+    read: Some(|r, from| format!("files.read({{ref: \"{r}\", from: {from}}})")),
+    searchable: true,
+};
+
 /// The fixture `sesh search check` indexes for its questions, in a
 /// scratch owner, for an hour at most.
 pub const CHECK: Kind = Kind {
@@ -36,6 +45,7 @@ pub const CHECK: Kind = Kind {
 /// Every kind. A row whose kind isn't here can't be written.
 pub static KINDS: &[Kind] = &[
     MEMORY,
+    FILE,
     CHECK,
     #[cfg(test)]
     tests::NOTE,

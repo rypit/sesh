@@ -15,6 +15,7 @@ pub mod capability;
 pub mod connectors;
 pub mod db;
 pub mod executor;
+pub mod files;
 pub mod google;
 pub mod index;
 pub mod limits;
@@ -169,6 +170,8 @@ pub struct Gateway {
     pub browser: browser::Hub,
     /// Memory (specs/011): facts per owner, in the gateway's database.
     pub memory: connectors::memory::Store,
+    /// What the gateway knows of each person's files (specs/028).
+    pub files: files::Files,
     /// The index (specs/027): everything a person has that can be found.
     pub index: index::Index,
     /// Standing rules (specs/015), in the gateway's database.

@@ -536,6 +536,27 @@ Each store has one job:
   `sesh search rebuild`, and `sesh search check`, which runs a fixed set
   of 40 questions over a made-up manual against the configured models.
 
+**Files** (ADR 0036; files in. Files out follows.)
+
+- **A person's files stay in Open WebUI.** They attach, preview and
+  delete them there. The gateway keeps an entry per file (`files`):
+  whose it is, Open WebUI's id, and what was read from it.
+- **The gateway reaches a file only as its owner**, with the key Open
+  WebUI issued for that person, limited to that person's chat and file
+  routes.
+- **Before a turn**, the relay removes every image and file part from
+  the request, finds the conversation's files from the chat's record,
+  and tells the agent what they are in a block of its own after the
+  identity block. A turn waits at most 20 seconds for new files to be
+  read.
+- **Each file is read once on the model channel** (ADR 0033): an image
+  as an image, by the vision model; a document from the text Open WebUI
+  extracted, with a one-sentence description. The result is untrusted
+  text, kept in the entry and indexed as kind `file` (ADR 0034).
+- **Agents call `files.list` and `files.read`**, and `library.search`
+  to find a passage. A reference works only for its owner's agents. A
+  file deleted in Open WebUI is gone for agents at its next use.
+
 **Recall across stores**
 
 - One Code Mode script searches the user's memory, the user's
@@ -747,6 +768,7 @@ Everything else is configuration.
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
 | `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
 | `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
+| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})` | none (reads of the owner's own files) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |

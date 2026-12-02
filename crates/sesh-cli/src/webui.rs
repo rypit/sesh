@@ -453,8 +453,10 @@ pub struct KeySetting {
 /// The admin's settings route, where the key restriction is read back.
 pub const ADMIN_CONFIG_PATH: &str = "/api/v1/auths/admin/config";
 
-/// The one route prefix a key may use (specs/022 contracts/webui-chats.md).
-pub const CHAT_KEY_ENDPOINTS: &str = "/api/v1/chats";
+/// The route prefixes a key may use: the person's chats (specs/022
+/// contracts/webui-chats.md) and the person's files (specs/028, ADR
+/// 0036). Open WebUI gives a key only its own person's of either.
+pub const CHAT_KEY_ENDPOINTS: &str = "/api/v1/chats,/api/v1/files";
 
 /// Open WebUI's API keys, on and limited to the chat routes (specs/022,
 /// ADR 0029): the gateway posts a schedule's results into its owner's
@@ -484,7 +486,7 @@ pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
         env: "API_KEYS_ALLOWED_ENDPOINTS",
         value: CHAT_KEY_ENDPOINTS,
         source: KeySource::Admin("API_KEYS_ALLOWED_ENDPOINTS"),
-        reason: "a chat key may reach the chat routes and nothing else",
+        reason: "a chat key may reach the chat and file routes and nothing else",
     },
 ];
 
@@ -492,7 +494,7 @@ pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
 /// contracts/webui-chats.md). An error means it couldn't be told (Open
 /// WebUI down, an odd answer): a key is never replaced on that alone.
 pub fn chat_key_works(http: &dyn Http, base: &str, key: &str) -> Result<bool> {
-    let r = http.get(&format!("{base}{CHAT_KEY_ENDPOINTS}/pinned"), Some(key))?;
+    let r = http.get(&format!("{base}/api/v1/chats/pinned"), Some(key))?;
     match r.status {
         200 => Ok(true),
         401 | 403 => Ok(false),
@@ -544,18 +546,23 @@ pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
 
 /// The `meta` of every model entry sesh makes (specs/018 R4): no built-in
 /// tools, so no model can write a skill or an automation. A person's own
-/// skills still reach the model, as text.
+/// skills still reach the model, as text. And no file context (specs/028
+/// FR-006): Open WebUI adds an attached document's text to a request by
+/// itself unless told not to; only the gateway tells an agent about
+/// files.
 pub fn entry_meta() -> Value {
     let cats: serde_json::Map<String, Value> = BUILTIN_TOOL_CATEGORIES
         .iter()
         .map(|c| (c.to_string(), json!(false)))
         .collect();
-    json!({"capabilities": {"builtin_tools": false}, "builtinTools": cats})
+    json!({"capabilities": {"builtin_tools": false, "file_context": false}, "builtinTools": cats})
 }
 
-/// Whether a model entry's meta has every built-in tool off.
+/// Whether a model entry's meta has every built-in tool off, and Open
+/// WebUI's own file context with them.
 pub fn builtin_tools_off(meta: &Value) -> bool {
     meta.pointer("/capabilities/builtin_tools") == Some(&json!(false))
+        && meta.pointer("/capabilities/file_context") == Some(&json!(false))
         && BUILTIN_TOOL_CATEGORIES
             .iter()
             .all(|c| meta["builtinTools"][c] == json!(false))
@@ -951,6 +958,15 @@ mod tests {
             !builtin_tools_off(&json!({})),
             "Open WebUI's defaults are on"
         );
+        // specs/028 FR-006: Open WebUI's own file context is off too.
+        let mut m = entry_meta();
+        m["capabilities"]["file_context"] = json!(true);
+        assert!(!builtin_tools_off(&m), "file context on");
+        m["capabilities"]
+            .as_object_mut()
+            .unwrap()
+            .remove("file_context");
+        assert!(!builtin_tools_off(&m), "left to Open WebUI's default");
     }
 
     /// The `open-webui` service's environment in `deploy/compose.yaml`.
@@ -1070,7 +1086,10 @@ mod tests {
             );
         }
         assert_eq!(get("ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS"), Some("True"));
-        assert_eq!(get("API_KEYS_ALLOWED_ENDPOINTS"), Some("/api/v1/chats"));
+        assert_eq!(
+            get("API_KEYS_ALLOWED_ENDPOINTS"),
+            Some("/api/v1/chats,/api/v1/files")
+        );
         assert_eq!(CHAT_KEY_SETTINGS.len(), 4);
     }
 
