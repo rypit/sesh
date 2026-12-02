@@ -46,20 +46,122 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
     for f in TOOL_FIELDS {
         obj.remove(f);
     }
+    strip_attachments(&mut v);
     serde_json::to_vec(&v).ok()
+}
+
+/// Removes every image, file and other non-text part from a request's
+/// messages (specs/028 FR-003): no file's bytes reach a runtime. A
+/// message keeps its text; what the files are, the gateway says itself.
+/// Returns how many parts went.
+pub fn strip_attachments(v: &mut Value) -> usize {
+    let mut gone = 0;
+    for m in v
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        // Fields some clients put files in, beside `content`.
+        if let Some(o) = m.as_object_mut() {
+            for k in ["images", "files", "attachments"] {
+                gone += usize::from(o.remove(k).is_some());
+            }
+        }
+        if let Some(parts) = m.get_mut("content").and_then(Value::as_array_mut) {
+            let before = parts.len();
+            parts.retain(|p| p.get("type").and_then(Value::as_str) == Some("text"));
+            gone += before - parts.len();
+        }
+    }
+    gone
 }
 
 /// [`filter_request`], with the gateway's identity block as the first
 /// message (specs/024 research R1, ADR 0031): before anything the chat
 /// app sent, whatever that says of itself.
 pub fn with_block(body: &[u8], block: &str) -> Option<Vec<u8>> {
+    with_blocks(body, &[block])
+}
+
+/// [`with_block`] for the gateway's blocks in order: the identity block,
+/// then what the gateway says of the conversation's files (specs/028).
+pub fn with_blocks(body: &[u8], blocks: &[&str]) -> Option<Vec<u8>> {
     let mut v: Value = serde_json::from_slice(&filter_request(body)?).ok()?;
-    let first = json!({"role": "system", "content": block});
+    let first: Vec<Value> = blocks
+        .iter()
+        .map(|b| json!({"role": "system", "content": b}))
+        .collect();
     match v.get_mut("messages").and_then(Value::as_array_mut) {
-        Some(m) => m.insert(0, first),
-        None => v["messages"] = json!([first]),
+        Some(m) => {
+            m.splice(0..0, first);
+        }
+        None => v["messages"] = json!(first),
     }
     serde_json::to_vec(&v).ok()
+}
+
+/// What the gateway tells the agent about this turn's files (specs/028
+/// FR-001, FR-003, FR-005): the conversation's files, found as the
+/// owner and waited for a little while they are read. None for an agent
+/// without the `files` connector, or a conversation with none.
+async fn files_block(
+    gw: &Gateway,
+    agent: &Agent,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<String> {
+    if !agent.connectors.iter().any(|c| c == "files") {
+        return None;
+    }
+    let header = headers
+        .get(turns::CHAT_HEADER)
+        .and_then(|v| v.to_str().ok());
+    let had_parts = serde_json::from_slice::<Value>(body)
+        .map(|mut v| strip_attachments(&mut v) > 0)
+        .unwrap_or(false);
+    let found = match turns::stored_chat(header) {
+        Some(chat) => crate::files::of_chat(gw, &agent.owner, &chat).await,
+        None => Err(()),
+    };
+    match found {
+        Ok(files) => {
+            let waiting: Vec<String> = files
+                .iter()
+                .filter(|(e, _)| e.state == crate::files::State::Waiting)
+                .map(|(e, _)| e.r#ref.clone())
+                .collect();
+            let read = if waiting.is_empty() {
+                vec![]
+            } else {
+                let secs = gw.settings.files.wait_secs;
+                crate::files::wait_read(gw, &agent.owner, &waiting, secs).await
+            };
+            let files: Vec<_> = files
+                .into_iter()
+                .map(|(e, n)| {
+                    (
+                        read.iter()
+                            .find(|r| r.r#ref == e.r#ref)
+                            .cloned()
+                            .unwrap_or(e),
+                        n,
+                    )
+                })
+                .collect();
+            crate::files::block::block(&files)
+        }
+        // The gateway can't see this chat's files: say so when something
+        // was attached, or the chat isn't a stored one.
+        Err(())
+            if had_parts
+                || header
+                    .is_some_and(|h| h.starts_with("temporary:") || h.starts_with("local:")) =>
+        {
+            Some(crate::files::block::UNREACHABLE.to_string())
+        }
+        Err(()) => None,
+    }
 }
 
 /// The identity block for one turn of `agent`, from its record, its
@@ -459,7 +561,11 @@ async fn chat(
     let Some(block) = identity_block(&gw, &record, sesh_core::identity::Kind::Chat) else {
         return refuse(&gw, &agent, "the agent's owner was removed".into()).await;
     };
-    let Some(body) = with_block(&body, &block) else {
+    let files = files_block(&gw, &record, &headers, &body).await;
+    let blocks: Vec<&str> = std::iter::once(block.as_str())
+        .chain(files.as_deref())
+        .collect();
+    let Some(body) = with_blocks(&body, &blocks) else {
         audit_relay(&gw, &agent, "refused", "not a JSON chat request", json!({})).await;
         return (
             StatusCode::BAD_REQUEST,
@@ -1274,6 +1380,51 @@ mod tests {
     }
 
     #[test]
+    fn no_image_or_file_reaches_a_runtime() {
+        // specs/028 FR-003, SC-003.
+        let body = json!({"model": "m", "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "images": ["data:image/png;base64,AAAA"], "content": [
+                {"type": "text", "text": "what is this?"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
+                {"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBERi0="}},
+                {"type": "input_audio", "input_audio": {"data": "AAAA"}}]},
+            {"role": "user", "files": [{"type": "file", "id": "x"}], "content": "and this"}]});
+        let out: Value =
+            serde_json::from_slice(&filter_request(body.to_string().as_bytes()).unwrap()).unwrap();
+        let text = out.to_string();
+        for gone in [
+            "base64",
+            "image_url",
+            "input_audio",
+            "file_data",
+            "\"images\"",
+            "\"files\"",
+        ] {
+            assert!(!text.contains(gone), "{gone} reached the runtime: {text}");
+        }
+        assert_eq!(
+            out["messages"][1]["content"],
+            json!([{"type": "text", "text": "what is this?"}])
+        );
+        assert_eq!(out["messages"][2]["content"], "and this");
+        let mut v = body.clone();
+        assert_eq!(strip_attachments(&mut v), 5);
+        assert_eq!(
+            strip_attachments(&mut json!({"messages": [{"role": "user", "content": "hi"}]})),
+            0
+        );
+        // The gateway's blocks go first, in order.
+        let out: Value = serde_json::from_slice(
+            &with_blocks(body.to_string().as_bytes(), &["IDENTITY", "FILES"]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["messages"][0]["content"], "IDENTITY");
+        assert_eq!(out["messages"][1]["content"], "FILES");
+        assert_eq!(out["messages"][2]["content"], "sys");
+    }
+
+    #[test]
     fn the_block_goes_first_in_a_chat_request() {
         // specs/024 R1, FR-007: before a system message the chat app sent,
         // and before one that imitates the gateway's own.
@@ -1309,6 +1460,128 @@ mod tests {
     }
 
     /// A runtime that records each request and answers plainly.
+    #[tokio::test]
+    async fn a_turn_is_told_its_conversations_files_and_gets_no_bytes() {
+        // specs/028 US1 scenarios 1, 4, 5 and 7.
+        use crate::webui_chats::{WebuiChats, fake};
+        let seen = Arc::new(std::sync::Mutex::new(vec![]));
+        let up = recording_runtime(seen.clone()).await;
+        let st = fake::FakeState::with_people(&[("k-ana", "ana"), ("k-ben", "ben")]);
+        let (chat, _doc, bens_chat) = {
+            let mut s = st.lock().unwrap();
+            let chat = s.new_chat("ana", "taxes");
+            let doc = s.upload(
+                "ana",
+                "letter.pdf",
+                "application/pdf",
+                b"%PDF",
+                "Pay 4,200 kr by 1 March.",
+            );
+            let photo = s.upload("ana", "IMG_01.jpg", "image/jpeg", &[0xff, 0xd8], "");
+            s.person_sends(&chat, "what do they want?", &[&doc, &photo]);
+            let bens = s.new_chat("ben", "his");
+            (chat, doc, bens)
+        };
+        let mut settings = sesh_core::GatewaySettings::default();
+        settings.files.wait_secs = 2;
+        let mut gw = crate::calls::tests::gateway(crate::audit::Audit::memory(), settings);
+        gw.settings.browser.chat_upstream = up;
+        gw.webui = WebuiChats::new(&fake::serve(st.clone()).await);
+        gw.keys = crate::schedule::keys::Keys::fixed(&[], &[("ana", "k-ana"), ("ben", "k-ben")]);
+        let with_files = |owner: &str| {
+            let mut a = agent_of(owner);
+            a.connectors = vec!["files".into()];
+            a
+        };
+        // cy's agent has no `files` connector.
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![with_files("ana"), with_files("ben")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        tokio::spawn(crate::files::reader(gw.clone()));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let send = async |agent: &str, sub: &str, chat_id: Option<&str>, content: Value| {
+            let token = jwt("s3cret", json!({"sub": sub, "exp": u64::MAX / 2}));
+            let mut r = reqwest::Client::new()
+                .post(format!("{base}/agent/{agent}/v1/chat/completions"))
+                .header(USER_HEADER, &token)
+                .header("content-type", "application/json");
+            if let Some(c) = chat_id {
+                r = r.header(turns::CHAT_HEADER, c);
+            }
+            let body = json!({"model": agent, "messages": [{"role": "user", "content": content}]});
+            assert_eq!(r.body(body.to_string()).send().await.unwrap().status(), 200);
+            seen.lock().unwrap().last().unwrap().clone()
+        };
+        // Ana's turn, with the photo as Open WebUI sends it to a model.
+        let with_image = json!([
+            {"type": "text", "text": "what do they want?"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQSkZJRg"}}]);
+        let got = send("ana-bot", "id-ana", Some(&chat), with_image).await;
+        let text = got.to_string();
+        assert!(
+            !text.contains("base64") && !text.contains("image_url"),
+            "SC-003: {text}"
+        );
+        assert!(
+            got["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("You are sesh")
+        );
+        let block = got["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(got["messages"][1]["role"], "system");
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[0], crate::files::block::HEADING);
+        assert_eq!(lines.len(), 3, "{block}");
+        assert!(
+            lines[1]
+                .contains("\"letter.pdf\" (application/pdf, 4 B), sent with this message: read"),
+            "{block}"
+        );
+        // No model reads images here: the photo is listed, and says why.
+        assert!(
+            lines[2].contains("\"IMG_01.jpg\"")
+                && lines[2].ends_with("can't be read: no model that reads images is set"),
+            "{block}"
+        );
+        assert!(lines[1].starts_with("- f_") && crate::files::is_ref(&lines[1][2..36]));
+        assert_eq!(
+            got["messages"][2]["content"],
+            json!([{"type": "text", "text": "what do they want?"}])
+        );
+        // The block holds no text of the file: the agent reads that itself.
+        assert!(!block.contains("4,200"));
+        // Ben's agent, even naming ana's chat: Open WebUI gives his key
+        // nothing, so the gateway tells his agent nothing.
+        let got = send("ben-bot", "id-ben", Some(&chat), json!("hi")).await;
+        assert_eq!(got["messages"].as_array().unwrap().len(), 2, "{got}");
+        assert!(!got.to_string().contains("letter.pdf"));
+        // His own chat has no files: no block.
+        let got = send("ben-bot", "id-ben", Some(&bens_chat), json!("hi")).await;
+        assert_eq!(got["messages"].as_array().unwrap().len(), 2);
+        // A temporary chat: its attachments can't be reached, in the
+        // gateway's words; the image still doesn't pass.
+        let img = json!([{"type": "text", "text": "see"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]);
+        let got = send("ana-bot", "id-ana", Some("temporary:abc"), img).await;
+        assert_eq!(
+            got["messages"][1]["content"],
+            crate::files::block::UNREACHABLE
+        );
+        assert!(!got.to_string().contains("base64"));
+        // No name or text of a file in the audit log.
+        let audit = format!("{:?}", gw.audit.entries());
+        assert!(
+            !audit.contains("letter") && !audit.contains("4,200"),
+            "{audit}"
+        );
+    }
+
     async fn recording_runtime(seen: Arc<std::sync::Mutex<Vec<Value>>>) -> String {
         let fake = axum::Router::new().route(
             "/v1/chat/completions",

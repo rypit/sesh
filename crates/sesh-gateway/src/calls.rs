@@ -753,6 +753,7 @@ pub mod tests {
             browser: Default::default(),
             memory: crate::connectors::memory::Store::memory(),
             index: crate::index::Index::memory(),
+            files: crate::files::Files::memory(),
             rules: crate::policy::Rules::memory(),
             asked: tokio::sync::broadcast::channel(64).0,
             remembered: tokio::sync::broadcast::channel(64).0,

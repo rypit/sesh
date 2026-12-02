@@ -7,6 +7,7 @@
 
 pub mod docs;
 pub mod feeds;
+pub mod files;
 pub mod geo;
 pub mod google;
 pub mod library;
@@ -136,6 +137,7 @@ static REGISTRY: &[&dyn Connector] = &[
     &crate::browser::Browser,
     &memory::Memory,
     &library::Library,
+    &files::Files,
     &schedule::ScheduleConnector,
     &task::TaskConnector,
     &TestConnectors,
@@ -839,7 +841,9 @@ mod registry_tests {
         for owner in ["mail", "calendar", "contacts", "docs", "feeds"] {
             assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");
         }
-        for not in ["search", "geo", "browser", "memory", "library", "testgate"] {
+        for not in [
+            "search", "geo", "browser", "memory", "library", "files", "testgate",
+        ] {
             assert!(!of(not).unwrap().reaches_owner_data(), "{not}");
         }
     }

@@ -327,7 +327,7 @@ mod tests {
             )
             .await
             .unwrap();
-        for kind in ["check", "secrets", "file"] {
+        for kind in ["check", "secrets", "folder"] {
             let r = run(
                 &gw,
                 "ana-main",

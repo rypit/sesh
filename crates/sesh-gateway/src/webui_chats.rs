@@ -333,8 +333,8 @@ impl WebuiChats {
         }
     }
 
-    /// The ids of all this person's files.
-    pub async fn files(&self, key: &str) -> Result<Vec<String>, Error> {
+    /// All this person's files.
+    pub async fn files(&self, key: &str) -> Result<Vec<RemoteFile>, Error> {
         let path = "/api/v1/files/?content=false";
         let (s, v) = self.send(key, reqwest::Method::GET, path, None).await?;
         match s {
@@ -342,9 +342,7 @@ impl WebuiChats {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|f| f["id"].as_str())
-                .filter(|id| is_file_id(id))
-                .map(str::to_string)
+                .filter_map(record)
                 .collect()),
             401 | 403 => Err(Error::KeyRefused),
             s => Err(Self::other(s)),
@@ -1343,12 +1341,18 @@ mod tests {
             "Pay 4,200 by 1 March."
         );
         assert_eq!(w.file_text("k-ana", &photo).await.unwrap(), "");
-        let mut mine = w.files("k-ana").await.unwrap();
+        let mut mine: Vec<String> = w
+            .files("k-ana")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
         mine.sort();
         let mut want = vec![doc.clone(), photo.clone()];
         want.sort();
         assert_eq!(mine, want);
-        assert_eq!(w.files("k-ben").await.unwrap(), vec![bens]);
+        assert_eq!(w.files("k-ben").await.unwrap()[0].id, bens);
         // A deleted file is gone for its owner too.
         st.lock().unwrap().files.remove(&photo);
         assert_eq!(w.file("k-ana", &photo).await, Ok(None));

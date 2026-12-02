@@ -142,6 +142,38 @@ pub static RERANK: Purpose = Purpose {
     alias: "sesh-rerank",
 };
 
+/// Reading a person's files (specs/028 FR-002), used only by
+/// `files/read.rs`. Both answer in labelled parts, which the gateway
+/// splits; whatever comes back is untrusted text and nothing else.
+pub static READ_IMAGE: Purpose = Purpose {
+    name: "read-image",
+    version: 1,
+    kind: Kind::Text,
+    instructions: "You are reading one image a person sent, so that it can be found and used later. Answer in exactly three parts, each starting on its own line with its label.\nTEXT: every word of text visible in the image, as written, in reading order; write NONE if there is none.\nDESCRIPTION: one sentence saying what the image is.\nSUBJECTS: up to six short subjects it is about, separated by commas.",
+    images: true,
+    max_content_bytes: 256,
+    max_images: 1,
+    max_image_bytes: 32 << 20,
+    max_reply_bytes: 24 * 1024,
+    secs: 120,
+    background: false,
+    alias: sesh_core::CHANNEL_TEXT_ALIAS,
+};
+pub static DESCRIBE_FILE: Purpose = Purpose {
+    name: "describe-file",
+    version: 1,
+    kind: Kind::Text,
+    instructions: "You are given the start of the text of one file a person sent, so that it can be found later. Answer in exactly two parts, each starting on its own line with its label.\nDESCRIPTION: one sentence saying what the file is.\nSUBJECTS: up to six short subjects it is about, separated by commas.",
+    images: false,
+    max_content_bytes: 64 * 1024,
+    max_images: 0,
+    max_image_bytes: 0,
+    max_reply_bytes: 1200,
+    secs: 60,
+    background: false,
+    alias: sesh_core::CHANNEL_TEXT_ALIAS,
+};
+
 /// Every purpose there is. A later feature adds its own here.
 pub static PURPOSES: &[&Purpose] = &[
     &CHECK_TEXT,
@@ -150,6 +182,8 @@ pub static PURPOSES: &[&Purpose] = &[
     &EMBED_QUERY,
     &EMBED,
     &RERANK,
+    &READ_IMAGE,
+    &DESCRIBE_FILE,
 ];
 
 /// An image handed to a text purpose.
@@ -739,7 +773,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Router_ {
         pub(crate) seen: Mutex<Vec<(String, HeaderMap, Value)>>,
-        chat: Mutex<Value>,
+        pub(crate) chat: Mutex<Value>,
         pub(crate) status: Mutex<u16>,
         delay_ms: Mutex<u64>,
         in_flight: AtomicUsize,
@@ -775,7 +809,7 @@ pub(crate) mod tests {
         (status, Json(reply))
     }
 
-    fn says(text: &str) -> Value {
+    pub(crate) fn says(text: &str) -> Value {
         json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})
     }
 
@@ -792,6 +826,16 @@ pub(crate) mod tests {
         key: Option<&str>,
         base: GatewaySettings,
     ) -> (Arc<Gateway>, Arc<Router_>) {
+        let (gw, r) = gateway_parts(aliases, key, base).await;
+        (Arc::new(gw), r)
+    }
+
+    /// [`gateway_with`], before it is shared: for a test that sets more.
+    pub(crate) async fn gateway_parts(
+        aliases: &[&str],
+        key: Option<&str>,
+        base: GatewaySettings,
+    ) -> (Gateway, Arc<Router_>) {
         let r = Arc::new(Router_::default());
         *r.status.locked() = 200;
         *r.chat.locked() = says("red");
@@ -813,7 +857,7 @@ pub(crate) mod tests {
             channel: Channel::new(&settings, key.map(str::to_string)),
             ..crate::calls::tests::gateway(Audit::memory(), base)
         };
-        (Arc::new(gw), r)
+        (gw, r)
     }
 
     const ALL: &[&str] = &["sesh-vision", "sesh-embed", "sesh-rerank"];
@@ -1343,7 +1387,8 @@ pub(crate) mod tests {
             let uses = code.contains("model::call(") || code.contains("crate::model::call");
             // Search's models (specs/027): `embed-query`, `embed` and
             // `rerank`, which return numbers and take no instructions.
-            let callers = ["model.rs", "index/models.rs"];
+            // Reading files (specs/028): `read-image` and `describe-file`.
+            let callers = ["model.rs", "index/models.rs", "files/read.rs"];
             assert!(
                 !uses || callers.contains(&name.as_str()),
                 "{name} calls the model channel; a feature that does must be listed here with its purpose"

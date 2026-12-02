@@ -452,6 +452,32 @@ REVOKE ALL ON index_items, index_passages FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE, DELETE ON index_items, index_passages TO sesh_gateway;
 GRANT USAGE ON SEQUENCE index_passages_id_seq TO sesh_gateway;
 
+-- A person's files (specs/028, ADR 0036; data-model.md). The bytes stay
+-- in Open WebUI; a row is what the gateway learned about one file: whose
+-- it is, Open WebUI's id for it, and what was read from it. Its text is
+-- also in the index, in passages, as kind `file`.
+CREATE TABLE IF NOT EXISTS files (
+  ref          text PRIMARY KEY,
+  owner        text NOT NULL,
+  webui_id     text NOT NULL,
+  name         text NOT NULL CHECK (char_length(name) <= 300),
+  kind         text NOT NULL CHECK (char_length(kind) <= 200),
+  size         bigint NOT NULL,
+  origin       text NOT NULL CHECK (origin IN ('sent', 'made', 'passed')),
+  state        text NOT NULL CHECK (state IN ('waiting', 'read', 'unread')),
+  why          text NOT NULL DEFAULT '',
+  description  text NOT NULL DEFAULT '' CHECK (char_length(description) <= 400),
+  subjects     text NOT NULL DEFAULT '' CHECK (char_length(subjects) <= 400),
+  body         text NOT NULL DEFAULT '',
+  created_at   bigint NOT NULL,
+  read_at      bigint,
+  UNIQUE (owner, webui_id)
+);
+CREATE INDEX IF NOT EXISTS files_owner ON files (owner, created_at);
+REVOKE ALL ON files FROM PUBLIC;
+REVOKE ALL ON files FROM sesh_gateway;
+GRANT INSERT, SELECT, UPDATE, DELETE ON files TO sesh_gateway;
+
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses
 -- a version newer than its own; only the superuser writes it.
