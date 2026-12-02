@@ -42,6 +42,20 @@ pub async fn record(gw: &Gateway, owner: &str, id: &str) -> Result<Option<Remote
     gw.webui.file(&key(gw, owner)?, id).await.map_err(words)
 }
 
+/// Adds a file to the owner's files, as the owner.
+pub async fn upload(
+    gw: &Gateway,
+    owner: &str,
+    name: &str,
+    kind: &str,
+    bytes: Vec<u8>,
+) -> Result<RemoteFile, String> {
+    gw.webui
+        .upload(&key(gw, owner)?, name, kind, bytes)
+        .await
+        .map_err(words)
+}
+
 /// Whether the owner still has this file.
 pub async fn exists(gw: &Gateway, e: &Entry) -> Result<bool, String> {
     gw.webui

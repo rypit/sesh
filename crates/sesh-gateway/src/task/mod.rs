@@ -512,6 +512,7 @@ async fn say(gw: &Gateway, t: &LongTask, text: &str, embeds: Vec<String>) -> Opt
         content: format!("**sesh** · {}\n\n{text}", t.title),
         model: t.agent.clone(),
         embeds,
+        files: vec![],
     };
     let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
     crate::schedule::run::post_to(gw, to, post, crate::approvals::now(), "")
@@ -697,6 +698,7 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             content: text,
             model: t.agent.clone(),
             embeds,
+            files: vec![],
         };
         let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
         match crate::schedule::run::post_to(

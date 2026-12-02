@@ -163,6 +163,24 @@ async fn reading(gw: &Gateway, e: &Entry) -> Result<Result<Reading, &'static str
     Ok(Ok(r))
 }
 
+/// Puts a file in the index as an item of kind `file`. The name finds a
+/// file even when nothing in it could be read.
+pub async fn index(gw: &Gateway, e: &Entry, r: &Reading) {
+    let put = crate::index::Put {
+        owner: &e.owner,
+        kind: crate::index::kinds::FILE.name,
+        r#ref: &e.r#ref,
+        title: &line(&e.name, 200),
+        fields: serde_json::json!({"description": r.description, "subjects": r.subjects}),
+        body: &r.body,
+        ttl: None,
+    };
+    let _ = gw
+        .index
+        .put(&gw.settings.search, put, crate::approvals::now())
+        .await;
+}
+
 /// Reads one file and records the result: in its entry, and in the
 /// index as an item of kind `file`. `Err` when the file or the model
 /// couldn't be reached just now: it stays waiting.
@@ -173,17 +191,7 @@ pub async fn read(gw: &Gateway, e: &Entry) -> Result<(), ()> {
         Ok(r) => (State::Read, "", r),
         Err(why) => (State::Unread, why, Reading::default()),
     };
-    // The name finds a file even when nothing in it could be read.
-    let put = crate::index::Put {
-        owner: &e.owner,
-        kind: crate::index::kinds::FILE.name,
-        r#ref: &e.r#ref,
-        title: &line(&e.name, 200),
-        fields: serde_json::json!({"description": r.description, "subjects": r.subjects}),
-        body: &r.body,
-        ttl: None,
-    };
-    let _ = gw.index.put(&gw.settings.search, put, now).await;
+    index(gw, e, &r).await;
     gw.files
         .finish(&e.r#ref, state, why, &r, now)
         .await

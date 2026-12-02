@@ -371,6 +371,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
         content: "hi".into(),
         model: "anabot".into(),
         embeds: vec![],
+        files: vec![],
     };
     let mine =
         w.gw.webui
@@ -465,6 +466,7 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
         content: "can you check the ferry?".into(),
         model: "anabot".into(),
         embeds: vec![],
+        files: vec![],
     };
     let chat =
         w.gw.webui
@@ -755,6 +757,7 @@ async fn a_deleted_chat_moves_the_schedule_to_the_main_chat() {
         content: "check the ferry".into(),
         model: "anabot".into(),
         embeds: vec![],
+        files: vec![],
     };
     let chat =
         w.gw.webui

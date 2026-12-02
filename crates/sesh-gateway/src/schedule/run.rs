@@ -156,6 +156,7 @@ async fn new_main(
         ),
         model: agent.to_string(),
         embeds: vec![],
+        files: vec![],
     };
     let chat = gw.webui.create(key, &shown, &first, at).await?;
     // Pinning is a convenience: the chat is still there without it.
@@ -282,6 +283,7 @@ pub async fn note(gw: &Gateway, s: &Schedule, text: &str) -> Result<String, Erro
         content: own(&s.name, text),
         model: s.agent.clone(),
         embeds: page_frame(gw, &s.owner).await.into_iter().collect(),
+        files: vec![],
     };
     post_for(gw, s, post, crate::approvals::now()).await
 }
@@ -467,6 +469,7 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             content: text,
             model: s.agent.clone(),
             embeds,
+            files: vec![],
         };
         match post_for(gw, &s, post, crate::approvals::now()).await {
             Ok(chat) => {
