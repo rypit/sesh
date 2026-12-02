@@ -9,6 +9,7 @@
 //! model's reading of it: untrusted everywhere (constitution VI).
 
 pub mod block;
+pub mod make;
 pub mod out;
 pub mod read;
 pub mod store;
