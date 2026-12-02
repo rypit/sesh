@@ -254,6 +254,27 @@ impl Files {
         }
     }
 
+    /// The owner's entry for Open WebUI's file `webui_id`, if there is one.
+    pub async fn known(&self, owner: &str, webui_id: &str) -> Result<Option<Entry>, String> {
+        match &self.store {
+            Store::Memory { entries } => Ok(entries
+                .locked()
+                .iter()
+                .find(|e| e.owner == owner && e.webui_id == webui_id)
+                .cloned()),
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let q =
+                        format!("SELECT {COLUMNS} FROM files WHERE owner = $1 AND webui_id = $2");
+                    Ok(c.query_opt(&q, &[&owner, &webui_id])
+                        .await?
+                        .map(|r| entry(&r)))
+                })
+                .await
+            }
+        }
+    }
+
     /// The owner's entry with this reference. Another person's reference
     /// is as unknown as one that doesn't exist.
     pub async fn get(&self, owner: &str, r#ref: &str) -> Result<Option<Entry>, String> {
@@ -400,7 +421,23 @@ pub async fn of_chat(gw: &Gateway, owner: &str, chat: &str) -> Result<Vec<(Entry
     let max = gw.settings.files.max_per_owner;
     let mut out = vec![];
     for (f, newest) in &remote {
-        if let Ok(Some(e)) = gw.files.ensure(owner, f, Origin::Sent, now, max).await {
+        // A message only names a file. Its name, kind and size come from
+        // the file's own record, read as the owner: what a message says
+        // of them is the sender's to write.
+        let e = match gw.files.known(owner, &f.id).await {
+            Ok(Some(e)) => Some(e),
+            _ => match store::record(gw, owner, &f.id).await {
+                Ok(Some(own)) => gw
+                    .files
+                    .ensure(owner, &own, Origin::Sent, now, max)
+                    .await
+                    .ok()
+                    .flatten(),
+                // Not this person's file, or gone: nothing to tell of it.
+                _ => None,
+            },
+        };
+        if let Some(e) = e {
             out.push((e, *newest));
         }
     }

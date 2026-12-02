@@ -36,6 +36,12 @@ pub async fn listed(gw: &Gateway, owner: &str) -> Result<Vec<RemoteFile>, String
     gw.webui.files(&key(gw, owner)?).await.map_err(words)
 }
 
+/// One of the owner's files by Open WebUI's id, or none: gone, or not
+/// theirs.
+pub async fn record(gw: &Gateway, owner: &str, id: &str) -> Result<Option<RemoteFile>, String> {
+    gw.webui.file(&key(gw, owner)?, id).await.map_err(words)
+}
+
 /// Whether the owner still has this file.
 pub async fn exists(gw: &Gateway, e: &Entry) -> Result<bool, String> {
     gw.webui
