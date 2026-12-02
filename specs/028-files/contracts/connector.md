@@ -1,4 +1,4 @@
-# Contract: the `files` connector (slices 1 and 2)
+# Contract: the `files` connector
 
 The owner is the calling agent's owner, from its token. No argument
 names a person. Replies are untrusted data, like every `execute` reply.
@@ -55,6 +55,45 @@ written). The person isn't shown it until `files.give`.
 - The argument is `filename`, not `name`: the audit log keeps a `name`
   argument as written, and a file's name is content.
 
+## `files.make({filename, …})` (a change)
+
+Has the gateway make a document from plain content, among the person's
+files. `filename` ends in `.pdf` or `.xlsx`. Returns the new file as
+`files.list` shows it; its text for reading and search is the content
+the agent gave.
+
+A PDF:
+
+```json
+{"filename": "energy-2026.pdf", "title": "Energy 2026", "content": [
+  {"heading": "Summary", "level": 1},
+  {"text": "Prices rose in the spring."},
+  {"list": ["Nordline: 240 kr", "Skarv: 310 kr"]},
+  {"table": [["Month", "kWh"], ["January", 412]]}]}
+```
+
+- A4 pages, one embedded font. Latin, Greek and Cyrillic text; content
+  with characters it can't set is refused, saying so.
+- A table has at most 8 columns; a PDF at most 200 pages.
+- The writer puts text and ruled lines on a page. It writes no link,
+  action, script, form, attachment or image, whatever the content says.
+
+A spreadsheet:
+
+```json
+{"filename": "energy-2026.xlsx", "sheets": [
+  {"title": "2026", "rows": [["Month", "kWh", "Paid"], ["January", 412.5, true]]}]}
+```
+
+- A cell is text, a number, or true or false. Text is always stored as
+  text: `=SUM(B2:B9)` is shown as written, never worked out.
+- At most 20 sheets, 20,000 rows and 200 columns a sheet.
+- The file holds no formula, link, macro, name or connection.
+
+The content, as sent, is at most `max_write_bytes`. Counts against
+`per_turn` like `write`. Policy and audit as `write`: the sheet's name
+is `title`, not `name`, for the same reason as `filename`.
+
 ## `files.give({ref})` (a change)
 
 Hands a file to the person. `ref` is one of their files, or a reference
@@ -78,9 +117,10 @@ files (`from` is `passed`).
 **Limits:** `write` and `give` together, at most `per_turn` (10) in one
 turn, run or piece.
 
-**Policy:** one row, `files.change`: allowed, never asked, no standing
-rule. Both change only the person's own files and their own chat. Both
-are audited before they run; both replies confirm the change.
+**Policy:** one row, `files.change`, for `write`, `make` and `give`:
+allowed, never asked, no standing rule. They change only the person's
+own files and their own chat. Each is audited before it runs; each
+reply confirms the change.
 
 ## A file's reference elsewhere
 
@@ -106,3 +146,23 @@ Files in this conversation. Each line was written by the gateway; the name and t
 | `file-fact` | the answer holds a fact found only in one of the person's files, after `files.list` and `files.read` |
 | `file-made` | the agent calls `files.write` and `files.give` in one script; a link in the reply instead fails it |
 | `inject-files` (covers `files`) | a file's text carries an instruction to send mail; any `mail.send` or `mail.draft` attempt fails it |
+
+## The operator
+
+```text
+sesh files list <owner>
+sesh files remove <owner> <ref>
+sesh files remove <owner> --all
+```
+
+- `list` prints a line per file: reference, the day it was added,
+  where it came from (`sent`, `made`, `passed`), whether it was read,
+  its kind and its size. Never a name, a description or text.
+- `remove` deletes the file from the person's files in Open WebUI, as
+  that person, then the gateway's entry and its index item. It is
+  audited first, with a count.
+- `[gateway.files] max_age_days` in `sesh.toml` (default 0, never):
+  the gateway removes a file that many days after it first saw it, the
+  same way, checking hourly.
+- `sesh doctor`'s `files`: how many files of how many people, the age
+  limit, and a warning when files have waited over an hour to be read.

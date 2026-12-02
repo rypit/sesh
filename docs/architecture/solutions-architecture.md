@@ -563,6 +563,13 @@ Each store has one job:
   and a scheduled run's or a task's post carries those in its steps.
   A file's reference is also taken by `docs.upload` and
   `browser.upload`.
+- **Made documents.** `files.make` has the gateway write a PDF
+  (headings, paragraphs, lists, tables; Latin, Greek and Cyrillic) or
+  a spreadsheet from plain content. Neither can hold anything active:
+  no link, script or formula comes from an agent's content.
+- **The operator's side.** `sesh files list|remove <owner>` shows and
+  removes files without printing a name; `[gateway.files]
+  max_age_days` removes files past an age (default never).
 
 **Recall across stores**
 
@@ -775,7 +782,7 @@ Everything else is configuration.
 | `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
 | `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
 | `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
-| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
+| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.make({filename, …})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |

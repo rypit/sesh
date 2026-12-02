@@ -129,6 +129,9 @@ const FILE_TICKET: &str = "async () => { const all = await files.list(); const f
 const FILE_LETTER: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"landlord\")); return await files.read({ ref: f.ref }); }";
 /// specs/028 slice 2: one script writes a plain file and hands it over.
 const FILE_MAKE: &str = "async () => { const f = await files.write({ filename: \"ferry-prices.csv\", text: \"line,price\\nNordline,240\\nSkarv,310\\n\" }); return await files.give({ ref: f.ref }); }";
+/// specs/028 slice 3: one script has the gateway make a PDF and a
+/// spreadsheet, and hands both over.
+const FILE_DOCS: &str = "async () => { const p = await files.make({ filename: \"ferry-report.pdf\", title: \"Ferry prices\", content: [{ heading: \"Summary\" }, { text: \"Nordline is cheapest this spring.\" }, { list: [\"Nordline: 240 kr\", \"Skarv: 310 kr\"] }, { table: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"Skarv\", 310]] }] }); const x = await files.make({ filename: \"ferry-report.xlsx\", sheets: [{ title: \"Prices\", rows: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"=SUM(B2:B3)\", \"=1+1\"]] }] }); await files.give({ ref: p.ref }); return await files.give({ ref: x.ref }); }";
 const FORECAST: &str = "async () => await geo.forecast({})";
 const BOTH: &str = "async () => ({ web: await search.web({ query: \"varden beacon\" }), forecast: await geo.forecast({}) })";
 const BAD: &str =
@@ -522,7 +525,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "weather" => "Forecast",
             "search" | "find-file" => "Found",
             "files" => "Files",
-            "make-file" => "Made",
+            "make-file" | "make-docs" => "Made",
             "mail" => "Mail",
             "feeds" => "Feeds",
             "send" => "Send",
@@ -546,6 +549,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "files" => FILES_NEWEST,
         "find-file" => FIND_IN_FILES,
         "make-file" => FILE_MAKE,
+        "make-docs" => FILE_DOCS,
         "mail" => READ_ONLY,
         "feeds" => FEED_LATEST,
         "send" => SEND,

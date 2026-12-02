@@ -77,6 +77,21 @@ interface as it is, with the gateway behind it.
     under those methods' own approval behaviour; a reference from
     another connector can be handed over, which first copies it into
     the person's files.
+14. **The gateway makes PDFs and spreadsheets itself** (slice 3).
+    `files.make` takes plain structure (a title, headings, paragraphs,
+    lists, tables; sheets of rows) and the gateway writes the file. An
+    agent never supplies a document's bytes. Neither writer can write
+    anything active: the PDF writer puts only text and ruled lines on a
+    page, and the spreadsheet writer stores text as text, so nothing an
+    agent sends becomes a formula, a link, a script or a macro.
+15. **A made PDF holds Latin, Greek and Cyrillic text**, in one font
+    (DejaVu Sans) embedded in the gateway. Content in another script is
+    refused, saying so; spreadsheets and plain files take any script.
+16. **The operator lists and removes a person's files without seeing
+    their names** (`sesh files list|remove`), and may set an age after
+    which the gateway removes files (`[gateway.files] max_age_days`,
+    default never). Removal is from Open WebUI, as the owner, then the
+    gateway's entry and index item.
 
 ## Consequences
 
@@ -98,6 +113,10 @@ interface as it is, with the gateway behind it.
 - Two turns of one agent at once share one record of hand-overs: a
   file handed over in one may appear under the other's reply. Both are
   the same person's chats.
+- Two crates join the trusted plane, `pdf-writer` and `ttf-parser`,
+  and a 760 kB font file joins the gateway's binary.
+- The age limit counts from when the gateway first saw a file, and it
+  removes files the person sent as well as ones agents made.
 - A reply that isn't streamed can't carry a card; the gateway names
   the file in a line of its own and the file is among the person's
   files.

@@ -30,9 +30,9 @@ description: "Task list for feature 028: files in and out"
 
 ## Slice 3: made documents and the operator
 
-- [ ] T015 Research: the PDF and spreadsheet writers. `files.make`: a PDF from headings, paragraphs, lists and tables; a spreadsheet from tables; no active content; a formula-shaped cell stored as text.
-- [ ] T016 `sesh files list|remove <owner>`; the age limit and its sweep; `sesh doctor`.
-- [ ] T017 Documents; `make check`; the stack tests.
+- [x] T015 Research: the PDF and spreadsheet writers. `files.make`: a PDF from headings, paragraphs, lists and tables; a spreadsheet from tables; no active content; a formula-shaped cell stored as text.
+- [x] T016 `sesh files list|remove <owner>`; the age limit and its sweep; `sesh doctor`.
+- [x] T017 Documents; `make check`; the stack tests.
 
 ## Dependencies
 
