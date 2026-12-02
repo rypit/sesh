@@ -13,6 +13,13 @@
 # Build from the repository root (or `make images`):
 #   docker build -f deploy/sesh.Dockerfile --target gateway -t sesh-gateway:dev .
 
+# Where the images take sesh's binaries from. `rust` (the default)
+# compiles them in this build. `prebuilt` takes them from `.ci/bin/`,
+# where scripts/ci-binaries.sh put them: the same compiler image and the
+# same cargo command, run outside the build so cargo's own cache is kept
+# between CI runs (a changed Cargo.lock no longer recompiles everything).
+ARG BINARIES=rust
+
 FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -44,6 +51,11 @@ RUN find crates -name '*.rs' -exec touch {} + \
        target/release/sesh-executor-supervisor /out/ \
  && rm -rf target
 
+FROM scratch AS prebuilt
+COPY .ci/bin/ /out/
+
+FROM ${BINARIES} AS bins
+
 # The executor's script runtime: the Code Mode bundle and workerd.
 FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS bundle
 WORKDIR /src
@@ -69,7 +81,7 @@ COPY runtime/test ./test
 RUN npm test && npm run build
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS stub
-COPY --from=rust /out/sesh-stub-llm /usr/local/bin/sesh-stub-llm
+COPY --from=bins /out/sesh-stub-llm /usr/local/bin/sesh-stub-llm
 USER 65534:65534
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/sesh-stub-llm"]
@@ -86,7 +98,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-proxy-ca \
  && sed -i 's|https://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
-COPY --from=rust /out/sesh-gateway /usr/local/bin/sesh-gateway
+COPY --from=bins /out/sesh-gateway /usr/local/bin/sesh-gateway
 USER 65534:65534
 EXPOSE 7000 7001
 ENTRYPOINT ["/usr/local/bin/sesh-gateway"]
@@ -110,7 +122,7 @@ RUN --mount=type=secret,id=proxy_ca,required=false,mode=0444 \
 COPY --from=bundle /workerd /usr/local/bin/workerd
 
 FROM workerd-base AS executor
-COPY --from=rust /out/sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
+COPY --from=bins /out/sesh-executor-supervisor /usr/local/bin/sesh-executor-supervisor
 COPY --from=bundle /src/dist /opt/sesh-executor/dist
 COPY executor/workerd.capnp.template /opt/sesh-executor/workerd.capnp.template
 USER 65534:65534

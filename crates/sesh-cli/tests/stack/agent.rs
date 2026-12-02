@@ -158,10 +158,11 @@ impl Stack {
     }
 }
 
-#[test]
-#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
-pub(crate) fn agent_stack() {
-    let stack = Stack::new("agent-stack");
+/// A stack with sam's and ben's agents up and both people signed in to
+/// Open WebUI: the stack, sam's chat token and ben's. Shared by the two
+/// tests below, each with a stack of its own.
+fn agent_setup(name: &str) -> (Stack, String, String) {
+    let stack = Stack::new(name);
     stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
     // specs/016: two people, each with their own agent.
     stack.sesh_ok(&["user", "add", "sam"]);
@@ -231,7 +232,13 @@ pub(crate) fn agent_stack() {
     assert_eq!(status_of(&checks, "webui-links"), "warn", "{checks}");
     let env = [("STUB_SCRIPT", "agent")];
     let users = stack.chat_users(&["sam", "ben"], &env);
-    let (sam, ben) = (users[0].clone(), users[1].clone());
+    (stack, users[0].clone(), users[1].clone())
+}
+
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn agent_stack() {
+    let (stack, sam, ben) = agent_setup("agent-stack");
     let rt = layout::runtime_service(RT_AGENT);
 
     // US4 (FR-008, FR-009): doctor reports the runtime and the layout.
@@ -710,7 +717,21 @@ pub(crate) fn agent_stack() {
             "{when}: {checks}"
         );
     }
+}
 
+/// What changes an agent after it is running: rotated keys, a new
+/// display name, an unlinked owner, removal. Split from `agent_stack`,
+/// which it used to end: each restarts the stack, and together they took
+/// as long as everything before them.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn agent_lifecycle_stack() {
+    let (stack, sam, ben) = agent_setup("agent-lifecycle-stack");
+    let env = [("STUB_SCRIPT", "agent")];
+    let rt = layout::runtime_service(RT_AGENT);
+    // Each agent has answered once, so each has rows in the audit log.
+    assert!(webui_chat(&sam, RT_AGENT, "[agent:weather] to start").starts_with("Forecast: "));
+    assert!(webui_chat(&ben, BEN_AGENT, "[agent:search] to start").starts_with("Found: "));
     // specs/014 SC-003: the runtime's keys and the chat's header secret
     // rotate; after each, the runtime answers in Open WebUI with a call.
     stack.rotate_each(

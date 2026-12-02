@@ -718,3 +718,41 @@ async fn the_operator_removes_a_file_and_the_age_limit_removes_old_ones() {
     assert_eq!(gw.files.aged.load(std::sync::atomic::Ordering::Relaxed), 2);
     assert!(gw.files.counts().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn files_seen_in_one_second_list_in_the_order_they_came() {
+    // Files seen within one second still list in the order they came.
+    let f = Files::memory();
+    let mut made = vec![];
+    for n in 2..7 {
+        let id = format!("00000000-0000-4000-8000-00000000000{n}");
+        let e = f
+            .ensure(
+                "cal",
+                &remote(&id, "x.txt", "text/plain", 1),
+                Origin::Sent,
+                100,
+                10,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        made.push(e.r#ref);
+    }
+    let listed: Vec<String> = f
+        .list("cal")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.r#ref)
+        .collect();
+    assert_eq!(listed, made);
+    let times: Vec<u64> = f
+        .list("cal")
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.created_at)
+        .collect();
+    assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
+}

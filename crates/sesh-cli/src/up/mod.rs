@@ -191,13 +191,66 @@ pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<Stri
 /// then Open WebUI and the clean-up of old networks.
 pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<String>> {
     require_inference(&Config::load(dir)?)?;
+    let mut stages = Stages::default();
     let mut up = Up::preflight(dir, compose, http)?;
     let files = up.write_files()?;
+    stages.done("files");
     up.databases()?;
+    stages.done("databases");
     let gateway_restarted = up.services(&files)?;
+    stages.done("services");
     up.router_keys()?;
+    stages.done("router-keys");
     up.agent_runtimes(gateway_restarted)?;
-    up.finish()
+    stages.done("agent-runtimes");
+    let report = up.finish()?;
+    stages.done("open-webui");
+    stages.write();
+    Ok(report)
+}
+
+/// Where `sesh up` writes how long each of its stages took, when this
+/// names a file: a line per run, appended. For measuring (CI adds it to
+/// a job's summary); it holds stage names and seconds, nothing else.
+pub const TIMINGS_ENV: &str = "SESH_UP_TIMINGS";
+
+#[derive(Default)]
+struct Stages {
+    last: Option<std::time::Instant>,
+    took: Vec<(&'static str, f32)>,
+}
+
+impl Stages {
+    fn done(&mut self, stage: &'static str) {
+        let now = std::time::Instant::now();
+        let since = self.last.replace(now).unwrap_or(now);
+        self.took.push((stage, (now - since).as_secs_f32()));
+    }
+
+    fn line(&self) -> String {
+        let total: f32 = self.took.iter().map(|t| t.1).sum();
+        let parts: Vec<String> = self
+            .took
+            .iter()
+            .map(|(s, t)| format!("{s} {t:.1}"))
+            .collect();
+        format!("total {total:.1} | {}\n", parts.join(" | "))
+    }
+
+    fn write(&self) {
+        use std::io::Write;
+        let Ok(path) = std::env::var(TIMINGS_ENV) else {
+            return;
+        };
+        // Best effort: a measurement never fails `sesh up`.
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = f.write_all(self.line().as_bytes());
+        }
+    }
 }
 
 /// specs/029 FR-004: an install without its whole inference
@@ -482,9 +535,22 @@ impl<'a> Up<'a> {
             "ntfy",
             "paperless",
             "miniflux",
-            "gateway",
         ];
         base.extend(executors.iter().map(String::as_str));
+        // A first start: the gateway's login to the secret store and its
+        // router key reach it only in its environment, and neither exists
+        // yet. It is held back until both do, so it starts once, with
+        // them, instead of starting without and being restarted for each.
+        // A gateway that already runs (an install from before either) is
+        // restarted as before.
+        let hold_gateway = (self
+            .secrets
+            .get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET)
+            .is_none()
+            || self.secrets.get(secrets::GATEWAY_ROUTER_KEY).is_none())
+            && !compose.ps()?.iter().any(|s| s.service == "gateway");
+        // The gateway, and what waits for it.
+        let mut with_gateway: Vec<&str> = vec!["gateway"];
         // Each agent's browser (specs/010); Compose starts it once the
         // gateway, its only network peer, is healthy.
         let browsers: Vec<String> = self
@@ -494,7 +560,10 @@ impl<'a> Up<'a> {
             .filter(|a| a.connectors.iter().any(|c| c == "browser"))
             .map(|a| format!("browser-{}", a.name))
             .collect();
-        base.extend(browsers.iter().map(String::as_str));
+        with_gateway.extend(browsers.iter().map(String::as_str));
+        if !hold_gateway {
+            base.extend(with_gateway.iter().copied());
+        }
         if is_stub(&self.config) {
             base.push("stub-llm");
             // Say what stub mode relaxes, so it's never a surprise
@@ -532,10 +601,16 @@ impl<'a> Up<'a> {
         // (specs/014 FR-001).
         let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
         if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))? {
-            compose.restart("gateway")?;
-            gateway_restarted = true;
+            if !hold_gateway {
+                compose.restart("gateway")?;
+                gateway_restarted = true;
+            }
             self.report
                 .push("set up the secret store; only the gateway can read it".into());
+        }
+        if hold_gateway {
+            self.gateway_router_key()?;
+            compose.up(&with_gateway)?;
         }
         // sesh's own admin login (specs/014), so admin access survives a
         // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
@@ -593,20 +668,9 @@ impl<'a> Up<'a> {
     fn router_keys(&mut self) -> Result<()> {
         let (aliases, url, master) = self.router();
         let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
-        let channel = compose::channel_aliases(&self.config)?;
-        let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
-        match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
-            None => {
-                let key = create_client_key(self.http, &url, &master, "sesh-gateway", &channel)?;
-                self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
-                self.secrets.save(self.dir)?;
-                // The key reaches the gateway through its environment.
-                self.compose.up(&["gateway"])?;
-                self.report.push(
-                    "created the gateway's router key (limited to its own sesh- aliases)".into(),
-                );
-            }
-            Some(key) => update_client_key(self.http, &url, &master, key, &channel)?,
+        if self.gateway_router_key()? {
+            // The key reaches the gateway through its environment.
+            self.compose.up(&["gateway"])?;
         }
         for (name, label, who) in [
             (secrets::WEBUI_ROUTER_KEY, "open-webui", "Open WebUI's"),
@@ -624,6 +688,31 @@ impl<'a> Up<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The gateway's own router key, for its model channel (specs/026):
+    /// made if missing, else brought in step with its aliases. Whether it
+    /// was made now (the gateway then needs it in its environment).
+    fn gateway_router_key(&mut self) -> Result<bool> {
+        let (_, url, master) = self.router();
+        let channel = compose::channel_aliases(&self.config)?;
+        let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
+        match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
+            None => {
+                let key = create_client_key(self.http, &url, &master, "sesh-gateway", &channel)?;
+                self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
+                self.secrets.save(self.dir)?;
+                self.report.push(
+                    "created the gateway's router key (limited to its own sesh- aliases)".into(),
+                );
+                Ok(true)
+            }
+            Some(key) => {
+                let key = key.to_string();
+                update_client_key(self.http, &url, &master, &key, &channel)?;
+                Ok(false)
+            }
+        }
     }
 
     /// Agent runtimes (specs/009): each its own router key, then its
@@ -2186,9 +2275,10 @@ mod tests {
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux gateway executor-alice stub-llm",
-                "restart gateway",
-                // specs/026: the gateway gets its own router key.
+                // The gateway is held back until its login to the secret
+                // store and its router key (specs/026) exist: it starts
+                // once, and is never restarted on a first start.
+                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
                 "up gateway",
                 "up open-webui"
             ]
@@ -2430,11 +2520,29 @@ mod tests {
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         let calls = compose.calls.borrow().clone();
+        // The browser waits for the gateway, its only peer, so on a first
+        // start it is held back with it.
+        assert!(
+            calls.contains(&"up gateway browser-bob".to_string()),
+            "{calls:?}"
+        );
+        let base = calls.iter().find(|c| c.contains(" litellm ")).unwrap();
+        assert!(
+            base.contains(" executor-bob") && !base.contains("browser-bob"),
+            "{base}"
+        );
+        // Afterwards they start with everything else.
+        let compose = fake();
+        run(&dir, &compose, &router()).unwrap();
+        let calls = compose.calls.borrow().clone();
         let up = calls
             .iter()
             .find(|c| c.contains(" gateway "))
             .unwrap_or_else(|| panic!("{calls:?}"));
-        assert!(up.contains(" executor-bob browser-bob"), "{up}");
+        assert!(
+            up.contains(" executor-bob") && up.contains(" browser-bob"),
+            "{up}"
+        );
         let g = std::fs::read_to_string(dir.join("gateway/gateway.toml")).unwrap();
         assert!(
             g.contains("agents = [\"bob\"]"),
@@ -2465,6 +2573,34 @@ mod tests {
         // Nothing missing: nothing generated.
         let report = run(&dir, &fake(), &router()).unwrap();
         assert!(!report.iter().any(|l| l.starts_with("generated")));
+    }
+
+    #[test]
+    fn a_gateway_that_already_runs_without_its_keys_is_restarted_for_them() {
+        // An install from before the secret store or the model channel:
+        // its gateway is up, so it can't be held back.
+        let dir = ready("running-gateway");
+        let compose = fake();
+        compose
+            .services
+            .borrow_mut()
+            .push(crate::host::compose::ServiceState {
+                service: "gateway".into(),
+                state: "running".into(),
+                health: "healthy".into(),
+                published: vec![],
+            });
+        run(&dir, &compose, &router()).unwrap();
+        let calls = compose.calls.borrow().clone();
+        let at = |c: &str| {
+            calls
+                .iter()
+                .position(|x| x == c)
+                .unwrap_or_else(|| panic!("no {c:?} in {calls:?}"))
+        };
+        let base = calls.iter().position(|c| c.contains(" litellm ")).unwrap();
+        assert!(calls[base].contains(" gateway"), "{calls:?}");
+        assert!(base < at("restart gateway") && at("restart gateway") < at("up gateway"));
     }
 
     #[test]

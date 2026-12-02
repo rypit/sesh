@@ -100,11 +100,13 @@ fn ci_matrix(ci: &str) -> Vec<String> {
     out
 }
 
-/// CI runs one job per stack test (`.github/workflows/ci.yml`, the `stack`
-/// matrix); a stack test missing from it would never run.
+/// CI runs every stack test (`.github/workflows/ci.yml`, the `stack`
+/// matrix: an entry is one test, or a few run one after the other); a
+/// stack test missing from it would never run.
 #[test]
 fn every_stack_test_has_a_ci_job() {
-    let jobs = ci_matrix(include_str!("../../../../.github/workflows/ci.yml"));
+    let entries = ci_matrix(include_str!("../../../../.github/workflows/ci.yml"));
+    let jobs: Vec<&str> = entries.iter().flat_map(|e| e.split_whitespace()).collect();
     let tests: Vec<&str> = SOURCES
         .iter()
         .flat_map(|s| s.lines())
@@ -115,22 +117,34 @@ fn every_stack_test_has_a_ci_job() {
     assert!(tests.len() >= 11, "{tests:?}");
     assert!(jobs.len() >= 11, "the matrix: {jobs:?}");
     for t in &tests {
-        assert!(
-            jobs.iter().any(|j| j == t),
-            "{t} has no CI job in the stack matrix"
+        assert_eq!(
+            jobs.iter().filter(|j| j == &t).count(),
+            1,
+            "{t} must be in exactly one CI job of the stack matrix"
         );
     }
     for j in &jobs {
-        assert!(
-            tests.contains(&j.as_str()),
-            "CI runs {j}, which isn't a stack test"
-        );
+        assert!(tests.contains(j), "CI runs {j}, which isn't a stack test");
     }
     // `make stack-test` filters by substring: each name must pick one test.
     for t in &tests {
         let hits = tests.iter().filter(|o| o.contains(t)).count();
         assert_eq!(hits, 1, "{t} is part of another stack test's name");
     }
+}
+
+/// GitHub runs at most 20 jobs of this repository at once; one more waits
+/// in a queue, and the run takes that much longer (measured: jobs queued
+/// 4 to 8 minutes with 23). The two image jobs run beside the stack jobs,
+/// so those may number 18.
+#[test]
+fn the_stack_jobs_fit_the_runners() {
+    let entries = ci_matrix(include_str!("../../../../.github/workflows/ci.yml"));
+    assert!(
+        entries.len() <= 18,
+        "{} stack jobs: pair two short tests in one entry",
+        entries.len()
+    );
 }
 
 #[test]

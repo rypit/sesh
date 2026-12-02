@@ -232,6 +232,15 @@ impl Files {
                 if all.iter().filter(|e| e.owner == owner).count() as u32 >= max {
                     return Ok(None);
                 }
+                // A person's entries are in the order they were made, even
+                // within one second: each is later than the one before.
+                let mut fresh = fresh;
+                let last = all
+                    .iter()
+                    .filter(|e| e.owner == owner)
+                    .map(|e| e.created_at)
+                    .max();
+                fresh.created_at = fresh.created_at.max(last.map_or(0, |t| t + 1));
                 all.push(fresh.clone());
                 Ok(Some(fresh))
             }
@@ -245,17 +254,20 @@ impl Files {
                     let n = c
                         .execute(
                             "INSERT INTO files (ref, owner, webui_id, name, kind, size, origin, state, created_at) \
-                             SELECT $1, $2, $3, $4, $5, $6, $7, 'waiting', $8 \
+                             SELECT $1, $2, $3, $4, $5, $6, $7, 'waiting', \
+                               GREATEST($8, (SELECT COALESCE(max(created_at), 0) + 1 FROM files WHERE owner = $2)) \
                              WHERE (SELECT count(*) FROM files WHERE owner = $2) < $9 \
                              ON CONFLICT (owner, webui_id) DO NOTHING",
                             &[&fresh.r#ref, &owner, &f.id, &fresh.name, &fresh.kind, &size, &origin.as_str(), &now, &max],
                         )
                         .await?;
-                    if n == 0 {
-                        // Full, or made at the same moment by another turn.
-                        return Ok(c.query_opt(&have, &[&owner, &f.id]).await?.map(|r| entry(&r)));
-                    }
-                    Ok(Some(fresh.clone()))
+                    // None when full; else the entry, ours or one made at
+                    // the same moment by another turn. Its time is the
+                    // database's: later than the person's last entry, so
+                    // their files list in the order they were made even
+                    // within one second.
+                    let _ = n;
+                    Ok(c.query_opt(&have, &[&owner, &f.id]).await?.map(|r| entry(&r)))
                 })
                 .await
             }
