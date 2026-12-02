@@ -200,7 +200,7 @@ pub async fn give(gw: &Gateway, owner: &str, agent: &str, r#ref: &str) -> Result
     let e = match super::one(gw, owner, r#ref).await? {
         Some(e) => e,
         None => {
-            let Some(a) = gw.refs.resolve(r#ref, agent).filter(|a| a.owner == owner) else {
+            let Some(a) = crate::connectors::attachment(gw, agent, owner, r#ref).await else {
                 return Err("no such file".into());
             };
             if a.size > gw.settings.upload_max_bytes {
@@ -226,4 +226,17 @@ pub async fn give(gw: &Gateway, owner: &str, agent: &str, r#ref: &str) -> Result
         gw.files.turns.hand(agent, item(&e));
     }
     Ok(e)
+}
+
+/// The bytes of one of the owner's files, for passing it on elsewhere
+/// (a document store, a web form): at most what sesh passes on.
+pub async fn bytes_of(gw: &Gateway, owner: &str, webui_id: &str) -> Result<Vec<u8>, String> {
+    let Some(e) = gw.files.known(owner, webui_id).await? else {
+        return Err("no such file".into());
+    };
+    let limit = usize::try_from(gw.settings.upload_max_bytes).unwrap_or(usize::MAX);
+    store::bytes(gw, &e, limit).await.map_err(|e| match e {
+        crate::webui_chats::Error::Gone => "no such file".to_string(),
+        other => other.to_string(),
+    })
 }

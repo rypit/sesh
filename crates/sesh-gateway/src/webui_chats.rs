@@ -1266,6 +1266,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_posts_files_ride_on_the_message_as_open_webuis_items() {
+        // specs/028 FR-009.
+        let (st, w) = setup().await;
+        let f = w
+            .upload("key-ana", "prices.csv", "text/csv", b"a,b\n".to_vec())
+            .await
+            .unwrap();
+        assert!(is_file_id(&f.id));
+        assert_eq!((f.name.as_str(), f.size), ("prices.csv", 4));
+        let chat = w
+            .create("key-ana", "Ferry", &post("hello"), 100)
+            .await
+            .unwrap();
+        let p = Post {
+            files: vec![file_item(&f)],
+            ..post("the prices")
+        };
+        let id = w.add("key-ana", &chat, &p, 101).await.unwrap();
+        // The chat's files now include it, found as any attached file is.
+        let found = w.chat_files("key-ana", &chat).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0.id, f.id);
+        let s = st.lock().unwrap();
+        let m = &s.chats[&chat].messages[&id];
+        assert_eq!(m["files"][0]["type"], "file");
+        assert_eq!(m["files"][0]["id"], f.id.as_str());
+        assert_eq!(m["files"][0]["name"], "prices.csv");
+        assert_eq!(s.files[&f.id].user, "ana");
+        // Another person's key uploads only into their own files.
+        assert!(s.files.values().all(|x| x.user == "ana"));
+    }
+
+    #[tokio::test]
     async fn a_person_who_writes_meanwhile_keeps_their_message_and_ours_follows_it() {
         let (st, w) = setup().await;
         let chat = w

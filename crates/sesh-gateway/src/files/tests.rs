@@ -556,3 +556,114 @@ fn the_block_is_the_gateways_words_around_cleaned_names() {
     assert_eq!(block::size(999), "999 B");
     assert_eq!(block::size(2_100_000), "2.1 MB");
 }
+
+#[tokio::test]
+async fn a_runs_hand_overs_come_from_its_steps_and_only_those_that_went_through() {
+    // specs/028 FR-009.
+    use crate::task::store::{Of, Step};
+    let (gw, _, _) = gateway(&[]).await;
+    let made = out::write(&gw, "ana", "ana-main", "prices.csv", "a,b\n1,2\n")
+        .await
+        .unwrap();
+    let bens = out::write(&gw, "ben", "ben-main", "bens.txt", "his")
+        .await
+        .unwrap();
+    // During a run the hand-over isn't kept for a chat reply.
+    gw.runs.begin("ana-main", "sched-1", "run-1");
+    let e = out::give(&gw, "ana", "ana-main", &made.r#ref)
+        .await
+        .unwrap();
+    gw.runs.end("ana-main");
+    assert!(gw.files.turns.take("ana-main").is_empty());
+    let step = |outcome: &str, summary: String| Step {
+        run: Some("run-1".into()),
+        connector: "files".into(),
+        method: "give".into(),
+        effect: "change".into(),
+        outcome: outcome.into(),
+        summary,
+        ..Step::default()
+    };
+    let ok = out::given_reply(&e).to_string();
+    for s in [
+        step("ok", ok.clone()),
+        // Twice is one card; a refused one is none; another person's
+        // reference and a made-up one are none.
+        step("ok", ok.clone()),
+        step("refused", out::given_reply(&bens).to_string()),
+        step("ok", out::given_reply(&bens).to_string()),
+        step(
+            "ok",
+            "{\"file\":\"f_00000000000000000000000000000000\"".into(),
+        ),
+        step("ok", "no such file".into()),
+    ] {
+        gw.tasks.add_step(&s).await.unwrap();
+    }
+    // Another run's step isn't this run's.
+    gw.tasks
+        .add_step(&Step {
+            run: Some("run-2".into()),
+            ..step("ok", ok)
+        })
+        .await
+        .unwrap();
+    let items = out::given(&gw, "ana", Of::Run("run-1")).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["id"], made.webui_id.as_str());
+    assert_eq!(items[0]["name"], "prices.csv");
+    assert!(out::given(&gw, "ana", Of::Run("run-3")).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_reference_from_another_source_is_added_to_the_persons_files_when_handed_over() {
+    // specs/028 US2 scenario 2, FR-006.
+    use crate::refs::{Attachment, Source};
+    let (gw, st, _) = gateway(&[]).await;
+    let pdf = b"%PDF-1.4 a ticket".to_vec();
+    let r = gw.refs.issue(
+        Attachment {
+            agent: "ana-main".into(),
+            owner: "ana".into(),
+            source: Source::Download {
+                bytes: Arc::new(pdf.clone()),
+            },
+            filename: "ticket\n.pdf".into(),
+            mime: "application/pdf".into(),
+            size: pdf.len() as u64,
+        },
+        std::time::Duration::from_secs(60),
+    );
+    // Another person's agent holding the string gets nothing.
+    let no = out::give(&gw, "ben", "ben-main", &r).await.unwrap_err();
+    assert_eq!(no, "no such file");
+    let e = out::give(&gw, "ana", "ana-main", &r).await.unwrap();
+    assert_eq!(e.origin, Origin::Passed);
+    assert!(!e.name.contains('\n'), "{:?}", e.name);
+    {
+        let s = st.lock().unwrap();
+        let f = &s.files[&e.webui_id];
+        assert_eq!((f.user.as_str(), &f.bytes), ("ana", &pdf));
+    }
+    let cards = gw.files.turns.take("ana-main");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["id"], e.webui_id.as_str());
+    // One of her files is itself a reference other connectors take: its
+    // bytes come as her, and nobody else's agent can name it.
+    let a = crate::connectors::attachment(&gw, "ana-main", "ana", &e.r#ref)
+        .await
+        .expect("her file");
+    assert_eq!(
+        (a.mime.as_str(), a.size),
+        ("application/pdf", pdf.len() as u64)
+    );
+    assert_eq!(crate::connectors::file_bytes(&gw, &a).await.unwrap(), pdf);
+    assert!(
+        crate::connectors::attachment(&gw, "ben-main", "ben", &e.r#ref)
+            .await
+            .is_none()
+    );
+    // Deleted in Open WebUI, it can't be passed on.
+    st.lock().unwrap().files.remove(&e.webui_id);
+    assert!(crate::connectors::file_bytes(&gw, &a).await.is_err());
+}
