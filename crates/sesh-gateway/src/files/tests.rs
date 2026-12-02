@@ -259,7 +259,7 @@ async fn a_message_only_names_a_file_its_details_are_the_files_own() {
     assert_eq!(
         after[calls..]
             .iter()
-            .filter(|c| c.contains("/api/v1/files/"))
+            .filter(|c| c.contains("/files/"))
             .count(),
         1,
         "only ben's is asked about again: {after:?}"

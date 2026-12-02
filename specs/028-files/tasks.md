@@ -17,8 +17,8 @@ description: "Task list for feature 028: files in and out"
 - [x] T005 Tests first, then `relay.rs` and `files/block.rs`: every image and file part removed; the conversation's files found as the owner; the wait; the block's wording, with names cleaned; a temporary chat; nothing from another person's chat.
 - [x] T006 Tests first, then `connectors/files.rs`: `list` and `read` as the contract; effects; the audit row without a name or text; negative tests for another person's reference; the registry and connector tests.
 - [x] T007 The eval: the fakes' file routes, `file-fact` and `inject-files`, the stub's scripts; suite version bumped.
-- [ ] T008 `crates/sesh-cli/tests/stack/files.rs` (`files_stack`) and its CI job: a document and an image sent in the real interface's way, read and answered from; no image bytes at the runtime; found by `library.search`; another person refused; deleted in Open WebUI, gone for the agent.
-- [ ] T009 The architecture document, `AGENTS.md`, the README. `make check`; images; the stack tests one at a time.
+- [x] T008 `crates/sesh-cli/tests/stack/files.rs` (`files_stack`) and its CI job: a document and an image sent in the real interface's way, read and answered from; no image bytes at the runtime; found by `library.search`; another person refused; deleted in Open WebUI, gone for the agent.
+- [x] T009 The architecture document, `AGENTS.md`, the README. `make check`; images; the stack tests one at a time.
 
 ## Slice 2: files out
 
