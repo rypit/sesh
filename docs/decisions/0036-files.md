@@ -1,0 +1,92 @@
+# 0036. A person's files stay in Open WebUI; the gateway reads them as their owner and tells agents what is in them
+
+- **Status**: Accepted
+- **Date**: 2026-12-02
+- **Feature**: specs/028-files (slice 1: files in)
+- **Supersedes / Amends**: ADR 0029 (the per-person Open WebUI key also reaches that person's file routes); ADR 0025 (the relay removes images from a request and adds a block about the conversation's files); ADR 0034 (files are the index's second kind)
+
+## Context
+
+A file attached to a chat never reached an agent. Open WebUI tells a
+model connection nothing about an attached document, and sends an image
+as bytes inside the request; the runtime keeps only a message's text.
+Open WebUI already does the visible half well: the paper clip, a card
+for each file, a preview, and a screen where each person sees and
+deletes their own files.
+
+The household chose to leave the bytes in Open WebUI and to use its
+interface as it is, with the gateway behind it.
+
+## Decision
+
+1. **Open WebUI keeps the bytes.** The gateway keeps an entry per file:
+   whose it is, Open WebUI's id for it, and what was read from it.
+   Where the bytes are is known to one part of the gateway
+   (`files/store.rs`), which asks the gateway's one Open WebUI module
+   (`webui_chats.rs`).
+2. **Every fetch is as the owner.** The gateway uses the key Open WebUI
+   issued for that person (ADR 0029), now allowed on the chat routes
+   and the file routes. Open WebUI itself refuses that key anything of
+   another person's. The key never leaves the gateway; with it the
+   gateway could also upload, list and delete that person's own files.
+3. **The relay finds a conversation's files itself**, from the chat's
+   record, with the chat id Open WebUI sends and the owner's key. It
+   never takes a file from text in a message.
+4. **A file is read once, on the model channel** (ADR 0033), by a
+   purpose of this feature:
+   - an image is handed to `read-image` as an image, which returns its
+     text, a description and its subjects;
+   - a document's text is what Open WebUI extracted, and
+     `describe-file` returns a description and subjects from its start;
+   - anything else is kept as a file that can't be read, with the
+     gateway's reason.
+   The calls can't act. What they return is stored as untrusted text,
+   in the entry and, in passages, in the index as kind `file`.
+5. **No file's bytes reach a runtime.** The relay removes every image,
+   file and other non-text part from a request, for every agent. What
+   the files are, the gateway says in a block of its own after the
+   identity block: a fixed heading, then a line per file with its
+   reference, cleaned name, kind, size and description.
+6. **A turn waits at most 20 seconds for reading.** A file not read by
+   then is listed as such, and `files.read` waits for it again.
+7. **Agents use a `files` connector**: `list` and `read`, both reads
+   with no policy row. A reference (`f_` and 32 hex digits) works only
+   for its owner's agents; another person's is as unknown as one that
+   never existed. Finding a passage is `library.search` (ADR 0034).
+8. **Deleting a file in Open WebUI removes it for agents.** Each use of
+   a reference asks Open WebUI whether the owner still has the file; if
+   not, the entry and its index item go.
+9. **Open WebUI's own document features stay off** for sesh's agents:
+   no file search, file tools, or file text added to the conversation.
+
+## Consequences
+
+- People attach, preview and delete files where they already do.
+- Files are tied to Open WebUI until sesh has a store of its own. An
+  Open WebUI admin can read anyone's files there.
+- The per-person key is wider than before: chat and file routes.
+- A chat that isn't stored (a temporary chat) can't have its files
+  found; the agent is told so in the gateway's words.
+- Each turn of an agent with `files` makes one more request to Open
+  WebUI, for the chat's record.
+- A scanned PDF with no text in it is listed but not read; reading
+  scans page by page is a later step.
+- A plain chat with a model, without an agent, doesn't pass the
+  gateway: files attached there are outside this.
+
+## Alternatives considered
+
+- **A file store of sesh's own** (the first plan): control of the
+  bytes and no dependence on Open WebUI, at the cost of rebuilding
+  upload, cards, preview and the file screen. Kept possible by decision
+  1.
+- **The gateway as Open WebUI's storage provider (S3)**: signed
+  requests, multi-part uploads and ranged reads to implement, and Open
+  WebUI still keeps local copies.
+- **Open WebUI's external document loader**: gets documents at upload,
+  but never chat images.
+- **Sending images on to the agent's model**: file bytes in an agent's
+  conversation, on a model that can act.
+- **Open WebUI's own file search and file tools**: tools the gateway
+  doesn't see or audit, and text added to the conversation as if the
+  person wrote it.

@@ -143,6 +143,22 @@ rest, and the remainder shared by the turn's tool results, each cut to
 at most half of what is left and saying so. A message that can't fit is
 answered by the runtime without a model call. It is about a turn
 working, not safety: no gateway limit rests on it.
+Files (feature 028, ADR 0036; slice 1, files in): a person's files stay
+in Open WebUI, and the gateway reaches them only as their owner, with
+that person's key (`webui::CHAT_KEY_ENDPOINTS`: the chat and file
+routes), through `webui_chats.rs`; `files/store.rs` is the only code
+that knows where the bytes are. The relay removes every image and file
+part from a request (`relay::strip_attachments`): no file's bytes reach
+a runtime. It finds a conversation's files from the chat's record,
+never from a message's text, and says what they are in a block of its
+own (`files/block.rs`), names cleaned and marked untrusted. Each file is
+read once on the model channel (`files/read.rs`: `read-image`,
+`describe-file`); what comes back is untrusted text, kept in `files`
+and indexed as kind `file`. Agents use `files.list` and `files.read`; a
+reference works only for its owner's agents, and a file deleted in Open
+WebUI is gone at its next use. No name, description or text goes into
+the audit log, a log or a notification. The eval's fake of Open WebUI's
+file routes is `crates/sesh-stub-llm/src/fake_webui.rs`.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and
