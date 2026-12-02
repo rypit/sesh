@@ -378,6 +378,7 @@ pub async fn run_one(gw: &Gateway, s: &Schedule, due: u64) -> Task {
     )
     .await;
     let run = gw.runs.end(&s.agent).unwrap_or_default();
+    gw.files.turns.end_run(&s.agent);
     while let Ok((agent, request)) = asked.try_recv() {
         if agent == s.agent && !t.requests.contains(&request) {
             t.requests.push(request);
@@ -469,7 +470,8 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             content: text,
             model: s.agent.clone(),
             embeds,
-            files: vec![],
+            // specs/028 FR-009: the files the run handed over.
+            files: crate::files::out::given(gw, &s.owner, crate::task::store::Of::Run(&t.id)).await,
         };
         match post_for(gw, &s, post, crate::approvals::now()).await {
             Ok(chat) => {

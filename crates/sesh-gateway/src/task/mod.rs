@@ -390,6 +390,7 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
     )
     .await;
     let run = gw.runs.end(&t.agent).unwrap_or_default();
+    gw.files.turns.end_run(&t.agent);
     // A request the piece asked and nobody has answered: the task waits.
     let mut waits_on = None;
     while let Ok((agent, request)) = asked.try_recv() {
@@ -698,7 +699,8 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             content: text,
             model: t.agent.clone(),
             embeds,
-            files: vec![],
+            // specs/028 FR-009: the files the task handed over.
+            files: crate::files::out::given(gw, &t.owner, Of::Task(&t.id)).await,
         };
         let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
         match crate::schedule::run::post_to(

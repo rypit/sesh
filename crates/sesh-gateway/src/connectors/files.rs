@@ -100,9 +100,7 @@ pub async fn call(
         "give" => {
             let r = args["ref"].as_str().unwrap_or("");
             let e = files::out::give(gw, owner, agent, r).await?;
-            let mut out = summary(&e);
-            out["given"] = json!(true);
-            Ok(out)
+            Ok(files::out::given_reply(&e))
         }
         "list" => {
             let all = files::all(gw, owner).await?;
@@ -419,6 +417,14 @@ mod tests {
         assert!(gw.files.turns.take("ana-main").is_empty());
         let g = run(&gw, "ana-main", "give", json!({"ref": r})).await;
         assert_eq!(g.body["result"]["given"], true, "{:?}", g.body);
+        // The reference comes first: a step's summary holds it whole.
+        assert!(
+            g.body["result"]
+                .to_string()
+                .starts_with(&format!("{{\"file\":\"{r}\"")),
+            "{:?}",
+            g.body
+        );
         run(&gw, "ana-main", "give", json!({"ref": r})).await;
         let cards = gw.files.turns.take("ana-main");
         assert_eq!(cards.len(), 1, "twice is one card");

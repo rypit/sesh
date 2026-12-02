@@ -39,7 +39,7 @@ impl Turns {
         Ok(())
     }
 
-    fn hand(&self, agent: &str, item: Value) {
+    pub(crate) fn hand(&self, agent: &str, item: Value) {
         let mut m = self.by_agent.locked();
         let e = m.entry(agent.to_string()).or_default();
         // The same file handed over twice is one card.
@@ -61,6 +61,57 @@ impl Turns {
     pub fn begin(&self, agent: &str) {
         self.by_agent.locked().remove(agent);
     }
+
+    /// A scheduled run or a piece of a task ended: its count starts
+    /// again. Its hand-overs are in its steps, not here.
+    pub fn end_run(&self, agent: &str) {
+        if let Some(e) = self.by_agent.locked().get_mut(agent) {
+            e.0 = 0;
+        }
+    }
+}
+
+/// Open WebUI's file item for an entry: what makes its card.
+fn item(e: &Entry) -> Value {
+    file_item(&RemoteFile {
+        id: e.webui_id.clone(),
+        name: super::block::name(&e.name),
+        content_type: e.kind.clone(),
+        size: e.size,
+    })
+}
+
+/// What `files.give` answers: the reference first, so a step's summary
+/// (the start of this, as JSON) always holds it whole.
+pub fn given_reply(e: &Entry) -> Value {
+    serde_json::json!({"file": e.r#ref, "given": true, "name": super::block::name(&e.name)})
+}
+
+/// The files a scheduled run or a long task handed over, from its
+/// recorded steps (specs/028 FR-009), as Open WebUI's file items: only a
+/// hand-over that went through, and only a file still its owner's.
+pub async fn given(gw: &Gateway, owner: &str, of: crate::task::store::Of<'_>) -> Vec<Value> {
+    let mut out: Vec<Value> = vec![];
+    for s in gw.tasks.steps(of).await.unwrap_or_default() {
+        if (s.connector.as_str(), s.method.as_str(), s.outcome.as_str()) != ("files", "give", "ok")
+        {
+            continue;
+        }
+        let Some(r) = s
+            .summary
+            .strip_prefix("{\"file\":\"")
+            .and_then(|rest| rest.split('"').next())
+        else {
+            continue;
+        };
+        if let Ok(Some(e)) = super::one(gw, owner, r).await {
+            let i = item(&e);
+            if !out.iter().any(|o| o["id"] == i["id"]) {
+                out.push(i);
+            }
+        }
+    }
+    out
 }
 
 /// A file name an agent may give: one line, no path, a plain kind's
@@ -169,12 +220,10 @@ pub async fn give(gw: &Gateway, owner: &str, agent: &str, r#ref: &str) -> Result
             enter(gw, owner, &f, Origin::Passed, None).await?
         }
     };
-    let item = file_item(&RemoteFile {
-        id: e.webui_id.clone(),
-        name: super::block::name(&e.name),
-        content_type: e.kind.clone(),
-        size: e.size,
-    });
-    gw.files.turns.hand(agent, item);
+    // In a chat turn the hand-over waits here for the reply's end; in a
+    // run of the gateway's own it is read from the run's steps.
+    if gw.runs.of(agent).is_none() {
+        gw.files.turns.hand(agent, item(&e));
+    }
     Ok(e)
 }
