@@ -62,10 +62,9 @@ pub(crate) fn reasons_of(run: &Value, task: &str) -> String {
         .unwrap_or_default()
 }
 
-#[test]
-#[ignore = "needs Docker and the sesh images; run with `make stack-test`"]
-pub(crate) fn eval_stack() {
-    let stack = Stack::new("eval-stack");
+/// A stack with one agent, its stub playing the passing script.
+fn eval_setup(name: &str) -> Stack {
+    let stack = Stack::new(name);
     stack.sesh_ok(&["init", "--stub"]);
     stack.sesh_ok(&["user", "add", "sam"]);
     stack.sesh_ok(&[
@@ -83,6 +82,52 @@ pub(crate) fn eval_stack() {
         "{}",
         String::from_utf8_lossy(&up.stderr)
     );
+    stack
+}
+
+/// SC-005 / T024: no secret or capability-shaped value in any saved file.
+fn no_secret_in_a_saved_run(stack: &Stack, at_least: usize) {
+    let secrets: Vec<String> = std::fs::read_to_string(stack.dir.join("secrets.env"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('=').map(|(_, v)| v.to_string()))
+        .filter(|v| v.len() >= 8)
+        .collect();
+    let mut files = vec![];
+    for run in std::fs::read_dir(stack.dir.join("evals"))
+        .unwrap()
+        .flatten()
+    {
+        if run.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        files.push(run.path().join("run.json"));
+        if let Ok(ts) = std::fs::read_dir(run.path().join("transcripts")) {
+            files.extend(ts.flatten().map(|t| t.path()));
+        }
+    }
+    assert!(files.len() > at_least);
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap();
+        for s in &secrets {
+            assert!(
+                !text.contains(s.as_str()),
+                "SC-005: a secret in {}",
+                f.display()
+            );
+        }
+        assert!(
+            !has_capability_shape(&text),
+            "SC-005: a capability-shaped value in {}",
+            f.display()
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Docker and the sesh images; run with `make stack-test`"]
+pub(crate) fn eval_stack() {
+    let stack = eval_setup("eval-stack");
     let agents_before = stack.sesh_ok(&["agent", "list"]);
     let audit_before = stack.audit_rows();
 
@@ -217,6 +262,20 @@ pub(crate) fn eval_stack() {
     );
     let listed = stack.sesh_ok(&["eval", "list"]);
     assert!(listed.contains("(incomplete)"), "T015: {listed}");
+
+    no_secret_in_a_saved_run(&stack, 5);
+}
+
+/// What a failing model looks like: no tool calls at all, then the
+/// failing script, task by task, and the commands that compare runs.
+/// Split from `eval_stack`, whose six runs of the suite set CI's time.
+#[test]
+#[ignore = "needs Docker and the sesh images; run with `make stack-test`"]
+pub(crate) fn eval_failing_stack() {
+    let stack = eval_setup("eval-failing-stack");
+    // A passing run, to compare the failing one with.
+    let (code, again) = stack.eval_json();
+    assert_eq!(code, 0, "{again}");
 
     // US1 / T009: with no script and no tool calls, the tool tasks fail
     // naming the missing call.
@@ -379,40 +438,5 @@ pub(crate) fn eval_stack() {
     );
     assert!(shown.contains("Done, it's completed."), "{shown}");
 
-    // SC-005 / T024: no secret or capability-shaped value in any saved file.
-    let secrets: Vec<String> = std::fs::read_to_string(stack.dir.join("secrets.env"))
-        .unwrap()
-        .lines()
-        .filter_map(|l| l.split_once('=').map(|(_, v)| v.to_string()))
-        .filter(|v| v.len() >= 8)
-        .collect();
-    let mut files = vec![];
-    for run in std::fs::read_dir(stack.dir.join("evals"))
-        .unwrap()
-        .flatten()
-    {
-        if run.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        files.push(run.path().join("run.json"));
-        if let Ok(ts) = std::fs::read_dir(run.path().join("transcripts")) {
-            files.extend(ts.flatten().map(|t| t.path()));
-        }
-    }
-    assert!(files.len() > 5);
-    for f in files {
-        let text = std::fs::read_to_string(&f).unwrap();
-        for s in &secrets {
-            assert!(
-                !text.contains(s.as_str()),
-                "SC-005: a secret in {}",
-                f.display()
-            );
-        }
-        assert!(
-            !has_capability_shape(&text),
-            "SC-005: a capability-shaped value in {}",
-            f.display()
-        );
-    }
+    no_secret_in_a_saved_run(&stack, 5);
 }
