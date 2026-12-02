@@ -192,10 +192,14 @@ pub(crate) fn memory_stack() {
             && !out.contains("\"added\""),
         "FR-008: {out}"
     );
-    // FR-012: no fact text in the audit log.
+    // FR-012: no fact text in the audit log. Looked for where content
+    // could be (a call's arguments and its reason), not in the whole row:
+    // a row's random ids are hex, and "4512" turns up in one now and then.
     for text in ["Okafor", "oat milk", "4512"] {
         assert_eq!(
-            stack.audit_count(&format!("audit::text LIKE '%{text}%'")),
+            stack.audit_count(&format!(
+                "(coalesce(args_summary::text, '') || ' ' || coalesce(reason, '')) LIKE '%{text}%'"
+            )),
             0,
             "FR-012: {text} is in the audit log"
         );
