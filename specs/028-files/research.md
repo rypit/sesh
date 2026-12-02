@@ -121,6 +121,40 @@ card that downloads.
   relay's next turn in that chat lists it in its block, as any file
   attached there.
 
+## The document writers (slice 3, 2026-12-02)
+
+- **Spreadsheet: written here, no new crate.** An `.xlsx` is a ZIP of a
+  few XML parts. The writer emits five fixed kinds of part and a cell
+  as a number, a boolean or an inline string, so a formula can't be
+  written at all. It zips with `flate2` and `crc32fast`, both already
+  in the tree. Checked by opening its output with openpyxl (the
+  formula-shaped cell has type string) and LibreOffice.
+  `rust_xlsxwriter` was the alternative: a good crate, but it brings
+  `zip` and a dozen crates into the trusted plane for a job of 200
+  lines.
+- **PDF: `pdf-writer`** (MIT or Apache-2.0, by the Typst authors; its
+  own dependencies were already in the tree). It writes a PDF's
+  objects; the layout (wrapping, pages, tables) is here.
+- **The font's tables are read here** (`make/font.rs`): the character
+  map, the widths and a few measures, from the gateway's own font file.
+  `ttf-parser` was tried first and dropped: its author has declared it
+  unmaintained (RUSTSEC-2026-0192), and `make check` refuses that.
+- **The font is DejaVu Sans**, kept in `crates/sesh-gateway/assets/`
+  with its licence (Bitstream Vera's, free to embed and to cut down).
+  It covers Latin, Greek and Cyrillic, as decided on 2026-12-02. Other
+  scripts are refused in plain words: Chinese, Japanese and Korean need
+  a font of 10 MB or more, and Arabic, Hebrew and the Indic scripts
+  need their letters shaped and ordered, which this writer doesn't do.
+- **The embedded font is cut down here** to the glyphs a document uses
+  (`make/font.rs`): the other outlines are emptied and the tables a
+  reader doesn't draw from are left out. A sample PDF is 23 kB instead
+  of 400 kB. The `subsetter` crate does the same and brings twelve
+  crates.
+- **Checked with real readers:** `pdftotext` returns the text, Greek
+  and Cyrillic included; `pdffonts` shows one embedded, subset font
+  with a Unicode map; `pdfinfo` reports no JavaScript and no form; a
+  page rendered with `pdftoppm` looks right.
+
 ## Other work in flight
 
 Merged before this feature: specs/026 (the model channel, ADR 0033),

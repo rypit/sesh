@@ -346,6 +346,21 @@ impl WebuiChats {
         }
     }
 
+    /// Deletes one of this person's files, as that person (specs/028
+    /// FR-015). A file already gone, or never theirs, is no error.
+    pub async fn delete_file(&self, key: &str, id: &str) -> Result<(), Error> {
+        if !is_file_id(id) {
+            return Ok(());
+        }
+        let path = format!("/api/v1/files/{id}");
+        let (s, _) = self.send(key, reqwest::Method::DELETE, &path, None).await?;
+        match s {
+            200..300 => Ok(()),
+            401 | 403 | 404 => self.check_key(key).await,
+            s => Err(Self::other(s)),
+        }
+    }
+
     /// All this person's files, by the route that lists only the
     /// asker's own (the plain list is paged, and gives an admin
     /// everyone's). An answer that isn't a list is an error, never "no
@@ -978,6 +993,19 @@ pub mod fake {
                         let mut s = s.lock().unwrap();
                         match own_file(&mut s, &h, format!("GET /api/v1/files/{id}"), &id) {
                             Ok(f) => Json(file_view(&id, &f)).into_response(),
+                            Err(r) => r,
+                        }
+                    },
+                )
+                .delete(
+                    |State(s): State<St>, Path(id): Path<String>, h: HeaderMap| async move {
+                        let mut s = s.lock().unwrap();
+                        match own_file(&mut s, &h, format!("DELETE /api/v1/files/{id}"), &id) {
+                            Ok(_) => {
+                                s.files.remove(&id);
+                                Json(json!({"message": "File deleted successfully"}))
+                                    .into_response()
+                            }
                             Err(r) => r,
                         }
                     },

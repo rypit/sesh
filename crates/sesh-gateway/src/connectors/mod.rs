@@ -166,6 +166,7 @@ pub const CONFIRMS: &[(&str, &str, bool)] = &[
     // Open WebUI answers an upload with the new file's id; a hand-over
     // is the gateway's own record.
     ("files", "write", true),
+    ("files", "make", true),
     ("files", "give", true),
     ("memory", "remember", true),
     ("memory", "forget", true),

@@ -28,6 +28,9 @@ hmac.workspace = true
 jiff.workspace = true
 sha1.workspace = true
 futures-util.workspace = true
+flate2.workspace = true
+crc32fast.workspace = true
+pdf-writer.workspace = true
 
 [lints]
 workspace = true

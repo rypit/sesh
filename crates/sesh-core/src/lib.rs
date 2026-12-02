@@ -1284,6 +1284,9 @@ pub struct FilesSettings {
     pub max_write_bytes: usize,
     /// The most files one agent may write, and hand over, in a turn.
     pub per_turn: u32,
+    /// Days after which the gateway removes a file from its owner's
+    /// files (specs/028 FR-015); 0 is never.
+    pub max_age_days: u32,
 }
 
 impl Default for FilesSettings {
@@ -1296,6 +1299,7 @@ impl Default for FilesSettings {
             max_per_owner: 5000,
             max_write_bytes: 1 << 20,
             per_turn: 10,
+            max_age_days: 0,
         }
     }
 }

@@ -57,6 +57,14 @@ pub async fn upload(
         .map_err(words)
 }
 
+/// Deletes the file from its owner's files, as the owner.
+pub async fn delete(gw: &Gateway, e: &Entry) -> Result<(), String> {
+    gw.webui
+        .delete_file(&key(gw, &e.owner)?, &e.webui_id)
+        .await
+        .map_err(words)
+}
+
 /// Whether the owner still has this file.
 pub async fn exists(gw: &Gateway, e: &Entry) -> Result<bool, String> {
     gw.webui

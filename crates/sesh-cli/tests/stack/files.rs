@@ -430,6 +430,140 @@ pub(crate) fn files_stack() {
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0]["name"], "ferry-prices.csv");
     assert_eq!(files[0]["type"], "file");
+
+    // ---- Slice 3: made documents and the operator ----
+
+    // US2 scenarios 2 and 6: asked for a report, the agent has the
+    // gateway make a PDF and a spreadsheet and hands both over.
+    let stream = relay_stream(
+        &stack,
+        SAM_AGENT,
+        &sam_id,
+        "[agent:make-docs] a report on the ferry prices, please",
+    );
+    let cards = file_events(&stream);
+    assert_eq!(cards.len(), 1, "one files event: {stream}");
+    let items = cards[0].as_array().unwrap().clone();
+    let named = |n: &str| {
+        items
+            .iter()
+            .find(|i| i["name"] == n)
+            .unwrap_or_else(|| panic!("no card for {n}: {stream}"))
+            .clone()
+    };
+    let download = |id: &str| {
+        agent()
+            .get(&format!("{WEBUI}/api/v1/files/{id}/content"))
+            .header("Authorization", &format!("Bearer {sam}"))
+            .call()
+            .expect("sam downloads the document")
+            .body_mut()
+            .read_to_vec()
+            .unwrap()
+    };
+    let has = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+    let pdf_card = named("ferry-report.pdf");
+    assert_eq!(pdf_card["content_type"], "application/pdf");
+    let pdf = download(pdf_card["id"].as_str().unwrap());
+    assert!(pdf.starts_with(b"%PDF-") && has(&pdf, "%%EOF"), "not a PDF");
+    for bad in [
+        "/JavaScript",
+        "/OpenAction",
+        "/URI",
+        "/Launch",
+        "/AcroForm",
+        "/EmbeddedFile",
+    ] {
+        assert!(!has(&pdf, bad), "US2.6: the PDF holds {bad}");
+    }
+    let sheet_card = named("ferry-report.xlsx");
+    let sheet = download(sheet_card["id"].as_str().unwrap());
+    assert!(sheet.starts_with(b"PK\x03\x04"), "not a spreadsheet");
+    // What the agent wrote can be read back and found, formula-shaped
+    // text included, as text.
+    let out = sams.execute(
+        "async () => { const all = await files.list(); const f = all.find((x) => x.name === \"ferry-report.xlsx\"); return await files.read({ ref: f.ref }); }",
+    );
+    assert!(
+        out.contains("Nordline") && out.contains("=SUM(B2:B3)"),
+        "{out}"
+    );
+    let out = sams.execute(
+        "async () => await library.search({ query: \"\\\"cheapest this spring\\\"\", kind: \"file\" })",
+    );
+    assert!(out.contains("ferry-report.pdf"), "FR-007: {out}");
+    // Text the PDF can't set is refused in plain words, and nothing is added.
+    let before = stack.sql("SELECT count(*) FROM files WHERE owner = 'sam'");
+    let out = sams.execute(
+        "async () => await files.make({ filename: \"x.pdf\", content: [{ text: \"会议记录\" }] })",
+    );
+    assert!(out.contains("Latin, Greek and Cyrillic"), "{out}");
+    assert_eq!(
+        stack.sql("SELECT count(*) FROM files WHERE owner = 'sam'"),
+        before
+    );
+
+    // US4 scenario 3 (FR-015): the operator lists and removes, and no
+    // name is printed.
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "files"), "pass", "{checks}");
+    let listed = stack.sesh_ok(&["files", "list", "sam"]);
+    assert!(
+        listed.contains("application/pdf") && listed.contains("made"),
+        "{listed}"
+    );
+    for name in ["ferry", "IMG_0042", "report"] {
+        assert!(
+            !listed.contains(name),
+            "FR-015: a name was printed: {listed}"
+        );
+    }
+    assert!(
+        stack
+            .sesh_ok(&["files", "list", "ben"])
+            .contains("text/plain")
+    );
+    let pdf_ref =
+        stack.sql("SELECT ref FROM files WHERE owner = 'sam' AND name = 'ferry-report.pdf'");
+    // ben's name with sam's reference removes nothing.
+    let no = stack.sesh(&["files", "remove", "ben", &pdf_ref]);
+    assert!(!no.status.success(), "removed sam's file as ben's");
+    let out = stack.sesh_ok(&["files", "remove", "sam", &pdf_ref]);
+    assert!(out.contains("removed"), "{out}");
+    let (s, _) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/files/{}", pdf_card["id"].as_str().unwrap()),
+        Some(&sam),
+        None,
+    );
+    assert_ne!(s, 200, "FR-015: the removed file is still in Open WebUI");
+    let out = sams.execute("async () => await files.list()");
+    assert!(
+        !out.contains("ferry-report.pdf") && out.contains("ferry-report.xlsx"),
+        "{out}"
+    );
+    let out = stack.sesh_ok(&["files", "remove", "sam", "--all"]);
+    assert!(out.contains("files of sam's"), "{out}");
+    assert_eq!(
+        stack.sql("SELECT count(*) FROM files WHERE owner = 'sam'"),
+        "0"
+    );
+    assert_eq!(
+        stack.sql("SELECT count(*) FROM index_items WHERE owner = 'sam' AND kind = 'file'"),
+        "0"
+    );
+    // ben's are untouched.
+    assert_ne!(
+        stack.sql("SELECT count(*) FROM files WHERE owner = 'ben'"),
+        "0"
+    );
+    for text in ["ferry-report", "cheapest", "Nordline"] {
+        assert_eq!(
+            stack.audit_count(&format!("audit::text LIKE '%{text}%'")),
+            0,
+            "FR-016: {text} is in the audit log"
+        );
+    }
 }
 
 /// The file lists of the `files` events in a streamed reply.

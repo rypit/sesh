@@ -165,7 +165,15 @@ file to a reply (`relay::files_event`, from `gw.files.turns` alone), and
 a run's or a task's post takes its hand-overs from its steps
 (`out::given`). `write`'s name argument is `filename`, because the audit
 log keeps `name` verbatim. A connector that takes a reference resolves it
-with `connectors::attachment`, never `gw.refs.resolve` alone.
+with `connectors::attachment`, never `gw.refs.resolve` alone. Made
+documents (slice 3, `files/make/`): `files.make` has the gateway write a
+PDF (`pdf.rs`, one embedded font in `assets/`, Latin, Greek and Cyrillic
+only) or a spreadsheet (`xlsx.rs`, written by hand); neither writer may
+gain a way to write a link, an action, a formula or anything else
+active, and their tests name what must never appear. `sesh files
+list|remove <owner>` and `[gateway.files] max_age_days` are the
+operator's side (`files::delete`, `files::sweep`); they print and log no
+name.
 Each adopted service logs in to Postgres as its own role, owning only
 its database, and has its own Redis (feature 007, ADR 0010): never give
 a service the `sesh` superuser; add its role to `SERVICE_DATABASES` and

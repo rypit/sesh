@@ -9,6 +9,7 @@
 //! model's reading of it: untrusted everywhere (constitution VI).
 
 pub mod block;
+pub mod make;
 pub mod out;
 pub mod read;
 pub mod store;
@@ -123,6 +124,8 @@ pub struct Files {
     pub done: tokio::sync::Notify,
     /// What each agent wrote and handed over in its current turn.
     pub turns: out::Turns,
+    /// Files removed by the age limit since the gateway started.
+    pub aged: std::sync::atomic::AtomicU64,
 }
 
 const UNAVAILABLE: &str = "the file index is unavailable";
@@ -179,6 +182,7 @@ impl Files {
             wake: tokio::sync::Notify::new(),
             done: tokio::sync::Notify::new(),
             turns: out::Turns::default(),
+            aged: Default::default(),
         }
     }
 
@@ -322,6 +326,73 @@ impl Files {
         }
     }
 
+    /// Entries made before `cutoff`, of anyone, oldest first: for the
+    /// age limit.
+    pub async fn older_than(&self, cutoff: u64, limit: usize) -> Result<Vec<Entry>, String> {
+        match &self.store {
+            Store::Memory { entries } => Ok(entries
+                .locked()
+                .iter()
+                .filter(|e| e.created_at < cutoff)
+                .take(limit)
+                .cloned()
+                .collect()),
+            Store::Postgres { db } => {
+                let (cutoff, limit) = (cutoff as i64, limit as i64);
+                Self::with_client(db, async |c| {
+                    let q = format!(
+                        "SELECT {COLUMNS} FROM files WHERE created_at < $1 ORDER BY created_at, ref LIMIT $2"
+                    );
+                    Ok(c.query(&q, &[&cutoff, &limit]).await?.iter().map(entry).collect())
+                })
+                .await
+            }
+        }
+    }
+
+    /// For each person: how many entries, how many wait to be read, and
+    /// when the oldest of those was made. No name or text.
+    pub async fn counts(&self) -> Result<Vec<(String, u64, u64, Option<u64>)>, String> {
+        match &self.store {
+            Store::Memory { entries } => {
+                let mut by: std::collections::BTreeMap<String, (u64, u64, Option<u64>)> =
+                    Default::default();
+                for e in entries.locked().iter() {
+                    let c = by.entry(e.owner.clone()).or_default();
+                    c.0 += 1;
+                    if e.state == State::Waiting {
+                        c.1 += 1;
+                        c.2 = Some(c.2.map_or(e.created_at, |t| t.min(e.created_at)));
+                    }
+                }
+                Ok(by.into_iter().map(|(o, c)| (o, c.0, c.1, c.2)).collect())
+            }
+            Store::Postgres { db } => {
+                Self::with_client(db, async |c| {
+                    let rows = c
+                        .query(
+                            "SELECT owner, count(*), count(*) FILTER (WHERE state = 'waiting'), min(created_at) FILTER (WHERE state = 'waiting') FROM files GROUP BY owner ORDER BY owner",
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows
+                        .iter()
+                        .map(|r| {
+                            let n = |i: usize| r.get::<_, i64>(i) as u64;
+                            (
+                                r.get(0),
+                                n(1),
+                                n(2),
+                                r.get::<_, Option<i64>>(3).map(|t| t as u64),
+                            )
+                        })
+                        .collect())
+                })
+                .await
+            }
+        }
+    }
+
     /// Entries not read yet, of anyone, oldest first: for the reader.
     pub async fn waiting(&self, limit: usize) -> Result<Vec<Entry>, String> {
         match &self.store {
@@ -415,6 +486,43 @@ pub async fn forget(gw: &Gateway, e: &Entry) {
         .await;
 }
 
+/// Removes one of the owner's files for good: from their files in Open
+/// WebUI, as them, then the entry and what the index held (FR-015).
+/// Whether there was such a file.
+pub async fn delete(gw: &Gateway, owner: &str, r#ref: &str) -> Result<bool, String> {
+    let Some(e) = gw.files.get(owner, r#ref).await? else {
+        return Ok(false);
+    };
+    store::delete(gw, &e).await?;
+    forget(gw, &e).await;
+    Ok(true)
+}
+
+/// Removes every file older than the age limit, for everyone, a batch
+/// at a time (FR-015). With no limit set, nothing. Returns how many
+/// went; one that can't be reached now is left for the next sweep.
+pub async fn sweep(gw: &Gateway, now: u64) -> usize {
+    let days = u64::from(gw.settings.files.max_age_days);
+    if days == 0 {
+        return 0;
+    }
+    let cutoff = now.saturating_sub(days * 86_400);
+    let mut gone = 0;
+    for e in gw.files.older_than(cutoff, 200).await.unwrap_or_default() {
+        if store::delete(gw, &e).await.is_ok() {
+            forget(gw, &e).await;
+            gone += 1;
+        }
+    }
+    if gone > 0 {
+        gw.files
+            .aged
+            .fetch_add(gone as u64, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(removed = gone, "files past the age limit were removed");
+    }
+    gone
+}
+
 /// Entries for the files of one stored chat of the owner's, oldest
 /// first, with whether each came with the newest message. New files
 /// start waiting to be read. `Err` when the chat can't be reached as
@@ -506,7 +614,14 @@ pub async fn wait_read(gw: &Gateway, owner: &str, refs: &[String], secs: u64) ->
 
 /// Reads what waits, one file at a time; then sleeps until woken.
 pub async fn reader(gw: std::sync::Arc<Gateway>) {
+    let mut swept = 0;
     loop {
+        // The age limit, at most once an hour.
+        let now = crate::approvals::now();
+        if now.saturating_sub(swept) >= 3600 {
+            swept = now;
+            sweep(&gw, now).await;
+        }
         let waiting = gw.files.waiting(8).await.unwrap_or_default();
         let mut stuck = waiting.is_empty();
         for e in &waiting {

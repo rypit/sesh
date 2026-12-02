@@ -11,6 +11,7 @@ mod credential;
 mod doctor;
 mod eval;
 mod feed;
+mod files;
 mod google;
 mod host;
 mod inference_stack;
@@ -173,6 +174,11 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// List or remove a user's files (the ones they sent and their agents made).
+    Files {
+        #[command(subcommand)]
+        command: FilesCommand,
+    },
     /// See the index's status, rebuild its vectors, or check search's quality.
     Search {
         #[command(subcommand)]
@@ -302,6 +308,22 @@ enum MemoryCommand {
         owner: String,
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         id: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum FilesCommand {
+    /// List an owner's files, oldest first: reference, date, origin,
+    /// kind and size. Never a name.
+    List { owner: String },
+    /// Remove one file by its reference, or all of an owner's with
+    /// --all: from their files in Open WebUI and from the gateway.
+    Remove {
+        owner: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        r#ref: Option<String>,
         #[arg(long)]
         all: bool,
     },
@@ -824,6 +846,19 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     vec![search::rebuild(&dir, &http, owner.as_deref())?]
                 }
                 SearchCommand::Check => search::check(&dir, &http)?,
+            };
+            for line in lines {
+                println!("{line}");
+            }
+        }
+        Command::Files { command } => {
+            // Removing all of a person's files asks Open WebUI once each.
+            let http = UreqHttp::new(Duration::from_secs(300));
+            let lines = match command {
+                FilesCommand::List { owner } => files::list(&dir, &http, &owner)?,
+                FilesCommand::Remove { owner, r#ref, .. } => {
+                    vec![files::remove(&dir, &http, &owner, r#ref.as_deref())?]
+                }
             };
             for line in lines {
                 println!("{line}");

@@ -47,4 +47,5 @@ short fields, the text its body. A result's `read` is
 | `read_chars` | 6000 | characters one `files.read` returns |
 | `max_per_owner` | 5000 | entries one person may have |
 | `max_write_bytes` | 1 MiB | the text of one `files.write` |
-| `per_turn` | 10 | writes and hand-overs in one turn, run or piece |
+| `per_turn` | 10 | writes, made documents and hand-overs in one turn, run or piece |
+| `max_age_days` | 0 | days after which a file is removed; 0 is never |
