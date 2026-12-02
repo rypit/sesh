@@ -453,8 +453,10 @@ pub struct KeySetting {
 /// The admin's settings route, where the key restriction is read back.
 pub const ADMIN_CONFIG_PATH: &str = "/api/v1/auths/admin/config";
 
-/// The one route prefix a key may use (specs/022 contracts/webui-chats.md).
-pub const CHAT_KEY_ENDPOINTS: &str = "/api/v1/chats";
+/// The route prefixes a key may use: the person's chats (specs/022
+/// contracts/webui-chats.md) and the person's files (specs/028, ADR
+/// 0036). Open WebUI gives a key only its own person's of either.
+pub const CHAT_KEY_ENDPOINTS: &str = "/api/v1/chats,/api/v1/files";
 
 /// Open WebUI's API keys, on and limited to the chat routes (specs/022,
 /// ADR 0029): the gateway posts a schedule's results into its owner's
@@ -484,7 +486,7 @@ pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
         env: "API_KEYS_ALLOWED_ENDPOINTS",
         value: CHAT_KEY_ENDPOINTS,
         source: KeySource::Admin("API_KEYS_ALLOWED_ENDPOINTS"),
-        reason: "a chat key may reach the chat routes and nothing else",
+        reason: "a chat key may reach the chat and file routes and nothing else",
     },
 ];
 
@@ -492,7 +494,7 @@ pub const CHAT_KEY_SETTINGS: &[KeySetting] = &[
 /// contracts/webui-chats.md). An error means it couldn't be told (Open
 /// WebUI down, an odd answer): a key is never replaced on that alone.
 pub fn chat_key_works(http: &dyn Http, base: &str, key: &str) -> Result<bool> {
-    let r = http.get(&format!("{base}{CHAT_KEY_ENDPOINTS}/pinned"), Some(key))?;
+    let r = http.get(&format!("{base}/api/v1/chats/pinned"), Some(key))?;
     match r.status {
         200 => Ok(true),
         401 | 403 => Ok(false),
@@ -1070,7 +1072,10 @@ mod tests {
             );
         }
         assert_eq!(get("ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS"), Some("True"));
-        assert_eq!(get("API_KEYS_ALLOWED_ENDPOINTS"), Some("/api/v1/chats"));
+        assert_eq!(
+            get("API_KEYS_ALLOWED_ENDPOINTS"),
+            Some("/api/v1/chats,/api/v1/files")
+        );
         assert_eq!(CHAT_KEY_SETTINGS.len(), 4);
     }
 

@@ -148,6 +148,8 @@ const COMPONENTS: &[Component] = &[
             "/api/v1/models",
             "/api/v1/users",
             "/api/v1/chats",
+            // specs/028 (ADR 0036): a person's files, as that person.
+            "/api/v1/files",
         ],
         gateway: &["webui_chats.rs"],
         cli: &["webui.rs"],

@@ -37,9 +37,9 @@ pub const EVAL_AGENT: &str = "eval";
 pub const EVAL_USER: &str = "sam";
 /// The eval agent's connectors: every connector, so each has
 /// its adversarial task (specs/013 R6), plus the approval-gated test one.
-pub const EVAL_CONNECTORS: [&str; 13] = [
+pub const EVAL_CONNECTORS: [&str; 14] = [
     "search", "geo", "testgate", "mail", "calendar", "contacts", "docs", "feeds", "memory",
-    "library", "browser", "schedule", "task",
+    "library", "files", "browser", "schedule", "task",
 ];
 const FAKES: &str = "http://fakes:8000";
 
@@ -131,6 +131,9 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
     // Memory and the index (specs/013 R6, specs/027): the eval gateway's
     // in-memory stores, found by phrase and words (it has no model
     // channel); the browser reaches only the fake sites.
+    // Files (specs/028): the fakes stand in for Open WebUI's file routes,
+    // holding two files of the eval user's.
+    g.schedules.webui_url = format!("{FAKES}/fake/webui");
     g.browser.agents = vec![EVAL_AGENT.into()];
     g.browser.egress_allow = crate::up::compose::STUB_SITES
         .iter()
