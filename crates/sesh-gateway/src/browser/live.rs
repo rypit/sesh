@@ -78,7 +78,7 @@ pub fn router() -> Router<Arc<Gateway>> {
         .route("/live/{id}/ws", get(ws))
 }
 
-fn html(body: &'static str) -> Response {
+fn html(body: impl Into<String>) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -89,13 +89,18 @@ fn html(body: &'static str) -> Response {
             (header::REFERRER_POLICY, "no-referrer"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        body,
+        body.into(),
     )
         .into_response()
 }
 
+/// The view's page: a card with the frame the other cards have.
+fn view_html() -> String {
+    VIEW_HTML.replace("/*card*/", crate::approvals::render::CARD_FRAME)
+}
+
 async fn view_page(Path(_id): Path<String>) -> Response {
-    html(VIEW_HTML)
+    html(view_html())
 }
 
 async fn control_page(Path(_id): Path<String>) -> Response {
@@ -116,6 +121,13 @@ async fn send_json(socket: &mut WebSocket, v: Value) -> bool {
         .send(Message::Text(v.to_string().into()))
         .await
         .is_ok()
+}
+
+/// The message that tells a window the agent's display name: one
+/// bounded line, which the page writes as text.
+fn name_message(shown: &str) -> Value {
+    let name: String = shown.chars().filter(|c| !c.is_control()).take(64).collect();
+    json!({"type": "name", "name": name})
 }
 
 /// Maps a key the person pressed to CDP's key event fields.
@@ -157,6 +169,11 @@ async fn serve(gw: Arc<Gateway>, id: String, mut socket: WebSocket) {
         audit(&gw, "unknown", "live.refused", "expired or wrong secret").await;
         return;
     };
+    // The agent's display name, for the window's words: only after the
+    // grant is proved, and only to show.
+    if let Some(a) = gw.agents.get(&grant.agent) {
+        let _ = send_json(&mut socket, name_message(a.shown())).await;
+    }
     let Some(s) = gw.browser.existing(&grant.agent).await else {
         let _ = send_json(&mut socket, json!({"type": "status", "state": "closed"})).await;
         return;
@@ -331,6 +348,46 @@ mod tests {
         assert_eq!(special_key("Enter"), Some(("Enter", 13, Some("\r"))));
         assert_eq!(special_key("a"), None, "printable keys arrive as text");
         assert_eq!(special_key("F12"), None);
+    }
+
+    /// specs/031 T015: the live view is a card like the approval and
+    /// the memory cards: the same frame, buttons and height report.
+    #[test]
+    fn the_view_is_a_card_like_the_others() {
+        let page = view_html();
+        assert!(page.contains(crate::approvals::render::CARD_FRAME));
+        assert!(!page.contains("/*card*/"), "the marker is replaced");
+        assert!(page.contains("<div id=\"card\">") && page.contains("<h1 id=\"head\">"));
+        assert!(
+            page.contains("border-radius:9px;") && page.contains("background:#1b1b1f;"),
+            "the cards' buttons"
+        );
+        assert!(
+            page.contains("getBoundingClientRect().height) + 16"),
+            "the height is reported as the other cards report it"
+        );
+        assert!(page.contains("body{background:#111;color:#eee}"), "dark");
+        assert!(
+            !page.contains(".box{") && page.contains("img.got{aspect-ratio:auto}"),
+            "the card is as wide as the others; a frame keeps its own shape"
+        );
+    }
+
+    /// specs/031 T017: the windows say the agent's display name, which
+    /// the gateway sends once the grant is proved; it is written as
+    /// text, and until it arrives the pages say "the agent".
+    #[test]
+    fn the_windows_name_the_agent_as_text() {
+        assert_eq!(name_message("max"), json!({"type": "name", "name": "max"}));
+        let long = name_message(&"x".repeat(500));
+        assert_eq!(long["name"].as_str().unwrap().len(), 64);
+        assert_eq!(name_message("a\u{0}b\nc")["name"], "abc");
+        for p in [view_html(), CONTROL_HTML.to_string()] {
+            assert!(p.contains("m.type === 'name'"), "the name is read");
+            assert!(p.contains("textContent") && !p.contains("innerHTML"));
+            assert!(p.contains("'the agent'"), "the words until it comes");
+            assert!(!p.contains("the agent is browsing"), "no fixed name");
+        }
     }
 
     #[test]

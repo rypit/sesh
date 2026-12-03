@@ -74,4 +74,5 @@ sesh memory link <owner>              # prints the page's address
 | A new main chat's name (specs/022) | display name |
 | The note | display name |
 | A person's approval request and card | display name, then the id in brackets |
+| The browser's live view card and its window (specs/031) | display name |
 | The audit log and every `sesh` command | id |

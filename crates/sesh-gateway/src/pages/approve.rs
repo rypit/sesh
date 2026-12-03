@@ -712,10 +712,11 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Approval</title><style>body{{font:14px system-ui;margin:2px}}#card{{border:1px solid #d4d4dc;border-radius:12px;padding:14px 16px}}\
+<title>Approval</title><style>body{{font:14px system-ui;margin:2px}}{frame}\
 button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
 <div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
+        frame = crate::approvals::render::CARD_FRAME,
         css = crate::approvals::render::CSS,
     );
     let csp = format!(
