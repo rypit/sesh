@@ -43,7 +43,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "show",
                 super::method(
-                    "Show the person what you remember about them, as a card on your reply where they can correct or forget each fact. Use it when they ask to see or manage their memories. It returns nothing about the facts, and the gateway tells the person about the card itself.",
+                    "Show the person what you remember about them, as a card on your reply where they can correct or forget each fact. Use it when they ask to see or manage their memories. It returns nothing about the facts, and the card speaks for itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -1174,7 +1174,7 @@ pub async fn call(
                 );
             }
             gw.turns.note_show(agent);
-            // specs/034 FR-020: the gateway tells the person.
+            // specs/034 FR-020: the card speaks for itself.
             Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}))
         }
         _ => Err(format!("memory.{method} doesn't exist")),

@@ -281,11 +281,11 @@ impl Tools {
             let call = format!("{}.{}", r.connector, r.method);
             let waiting = if r.execution.as_deref() == Some(execution) {
                 format!(
-                    "{call} needs the person's approval. The gateway has asked them in its own words (in a chat, with a card on your reply), and they haven't decided yet. Don't describe, link to or repeat the request or the card. If they approve, the gateway carries it out for you; you don't need to do anything, and don't run it again: its outcome comes to you under \"notices\" in a later reply."
+                    "{call} needs the person's approval. They have been asked (in a chat, by the card on your reply) and haven't decided yet. Don't describe, link to or repeat the request or the card: a short reply is enough. If they approve, the gateway carries it out for you; you don't need to do anything, and don't run it again: its outcome comes to you under \"notices\" in a later reply."
                 )
             } else {
                 format!(
-                    "{call} is still waiting for the person's approval; the gateway asked them earlier, in its own words, and they haven't decided. Don't describe, link to or repeat the request. If they approve, the gateway carries it out for you, and its outcome comes to you under \"notices\" in a later reply."
+                    "{call} is still waiting for the person's approval; they were asked earlier and haven't decided. Don't describe, link to or repeat the request: a short reply is enough. If they approve, the gateway carries it out for you, and its outcome comes to you under \"notices\" in a later reply."
                 )
             };
             // Waiting for the person is the ordinary course of a gated
@@ -376,7 +376,7 @@ fn told_card(what: &str, end: Option<crate::relay::turns::CardEnd>) -> Value {
         ),
         None => (
             "waiting",
-            "Your owner hasn't answered yet. The gateway has told them, in its own words with the card on your reply, to provide it and ask you again. Don't describe, link to or repeat the card; finish your reply without it.",
+            "Your owner hasn't answered yet; the card on your reply asks them for it. Don't describe, link to or repeat the card: a short reply is enough. Finish your reply without it; you may say they can ask you again once they have provided it.",
         ),
     };
     json!({"for": what, "outcome": outcome, "next": next})
@@ -762,12 +762,13 @@ mod tests {
             assert!(b["error"].is_null());
             let waiting = b["waiting"].as_str().unwrap();
             assert!(waiting.contains("don't run it again"), "{waiting}");
-            // specs/034 FR-020: the gateway asked the person in its own
-            // words; the agent doesn't describe the request or the card.
+            // specs/034 FR-020: the card asks the person; the agent
+            // doesn't describe the request or the card.
             assert!(
-                waiting.contains("in its own words") && waiting.contains("Don't describe"),
+                waiting.contains("Don't describe") && waiting.contains("a short reply is enough"),
                 "{waiting}"
             );
+            assert!(!waiting.contains("own words"), "{waiting}");
             assert_eq!(b["approvals"][0]["id"], "r1");
             assert_eq!(b["approvals"].as_array().unwrap().len(), 1);
             let r2 = t.gw.approvals.get("r2").await.unwrap().unwrap();
@@ -864,11 +865,19 @@ mod tests {
             );
             let (_, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
             assert_eq!(body(&out)["cards"][0]["outcome"], "waiting", "{out}");
-            // specs/034 FR-020: the gateway told the person; the agent
-            // doesn't point at the card.
+            // specs/034 FR-020: the card asks the person; the agent
+            // doesn't describe it, and may say briefly to ask again.
             let next = body(&out)["cards"][0]["next"].as_str().unwrap().to_string();
-            assert!(next.contains("Don't describe"), "{next}");
-            assert!(!next.contains("tell them to use the card"), "{next}");
+            assert!(
+                next.contains("Don't describe")
+                    && next.contains("a short reply is enough")
+                    && next.contains("ask you again"),
+                "{next}"
+            );
+            assert!(
+                !next.contains("tell them to use the card") && !next.contains("own words"),
+                "{next}"
+            );
             let t = tools(60);
             let _turn = t.gw.turns.begin("alice", None);
             t.gw.turns.note_card(

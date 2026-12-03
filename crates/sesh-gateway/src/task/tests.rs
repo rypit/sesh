@@ -73,14 +73,19 @@ async fn a_task_starts_only_in_its_owners_chat_turn_and_asks_nobody() {
         .await
         .unwrap();
     assert_eq!(r["state"], "due", "{r}");
-    // specs/034 FR-020: the gateway tells the person; the agent isn't
-    // asked to, nor to describe the card.
+    // specs/034 FR-020: the card tells the person; the agent isn't asked
+    // to, nor to describe the card, and a short reply is enough.
     let note = r["note"].as_str().unwrap();
     assert!(
-        note.contains("The gateway has told your owner") && note.contains("Don't describe"),
+        note.contains("The card on your reply")
+            && note.contains("Don't describe")
+            && note.contains("a short reply is enough"),
         "{note}"
     );
-    assert!(!note.contains("Tell your owner"), "{note}");
+    assert!(
+        !note.contains("Tell your owner") && !note.contains("own words"),
+        "{note}"
+    );
     let t =
         w.gw.tasks
             .get("ana", r["id"].as_str().unwrap())

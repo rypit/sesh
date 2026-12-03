@@ -180,7 +180,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "logins",
                 super::connectors::method(
-                    "Show the person which site logins (and Google connection) sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns nothing about them, and the gateway tells the person about the card itself.",
+                    "Show the person which site logins (and Google connection) sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns nothing about them, and the card speaks for itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -404,7 +404,7 @@ pub async fn call(
             };
             gw.turns.show_card(agent, LOGINS_CARD, &card);
         }
-        // specs/034 FR-020: the gateway tells the person.
+        // specs/034 FR-020: the card speaks for itself.
         return Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}));
     }
     let b = &gw.settings.browser;
