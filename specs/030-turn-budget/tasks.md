@@ -13,7 +13,7 @@ description: "Task list for feature 030: an agent's turn fits its model"
 - [x] T003 Tests first, then the tool-result counter and `tools.js`: half of what is left; the cut's last line; the note when nothing is left; a result that fits is unchanged.
 - [x] T004 `agent.js` and `chat.js` use the plan; the too-long reply without a model call. `agent_stack`: a turn with a long conversation and a large tool result ends with an answer.
 - [x] T005 The architecture document, `AGENTS.md`, the README.
-- [ ] T006 `make check`; `make images IMAGES="runtime"`; `make stack-test STACK_TESTS=agent_stack`, then `schedule_stack` and `task_stack`.
+- [x] T006 `make check`; `make images IMAGES="runtime"`; `make stack-test STACK_TESTS=agent_stack`, then `schedule_stack` and `task_stack`.
 
 ## Dependencies
 
