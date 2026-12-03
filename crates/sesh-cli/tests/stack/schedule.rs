@@ -385,6 +385,38 @@ pub(crate) fn schedule_stack() {
         body.contains("Ferry sailings") && body.contains("Harbour watch"),
         "{body}"
     );
+    // specs/034 US2: asked to show them, the reply carries the card and
+    // names none of them.
+    let shown = super::agent::relay_stream(
+        &stack,
+        RT_AGENT,
+        &stack.webui_id("sam"),
+        "[agent:show-schedules] what have you got scheduled?",
+    );
+    let cards = super::memory::embeds_in(&shown, "/schedules-card/");
+    assert_eq!(cards.len(), 1, "one card: {shown}");
+    assert!(
+        shown.contains("Here are your schedules and tasks.")
+            && !shown.contains("Ferry")
+            && !shown.contains("Harbour"),
+        "{shown}"
+    );
+    let (card, card_secret) = cards[0].split_once('#').unwrap();
+    assert!(!card.contains('?'), "no focus: {card}");
+    let (s, v) = call(
+        "POST",
+        &format!("{card}/state"),
+        None,
+        Some(json!({"secret": card_secret})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let all = v["html"].as_str().unwrap_or_default();
+    assert!(
+        all.contains("<h1>Your schedules and tasks</h1>")
+            && all.contains("Ferry sailings")
+            && all.contains("Harbour watch"),
+        "{all}"
+    );
 
     // US3, specs/034: the gateway's own posts carry the schedules card,
     // showing that schedule first. The grant's secret is in the card's

@@ -593,6 +593,16 @@ fn agent_scripted(req: &Value) -> Option<Value> {
                 },
             ));
         }
+        // specs/034: the card shows them; the reply names none.
+        if step == "show-schedules" {
+            return Some(say(
+                if r.contains("shown") && !r.contains("\"isError\":true") {
+                    "Here are your schedules and tasks."
+                } else {
+                    "I can't show your schedules here."
+                },
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -626,6 +636,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "remember-me" => REMEMBER_ME,
         "show-memories" => "async () => await memory.show()",
         "show-logins" => "async () => await browser.logins()",
+        "show-schedules" => "async () => await schedule.show()",
         "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
@@ -1727,6 +1738,34 @@ mod tests {
         );
         let r = runtime_request(json!([{"role": "user", "content": "[agent:recall-profile]"}]));
         assert_eq!(message(&r, true, Some("agent")).0["content"], "No notes.");
+    }
+
+    #[test]
+    fn the_show_schedules_step_asks_for_the_card_and_names_nothing() {
+        // specs/034 US2.
+        let ask = |tools: &[&str]| {
+            let mut msgs = vec![
+                json!({"role": "user", "content": "[agent:show-schedules] what have you got scheduled?"}),
+            ];
+            for t in tools {
+                msgs.push(json!({"role": "assistant", "content": null}));
+                msgs.push(json!({"role": "tool", "content": t}));
+            }
+            message(&runtime_request(Value::Array(msgs)), true, Some("agent")).0
+        };
+        let m = ask(&[]);
+        assert_eq!(
+            m["tool_calls"][0]["function"]["arguments"],
+            json!({"code": "async () => await schedule.show()"}).to_string()
+        );
+        assert_eq!(
+            ask(&[r#"{"shown":true}"#])["content"],
+            "Here are your schedules and tasks."
+        );
+        assert_eq!(
+            ask(&[r#"{"isError":true,"content":"schedule.show works only in a chat"}"#])["content"],
+            "I can't show your schedules here."
+        );
     }
 
     #[test]

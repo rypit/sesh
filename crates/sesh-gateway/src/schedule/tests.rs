@@ -877,6 +877,54 @@ async fn an_agent_lists_and_cancels_only_its_owners_schedules() {
 }
 
 #[tokio::test]
+async fn show_adds_the_schedules_card_only_in_a_chat_with_the_person() {
+    // specs/034 US2, FR-013: a read that says nothing about any schedule.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let show = || call(&w, "ana", "anabot", "show", json!({}), None);
+    // Nobody is in the chat.
+    let why = show().await.unwrap_err();
+    assert!(why.contains("only in a chat with the person"), "{why}");
+    assert!(w.gw.turns.take_cards("anabot").is_empty());
+    let turn = w.gw.turns.begin("anabot", None);
+    // A scheduled run or a task's piece can't open a card.
+    w.gw.runs.begin("anabot", &id, "t");
+    assert!(show().await.is_err());
+    w.gw.runs.end("anabot");
+    assert!(w.gw.turns.take_cards("anabot").is_empty());
+    let out = show().await.unwrap();
+    assert_eq!(out, json!({"shown": true}), "nothing of the schedules");
+    assert_eq!(show().await.unwrap(), json!({"shown": true}));
+    let cards = w.gw.turns.take_cards("anabot");
+    assert_eq!(cards.len(), 1, "once a turn: {cards:?}");
+    let (path, secret) = cards[0].split_once('#').unwrap();
+    assert!(
+        path.contains("/schedules-card/") && !path.contains('?') && !secret.is_empty(),
+        "{path}"
+    );
+    // The card opens ana's own schedules.
+    let grant = path.rsplit('/').next().unwrap();
+    assert_eq!(
+        w.gw.schedules
+            .grant_owner(grant, secret, crate::approvals::now())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("ana")
+    );
+    drop(turn);
+    use crate::connectors::Connector;
+    assert!(
+        ScheduleConnector
+            .effects()
+            .contains(&("schedule", "show", sesh_core::Effect::Read))
+    );
+    assert!(!ScheduleConnector.may_ask("show"));
+    let d = crate::connectors::schedule::descriptor();
+    assert!(d.methods.contains_key("show"), "offered to agents");
+}
+
+#[tokio::test]
 async fn an_approval_asked_in_a_run_becomes_a_card_and_its_outcome_is_posted_later() {
     let w = world().await;
     let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;

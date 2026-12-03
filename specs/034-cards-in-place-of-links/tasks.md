@@ -32,8 +32,8 @@ description: "Task list for feature 034: cards in place of links"
 
 ## Part D: `schedule.show()` (US2)
 
-- [ ] T013 Tests first, then `connectors/schedule.rs`: `show`, a read (`Effect::Read`), no arguments, returns `{"shown": true}`; only in the owner's chat turn, with `browser.logins`'s words otherwise; adds the card once a turn (`gw.turns.show_card`, `has_card`). No policy row and no `CONFIRMS` entry.
-- [ ] T014 The stub's `[agent:show-schedules]` step and its unit test.
+- [x] T013 Tests first, then `connectors/schedule.rs`: `show`, a read (`Effect::Read`), no arguments, returns `{"shown": true}`; only in the owner's chat turn, with `browser.logins`'s words otherwise; adds the card once a turn (`gw.turns.show_card`, `has_card`). No policy row and no `CONFIRMS` entry.
+- [x] T014 The stub's `[agent:show-schedules]` step and its unit test.
 
 ## Docs and checks
 

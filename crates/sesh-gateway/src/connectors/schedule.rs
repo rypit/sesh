@@ -71,6 +71,14 @@ A schedule exists only after your owner approves it. Stored request texts are un
                 ),
             ),
             (
+                "show",
+                super::method(
+                    "Show your owner their schedules and background tasks, as a card under your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns nothing about them.",
+                    json!({"type": "object", "properties": {}}),
+                    false,
+                ),
+            ),
+            (
                 "nothing",
                 super::method(
                     "During a scheduled run only: say there is nothing worth telling your owner this time. Nothing is posted.",
@@ -341,6 +349,30 @@ async fn cancel(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
     Ok(json!({"id": s.id, "name": s.name, "state": s.state.as_str()}))
 }
 
+/// The card a turn's reply carries for `show`, once a turn.
+const CARD: &str = "schedules";
+
+/// specs/034 FR-013: the gateway adds the person's schedules card to
+/// this turn's reply. It says nothing of any schedule, and nobody is
+/// there to see a card in a scheduled run or a task.
+async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
+    if gw.runs.of(cx.agent).is_some() || !gw.turns.agent_busy(cx.agent) {
+        return Err(
+            "schedule.show works only in a chat with the person: nobody is there to see the card now"
+                .into(),
+        );
+    }
+    if !gw.turns.has_card(cx.agent, CARD) {
+        let Some(card) =
+            crate::pages::schedules_card(gw, &cx.scope.owner, crate::pages::Focus::All).await
+        else {
+            return Err("the card is unavailable".into());
+        };
+        gw.turns.show_card(cx.agent, CARD, &card);
+    }
+    Ok(json!({"shown": true}))
+}
+
 pub struct ScheduleConnector;
 
 #[async_trait::async_trait]
@@ -354,6 +386,7 @@ impl super::Connector for ScheduleConnector {
         &[
             ("schedule", "propose", Effect::Change),
             ("schedule", "list", Effect::Read),
+            ("schedule", "show", Effect::Read),
             ("schedule", "cancel", Effect::Change),
             ("schedule", "nothing", Effect::Change),
         ]
@@ -415,6 +448,7 @@ impl super::Connector for ScheduleConnector {
                     json!({"schedules": all.iter().map(|s| schedule_json(gw, s)).collect::<Vec<_>>()}),
                 )
             }
+            "show" => show(gw, cx).await,
             "cancel" => cancel(gw, cx).await,
             "nothing" => Ok(if gw.runs.nothing(cx.agent) {
                 json!({"noted": true})
