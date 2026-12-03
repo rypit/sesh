@@ -887,7 +887,7 @@ pub(crate) fn google_docs_stack() {
         retry(|| stack
             .notifications()
             .iter()
-            .any(|m| m["title"].as_str().unwrap_or("").contains("house"))),
+            .any(|m| m["message"].as_str().unwrap_or("").contains("house"))),
         "sam is asked"
     );
     for (user, key, topic) in [
@@ -898,7 +898,7 @@ pub(crate) fn google_docs_stack() {
             !stack
                 .notifications_as(user, key, topic)
                 .iter()
-                .any(|m| m["title"].as_str().unwrap_or("").contains("house")),
+                .any(|m| m["message"].as_str().unwrap_or("").contains("house")),
             "{user} saw sam's approval"
         );
     }
