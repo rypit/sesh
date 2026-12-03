@@ -682,6 +682,26 @@ pub(super) async fn fill(
             "The secret store is unavailable; ask for a new link.",
         );
     }
+    // specs/033 US5: the site is listed for its owner's card. The list
+    // holds a host name and never the login.
+    if f.connector == "browser" {
+        let pair = gw.browser.site_forms.locked().get(&f.name).cloned();
+        if let Some((owner, site)) = pair {
+            let by = if who == "person" {
+                "person"
+            } else {
+                "operator"
+            };
+            if gw
+                .logins
+                .saved(&owner, &site, by, approvals::now())
+                .await
+                .is_err()
+            {
+                tracing::warn!("a saved login couldn't be listed for its owner's card");
+            }
+        }
+    }
     (StatusCode::OK, "Saved. You can close this page.")
 }
 

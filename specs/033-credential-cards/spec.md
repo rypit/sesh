@@ -115,6 +115,30 @@ Google card says Google isn't set up, with no field and no button.
    Google connector in the person's chat turn, **Then** the card says
    Google isn't set up on this sesh and whom to ask.
 
+### User Story 5 - See and forget what sesh keeps for me (Priority: P2)
+
+The person asks their agent which logins it has. The reply carries a
+card listing the sites sesh keeps a login for, and their Google
+connection, by name only. Each has Replace and Forget (Disconnect for
+Google); forgetting takes a second tap. The agent learns nothing of
+the list.
+
+**Independent Test**: after a login is saved on a card, the list
+shows its site and no value; Forget removes it from the secret store
+and the list, and is recorded; another person's site can't be named.
+
+**Acceptance Scenarios**:
+
+1. **Given** saved logins, **When** the agent calls `browser.logins()`
+   in the person's chat turn, **Then** the reply carries the card and
+   the call returns nothing about the logins.
+2. **Given** the card, **When** the person forgets a site, **Then**
+   the login is deleted from the secret store, recorded first.
+3. **Given** the card, **When** the person taps Replace, **Then** the
+   frame becomes that site's login card.
+4. **Given** a login the site refused, **When** its card is shown,
+   **Then** it also offers "Forget it".
+
 ### User Story 4 - A card can't be used to take a secret (Priority: P1)
 
 Nothing an agent writes can put up a credential card, change what one
@@ -186,8 +210,8 @@ chat at all.
   an optional one-time-code key, and store them for that person and
   that site through the gateway's existing form handler. Its grant MUST
   work once.
-- **FR-007**: A Google card MUST offer one button that opens Google's
-  consent page in a new tab. No field.
+- **FR-007**: A Google card MUST have no field and open nothing: it
+  says how the connection stands and offers "Not now" (see FR-017).
 - **FR-008**: Every word on a card MUST be the gateway's fixed text,
   except the site's host name, which is validated, escaped and set
   apart. No agent's text reaches a card.
@@ -205,6 +229,22 @@ chat at all.
   (carry on without it), or not answered yet. The card MUST reach the
   chat at once, while that reply waits. A reply the client gave up on
   MUST NOT wait.
+
+- **FR-017**: For Google the gateway MUST write its own line with the
+  consent link into the reply's text, and the relay MUST remove every
+  consent link from the messages an agent is sent.
+- **FR-018**: `browser.logins()` MUST work only in the owner's chat
+  turn, return nothing about what is stored, and make the gateway add
+  the person's "Your logins" card, opened by a one-hour grant bound to
+  that person and that page.
+- **FR-019**: The card MUST list only that person's sites (and Google
+  connection), by host name, with when and by whom each was saved, and
+  never a value. Forget and Disconnect MUST take a second tap, be
+  recorded before they take effect, and delete from the secret store.
+  A site not in the person's own list MUST be refused.
+- **FR-020**: The gateway MUST keep which sites have a stored login
+  (`site_logins`, schema 10): a host name, when and by whom, never a
+  login.
 
 **Records and safety**
 
@@ -260,8 +300,18 @@ chat at all.
 - **A card can be declined** (asked for 2026-12-03): "Not now", or
   "Keep the current one" on a refused login's card. A long task's card
   has "Cancel the task" instead.
-- **Forgetting a stored login from the chat** is not in this feature
-  yet: mock-ups were shown on 2026-12-03 and a choice is awaited. The
-  operator's side stays.
+- **Google's page opens from a link in the reply, not from the
+  card** (found 2026-12-03). A tab or window opened from a card
+  inherits the chat's sandbox, and Google's sign-in doesn't work in
+  one. So the gateway writes its own line into the reply, "Connect
+  Google", an ordinary link that opens a normal tab; the card says how
+  things stand and offers "Not now". The link is a one-time consent
+  link and is then in the chat's history, so the relay removes every
+  such link from what an agent is sent.
+- **Forgetting from the chat** (chosen 2026-12-03, mock-ups A and B):
+  a "Your logins" card, and "Forget it" on a refused login's card.
+- **A login stored before this feature isn't listed** until it is
+  saved again: the secret store keeps logins under a hash and can't
+  say which sites it holds.
 - **The operator's commands stay** (`sesh browser login`, `sesh google
   connect`, `sesh credential request`).

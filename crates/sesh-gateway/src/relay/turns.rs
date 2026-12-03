@@ -280,6 +280,26 @@ impl Turns {
         self.carded.notify_waiters();
     }
 
+    /// A card that asks nothing was made in `agent`'s turn (the list of
+    /// the person's logins): the reply carries it, and no reply waits
+    /// for it.
+    pub fn show_card(&self, agent: &str, what: &str, address: &str) {
+        self.inner
+            .locked()
+            .cards
+            .entry(agent.to_string())
+            .or_default()
+            .push(Card {
+                what: what.into(),
+                label: String::new(),
+                address: address.into(),
+                sent: false,
+                end: None,
+                told: true,
+            });
+        self.carded.notify_waiters();
+    }
+
     /// The cards made for `agent` that its reply doesn't carry yet.
     pub fn take_cards(&self, agent: &str) -> Vec<String> {
         let mut g = self.inner.locked();

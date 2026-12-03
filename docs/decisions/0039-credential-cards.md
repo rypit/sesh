@@ -46,10 +46,18 @@ framed only by this install's Open WebUI.
 5. **A long task's card shows the form itself.** `/task-login/{grant}/{task}`
    still carries only the person's page grant; with it the card asks
    for a form for the task's own site and can cancel the task.
-6. **Google is connected from a card, and nothing is typed.** The card
-   (`/google-card/{id}`) is the face of a one-time consent link. Its
-   button opens the gateway's start page in a new tab, which goes on
-   to Google's own consent page: Google refuses to be framed.
+6. **Google is connected from a link in the reply, with a card
+   beside it.** A tab or window opened from a card inherits Open
+   WebUI's sandbox (no `allow-popups-to-escape-sandbox`), and Google's
+   sign-in doesn't work in an opaque origin. So for a missing Google
+   connection the relay writes the gateway's own line into the reply,
+   "Connect Google", an ordinary link to the one-time consent link,
+   which opens a normal tab. The card (`/google-card/{id}`) types and
+   opens nothing: it says how things stand and offers "Not now". The
+   link is then in the chat's history, so the relay removes every
+   consent link from the messages an agent is sent
+   (`relay::strip_consent_links`): an agent with a browser must never
+   be able to open one and connect an account of its choosing.
 7. **A key the whole install shares is the operator's.** When Google's
    app id and secret aren't stored, the card says so and names the
    command; a person in the chat can't set a key that everyone's
@@ -66,7 +74,16 @@ framed only by this install's Open WebUI.
    removes nothing, and is audited first; the waiting agent is told to
    carry on without and not to ask again in that reply. A long task's
    card offers "Cancel the task" in its place.
-10. **Who may frame a card** is said in one place, `pages::framed_page`
+10. **A person sees and forgets what sesh keeps for them.** `site_logins`
+    (schema 10) records which sites have a stored login: a host name,
+    when and by whom, never a login. `browser.logins()` works only in
+    the owner's chat turn, returns nothing about them, and has the
+    gateway add the "Your logins" card (`/logins-card/{grant}`, a
+    one-hour grant bound to that person and page). Forget and
+    Disconnect take a second tap, are audited first and delete from
+    the secret store; a site outside the person's own list is refused.
+    A refused login's card offers "Forget it" too.
+11. **Who may frame a card** is said in one place, `pages::framed_page`
    (ADR 0037).
 
 ## Consequences

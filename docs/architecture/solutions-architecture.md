@@ -296,9 +296,13 @@ and the audit log.
   stored it.
 - In a chat turn, a call refused for a missing secret gets a card in
   the reply, added by the gateway and never by the agent: a website
-  login is typed in it, and Google is connected from one whose button
-  opens Google's consent page in a new tab. A key the install shares
-  stays the operator's.
+  login is typed in it; for Google the gateway writes a link to its
+  one-time consent page into the reply, beside a card that says how
+  things stand (a tab opened from a card is sandboxed). The script's
+  reply waits for the card, so the agent carries on once the person
+  has answered. A key the install shares stays the operator's. A
+  person sees which logins sesh keeps for them, by site name only, on
+  a card of their own, and forgets them there.
 - A result is posted into the task's chat under a status line the
   gateway writes from its steps, never from the agent's reply: nothing
   changed, prepared, submitted or confirmed. "Confirmed" is said only

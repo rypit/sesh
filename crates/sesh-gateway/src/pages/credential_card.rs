@@ -47,9 +47,22 @@ pub async fn login_card(gw: &Gateway, owner: &str, site: &str, refused: bool) ->
     Some(format!("{base}/credential-card/{id}#{secret}"))
 }
 
+/// A form for `owner` to replace the login stored for `site`, asked for
+/// from their own list of logins.
+pub(super) async fn replace_form(
+    gw: &Gateway,
+    owner: &str,
+    site: &str,
+) -> Option<(String, String)> {
+    let (id, secret) = login_form(gw, owner, site).await?;
+    gw.browser.replace_forms.locked().insert(id.clone());
+    Some((id, secret))
+}
+
 /// A card for `owner` to connect Google: the face of a one-time consent
-/// link. Nothing is typed in it; its button opens Google's own page in
-/// a new tab.
+/// link. Nothing is typed in it, and it opens nothing: a tab opened from
+/// a card is sandboxed, so the relay writes the link into the reply
+/// (`relay::connect_line`) and the card says how things stand.
 pub fn google_card(gw: &Gateway, owner: &str) -> String {
     let (id, secret) = gw.google.new_consent(owner);
     let base = gw.settings.approvals_base_url.trim_end_matches('/');
@@ -87,10 +100,17 @@ const LOGIN_JS: &str = r#"function card(base, secret, task) {
       say(t2.message || ("Error " + s2));
     });
     if (cancel && task) cancel.addEventListener("click", task.cancel);
-    const no = document.getElementById("no");
+    const no = document.getElementById("no"), forget = document.getElementById("forget");
     if (no) no.addEventListener("click", async () => {
       no.disabled = true;
       const [s2, t2] = await post(base + "/decline", {secret});
+      show(s2, t2);
+    });
+    // Forgetting takes a second tap: a frame can't ask with a dialog.
+    if (forget) forget.addEventListener("click", async () => {
+      if (!forget.dataset.sure) { forget.dataset.sure = "1"; forget.textContent = "Tap again to forget it"; forget.className = "sure-go"; return tell(); }
+      forget.disabled = true;
+      const [s2, t2] = await post(base + "/forget", {secret});
       show(s2, t2);
     });
     tell();
@@ -109,15 +129,20 @@ details{font-size:13px;margin-top:10px}details>summary{opacity:.75;cursor:pointe
 button,a.go{display:inline-block;box-sizing:border-box;min-height:40px;border-radius:9px;padding:8px 18px;font-size:15px;font-weight:600;\
 border:1px solid #1b1b1f;background:#1b1b1f;color:#fff;text-decoration:none;line-height:22px}\
 button.alt{background:transparent;color:inherit;border-color:#9a9aa6;font-weight:400}\
+button.sm{min-height:32px;padding:4px 12px;font-size:13px}button.danger{background:transparent;color:#a3261a;border-color:#d9a19b;font-weight:400}\
+button.sure-go{background:#a3261a;border-color:#a3261a;color:#fff}\
+.item{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:9px 0;border-top:1px solid #8883}.item small{display:block;font-size:12px;opacity:.7}\
+.item .sp,.item .sure{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.item [hidden]{display:none}\
 code{display:block;font:13px ui-monospace,monospace;background:#8882;border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}\
 .exp{font-size:13px;opacity:.7;margin-left:auto}#result{font-size:14px;margin:8px 0 0}\
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}button,a.go{background:#ececf1;color:#171717;border-color:#ececf1}\
-button.alt{background:transparent;color:inherit;border-color:#777}}";
+button.alt{background:transparent;color:inherit;border-color:#777}button.danger{background:transparent;color:#ff9d92;border-color:#7a3a34}\
+button.sure-go{background:#c0392b;border-color:#c0392b;color:#fff}}";
 
 /// A card's shell, for a frame in the chat. It holds nothing of the
 /// request: its script asks with the secret in the frame's own address.
 /// No cookie, no stored state.
-fn shell(title: &str, script: &str) -> Response {
+pub(super) fn shell(title: &str, script: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -187,8 +212,14 @@ async fn form_of(gw: &Gateway, id: &str, b: &Value) -> Result<(Form, String), Re
 /// text, set apart. Nothing an agent wrote is here, and no stored value.
 fn body(f: &Form, site: &str, now: u64, how: How) -> String {
     let site = format!("<bdi>{}</bdi>", escape(site));
+    if how.forgotten {
+        return format!(
+            "<p class=who>Login forgotten</p><h1>sesh no longer has a login for {site}</h1>\
+<p class=note>Your agent can't log in there until you add one again.</p>"
+        );
+    }
     if how.declined {
-        return if how.refused {
+        return if how.refused || how.replace {
             format!(
                 "<p class=who>Login unchanged</p><h1>Your login for {site} is unchanged</h1>\
 <p class=note>Your agent carries on without logging in. Ask it again if you change your mind.</p>"
@@ -224,7 +255,14 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
             "<label>{label}<input id={id} type={kind} autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></label>"
         )
     };
-    let (who, ask, note, save) = if how.refused {
+    let (who, ask, note, save) = if how.replace {
+        (
+            "Your logins",
+            format!("Replace your login for {site}?"),
+            "Saving a new one replaces what sesh has. Your agent never sees it.".to_string(),
+            "Replace",
+        )
+    } else if how.refused {
         (
             "Login refused",
             format!("Replace your login for {site}?"),
@@ -266,6 +304,8 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
         if how.task {
             "<button id=cancel class=alt>Cancel the task</button>"
         } else if how.refused {
+            "<button id=no class=alt>Keep the current one</button><button id=forget class=danger>Forget it</button>"
+        } else if how.replace {
             "<button id=no class=alt>Keep the current one</button>"
         } else {
             "<button id=no class=alt>Not now</button>"
@@ -281,8 +321,12 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
 struct How {
     task: bool,
     refused: bool,
+    /// The person asked to replace it, from their list of logins.
+    replace: bool,
     /// The person answered "Not now".
     declined: bool,
+    /// The person chose to forget the stored login.
+    forgotten: bool,
     /// An agent's reply was still waiting when the login was saved.
     live: bool,
 }
@@ -291,7 +335,9 @@ fn how(gw: &Gateway, id: &str, b: &Value) -> How {
     How {
         task: b["task"].as_bool().unwrap_or(false),
         refused: gw.browser.refused_forms.locked().contains(id),
+        replace: gw.browser.replace_forms.locked().contains(id),
         declined: gw.browser.declined_forms.locked().contains(id),
+        forgotten: gw.browser.forgotten_forms.locked().contains(id),
         live: false,
     }
 }
@@ -305,7 +351,9 @@ pub(super) async fn credential_card_state(
     match form_of(&gw, &id, &b).await {
         Ok((f, site)) => {
             let now = approvals::now();
-            let state = if gw.browser.declined_forms.locked().contains(&id) {
+            let state = if gw.browser.forgotten_forms.locked().contains(&id) {
+                "forgotten"
+            } else if gw.browser.declined_forms.locked().contains(&id) {
                 "declined"
             } else if f.used_at.is_some() {
                 "saved"
@@ -409,8 +457,7 @@ async function load() {
     last = t.html;
     document.getElementById("body").innerHTML = t.html || "";
     say(t.html ? "" : (t.message || ("Error " + s)));
-    const go = document.getElementById("go"), no = document.getElementById("no");
-    if (go) go.href = location.pathname.replace("/google-card/", "/google/start/") + location.hash;
+    const no = document.getElementById("no");
     if (no) no.addEventListener("click", async () => {
       no.disabled = true;
       await post(location.pathname + "/decline", {secret: location.hash.slice(1)});
@@ -474,16 +521,50 @@ pub(super) async fn google_card_state(
             "open",
             format!(
                 "<p class=who>Google needed</p><h1>Connect your Google account?</h1>\
-<p class=note>Your agent asked for your mail, calendar, contacts or documents. Google will ask you what sesh may do, \
-on its own page. Your agent never sees your Google password.</p>\
-<div class=row><a id=go class=go target=_blank rel=noopener href='#'>Connect Google ↗</a>\
-<button id=no class=alt>Not now</button>\
+<p class=note>Your agent asked for your mail, calendar, contacts or documents. Use the <b>Connect Google</b> link \
+in this reply: Google asks you what sesh may do, on its own page in a new tab. Your agent never sees your Google password.</p>\
+<div class=row><button id=no class=alt>Not now</button>\
 <span class=exp>Expires in {mins} minute{}</span></div>",
                 if mins == 1 { "" } else { "s" }
             ),
         )
     };
     Json(json!({"state": state, "kind": "google", "html": html})).into_response()
+}
+
+/// `POST /credential-card/{id}/forget`: on the card of a login the
+/// site refused, the person drops the stored login instead of replacing
+/// it. Only that card offers it. Recorded first; the card is then over,
+/// and a waiting agent is told there is no login.
+pub(super) async fn credential_card_forget(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let (f, site) = match form_of(&gw, &id, &b).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if f.used_at.is_some() || f.expires_at <= approvals::now() {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
+    if !gw.browser.refused_forms.locked().contains(&id) {
+        return msg(StatusCode::CONFLICT, "This card can't forget a login.");
+    }
+    let owner = gw.browser.site_forms.locked().get(&f.name).cloned();
+    let Some((owner, _)) = owner else {
+        return msg(StatusCode::FORBIDDEN, GONE);
+    };
+    if let Err(r) = super::logins_card::forget_login(&gw, &owner, &site).await {
+        return r;
+    }
+    let _ = gw.approvals.use_form(&id, approvals::now()).await;
+    gw.browser.forgotten_forms.locked().insert(id.clone());
+    gw.turns
+        .settle_card(&id, crate::relay::turns::CardEnd::Declined);
+    Json(json!({"state": "forgotten", "kind": "login", "site": site,
+        "html": body(&f, &site, approvals::now(), how(&gw, &id, &b))}))
+    .into_response()
 }
 
 /// `POST /google-card/{id}/decline`: the person doesn't want to
@@ -819,7 +900,7 @@ mod tests {
         assert_eq!(v["state"], "open");
         assert!(
             words.contains("Connect your Google account?")
-                && words.contains("target=_blank")
+                && !words.contains("<a ")
                 && !words.contains("<input")
                 && !words.contains("cid"),
             "{words}"
@@ -928,5 +1009,244 @@ mod tests {
         // The consent link behind the card no longer starts anything.
         let start = path.replace("/google-card/", "/google/start/");
         assert_eq!(ask(&url, &start, json!({"secret": secret})).await.0, 403);
+    }
+
+    #[tokio::test]
+    async fn a_person_lists_replaces_and_forgets_only_their_own_logins() {
+        // specs/033 US5.
+        use crate::schedule::store::Page;
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        // Saving on a card lists the site, with no login in the list.
+        for (owner, site) in [
+            ("ana", "fake-bank.test"),
+            ("ana", "ferries.example"),
+            ("ben", "bens.example"),
+        ] {
+            let (path, secret) = parts(&login_card(&gw, owner, site, false).await.unwrap());
+            let (status, _) = ask(
+                &url,
+                &path,
+                json!({"secret": secret, "username": "u", "password": "hunter2-x", "totp": ""}),
+            )
+            .await;
+            assert_eq!(status, 200);
+        }
+        let (path, secret) = parts(&crate::pages::logins_card(&gw, "ana").await.unwrap());
+        assert!(crate::pages::framed_page(&path));
+        let shell = reqwest::get(format!("{url}{path}"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            !shell.contains("fake-bank") && !shell.contains("ana"),
+            "{shell}"
+        );
+        let state = format!("{path}/state");
+        let act = format!("{path}/act");
+        let (_, v) = ask(&url, &state, json!({"secret": secret})).await;
+        let words = v["html"].as_str().unwrap();
+        assert!(
+            words.contains("<bdi>fake-bank.test</bdi>")
+                && words.contains("<bdi>ferries.example</bdi>")
+                && words.contains("by you")
+                && !words.contains("bens.example")
+                && !words.contains("hunter2")
+                && !words.contains("Google"),
+            "{words}"
+        );
+        // Another page's grant, a wrong secret and another person's site
+        // get nothing.
+        assert_eq!(ask(&url, &state, json!({"secret": "wrong"})).await.0, 403);
+        let (g, s2) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, 600, approvals::now())
+            .await
+            .unwrap();
+        assert_eq!(
+            ask(
+                &url,
+                &format!("/logins-card/{g}/state"),
+                json!({"secret": s2})
+            )
+            .await
+            .0,
+            403
+        );
+        let bens = json!({"secret": secret, "action": "forget", "site": "bens.example"});
+        assert_eq!(ask(&url, &act, bens).await.0, 404);
+        assert!(
+            gw.secrets
+                .get(&key("ben", "bens.example"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // Replace: the frame becomes that site's card, in the words for it.
+        let (status, v) = ask(
+            &url,
+            &act,
+            json!({"secret": secret, "action": "replace", "site": "ferries.example"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        let (card, card_secret) = (v["card"].as_str().unwrap(), v["secret"].as_str().unwrap());
+        let (_, shown) = ask(
+            &url,
+            &format!("{card}/state"),
+            json!({"secret": card_secret}),
+        )
+        .await;
+        let words = shown["html"].as_str().unwrap();
+        assert!(
+            words.contains("Replace your login for <bdi>ferries.example</bdi>?")
+                && words.contains(">Keep the current one<")
+                && !words.contains("didn't seem to accept")
+                && !words.contains("Forget it"),
+            "{words}"
+        );
+        // Only a refused login's card can forget.
+        assert_eq!(
+            ask(
+                &url,
+                &format!("{card}/forget"),
+                json!({"secret": card_secret})
+            )
+            .await
+            .0,
+            409
+        );
+
+        // Forget: recorded, gone from the store and the list.
+        let (status, v) = ask(
+            &url,
+            &act,
+            json!({"secret": secret, "action": "forget", "site": "fake-bank.test"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        assert!(
+            !v["html"].as_str().unwrap().contains("fake-bank.test"),
+            "{v}"
+        );
+        assert_eq!(
+            gw.secrets.get(&key("ana", "fake-bank.test")).await.unwrap(),
+            None
+        );
+        assert!(
+            gw.secrets
+                .get(&key("ana", "ferries.example"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let e = gw.audit.entries();
+        assert!(
+            e.iter().any(|x| x
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("credential.forgotten browser/"))),
+            "{e:?}"
+        );
+        assert_eq!(
+            ask(&url, &act, json!({"secret": secret, "action": "nope"}))
+                .await
+                .0,
+            400
+        );
+
+        // With the audit log down, nothing is forgotten.
+        let gw = Arc::new(gateway(Audit::failing_after(0), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        gw.secrets.put(&key("ana", "x.org"), "{}").await.unwrap();
+        gw.logins
+            .saved("ana", "x.org", "operator", 1)
+            .await
+            .unwrap();
+        let (path, secret) = parts(&crate::pages::logins_card(&gw, "ana").await.unwrap());
+        let (status, _) = ask(
+            &url,
+            &format!("{path}/act"),
+            json!({"secret": secret, "action": "forget", "site": "x.org"}),
+        )
+        .await;
+        assert_eq!(status, 503);
+        assert!(
+            gw.secrets
+                .get(&key("ana", "x.org"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_logins_card_can_forget_it_and_the_agent_is_told() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        gw.secrets.put(&key("ana", "x.org"), "{}").await.unwrap();
+        gw.logins.saved("ana", "x.org", "person", 1).await.unwrap();
+        let _turn = gw.turns.begin("anabot", None);
+        let card = login_card(&gw, "ana", "x.org", true).await.unwrap();
+        gw.turns
+            .note_card("anabot", "x.org", "a new login for x.org", &card);
+        let (path, secret) = parts(&card);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert!(v["html"].as_str().unwrap().contains(">Forget it<"), "{v}");
+        let forget = format!("{path}/forget");
+        assert_eq!(ask(&url, &forget, json!({"secret": "wrong"})).await.0, 403);
+        let (status, v) = ask(&url, &forget, json!({"secret": secret})).await;
+        assert_eq!(
+            (status, v["state"].as_str()),
+            (200, Some("forgotten")),
+            "{v}"
+        );
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("sesh no longer has a login for <bdi>x.org</bdi>"),
+            "{v}"
+        );
+        assert_eq!(gw.secrets.get(&key("ana", "x.org")).await.unwrap(), None);
+        assert!(!gw.logins.has("ana", "x.org").await.unwrap());
+        assert_eq!(ask(&url, &forget, json!({"secret": secret})).await.0, 409);
+        assert_eq!(
+            gw.turns.wait_cards("anabot", Duration::from_secs(5)).await,
+            vec![("a new login for x.org".to_string(), Some(CardEnd::Declined))]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_logins_card_is_shown_only_in_the_owners_chat_turn_and_nothing_waits_for_it() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let ana = scope("ana");
+        let none = json!({});
+        let call = || crate::browser::call(&gw, &ana, "anabot", "logins", &none);
+        let why = call().await.unwrap_err();
+        assert!(why.contains("only in a chat with the person"), "{why}");
+        let _turn = gw.turns.begin("anabot", None);
+        gw.logins.saved("ana", "x.org", "person", 1).await.unwrap();
+        let said = call().await.unwrap();
+        assert_eq!(
+            said,
+            json!({"shown": true}),
+            "nothing of the logins: {said}"
+        );
+        assert_eq!(call().await.unwrap(), json!({"shown": true}));
+        let cards = gw.turns.take_cards("anabot");
+        assert_eq!(cards.len(), 1, "one card: {cards:?}");
+        assert!(cards[0].contains("/logins-card/") && cards[0].contains('#'));
+        let started = std::time::Instant::now();
+        assert!(
+            gw.turns
+                .wait_cards("anabot", Duration::from_secs(30))
+                .await
+                .is_empty()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

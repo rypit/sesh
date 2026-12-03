@@ -248,6 +248,15 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         Some(url) if url.starts_with("postgres") => sesh_gateway::task::store::Store::postgres(url),
         _ => sesh_gateway::task::store::Store::memory(),
     };
+    // Which sites have a stored login (specs/033) too.
+    let logins = match env("SESH_APPROVALS_DATABASE_URL")
+        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
+    {
+        Some(url) if url.starts_with("postgres") => {
+            sesh_gateway::browser::logins::Logins::postgres(url)
+        }
+        _ => Default::default(),
+    };
     let notifier = match env("SESH_NTFY_URL") {
         Some(url) => notify::Notifier::ntfy(
             &url,
@@ -302,6 +311,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         keys: sesh_gateway::schedule::keys::Keys::Env,
         schedules,
         tasks,
+        logins,
         webui: sesh_gateway::webui_chats::WebuiChats::new(&settings.schedules.webui_url),
         runs: Default::default(),
         pages: sesh_gateway::schedule::watch::Reader::Browser,

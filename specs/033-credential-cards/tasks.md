@@ -11,4 +11,6 @@
 - [x] T009 AGENTS.md, the architecture document, ADR 0039.
 - [x] T010 [FR-016] Tests first: the script's reply waits for a turn's cards and says how each ended, once; a reply the client gave up on doesn't wait (`relay/turns.rs` `wait_cards`, `settle_card`; `mcp.rs` `reply`). The relay sends a new card at once.
 - [x] T011 [FR-015] "Not now" and "Keep the current one" on the login cards and "Not now" on the Google card: nothing stored, the card over, audited first, the waiting agent told.
-- [ ] T012 Forgetting a stored login or disconnecting Google from the chat: waits for a choice between the mock-ups shown on 2026-12-03.
+- [x] T012 [FR-017] Google: a tab opened from a card is sandboxed, so the relay writes the gateway's "Connect Google" line into the reply and strips every consent link from what an agent is sent (`relay::connect_line`, `strip_consent_links`); the card opens nothing.
+- [x] T013 [FR-020] Schema 10: `site_logins` (`deploy/postgres/gateway.sql`, `steps/10.sql`, `up::STEPS`, `SCHEMA_VERSION`), through `browser/logins.rs` only; a saved login is listed (`approve::fill`).
+- [x] T014 [US5] Tests first: the "Your logins" card (`pages/logins_card.rs`): one person's sites and Google by name, Replace, Forget and Disconnect audited first; `browser.logins()` only in the owner's chat turn; "Forget it" on a refused login's card. `task_stack` covers the list and forgetting.

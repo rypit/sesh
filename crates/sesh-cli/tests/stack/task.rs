@@ -458,6 +458,54 @@ pub(crate) fn task_stack() {
         "0"
     );
 
+    // specs/033 US5: asked what logins it has, the agent's reply carries
+    // the gateway's card. It lists the site sam saved a login for, by
+    // name alone, and sam can forget it there.
+    let shown = super::agent::relay_stream(
+        &stack,
+        RT_AGENT,
+        &sam_id,
+        "[agent:show-logins] which logins?",
+    );
+    let lists = super::memory::embeds_in(&shown, "/logins-card/");
+    assert_eq!(lists.len(), 1, "one card: {shown}");
+    assert!(
+        !shown.contains("fake-bank"),
+        "the reply names no site: {shown}"
+    );
+    let (list, list_secret) = lists[0].split_once('#').unwrap();
+    let (s, v) = call(
+        "POST",
+        &format!("{list}/state"),
+        None,
+        Some(json!({"secret": list_secret})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let words = v["html"].as_str().unwrap_or_default();
+    assert!(
+        words.contains("<bdi>fake-bank.test</bdi>") && !words.contains("hunter2"),
+        "{words}"
+    );
+    let (s, v) = call(
+        "POST",
+        &format!("{list}/act"),
+        None,
+        Some(json!({"secret": list_secret, "action": "forget", "site": "fake-bank.test"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        !v["html"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("fake-bank.test"),
+        "{v}"
+    );
+    assert_eq!(stack.sql("SELECT count(*) FROM site_logins"), "0");
+    assert_eq!(
+        stack.sql("SELECT count(*) FROM audit WHERE reason LIKE 'credential.forgotten browser/%'"),
+        "1"
+    );
+
     // The doctor finds nothing stuck.
     let (_, checks) = stack.doctor();
     assert_eq!(status_of(&checks, "tasks"), "pass", "{checks}");

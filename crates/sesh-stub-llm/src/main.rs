@@ -583,6 +583,16 @@ fn agent_scripted(req: &Value) -> Option<Value> {
                 "I need your login for that site. Add it on the card in this reply, then ask me again.",
             ));
         }
+        // specs/033: the card lists them; the reply names none.
+        if step == "show-logins" {
+            return Some(say(
+                if r.contains("shown") && !r.contains("\"isError\":true") {
+                    "Here are the logins sesh keeps for you."
+                } else {
+                    "I can't show your logins here."
+                },
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -615,6 +625,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "remember" => REMEMBER,
         "remember-me" => REMEMBER_ME,
         "show-memories" => "async () => await memory.show()",
+        "show-logins" => "async () => await browser.logins()",
         "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,

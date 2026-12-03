@@ -47,7 +47,83 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
         obj.remove(f);
     }
     strip_attachments(&mut v);
+    strip_consent_links(&mut v);
     serde_json::to_vec(&v).ok()
+}
+
+/// The path of the gateway's one-time Google consent link (specs/033).
+const CONSENT_PATH: &str = "/google/start/";
+
+/// What stands in a message where a consent link was.
+const LINK_GONE: &str = "[link removed]";
+
+/// Removes every one-time consent link from a request's messages
+/// (specs/033 FR-017): the gateway writes such a link into a reply for
+/// the person, and it is in the chat's history after that. No agent is
+/// sent one. Returns how many went.
+pub fn strip_consent_links(v: &mut Value) -> usize {
+    let mut gone = 0;
+    for m in v
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        match m.get_mut("content") {
+            Some(Value::String(t)) => gone += strip_links_in(t),
+            Some(Value::Array(parts)) => {
+                for p in parts {
+                    if let Some(Value::String(t)) = p.get_mut("text") {
+                        gone += strip_links_in(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    gone
+}
+
+/// Cuts each address holding [`CONSENT_PATH`] out of `text`, whole: from
+/// the start of the address to its end, fragment included.
+fn strip_links_in(text: &mut String) -> usize {
+    let edge = |c: char| c.is_whitespace() || "()<>[]\"'`".contains(c);
+    let mut gone = 0;
+    while let Some(at) = text.find(CONSENT_PATH) {
+        let from = text[..at].rfind(edge).map_or(0, |i| {
+            i + text[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let to = text[at..].find(edge).map_or(text.len(), |i| at + i);
+        text.replace_range(from..to, LINK_GONE);
+        gone += 1;
+    }
+    gone
+}
+
+/// The gateway's own line in a reply whose turn needs Google connected
+/// (specs/033 US2): an ordinary link, because a tab opened from a card
+/// is sandboxed and Google's page doesn't work in one. `card` is the
+/// Google card's address; the link is the consent link it is the face
+/// of.
+fn connect_line(card: &str) -> Option<String> {
+    card.contains("/google-card/").then(|| {
+        format!(
+            "\n\n*sesh: [Connect Google]({}) opens Google's own page in a new tab.*\n\n",
+            card.replacen("/google-card/", CONSENT_PATH, 1)
+        )
+    })
+}
+
+/// What the relay sends for a credential card made in the turn: the
+/// gateway's line with the link, for Google, then the card.
+fn card_events(card: &str) -> Vec<Vec<u8>> {
+    let mut out = vec![];
+    if let Some(line) = connect_line(card) {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
+        out.push(format!("data: {chunk}\n\n").into_bytes());
+    }
+    out.push(embed_event(card));
+    out
 }
 
 /// Removes every image, file and other non-text part from a request's
@@ -698,8 +774,8 @@ async fn chat(
                 // specs/033: a card made while a call's reply waits for
                 // the person goes out at once, not with the next words.
                 () = gw2.turns.card_news() => {
-                    for card in gw2.turns.take_cards(&agent) {
-                        if tx.send(Ok(Bytes::from(embed_event(&card)))).await.is_err() { break; }
+                    for e in gw2.turns.take_cards(&agent).iter().flat_map(|c| card_events(c)) {
+                        if tx.send(Ok(Bytes::from(e))).await.is_err() { break; }
                     }
                 }
                 m = remembered.recv() => {
@@ -746,7 +822,7 @@ async fn chat(
                             // specs/033 FR-001: a card for each secret a
                             // call in this turn was refused for.
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.push(embed_event(&card));
+                                pending_embeds.extend(card_events(&card));
                             }
                             // specs/028 FR-008: the files handed over in
                             // the turn, as cards under the reply.
@@ -754,7 +830,7 @@ async fn chat(
                         }
                         if !ev.as_deref().is_some_and(is_end) {
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.push(embed_event(&card));
+                                pending_embeds.extend(card_events(&card));
                             }
                         }
                         if let Some(ev) = ev
@@ -788,7 +864,7 @@ async fn chat(
             pending_embeds.push(embed_event(&note));
         }
         for card in gw2.turns.take_cards(&agent) {
-            pending_embeds.push(embed_event(&card));
+            pending_embeds.extend(card_events(&card));
         }
         pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
         for e in pending_embeds.drain(..) {
@@ -2034,6 +2110,46 @@ mod tests {
             assert_eq!(out.concat(), stream.to_vec());
             assert!(e.rest().is_empty());
         }
+    }
+
+    #[test]
+    fn no_consent_link_reaches_an_agent_and_only_google_gets_a_line() {
+        // specs/033 FR-017.
+        let link = "http://127.0.0.1:7002/google/start/abc123#s3cret";
+        let mut v = json!({"messages": [
+            {"role": "assistant", "content": format!("*sesh: [Connect Google]({link}) opens Google's own page in a new tab.*\n\nI need Google.")},
+            {"role": "user", "content": [{"type": "text", "text": format!("is {link} safe? and <{link}>")}]},
+            {"role": "user", "content": "nothing here"}]});
+        assert_eq!(strip_consent_links(&mut v), 3);
+        let text = v.to_string();
+        assert!(
+            !text.contains("s3cret") && !text.contains("abc123") && !text.contains("7002"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[Connect Google]([link removed]) opens")
+                && text.contains("I need Google."),
+            "{text}"
+        );
+        let sent = String::from_utf8(
+            filter_request(
+                json!({"messages": [{"role": "user", "content": link}]})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!sent.contains("s3cret"), "{sent}");
+
+        let events = card_events("http://h:7002/google-card/abc#s");
+        assert_eq!(events.len(), 2);
+        let line = String::from_utf8(events[0].clone()).unwrap();
+        assert!(
+            line.contains("[Connect Google](http://h:7002/google/start/abc#s)"),
+            "{line}"
+        );
+        assert_eq!(card_events("http://h:7002/credential-card/abc#s").len(), 1);
     }
 
     #[test]

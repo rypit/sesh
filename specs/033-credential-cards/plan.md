@@ -33,8 +33,9 @@ operator's.
 - VIII: no new component and no new module reaching one.
 - X: each rule has a test, the negative ones included.
 
-No schema change: a card is a `credential_forms` row or an in-memory
-consent link.
+Schema 10 adds `site_logins` (which sites have a stored login, never a
+login), so a person's card can list and forget them. A card itself is
+a `credential_forms` row, an in-memory consent link or a page grant.
 
 ## Tests
 

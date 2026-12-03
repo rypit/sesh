@@ -6,6 +6,7 @@
 pub mod cdp;
 pub mod egress;
 pub mod live;
+pub mod logins;
 pub mod session;
 pub mod sites;
 pub mod totp;
@@ -41,6 +42,10 @@ pub struct Hub {
     pub refused_forms: std::sync::Mutex<std::collections::HashSet<String>>,
     /// The login cards the person answered "Not now": their form ids.
     pub declined_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards the person asked for to replace a stored login.
+    pub replace_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards on which the person forgot the stored login.
+    pub forgotten_forms: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for Hub {
@@ -54,6 +59,8 @@ impl Default for Hub {
             site_forms: std::sync::Mutex::default(),
             refused_forms: std::sync::Mutex::default(),
             declined_forms: std::sync::Mutex::default(),
+            replace_forms: std::sync::Mutex::default(),
+            forgotten_forms: std::sync::Mutex::default(),
         }
     }
 }
@@ -167,6 +174,14 @@ pub fn descriptor() -> ConnectorDescriptor {
                 super::connectors::method(
                     "Log in to the site the browser is on with the login the person stored for it (the first time, the person is asked). Returns only whether it worked.",
                     json!({"type": "object", "required": ["site"], "properties": {"site": {"type": "string", "minLength": 3, "maxLength": 253}}}),
+                    false,
+                ),
+            ),
+            (
+                "logins",
+                super::connectors::method(
+                    "Show the person which site logins (and Google connection) sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns nothing about them.",
+                    json!({"type": "object", "properties": {}}),
                     false,
                 ),
             ),
@@ -373,6 +388,24 @@ pub async fn call(
     method: &str,
     args: &Value,
 ) -> Result<Value, String> {
+    // specs/033 US5: the gateway adds the person's card to this turn's
+    // reply. It says nothing of what is stored, and nobody is there to
+    // see a card in a scheduled run or a task.
+    if method == "logins" {
+        if gw.runs.of(agent).is_some() || !gw.turns.agent_busy(agent) {
+            return Err(
+                "browser.logins works only in a chat with the person: nobody is there to see the card now"
+                    .into(),
+            );
+        }
+        if !gw.turns.has_card(agent, LOGINS_CARD) {
+            let Some(card) = crate::pages::logins_card(gw, &scope.owner).await else {
+                return Err("the card is unavailable".into());
+            };
+            gw.turns.show_card(agent, LOGINS_CARD, &card);
+        }
+        return Ok(json!({"shown": true}));
+    }
     let b = &gw.settings.browser;
     let timeout = Duration::from_secs(b.read_timeout_secs);
     if method == "read" {
@@ -504,6 +537,10 @@ pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str)
     }
 }
 
+/// What a turn's "Your logins" card is noted as: no host name has a
+/// space, so no site's card is taken for it.
+const LOGINS_CARD: &str = "your logins";
+
 /// What the agent is told when its owner has been shown a card for
 /// `site`'s login: nothing of the card, and what happens now.
 fn asked_in_chat(site: &str, end: Option<crate::relay::turns::CardEnd>) -> String {
@@ -622,6 +659,7 @@ impl crate::connectors::Connector for Browser {
             ("browser", "read", Effect::Read),
             ("browser", "snapshot", Effect::Read),
             ("browser", "downloads", Effect::Read),
+            ("browser", "logins", Effect::Read),
             ("browser", "open", Effect::Change),
             ("browser", "click", Effect::Change),
             ("browser", "type", Effect::Change),
@@ -767,6 +805,7 @@ mod tests {
                 "click",
                 "downloads",
                 "login",
+                "logins",
                 "open",
                 "read",
                 "snapshot",

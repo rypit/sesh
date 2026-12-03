@@ -288,8 +288,15 @@ audited first. A website login is typed in the card
 (`pages/credential_card.rs`, `/credential-card/{id}`), the face of a
 one-time form lasting `credential_card::CARD_SECS`, and stored only by
 `approve::fill`, which audits first and never a value. Google's card
-(`/google-card/{id}`) types nothing: its button opens the consent link
-in a new tab. A key the install shares is the operator's; no card sets
+(`/google-card/{id}`) types and opens nothing: a tab opened from a card
+is sandboxed, so the relay writes the gateway's own "Connect Google"
+line with the consent link into the reply (`relay::connect_line`) and
+removes every consent link from what an agent is sent
+(`relay::strip_consent_links`). `site_logins` (schema 10, only through
+`browser/logins.rs`) says which sites have a stored login, never a
+login; `browser.logins()` has the gateway add the person's "Your
+logins" card (`pages/logins_card.rs`), where forgetting is audited
+first. A key the install shares is the operator's; no card sets
 one. Every word on a card is the gateway's except a validated host
 name: never put a task's title or any agent's text on one. A new kind
 of card is code there and a row in `pages::framed_page`. sesh's words
