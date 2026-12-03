@@ -31,7 +31,7 @@ description: "Task list for feature 031: memory cards in the chat"
 ## Part 3: the live view as a card
 
 - [x] T015 Test first, then `browser/live.rs` and its pages: the live view is a card like the approval and the memory cards (one frame rule, `approvals::render::CARD_FRAME`; the same buttons, heading, dark colours and height report); the window it opens uses the same buttons and colours.
-- [ ] T016 Browser check on a running stack: the live view inside Open WebUI beside another card.
+- [x] T016 Browser check on a running stack: the live view inside Open WebUI beside another card.
 
 ## Dependencies
 

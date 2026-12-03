@@ -355,7 +355,10 @@ mod tests {
             "the height is reported as the other cards report it"
         );
         assert!(page.contains("body{background:#111;color:#eee}"), "dark");
-        assert!(!page.contains("max-width:480px"), "as wide as the others");
+        assert!(
+            !page.contains(".box{") && page.contains("img.got{aspect-ratio:auto}"),
+            "the card is as wide as the others; a frame keeps its own shape"
+        );
     }
 
     #[test]

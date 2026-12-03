@@ -8,8 +8,9 @@
   .who{font-size:13px;opacity:.7;margin:0 0 10px}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9a9aa6;margin-right:6px}
   .dot.on{background:#d93025}
-  #box{border:1px solid #d4d4dc;border-radius:8px;overflow:hidden;cursor:pointer;background:#000}
+  #box{max-width:560px;border:1px solid #d4d4dc;border-radius:8px;overflow:hidden;cursor:pointer;background:#000}
   img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain}
+  img.got{aspect-ratio:auto}
   .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 2px}
   .row button{min-height:36px;margin:0;border-radius:9px;padding:6px 14px;border:1px solid #9a9aa6;background:transparent;color:inherit;font:inherit;cursor:pointer}
   .row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}
@@ -49,7 +50,7 @@
       return;
     }
     const u = URL.createObjectURL(e.data);
-    img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; height(); };
+    img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; img.classList.add('got'); height(); };
     img.src = u;
   };
   ws.onclose = () => say('Live view ended');
