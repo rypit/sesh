@@ -2346,6 +2346,13 @@ mod tests {
                 !html.to_ascii_lowercase().contains("<a "),
                 "{path}: a link\n{html}"
             );
+            // Every card says what it is above its title (specs/034).
+            if path.starts_with("/memory-card/") {
+                assert!(
+                    html.contains("<p class=who>Memory</p><h1>"),
+                    "{path}: its label\n{html}"
+                );
+            }
         }
     }
 

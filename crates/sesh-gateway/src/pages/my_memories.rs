@@ -255,7 +255,7 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
 <title>Memories</title><style>{shared}{MEM_STYLE}{CARD_STYLE}</style>\
-<div id=card><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
+<div id=card><p class=who>Memory</p><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
 <script nonce={nonce}>{PAGE_JS}</script>",
         shared = super::card::STYLE,
     );

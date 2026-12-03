@@ -3,7 +3,6 @@
 <title>Agent's browser</title>
 <style>
   /*card*/
-  .who{margin:0 0 10px}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9a9aa6;margin-right:6px}
   .dot.on{background:#d93025}
   #box{max-width:560px;border:1px solid #d4d4dc;border-radius:8px;overflow:hidden;cursor:pointer;background:#000}
@@ -16,8 +15,9 @@
 </style></head>
 <body>
 <div id="card">
+  <p class="who">Browser</p>
   <h1 id="head">The agent's browser</h1>
-  <p class="who"><span class="dot" id="dot"></span><span id="state">Connecting…</span></p>
+  <p class="note"><span class="dot" id="dot"></span><span id="state">Connecting…</span></p>
   <div id="box"><img id="frame" alt="The agent's browser, live"></div>
   <div class="row"><button id="open">Open</button><span class="exp">Open it to watch closely or take over.</span></div>
 </div>

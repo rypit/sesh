@@ -367,6 +367,10 @@ mod tests {
         assert!(!page.contains("/*card*/"), "the marker is replaced");
         assert!(page.contains("<div id=\"card\">") && page.contains("<h1 id=\"head\">"));
         assert!(
+            page.contains("<p class=\"who\">Browser</p>\n  <h1 id=\"head\">"),
+            "its label above its title, as the other cards"
+        );
+        assert!(
             page.contains("<button id=\"open\">Open</button>") && !page.contains("button.go"),
             "the cards' main button"
         );
