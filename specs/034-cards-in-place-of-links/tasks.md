@@ -1,0 +1,47 @@
+---
+description: "Task list for feature 034: cards in place of links"
+---
+
+# Tasks: Cards in place of links
+
+**Input**: `specs/034-cards-in-place-of-links/` (spec, plan), issue #95
+
+**Tests**: required (constitution X); each is written before the code it checks.
+
+- [x] T001 Spec, plan, tasks, ADR 0040.
+
+## Part A: one stylesheet for every card (US4)
+
+- [ ] T002 Test first, in `pages/mod.rs`: `every_frame_in_the_chat_is_a_card`: every path `framed_page` accepts, listed in the test (which fails if `framed_page` gains a prefix the list lacks), serves a page with the frame rule and the shared base and no `<a ` element. `/frame/` is a temporary, commented exception until T012.
+- [ ] T003 `pages/card.rs`: the frame rule (moved from `approvals::render::CARD_FRAME`, one definition), the base style and buttons, `shell`, `page` and `BASE_JS` (moved from `credential_card.rs`); the credential, Google and logins cards on it, with no visual change.
+- [ ] T004 The memory card on the shared base: its buttons take the shared classes (at least 36 pixels tall, specs/031 SC-005), and Forget's second tap is `.danger` then `.sure-go`, in place. The memories page is unchanged.
+- [ ] T005 The approval card on the shared base: the page-only button rules move from `render::CSS` to the full page's own style; the card's buttons are the shared ones (`alt` on the secondary ones). The full page is unchanged.
+- [ ] T006 The live view on the shared base, "Open" the plain main button (`the_view_is_a_card_like_the_others` adjusted); its window's buttons are the shared ones.
+
+## Part C: the memory note card (US3)
+
+- [ ] T007 Tests first, then `pages/my_memories.rs`: the note is a card on `card::page`: "Memory", one line with the count and the agent's display name (bounded, cleaned, escaped, as before), and a `.sm.alt` button "See what I remember" that puts the memory card in its place; no link.
+
+## Part B: the schedules and tasks card (US1)
+
+- [ ] T008 Tests first, in `pages/mod.rs`: a person sees and changes only their own schedules and tasks from the card; a wrong, expired or other page's grant gets the one answer; a focus id that isn't theirs is ignored; every action is audited as on the page; agent-written text is escaped; `/frame/{grant}` serves the card.
+- [ ] T009 Factor `pages/my_schedules.rs` so the page and the card share its words and rules (`schedule_html`, `task_html`, `step_html`, `activity_html`, the settings form).
+- [ ] T010 `pages/schedules_card.rs`: `GET /schedules-card/{grant}` (framed, in `framed_page` and its test), `POST /schedules-card/{grant}/state`; the actions through `/schedules/{grant}/act` and `/settings`; Cancel and "Delete this record" take a second tap; "Add the login" swaps the frame for the login card; height told after every render and on every `details` toggle; usable at 358 pixels.
+- [ ] T011 Where the card is added: `schedule::run::page_frame` replaced by the card's address with a focus (`?s=` from a run's note and post, `?t=` from `task::post_pending`, none after a "task started" line in `relay.rs`); a task waiting for a login keeps `/task-login/…`. `relay.rs`, `schedule/tests.rs` and `task/tests.rs` expect `/schedules-card/`.
+- [ ] T012 `/frame/{grant}` serves the card; remove `/frame/`'s exception from `every_frame_in_the_chat_is_a_card`.
+
+## Part D: `schedule.show()` (US2)
+
+- [ ] T013 Tests first, then `connectors/schedule.rs`: `show`, a read (`Effect::Read`), no arguments, returns `{"shown": true}`; only in the owner's chat turn, with `browser.logins`'s words otherwise; adds the card once a turn (`gw.turns.show_card`, `has_card`). No policy row and no `CONFIRMS` entry.
+- [ ] T014 The stub's `[agent:show-schedules]` step and its unit test.
+
+## Docs and checks
+
+- [ ] T015 `AGENTS.md` and the architecture document for parts A and C: `card.rs` as the one place for a card's look, `every_frame_in_the_chat_is_a_card`, the note as a card.
+- [ ] T016 `AGENTS.md`, the architecture document and the README for parts B and D: the schedules paragraph (the page or its card), `schedule.show()` and `[agent:show-schedules]`.
+- [ ] T017 `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack` and `agent_stack`, one at a time.
+- [ ] T018 Screenshots inside Open WebUI on a stub stack (`STUB_SCRIPT=agent`), light and dark, one at 358 pixels wide: the schedules card under a scheduled result, a task's result and after `[agent:show-schedules]`; the note and the memory card it opens; the approval card, the login card, "Your logins" and the live view.
+
+## Dependencies
+
+T001 → part A (T002 → T003 → T004, T005, T006) → part C (T007) → part B (T008 → T009 → T010 → T011 → T012) → part D (T013 → T014) → T015, T016 → T017 → T018.

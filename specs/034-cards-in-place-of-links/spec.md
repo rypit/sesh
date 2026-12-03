@@ -1,0 +1,223 @@
+# Feature Specification: Cards in place of links
+
+**Feature Branch**: `claude/focused-dijkstra-pmsg4i`
+
+**Created**: 2026-12-03
+
+**Status**: In progress
+
+**Input**: Issue #95: "Everything sesh puts in a frame in the chat is a card with one look, and no frame is a bare link."
+
+**Numbering**: `main` holds up to `specs/033`, ADR 0039 and schema step 10 (checked 2026-12-03). This feature is `specs/034`; its ADR is 0040. It adds no schema step.
+
+## Context
+
+sesh puts pages of its own in frames in an Open WebUI chat (ADR 0037).
+Six of them are cards: the approval card, the memory card, the live
+view, a site login card, the Google card and "Your logins". Two are
+still a line with a link:
+
+| Frame | Today |
+|---|---|
+| `/frame/{grant}`, under a scheduled result, a task's result and a "task started" line | one link, "Manage your schedules", which opens the person's schedules page in a new tab |
+| `/note/{grant}`, under a reply that changed memories | one line and a link, "See what I remember", which puts the memory card in its place |
+
+The cards don't share one look either: the credential cards have their
+own stylesheet and button classes, and the approval card, the memory
+card and the live view each have theirs.
+
+## User Scenarios & Testing *(mandatory)*
+
+"The person" is always the agent's owner.
+
+### User Story 1 - Pause or cancel a schedule where its result is (Priority: P1)
+
+A scheduled run posts its result into the person's chat. Under it is a
+card: the schedule's name, when it runs next, and Pause, Extend and
+Cancel. The person taps Pause; the card says it is paused. They never
+leave the chat.
+
+**Why this priority**: the schedules frame is the one frame a person
+uses most that still sends them to another tab.
+
+**Independent Test**: a scheduled run's post carries the card's
+address; the card, opened with its grant, shows that schedule first
+and changes it only as the schedules page does, audited the same way.
+
+**Acceptance Scenarios**:
+
+1. **Given** a scheduled result in the chat, **When** it is shown,
+   **Then** the card under it names that schedule first, with the
+   controls the schedules page offers for it.
+2. **Given** the card, **When** the person pauses, resumes, extends or
+   cancels a schedule, or cancels a task, **Then** the change is made
+   and audited as it is on the page, and the card shows the new state.
+3. **Given** Cancel or "Delete this record", **When** it is tapped once,
+   **Then** nothing happens but the question "Cancel it" / "Keep" in
+   place; only the second tap acts.
+4. **Given** an old message whose frame is `/frame/{grant}`, **When** it
+   is shown, **Then** it shows the same card.
+5. **Given** the card on a phone-width screen, **When** it is shown,
+   **Then** it fits with no sideways scrolling.
+
+### User Story 2 - Ask for my schedules (Priority: P2)
+
+The person asks their agent "what have you got scheduled?". The reply
+carries the schedules and tasks card. The agent learns nothing of what
+is on it.
+
+**Independent Test**: `schedule.show()` in the owner's chat turn adds
+the card to the reply and returns nothing about any schedule; outside
+it, it fails.
+
+**Acceptance Scenarios**:
+
+1. **Given** the owner's chat turn, **When** the agent calls
+   `schedule.show()`, **Then** the reply carries one card and the call
+   returns only `{"shown": true}`.
+2. **Given** a scheduled run or a task, **When** it calls
+   `schedule.show()`, **Then** the call fails and no card is added.
+
+### User Story 3 - The memory note is a card (Priority: P2)
+
+A reply in which the agent saved two memories carries a small card:
+"Memory", "max saved 2 memories.", and a button, "See what I
+remember", that puts the memory card in its place.
+
+**Independent Test**: the note's page is a card on the shared look,
+with the count and a button and no link.
+
+**Acceptance Scenarios**:
+
+1. **Given** a reply that changed memories, **When** its note is shown,
+   **Then** it is a card with the count, the agent's display name and
+   one button.
+2. **Given** the note, **When** the button is used, **Then** the memory
+   card replaces it in the same frame.
+
+### User Story 4 - Every card looks the same (Priority: P3)
+
+Every frame sesh adds is a card with the same border, headings and
+buttons, in light and dark.
+
+**Independent Test**: every page a frame may show carries the one
+frame rule and the one base style, and no link.
+
+**Acceptance Scenarios**:
+
+1. **Given** any page `framed_page` accepts, **When** it is fetched,
+   **Then** it carries the shared frame rule and base style and holds
+   no `<a ` element.
+2. **Given** the credential, Google and logins cards, **When** they are
+   shown, **Then** they look exactly as before.
+
+### Edge Cases
+
+- **An expired or wrong grant on the schedules card**: one answer,
+  "This card expired. Ask your agent to show your schedules, or open a
+  newer message."
+- **A focus id that isn't the person's** (`?s=` or `?t=`): ignored; the
+  card shows the person's own schedules and tasks.
+- **Nothing at all**: "You have no schedules or tasks. Ask <agent> to
+  set one up."
+- **A task waiting for a login**: its message keeps the login card
+  (`/task-login/…`), as today.
+- **The note's counts and name in the address**: shown, never trusted:
+  bounded, cleaned and escaped, as today.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+**One look**
+
+- **FR-001**: A card's look MUST be defined in one place
+  (`pages/card.rs`): the frame rule, the base style and the buttons.
+  No second copy of the frame rule MUST exist.
+- **FR-002**: Buttons MUST follow one convention: a plain `button` is
+  the main action, `.alt` is secondary, `.sm` is small, `.danger` and
+  `.sure-go` are for a thing that can't be undone, which takes a second
+  tap in place.
+- **FR-003**: Every page `framed_page` accepts MUST carry the frame
+  rule and the base style and hold no link.
+
+**The schedules and tasks card**
+
+- **FR-004**: `GET /schedules-card/{grant}` MUST serve the card, a
+  framed page; `POST /schedules-card/{grant}/state` MUST return its
+  HTML, rendered by the gateway, and is not a framed page.
+  `GET /frame/{grant}` MUST serve the same card.
+- **FR-005**: The card's actions MUST use the schedules page's own
+  routes (`/schedules/{grant}/act` and `/settings`): the same grant,
+  the same rules and the same audit rows.
+- **FR-006**: The card MUST be opened by the person's schedules page
+  grant (`Page::Schedules`, 30 days). A wrong, expired or other page's
+  grant MUST get one answer.
+- **FR-007**: A focus (`?s=` a schedule, `?t=` a task) MUST only choose
+  what is shown first, and MUST be ignored unless it is the grant
+  owner's.
+- **FR-008**: Every word on the card MUST be the gateway's, except a
+  schedule's name and request, a task's title and request and a step's
+  summary, which are escaped text set apart, never markup, a heading's
+  fixed words, a label or a button. Agents are named by their display
+  name.
+- **FR-009**: Cancelling a schedule or a task and deleting a task's
+  record MUST take a second tap in place.
+- **FR-010**: The card MUST tell the chat its height after every render
+  and when a section opens or closes, and act on nothing the chat
+  sends. It MUST be usable at 358 pixels wide.
+- **FR-011**: A scheduled run's post and note MUST carry the card
+  focused on that schedule, a task's result the card focused on that
+  task, and a "task started" line the card with no focus.
+
+**The memory note**
+
+- **FR-012**: `GET /note/{grant}` MUST keep its address, query and
+  grant and be a card: "Memory", one line, and a button that puts the
+  memory card in its place. Its counts and name MUST stay bounded,
+  cleaned and escaped.
+
+**Asking for the card**
+
+- **FR-013**: `schedule.show()` MUST be a read with no arguments that
+  returns `{"shown": true}` and nothing about any schedule, work only
+  in the owner's chat turn, and add the card to that turn's reply at
+  most once.
+
+**Checks**
+
+- **FR-014**: Every rule above MUST have a test, the negative ones
+  included (constitution X).
+
+### Key Entities
+
+- **Card look**: the frame rule, the base style, the buttons and the
+  shell every card uses (`pages/card.rs`).
+- **Schedules page grant**: unchanged (`Page::Schedules`, 30 days); it
+  opens the page and now the card.
+
+## Success Criteria *(mandatory)*
+
+- **SC-001**: No frame sesh adds to a chat holds a link.
+- **SC-002**: A person pauses or cancels a schedule from its result in
+  one or two taps, without leaving the chat.
+- **SC-003**: The credential, Google and logins cards look exactly as
+  before; the approval card, the memory card and the live view differ
+  only in their buttons and headings taking the shared look.
+- **SC-004**: Every card is usable at 358 pixels wide, with no sideways
+  scrolling.
+
+## Assumptions
+
+- **Out of scope**: the "Connect Google" line the relay writes into a
+  reply stays a link (specs/033 FR-017: a tab opened from a card is
+  sandboxed); the full pages `/schedules/{grant}` and
+  `/memories/{grant}` keep working, though nothing in the chat links to
+  them any more; the stub's scripted reply text; what a grant allows,
+  schedules' rules and who may frame a page.
+- **The schedules grant keeps its 30 days**: a scheduled result is read
+  long after it is posted, and the same grant already opened the same
+  controls on the page (ADR 0040).
+- **The memory card's buttons stay at least 36 pixels tall**
+  (specs/031 SC-005), so they take the shared full-size classes, not
+  `.sm`.
