@@ -55,7 +55,7 @@ description: "Task list for feature 034: cards in place of links"
 - [x] T025 Tests first (`every_kind_of_card_has_one_row`, `no_line_holds_an_agents_words_says_below_or_links_but_googles` and `a_reply_says_each_cards_line_once_in_the_cards_order` in `relay/lines.rs` and `relay.rs`; `a_reply_that_started_a_task_says_so_in_the_gateways_words` now finds no word of the title), then FR-019: `relay::lines` (`Card`, `LINES`, `line`), `Frames::add` taking the card's kind and `Frames::lines`, written before the reply's end; `connect_line` and `started_line` folded into the table.
 - [x] T026 Tests first (the show methods' results in `connectors/memory.rs`, `schedule/tests.rs` and `pages/credential_card.rs`; `task.start`'s note; the `waiting` and `next` texts in `mcp.rs`), then FR-020: `relay::lines::SHOWN`, the notes and descriptions.
 - [x] T027 Tests first (the stub's unit tests), then FR-021: the stub's replies for `task`, `task-gated-start`, `task-login-start` and `login`; `task_stack`'s expectations of the reply's text.
-- [x] T028 `AGENTS.md` and the architecture document: the lines and what an agent is told; `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack` and `secrets_google_stack`, one at a time.
+- [x] T028 `AGENTS.md` and the architecture document: the lines and what an agent is told; `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack`, `secrets_stack` and `google_docs_stack`, one at a time (`agent_stack` in CI).
 
 ## Dependencies
 
