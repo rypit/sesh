@@ -110,19 +110,28 @@ pub(crate) fn task_stack() {
     );
 
     // US1: sam hands over an errand. Nothing asks; the reply carries the
-    // gateway's own line that a task started.
+    // gateway's schedules card, which says a task started, and no text of
+    // the gateway's (specs/034 FR-019).
     let notes = stack.notifications().len();
-    let a = webui_chat(sam, RT_AGENT, "[agent:task] compare the crossings");
-    assert!(
-        a.contains("I'll carry on with that in the background."),
-        "{a}"
+    let a = super::agent::relay_stream(
+        &stack,
+        RT_AGENT,
+        &stack.webui_id("sam"),
+        "[agent:task] compare the crossings",
     );
-    // specs/034 FR-019: the gateway's line, with no word of the title.
-    assert!(
-        a.contains("*sesh: started in the background. Its result will be posted in the chat; follow or cancel it on the card.*")
-            && !a.contains("Crossings"),
-        "the gateway says so: {a}"
-    );
+    let cards = super::memory::embeds_in(&a, "/schedules-card/");
+    assert_eq!(cards.len(), 1, "the gateway shows it: {a}");
+    let said: String = a
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|v| {
+            v["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
+    assert_eq!(said, "I'll carry on with that in the background.", "{a}");
     assert_eq!(stack.notifications().len(), notes, "nobody was asked");
     // The operator's list: ids, states and times, and no content unasked.
     let listed = stack.sesh_ok(&["task", "list", "sam"]);
@@ -249,9 +258,9 @@ pub(crate) fn task_stack() {
     // US2: a task whose change needs sam. It waits, with a card in the
     // chat; sam approves an errand's change long after the reply ended.
     let a = webui_chat(sam, RT_AGENT, "[agent:task-gated-start] book it");
-    assert!(
-        a.contains("sesh: started in the background.") && !a.contains("Booking"),
-        "{a}"
+    assert_eq!(
+        a, "I'll carry on with that in the background.",
+        "no text of the gateway's"
     );
     wait_until(120, "the task waits for sam", || {
         !tasks_in(&stack, "sam", "waiting (approval)").is_empty()

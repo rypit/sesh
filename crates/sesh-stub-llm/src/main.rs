@@ -163,6 +163,17 @@ fn said_in(v: &Value, wanted: bool, out: &mut Vec<String>) {
     }
     match v {
         Value::String(s) if wanted => {
+            // A result inside a result (a tool's text in parts): its
+            // fields, never its text whole.
+            if s.contains("Untrusted data") || s.trim_start().starts_with(['{', '[']) {
+                if let Some(inner) = s
+                    .find(['{', '['])
+                    .and_then(|i| serde_json::from_str::<Value>(s[i..].trim()).ok())
+                {
+                    said_in(inner.get("result").unwrap_or(&inner), true, out);
+                }
+                return;
+            }
             if s.contains("://") || s.contains("www.") || s.contains("](") {
                 return;
             }
@@ -660,6 +671,12 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         .find(|m| m["role"] == "tool")
         .map(|m| match &m["content"] {
             Value::String(s) => s.clone(),
+            // A result in parts: their text, as one.
+            Value::Array(parts) if parts.iter().all(|p| p["text"].is_string()) => parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
             other => other.to_string(),
         });
     // specs/033: the gateway's reply waited for the card and says the
@@ -1917,7 +1934,9 @@ mod tests {
             "not json at all {".to_string(),
         ];
         for step in AGENT_STEPS {
-            for r in &results {
+            // Each result as a string and in parts, as a runtime sends it.
+            let parts = results.iter().map(|r| json!([{"type": "text", "text": r}]));
+            for r in results.iter().map(|r| json!(r)).chain(parts) {
                 let msgs = vec![
                     json!({"role": "user", "content": format!("[agent:{step}] go")}),
                     json!({"role": "assistant", "content": null}),
@@ -1956,6 +1975,21 @@ mod tests {
         ];
         let m = message(&runtime_request(Value::Array(msgs)), true, Some("agent")).0;
         assert_eq!(m["content"], "Found: The Varden beacon; Lit in 1873.");
+        // In parts, and with a result inside a string: the same words.
+        for content in [
+            json!([{"type": "text", "text": r}]),
+            json!([{"type": "text", "text": r}, {"type": "text", "text": ""}]),
+        ] {
+            let msgs = vec![
+                json!({"role": "user", "content": "[agent:search] the beacon?"}),
+                json!({"role": "assistant", "content": null}),
+                json!({"role": "tool", "content": content}),
+            ];
+            let m = message(&runtime_request(Value::Array(msgs)), true, Some("agent")).0;
+            assert_eq!(m["content"], "Found: The Varden beacon; Lit in 1873.");
+        }
+        let nested = json!({"text": r}).to_string();
+        assert_eq!(sentence(&nested), "The Varden beacon; Lit in 1873.");
     }
 
     #[test]

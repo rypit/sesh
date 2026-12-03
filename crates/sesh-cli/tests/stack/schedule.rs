@@ -419,13 +419,9 @@ pub(crate) fn schedule_stack() {
                 .map(String::from)
         })
         .collect();
-    // specs/034 FR-019: the gateway's line with the card, then the
-    // agent's own sentence (FR-021).
-    assert_eq!(
-        said.trim(),
-        "*sesh: your schedules and tasks are on the card; pause, extend or cancel them there.*\n\nThere you are.",
-        "{shown}"
-    );
+    // specs/034 FR-019: the card alone, no text of the gateway's, and
+    // the agent's own short reply (FR-021).
+    assert_eq!(said, "There you are.", "{shown}");
     assert!(
         !shown.contains("Ferry") && !shown.contains("Harbour"),
         "{shown}"
