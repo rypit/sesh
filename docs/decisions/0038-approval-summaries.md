@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-12-03
 - **Feature**: specs/032-approval-summaries
-- **Supersedes / Amends**: ADR 0018 (what the approval page shows: the field-by-field view stays, and moves under the summary)
+- **Supersedes / Amends**: ADR 0018 (what the approval page shows: the field-by-field view stays, and moves under the summary); ADR 0028 (a reply that waits for approval is no error)
 
 ## Context
 
@@ -50,6 +50,17 @@ hidden.
    Such an argument is still listed in the details, by its name. It is
    stored as a fifth element of a field's row; a request stored before
    this has none, and is treated as not restated, so it gets the notice.
+7. **Waiting for the person is not an error.** An `execute` reply
+   whose gated call is still waiting was marked as a failed tool call,
+   with its text under `error`; a runtime showed the agent "Error: …",
+   and an agent could repeat that to the person. It is now an ordinary
+   reply: `status` stays `approval_pending`, and what happens next is
+   under `waiting`. Approvals being unavailable is still an error.
+   (Amends ADR 0028.)
+8. **A stored request carries no test tag.** The stub model's scripts
+   stored requests tagged for its own use (`[agent:quiet] …`), and the
+   person read the tag on the approval. The stub now knows its stored
+   requests by their words.
 
 ## Consequences
 

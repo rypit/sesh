@@ -128,7 +128,7 @@ pub(crate) fn task_stack() {
     );
     let full = stack.sesh_ok(&["task", "list", "sam", "--full"]);
     assert!(
-        full.contains("Crossings") && full.contains("[agent:task-work]"),
+        full.contains("Crossings") && full.contains("Compare the three crossings."),
         "{full}"
     );
 

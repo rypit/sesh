@@ -160,11 +160,25 @@ const REMEMBER_ME: &str = "async () => [await memory.remember({ fact: \"Is veget
 const REMEMBER: &str =
     "async () => await memory.remember({ fact: \"The spare key is under the blue flowerpot\" })";
 // specs/022: the agent proposes a schedule in a chat; the gateway later
-// starts a run whose request carries its own step tag.
-const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"[agent:brief] Tell me today's first three sailings.\", trigger: { at: \"07:00\" } })";
-const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"[agent:quiet] Tell me if anything changed at the harbour.\", trigger: { every_minutes: 240 } })";
-const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", request: \"[agent:whoami] Say who you are.\", trigger: { every_minutes: 240 } })";
-const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"[agent:search] Tell me what changed at the pier.\", trigger: { watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 } })";
+// starts a run with the stored request. A stored request is what a
+// person reads on the approval, so it carries no tag: the stub knows
+// its own requests by their words (`STORED`).
+/// What the stub says when a call waits for the person's approval.
+const PENDING: &str = "I've asked for your approval. Nothing happens until you decide.";
+/// The requests the stub's scripts store, and the step each plays.
+const STORED: &[(&str, &str)] = &[
+    ("Tell me today's first three sailings.", "brief"),
+    ("Tell me if anything changed at the harbour.", "quiet"),
+    ("Say who you are.", "whoami"),
+    ("Tell me what changed at the pier.", "search"),
+    ("Compare the three crossings.", "task-work"),
+    ("Book the cheapest crossing.", "task-gated"),
+    ("Open my bank account page.", "task-login"),
+];
+const SCHEDULE: &str = "async () => await schedule.propose({ title: \"Ferry sailings\", request: \"Tell me today's first three sailings.\", trigger: { at: \"07:00\" } })";
+const SCHEDULE_QUIET: &str = "async () => await schedule.propose({ title: \"Harbour watch\", request: \"Tell me if anything changed at the harbour.\", trigger: { every_minutes: 240 } })";
+const SCHEDULE_WHOAMI: &str = "async () => await schedule.propose({ title: \"Roll call\", request: \"Say who you are.\", trigger: { every_minutes: 240 } })";
+const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier notice\", request: \"Tell me what changed at the pier.\", trigger: { watch: \"http://fake-news.test:8000/pier\", every_minutes: 30 } })";
 /// A scheduled run that uses three connectors, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
 /// read still comes back while the approval waits.
@@ -173,8 +187,8 @@ const NOTHING: &str = "async () => await schedule.nothing({})";
 // specs/023: the agent starts a background task in a chat; the gateway
 // then asks it to work the task in pieces. Each stored request names
 // the step its pieces play.
-const TASK_START: &str = "async () => await task.start({ title: \"Crossings\", request: \"[agent:task-work] Compare the three crossings.\" })";
-const TASK_START_GATED: &str = "async () => await task.start({ title: \"Booking\", request: \"[agent:task-gated] Book the cheapest crossing.\" })";
+const TASK_START: &str = "async () => await task.start({ title: \"Crossings\", request: \"Compare the three crossings.\" })";
+const TASK_START_GATED: &str = "async () => await task.start({ title: \"Booking\", request: \"Book the cheapest crossing.\" })";
 const TASKS: &str = "async () => await task.status({})";
 /// A task's pieces: two that read and say there is more, then the last.
 const TASK_WORK: [&str; 3] = [
@@ -192,7 +206,7 @@ const TASK_GATED: [&str; 2] = [
 /// A task that needs a site login nobody stored (specs/023 R6): it tries
 /// the login until the gateway has run it with the person's approval,
 /// then reads the account page.
-const TASK_START_LOGIN: &str = "async () => await task.start({ title: \"Statement\", request: \"[agent:task-login] Open my bank account page.\" })";
+const TASK_START_LOGIN: &str = "async () => await task.start({ title: \"Statement\", request: \"Open my bank account page.\" })";
 const TASK_LOGIN: [&str; 2] = [
     "async () => { await browser.open({ url: \"http://fake-bank.test:8000/login\" }); try { return await browser.login({ site: \"fake-bank.test\" }); } catch (e) { return String(e); } }",
     "async () => { const p = await browser.open({ url: \"http://fake-bank.test:8000/account\" }); return p.title; }",
@@ -493,6 +507,12 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         .split("[agent:")
         .nth(1)
         .and_then(|r| r.split(']').next())
+        .or_else(|| {
+            STORED
+                .iter()
+                .find(|(words, _)| text.contains(words))
+                .map(|s| s.1)
+        })
     else {
         // An eval task plays its own script; any other untagged request
         // from the runtime gets an answer, never a loop of tool calls.
@@ -540,6 +560,11 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             | "task-login-start" | "task-login" => "Task",
             _ => "Result",
         };
+        // A call that waits for the person: said as a model would, in
+        // a sentence, never as the gateway's reply spelled out.
+        if r.contains("approval_pending") {
+            return Some(say(&format!("{label}: {PENDING}")));
+        }
         let r: String = r.chars().take(1500).collect();
         return Some(say(&format!("{label}: {r}")));
     }
@@ -1513,10 +1538,24 @@ mod tests {
                 .to_string()
         };
         assert_eq!(code("[agent:task] compare them"), TASK_START);
-        assert!(TASK_START.contains("[agent:task-work]"));
-        assert!(TASK_START_GATED.contains("[agent:task-gated]"));
+        // A stored request is plain words: a person reads it.
+        for stored in [
+            TASK_START,
+            TASK_START_GATED,
+            TASK_START_LOGIN,
+            SCHEDULE,
+            SCHEDULE_QUIET,
+            SCHEDULE_WHOAMI,
+            SCHEDULE_WATCH,
+        ] {
+            assert!(!stored.contains("[agent:"), "{stored}");
+            assert!(
+                STORED.iter().any(|(words, _)| stored.contains(words)),
+                "{stored}"
+            );
+        }
         assert_eq!(code("[agent:tasks] how is it going?"), TASKS);
-        let request = "[agent:task-work] Compare the three crossings.";
+        let request = "Compare the three crossings.";
         assert_eq!(code(request), TASK_WORK[0]);
         let one =
             format!("{request}\n\n--- record ---\n- search.web: ok: x\n- task.checkpoint: ok: y\n");
@@ -1527,7 +1566,7 @@ mod tests {
             !TASK_WORK[2].contains("checkpoint"),
             "the last piece ends the task"
         );
-        let gated = "[agent:task-gated] Book the cheapest crossing.";
+        let gated = "Book the cheapest crossing.";
         assert_eq!(code(gated), TASK_GATED[0]);
         let waiting = format!("{gated}\n- testgate.act: pending: request abc\n");
         assert_eq!(code(&waiting), TASK_GATED[0]);
@@ -1539,7 +1578,7 @@ mod tests {
             code("[agent:task-login-start] my statement"),
             TASK_START_LOGIN
         );
-        let login = "[agent:task-login] Open my bank account page.";
+        let login = "Open my bank account page.";
         assert_eq!(code(login), TASK_LOGIN[0]);
         let stored = format!(
             "{login}\n- browser.login: refused: no login\n- sesh.login_stored: ok: fake-bank.test\n"
@@ -1564,14 +1603,14 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        // In a chat, the agent proposes; the request it stores is tagged.
+        // In a chat, the agent proposes; the request it stores is plain.
         let propose = code(json!([{"role": "user", "content": "[agent:schedule] every morning"}]));
         assert_eq!(propose, SCHEDULE);
-        assert!(propose.contains("[agent:brief]"));
+        assert!(!propose.contains("[agent:"));
         // The run: three connectors, one of them gated.
         let run = code(json!([
             {"role": "system", "content": "This is a scheduled request"},
-            {"role": "user", "content": "[agent:brief] Tell me today's first three sailings."}]));
+            {"role": "user", "content": "Tell me today's first three sailings."}]));
         assert_eq!(run, BRIEF);
         assert!(
             run.contains("search.web")
@@ -1769,7 +1808,7 @@ mod tests {
         let call = message(&r, true, Some("agent")).0["tool_calls"][0]["function"]["arguments"]
             .to_string();
         assert!(
-            call.contains("Roll call") && call.contains("[agent:whoami]"),
+            call.contains("Roll call") && call.contains("Say who you are."),
             "{call}"
         );
         // No block: it says so, and never guesses.

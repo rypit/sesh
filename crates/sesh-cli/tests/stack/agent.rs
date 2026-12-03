@@ -569,7 +569,7 @@ pub(crate) fn agent_stack() {
     );
     let notes = stack.notifications().len();
     let a = webui_chat(&sam, RT_AGENT, "[agent:send] tell the utility");
-    assert!(a.contains("approval_pending"), "US2: {a}");
+    assert!(a.contains("asked for your approval"), "US2: {a}");
     assert_eq!(
         stack.notifications().len(),
         notes + 1,
