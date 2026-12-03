@@ -318,9 +318,44 @@ pub(crate) fn task_stack() {
         rows()
     );
 
+    // specs/033 US1: in a chat turn, a login nobody stored gets the
+    // gateway's card in the reply. The agent is told of a card and
+    // never its address; without the card's secret it shows nothing.
+    let sam_id = stack.webui_id("sam");
+    let asked = super::agent::relay_stream(&stack, RT_AGENT, &sam_id, "[agent:login] my bank");
+    let cards = super::memory::embeds_in(&asked, "/credential-card/");
+    assert_eq!(cards.len(), 1, "one card: {asked}");
+    let (card, card_secret) = cards[0].split_once('#').unwrap();
+    let (s, v) = call(
+        "POST",
+        &format!("{card}/state"),
+        None,
+        Some(json!({"secret": card_secret})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let words = v["html"].as_str().unwrap_or_default();
+    assert!(
+        words.contains("Add your login for <bdi>fake-bank.test</bdi>?")
+            && !words.contains("value="),
+        "{words}"
+    );
+    let (s, _) = call(
+        "POST",
+        card,
+        None,
+        Some(json!({"secret": "wrong", "username": "x", "password": "y", "totp": ""})),
+    );
+    assert_eq!(s, 403, "a card without its secret stores nothing");
+    assert_eq!(
+        stack.sql("SELECT count(*) FROM audit WHERE reason LIKE '%credential-card%'"),
+        "0",
+        "no card's address is in the audit log"
+    );
+
     // FR-016: a task that needs a site login nobody stored. It waits; a
-    // card in the chat opens the gateway's own one-time form; once the
-    // login is stored the task carries on, and the agent never sees it.
+    // card in the chat shows the gateway's own one-time form (specs/033);
+    // once the login is saved the task carries on, and the agent never
+    // sees it.
     let notes = stack.notifications().len();
     webui_chat(sam, RT_AGENT, "[agent:task-login-start] my bank page");
     wait_until(180, "the task waits for a login", || {
@@ -354,7 +389,8 @@ pub(crate) fn task_stack() {
             .any(|n| n.to_string().contains("fake-bank")),
         "no site name in a notification"
     );
-    // The card's button, as its script does it: sam's grant, the task.
+    // The card, as its script does it: sam's grant and the task give the
+    // form, which is shown and saved in the card itself.
     let (path, grant_secret) = frame.split_once('#').unwrap();
     let mut parts = path.rsplit('/');
     let (task_id, grant) = (parts.next().unwrap(), parts.next().unwrap());
@@ -363,20 +399,35 @@ pub(crate) fn task_stack() {
         "POST",
         &format!("http://127.0.0.1:7002/schedules/{grant}/act"),
         None,
-        Some(json!({"secret": grant_secret, "task": task_id, "action": "login_form"})),
+        Some(json!({"secret": grant_secret, "task": task_id, "action": "login_card"})),
     );
     assert_eq!(s, 200, "{v}");
-    let link = v["url"].as_str().unwrap().to_string();
-    // Sam types the login on the gateway's own form.
-    let (form, form_secret) = link.split_once('#').unwrap();
-    let login = json!({"username": "ana@example.org", "password": "hunter2-x", "totp": ""});
+    let form = format!("http://127.0.0.1:7002{}", v["card"].as_str().unwrap());
+    let form_secret = v["secret"].as_str().unwrap().to_string();
+    let (s, shown) = call(
+        "POST",
+        &format!("{form}/state"),
+        None,
+        Some(json!({"secret": form_secret, "task": true})),
+    );
+    assert_eq!(s, 200, "{shown}");
+    let words = shown["html"].as_str().unwrap_or_default();
+    assert!(
+        words.contains("a task is waiting")
+            && words.contains("fake-bank.test")
+            && !words.contains("Statement"),
+        "{words}"
+    );
+    // Sam types the login in the card.
     let (s, b) = call(
         "POST",
-        form,
+        &form,
         None,
-        Some(json!({"secret": form_secret, "value": login.to_string()})),
+        Some(json!({"secret": form_secret, "task": true,
+            "username": "ana@example.org", "password": "hunter2-x", "totp": ""})),
     );
     assert_eq!(s, 200, "{b}");
+    assert!(!b.to_string().contains("hunter2-x"), "{b}");
     // Stored: the task carries on. A first login to a site still asks.
     wait_until(180, "the login asks sam, the first time", || {
         !tasks_in(&stack, "sam", "waiting (approval)").is_empty()

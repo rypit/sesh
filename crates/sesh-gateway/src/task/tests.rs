@@ -1029,7 +1029,7 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     };
     assert_eq!(
         said,
-        "**sesh** · Crossings\n\nThis task needs a login for fake-bank.test that isn't stored yet. Add it with the button below; the task carries on once it is stored. Your agent never sees it."
+        "**sesh** · Crossings\n\nThis task needs a login for fake-bank.test that isn't stored yet. Add it on the card in this message; the task carries on once it is stored. Your agent never sees it."
     );
     let (path, secret) = frame.split_once('#').expect("a frame with its grant");
     let mut parts = path.rsplit('/');
@@ -1047,8 +1047,8 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     // Waiting: no further piece.
     assert_eq!(tick(&w.gw, now()).await.pieces, 0);
 
-    // The frame holds nothing itself; its button asks for a one-time form
-    // with the person's own grant. The site comes from the task alone.
+    // The frame holds nothing itself; the schedules page's button asks for
+    // a one-time form with the person's own grant. The site comes from the task alone.
     let url = serve_pages(&w).await;
     let http = reqwest::Client::new();
     let html = http
@@ -1116,9 +1116,60 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
         "{e:?}"
     );
 
-    // Once the login is stored, the task is resumed and told so.
-    let key = sesh_core::credential_key("browser", &f.name);
-    w.gw.secrets.put(&key, "{}").await.unwrap();
+    // specs/033: the card shows the form itself. It asks with the same
+    // grant; the site is the task's, and another person gets nothing.
+    let card = |g: String, s: String| {
+        let r = http
+            .post(format!("{url}/schedules/{g}/act"))
+            .json(&json!({"secret": s, "task": id, "action": "login_card", "site": "evil.example"}))
+            .send();
+        async move {
+            let r = r.await.unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (bens, bens_secret) = w.gw.schedules.grant("ben", now()).await.unwrap();
+    assert_eq!(card(bens, bens_secret).await.0, 404, "not ben's task");
+    let (s, v) = card(grant.to_string(), secret.to_string()).await;
+    assert_eq!(s, 200, "{v}");
+    let (at, card_secret) = (v["card"].as_str().unwrap(), v["secret"].as_str().unwrap());
+    assert!(at.starts_with("/credential-card/"), "{at}");
+    let shown: Value = http
+        .post(format!("{url}{at}/state"))
+        .json(&json!({"secret": card_secret, "task": true}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let words = shown["html"].as_str().unwrap();
+    assert!(
+        words.contains("a task is waiting")
+            && words.contains("<bdi>fake-bank.test</bdi>")
+            && words.contains("Cancel the task")
+            && !words.contains("Crossings")
+            && !words.contains("evil"),
+        "{words}"
+    );
+
+    // Once the login is saved on the card, the task is resumed and told so.
+    let saved = http
+        .post(format!("{url}{at}"))
+        .json(&json!({"secret": card_secret, "task": true, "username": "ana", "password": "hunter2-x", "totp": ""}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    let said = saved.text().await.unwrap();
+    assert!(
+        said.contains("The task carries on by itself") && !said.contains("hunter2-x"),
+        "{said}"
+    );
+    assert!(!format!("{:?}", w.gw.audit.entries()).contains("hunter2-x"));
     w.runtime.lock().unwrap().reply = "Statement filed.".into();
     let out = tick(&w.gw, now()).await;
     assert_eq!((out.pieces, out.posted), (1, 1), "{out:?}");

@@ -272,10 +272,23 @@ notification. A result's status line comes from the steps alone
 `connectors::CONFIRMS` with whether its reply confirms it
 (`every_change_says_whether_its_reply_confirms_it`); a new change is
 added there. A task waits for an approval or for a site login that
-isn't stored (`browser::missing_login`); a login is typed only on the
-gateway's own one-time form, which a card in the chat opens in a new
-tab, never in a frame. `sesh task list|cancel <owner>` is the operator's side;
+isn't stored (`browser::missing_login`); its message carries a card
+where the login is typed (feature 033). `sesh task list|cancel <owner>` is the operator's side;
 `STUB_SCRIPT=agent` plays a task's pieces, and `task_stack` tests it.
+Credential cards (feature 033, ADR 0039): only the gateway puts up a
+card for a missing secret, and only for a call refused in the owner's
+chat turn (`turns.wants_card`, `note_card`; the relay adds them, at
+most `turns::CARDS_MAX` a reply). The agent is told its owner is being
+asked, never a card's address. A website login is typed in the card
+(`pages/credential_card.rs`, `/credential-card/{id}`), the face of a
+one-time form lasting `credential_card::CARD_SECS`, and stored only by
+`approve::fill`, which audits first and never a value. Google's card
+(`/google-card/{id}`) types nothing: its button opens the consent link
+in a new tab. A key the install shares is the operator's; no card sets
+one. Every word on a card is the gateway's except a validated host
+name: never put a task's title or any agent's text on one. A new kind
+of card is code there and a row in `pages::framed_page`. sesh's words
+never say a card is "below": Open WebUI draws it above the text.
 Identity and the profile (feature 024, ADR 0031): an agent's `name` is
 its id; its display name (`Agent::shown()`, `sesh` by default) is only
 shown, and nothing looks an agent up by it. The identity block comes

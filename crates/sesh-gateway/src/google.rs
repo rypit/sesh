@@ -175,6 +175,28 @@ impl Google {
         (id, secret)
     }
 
+    /// What consent link `id` is now, for the card that shows it
+    /// (specs/033 US2), if `secret` is its secret: its owner, whether
+    /// it was used, and the seconds it can still be used for.
+    pub fn consent(&self, id: &str, secret: &str) -> Option<(String, bool, u64)> {
+        let c = self.consents.locked();
+        let x = c.get(id)?;
+        if !ct_eq(&sha256_hex(secret), &x.secret_sha256) {
+            return None;
+        }
+        let now = Instant::now();
+        let left = x.link_until.saturating_duration_since(now).as_secs();
+        if left == 0 && x.state_until.is_none_or(|u| u <= now) && !x.used {
+            return None;
+        }
+        Some((x.owner.clone(), x.used, left))
+    }
+
+    /// Whether the install's Google client id and secret are stored.
+    pub async fn set_up(&self, secrets: &SecretStore) -> bool {
+        client_creds(secrets).await.is_ok()
+    }
+
     /// Uses the link once; returns Google's authorization URL to send the
     /// person to.
     pub async fn start(

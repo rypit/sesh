@@ -1761,11 +1761,9 @@ async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes
     let out = tick(&w.gw, s.ends_at - 6 * 86_400).await;
     assert_eq!(out.offered, 1);
     let t = threads(&w, "id-ana");
-    assert!(
-        t[0].1
-            .iter()
-            .any(|m| m.contains("To keep it, open your schedules below and choose Extend"))
-    );
+    assert!(t[0].1.iter().any(|m| m.contains(
+        "To keep it, open your schedules from the link in this message and choose Extend"
+    )));
     let offer =
         w.gw.notifier
             .sent()

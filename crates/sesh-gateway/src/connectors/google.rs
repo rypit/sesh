@@ -157,19 +157,41 @@ fn strip_tags(h: &str) -> String {
     out
 }
 
-async fn need(gw: &Gateway, scope: &Scope, which: &str) -> Result<(), String> {
-    match gw.google.permits(&gw.secrets, &scope.owner, which).await {
-        Ok(true) => Ok(()),
+async fn need(gw: &Gateway, scope: &Scope, agent: &str, which: &str) -> Result<(), String> {
+    let why = match gw.google.permits(&gw.secrets, &scope.owner, which).await {
+        Ok(true) => return Ok(()),
         Ok(false) => {
             // Not connected at all reads better than "not permitted".
             match gw.google.status(&gw.secrets, &scope.owner).await.as_deref() {
-                Ok("connected") => Err(GErr::NotPermitted.message()),
-                Ok("revoked") => Err(GErr::Revoked.message()),
-                _ => Err(GErr::NotConnected.message()),
+                Ok("connected") => return Err(GErr::NotPermitted.message()),
+                Ok("revoked") => GErr::Revoked.message(),
+                _ => GErr::NotConnected.message(),
             }
         }
-        Err(e) => Err(e.message()),
+        Err(e) => return Err(e.message()),
+    };
+    // specs/033 US2: in a chat with the person, the gateway puts a card
+    // in the reply where they connect Google; one card a reply.
+    if gw.turns.has_card(agent, CARD) {
+        return Err(asked_in_chat(&why));
     }
+    if gw.turns.wants_card(agent, CARD) {
+        let card = crate::pages::google_card(gw, &scope.owner);
+        gw.turns.note_card(agent, CARD, &card);
+        return Err(asked_in_chat(&why));
+    }
+    Err(why)
+}
+
+/// What a turn's Google card is noted as.
+const CARD: &str = "google";
+
+/// What the agent is told when its owner has been shown the card that
+/// connects Google: nothing of the card, and what to do now.
+fn asked_in_chat(why: &str) -> String {
+    format!(
+        "{why}; your owner is being shown a card in this reply to connect it. Finish this reply now, without Google, and tell them to connect it on the card in this reply and then ask again."
+    )
 }
 
 /// Runs one mail, calendar or contacts method on the scope owner's account.
@@ -239,7 +261,7 @@ impl Ctx<'_> {
 async fn mail_search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let gmail = c.gmail();
     let gw = c.gw;
-    need(c.gw, c.scope, SCOPES[0]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[0]).await?;
     let limit = args["limit"]
         .as_u64()
         .unwrap_or(10)
@@ -289,7 +311,7 @@ async fn mail_read(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let gw = c.gw;
     let scope = c.scope;
     let agent = c.agent;
-    need(c.gw, c.scope, SCOPES[0]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[0]).await?;
     let id = args["id"].as_str().unwrap_or("");
     let m = c
         .api(
@@ -333,7 +355,7 @@ async fn mail_read(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// `mail.draft` and `mail.send`: one message to single addresses.
 async fn mail_compose(c: &Ctx<'_>, method: &str, args: &Value) -> Result<Value, String> {
     let gmail = c.gmail();
-    need(c.gw, c.scope, SCOPES[1]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[1]).await?;
     let (to, cc) = (list(args, "to"), list(args, "cc"));
     if to.is_empty() || !to.iter().chain(&cc).all(|e| valid_email(e)) {
         return Err("every recipient must be one email address".into());
@@ -371,7 +393,7 @@ async fn mail_compose(c: &Ctx<'_>, method: &str, args: &Value) -> Result<Value, 
 /// `calendar.list`: events in the primary calendar.
 async fn calendar_list(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let up = &c.gw.settings.upstreams;
-    need(c.gw, c.scope, SCOPES[2]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[2]).await?;
     let mut q = vec![
         ("singleEvents", "true".into()),
         ("orderBy", "startTime".into()),
@@ -413,7 +435,7 @@ async fn calendar_list(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// `calendar.create`: one event, its guests invited.
 async fn calendar_create(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let up = &c.gw.settings.upstreams;
-    need(c.gw, c.scope, SCOPES[2]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[2]).await?;
     let guests = list(args, "guests");
     if !guests.iter().all(|e| valid_email(e)) {
         return Err("every guest must be one email address".into());
@@ -438,7 +460,7 @@ async fn calendar_create(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
 /// `contacts.search`: names and email addresses.
 async fn contacts_search(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     let up = &c.gw.settings.upstreams;
-    need(c.gw, c.scope, SCOPES[3]).await?;
+    need(c.gw, c.scope, c.agent, SCOPES[3]).await?;
     let r = c
         .api(
             "GET",
@@ -572,6 +594,29 @@ impl super::Connector for Google {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_missing_connection_gets_one_card_only_in_the_owners_chat_turn() {
+        // specs/033 US2, FR-001 and FR-004.
+        let gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        let ana = crate::schedule::tests::scope("ana");
+        let why = need(&gw, &ana, "anabot", SCOPES[0]).await.unwrap_err();
+        assert!(!why.contains("card"), "nobody is there to see one: {why}");
+        assert!(gw.turns.take_cards("anabot").is_empty());
+        let _turn = gw.turns.begin("anabot", None);
+        let why = need(&gw, &ana, "anabot", SCOPES[0]).await.unwrap_err();
+        assert!(
+            why.contains("a card in this reply") && !why.contains("/google-card/"),
+            "the agent is told of a card, never its address: {why}"
+        );
+        let _ = need(&gw, &ana, "anabot", SCOPES[2]).await;
+        let cards = gw.turns.take_cards("anabot");
+        assert_eq!(cards.len(), 1, "one card a reply: {cards:?}");
+        assert!(cards[0].contains("/google-card/") && cards[0].contains('#'));
+    }
 
     #[test]
     fn bodies_and_attachments_are_found() {

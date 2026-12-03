@@ -564,7 +564,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         // specs/033: a login that isn't stored: the gateway's card asks.
         if step == "login" && r.contains("no login is stored") {
             return Some(say(
-                "I need your login for that site. Add it on the card here, then ask me again.",
+                "I need your login for that site. Add it on the card in this reply, then ask me again.",
             ));
         }
         // specs/031: the card says it; the reply holds no memory.

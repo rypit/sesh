@@ -289,11 +289,16 @@ and the audit log.
   waits, the request is a card in its chat, and the gateway resumes the
   task once the person decides or the request expires.
 - When a piece tries a site login that isn't stored, the task waits
-  too. A card in its chat carries only the person's page grant; its
-  button has the gateway make a one-time login form for that task's
-  site and opens it in a new tab. The login is typed on the gateway's
-  own page, never inside Open WebUI's, and the task resumes once the
-  gateway has stored it.
+  too. A card in its chat carries only the person's page grant; with
+  it the card asks the gateway for a one-time login form for that
+  task's site and shows it. The login is typed in the card (ADR 0039),
+  goes to the gateway alone, and the task resumes once the gateway has
+  stored it.
+- In a chat turn, a call refused for a missing secret gets a card in
+  the reply, added by the gateway and never by the agent: a website
+  login is typed in it, and Google is connected from one whose button
+  opens Google's consent page in a new tab. A key the install shares
+  stays the operator's.
 - A result is posted into the task's chat under a status line the
   gateway writes from its steps, never from the agent's reply: nothing
   changed, prepared, submitted or confirmed. "Confirmed" is said only

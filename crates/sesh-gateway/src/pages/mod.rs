@@ -38,8 +38,11 @@ mod tasks;
 
 use admin::*;
 use approve::*;
-pub use credential_card::login_card;
-use credential_card::{credential_card, credential_card_save, credential_card_state};
+use credential_card::{
+    credential_card, credential_card_save, credential_card_state, google_card_page,
+    google_card_state, task_login_frame,
+};
+pub use credential_card::{google_card, login_card};
 use credentials::*;
 use feeds::*;
 use google::*;
@@ -83,6 +86,8 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             get(credential_card).post(credential_card_save),
         )
         .route("/credential-card/{id}/state", post(credential_card_state))
+        .route("/google-card/{id}", get(google_card_page))
+        .route("/google-card/{id}/state", post(google_card_state))
         .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
@@ -126,10 +131,12 @@ pub(crate) fn framed_page(path: &str) -> bool {
         .strip_prefix("/live/")
         .is_some_and(|id| !id.is_empty() && !id.contains('/'));
     live_view
-        || ["/memory-card/", "/credential-card/"].iter().any(|p| {
-            path.strip_prefix(p)
-                .is_some_and(|g| !g.is_empty() && !g.contains('/'))
-        })
+        || ["/memory-card/", "/credential-card/", "/google-card/"]
+            .iter()
+            .any(|p| {
+                path.strip_prefix(p)
+                    .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+            })
         || ["/card/", "/frame/", "/note/", "/task-login/"]
             .iter()
             .any(|p| path.starts_with(p))
@@ -1552,6 +1559,8 @@ mod tests {
         // specs/031 FR-003, US3 scenario 3.
         assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
         assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
+        assert!(framed_page("/credential-card/f1") && framed_page("/google-card/c1"));
+        assert!(!framed_page("/credential-card/f1/state") && !framed_page("/google/start/c1"));
         assert!(framed_page("/memory-card/g"));
         for own in [
             "/approve/x",

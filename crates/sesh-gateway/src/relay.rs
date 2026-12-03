@@ -410,7 +410,7 @@ fn started_line(titles: &[String]) -> Option<String> {
     }
     let names: Vec<String> = titles.iter().map(|t| plain_title(t)).collect();
     Some(format!(
-        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; open your schedules below to follow or cancel it.*",
+        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*",
         names.join("; ")
     ))
 }
@@ -1346,7 +1346,7 @@ mod tests {
                 )
                 .send()
         };
-        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; open your schedules below to follow or cancel it.*";
+        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*";
 
         // Streamed: the line is the last text, before the end marker,
         // with the way in to the person's page as an embed.

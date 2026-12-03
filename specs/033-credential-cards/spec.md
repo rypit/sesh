@@ -4,9 +4,9 @@
 
 **Created**: 2026-12-03
 
-**Status**: Draft
+**Status**: Built
 
-**Input**: User description: "We need credential cards!" Decided in conversation on 2026-12-03: a card for anything that goes into the secret store; the secret is typed in the card, in the chat. Open: who may set a key the whole install shares (see Assumptions).
+**Input**: User description: "We need credential cards!" Decided in conversation on 2026-12-03: a card for anything that goes into the secret store; the secret is typed in the card, in the chat. A key the whole install shares stays the operator's (mock-ups approved 2026-12-03).
 
 **Numbering**: `main` holds up to `specs/032`, ADR 0038 and schema step 9 (checked 2026-12-03, no open pull requests). This feature is `specs/033`; its ADR is 0039.
 
@@ -43,8 +43,8 @@ install's Open WebUI. On that footing the secret is typed in the card.
 ### User Story 1 - Give my agent a website login when it asks (Priority: P1)
 
 The person asks their agent to check something behind a login. No
-login is stored for that site. Under the reply a card appears: "max
-needs your login for example.com", with fields for the name, the
+login is stored for that site. In the reply a card appears: "Add your
+login for example.com?", with fields for the name, the
 password and an optional one-time-code key, and Save. They fill it in
 and say "try again"; the agent logs in.
 
@@ -99,21 +99,21 @@ for that person; after consent the same call works.
 
 ### User Story 3 - A key the whole install shares (Priority: P2)
 
-A connector needs a key that belongs to the install, not to a person,
-and it is missing. The card says what is missing in plain words.
+Google's app id and secret belong to the install, not to a person.
+When they are missing, the Google card says so in plain words and
+names the operator's command.
 
 **Why this priority**: rare; no shipped connector needs one today, and
 Google's app id and secret are set once.
 
-**Independent Test**: a turn that calls a connector whose install-wide
-key is missing carries a card naming the connector; what the card
-offers follows the decision under Assumptions.
+**Independent Test**: with no Google app id and secret stored, the
+Google card says Google isn't set up, with no field and no button.
 
 **Acceptance Scenarios**:
 
-1. **Given** a connector whose key is missing, **When** the agent calls
-   it in the person's chat turn, **Then** the reply carries a card
-   saying that connector isn't set up.
+1. **Given** no Google app id and secret, **When** the agent calls a
+   Google connector in the person's chat turn, **Then** the card says
+   Google isn't set up on this sesh and whom to ask.
 
 ### User Story 4 - A card can't be used to take a secret (Priority: P1)
 
@@ -232,9 +232,15 @@ chat at all.
 - **What remains exposed**: a frame shows no address bar, so a person
   can't check where a card comes from. They rely on the chat showing
   only sesh's frames.
-- **Open, to decide**: for a key the whole install shares, the card
-  either only tells the person to ask the operator (the default here),
-  or lets any person set it.
+- **A key the whole install shares is the operator's.** The card says
+  what is missing and names the command; nobody sets it from a chat.
+  Today that is only Google's app id and secret, shown on the Google
+  card. A connector's own key gets no card of its own yet: no shipped
+  connector needs one.
+- **A card is in the reply, not under it.** Open WebUI draws a card
+  above the reply's text, so sesh's words never say "below".
+- **A long task's card doesn't show the task's title**: it is the
+  agent's text.
 - **The person says "try again"** after saving in a chat. The agent
   isn't woken; a long task goes on by itself, as now.
 - **The operator's commands stay** (`sesh browser login`, `sesh google
