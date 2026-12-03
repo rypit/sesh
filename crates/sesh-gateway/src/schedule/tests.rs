@@ -1512,7 +1512,9 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
         .to_str()
         .unwrap()
         .to_string();
-    assert!(!csp.contains("frame-ancestors"), "{csp}");
+    // The frame sits in the chat; with no Open WebUI address known
+    // here, nobody may frame it (specs/031).
+    assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
     assert!(
         frame
             .text()

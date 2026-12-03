@@ -151,6 +151,11 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   subscribe in the ntfy app as `u-<user>`, with `NTFY_PASSWORD_<USER>`
   from `secrets.env`. See
   [004's quickstart](specs/004-secrets-approvals/quickstart.md).
+- **Cards in the chat:** sesh's cards (an approval, the live browser
+  window) are shown only inside your Open WebUI. `sesh up` expects it on
+  the same host as `approvals_base_url`. If you open Open WebUI at
+  another address, list it in `sesh.toml`, or the cards stay empty:
+  `[gateway]` `webui_origins = ["https://chat.example.net"]`.
 
 `sesh eval` runs a fixed set of tasks against a model through its alias.
 Each run uses its own short-lived gateway with fake resources, so it

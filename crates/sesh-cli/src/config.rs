@@ -96,6 +96,37 @@ fn default_ntfy_upstream() -> String {
 }
 
 /// Whether a URL's host is this machine (a phone can't open it).
+impl Config {
+    /// The addresses people open Open WebUI at: what `sesh.toml` says,
+    /// or else the host the approval links use, on Open WebUI's port or
+    /// with none (on this machine alone, both of its loopback names).
+    pub fn webui_origins(&self) -> Vec<String> {
+        if !self.gateway.webui_origins.is_empty() {
+            return self.gateway.webui_origins.clone();
+        }
+        let url = self.gateway.approvals_base_url.trim();
+        let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or_default()),
+            None => authority.split(':').next().unwrap_or_default().to_string(),
+        };
+        let port = self.ports.webui;
+        if is_loopback_url(url) {
+            vec![
+                format!("http://127.0.0.1:{port}"),
+                format!("http://localhost:{port}"),
+            ]
+        } else {
+            // Served on its own port, or as the host's default site.
+            vec![
+                format!("{scheme}://{host}:{port}"),
+                format!("{scheme}://{host}"),
+            ]
+        }
+    }
+}
+
 pub fn is_loopback_url(url: &str) -> bool {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -448,6 +479,29 @@ base_url = "http://192.168.1.20:11434/v1"
 [aliases]
 agent-main = "qwen3"
 "#;
+
+    #[test]
+    fn open_webuis_addresses_follow_the_approval_links_unless_said() {
+        // specs/031 FR-003.
+        let mut c = Config::parse(GOOD).unwrap();
+        assert_eq!(
+            c.webui_origins(),
+            ["http://127.0.0.1:3000", "http://localhost:3000"]
+        );
+        c.ports.webui = 8080;
+        c.gateway.approvals_base_url = "https://box.tail1.ts.net:7002/".into();
+        assert_eq!(
+            c.webui_origins(),
+            ["https://box.tail1.ts.net:8080", "https://box.tail1.ts.net"]
+        );
+        c.gateway.approvals_base_url = "http://[fd7a::1]:7002".into();
+        assert_eq!(
+            c.webui_origins(),
+            ["http://[fd7a::1]:8080", "http://[fd7a::1]"]
+        );
+        c.gateway.webui_origins = vec!["https://chat.example.net".into()];
+        assert_eq!(c.webui_origins(), ["https://chat.example.net"]);
+    }
 
     #[test]
     fn parses_with_defaults() {

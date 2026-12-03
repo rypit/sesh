@@ -185,9 +185,13 @@ services:
       USER_PERMISSIONS_FEATURES_API_KEYS: "True"
       ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS: "True"
       API_KEYS_ALLOWED_ENDPOINTS: /api/v1/chats,/api/v1/files
-      # A reply loads images, media and frames only from Open WebUI and the
-      # gateway's live window (specs/018 R5); `sesh up` computes it.
+      # A reply loads images and media only from Open WebUI, and frames
+      # only from the gateway's pages; a script reaches only Open WebUI
+      # (specs/018 R5, specs/031); `sesh up` computes it.
       CONTENT_SECURITY_POLICY: ${SESH_WEBUI_CSP:?run sesh up}
+      # Inside every page Open WebUI previews from a reply or a file: it
+      # loads, sends and opens nothing (`webui::IFRAME_POLICY`).
+      IFRAME_CSP: "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; img-src data: blob:; media-src data: blob:; font-src data:"
       # Model sources: the alias router (it lists only aliases) and, added
       # by the generated overlay, each agent runtime (specs/009).
       ENABLE_OLLAMA_API: "False"

@@ -88,9 +88,67 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
+            who_may_frame,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            gw.clone(),
             refuse_agent_tokens,
         ))
         .with_state(gw)
+}
+
+/// The pages the chat shows in a frame (specs/031 FR-003): the approval
+/// card, the small frames under the gateway's posts, a task's login
+/// card and the live browser view. Everything else on this listener is
+/// a page of its own.
+pub(crate) fn framed_page(path: &str) -> bool {
+    let live_view = path
+        .strip_prefix("/live/")
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    live_view
+        || ["/card/", "/frame/", "/note/", "/task-login/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
+/// Says, on every page of this listener, who may show it in a frame: a
+/// framed page names the household's Open WebUI and nobody else, and
+/// any other page refuses every frame. A page sets no such rule itself,
+/// so there is one place to get it right.
+async fn who_may_frame(State(gw): State<Arc<Gateway>>, req: Request, next: Next) -> Response {
+    use axum::http::{HeaderValue, header};
+    let framed = framed_page(req.uri().path());
+    let mut resp = next.run(req).await;
+    // A reply with no policy of its own (an error, a JSON answer) gets
+    // the rule alone.
+    let policy = resp
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let mut kept: Vec<String> = policy
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !d.starts_with("frame-ancestors"))
+        .map(str::to_string)
+        .collect();
+    let rule = if framed {
+        gw.settings.frame_ancestors()
+    } else {
+        "frame-ancestors 'none'".to_string()
+    };
+    kept.push(rule);
+    let policy = kept.join("; ");
+    let h = resp.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&policy) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    if framed {
+        h.remove(header::X_FRAME_OPTIONS);
+    } else {
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
+    resp
 }
 
 /// Lets a page of sesh's that runs in a sandboxed frame call back to the
@@ -605,10 +663,9 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string();
-        assert!(
-            !csp.contains("frame-ancestors"),
-            "the note sits in the chat: {csp}"
-        );
+        // The note sits in the chat; with no Open WebUI address known
+        // here, nobody may frame it (specs/031).
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
         let html = r.text().await.unwrap();
         assert!(
             html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
@@ -1233,6 +1290,77 @@ mod tests {
                 && e.contains(&format!("policy.rule {id} revoked"))
         );
         assert!(!e.contains("water the plants"));
+    }
+
+    #[tokio::test]
+    async fn only_the_households_open_webui_may_frame_a_card_and_nothing_frames_a_page() {
+        // specs/031 FR-003, US3 scenario 3.
+        assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
+        assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
+        for own in [
+            "/approve/x",
+            "/memories/g",
+            "/schedules/g",
+            "/live/abc/control",
+            "/form/x",
+            "/live/",
+        ] {
+            assert!(!framed_page(own), "{own}");
+        }
+        let settings = GatewaySettings {
+            webui_origins: vec![
+                "https://chat.example.net".into(),
+                "http://127.0.0.1:3000".into(),
+            ],
+            ..Default::default()
+        };
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        let r = ask_act(&gw, json!({"note": "n"})).await;
+        let ttl = std::time::Duration::from_secs(60);
+        let (card, _) = gw.cards.issue(&r.id, "alice", "id-ana", ttl);
+        let url = serve(gw.clone()).await;
+        let policy = |path: String| {
+            let url = url.clone();
+            async move {
+                let r = reqwest::get(format!("{url}{path}")).await.unwrap();
+                (
+                    r.headers()
+                        .get("content-security-policy")
+                        .map(|v| v.to_str().unwrap().to_string())
+                        .unwrap_or_default(),
+                    r.headers().contains_key("x-frame-options"),
+                )
+            }
+        };
+        let who = "frame-ancestors https://chat.example.net http://127.0.0.1:3000";
+        for framed in [
+            format!("/card/{card}"),
+            "/note/g1?added=1".to_string(),
+            "/frame/g1".to_string(),
+            "/task-login/g1/t1".to_string(),
+            "/live/abc".to_string(),
+        ] {
+            let (csp, xfo) = policy(framed.clone()).await;
+            assert!(csp.ends_with(who), "{framed}: {csp}");
+            assert_eq!(csp.matches("frame-ancestors").count(), 1, "{framed}: {csp}");
+            assert!(!xfo, "{framed}");
+        }
+        for own in [
+            format!("/approve/{}", r.id),
+            "/memories/g1".to_string(),
+            "/schedules/g1".to_string(),
+            "/live/abc/control".to_string(),
+        ] {
+            let (csp, xfo) = policy(own.clone()).await;
+            assert!(csp.ends_with("frame-ancestors 'none'"), "{own}: {csp}");
+            assert_eq!(csp.matches("frame-ancestors").count(), 1, "{own}: {csp}");
+            assert!(xfo, "{own}");
+        }
+        // No address known: nobody frames anything.
+        assert_eq!(
+            GatewaySettings::default().frame_ancestors(),
+            "frame-ancestors 'none'"
+        );
     }
 
     #[tokio::test]

@@ -187,6 +187,19 @@ login is accepted only from its own database network.
 `sesh feed add <owner> <url> [--name <name>]`, `remove` and `list`
 manage feeds (feature 006) in Miniflux, which the gateway reaches only
 through `connectors/feeds.rs` (ADR 0009).
+Frames in the chat (feature 031 part 1, ADR 0037): Open WebUI's policy
+(`webui::content_security_policy`) allows frames from the gateway's
+approvals address only, never from Open WebUI's own, and a script's
+requests to Open WebUI only; its HTML previews carry
+`webui::IFRAME_POLICY` (`IFRAME_CSP` in `deploy/compose.yaml`), under
+which a previewed page can send nothing. `sesh doctor`'s
+`webui-features` checks both. On the approvals listener,
+`pages::who_may_frame` is the one place that says who may frame a page:
+a page in `pages::framed_page` names the install's Open WebUI addresses
+(`[gateway] webui_origins`, or what `Config::webui_origins` derives from
+`approvals_base_url`), and every other page refuses every frame. A new
+framed page is added to `framed_page` and its test; never set
+`frame-ancestors` or `X-Frame-Options` in a page.
 An approval is read as a question and a summary (feature 032, ADR
 0038): each action that can ask has its question and button words in
 `approvals::render::WORDS` (fixed text, never a value), and a gate that

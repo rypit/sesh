@@ -654,17 +654,28 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
     })
 }
 
-/// Open WebUI's content-security policy (specs/018 R5): a reply can load
-/// images, media and frames only from Open WebUI itself and the gateway's
-/// live window, at the origin of `approvals_base_url`.
+/// Open WebUI's content-security policy (specs/018 R5, specs/031): a
+/// reply can load images and media only from Open WebUI itself, and a
+/// frame only from the gateway's pages, at the origin of
+/// `approvals_base_url`: not from Open WebUI's own address, where a
+/// stored HTML file would be a page of someone else's in the chat
+/// (`blob:` is Open WebUI's own preview of a file, scripts off). A
+/// script reaches only Open WebUI, and a form is sent only there, so
+/// nothing shown in the chat can send anything out.
 pub fn content_security_policy(approvals_base_url: &str) -> String {
     let url = approvals_base_url.trim();
     let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     format!(
-        "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' {scheme}://{host}; object-src 'none'"
+        "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src {scheme}://{host} blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'"
     )
 }
+
+/// The policy Open WebUI puts inside every page it previews from a
+/// reply or a file (its `IFRAME_CSP`; specs/031 FR-002): the page may
+/// run its own inline script and style, and load, send or open nothing.
+/// `deploy/compose.yaml` holds the same text.
+pub const IFRAME_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; img-src data: blob:; media-src data: blob:; font-src data:";
 
 #[cfg(test)]
 mod tests {
@@ -936,12 +947,22 @@ mod tests {
         let p = content_security_policy("http://sesh.tail1234.ts.net:7002/");
         assert_eq!(
             p,
-            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://sesh.tail1234.ts.net:7002; object-src 'none'"
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://sesh.tail1234.ts.net:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'"
         );
         assert!(
             content_security_policy("https://h/base/path?x#y")
-                .contains("frame-src 'self' https://h;")
+                .contains("frame-src https://h blob:;")
         );
+        // specs/031 FR-001, FR-002: no frame from Open WebUI's own
+        // address, and no request or form to anywhere else.
+        assert!(!p.contains("frame-src 'self'") && p.contains("connect-src 'self'"));
+        for part in IFRAME_POLICY.split("; ") {
+            assert!(
+                !part.contains("http") && !part.contains('*') && !part.contains("'self'"),
+                "a previewed page reaches nothing: {part}"
+            );
+        }
+        assert!(IFRAME_POLICY.starts_with("default-src 'none';"));
         assert!(
             !p.contains("default-src"),
             "Open WebUI's own scripts are untouched"
@@ -1014,6 +1035,12 @@ mod tests {
                 .find(|(k, _)| k == "CONTENT_SECURITY_POLICY")
                 .map(|(_, v)| v.as_str()),
             Some("${SESH_WEBUI_CSP:?run sesh up}")
+        );
+        assert_eq!(
+            env.iter()
+                .find(|(k, _)| k == "IFRAME_CSP")
+                .map(|(_, v)| v.as_str()),
+            Some(IFRAME_POLICY)
         );
         assert_eq!(
             env.iter()

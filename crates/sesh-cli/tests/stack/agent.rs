@@ -258,9 +258,9 @@ pub(crate) fn agent_stack() {
             .get("content-security-policy")
             .and_then(|v| v.to_str().ok()),
         Some(
-            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://127.0.0.1:7002; object-src 'none'"
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'"
         ),
-        "US3: Open WebUI's policy"
+        "US3, and specs/031 FR-001, FR-002: Open WebUI's policy"
     );
     // A setting turned back on in the admin settings fails the doctor by
     // name (FR-007), until it's restored.
@@ -600,6 +600,25 @@ pub(crate) fn agent_stack() {
         "http://127.0.0.1:7002/card/{}",
         path.split("/card/").nth(1).unwrap()
     );
+    // specs/031 FR-003: only this install's Open WebUI may frame the
+    // card.
+    let policy = |url: &str| {
+        let r = agent().get(url).call().unwrap();
+        let h = |n: &str| {
+            r.headers()
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        (h("content-security-policy"), h("x-frame-options"))
+    };
+    let (csp, xfo) = policy(&path);
+    assert!(
+        csp.ends_with("frame-ancestors http://127.0.0.1:3000 http://localhost:3000"),
+        "the card's policy: {csp}"
+    );
+    assert_eq!(xfo, "", "the card's policy is the one rule");
     let (s, _) = call(
         "POST",
         &format!("{path}/state"),

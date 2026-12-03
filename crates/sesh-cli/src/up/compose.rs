@@ -299,6 +299,8 @@ pub fn channel_aliases(config: &Config) -> Result<Vec<String>> {
 /// upstream is the stub's fakes, so nothing reaches the internet.
 pub fn effective_gateway(config: &Config) -> GatewaySettings {
     let mut g = config.gateway.clone();
+    // Who may frame the gateway's cards (specs/031).
+    g.webui_origins = config.webui_origins();
     // Which channel aliases the router serves (specs/026).
     g.channel.aliases = channel_aliases(config).unwrap_or_default();
     // Each model's context limit, for the gateway's own calls (specs/029).

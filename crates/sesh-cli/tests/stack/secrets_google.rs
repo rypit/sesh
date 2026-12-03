@@ -784,8 +784,10 @@ pub(crate) fn google_docs_stack() {
     };
     assert_eq!(csp_status, 200);
     assert!(
-        csp.is_some_and(|c| c.contains("default-src 'none'")),
-        "the page's policy"
+        csp.is_some_and(
+            |c| c.contains("default-src 'none'") && c.ends_with("frame-ancestors 'none'")
+        ),
+        "the page's policy; nothing frames it (specs/031 FR-003)"
     );
     let html = page_text(fpage);
     let to = html.find("<dt>To</dt>").expect("recipients shown");
