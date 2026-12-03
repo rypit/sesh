@@ -130,6 +130,9 @@ frame rule and the one base style, and no link.
   it failed. Nothing was changed."); one still going says "Nothing has
   been changed yet" or what it changed; on the page, the card and its
   result in the chat, from its steps alone.
+- **A second card while a reply streams** (FR-016): the message shows
+  both, the first card first; if Open WebUI draws the first card again,
+  it shows the same state, since a card keeps its state on the gateway.
 
 ## Requirements *(mandatory)*
 
@@ -202,6 +205,26 @@ frame rule and the one base style, and no link.
   where the id stood alone, escaped as text; the stored request, the
   audit log and every command keep the id. The approval's fixed words
   (ADR 0038) are unchanged.
+- **FR-016**: Every `embeds` event the relay adds to a streamed reply
+  MUST carry all of that reply's cards so far, in the order they came,
+  each once, and from the second card on MUST say `replace`; the first
+  card MUST go out alone, exactly as before. A message the gateway
+  posts already carries all its cards in one list, in order.
+
+  *Why, and not one frame per message* (checked 2026-12-03): Open
+  WebUI v0.13.5 (the pinned image's built `ResponseMessage`) lays a
+  message's embeds in a `flex flex-wrap` row of `w-full` items, so
+  stored embeds are one under another, not side by side. What its page
+  does wrong is during a reply: it sets the message's embeds to each
+  `embeds` event's list, so a card sent alone after another took that
+  one's place on the screen (an approval card vanished when the memory
+  note came) until the chat was opened again, and it stores the new
+  ones before the old. One frame holding the cards in nested frames
+  (a "stack" page on the approvals listener) was built and tried in
+  Chrome: Open WebUI's frame is sandboxed, so the stack's origin is
+  opaque, and a card's `frame-ancestors` can't name it; Chrome refused
+  every card in the stack. Making it work would mean a card that any
+  site may frame, which ADR 0037 rules out.
 
 **Checks**
 
@@ -225,6 +248,8 @@ frame rule and the one base style, and no link.
   only in their buttons and headings taking the shared look.
 - **SC-004**: Every card is usable at 358 pixels wide, with no sideways
   scrolling.
+- **SC-005**: Every card of a reply stays on the screen, one under
+  another in the order they came, while it streams and after.
 
 ## Assumptions
 

@@ -781,6 +781,9 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   approval pages, cards, forms, the Google consent and the live view.
   Every page it serves for a frame in the chat is a card with one look,
   from one module (`pages/card.rs`), and holds no link (ADR 0040).
+  A reply's cards stay on its message one under another: each
+  `embeds` event the relay adds carries all of them so far, in order,
+  because Open WebUI's page shows only the latest event's list.
   The admin API (`/admin/*`) is only on the admin listener (`:7005`),
   which Compose publishes on the host's loopback alone, so a phone on
   the tailnet can't reach it (ADR 0024).

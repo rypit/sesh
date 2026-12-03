@@ -1,10 +1,12 @@
 //! The chat listener (specs/010 research.md R2, ADR 0014): Open WebUI
 //! talks to each agent runtime through the gateway, which forwards the
 //! request without Open WebUI's tools and streams the reply back as a
-//! plain reply only (specs/018, ADR 0025: `reply`), adding one `embeds`
-//! event (the live browser window) when the agent uses its browser during
-//! the request. The runtime checks its own API key. The relay forwards a
-//! chat only from the agent's owner, verified from the signed
+//! plain reply only (specs/018, ADR 0025: `reply`), adding the gateway's
+//! own cards (the live browser window, approval and credential cards, the
+//! memory note, the schedules card) as `embeds` events, each carrying
+//! every card so far ([`Frames`]). The runtime checks its own API key.
+//! The relay forwards a chat only from the agent's owner, verified from
+//! the signed
 //! `X-OpenWebUI-User-Jwt` header and the owner's linked account (specs/016,
 //! ADR 0022); anything else is refused and audited, and reaches nothing.
 
@@ -114,16 +116,14 @@ fn connect_line(card: &str) -> Option<String> {
     })
 }
 
-/// What the relay sends for a credential card made in the turn: the
-/// gateway's line with the link, for Google, then the card.
-fn card_events(card: &str) -> Vec<Vec<u8>> {
-    let mut out = vec![];
-    if let Some(line) = connect_line(card) {
+/// What the relay sends before a credential card made in the turn: the
+/// gateway's line with the link, for Google. The card itself goes on
+/// the message's cards ([`Frames`]).
+fn connect_chunk(card: &str) -> Option<Vec<u8>> {
+    connect_line(card).map(|line| {
         let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
-        out.push(format!("data: {chunk}\n\n").into_bytes());
-    }
-    out.push(embed_event(card));
-    out
+        format!("data: {chunk}\n\n").into_bytes()
+    })
 }
 
 /// Removes every image, file and other non-text part from a request's
@@ -422,13 +422,61 @@ async fn memory_embed(gw: &Gateway, agent: &str, counts: (u64, u64, u64)) -> Opt
     crate::pages::note_for(gw, agent, counts).await
 }
 
-/// The SSE event that adds the live window to the Open WebUI message.
+/// The SSE event that adds a frame to the Open WebUI message.
 pub fn embed_event(url: &str) -> Vec<u8> {
     format!(
         "data: {}\n\n",
         json!({"event": {"type": "embeds", "data": {"embeds": [url]}}})
     )
     .into_bytes()
+}
+
+/// The SSE event that puts `cards` in place of the message's embeds,
+/// in order: Open WebUI's page shows each `embeds` event's list as the
+/// message's embeds, dropping those it showed before, and with
+/// `replace` it stores that list as it is, too (without it, it stores
+/// the new ones before the old).
+pub fn embeds_event(cards: &[String]) -> Vec<u8> {
+    format!(
+        "data: {}\n\n",
+        json!({"event": {"type": "embeds", "data": {"embeds": cards, "replace": true}}})
+    )
+    .into_bytes()
+}
+
+/// The cards on one streamed reply (specs/034 FR-016). Open WebUI's
+/// page shows only the list of a message's latest `embeds` event, so a
+/// card sent alone after another took that one's place until the chat
+/// was opened again. The relay keeps the reply's cards in the order they
+/// came and, whenever one is added, sends the whole list again; Open
+/// WebUI lays them one under another. The first card goes out alone,
+/// exactly as before.
+#[derive(Debug, Default)]
+pub struct Frames {
+    cards: Vec<String>,
+    sent: usize,
+}
+
+impl Frames {
+    /// Adds a card; one already on the message isn't added again.
+    pub fn add(&mut self, card: String) {
+        if !self.cards.contains(&card) {
+            self.cards.push(card);
+        }
+    }
+
+    /// The event that shows every card of the message, if one was added
+    /// since the last.
+    pub fn event(&mut self) -> Option<Vec<u8>> {
+        if self.cards.len() == self.sent {
+            return None;
+        }
+        self.sent = self.cards.len();
+        Some(match self.cards.as_slice() {
+            [one] => embed_event(one),
+            all => embeds_event(all),
+        })
+    }
 }
 
 /// The SSE event that puts file cards on the Open WebUI message
@@ -745,7 +793,10 @@ async fn chat(
         let _turn = turn;
         let mut upstream = r.bytes_stream();
         let mut events = Events::default();
+        // The gateway's own events after the reply's words: lines and
+        // files; the cards go in `frames`, sent whole.
         let mut pending_embeds: Vec<Vec<u8>> = vec![];
+        let mut frames = Frames::default();
         let mut embedded = false;
         let mut counts = BTreeMap::new();
         let mut carded = std::collections::HashSet::new();
@@ -756,7 +807,7 @@ async fn chat(
                 used = in_use.recv(), if !embedded => {
                     if matches!(used, Ok(ref a) if *a == agent) {
                         let (id, secret) = gw2.browser.live.issue(&agent, &user, ttl);
-                        pending_embeds.push(embed_event(&crate::browser::live::url(&gw2, &id, &secret)));
+                        frames.add(crate::browser::live::url(&gw2, &id, &secret));
                         embedded = true;
                     }
                 }
@@ -768,13 +819,19 @@ async fn chat(
                         && carded.insert(request.clone())
                     {
                         let (id, secret) = gw2.cards.issue(&request, &agent, &user, ttl);
-                        pending_embeds.push(embed_event(&card_url(&gw2, &id, &secret)));
+                        frames.add(card_url(&gw2, &id, &secret));
                     }
                 }
                 // specs/033: a card made while a call's reply waits for
                 // the person goes out at once, not with the next words.
                 () = gw2.turns.card_news() => {
-                    for e in gw2.turns.take_cards(&agent).iter().flat_map(|c| card_events(c)) {
+                    let mut out = vec![];
+                    for c in gw2.turns.take_cards(&agent) {
+                        out.extend(connect_chunk(&c));
+                        frames.add(c);
+                    }
+                    out.extend(frames.event());
+                    for e in out {
                         if tx.send(Ok(Bytes::from(e))).await.is_err() { break; }
                     }
                 }
@@ -804,7 +861,7 @@ async fn chat(
                             if let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
                                 && let Some(frame) = crate::pages::schedules_card(&gw2, &owner, crate::pages::Focus::All).await
                             {
-                                pending_embeds.push(embed_event(&frame));
+                                frames.add(frame);
                             }
                         }
                         if ev.as_deref().is_some_and(is_end) {
@@ -816,13 +873,14 @@ async fn chat(
                                 }
                             }
                             if let Some(note) = memory_embed(&gw2, &agent, memories).await {
-                                pending_embeds.push(embed_event(&note));
+                                frames.add(note);
                                 memories = (0, 0, 0);
                             }
                             // specs/033 FR-001: a card for each secret a
                             // call in this turn was refused for.
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.extend(card_events(&card));
+                                pending_embeds.extend(connect_chunk(&card));
+                                frames.add(card);
                             }
                             // specs/028 FR-008: the files handed over in
                             // the turn, as cards under the reply.
@@ -830,9 +888,11 @@ async fn chat(
                         }
                         if !ev.as_deref().is_some_and(is_end) {
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.extend(card_events(&card));
+                                pending_embeds.extend(connect_chunk(&card));
+                                frames.add(card);
                             }
                         }
+                        pending_embeds.extend(frames.event());
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
                         for e in pending_embeds.drain(..) {
@@ -861,12 +921,14 @@ async fn chat(
             }
         }
         if let Some(note) = memory_embed(&gw2, &agent, memories).await {
-            pending_embeds.push(embed_event(&note));
+            frames.add(note);
         }
         for card in gw2.turns.take_cards(&agent) {
-            pending_embeds.extend(card_events(&card));
+            pending_embeds.extend(connect_chunk(&card));
+            frames.add(card);
         }
         pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
+        pending_embeds.extend(frames.event());
         for e in pending_embeds.drain(..) {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
@@ -2143,14 +2205,141 @@ mod tests {
         .unwrap();
         assert!(!sent.contains("s3cret"), "{sent}");
 
-        let events = card_events("http://h:7002/google-card/abc#s");
-        assert_eq!(events.len(), 2);
-        let line = String::from_utf8(events[0].clone()).unwrap();
+        let line =
+            String::from_utf8(connect_chunk("http://h:7002/google-card/abc#s").unwrap()).unwrap();
         assert!(
             line.contains("[Connect Google](http://h:7002/google/start/abc#s)"),
             "{line}"
         );
-        assert_eq!(card_events("http://h:7002/credential-card/abc#s").len(), 1);
+        assert_eq!(connect_chunk("http://h:7002/credential-card/abc#s"), None);
+    }
+
+    /// The `embeds` events in `body`: each one's list and whether it
+    /// replaces the message's.
+    fn frames_in(body: &str) -> Vec<(Vec<String>, bool)> {
+        body.lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+            .filter(|v| v["event"]["type"] == "embeds")
+            .map(|v| {
+                let d = &v["event"]["data"];
+                let list = d["embeds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.as_str().unwrap().to_string())
+                    .collect();
+                (list, d["replace"] == true)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_card_of_a_reply_stays_on_it_in_order() {
+        // specs/034 FR-016: Open WebUI's page shows only the latest
+        // embeds event's list, so each event carries every card so far.
+        let base = "http://sesh.test:7002";
+        let mut f = Frames::default();
+        assert_eq!(f.event(), None, "no card, nothing sent");
+        f.add(format!("{base}/live/l1#a"));
+        // One card: exactly as before.
+        assert_eq!(
+            f.event().unwrap(),
+            embed_event(&format!("{base}/live/l1#a"))
+        );
+        assert_eq!(f.event(), None, "nothing new, nothing sent");
+        f.add(format!("{base}/live/l1#a"));
+        assert_eq!(f.event(), None, "the same card isn't added twice");
+        f.add(format!("{base}/card/c1#b"));
+        f.add(format!("{base}/note/g1?added=1&by=max#c"));
+        let ev = String::from_utf8(f.event().unwrap()).unwrap();
+        let got = frames_in(&ev);
+        assert_eq!(
+            got,
+            vec![(
+                vec![
+                    format!("{base}/live/l1#a"),
+                    format!("{base}/card/c1#b"),
+                    format!("{base}/note/g1?added=1&by=max#c"),
+                ],
+                true
+            )],
+            "every card, in order, in place of what was shown"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_several_cards_carries_them_all_in_one_list() {
+        // specs/034 FR-016: a task started and memories changed in one
+        // turn: the schedules card then the note, in one list.
+        use crate::connectors::memory::Change;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.settings.approvals_base_url = "http://sesh.test:7002".into();
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let gw2 = gw.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let gw = gw2.clone();
+                async move {
+                    gw.turns.note_started("ana-bot", "Crossings");
+                    let _ = gw.remembered.send(("ana-bot".into(), Change::Added));
+                    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "On it."}}]});
+                    axum::response::Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from(format!("data: {chunk}\n\ndata: [DONE]\n\n")))
+                        .unwrap()
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let body = reqwest::Client::new()
+            .post(&url)
+            .header(USER_HEADER, &header)
+            .header("content-type", "application/json")
+            .body(
+                json!({"model": "ana-bot", "stream": true,
+                    "messages": [{"role": "user", "content": "go"}]})
+                .to_string(),
+            )
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let got = frames_in(&body);
+        assert_eq!(got.len(), 1, "{body}");
+        let (cards, replace) = &got[0];
+        assert!(replace, "{got:?}");
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert!(
+            cards[0].starts_with("http://sesh.test:7002/schedules-card/"),
+            "{cards:?}"
+        );
+        assert!(
+            cards[1].starts_with("http://sesh.test:7002/note/") && cards[1].contains("?added=1&"),
+            "{cards:?}"
+        );
     }
 
     #[test]

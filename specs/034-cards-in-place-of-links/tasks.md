@@ -48,6 +48,8 @@ description: "Task list for feature 034: cards in place of links"
 
 - [x] T020 Tests first (`a_task_that_did_not_finish_never_says_finished` in `pages/mod.rs`, `a_result_says_finished_only_for_a_task_that_finished` in `task/tests.rs`: every state against nothing changed, a change waiting and a change made, on the page, the card and the result in the chat), then `task::status_line`: a task that failed, was cancelled or stopped says "Nothing was changed" or what it changed, never "Finished, nothing was changed"; one still going says "Nothing has been changed yet"; a stopped result says "Nothing was changed." also above what wasn't made. A finished task's lines are unchanged.
 
+- [x] T021 FR-016, SC-005: every card of a reply stays on it. Checked first: the pinned Open WebUI lays stored embeds one under another (`flex-wrap`, `w-full`), but its page shows only the latest `embeds` event's list during a reply; a one-frame stack of nested frames was built and refused by Chrome (a card's `frame-ancestors` can't name the stack's sandboxed, opaque origin), so it was dropped (spec FR-016). Tests first (`every_card_of_a_reply_stays_on_it_in_order`, `a_reply_with_several_cards_carries_them_all_in_one_list` in `relay.rs`), then `relay::Frames` and `embeds_event`: each `embeds` event carries every card so far, in order, with `replace` from the second; the first card alone as before. `AGENTS.md` and the architecture document.
+
 ## Dependencies
 
 T001 → part A (T002 → T003 → T004, T005, T006) → part C (T007) → part B (T008 → T009 → T010 → T011 → T012) → part D (T013 → T014) → T015, T016 → T017 → T018.

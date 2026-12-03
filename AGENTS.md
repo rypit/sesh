@@ -207,7 +207,11 @@ only its own rules after it. A plain `button` is the main action, `.alt`
 secondary, `.sm` small, and `.danger`, then `.sure-go` on a second tap in
 place, a thing that can't be undone. `every_frame_in_the_chat_is_a_card`
 fetches every prefix `framed_page` accepts and fails on a missing style,
-a second frame rule or a link.
+a second frame rule or a link. Open WebUI's page shows only the list of
+a message's latest `embeds` event, so every event the relay sends
+carries all of the reply's cards so far, in order (`relay::Frames`,
+`replace` from the second card); never send a card in an `embeds`
+event of its own beside `Frames`.
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
 a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
