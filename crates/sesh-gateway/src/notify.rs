@@ -245,9 +245,10 @@ pub async fn task(
     what: TaskNote,
     chat: &str,
 ) -> Sent {
-    // Named as the person knows the agent (specs/024 FR-003).
+    // Named as the person knows the agent, then its id, as an approval
+    // names it (specs/024 FR-003, specs/034 FR-015).
     let shown = crate::approvals::display_name(&gw.agents, agent);
-    let agent = shown.as_deref().unwrap_or(agent);
+    let agent = crate::approvals::asker(shown.as_deref(), agent);
     let (kind, title, message) = match what {
         TaskNote::Finished => (
             "result",
@@ -257,12 +258,12 @@ pub async fn task(
         TaskNote::Stopped => (
             "paused",
             "A task stopped",
-            format!("One of {agent}'s background tasks stopped. Tap to see why."),
+            format!("A background task by {agent} stopped. Tap to see why."),
         ),
         TaskNote::NeedsYou => (
             "approval",
             "Your agent needs you",
-            format!("One of {agent}'s background tasks is waiting for you. Tap to see."),
+            format!("A background task by {agent} is waiting for you. Tap to see."),
         ),
     };
     background(

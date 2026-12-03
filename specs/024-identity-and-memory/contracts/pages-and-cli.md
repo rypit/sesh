@@ -76,7 +76,7 @@ sesh memory link <owner>              # prints the page's address
 | A person's approval request and card, and its "only …" for a standing rule | display name, then the id in brackets |
 | An approval's notification (specs/034 FR-015) | title: display name; message: display name, then the id in brackets |
 | A schedule proposal's approval (specs/034 FR-015) | "Run by": display name, then the id in brackets; "My main chat with": display name |
-| A long task's notification (specs/034 FR-015) | display name |
+| A long task's notification (specs/034 FR-015) | display name, then the id in brackets |
 | The browser's live view card and its window (specs/031) | display name |
 | The schedules and tasks card (specs/034) | display name |
 | The audit log and every `sesh` command | id |
