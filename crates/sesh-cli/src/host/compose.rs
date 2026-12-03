@@ -32,6 +32,18 @@ pub enum NetworkRemoval {
     InUse(Vec<String>),
 }
 
+/// sesh's health checks set `start_interval` (a quick first check while
+/// a service starts), which Docker Engine has had since 25.0. An older
+/// one refuses the Compose file; its own message doesn't say what to do.
+fn old_docker_hint(stderr: &str) -> &'static str {
+    let s = stderr.to_lowercase();
+    if s.contains("start_interval") || s.contains("start interval") || s.contains("startinterval") {
+        "\nsesh needs Docker Engine 25 or later (Docker Desktop 4.27 or later, or a current OrbStack): update Docker, then run `sesh up` again"
+    } else {
+        ""
+    }
+}
+
 pub trait Compose {
     /// Starts services and waits until each is healthy.
     fn up(&self, services: &[&str]) -> Result<()>;
@@ -152,10 +164,12 @@ impl DockerCompose {
             .output()
             .context("can't run `docker compose`; is Docker installed and running?")?;
         if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
             bail!(
-                "`docker compose {}` failed: {}",
+                "`docker compose {}` failed: {}{}",
                 args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
+                err.trim(),
+                old_docker_hint(&err)
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -531,6 +545,20 @@ fn service_state(v: &Value) -> ServiceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_docker_is_told_what_to_update() {
+        for refusal in [
+            "services.gateway.healthcheck Additional property start_interval is not allowed",
+            "Error response from daemon: start interval requires API version 1.44",
+        ] {
+            assert!(
+                old_docker_hint(refusal).contains("Docker Engine 25"),
+                "{refusal}"
+            );
+        }
+        assert_eq!(old_docker_hint("no such service: gatewy"), "");
+    }
 
     #[test]
     fn parses_lines_and_arrays() {

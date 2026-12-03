@@ -73,7 +73,7 @@ pub fn compose_service(agent: &str) -> String {
     let svc = service(agent);
     let [a, m] = networks(agent);
     format!(
-        "  {svc}:\n    image: ${{SESH_RUNTIME_IMAGE:-{IMAGE}}}\n    env_file: [\"${{SESH_DATA_DIR:?}}/agents/{agent}.env\"]\n    networks: [{a}, {m}]\n    read_only: true\n    tmpfs: [\"/data:uid=65534,gid=65534\", /tmp]\n    security_opt: [\"no-new-privileges:true\"]\n    cap_drop: [ALL]\n    mem_limit: 256m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"bash\", \"-c\", \"{}\"]\n      interval: 5s\n      timeout: 5s\n      retries: 60\n    depends_on:\n      gateway:\n        condition: service_healthy\n      litellm:\n        condition: service_healthy\n    restart: unless-stopped\n",
+        "  {svc}:\n    image: ${{SESH_RUNTIME_IMAGE:-{IMAGE}}}\n    env_file: [\"${{SESH_DATA_DIR:?}}/agents/{agent}.env\"]\n    networks: [{a}, {m}]\n    read_only: true\n    tmpfs: [\"/data:uid=65534,gid=65534\", /tmp]\n    security_opt: [\"no-new-privileges:true\"]\n    cap_drop: [ALL]\n    mem_limit: 256m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"bash\", \"-c\", \"{}\"]\n      interval: 5s\n      timeout: 5s\n      retries: 60\n      start_period: 60s\n      start_interval: 1s\n    depends_on:\n      gateway:\n        condition: service_healthy\n      litellm:\n        condition: service_healthy\n    restart: unless-stopped\n",
         HEALTHCHECK.replace('\\', "\\\\").replace('"', "\\\"")
     )
 }
