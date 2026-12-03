@@ -282,9 +282,14 @@ pub(crate) fn schedule_stack() {
     // A gated call that waits takes the place of the script's result,
     // so the reply says approval was asked for; the audit shows the reads.
     assert!(result.contains("asked for your approval"), "{result}");
-    // US4: the gated call the run made is a card on the result.
-    assert_eq!(embeds.len(), 1, "one card: {embeds:?}");
+    // US4: the gated call the run made is a card on the result; then
+    // the schedules card, showing this schedule first (specs/034).
+    assert_eq!(embeds.len(), 2, "two cards: {embeds:?}");
     assert!(embeds[0].contains("/card/"), "{embeds:?}");
+    assert!(
+        embeds[1].contains("/schedules-card/") && embeds[1].contains(&format!("?s={id}#")),
+        "{embeds:?}"
+    );
     // FR-024: the notification says who and where, never what.
     let all = stack.notifications();
     let titles: Vec<&str> = all.iter().filter_map(|n| n["title"].as_str()).collect();
@@ -395,10 +400,20 @@ pub(crate) fn schedule_stack() {
     );
     let cards = super::memory::embeds_in(&shown, "/schedules-card/");
     assert_eq!(cards.len(), 1, "one card: {shown}");
+    // The reply's text, joined from its streamed pieces.
+    let said: String = shown
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|v| {
+            v["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
+    assert_eq!(said, "Here are your schedules and tasks.", "{shown}");
     assert!(
-        shown.contains("Here are your schedules and tasks.")
-            && !shown.contains("Ferry")
-            && !shown.contains("Harbour"),
+        !shown.contains("Ferry") && !shown.contains("Harbour"),
         "{shown}"
     );
     let (card, card_secret) = cards[0].split_once('#').unwrap();
