@@ -353,6 +353,7 @@ const SHOWN_READERS: &[(&str, &[&str])] = &[
             "pages/approve.rs",
             "pages/my_memories.rs",
             "schedule/run.rs",
+            "browser/live.rs",
         ],
     ),
     ("sesh-cli", &["webui.rs", "agent.rs"]),

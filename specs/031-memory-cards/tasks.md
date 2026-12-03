@@ -32,7 +32,7 @@ description: "Task list for feature 031: memory cards in the chat"
 
 - [x] T015 Test first, then `browser/live.rs` and its pages: the live view is a card like the approval and the memory cards (one frame rule, `approvals::render::CARD_FRAME`; the same buttons, heading, dark colours and height report); the window it opens uses the same buttons and colours.
 - [x] T016 Browser check on a running stack: the live view inside Open WebUI beside another card.
-- [x] T017 Test first, then `browser/live.rs` and its pages: the card and its window say the agent's display name (sent by the gateway once the grant is proved, written as text), and "the agent" until it arrives.
+- [x] T017 Test first, then `browser/live.rs` and its pages: the card and its window say the agent's display name (sent by the gateway once the grant is proved, written as text), and "the agent" until it arrives; `browser/live.rs` is a place specs/024's contracts/pages-and-cli.md lists as showing it, and `principles.rs` allows it there.
 
 ## Dependencies
 
