@@ -578,16 +578,21 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         if step == "login" && r.contains("declined") && r.contains("cards") {
             return Some(say("All right, I'll carry on without that login."));
         }
+        // specs/034 FR-021: the gateway's line says what the card is
+        // for; the reply says a sentence of its own, never the result.
         if step == "login" && r.contains("no login is stored") {
-            return Some(say(
-                "I need your login for that site. Add it on the card in this reply, then ask me again.",
-            ));
+            return Some(say("I need your login for that site to go on."));
+        }
+        if matches!(step, "task" | "task-gated-start" | "task-login-start")
+            && !r.contains("\"isError\":true")
+        {
+            return Some(say("I'll carry on with that in the background."));
         }
         // specs/033: the card lists them; the reply names none.
         if step == "show-logins" {
             return Some(say(
                 if r.contains("shown") && !r.contains("\"isError\":true") {
-                    "Here are the logins sesh keeps for you."
+                    "There you are."
                 } else {
                     "I can't show your logins here."
                 },
@@ -597,7 +602,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         if step == "show-schedules" {
             return Some(say(
                 if r.contains("shown") && !r.contains("\"isError\":true") {
-                    "Here are your schedules and tasks."
+                    "There you are."
                 } else {
                     "I can't show your schedules here."
                 },
@@ -607,7 +612,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         if step == "show-memories" {
             return Some(say(
                 if r.contains("shown") && !r.contains("\"isError\":true") {
-                    "Here is what I remember about you."
+                    "There you are."
                 } else {
                     "I can't show your memories here."
                 },
@@ -1759,13 +1764,51 @@ mod tests {
             json!({"code": "async () => await schedule.show()"}).to_string()
         );
         assert_eq!(
-            ask(&[r#"{"shown":true}"#])["content"],
-            "Here are your schedules and tasks."
+            ask(&[r#"{"shown":true,"note":"The gateway has put the card on your reply."}"#])["content"],
+            "There you are."
         );
         assert_eq!(
             ask(&[r#"{"isError":true,"content":"schedule.show works only in a chat"}"#])["content"],
             "I can't show your schedules here."
         );
+    }
+
+    #[test]
+    fn a_reply_to_a_call_that_put_up_a_card_is_a_sentence_never_the_result() {
+        // specs/034 FR-021: the gateway's line says what the card is;
+        // the reply never pastes the result, links or says "below".
+        let result = r#"{"id":"t1","state":"due","note":"Started. The gateway has told your owner http://h/schedules-card/g#s3cret below"}"#;
+        let shown = r#"{"shown":true,"note":"The gateway has put the card on your reply."}"#;
+        for (step, r) in [
+            ("task", result),
+            ("task-gated-start", result),
+            ("task-login-start", result),
+            ("show-schedules", shown),
+            ("show-memories", shown),
+            ("show-logins", shown),
+            (
+                "login",
+                r#"{"result":"no login is stored","cards":[{"outcome":"waiting"}]}"#,
+            ),
+            (
+                "send",
+                r#"{"status":"approval_pending","waiting":"http://h/card/c#s below"}"#,
+            ),
+        ] {
+            let msgs = vec![
+                json!({"role": "user", "content": format!("[agent:{step}] go")}),
+                json!({"role": "assistant", "content": null}),
+                json!({"role": "tool", "content": r}),
+            ];
+            let said =
+                message(&runtime_request(Value::Array(msgs)), true, Some("agent")).0["content"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+            for never in ["{", "http", "s3cret", "below", "gateway", "note"] {
+                assert!(!said.contains(never), "{step}: {said}");
+            }
+        }
     }
 
     #[test]
@@ -1793,12 +1836,11 @@ mod tests {
             ask(&[no])["content"],
             "All right, I'll carry on without that login."
         );
+        // specs/034 FR-021: the gateway says what the card is for.
         let waiting = r#"{"result":"no login is stored","cards":[{"outcome":"waiting"}]}"#;
-        assert!(
-            ask(&[waiting])["content"]
-                .as_str()
-                .unwrap()
-                .contains("on the card in this reply")
+        assert_eq!(
+            ask(&[waiting])["content"],
+            "I need your login for that site to go on."
         );
     }
 

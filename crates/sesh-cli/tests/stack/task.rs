@@ -113,9 +113,14 @@ pub(crate) fn task_stack() {
     // gateway's own line that a task started.
     let notes = stack.notifications().len();
     let a = webui_chat(sam, RT_AGENT, "[agent:task] compare the crossings");
-    assert!(a.contains("Task: "), "{a}");
     assert!(
-        a.contains("sesh: started in the background: Crossings."),
+        a.contains("I'll carry on with that in the background."),
+        "{a}"
+    );
+    // specs/034 FR-019: the gateway's line, with no word of the title.
+    assert!(
+        a.contains("*sesh: started in the background. Its result will be posted in the chat; follow or cancel it on the card.*")
+            && !a.contains("Crossings"),
         "the gateway says so: {a}"
     );
     assert_eq!(stack.notifications().len(), notes, "nobody was asked");
@@ -245,7 +250,7 @@ pub(crate) fn task_stack() {
     // chat; sam approves an errand's change long after the reply ended.
     let a = webui_chat(sam, RT_AGENT, "[agent:task-gated-start] book it");
     assert!(
-        a.contains("sesh: started in the background: Booking."),
+        a.contains("sesh: started in the background.") && !a.contains("Booking"),
         "{a}"
     );
     wait_until(120, "the task waits for sam", || {
