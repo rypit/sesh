@@ -682,6 +682,10 @@ async function load() {
   if (t.state !== last) { last = t.state; document.getElementById("card").innerHTML = t.html; wire(); }
   if (t.state === "pending" || t.state === "running") setTimeout(load, 3000);
 }
+// The chat sizes the frame to the height the card tells it (a number,
+// and nothing else); the card acts on nothing the chat sends.
+const tell = () => parent.postMessage({type: "iframe:height", height: document.documentElement.scrollHeight}, "*");
+new ResizeObserver(tell).observe(document.body);
 load();"#;
 
 /// The card's request, rendered as its page is, for the card's script.

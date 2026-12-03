@@ -55,10 +55,15 @@ use tasks::*;
 /// view. No `/admin` route: those are on the admin listener only (specs/017,
 /// ADR 0024).
 pub fn router(gw: Arc<Gateway>) -> Router {
-    Router::new()
-        .route("/approve/{id}", get(approve_page).post(approve))
+    // The card runs in a frame in the chat, which Open WebUI sandboxes
+    // with no origin of its own: its calls back here are cross-origin.
+    let card = Router::new()
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
+        .layer(axum::middleware::from_fn(framed_calls));
+    Router::new()
+        .route("/approve/{id}", get(approve_page).post(approve))
+        .merge(card)
         .route("/status/{id}", get(status_page))
         // specs/022: a person's own schedules, opened from their chat.
         .route("/frame/{grant}", get(schedules_frame))
@@ -86,6 +91,50 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             refuse_agent_tokens,
         ))
         .with_state(gw)
+}
+
+/// Lets a page of sesh's that runs in a sandboxed frame call back to the
+/// gateway. Such a frame's origin is `null`, so the browser treats the
+/// call as cross-origin: it asks first (a preflight) for a JSON POST,
+/// and lets the page read the answer only if the gateway names that
+/// origin. Nothing is granted by this: the routes behind it take no
+/// cookie and no stored login, only the one-time secret in the body,
+/// which a caller either has or hasn't. Only `null` is named, and only on
+/// the routes this wraps.
+async fn framed_calls(req: Request, next: Next) -> Response {
+    use axum::http::{HeaderValue, Method, header};
+    let framed = req
+        .headers()
+        .get(header::ORIGIN)
+        .is_some_and(|o| o.as_bytes() == b"null");
+    let mut resp = if framed && req.method() == Method::OPTIONS {
+        let mut r = StatusCode::NO_CONTENT.into_response();
+        let h = r.headers_mut();
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("POST"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("content-type"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        r
+    } else {
+        next.run(req).await
+    };
+    let h = resp.headers_mut();
+    h.insert(header::VARY, HeaderValue::from_static("Origin"));
+    if framed {
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("null"),
+        );
+    }
+    resp
 }
 
 /// The operator's API, on its own listener, reachable only from the
@@ -1198,6 +1247,59 @@ mod tests {
             "nothing without the secret"
         );
         let http = reqwest::Client::new();
+        // In the chat the card's frame has no origin (Open WebUI sandboxes
+        // it), so its calls are cross-origin: the browser asks first, and
+        // reads the answer only if the gateway names that origin. Found
+        // broken in a real browser on 2026-12-03: the card stayed on
+        // "Loading…".
+        let ask = http
+            .request(reqwest::Method::OPTIONS, format!("{url}/card/{card}/state"))
+            .header("origin", "null")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ask.status(), 204);
+        let h = ask.headers();
+        assert_eq!(h["access-control-allow-origin"], "null");
+        assert_eq!(h["access-control-allow-methods"], "POST");
+        assert_eq!(h["access-control-allow-headers"], "content-type");
+        for path in [format!("/card/{card}/state"), format!("/card/{card}")] {
+            let framed = http
+                .post(format!("{url}{path}"))
+                .header("origin", "null")
+                .json(&json!({"secret": "wrong"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(framed.status(), 403, "the secret is still what counts");
+            assert_eq!(framed.headers()["access-control-allow-origin"], "null");
+            assert!(
+                framed
+                    .headers()
+                    .get("access-control-allow-credentials")
+                    .is_none()
+            );
+        }
+        // Another site's page is named nothing, and so can read nothing;
+        // and no other route answers a frame's call at all.
+        let other = http
+            .post(format!("{url}/card/{card}/state"))
+            .header("origin", "https://evil.example")
+            .json(&json!({"secret": "wrong"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(other.headers().get("access-control-allow-origin").is_none());
+        let page = http
+            .post(format!("{url}/approve/{}", r.id))
+            .header("origin", "null")
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert!(page.headers().get("access-control-allow-origin").is_none());
         let post = |path: String, body: Value| http.post(format!("{url}{path}")).json(&body).send();
         let no = post(format!("/card/{card}/state"), json!({"secret": "wrong"}))
             .await
