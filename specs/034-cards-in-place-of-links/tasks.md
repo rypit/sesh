@@ -39,7 +39,7 @@ description: "Task list for feature 034: cards in place of links"
 
 - [x] T015 `AGENTS.md` and the architecture document for parts A and C: `card.rs` as the one place for a card's look, `every_frame_in_the_chat_is_a_card`, the note as a card.
 - [x] T016 `AGENTS.md`, the architecture document and the README for parts B and D: the schedules paragraph (the page or its card), `schedule.show()` and `[agent:show-schedules]`.
-- [ ] T017 `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack` and `agent_stack`, one at a time.
+- [x] T017 `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack` and `agent_stack`, one at a time.
 - [ ] T018 Screenshots inside Open WebUI on a stub stack (`STUB_SCRIPT=agent`), light and dark, one at 358 pixels wide: the schedules card under a scheduled result, a task's result and after `[agent:show-schedules]`; the note and the memory card it opens; the approval card, the login card, "Your logins" and the live view.
 
 ## Dependencies
