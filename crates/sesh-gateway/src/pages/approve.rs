@@ -28,7 +28,7 @@ pub(super) async fn approve_page(
 ) -> Response {
     match gw.approvals.get(&id).await {
         Ok(Some(r)) => strict_page(
-            "Approve this action?",
+            "Approval",
             &approval_body(&r, shown_name(&gw, &r).as_deref(), approvals::now()),
         ),
         Ok(None) => (StatusCode::NOT_FOUND, "no such request").into_response(),
@@ -36,22 +36,43 @@ pub(super) async fn approve_page(
     }
 }
 
-/// The page for one request (specs/012 contracts/approvals.md): the
-/// gateway's heading, the stored call field by field, then the buttons
-/// while it waits, or what became of it.
+/// The page for one request (specs/012 contracts/approvals.md, specs/032):
+/// the gateway's question, a summary of the stored call, the buttons
+/// while it waits or what became of it, and the call field by field.
 ///
 /// `shown` is the agent's display name, when the agent still exists: the
 /// person sees it with the id in brackets (specs/024 FR-003). The stored
 /// request is unchanged and names the id only.
 pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u64) -> String {
     use crate::approvals::{fields, render};
-    let mut b = format!("<p>{}</p>", escape(&heading(r, shown)));
+    let who = escape(shown.unwrap_or(&r.agent));
+    let (question, yes, no) = render::words(&r.connector, &r.method);
+    let mut b = format!("<p class=who>{who} is asking</p><h1 class=ask>{question}</h1>");
+    let asked = escape(&heading(r, shown));
     let shown = r.fields.as_ref().map(fields::from_json);
+    if shown.is_none() {
+        // Nothing to summarise: the request as it was stored.
+        b.push_str(&format!("<p>{asked}</p>"));
+    }
+    let mut look = render::Look::default();
     if let Some(f) = &shown {
-        b.push_str(&render::fields_html(f));
-        b.push_str(
-            "<p class=note>Each value is exactly what the agent sent, shown in full. Hidden characters appear as ⟦U+…⟧.</p>",
-        );
+        let (summary, l) = render::summary_html(f);
+        b.push_str(&summary);
+        look = l;
+    }
+    // specs/032 FR-007: what needs a second look says so, above the buttons.
+    let mut notes = vec![];
+    if look.hidden {
+        notes.push("it contains hidden or look-alike characters, marked where they stand");
+    }
+    if look.unplaced {
+        notes.push("there is more to it than this summary shows");
+    }
+    if !notes.is_empty() {
+        b.push_str(&format!(
+            "<p class=warn>Look at this one closely: {}. The details are open below.</p>",
+            notes.join(", and ")
+        ));
     }
     match r.state.as_str() {
         "pending" if r.expires_at > now && shown.is_some() => {
@@ -60,11 +81,16 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
                 b.push_str(&render::choices_html(&fields::choices_from_json(c)));
             }
             b.push_str(&format!(
-                "<p><b>Approving carries this out now, once.</b> It expires in {} minutes.</p>\
-<button data-decision=approve>Approve</button><button data-decision=deny>Deny</button>",
+                "<div class=row><button class=go data-decision=approve>{yes}</button>\
+<button data-decision=deny>{no}</button><span class=exp>Done once, now. Expires in {} minutes.</span></div>",
                 r.expires_at.saturating_sub(now).div_ceil(60)
             ));
-            b.push_str(&standing_html(r));
+            let standing = standing_html(r);
+            if !standing.is_empty() {
+                b.push_str(&format!(
+                    "<details class=more><summary>Decide for the future</summary>{standing}</details>"
+                ));
+            }
         }
         "pending" if shown.is_none() => b.push_str(
             "<p>This request was made before an update, and can't be approved here. Ask the agent to try again.</p>",
@@ -88,6 +114,30 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
         }
         other => b.push_str(&format!("<p>State: {}</p>", escape(other))),
     }
+    // specs/032 FR-006: the whole call, one tap away. Nothing has
+    // happened while it waits, so it is told in the future.
+    if let Some(f) = &shown {
+        let (title, note) = match r.state.as_str() {
+            "pending" if r.expires_at > now => (
+                "Exactly what will be done",
+                "If you approve, this call will be made with exactly these values, shown in full. Nothing has been done yet.",
+            ),
+            "running" | "done" => (
+                "Exactly what was done",
+                "The call was made with exactly these values, shown in full.",
+            ),
+            _ => (
+                "Exactly what was asked",
+                "The call would have been made with exactly these values, shown in full. Nothing was done.",
+            ),
+        };
+        b.push_str(&format!(
+            "<details class=more{}><summary>{title}</summary><p>{asked}</p>{}\
+<p class=note>{note} Hidden characters appear as ⟦U+…⟧.</p></details>",
+            if notes.is_empty() { "" } else { " open" },
+            render::fields_html(f)
+        ));
+    }
     b
 }
 
@@ -107,7 +157,7 @@ pub(super) fn standing_html(r: &approvals::Request) -> String {
         return String::new();
     };
     let mut h = format!(
-        "<fieldset id=standing data-narrow=\"{}\" data-wide=\"{}\"><legend>Or decide for the future</legend>",
+        "<fieldset id=standing data-narrow=\"{}\" data-wide=\"{}\">",
         escape(&ascii_json(&json!(o.narrow))),
         escape(&ascii_json(&json!(o.wide))),
     );
@@ -623,7 +673,7 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
 <title>Approval</title><style>body{{font:14px system-ui;margin:8px}}h1{{font-size:16px}}\
 button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
-<h1>Approve this action?</h1><div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
+<div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
         css = crate::approvals::render::CSS,
     );
     let csp = format!(

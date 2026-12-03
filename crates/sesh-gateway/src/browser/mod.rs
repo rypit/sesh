@@ -234,6 +234,7 @@ pub async fn gate_reason(
             }
             Ok(Some(Asked {
                 choices: vec![],
+                restated: vec![],
                 description: format!(
                     "Submit a form on {} by clicking \"{}\".",
                     t["host"].as_str().unwrap_or("?"),
@@ -272,6 +273,7 @@ pub async fn gate_reason(
             }
             Ok(Some(Asked {
                 choices: vec![],
+                restated: vec![],
                 description: format!(
                     "Upload the file \"{}\" ({}, {}) to {}, into the field \"{}\".",
                     a.filename,

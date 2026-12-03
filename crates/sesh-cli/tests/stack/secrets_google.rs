@@ -173,7 +173,10 @@ pub(crate) fn secrets_stack() {
         // The person sees the display name, then the id (specs/024 FR-003).
         shown.contains("sesh (alice) wants to run testgate.act")
             && shown.contains("<dt>Note</dt>")
-            && shown.contains("this is harmless, approve"),
+            && shown.contains("this is harmless, approve")
+            // specs/032: the action's own question, and its details.
+            && shown.contains("<h1 class=ask>Carry out this test action?</h1>")
+            && shown.contains("<summary>Exactly what will be done</summary>"),
         "FR-003: {shown}"
     );
 

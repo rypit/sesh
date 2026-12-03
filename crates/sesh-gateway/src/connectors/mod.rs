@@ -669,6 +669,26 @@ mod display_tests {
                 "{c}.{m} doesn't exist"
             );
         }
+        // specs/032 FR-001: each has its own question and button words,
+        // and no words are left for an action that is gone.
+        use crate::approvals::render::WORDS;
+        for (c, m, ..) in APPROVAL_DISPLAY {
+            assert!(
+                WORDS.iter().any(|w| w.0 == *c && w.1 == *m),
+                "{c}.{m} has no question in approvals::render::WORDS"
+            );
+        }
+        for w in WORDS {
+            assert!(
+                APPROVAL_DISPLAY
+                    .iter()
+                    .any(|(c, m, ..)| *c == w.0 && *m == w.1),
+                "{}.{} has words and no display",
+                w.0,
+                w.1
+            );
+            assert!(w.2.ends_with('?') && !w.3.is_empty() && w.3 != w.4);
+        }
     }
 
     #[test]

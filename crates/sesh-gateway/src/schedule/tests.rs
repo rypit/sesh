@@ -353,6 +353,9 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
     );
     assert_eq!(read[1].0, "Until");
     assert_eq!(read[2], ("Run by".to_string(), json!("anabot")));
+    // specs/032: "Runs", "Until" and the quiet-hours choice say these
+    // in the gateway's words, so the summary doesn't point at them.
+    assert_eq!(a.restated, ["trigger", "ends", "loud"]);
     let json = crate::approvals::fields::choices_to_json(&a.choices);
     assert_eq!(json[0]["key"], WHERE);
     assert_eq!(

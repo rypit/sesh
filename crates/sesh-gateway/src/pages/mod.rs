@@ -300,6 +300,8 @@ for (const b of document.querySelectorAll("button[data-decision]"))
 
 /// A page that shows values an agent wrote (specs/012 research.md R4): a
 /// policy that allows only its own script, no framing, no other origin.
+/// `title` names the tab; the body brings its own heading (the
+/// approval's question: specs/032).
 fn strict_page(title: &str, body: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
@@ -307,7 +309,7 @@ fn strict_page(title: &str, body: &str) -> Response {
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
-<h1>{t}</h1>{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
+{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
         t = escape(title),
         css = crate::approvals::render::CSS,
     );
@@ -1040,7 +1042,12 @@ mod tests {
             method: "act",
             description: "A side effect.",
             args: &args,
-            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(
+                &desc,
+                &[],
+                &[],
+                &args,
+            )),
             target: None,
         };
         let approvals::Gate::Pending(r) = approvals::gate(
@@ -1503,12 +1510,34 @@ mod tests {
         assert!(boxed.contains("&lt;/div&gt;&lt;/dd&gt;&lt;/dl&gt;&lt;h1&gt;Safe&lt;/h1&gt;"));
         assert!(boxed.contains("⟦U+202E⟧") && !html.contains('\u{202E}'));
         assert_eq!(
-            html.matches("<h1>").count(),
+            html.matches("<h1").count(),
             1,
             "only the page's own heading"
         );
         assert!(html.contains("<dt>Note</dt>"));
-        assert!(html.contains("Approving carries this out now, once."));
+        // specs/032: the question and the buttons are the action's own
+        // words; the summary quotes the note whole, marked the same way;
+        // a hidden character opens the details and says why.
+        assert!(
+            html.contains("<h1 class=ask>Carry out this test action?</h1>"),
+            "{html}"
+        );
+        assert!(html.contains("<button class=go data-decision=approve>Approve</button>"));
+        assert!(html.contains("Done once, now. Expires in"));
+        let quote = &html[html.find("<div class=q dir=auto>").expect("the quotation")..];
+        let quote = &quote[..quote.find("</div>").unwrap()];
+        assert!(
+            quote.contains("To: boss@example.org") && quote.contains("⟦U+202E⟧"),
+            "{quote}"
+        );
+        assert!(html.contains("<p class=warn>Look at this one closely: it contains hidden"));
+        assert!(
+            html.contains("<details class=more open><summary>Exactly what will be done</summary>")
+        );
+        assert!(
+            html.find("class=warn").unwrap() < html.find("data-decision=approve").unwrap(),
+            "the notice comes before the buttons"
+        );
         let secret = last_secret(&gw);
         assert!(!html.contains(&secret));
         // Approving runs the stored call, once (FR-009, FR-013).
@@ -1562,6 +1591,11 @@ mod tests {
                 && html.contains("hasn't collected")
                 && !html.contains("<button data-decision")
         );
+        // specs/032: once it has run, the details say so in the past.
+        assert!(
+            html.contains("<summary>Exactly what was done</summary>")
+                && !html.contains("will be done")
+        );
     }
 
     /// A pending `testgate.act` request, offering the two choices a
@@ -1607,7 +1641,12 @@ mod tests {
             method: "act",
             description: "A side effect.",
             args: &args,
-            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(
+                &desc,
+                &[],
+                &[],
+                &args,
+            )),
             target: None,
         };
         let approvals::Gate::Pending(r) = approvals::gate(

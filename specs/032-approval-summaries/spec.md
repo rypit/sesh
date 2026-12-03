@@ -75,7 +75,7 @@ box outside the details.
 
 ### User Story 2 - Everything the agent sent is still there (Priority: P1)
 
-Under the summary, "Exactly what max sent" opens the call: its name and
+Under the summary, "Exactly what will be done" opens the call: its name and
 every argument, in full, as today.
 
 **Why this priority**: the summary is only safe to trust if the whole
@@ -157,7 +157,7 @@ neither.
   shortened or counted instead of shown.
 - **FR-005**: Values that can't be changed MUST be shown as plain text;
   only the person's choices are controls.
-- **FR-006**: "Exactly what the agent sent" MUST show the call's name
+- **FR-006**: "Exactly what will be done" MUST show the call's name
   and every argument in full, and MUST be closed unless FR-007 opens
   it.
 - **FR-007**: The view MUST show a notice above the buttons, and open
