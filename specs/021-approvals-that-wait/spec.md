@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-30
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Let's do 60" (issue #60: approvals that wait, and MCP URL-mode elicitation; never form-mode approvals), together with the agreed design of issue #51 (the agent hears the outcome without repeating the call), which #60's first goal restates.
 

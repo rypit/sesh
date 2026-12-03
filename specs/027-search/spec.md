@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "I honestly want a full search capability that works with all entities, hybrid RAG with reranking, full text and semantic. This should work for files, memories, and other things we add in the future." With the example: "if I upload a file that's the manual to my car, I'd want to be able to search for an exact phrase and have that considered along with the semantic info."
 

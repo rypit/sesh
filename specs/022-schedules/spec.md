@@ -6,7 +6,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Feature 022, schedules (issue #62, and gaps 1, 2 and 4 of issue #68)": a person asks their agent, in a chat, to do something on a schedule or when a page changes, and it runs while they are away and tells them the result. The gateway owns schedules and starts each run. Clarified on 2026-12-01: the chat is the surface for everything a schedule produces (no separate inbox); a run may make changes, asking as a chat does; every schedule ends, with an offer to extend; each person sets their own quiet hours.
 

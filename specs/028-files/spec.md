@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "We need to address 5" (gap 5 of issue #68, files in and out). Decided on 2026-12-01, in order: one feature for both directions; the agent can hand back files it holds a reference to, plain files it writes, and PDFs and spreadsheets the gateway makes; an uploaded file is read by a model in a call separate from the chat (the gateway's model channel, specs/026), which produces its text, a description and what it is about; the agent refers to files in the chat and reaches them through the gateway's tools; the chat uses Open WebUI's own file cards and its own screen for managing files as far as possible; **Open WebUI holds the bytes**, and the gateway holds only what it learned about each file.
 

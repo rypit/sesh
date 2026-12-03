@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Don't the main agentic models also need context configuration?" and, on the runtime keeping a turn within its chat model's limit, "Build it before files".
 

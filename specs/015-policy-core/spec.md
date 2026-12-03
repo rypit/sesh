@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft. To be implemented after multi-user support (specs/016).
+**Status**: Done
 
 **Depends on**: multi-user support (specs/016). Every agent is personal, and each person chats with their own agents in Open WebUI: sesh links each user to their Open WebUI account, the chat relay checks that the person chatting owns the agent, and each person sees only their own agents. sesh has no Household.
 

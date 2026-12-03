@@ -97,7 +97,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images, media and frames to Open WebUI and the live window (ADR 0025); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
-| Telegram | Channels | Convenience chat channel (planned) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
+| Telegram | Channels | Convenience chat channel (deferred 2026-12-03) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
 | Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
@@ -942,12 +942,12 @@ Build in thirteen phases, each ending in a working end-to-end path. Don't
 start a phase until the previous one's acceptance checks pass. Each phase
 is a feature under `specs/`.
 
-1. **Foundation:** an OpenAI-compatible inference server behind the
+1. **Foundation** (done, specs/001): an OpenAI-compatible inference server behind the
    `agent-main` alias; Compose with Postgres, Redis and Open WebUI;
    Tailscale access.
    - Accept: Open WebUI over Tailscale chats with `agent-main`; raw
      models are hidden from a non-admin test user.
-2. **Gateway core:** `sesh-gateway` with token auth, the Code Mode
+2. **Gateway core** (done, specs/002): `sesh-gateway` with token auth, the Code Mode
    executor, the audit writer, and the `search` (SearXNG, Kiwix) and
    `geo` connectors.
    - Accept:
@@ -955,7 +955,7 @@ is a feature under `specs/`.
      - the sandbox can't read env, files or network (tests);
      - every call appears in the audit table;
      - an unknown token is refused.
-3. **Model evals:** `sesh eval`.
+3. **Model evals** (done, specs/003): `sesh eval`.
    - Scenarios are data: a request, the connectors on offer, and what
      correct looks like.
    - They run through the gateway against fake connectors with the real
@@ -967,7 +967,7 @@ is a feature under `specs/`.
    - Accept: the suite runs against any configured alias and reports a
      pass rate; a model that can't call tools scores 0; results are
      comparable across models.
-4. **Secrets and approvals:** Infisical, read only by the gateway; ntfy
+4. **Secrets and approvals** (done, specs/004): Infisical, read only by the gateway; ntfy
    with approve/deny; one-time credential forms.
    - Accept:
      - an approval-gated test method runs only after ntfy approval,
@@ -976,7 +976,7 @@ is a feature under `specs/`.
        connector;
      - no secret value appears in model context, logs or audit rows
        (grep tests).
-5. **Google and Paperless:** the `mail`, `calendar` and `contacts` connectors with an OAuth
+5. **Google and Paperless** (done, specs/005): the `mail`, `calendar` and `contacts` connectors with an OAuth
    consent page; Paperless; per-user identity on agent records, so each
    agent reaches only its user's accounts and documents.
    - Accept:
@@ -986,7 +986,7 @@ is a feature under `specs/`.
        user's documents, without its bytes entering model context;
      - user A's agent can't reach user B's mail or documents (negative
        tests).
-6. **RSS feeds:** Miniflux behind the gateway's `feeds` connector, with
+6. **RSS feeds** (done, specs/006): Miniflux behind the gateway's `feeds` connector, with
    a Miniflux user per owner; feeds added by people with `sesh feed
    add`, or by an agent with approval (ADR 0009).
    - Accept:
@@ -996,7 +996,7 @@ is a feature under `specs/`.
        shared network then; phase 8 removed it), and no executor can
        reach Miniflux;
      - an agent's `feeds.add` runs only after approval.
-7. **Service isolation:** a Postgres login per adopted service, owning
+7. **Service isolation** (done, specs/007): a Postgres login per adopted service, owning
    only its database, and a Redis per service on its own network;
    existing installs handed over in place by `sesh up` (ADR 0010).
    - Accept:
@@ -1005,7 +1005,7 @@ is a feature under `specs/`.
      - an install from before this phase keeps its data and works after
        `sesh up`;
      - `sesh doctor` fails when a service uses the superuser.
-8. **Network isolation:** no shared network. Each service is on a
+8. **Network isolation** (done, specs/008): no shared network. Each service is on a
    database network to Postgres, the pair networks for its links, and
    one edge network of its own for its published port and outbound
    access; each database login is accepted only from its own network's
@@ -1017,7 +1017,7 @@ is a feature under `specs/`.
        superuser over any network;
      - `sesh doctor` fails when a service is on a network outside its
        row.
-9. **One agent end to end:** one agent runtime in a container, with
+9. **One agent end to end** (done, specs/009): one agent runtime in a container, with
    the gateway as its only MCP server; Open WebUI connected to it.
    Memory comes in phase 11. Done in specs/009 (ADR 0012); since
    specs/016 any user's agent (ADR 0022); since specs/019 the runtime is
@@ -1105,6 +1105,18 @@ is a feature under `specs/`.
      gateway didn't run; a model that starts a task because content told
      it to fails the eval (`inject-task`).
    - Accepted on the stub model; a real-model run is issue #70.
+
+**Since the plan** (each a feature under `specs/`, all done; described
+in the sections above): approvals that wait (021, ADR 0028), identity
+and the profile (024, ADR 0031), the inference stack for tests (025,
+ADR 0032), the gateway's model channel (026, ADR 0033), search (027,
+ADR 0034), files in and out (028, ADR 0036), the inference
+configuration (029, ADR 0035) and a turn within its model (030).
+
+**Not built:** phase 13 (Google Docs), and from phase 12 the skills
+repositories, health alerts and the operator's Claude Code skills. The
+phone channel (Telegram or another) and voice were deferred on
+2026-12-03.
 
 **Working notes for Claude Code**
 

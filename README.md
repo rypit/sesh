@@ -51,7 +51,7 @@ The [constitution](.specify/memory/constitution.md) is binding. In short:
 
 **Building.** The build follows the
 [Solutions Architecture](docs/architecture/solutions-architecture.md)'s
-thirteen phases, in order, each a feature under `specs/`. Decisions are
+phases, and what has followed them, each a feature under `specs/`. Decisions are
 in [`docs/decisions/`](docs/decisions/) and reference notes in
 [`docs/research/`](docs/research/).
 
@@ -82,14 +82,17 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 025 Inference stack for tests ([`specs/025-inference-stack/`](specs/025-inference-stack/)): a tiny chat, embedding and reranking model the tests can run against, never part of an install
 - [x] 026 Model channel ([`specs/026-model-channel/`](specs/026-model-channel/)): the gateway's own restricted way to a model for single-purpose jobs such as reading a file, with fixed instructions, no tools, and a key that reaches nothing else
 - [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
+- [x] 028 Files ([`specs/028-files/`](specs/028-files/)): attach a document or a photo to a chat and your agent can read it, find passages in it and answer from it; your files stay in Open WebUI, where you already see and delete them. Your agent can hand files back as cards under its reply: a text, Markdown or CSV file it writes, a PDF or a spreadsheet the gateway makes from its content, or a file it holds (a mail attachment, a stored document, a download). `sesh files list|remove <owner>` is the operator's side, and `[gateway.files] max_age_days` removes files past an age.
 - [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
 - [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
-- [x] 028 Files ([`specs/028-files/`](specs/028-files/)): attach a document or a photo to a chat and your agent can read it, find passages in it and answer from it; your files stay in Open WebUI, where you already see and delete them. Your agent can hand files back as cards under its reply: a text, Markdown or CSV file it writes, a PDF or a spreadsheet the gateway makes from its content, or a file it holds (a mail attachment, a stored document, a download). `sesh files list|remove <owner>` is the operator's side, and `[gateway.files] max_age_days` removes files past an age.
 
 Planned, in no fixed order:
 
-- [ ] Telegram, operator skills
 - [ ] Google Docs (read-only): search and read your Google Docs
+- [ ] Operator skills
+- [ ] What the functional review lists ([#68](https://github.com/rypit/sesh/issues/68)): more mail and calendar actions, a way to connect outside apps, schedules that start on an event, and a page of your own for connections and logins
+
+Deferred (2026-12-03): a phone channel (Telegram or another) and voice.
 
 ## Try it
 

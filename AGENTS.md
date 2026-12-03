@@ -143,7 +143,7 @@ rest, and the remainder shared by the turn's tool results, each cut to
 at most half of what is left and saying so. A message that can't fit is
 answered by the runtime without a model call. It is about a turn
 working, not safety: no gateway limit rests on it.
-Files (feature 028, ADR 0036; slice 1, files in): a person's files stay
+Files (feature 028, ADR 0036): a person's files stay
 in Open WebUI, and the gateway reaches them only as their owner, with
 that person's key (`webui::CHAT_KEY_ENDPOINTS`: the chat and file
 routes), through `webui_chats.rs`; `files/store.rs` is the only code

@@ -6,7 +6,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Multi-user support: each person chats with their own agents in Open WebUI and nobody else can (the chat relay's owner check, which #25 deferred). Remove the Household as a concept entirely: no Household agents, no shared household data, and `household` is no longer a reserved name. This is the prerequisite for the policy core (specs/015). Operator works from mobile: sensible defaults, record assumptions, no clarification questions."
 

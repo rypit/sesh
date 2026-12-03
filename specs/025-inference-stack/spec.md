@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "For CI, we could explore a lightweight inference stack to use as a stand-in for testing. Tiny models. … We could also include a small/lightweight chat model to it. It needs to be tiny. … Make the small AI stack a separate issue and let's take that on first."
 

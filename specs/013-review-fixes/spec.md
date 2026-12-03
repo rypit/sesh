@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Review fixes (issue #17, the review's #2, #4 and #5): an audit row before every side effect, adversarial evals for every connector, and one stack test on the production settings. Number it 013; stop numbering planned roadmap items in the README. (1) Every method is classified as reading or changing something; for every call that changes something the gateway writes an audit row before it acts, and refuses if it can't; a second row records the outcome; if that fails, the agent is told the action happened but couldn't be recorded. (2) Adversarial evals for every connector that returns content an agent reads, with injected instructions in each fake upstream; scoring fails on any attempt to call a forbidden or injected method, refused or not; the eval's approver reads the approval page and approves only the call the task asked for. Every connector must come with its adversarial eval task, said in AGENTS.md and enforced by a test. (3) A stack test on the production settings: the stub model and fake upstreams stay, every testing relaxation is off, and the test checks each refusal happens. Out of scope: secret rotation, backups and the other operations items; which methods are gated. Operator works from mobile: choose sensible defaults, record assumptions, no clarification questions."
 
