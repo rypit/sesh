@@ -20,7 +20,7 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// audit retention, `audit_prune()` (specs/020, ADR 0026). 4: schedules
 /// (specs/022, ADR 0029). 5: long tasks (specs/023, ADR 0030). 6: a
 /// fact's profile mark and a grant's page (specs/024, ADR 0031).
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1875,7 +1875,7 @@ mod identity_tests {
                 bad.memory
             );
         }
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
     }
 
     #[test]
@@ -2106,6 +2106,6 @@ mod identity_tests {
             assert!(s.validate().is_err(), "case {i}");
         }
         assert!(CONNECTOR_NAMES.contains(&"library"));
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
     }
 }

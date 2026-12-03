@@ -478,6 +478,26 @@ REVOKE ALL ON files FROM PUBLIC;
 REVOKE ALL ON files FROM sesh_gateway;
 GRANT INSERT, SELECT, UPDATE, DELETE ON files TO sesh_gateway;
 
+-- Who changed a memory, when and where (specs/031, ADR 0037): one row per
+-- change, for its owner's card only. It never holds the memory's text,
+-- and it goes when its memory does. `agent` is null for a change the
+-- person or the operator made; `place_name` is a schedule's name or a
+-- task's title.
+CREATE TABLE IF NOT EXISTS memory_changes (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  memory      uuid NOT NULL REFERENCES memories (id) ON DELETE CASCADE,
+  owner       text NOT NULL,
+  kind        text NOT NULL CHECK (kind IN ('added', 'updated', 'edited', 'profile_on', 'profile_off')),
+  agent       text,
+  place       text NOT NULL CHECK (place IN ('chat', 'schedule', 'task', 'card', 'operator')),
+  place_name  text NOT NULL DEFAULT '' CHECK (char_length(place_name) <= 200),
+  at          bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_changes_memory ON memory_changes (memory, id);
+REVOKE ALL ON memory_changes FROM PUBLIC;
+REVOKE ALL ON memory_changes FROM sesh_gateway;
+GRANT INSERT, SELECT, DELETE ON memory_changes TO sesh_gateway;
+
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses
 -- a version newer than its own; only the superuser writes it.

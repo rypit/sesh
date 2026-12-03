@@ -1,9 +1,9 @@
-# 0037. The chat shows only sesh's frames, and only the chat shows them
+# 0037. The chat shows only sesh's frames, and only the chat shows them; a person's memories are a card there
 
 - **Status**: Accepted
 - **Date**: 2026-12-03
-- **Feature**: specs/031-memory-cards (part 1)
-- **Supersedes / Amends**: ADR 0025 (Open WebUI's content policy: item 5 is replaced by the policy here)
+- **Feature**: specs/031-memory-cards
+- **Supersedes / Amends**: ADR 0025 (Open WebUI's content policy: item 5 is replaced by the policy here); ADR 0031 (the note under a reply opens the card in its place, and its grant lasts an hour)
 
 ## Context
 
@@ -62,6 +62,37 @@ a running stack and are closed here.
    header on Open WebUI's pages and the previews' policy in its running
    configuration.
 
+### The card (part 2)
+
+6. **A person's memories are a card in the chat, served by the
+   gateway.** `/memory-card/{grant}` is the memories page made for a
+   frame. It is opened by a page grant bound to that person and to the
+   memories page, lasting an hour (`pages::CARD_SECS`), with its secret
+   in the address fragment. It uses no cookie and no stored state, it
+   tells the chat its height and acts on nothing the chat sends. Open
+   WebUI's own memory feature stays pinned off: it records neither an
+   agent nor a history, and using it would give the gateway a wider key.
+7. **Only the gateway adds the card.** `memory.show()` is a read that
+   returns nothing about the memories; it works only in the owner's
+   chat turn, and the relay adds the frame when the reply ends
+   (`relay::memory_embed`). The note under a reply in which memories
+   changed puts the card in its own place when its link is used.
+8. **The person edits, forgets and marks the profile on the card.** An
+   edit keeps the store's limits and its duplicate rule. Each change is
+   audited first, as the person's, with the memory's id and never its
+   text; with the audit log down nothing changes. Forgetting takes a
+   second tap, because a sandboxed frame can't ask with a dialog;
+   forgetting everything stays on the page of its own.
+9. **Who changed a memory is kept beside it, never in it.**
+   `memory_changes` (schema 9) holds one row per change: the kind, the
+   agent's id or none for the person or the operator, when, and where (a
+   chat, a scheduled run by name, a task by title, the card, the
+   operator). The gateway derives all of it; no argument says it. It
+   holds no text of the memory, before or after, keeps the newest fifty
+   per memory, and goes when its memory does. Nothing of it reaches a
+   model: recall, the profile and the block before a turn carry the text
+   alone.
+
 ## Alternatives
 
 - **Turn Open WebUI's HTML previews off.** There is no switch for it,
@@ -72,6 +103,13 @@ a running stack and are closed here.
   ADR 0025 found for images. Rejected for the browser's own rule.
 - **Keep `frame-src 'self'` and trust Open WebUI's file routes.** A
   file's content is whatever was uploaded or written. Rejected.
+- **Keep earlier versions of a memory's text in its history.** sesh
+  would then hold on to what a person corrected or removed. Rejected:
+  the history says that a memory changed and who changed it.
+- **Write who changed a memory into its text** ("max: lives in
+  Tromsø"). It would reach the model on every turn and could be forged
+  by whoever writes the text. Rejected.
+- **Use Open WebUI's memory screen.** See item 6. Rejected.
 - **`frame-ancestors` from the request's `Referer` or `Origin`.** A
   framing site chooses those. Rejected for a setting.
 
@@ -84,6 +122,10 @@ a running stack and are closed here.
 - A previewed page that loads a script, a style sheet, a font or an
   image from the web no longer does. That is the point; a chart drawn
   with a library from a CDN shows nothing until the library is inline.
+- A memory from before schema 9 has no history; the card shows whose
+  agent saved it and the day it last changed.
+- A note in an old chat stops opening the card after an hour. The
+  person asks their agent to show their memories again.
 - A new framed page is added to `pages::framed_page`; its test names
   each one.
 - The policy rests on Open WebUI honouring `IFRAME_CSP` for every

@@ -90,7 +90,15 @@ pub(super) async fn memory_profile(
     let (id, on) = (b["id"].as_str().unwrap_or(""), b["on"] != false);
     let set = &gw.settings.memory;
     use crate::connectors::memory::Marked;
-    match crate::connectors::memory::set_profile(&gw, &owner, id, on).await {
+    match crate::connectors::memory::set_profile(
+        &gw,
+        &owner,
+        id,
+        on,
+        &crate::connectors::memory::Source::operator(),
+    )
+    .await
+    {
         Ok(Marked::Done) => {
             audit(
                 &gw,

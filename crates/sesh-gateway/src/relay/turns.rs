@@ -39,6 +39,9 @@ struct Inner {
     /// Titles of the tasks each agent started in its turn in progress
     /// (specs/023 R2), until the relay has said so in the reply.
     started: HashMap<String, Vec<String>>,
+    /// Agents that asked, during their turn, for their owner's memories
+    /// to be shown (specs/031 FR-008), until the relay has added the card.
+    show: std::collections::HashSet<String>,
 }
 
 impl Inner {
@@ -81,6 +84,7 @@ impl Drop for Turn {
                     // A reply that ended without saying so says nothing
                     // in a later one.
                     g.started.remove(&self.agent);
+                    g.show.remove(&self.agent);
                 }
             }
         }
@@ -193,6 +197,16 @@ impl Turns {
             .entry(agent.to_string())
             .or_default()
             .push(title.to_string());
+    }
+
+    /// `agent` asked for its owner's memories card during its turn.
+    pub fn note_show(&self, agent: &str) {
+        self.inner.locked().show.insert(agent.to_string());
+    }
+
+    /// Whether `agent` asked for the card since the last call.
+    pub fn take_show(&self, agent: &str) -> bool {
+        self.inner.locked().show.remove(agent)
     }
 
     /// The titles noted for `agent` since the last call, for its reply.

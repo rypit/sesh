@@ -491,13 +491,24 @@ Each store has one job:
   the profile except by forgetting it.
 - **Every save is shown**: the relay adds a note to a reply in which
   memories changed (a count and the agent's display name, no fact), as
-  an embed, which opens the person's memories page. A scheduled run's
-  and a long task's result carry the same note, counted from their
-  steps.
-- **The person's page** (`pages/my_memories.rs`): every fact of theirs,
-  the agent that wrote it and when; they can delete one, move one in or
-  out of the profile, and forget everything. It is opened by a grant
-  bound to that page and that person; no agent reaches it.
+  an embed, which opens the person's memories card in its place. A
+  scheduled run's and a long task's result carry the same note, counted
+  from their steps.
+- **The person's card and page** (`pages/my_memories.rs`, ADR 0037):
+  every fact of theirs, as a card in a frame in the chat and as a page
+  of its own. They can edit one, forget one and move one in or out of
+  the profile; forgetting everything is on the page alone. The card is
+  added by the gateway when the agent calls `memory.show()` (a read
+  that returns nothing about the memories, only in the owner's chat
+  turn) or from the note. Either is opened by a grant bound to that
+  page and that person, an hour for the card; no agent reaches it, and
+  each change is audited first, with the fact's id and never its text.
+- **Who changed what** (`memory_changes`, schema 9): each change to a
+  memory is recorded with its kind, who made it (an agent, the person
+  or the operator), when and where (a chat, a scheduled run, a task,
+  the card). The gateway derives it; it holds no memory text, goes
+  when its memory does, is shown only on the card and the page, and
+  never reaches a model.
 - If no embedding model answers, facts are saved, recall matches words
   only, and the index embeds them once one does.
 - `sesh memory list|forget|profile|link` shows and removes an owner's

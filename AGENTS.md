@@ -200,6 +200,20 @@ a page in `pages::framed_page` names the install's Open WebUI addresses
 `approvals_base_url`), and every other page refuses every frame. A new
 framed page is added to `framed_page` and its test; never set
 `frame-ancestors` or `X-Frame-Options` in a page.
+The memory card (feature 031 part 2, ADR 0037): a person's memories are
+a card the gateway serves for a frame (`/memory-card/{grant}`,
+`pages/my_memories.rs`), opened by a one-hour grant bound to that person
+and that page (`pages::CARD_SECS`). Only the relay adds it
+(`relay::memory_embed`): when the agent called `memory.show()`, a read
+that returns nothing about the memories and works only in the owner's
+chat turn, or from the note under a reply. A change on the card is
+audited first, with the id and never the text. Who changed a memory,
+when and where is in `memory_changes` (schema 9), written only through
+`memory::Store::record` with a `Source` the gateway derives, never from
+arguments; it holds no memory text, goes with its memory, and never
+reaches a model: `memory.recall`, `memory.profile` and the block before
+a turn carry the text alone. A new change to a memory records its event.
+`STUB_SCRIPT=agent` plays `[agent:show-memories]`.
 An approval is read as a question and a summary (feature 032, ADR
 0038): each action that can ask has its question and button words in
 `approvals::render::WORDS` (fixed text, never a value), and a gate that

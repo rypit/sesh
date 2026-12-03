@@ -21,12 +21,12 @@ description: "Task list for feature 031: memory cards in the chat"
 
 ## Part 2: the cards (US1, US2)
 
-- [ ] T009 Schema step 9: the history of a memory's changes (who, when, where; no text), removed with the memory.
-- [ ] T010 Tests first, then the store and `connectors/memory.rs`: each change records its event; recall, the profile and the block before a turn carry text alone.
-- [ ] T011 Tests first, then `pages/my_memories.rs`: the page for a frame, opened by a one-hour grant bound to the person and the page; edit, forget, profile; audited first, with no text; height reported, nothing the chat page sends acted on.
-- [ ] T012 `memory.show()`: a read that returns nothing about the memories and adds the frame to the owner's chat turn; the note opens the card.
-- [ ] T013 The eval and the stub's scripts; `memory_stack`.
-- [ ] T014 Browser check; the architecture document, `AGENTS.md`, the README; `make check`.
+- [x] T009 Schema step 9: the history of a memory's changes (who, when, where; no text), removed with the memory.
+- [x] T010 Tests first, then the store and `connectors/memory.rs`: each change records its event; recall, the profile and the block before a turn carry text alone.
+- [x] T011 Tests first, then `pages/my_memories.rs`: the page for a frame, opened by a one-hour grant bound to the person and the page; edit, forget, profile; audited first, with no text; height reported, nothing the chat page sends acted on.
+- [x] T012 `memory.show()`: a read that returns nothing about the memories and adds the frame to the owner's chat turn; the note opens the card.
+- [x] T013 The eval and the stub's scripts; `memory_stack`.
+- [x] T014 Browser check; the architecture document, `AGENTS.md`, the README; `make check`.
 
 ## Dependencies
 
