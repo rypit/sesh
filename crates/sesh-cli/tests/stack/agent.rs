@@ -538,10 +538,9 @@ pub(crate) fn agent_stack() {
     let a = webui_chat(&sam, RT_AGENT, "[agent:terminal] run id");
     // The runtime tells the model the tool doesn't exist (specs/019
     // FR-008), and nothing else happens.
-    assert!(
-        a.contains("Terminal: ") && a.contains("unavailable tool 'terminal'"),
-        "US3: {a}"
-    );
+    // The stub says this only for a result naming the unavailable tool
+    // (specs/034 FR-021: it never pastes the result).
+    assert_eq!(a, "Terminal: I have no terminal.", "US3: {a}");
     assert_eq!(
         stack.audit_count(&format!("agent = '{RT_AGENT}'")),
         before_terminal,
