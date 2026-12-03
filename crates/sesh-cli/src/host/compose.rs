@@ -33,7 +33,12 @@ pub enum NetworkRemoval {
 }
 
 pub trait Compose {
+    /// Starts services and waits until each is healthy.
     fn up(&self, services: &[&str]) -> Result<()>;
+    /// Starts services without waiting for them to be healthy (only for
+    /// what each depends on), so that they come up while `sesh up` goes
+    /// on; a later `up` of the same services waits for them.
+    fn start(&self, services: &[&str]) -> Result<()>;
     fn restart(&self, service: &str) -> Result<()>;
     fn down(&self, remove_volumes: bool) -> Result<()>;
     fn ps(&self) -> Result<Vec<ServiceState>>;
@@ -318,6 +323,12 @@ impl Compose for DockerCompose {
 
     fn up(&self, services: &[&str]) -> Result<()> {
         let mut args = vec!["up", "-d", "--wait", "--remove-orphans"];
+        args.extend_from_slice(services);
+        self.run(&args).map(|_| ())
+    }
+
+    fn start(&self, services: &[&str]) -> Result<()> {
+        let mut args = vec!["up", "-d", "--remove-orphans"];
         args.extend_from_slice(services);
         self.run(&args).map(|_| ())
     }

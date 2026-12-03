@@ -592,6 +592,17 @@ impl<'a> Up<'a> {
         if has_zim_files(dir) {
             base.push("kiwix");
         }
+        // Everything is set going at once, and Open WebUI with it as soon
+        // as its router key exists: it takes half a minute to start, and
+        // used to spend it after everything else was up. It is waited
+        // for, and told who sees which agent, last (`finish`).
+        compose.start(&base)?;
+        if self.secrets.get(secrets::WEBUI_ROUTER_KEY).is_none() {
+            // A first start: the key is made once the router answers.
+            compose.up(&["litellm"])?;
+            self.webui_router_key()?;
+        }
+        compose.start(&["open-webui"])?;
         compose.up(&base)?;
         let cdir = dir.join("compose");
         // The secret store: bootstrap once, then the gateway restarts with its
@@ -666,28 +677,59 @@ impl<'a> Up<'a> {
     /// own, for its model channel (specs/026): limited to the `sesh-`
     /// aliases, which no other key reaches.
     fn router_keys(&mut self) -> Result<()> {
-        let (aliases, url, master) = self.router();
+        let (aliases, _, _) = self.router();
         let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
         if self.gateway_router_key()? {
             // The key reaches the gateway through its environment.
             self.compose.up(&["gateway"])?;
         }
-        for (name, label, who) in [
-            (secrets::WEBUI_ROUTER_KEY, "open-webui", "Open WebUI's"),
-            (secrets::EVAL_ROUTER_KEY, "sesh-eval", "the eval's"),
-        ] {
-            match self.secrets.get(name) {
-                None => {
-                    let key = create_client_key(self.http, &url, &master, label, &aliases)?;
-                    self.secrets.set(name, &key);
-                    self.secrets.save(self.dir)?;
-                    self.report
-                        .push(format!("created {who} router key (limited to the aliases)"));
-                }
-                Some(key) => update_client_key(self.http, &url, &master, key, &aliases)?,
+        // Open WebUI's was made before it started, on a first start; here
+        // it is brought in step with the aliases.
+        self.client_key(
+            secrets::WEBUI_ROUTER_KEY,
+            "open-webui",
+            "Open WebUI's",
+            &aliases,
+        )?;
+        self.client_key(
+            secrets::EVAL_ROUTER_KEY,
+            "sesh-eval",
+            "the eval's",
+            &aliases,
+        )?;
+        Ok(())
+    }
+
+    /// A client's router key, limited to the chat aliases: made if
+    /// missing, else brought in step with them.
+    fn client_key(&mut self, name: &str, label: &str, who: &str, aliases: &[&str]) -> Result<()> {
+        let (_, url, master) = self.router();
+        match self.secrets.get(name) {
+            None => {
+                let key = create_client_key(self.http, &url, &master, label, aliases)?;
+                self.secrets.set(name, &key);
+                self.secrets.save(self.dir)?;
+                self.report
+                    .push(format!("created {who} router key (limited to the aliases)"));
+            }
+            Some(key) => {
+                let key = key.to_string();
+                update_client_key(self.http, &url, &master, &key, aliases)?;
             }
         }
         Ok(())
+    }
+
+    /// Open WebUI's router key, made before Open WebUI starts.
+    fn webui_router_key(&mut self) -> Result<()> {
+        let (aliases, _, _) = self.router();
+        let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        self.client_key(
+            secrets::WEBUI_ROUTER_KEY,
+            "open-webui",
+            "Open WebUI's",
+            &aliases,
+        )
     }
 
     /// The gateway's own router key, for its model channel (specs/026):
@@ -2275,11 +2317,18 @@ mod tests {
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
+                // Everything is set going without being waited for. Open
+                // WebUI joins as soon as the router answers and its key
+                // exists, and starts while the rest come up.
+                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                "up litellm",
+                "start open-webui",
+                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
                 // The gateway is held back until its login to the secret
                 // store and its router key (specs/026) exist: it starts
                 // once, and is never restarted on a first start.
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
                 "up gateway",
+                // Waited for last, then told who sees which agent.
                 "up open-webui"
             ]
         );
@@ -2601,6 +2650,38 @@ mod tests {
         let base = calls.iter().position(|c| c.contains(" litellm ")).unwrap();
         assert!(calls[base].contains(" gateway"), "{calls:?}");
         assert!(base < at("restart gateway") && at("restart gateway") < at("up gateway"));
+    }
+
+    #[test]
+    fn open_webui_starts_as_soon_as_its_key_exists_and_is_waited_for_last() {
+        let dir = ready("webui-early");
+        // A first start: nothing of Open WebUI's before its router key.
+        let (compose, http) = (fake(), router());
+        run(&dir, &compose, &http).unwrap();
+        let calls = compose.calls.borrow().clone();
+        let at = |c: &str| {
+            calls
+                .iter()
+                .position(|x| x == c)
+                .unwrap_or_else(|| panic!("no {c:?} in {calls:?}"))
+        };
+        assert!(at("up litellm") < at("start open-webui"));
+        assert!(at("start open-webui") < at("up gateway"));
+        assert_eq!(calls.last().map(String::as_str), Some("up open-webui"));
+        assert!(
+            Secrets::load(&dir)
+                .unwrap()
+                .get("WEBUI_ROUTER_KEY")
+                .is_some()
+        );
+        // Later: the key exists, so the router isn't waited for first.
+        let compose = fake();
+        run(&dir, &compose, &router()).unwrap();
+        let calls = compose.calls.borrow().clone();
+        assert!(!calls.contains(&"up litellm".to_string()), "{calls:?}");
+        let started = calls.iter().position(|c| c == "start open-webui").unwrap();
+        let waited = calls.iter().position(|c| c == "up open-webui").unwrap();
+        assert!(started < waited, "{calls:?}");
     }
 
     #[test]
