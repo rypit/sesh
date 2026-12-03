@@ -368,6 +368,8 @@ async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() 
         (n.topic.as_str(), n.title.as_str()),
         ("ana-topic", "Your agent finished a task")
     );
+    // The agent as ana knows it, never its id (specs/034 follow-up).
+    assert_eq!(n.message, "sesh finished a background task. Tap to read.");
     assert!(n.link.ends_with(&format!("/c/{chat}")), "{}", n.link);
     let said = format!("{} {}", n.title, n.message);
     for leak in ["Crossings", "Nordline", "Friday"] {
@@ -1053,6 +1055,10 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     );
     let n = w.gw.notifier.sent().last().unwrap().clone();
     assert_eq!(n.title, "Your agent needs you");
+    assert_eq!(
+        n.message,
+        "One of sesh's background tasks is waiting for you. Tap to see."
+    );
     assert!(
         !format!("{} {}", n.title, n.message).contains("bank"),
         "{n:?}"

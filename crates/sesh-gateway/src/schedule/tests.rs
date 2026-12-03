@@ -352,7 +352,9 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
         ("Runs".to_string(), json!("every weekday at 07:00"))
     );
     assert_eq!(read[1].0, "Until");
-    assert_eq!(read[2], ("Run by".to_string(), json!("anabot")));
+    // Named as ana knows it: the display name, then the id (specs/034
+    // follow-up, specs/024 FR-003).
+    assert_eq!(read[2], ("Run by".to_string(), json!("sesh (anabot)")));
     // specs/032: "Runs", "Until" and the quiet-hours choice say these
     // in the gateway's words, so the summary doesn't point at them.
     assert_eq!(a.restated, ["trigger", "ends", "loud"]);
@@ -360,7 +362,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
     assert_eq!(json[0]["key"], WHERE);
     assert_eq!(
         json[0]["options"],
-        json!([{"value": MAIN, "label": "My main chat with anabot"}])
+        json!([{"value": MAIN, "label": "My main chat with sesh"}])
     );
     assert_eq!(
         json[1],
@@ -2082,6 +2084,7 @@ async fn quiet_hours_hold_a_runs_notifications_until_they_end() {
     let args = json!({"note": "x"});
     let ask = crate::approvals::Ask {
         agent: "anabot",
+        shown: None,
         execution: "e1",
         topic: "ana-topic",
         connector: "testgate",

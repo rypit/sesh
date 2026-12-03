@@ -1817,10 +1817,12 @@ mod tests {
             .unwrap()
             .methods["act"]
             .clone();
+        let shown = approvals::display_name(&gw.agents, "alice");
         let ask = approvals::Ask {
             choices: None,
             quiet_until: None,
             agent: "alice",
+            shown: shown.as_deref(),
             execution: "exec_page",
             topic: "t",
             connector: "testgate",
@@ -2151,6 +2153,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_page_the_card_and_the_push_name_the_agent_by_its_display_name() {
+        // specs/034 follow-up (specs/024 FR-003): where the id was shown
+        // to the person, the display name is, with the id in brackets;
+        // the stored request and the audit keep the id.
+        let mut g = gateway(Audit::memory(), GatewaySettings::default());
+        let mut agents = g.agents.all();
+        agents
+            .iter_mut()
+            .find(|a| a.name == "alice")
+            .unwrap()
+            .display_name = Some("max".into());
+        g.agents = crate::Agents::fixed(sesh_core::AgentsFile { agents });
+        let gw = Arc::new(g);
+        let r = ask_act(&gw, json!({"note": "water the plants"})).await;
+        let push = gw.notifier.sent().last().unwrap().clone();
+        assert_eq!(push.title, "Approve: max wants to run testgate.act");
+        assert_eq!(
+            push.message,
+            "max (alice) wants to run testgate.act. Tap to review."
+        );
+        let url = serve(gw.clone()).await;
+        let page = reqwest::get(format!("{url}/approve/{}", r.id))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let (card, secret) =
+            gw.cards
+                .issue(&r.id, "alice", "id-ana", std::time::Duration::from_secs(60));
+        let state: Value = reqwest::Client::new()
+            .post(format!("{url}/card/{card}/state"))
+            .json(&json!({"secret": secret}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let card = state["html"].as_str().unwrap();
+        for html in [page.as_str(), card] {
+            assert!(
+                html.contains("<p>max (alice) wants to run testgate.act")
+                    && html.contains("only max (alice)</label>")
+                    && !html.contains("Agent alice")
+                    && !html.contains("only alice"),
+                "{html}"
+            );
+        }
+        assert_eq!(r.agent, "alice");
+        assert!(!r.shown_text.contains("max"));
+    }
+
+    #[tokio::test]
     async fn the_card_decides_the_same_request_as_the_page() {
         // specs/015 US4, FR-017c-f.
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
@@ -2297,7 +2353,7 @@ mod tests {
                 && html.contains("data-decision=always_deny"),
             "{html}"
         );
-        assert!(html.contains("water the plants") && html.contains("only alice"));
+        assert!(html.contains("water the plants") && html.contains("only sesh (alice)"));
         let secret = last_secret(&gw);
         let http = reqwest::Client::new();
         let post =
@@ -2552,6 +2608,7 @@ mod tests {
             choices: Some(choices),
             quiet_until: None,
             agent: "alice",
+            shown: None,
             execution: "exec_page",
             topic: "t",
             connector: "testgate",

@@ -27,7 +27,7 @@ Any changed argument makes a different call.
 
 ### Notification (unchanged, ADR 0016)
 
-The title is "Approve: <agent> wants to run <connector>.<method>". The message is "Agent <agent> wants to run <connector>.<method>. Tap to review." The view action opens `<base>/approve/<id>#<secret>`.
+The title is "Approve: <agent> wants to run <connector>.<method>". The message is "<agent> wants to run <connector>.<method>. Tap to review." Since specs/034 FR-015 the title's `<agent>` is the agent's display name and the message's is the display name with the id in brackets, "max (house)"; for an agent no longer in the agents file, the id ("Agent house wants to run …"). The view action opens `<base>/approve/<id>#<secret>`.
 
 ### `GET /approve/<id>`
 

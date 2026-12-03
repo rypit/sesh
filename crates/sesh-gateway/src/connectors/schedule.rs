@@ -212,7 +212,13 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
     {
         options.push((format!("{CHAT_PREFIX}{chat}"), "This chat".to_string()));
     }
-    options.push((MAIN.to_string(), format!("My main chat with {}", cx.agent)));
+    // The agent as its owner knows it (specs/024 FR-003): the main chat
+    // is named by the display name, and "Run by" adds the id.
+    let shown = crate::approvals::display_name(&gw.agents, cx.agent);
+    options.push((
+        MAIN.to_string(),
+        format!("My main chat with {}", shown.as_deref().unwrap_or(cx.agent)),
+    ));
     let first = options[0].0.clone();
     let mut read = vec![];
     if let Trigger::Watch { url, .. } = &p.trigger {
@@ -230,7 +236,11 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
             local_time(gw, end_of(gw, &p, now)),
             FieldKind::Time,
         ),
-        Shown::gateway("Run by", cx.agent, FieldKind::Other),
+        Shown::gateway(
+            "Run by",
+            crate::approvals::asker(shown.as_deref(), cx.agent),
+            FieldKind::Other,
+        ),
     ]);
     Ok(Asked {
         description: "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.".into(),

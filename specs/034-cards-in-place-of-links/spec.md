@@ -186,6 +186,17 @@ frame rule and the one base style, and no link.
   in the owner's chat turn, and add the card to that turn's reply at
   most once.
 
+**Follow-ups**
+
+- **FR-015**: Wherever an approval names the agent to the person (its
+  page and card, the standing rule's "only …", a schedule proposal's
+  "Run by" and "My main chat with …", the approval's notification) and
+  a long task's notification, the agent MUST be named by its display
+  name (`Agent::shown()`, specs/024 FR-003), with the id in brackets
+  where the id stood alone, escaped as text; the stored request, the
+  audit log and every command keep the id. The approval's fixed words
+  (ADR 0038) are unchanged.
+
 **Checks**
 
 - **FR-014**: Every rule above MUST have a test, the negative ones

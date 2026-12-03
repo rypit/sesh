@@ -350,7 +350,7 @@ const SHOWN_READERS: &[(&str, &[&str])] = &[
     (
         "sesh-gateway",
         &[
-            "pages/approve.rs",
+            "approvals/mod.rs",
             "pages/my_memories.rs",
             "pages/schedules_card.rs",
             "schedule/run.rs",

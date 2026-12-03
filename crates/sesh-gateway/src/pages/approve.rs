@@ -12,14 +12,14 @@ pub(super) fn heading(r: &approvals::Request, shown: Option<&str>) -> String {
         .and_then(|t| t.strip_prefix(r.agent.as_str()))
         .filter(|t| t.starts_with(' '));
     match (shown, rest) {
-        (Some(name), Some(rest)) => format!("{name} ({}){rest}", r.agent),
+        (Some(_), Some(rest)) => format!("{}{rest}", approvals::asker(shown, &r.agent)),
         _ => r.shown_text.clone(),
     }
 }
 
 /// The display name of the agent that asked, if it still exists.
 fn shown_name(gw: &Gateway, r: &approvals::Request) -> Option<String> {
-    gw.agents.get(&r.agent).map(|a| a.shown().to_string())
+    approvals::display_name(&gw.agents, &r.agent)
 }
 
 pub(super) async fn approve_page(
@@ -43,12 +43,12 @@ pub(super) async fn approve_page(
 /// `shown` is the agent's display name, when the agent still exists: the
 /// person sees it with the id in brackets (specs/024 FR-003). The stored
 /// request is unchanged and names the id only.
-pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u64) -> String {
+pub(super) fn approval_body(r: &approvals::Request, name: Option<&str>, now: u64) -> String {
     use crate::approvals::{fields, render};
     let (question, yes, no) = render::words(&r.connector, &r.method);
     // The chat names the agent above the card; the details name it too.
     let mut b = format!("<p class=who>Approval Required</p><h1 class=ask>{question}</h1>");
-    let asked = escape(&heading(r, shown));
+    let asked = escape(&heading(r, name));
     let shown = r.fields.as_ref().map(fields::from_json);
     if shown.is_none() {
         // Nothing to summarise: the request as it was stored.
@@ -85,7 +85,7 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
 <button class=alt data-decision=deny>{no}</button><span class=exp>Expires in {} minutes</span></div>",
                 r.expires_at.saturating_sub(now).div_ceil(60)
             ));
-            let standing = standing_html(r);
+            let standing = standing_html(r, name);
             if !standing.is_empty() {
                 b.push_str(&format!(
                     "<details class=more><summary>Always allow or deny requests like this</summary>{standing}</details>"
@@ -143,8 +143,9 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
 
 /// The standing choices for a request whose action offers them (specs/015
 /// contracts/approvals.md): the narrowest scope, preselected, each field's
-/// widening, which agents, and until when.
-pub(super) fn standing_html(r: &approvals::Request) -> String {
+/// widening, which agents, and until when. `name` is the agent's display
+/// name, shown with its id as on the rest of the page.
+pub(super) fn standing_html(r: &approvals::Request, name: Option<&str>) -> String {
     let Some(args) = &r.args else {
         return String::new();
     };
@@ -198,7 +199,7 @@ pub(super) fn standing_html(r: &approvals::Request) -> String {
 <p>Until: <label><input type=radio name=expires value=never checked> I revoke it</label> \
 <label><input type=radio name=expires value=30d> 30 days</label></p>\
 <button class='sm alt' data-decision=always_allow>Always allow</button><button class='sm alt' data-decision=always_deny>Always deny</button></fieldset>",
-        escape(&r.agent)
+        escape(&approvals::asker(name, &r.agent))
     ));
     h
 }

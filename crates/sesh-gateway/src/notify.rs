@@ -245,6 +245,9 @@ pub async fn task(
     what: TaskNote,
     chat: &str,
 ) -> Sent {
+    // Named as the person knows the agent (specs/024 FR-003).
+    let shown = crate::approvals::display_name(&gw.agents, agent);
+    let agent = shown.as_deref().unwrap_or(agent);
     let (kind, title, message) = match what {
         TaskNote::Finished => (
             "result",
