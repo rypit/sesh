@@ -295,7 +295,8 @@ health check warn about a task that has been running past its limit.
   starting one asks nobody and no standing rule is needed.
 - **FR-001a**: Whenever a task starts, the reply in the chat MUST carry
   a line written by the gateway saying so, which the agent can't
-  suppress or word.
+  suppress or word. (specs/034 FR-019: the gateway's schedules card on
+  the reply says so, in place of a line of text.)
 - **FR-001b**: A task can be started only during a chat turn of the
   agent's owner, and only for the chat that turn is in.
 - **FR-002**: A task MUST record the request in full, the agent, the

@@ -1,9 +1,10 @@
-//! The gateway's own line with each kind of card a chat reply carries
-//! (specs/034 FR-019, FR-020): fixed words, code and not configuration,
-//! never a value an agent wrote. The relay writes a card's line into the
-//! reply when it adds the card ([`super::Frames`]); the agent is told the
-//! person has been told ([`SHOWN`]), so the text with a card is the
-//! gateway's, whatever the model writes about the rest.
+//! What the gateway writes into a chat reply with each kind of card
+//! (specs/034 FR-019, FR-020): nothing, except Google's consent link,
+//! which a card can't open (a tab opened from a card is sandboxed,
+//! specs/033 FR-017). The card says what it is; the model, told so
+//! ([`SHOWN`]), adds at most a short reply. This is the one table, code
+//! and not configuration, so a new kind of card can't quietly add text
+//! to a reply.
 //!
 //! Open WebUI draws a message's cards above its text, so no line says a
 //! card is "below" or "under" anything.
@@ -19,12 +20,9 @@ pub enum Card {
     MemoryCard,
     /// "Your logins", from `browser.logins()` (`/logins-card/`).
     Logins,
-    /// The schedules card, from `schedule.show()` (`/schedules-card/`).
+    /// The schedules card, from `schedule.show()` or a task started in
+    /// the turn (`/schedules-card/`).
     Schedules,
-    /// The schedules card on a reply in which one task started.
-    Started,
-    /// The schedules card on a reply in which several tasks started.
-    StartedSeveral,
     /// The live browser window (`/live/`).
     Live,
     /// A card asking for a site login (`/credential-card/`).
@@ -37,52 +35,18 @@ pub enum Card {
 /// address, made from the card's (specs/033 FR-017).
 const LINK: &str = "{link}";
 
-/// The line of each kind of card, after "sesh: ", or none where the card
-/// already says it all. Every kind has exactly one row
-/// (`every_kind_of_card_has_one_row`).
+/// The line of each kind of card, after "sesh: ", or none: the card
+/// says it all. Every kind has exactly one row
+/// (`every_kind_of_card_has_one_row`), and only Google's has a line
+/// (`only_googles_card_has_a_line`).
 pub const LINES: &[(Card, Option<&str>)] = &[
-    (
-        Card::Approval,
-        Some("nothing is done until you answer on the card."),
-    ),
-    // The card says who saved how many.
+    (Card::Approval, None),
     (Card::MemoryNote, None),
-    (
-        Card::MemoryCard,
-        Some(
-            "your memories are on the card. What you change or forget there counts from your next message.",
-        ),
-    ),
-    (
-        Card::Logins,
-        Some(
-            "the sites sesh keeps a login for are on the card; no password is ever shown, to you or to your agent.",
-        ),
-    ),
-    (
-        Card::Schedules,
-        Some("your schedules and tasks are on the card; pause, extend or cancel them there."),
-    ),
-    (
-        Card::Started,
-        Some(
-            "started in the background. Its result will be posted in the chat; follow or cancel it on the card.",
-        ),
-    ),
-    (
-        Card::StartedSeveral,
-        Some(
-            "started in the background. Each result will be posted in the chat; follow or cancel them on the card.",
-        ),
-    ),
-    // The card says to open it to watch or take over.
+    (Card::MemoryCard, None),
+    (Card::Logins, None),
+    (Card::Schedules, None),
     (Card::Live, None),
-    (
-        Card::SiteLogin,
-        Some(
-            "once it is saved, your agent carries on; if its reply has ended by then, ask it again.",
-        ),
-    ),
+    (Card::SiteLogin, None),
     // An ordinary link: a tab opened from a card is sandboxed, and
     // Google's page doesn't work in one (specs/033 FR-017).
     (
@@ -93,10 +57,9 @@ pub const LINES: &[(Card, Option<&str>)] = &[
 
 /// What `memory.show()`, `schedule.show()` and `browser.logins()` tell
 /// the agent beside `"shown": true`: nothing of what the card holds.
-pub const SHOWN: &str = "The gateway has put the card on your reply and told your owner what it is in its own words. Don't describe, list, link to or repeat what is on it; answer anything else they asked.";
+pub const SHOWN: &str = "The card on your reply shows your owner this; nothing of what is on it comes to you. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
 
-/// The path that tells a card's kind, for the cards a turn notes
-/// (`Turns::show_card`, `Turns::note_card`).
+/// The path that tells a card's kind.
 const PATHS: &[(&str, Card)] = &[
     ("/card/", Card::Approval),
     ("/note/", Card::MemoryNote),
@@ -116,15 +79,6 @@ impl Card {
             .iter()
             .find(|(p, _)| path.contains(p))
             .map(|(_, c)| *c)
-    }
-
-    /// The schedules card's kind on a reply in which `n` tasks started.
-    pub fn started(n: usize) -> Card {
-        if n > 1 {
-            Card::StartedSeveral
-        } else {
-            Card::Started
-        }
     }
 }
 
@@ -152,14 +106,12 @@ pub fn line(kind: Card, address: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Card; 10] = [
+    const ALL: [Card; 8] = [
         Card::Approval,
         Card::MemoryNote,
         Card::MemoryCard,
         Card::Logins,
         Card::Schedules,
-        Card::Started,
-        Card::StartedSeveral,
         Card::Live,
         Card::SiteLogin,
         Card::Google,
@@ -175,8 +127,6 @@ mod tests {
                 | Card::MemoryCard
                 | Card::Logins
                 | Card::Schedules
-                | Card::Started
-                | Card::StartedSeveral
                 | Card::Live
                 | Card::SiteLogin
                 | Card::Google => {}
@@ -191,31 +141,31 @@ mod tests {
     }
 
     #[test]
-    fn no_line_holds_an_agents_words_says_below_or_links_but_googles() {
-        let address = "http://h:7002/x/abc?by=<b>evil</b>#s3cret";
+    fn only_googles_card_has_a_line() {
+        // specs/034 FR-019: the card says it all; the gateway writes no
+        // text with it, whatever the address holds.
+        let b = "http://h:7002";
         for c in ALL {
-            let Some(words) = LINES.iter().find(|(k, _)| *k == c).unwrap().1 else {
-                assert_eq!(line(c, address), None);
+            let (path, _) = PATHS.iter().find(|(_, k)| *k == c).unwrap();
+            let address = format!("{b}{path}abc?by=<b>evil</b>#s3cret");
+            let got = line(c, &address);
+            if c != Card::Google {
+                assert_eq!(got, None, "{c:?}");
+                assert_eq!(LINES.iter().find(|(k, _)| *k == c).unwrap().1, None);
                 continue;
-            };
+            }
+            // Google's: the gateway's words and the consent link alone.
+            let words = LINES.iter().find(|(k, _)| *k == c).unwrap().1.unwrap();
             let lower = words.to_lowercase();
             for never in ["below", "under", "beneath", "http", "<", "`"] {
-                assert!(!lower.contains(never), "{c:?}: {words}");
+                assert!(!lower.contains(never), "{words}");
             }
-            if c == Card::Google {
-                // No line without the Google card's own address.
-                assert_eq!(line(c, address), None);
-                continue;
-            }
-            assert!(!words.contains("]("), "{c:?}: {words}");
-            assert!(
-                words.contains("on the card") || c == Card::SiteLogin,
-                "{c:?}"
-            );
-            let l = line(c, address).unwrap();
-            assert_eq!(l, format!("\n\n*sesh: {words}*\n\n"));
-            assert!(!l.contains("evil") && !l.contains("s3cret"), "{l}");
+            let got = got.unwrap();
+            assert_eq!(got.matches("](").count(), 1, "one link: {got}");
+            assert!(got.contains("](http://h:7002/google/start/"), "{got}");
         }
+        // No line without the Google card's own address.
+        assert_eq!(line(Card::Google, "http://h:7002/x/abc#s"), None);
     }
 
     #[test]
@@ -242,15 +192,22 @@ mod tests {
         // The fragment and query say nothing of the kind.
         assert_eq!(Card::of(&format!("{b}/live/g1#/card/")), Some(Card::Live));
         assert_eq!(Card::of(&format!("{b}/other/g1?n=/card/#s")), None);
-        assert_eq!(Card::started(1), Card::Started);
-        assert_eq!(Card::started(3), Card::StartedSeveral);
     }
 
     #[test]
-    fn the_agent_is_told_the_person_was_told_and_nothing_of_the_card() {
-        for must in ["Don't describe", "link to", "repeat"] {
+    fn the_agent_is_told_the_card_speaks_for_itself() {
+        // specs/034 FR-020: said plainly; the gateway writes nothing.
+        for must in [
+            "card on your reply",
+            "Don't describe",
+            "link to",
+            "repeat",
+            "a short reply",
+        ] {
             assert!(SHOWN.contains(must), "{must}");
         }
-        assert!(!SHOWN.contains("below") && !SHOWN.contains("under"));
+        for never in ["below", "under", "own words"] {
+            assert!(!SHOWN.contains(never), "{never}");
+        }
     }
 }

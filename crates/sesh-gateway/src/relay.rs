@@ -453,9 +453,9 @@ pub fn embeds_event(cards: &[String]) -> Vec<u8> {
 /// WebUI lays them one under another. The first card goes out alone,
 /// exactly as before.
 ///
-/// With each card goes its kind's line, the gateway's words
-/// (specs/034 FR-019, [`lines::LINES`]), in the cards' order; a line
-/// already in the reply isn't written again.
+/// The gateway writes no text with a card (specs/034 FR-019), except
+/// Google's consent link, which a card can't open ([`lines::LINES`]); a
+/// line already in the reply isn't written again.
 #[derive(Debug, Default)]
 pub struct Frames {
     cards: Vec<String>,
@@ -468,35 +468,16 @@ impl Frames {
     /// Adds a card, of the kind its address says; one already on the
     /// message isn't added again.
     pub fn add(&mut self, card: String) {
-        let kind = lines::Card::of(&card);
-        self.add_as(card, kind);
-    }
-
-    /// Adds a card of `kind` (`None`: a card with no line); one already
-    /// on the message isn't added again, nor its line.
-    pub fn add_as(&mut self, card: String, kind: Option<lines::Card>) {
         if self.cards.contains(&card) {
             return;
         }
-        if let Some(line) = kind.and_then(|k| lines::line(k, &card)) {
-            self.write(line);
-        }
-        self.cards.push(card);
-    }
-
-    /// Writes `kind`'s line with no card: a card that couldn't be made
-    /// doesn't silence what the gateway says.
-    pub fn say(&mut self, kind: lines::Card) {
-        if let Some(line) = lines::line(kind, "") {
-            self.write(line);
-        }
-    }
-
-    fn write(&mut self, line: String) {
-        if !self.said.contains(&line) {
+        if let Some(line) = lines::Card::of(&card).and_then(|k| lines::line(k, &card))
+            && !self.said.contains(&line)
+        {
             self.said.push(line.clone());
             self.unsaid.push(line);
         }
+        self.cards.push(card);
     }
 
     /// The reply events that write the lines not yet written, in order;
@@ -552,16 +533,6 @@ fn is_end(ev: &[u8]) -> bool {
         .trim()
         .strip_prefix("data:")
         .is_some_and(|d| d.trim() == "[DONE]")
-}
-
-/// The gateway's own line on a reply whose turn started tasks (specs/023
-/// FR-001a): the agent can neither suppress nor word it, and it holds no
-/// word of a task's title (specs/034 FR-019): the card names the task.
-fn started_line(titles: &[String]) -> Option<String> {
-    if titles.is_empty() {
-        return None;
-    }
-    lines::line(lines::Card::started(titles.len()), "")
 }
 
 /// The text a reduced reply event adds, if any.
@@ -791,15 +762,10 @@ async fn chat(
         let mut counts = BTreeMap::new();
         tally(&mut counts, &kinds);
         audit_dropped(&gw, &agent, &counts).await;
-        // specs/023 FR-001a: the gateway says that a task started.
-        if let Some(line) = started_line(&gw.turns.take_started(&agent)) {
-            let content = &mut out["choices"][0]["message"]["content"];
-            *content = json!(format!(
-                "{}{}",
-                content.as_str().unwrap_or(""),
-                line.trim_end()
-            ));
-        }
+        // A reply that isn't a stream carries no card, and the gateway
+        // writes no text for a task started in it (specs/034 FR-019): its
+        // result is posted in the chat with the schedules card.
+        gw.turns.take_started(&agent);
         // A reply that isn't a stream carries no events: the files handed
         // over are among the person's files, and the gateway says so.
         let given = gw.files.turns.take(&agent);
@@ -880,22 +846,14 @@ async fn chat(
                         let (ev, kinds) = reply::reduce_event(&ev);
                         tally(&mut counts, &kinds);
                         // specs/023 FR-001a: before the reply's end, the
-                        // gateway says that a task started, in its words
-                        // (specs/034 FR-019), with the card.
-                        let started = if ev.as_deref().is_some_and(is_end) {
-                            gw2.turns.take_started(&agent)
-                        } else {
-                            vec![]
-                        };
-                        if !started.is_empty() {
-                            let kind = lines::Card::started(started.len());
-                            match gw2.agents.get(&agent).map(|a| a.owner) {
-                                Some(owner) => match crate::pages::schedules_card(&gw2, &owner, crate::pages::Focus::All).await {
-                                    Some(frame) => frames.add_as(frame, Some(kind)),
-                                    None => frames.say(kind),
-                                },
-                                None => frames.say(kind),
-                            }
+                        // gateway shows that a task started: the schedules
+                        // card says it, with no text (specs/034 FR-019).
+                        if ev.as_deref().is_some_and(is_end)
+                            && !gw2.turns.take_started(&agent).is_empty()
+                            && let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
+                            && let Some(frame) = crate::pages::schedules_card(&gw2, &owner, crate::pages::Focus::All).await
+                        {
+                            frames.add(frame);
                         }
                         if ev.as_deref().is_some_and(is_end) {
                             // specs/024 R5: memories changed during the turn: a note
@@ -1464,7 +1422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reply_that_started_a_task_says_so_in_the_gateways_words() {
+    async fn a_reply_that_started_a_task_carries_the_card_and_no_text() {
         // specs/023 FR-001a, research R2.
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let up = format!("http://{}", l.local_addr().unwrap());
@@ -1534,11 +1492,11 @@ mod tests {
                 )
                 .send()
         };
-        // specs/034 FR-019: the table's line, with no word of the title.
-        let line = "\n\n*sesh: started in the background. Its result will be posted in the chat; follow or cancel it on the card.*";
+        // specs/034 FR-019: the schedules card says it; the gateway
+        // writes no text, and no word of the title.
 
-        // Streamed: the line is the last text, before the end marker,
-        // with the way in to the person's page as an embed.
+        // Streamed: no text of the gateway's, nothing after the end marker,
+        // and the schedules card as an embed.
         let text = send(true, "Crossings").await.unwrap().text().await.unwrap();
         let (mut content, mut embeds, mut done_at, mut n) = (String::new(), vec![], None, 0);
         for data in text.lines().filter_map(|l| l.strip_prefix("data: ")) {
@@ -1556,10 +1514,7 @@ mod tests {
                 embeds.push(e.to_string());
             }
         }
-        assert_eq!(
-            content,
-            format!("On it. sesh: nothing was started.{line}\n\n")
-        );
+        assert_eq!(content, "On it. sesh: nothing was started.");
         assert!(done_at.is_some(), "{text}");
         assert_eq!(embeds.len(), 1, "{text}");
         assert!(
@@ -1568,7 +1523,7 @@ mod tests {
             "{embeds:?}"
         );
 
-        // Not streamed: the same line, at the end of the reply.
+        // Not streamed: no card and no text.
         let v: Value = send(false, "Crossings")
             .await
             .unwrap()
@@ -1577,7 +1532,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             v["choices"][0]["message"]["content"],
-            format!("On it. sesh: nothing was started.{line}")
+            "On it. sesh: nothing was started."
         );
         // A turn that started nothing gets no line.
         let v: Value = send(false, "").await.unwrap().json().await.unwrap();
@@ -1593,7 +1548,7 @@ mod tests {
             .await
             .unwrap();
         let said = v["choices"][0]["message"]["content"].as_str().unwrap();
-        assert_eq!(said, format!("On it. sesh: nothing was started.{line}"));
+        assert_eq!(said, "On it. sesh: nothing was started.");
         for word in ["evil", "Book", "now", "png", "](", "://", "`"] {
             assert!(!said.contains(word), "{word}: {said}");
         }
@@ -2343,58 +2298,37 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_says_each_cards_line_once_in_the_cards_order() {
-        // specs/034 FR-019: the gateway's line with each card, in the
-        // cards' order, a line once however many cards of its kind.
-        use lines::Card;
+    fn a_reply_gets_no_text_with_a_card_but_googles_link_once() {
+        // specs/034 FR-019: the cards say it all; only Google's consent
+        // link is written, once, in the cards' order.
         let base = "http://sesh.test:7002";
-        let line = |k: Card| lines::line(k, "").unwrap();
         let mut f = Frames::default();
         assert!(f.lines().is_empty(), "no card, no line");
-        f.add(format!("{base}/live/l1#a"));
-        assert!(f.lines().is_empty(), "the live view has no line");
-        f.add(format!("{base}/card/c1#b"));
-        f.add(format!("{base}/note/g1?added=1&by=%3Cb%3Eevil#c"));
-        f.add(format!("{base}/card/c2#d"));
-        f.add_as(format!("{base}/schedules-card/g2#e"), Some(Card::Started));
-        f.add(format!("{base}/memory-card/g3#f"));
-        assert_eq!(
-            said_in(&f.lines()),
-            [
-                line(Card::Approval),
-                line(Card::Started),
-                line(Card::MemoryCard)
-            ]
-            .concat(),
-            "the note has no line, and a second approval no second line"
-        );
-        assert!(f.lines().is_empty(), "each written once");
-        // The same card again: no line again.
-        f.add(format!("{base}/memory-card/g3#f"));
-        f.add(format!("{base}/card/c3#g"));
-        assert!(f.lines().is_empty());
-        // A card with no line, and a line with no card.
-        f.add_as(format!("{base}/x/1#h"), None);
-        f.say(Card::Schedules);
-        f.say(Card::Schedules);
-        let said = said_in(&f.lines());
-        assert_eq!(said, line(Card::Schedules));
-        for c in [
-            Card::Approval,
-            Card::MemoryNote,
-            Card::MemoryCard,
-            Card::Logins,
-            Card::Schedules,
-            Card::Started,
-            Card::StartedSeveral,
-            Card::Live,
-            Card::SiteLogin,
+        for card in [
+            "/live/l1#a",
+            "/card/c1#b",
+            "/note/g1?added=1&by=%3Cb%3Eevil#c",
+            "/schedules-card/g2#e",
+            "/memory-card/g3#f",
+            "/logins-card/g4#g",
+            "/credential-card/f1#h",
+            "/x/1#i",
         ] {
-            if let Some(l) = lines::line(c, &format!("{base}/card/c1?evil=1#s3cret")) {
-                assert!(l.starts_with("\n\n*sesh: ") && l.ends_with("*\n\n"), "{l}");
-                assert!(!l.contains("evil") && !l.contains("s3cret") && !l.contains("below"));
-            }
+            f.add(format!("{base}{card}"));
         }
+        assert!(f.lines().is_empty(), "no card has a line but Google's");
+        f.add(format!("{base}/google-card/k1#s"));
+        f.add(format!("{base}/google-card/k1#s"));
+        let said = said_in(&f.lines());
+        assert_eq!(
+            said,
+            format!(
+                "\n\n*sesh: [Connect Google]({base}/google/start/k1#s) opens Google's own page in a new tab.*\n\n"
+            )
+        );
+        assert!(f.lines().is_empty(), "written once");
+        let ev = String::from_utf8(f.event().unwrap()).unwrap();
+        assert_eq!(frames_in(&ev)[0].0.len(), 9, "every card still goes on");
     }
 
     #[tokio::test]
