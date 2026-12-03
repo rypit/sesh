@@ -196,6 +196,16 @@ chat at all.
   stored value.
 - **FR-010**: After a save the card MUST show only that it was saved.
 
+- **FR-015**: A card that asks MUST offer a second action that
+  declines it. Declining stores and removes nothing, ends the card,
+  and is recorded before it takes effect.
+- **FR-016**: The reply to the refused call MUST wait for the card, up
+  to the approval wait, and then tell the agent, in the gateway's
+  words, that the secret was provided (run the call again), declined
+  (carry on without it), or not answered yet. The card MUST reach the
+  chat at once, while that reply waits. A reply the client gave up on
+  MUST NOT wait.
+
 **Records and safety**
 
 - **FR-011**: A save MUST be audited before it is made, as the
@@ -241,7 +251,17 @@ chat at all.
   above the reply's text, so sesh's words never say "below".
 - **A long task's card doesn't show the task's title**: it is the
   agent's text.
-- **The person says "try again"** after saving in a chat. The agent
-  isn't woken; a long task goes on by itself, as now.
+- **The agent carries on by itself** (asked for 2026-12-03). The
+  refused call's reply waits for the card, as a gated call's reply
+  waits for an approval (`approval_wait_secs`, 60 seconds). Saved in
+  that time, the agent is told to run the call again. After it, the
+  reply says the person hasn't answered, and they ask again once they
+  have; a long task goes on by itself whenever the login is saved.
+- **A card can be declined** (asked for 2026-12-03): "Not now", or
+  "Keep the current one" on a refused login's card. A long task's card
+  has "Cancel the task" instead.
+- **Forgetting a stored login from the chat** is not in this feature
+  yet: mock-ups were shown on 2026-12-03 and a choice is awaited. The
+  operator's side stays.
 - **The operator's commands stay** (`sesh browser login`, `sesh google
   connect`, `sesh credential request`).

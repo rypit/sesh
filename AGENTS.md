@@ -279,7 +279,12 @@ Credential cards (feature 033, ADR 0039): only the gateway puts up a
 card for a missing secret, and only for a call refused in the owner's
 chat turn (`turns.wants_card`, `note_card`; the relay adds them, at
 most `turns::CARDS_MAX` a reply). The agent is told its owner is being
-asked, never a card's address. A website login is typed in the card
+asked, never a card's address; the script's reply then waits for the
+card as it waits for an approval (`turns.wait_cards`, in `mcp.rs`) and
+says under `cards` whether the person provided it, declined or hasn't
+answered, so the agent carries on by itself. Whoever ends a card calls
+`turns.settle_card`. Every card that asks has a declining action,
+audited first. A website login is typed in the card
 (`pages/credential_card.rs`, `/credential-card/{id}`), the face of a
 one-time form lasting `credential_card::CARD_SECS`, and stored only by
 `approve::fill`, which audits first and never a value. Google's card

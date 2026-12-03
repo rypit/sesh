@@ -86,6 +86,25 @@ struct Consent {
     state_sha256: Option<String>,
     verifier: Option<String>,
     state_until: Option<Instant>,
+    /// How the link ended, for the card that shows it (specs/033).
+    end: Option<LinkEnd>,
+}
+
+/// How a consent link ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkEnd {
+    Connected,
+    Declined,
+}
+
+/// What a consent link is now.
+pub struct Link {
+    pub owner: String,
+    /// The start page was used: Google's page is open somewhere.
+    pub used: bool,
+    /// Seconds the link can still be used for.
+    pub left: u64,
+    pub end: Option<LinkEnd>,
 }
 
 pub struct Google {
@@ -170,15 +189,15 @@ impl Google {
                 state_sha256: None,
                 verifier: None,
                 state_until: None,
+                end: None,
             },
         );
         (id, secret)
     }
 
     /// What consent link `id` is now, for the card that shows it
-    /// (specs/033 US2), if `secret` is its secret: its owner, whether
-    /// it was used, and the seconds it can still be used for.
-    pub fn consent(&self, id: &str, secret: &str) -> Option<(String, bool, u64)> {
+    /// (specs/033 US2), if `secret` is its secret.
+    pub fn consent(&self, id: &str, secret: &str) -> Option<Link> {
         let c = self.consents.locked();
         let x = c.get(id)?;
         if !ct_eq(&sha256_hex(secret), &x.secret_sha256) {
@@ -186,10 +205,31 @@ impl Google {
         }
         let now = Instant::now();
         let left = x.link_until.saturating_duration_since(now).as_secs();
-        if left == 0 && x.state_until.is_none_or(|u| u <= now) && !x.used {
+        if left == 0 && x.end.is_none() && x.state_until.is_none_or(|u| u <= now) {
             return None;
         }
-        Some((x.owner.clone(), x.used, left))
+        Some(Link {
+            owner: x.owner.clone(),
+            used: x.used,
+            left,
+            end: x.end,
+        })
+    }
+
+    /// The person chose not to connect with link `id`: it can't be used
+    /// any more. False if `secret` isn't its secret or it was used.
+    pub fn decline(&self, id: &str, secret: &str) -> bool {
+        let mut c = self.consents.locked();
+        match c.get_mut(id) {
+            Some(x)
+                if ct_eq(&sha256_hex(secret), &x.secret_sha256) && !x.used && x.end.is_none() =>
+            {
+                x.used = true;
+                x.end = Some(LinkEnd::Declined);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Whether the install's Google client id and secret are stored.
@@ -253,6 +293,7 @@ impl Google {
         redirect_uri: &str,
     ) -> Result<(String, Vec<String>), String> {
         let (id, st) = state.split_once('.').ok_or("This sign-in isn't valid.")?;
+        let done;
         let (owner, verifier) = {
             let mut c = self.consents.locked();
             let Some(x) = c.remove(id) else {
@@ -266,6 +307,9 @@ impl Google {
             if !ok {
                 return Err("This sign-in isn't valid or expired.".into());
             }
+            // What the link's card needs once this is done: whose it
+            // was and its secret's hash. Its state can't be used again.
+            done = Some((x.owner.clone(), x.secret_sha256.clone()));
             (x.owner, x.verifier.unwrap_or_default())
         };
         let (client_id, client_secret) = client_creds(secrets).await.map_err(|e| e.message())?;
@@ -308,6 +352,21 @@ impl Google {
             .await
             .map_err(|_| "The secret store is unavailable; try again.".to_string())?;
         self.tokens.lock().await.remove(&owner);
+        if let Some((owner, secret_sha256)) = done {
+            self.consents.locked().insert(
+                id.to_string(),
+                Consent {
+                    owner,
+                    secret_sha256,
+                    link_until: Instant::now() + LINK_TTL,
+                    used: true,
+                    state_sha256: None,
+                    verifier: None,
+                    state_until: None,
+                    end: Some(LinkEnd::Connected),
+                },
+            );
+        }
         Ok((owner, scopes))
     }
 

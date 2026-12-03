@@ -39,6 +39,8 @@ pub struct Hub {
     /// The login cards made because a site didn't take the stored login
     /// (specs/033): their form ids. Only the card's wording rests on it.
     pub refused_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards the person answered "Not now": their form ids.
+    pub declined_forms: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for Hub {
@@ -51,6 +53,7 @@ impl Default for Hub {
             live: live::Grants::default(),
             site_forms: std::sync::Mutex::default(),
             refused_forms: std::sync::Mutex::default(),
+            declined_forms: std::sync::Mutex::default(),
         }
     }
 }
@@ -481,12 +484,15 @@ pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str)
         )),
         // specs/033: in a chat with the person, the gateway puts a card
         // in the reply where they add the login; one card a site.
-        Ok(None) if gw.turns.has_card(agent, site) => Some(asked_in_chat(site)),
+        Ok(None) if gw.turns.has_card(agent, site) => {
+            Some(asked_in_chat(site, gw.turns.card_end(agent, site)))
+        }
         Ok(None) if gw.turns.wants_card(agent, site) => {
             match crate::pages::login_card(gw, &scope.owner, site, false).await {
                 Some(card) => {
-                    gw.turns.note_card(agent, site, &card);
-                    Some(asked_in_chat(site))
+                    gw.turns
+                        .note_card(agent, site, &format!("the login for {site}"), &card);
+                    Some(asked_in_chat(site, None))
                 }
                 None => Some("credential store unavailable".into()),
             }
@@ -499,10 +505,15 @@ pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str)
 }
 
 /// What the agent is told when its owner has been shown a card for
-/// `site`'s login: nothing of the card, and what to do now.
-fn asked_in_chat(site: &str) -> String {
+/// `site`'s login: nothing of the card, and what happens now.
+fn asked_in_chat(site: &str, end: Option<crate::relay::turns::CardEnd>) -> String {
+    if end == Some(crate::relay::turns::CardEnd::Declined) {
+        return format!(
+            "no login is stored for {site}, and your owner chose not to add one. Carry on without it and don't ask for it again in this reply."
+        );
+    }
     format!(
-        "no login is stored for {site}; your owner is being shown a card in this reply to add one. Finish this reply now, without the login, and tell them to add it on the card in this reply and then ask again."
+        "no login is stored for {site}; your owner is being asked for it on a card in this reply. End this script now: the gateway's reply to it waits for them and says under \"cards\" whether they saved it."
     )
 }
 
@@ -586,9 +597,10 @@ async fn login(
         && gw.turns.wants_card(agent, site)
         && let Some(card) = crate::pages::login_card(gw, &scope.owner, site, true).await
     {
-        gw.turns.note_card(agent, site, &card);
+        gw.turns
+            .note_card(agent, site, &format!("a new login for {site}"), &card);
         return Ok(json!({"ok": false, "note": format!(
-            "{site} didn't seem to accept the stored login; your owner is being shown a card in this reply to replace it. Don't try again in this reply."
+            "{site} didn't seem to accept the stored login; your owner is being asked for a new one on a card in this reply. End this script now: the gateway's reply to it waits for them and says under \"cards\" whether they saved it."
         )}));
     }
     Ok(json!({"ok": ok}))

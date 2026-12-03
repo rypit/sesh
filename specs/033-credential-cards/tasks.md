@@ -9,3 +9,6 @@
 - [x] T007 [US4] The cards are framed pages and their state routes are not (`pages::framed_page`).
 - [x] T008 The stub's `[agent:login]` step; `task_stack` covers the chat-turn card and the task's card.
 - [x] T009 AGENTS.md, the architecture document, ADR 0039.
+- [x] T010 [FR-016] Tests first: the script's reply waits for a turn's cards and says how each ended, once; a reply the client gave up on doesn't wait (`relay/turns.rs` `wait_cards`, `settle_card`; `mcp.rs` `reply`). The relay sends a new card at once.
+- [x] T011 [FR-015] "Not now" and "Keep the current one" on the login cards and "Not now" on the Google card: nothing stored, the card over, audited first, the waiting agent told.
+- [ ] T012 Forgetting a stored login or disconnecting Google from the chat: waits for a choice between the mock-ups shown on 2026-12-03.

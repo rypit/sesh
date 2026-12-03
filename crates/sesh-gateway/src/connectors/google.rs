@@ -173,12 +173,13 @@ async fn need(gw: &Gateway, scope: &Scope, agent: &str, which: &str) -> Result<(
     // specs/033 US2: in a chat with the person, the gateway puts a card
     // in the reply where they connect Google; one card a reply.
     if gw.turns.has_card(agent, CARD) {
-        return Err(asked_in_chat(&why));
+        return Err(asked_in_chat(&why, gw.turns.card_end(agent, CARD)));
     }
     if gw.turns.wants_card(agent, CARD) {
         let card = crate::pages::google_card(gw, &scope.owner);
-        gw.turns.note_card(agent, CARD, &card);
-        return Err(asked_in_chat(&why));
+        gw.turns
+            .note_card(agent, CARD, "the Google connection", &card);
+        return Err(asked_in_chat(&why, None));
     }
     Err(why)
 }
@@ -187,10 +188,15 @@ async fn need(gw: &Gateway, scope: &Scope, agent: &str, which: &str) -> Result<(
 const CARD: &str = "google";
 
 /// What the agent is told when its owner has been shown the card that
-/// connects Google: nothing of the card, and what to do now.
-fn asked_in_chat(why: &str) -> String {
+/// connects Google: nothing of the card, and what happens now.
+fn asked_in_chat(why: &str, end: Option<crate::relay::turns::CardEnd>) -> String {
+    if end == Some(crate::relay::turns::CardEnd::Declined) {
+        return format!(
+            "{why}, and your owner chose not to connect it. Carry on without Google and don't ask for it again in this reply."
+        );
+    }
     format!(
-        "{why}; your owner is being shown a card in this reply to connect it. Finish this reply now, without Google, and tell them to connect it on the card in this reply and then ask again."
+        "{why}; your owner is being asked to connect it on a card in this reply. End this script now: the gateway's reply to it waits for them and says under \"cards\" whether they connected it."
     )
 }
 
@@ -616,6 +622,19 @@ mod tests {
         let cards = gw.turns.take_cards("anabot");
         assert_eq!(cards.len(), 1, "one card a reply: {cards:?}");
         assert!(cards[0].contains("/google-card/") && cards[0].contains('#'));
+        // "Not now" on the card: the agent is told, and not asked again.
+        let id = cards[0]
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .split('#')
+            .next()
+            .unwrap();
+        gw.turns
+            .settle_card(id, crate::relay::turns::CardEnd::Declined);
+        let why = need(&gw, &ana, "anabot", SCOPES[0]).await.unwrap_err();
+        assert!(why.contains("chose not to connect it"), "{why}");
+        assert!(gw.turns.take_cards("anabot").is_empty());
     }
 
     #[test]

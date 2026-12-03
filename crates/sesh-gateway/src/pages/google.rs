@@ -118,6 +118,11 @@ pub(super) async fn google_callback(
         .await
     {
         Ok((owner, scopes)) => {
+            // specs/033: a reply waiting on this link's card hears of it.
+            if let Some((id, _)) = state.split_once('.') {
+                gw.turns
+                    .settle_card(id, crate::relay::turns::CardEnd::Saved);
+            }
             audit(
                 &gw,
                 "operator",

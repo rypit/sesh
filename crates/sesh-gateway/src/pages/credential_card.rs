@@ -87,6 +87,12 @@ const LOGIN_JS: &str = r#"function card(base, secret, task) {
       say(t2.message || ("Error " + s2));
     });
     if (cancel && task) cancel.addEventListener("click", task.cancel);
+    const no = document.getElementById("no");
+    if (no) no.addEventListener("click", async () => {
+      no.disabled = true;
+      const [s2, t2] = await post(base + "/decline", {secret});
+      show(s2, t2);
+    });
     tell();
   }
   post(base + "/state", {secret, task: !!task}).then(([s, t]) => show(s, t));
@@ -181,11 +187,26 @@ async fn form_of(gw: &Gateway, id: &str, b: &Value) -> Result<(Form, String), Re
 /// text, set apart. Nothing an agent wrote is here, and no stored value.
 fn body(f: &Form, site: &str, now: u64, how: How) -> String {
     let site = format!("<bdi>{}</bdi>", escape(site));
+    if how.declined {
+        return if how.refused {
+            format!(
+                "<p class=who>Login unchanged</p><h1>Your login for {site} is unchanged</h1>\
+<p class=note>Your agent carries on without logging in. Ask it again if you change your mind.</p>"
+            )
+        } else {
+            format!(
+                "<p class=who>Login not added</p><h1>No login added for {site}</h1>\
+<p class=note>Your agent carries on without it. Ask it again if you change your mind.</p>"
+            )
+        };
+    }
     if f.used_at.is_some() {
         let next = if how.task {
             "The task carries on by itself."
+        } else if how.live {
+            "Your agent is carrying on."
         } else {
-            "Ask again and your agent can log in."
+            "Your agent can log in now. If it has stopped, ask it again."
         };
         return format!(
             "<p class=who>Login saved</p><h1>Your login for {site} is saved</h1>\
@@ -244,8 +265,10 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
         ),
         if how.task {
             "<button id=cancel class=alt>Cancel the task</button>"
+        } else if how.refused {
+            "<button id=no class=alt>Keep the current one</button>"
         } else {
-            ""
+            "<button id=no class=alt>Not now</button>"
         },
         if mins == 1 { "" } else { "s" },
     )
@@ -258,12 +281,18 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
 struct How {
     task: bool,
     refused: bool,
+    /// The person answered "Not now".
+    declined: bool,
+    /// An agent's reply was still waiting when the login was saved.
+    live: bool,
 }
 
 fn how(gw: &Gateway, id: &str, b: &Value) -> How {
     How {
         task: b["task"].as_bool().unwrap_or(false),
         refused: gw.browser.refused_forms.locked().contains(id),
+        declined: gw.browser.declined_forms.locked().contains(id),
+        live: false,
     }
 }
 
@@ -276,7 +305,9 @@ pub(super) async fn credential_card_state(
     match form_of(&gw, &id, &b).await {
         Ok((f, site)) => {
             let now = approvals::now();
-            let state = if f.used_at.is_some() {
+            let state = if gw.browser.declined_forms.locked().contains(&id) {
+                "declined"
+            } else if f.used_at.is_some() {
                 "saved"
             } else if f.expires_at <= now {
                 "expired"
@@ -311,12 +342,57 @@ pub(super) async fn credential_card_save(
     if status != StatusCode::OK {
         return msg(status, message);
     }
+    // An agent's reply waiting on this card hears of it, and carries on.
+    let live = gw
+        .turns
+        .settle_card(&id, crate::relay::turns::CardEnd::Saved);
     match gw.approvals.get_form(&id).await {
         Ok(Some(f)) => Json(json!({"state": "saved", "kind": "login", "site": site,
-            "html": body(&f, &site, approvals::now(), how(&gw, &id, &b))}))
+            "html": body(&f, &site, approvals::now(), How { live, ..how(&gw, &id, &b) })}))
         .into_response(),
         _ => msg(StatusCode::OK, "Saved."),
     }
+}
+
+/// `POST /credential-card/{id}/decline`: the person doesn't want to add
+/// (or replace) the login now. The card can't be used any more, nothing
+/// is stored or removed, and a waiting agent is told. Recorded first.
+pub(super) async fn credential_card_decline(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    let (f, site) = match form_of(&gw, &id, &b).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if f.used_at.is_some() || f.expires_at <= approvals::now() {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
+    if !audit(
+        &gw,
+        "person",
+        Some("browser"),
+        None,
+        "allowed",
+        format!("credential.declined browser/{}", f.name),
+    )
+    .await
+    {
+        return msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Nothing changed: the record of it couldn't be written.",
+        );
+    }
+    if !matches!(gw.approvals.use_form(&id, approvals::now()).await, Ok(true)) {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
+    gw.browser.declined_forms.locked().insert(id.clone());
+    gw.turns
+        .settle_card(&id, crate::relay::turns::CardEnd::Declined);
+    Json(json!({"state": "declined", "kind": "login", "site": site,
+        "html": body(&f, &site, approvals::now(), how(&gw, &id, &b))}))
+    .into_response()
 }
 
 /// `GET /google-card/{id}`: the card that connects Google.
@@ -333,8 +409,13 @@ async function load() {
     last = t.html;
     document.getElementById("body").innerHTML = t.html || "";
     say(t.html ? "" : (t.message || ("Error " + s)));
-    const go = document.getElementById("go");
+    const go = document.getElementById("go"), no = document.getElementById("no");
     if (go) go.href = location.pathname.replace("/google-card/", "/google/start/") + location.hash;
+    if (no) no.addEventListener("click", async () => {
+      no.disabled = true;
+      await post(location.pathname + "/decline", {secret: location.hash.slice(1)});
+      load();
+    });
     tell();
   }
   if (t.state === "open" || t.state === "started") setTimeout(load, 4000);
@@ -349,13 +430,20 @@ pub(super) async fn google_card_state(
     Json(b): Json<Value>,
 ) -> Response {
     let secret = b["secret"].as_str().unwrap_or("");
-    let Some((owner, used, left)) = gw.google.consent(&id, secret) else {
+    let Some(link) = gw.google.consent(&id, secret) else {
         return Json(json!({"state": "expired", "html":
             format!("<p class=who>Google needed</p><h1>This card expired</h1><p class=note>{GONE}</p>")}))
         .into_response();
     };
+    let (used, left) = (link.used, link.left);
+    if link.end == Some(crate::google::LinkEnd::Declined) {
+        return Json(json!({"state": "declined", "kind": "google", "html":
+            "<p class=who>Google not connected</p><h1>Google isn't connected</h1>\
+<p class=note>Your agent carries on without it. Ask it again if you change your mind.</p>"}))
+        .into_response();
+    }
     let connected = matches!(
-        gw.google.status(&gw.secrets, &owner).await.as_deref(),
+        gw.google.status(&gw.secrets, &link.owner).await.as_deref(),
         Ok("connected")
     );
     let (state, html) = if connected {
@@ -389,6 +477,7 @@ pub(super) async fn google_card_state(
 <p class=note>Your agent asked for your mail, calendar, contacts or documents. Google will ask you what sesh may do, \
 on its own page. Your agent never sees your Google password.</p>\
 <div class=row><a id=go class=go target=_blank rel=noopener href='#'>Connect Google ↗</a>\
+<button id=no class=alt>Not now</button>\
 <span class=exp>Expires in {mins} minute{}</span></div>",
                 if mins == 1 { "" } else { "s" }
             ),
@@ -397,13 +486,40 @@ on its own page. Your agent never sees your Google password.</p>\
     Json(json!({"state": state, "kind": "google", "html": html})).into_response()
 }
 
+/// `POST /google-card/{id}/decline`: the person doesn't want to
+/// connect Google now. The link can't be used any more, and a waiting
+/// agent is told.
+pub(super) async fn google_card_decline(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
+    if !gw.google.decline(&id, b["secret"].as_str().unwrap_or("")) {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
+    audit(
+        &gw,
+        "person",
+        Some("google"),
+        None,
+        "allowed",
+        "google.consent declined, by its owner".to_string(),
+    )
+    .await;
+    gw.turns
+        .settle_card(&id, crate::relay::turns::CardEnd::Declined);
+    msg(StatusCode::OK, "Not connected.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audit::Audit;
     use crate::calls::tests::gateway;
+    use crate::relay::turns::CardEnd;
     use crate::schedule::tests::scope;
     use sesh_core::GatewaySettings;
+    use std::time::Duration;
 
     async fn serve(gw: Arc<Gateway>) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -583,7 +699,7 @@ mod tests {
             40,
             How {
                 refused: true,
-                task: false,
+                ..How::default()
             },
         );
         assert!(
@@ -619,17 +735,48 @@ mod tests {
         let cards = gw.turns.take_cards("anabot");
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert!(cards[0].contains("/credential-card/") && cards[0].contains('#'));
-        // No more than CARDS_MAX in a reply.
+        // What the person did with it is told to the agent's waiting
+        // reply once, in the gateway's words.
+        let id = parts(&cards[0]).0.rsplit('/').next().unwrap().to_string();
+        let waiting = gw.turns.wait_cards("anabot", Duration::from_secs(5));
+        let answer = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            gw.turns.settle_card(&id, CardEnd::Declined)
+        };
+        let (told, live) = tokio::join!(waiting, answer);
+        assert!(live, "a reply was waiting");
+        assert_eq!(
+            told,
+            vec![(
+                "the login for fake-bank.test".to_string(),
+                Some(CardEnd::Declined)
+            )]
+        );
+        assert!(
+            gw.turns
+                .wait_cards("anabot", Duration::from_secs(5))
+                .await
+                .is_empty()
+        );
+        let why = missing().await.unwrap();
+        assert!(why.contains("chose not to add one"), "{why}");
+        // No more than CARDS_MAX in a turn.
         for i in 0..5 {
             let site = format!("site{i}.test");
-            let _ = crate::browser::missing_login(&gw, &scope("ana"), "anabot", &site).await;
+            let _ = crate::browser::missing_login(&gw, &ana, "anabot", &site).await;
         }
         assert_eq!(
             gw.turns.take_cards("anabot").len(),
-            crate::relay::turns::CARDS_MAX
+            crate::relay::turns::CARDS_MAX - 1
         );
-        // A card not taken ends with its turn.
-        let _ = missing().await;
+        // Nobody answers: the wait ends at its limit and says so.
+        let told = gw
+            .turns
+            .wait_cards("anabot", Duration::from_millis(30))
+            .await;
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told.iter().all(|(_, end)| end.is_none()));
+        // A turn's cards end with it.
         drop(turn);
         assert!(gw.turns.take_cards("anabot").is_empty());
     }
@@ -677,5 +824,109 @@ mod tests {
                 && !words.contains("cid"),
             "{words}"
         );
+    }
+
+    #[tokio::test]
+    async fn not_now_stores_nothing_ends_the_card_and_is_recorded() {
+        // specs/033 FR-015.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let card = login_card(&gw, "ana", "fake-bank.test", false)
+            .await
+            .unwrap();
+        let (path, secret) = parts(&card);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert!(v["html"].as_str().unwrap().contains(">Not now<"), "{v}");
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 403);
+        let (status, v) = ask(&url, &no, json!({"secret": secret})).await;
+        assert_eq!(
+            (status, v["state"].as_str()),
+            (200, Some("declined")),
+            "{v}"
+        );
+        let words = v["html"].as_str().unwrap();
+        assert!(
+            words.contains("No login added for <bdi>fake-bank.test</bdi>")
+                && !words.contains("<input"),
+            "{words}"
+        );
+        // The card is over: nothing can be saved through it.
+        let (status, _) = ask(
+            &url,
+            &path,
+            json!({"secret": secret, "username": "ana", "password": "hunter2-x", "totp": ""}),
+        )
+        .await;
+        assert_ne!(status, 200);
+        assert_eq!(
+            gw.secrets.get(&key("ana", "fake-bank.test")).await.unwrap(),
+            None
+        );
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 409);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert_eq!(v["state"], "declined");
+        let e = gw.audit.entries();
+        assert!(
+            e.iter().any(|x| x
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("credential.declined browser/"))),
+            "{e:?}"
+        );
+        // A refused login's card keeps what is stored.
+        gw.secrets.put(&key("ana", "x.org"), "{}").await.unwrap();
+        let card = login_card(&gw, "ana", "x.org", true).await.unwrap();
+        let (path, secret) = parts(&card);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains(">Keep the current one<"),
+            "{v}"
+        );
+        let (_, v) = ask(&url, &format!("{path}/decline"), json!({"secret": secret})).await;
+        assert!(v["html"].as_str().unwrap().contains("is unchanged"), "{v}");
+        assert!(
+            gw.secrets
+                .get(&key("ana", "x.org"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // With the audit log down, nothing changes.
+        let gw = Arc::new(gateway(Audit::failing_after(0), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let card = login_card(&gw, "ana", "fake-bank.test", false)
+            .await
+            .unwrap();
+        let (path, secret) = parts(&card);
+        let (status, _) = ask(&url, &format!("{path}/decline"), json!({"secret": secret})).await;
+        assert_eq!(status, 503);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert_eq!(v["state"], "open");
+    }
+
+    #[tokio::test]
+    async fn google_can_be_declined_and_the_link_is_then_dead() {
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
+        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
+        let url = serve(gw.clone()).await;
+        let card = google_card(&gw, "ana");
+        let (path, secret) = parts(&card);
+        let at = format!("{path}/state");
+        let (_, v) = ask(&url, &at, json!({"secret": secret})).await;
+        assert!(v["html"].as_str().unwrap().contains(">Not now<"), "{v}");
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 409);
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 200);
+        let (_, v) = ask(&url, &at, json!({"secret": secret})).await;
+        assert_eq!(v["state"], "declined", "{v}");
+        // The consent link behind the card no longer starts anything.
+        let start = path.replace("/google-card/", "/google/start/");
+        assert_eq!(ask(&url, &start, json!({"secret": secret})).await.0, 403);
     }
 }

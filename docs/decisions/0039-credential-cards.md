@@ -54,7 +54,19 @@ framed only by this install's Open WebUI.
    app id and secret aren't stored, the card says so and names the
    command; a person in the chat can't set a key that everyone's
    agents use.
-8. **Who may frame a card** is said in one place, `pages::framed_page`
+8. **The agent carries on by itself.** The reply to the script whose
+   call was refused waits for the card, with the same limit and in the
+   same place as a gated call's wait for an approval (ADR 0028,
+   `approval_wait_secs`). It then carries `cards`: for each, the
+   gateway's own name for what was missing and whether the person
+   provided it, declined, or hasn't answered. The relay sends a new
+   card to the chat at once, so it is there while the reply waits. The
+   call itself is never held: a script has a short deadline.
+9. **A card can be declined.** "Not now" ends the card, stores and
+   removes nothing, and is audited first; the waiting agent is told to
+   carry on without and not to ask again in that reply. A long task's
+   card offers "Cancel the task" in its place.
+10. **Who may frame a card** is said in one place, `pages::framed_page`
    (ADR 0037).
 
 ## Consequences

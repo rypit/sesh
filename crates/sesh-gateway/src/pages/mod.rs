@@ -39,8 +39,8 @@ mod tasks;
 use admin::*;
 use approve::*;
 use credential_card::{
-    credential_card, credential_card_save, credential_card_state, google_card_page,
-    google_card_state, task_login_frame,
+    credential_card, credential_card_decline, credential_card_save, credential_card_state,
+    google_card_decline, google_card_page, google_card_state, task_login_frame,
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
@@ -86,6 +86,11 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             get(credential_card).post(credential_card_save),
         )
         .route("/credential-card/{id}/state", post(credential_card_state))
+        .route(
+            "/credential-card/{id}/decline",
+            post(credential_card_decline),
+        )
+        .route("/google-card/{id}/decline", post(google_card_decline))
         .route("/google-card/{id}", get(google_card_page))
         .route("/google-card/{id}/state", post(google_card_state))
         .layer(axum::middleware::from_fn(framed_calls));

@@ -695,6 +695,13 @@ async fn chat(
                         pending_embeds.push(embed_event(&card_url(&gw2, &id, &secret)));
                     }
                 }
+                // specs/033: a card made while a call's reply waits for
+                // the person goes out at once, not with the next words.
+                () = gw2.turns.card_news() => {
+                    for card in gw2.turns.take_cards(&agent) {
+                        if tx.send(Ok(Bytes::from(embed_event(&card)))).await.is_err() { break; }
+                    }
+                }
                 m = remembered.recv() => {
                     if let Ok((a, change)) = m
                         && a == agent
@@ -744,6 +751,11 @@ async fn chat(
                             // specs/028 FR-008: the files handed over in
                             // the turn, as cards under the reply.
                             pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
+                        }
+                        if !ev.as_deref().is_some_and(is_end) {
+                            for card in gw2.turns.take_cards(&agent) {
+                                pending_embeds.push(embed_event(&card));
+                            }
                         }
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
