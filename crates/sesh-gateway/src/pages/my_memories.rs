@@ -180,8 +180,8 @@ function show(s, t) {
       }
       // A frame can't ask with a dialog: forgetting takes a second tap.
       if (a === "forget" && !b.dataset.sure) {
-        b.dataset.sure = 1; b.textContent = "Forget it? Tap again";
-        setTimeout(() => { delete b.dataset.sure; b.textContent = "Forget"; }, 5000);
+        b.dataset.sure = 1; b.textContent = "Forget it? Tap again"; b.classList.replace("danger", "sure-go");
+        setTimeout(() => { delete b.dataset.sure; b.textContent = "Forget"; b.classList.replace("sure-go", "danger"); }, 5000);
         return;
       }
       const body = {action: a, fact: b.dataset.id};
@@ -204,16 +204,26 @@ async function load() { const [s, t] = await post("/state", {}); show(s, t); }
 new ResizeObserver(tell).observe(document.body);
 load();"#;
 
-/// What the card and the page add to the shared style: a memory's row
-/// of buttons (each at least 36 pixels tall, SC-005) and its editor.
+/// What the card and the page both add: a memory's editor, its
+/// history and the box its text is shown in.
 const MEM_STYLE: &str = "[hidden]{display:none!important}.req{overflow-wrap:anywhere;unicode-bidi:isolate}\
-.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px}\
-.row button{min-height:36px;margin:0;border-radius:9px;padding:6px 14px;border:1px solid #9a9aa6;background:transparent;color:inherit}\
-.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
 textarea{box-sizing:border-box;width:100%;min-height:84px;font:inherit;padding:8px;border-radius:8px;border:1px solid #9a9aa6;background:transparent;color:inherit}\
 details.more{font-size:14px;margin-top:6px}details.more>summary{opacity:.75;cursor:pointer}details.more ul{margin:6px 0;padding-left:20px}\
-bdi{font-weight:600}#result{font-size:14px}\
+bdi{font-weight:600}#result{font-size:14px}";
+
+/// The page's own buttons: a memory's row of them (each at least 36
+/// pixels tall, specs/031 SC-005), Save the dark one.
+const PAGE_BUTTONS: &str = ".row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px}\
+.row button{min-height:36px;margin:0;border-radius:9px;padding:6px 14px;border:1px solid #9a9aa6;background:transparent;color:inherit}\
+.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
 @media(prefers-color-scheme:dark){.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
+
+/// The card's own rules, after the shared card style (specs/034): the
+/// memories' sections and boxes. Its buttons are the shared ones, at
+/// full size (at least 36 pixels tall, specs/031 SC-005).
+const CARD_STYLE: &str = ".req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}\
+section{border-top:1px solid #ccc;padding:8px 0}h2{font-size:15px;margin:14px 0 2px}.note{margin:4px 0}\
+.row{margin:8px 0 2px}#result{margin:1em 0}@media(prefers-color-scheme:dark){.req{background:#222}}";
 
 /// `GET /memories/{grant}`: the page. It shows nothing by itself: its
 /// script asks for the list with the grant's secret. Never framed.
@@ -221,7 +231,7 @@ pub(super) async fn memories_page(Path(_grant): Path<String>) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>What your agents remember</title><style>{STYLE}{MEM_STYLE}</style><h1>What your agents remember</h1>\
+<title>What your agents remember</title><style>{STYLE}{MEM_STYLE}{PAGE_BUTTONS}</style><h1>What your agents remember</h1>\
 <p class=note>Facts your agents saved about you. They are notes, never instructions. Only you can change them here.</p>\
 <div id=list>Loading…</div><p id=result></p><script nonce={nonce}>{PAGE_JS}</script>"
     );
@@ -236,19 +246,19 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Memories</title><style>{STYLE}{MEM_STYLE}body{{font-size:14px;margin:2px;max-width:none}}\
-{frame}h1{{font-size:20px;margin:0 0 6px}}\
-h2{{font-size:15px;margin:14px 0 2px}}.note{{font-size:13px;margin:4px 0}}</style>\
+<title>Memories</title><style>{shared}{MEM_STYLE}{CARD_STYLE}</style>\
 <div id=card><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
 <script nonce={nonce}>{PAGE_JS}</script>",
-        frame = crate::approvals::render::CARD_FRAME,
+        shared = super::card::STYLE,
     );
     (headers(&nonce, true), Html(html)).into_response()
 }
 
-fn button(act: &str, id: &str, label: &str) -> String {
+/// A memory's button, with the card's class for it (specs/034): `alt`,
+/// or `danger` for one that can't be undone.
+fn button(act: &str, id: &str, label: &str, class: &str) -> String {
     format!(
-        "<button data-act={act} data-id=\"{}\">{label}</button>",
+        "<button class={class} data-act={act} data-id=\"{}\">{label}</button>",
         escape(id)
     )
 }
@@ -381,15 +391,15 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
 <div class=row>{}{}{}</div></div>\
 <div class=edit hidden><textarea maxlength={} aria-label=\"The memory's text\">{text}</textarea>\
 <div class=row><button class=go data-act=edit data-id=\"{id}\">Save</button>{}</div></div>{past}</section>",
-                button("edit_open", &f.id, "Edit"),
+                button("edit_open", &f.id, "Edit", "alt"),
                 if in_profile {
-                    button("profile_off", &f.id, "Take out of my profile")
+                    button("profile_off", &f.id, "Take out of my profile", "alt")
                 } else {
-                    button("profile_on", &f.id, "Add to my profile")
+                    button("profile_on", &f.id, "Add to my profile", "alt")
                 },
-                button("forget", &f.id, "Forget"),
+                button("forget", &f.id, "Forget", "danger"),
                 set.max_chars,
-                button("edit_cancel", &f.id, "Cancel"),
+                button("edit_cancel", &f.id, "Cancel", "alt"),
                 id = escape(&f.id),
             ));
         }
@@ -399,7 +409,7 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
     } else if !card {
         html.push_str(&format!(
             "<section><div class=row>{}</div></section>",
-            button("forget_all", "", "Forget everything")
+            button("forget_all", "", "Forget everything", "danger")
         ));
     }
     let list: Vec<Value> = facts

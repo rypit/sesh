@@ -46,7 +46,7 @@ async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Respon
 
 /// `GET /logins-card/{grant}`: the card's shell.
 pub(super) async fn logins_card_page(Path(_grant): Path<String>) -> Response {
-    super::credential_card::shell("Your logins", LIST_JS)
+    super::card::shell("Your logins", "", LIST_JS)
 }
 
 /// Forgetting takes a second tap, in place: a frame can't ask with a

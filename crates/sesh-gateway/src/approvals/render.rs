@@ -15,12 +15,10 @@ use super::fields::Shown;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
-/// The frame every card in the chat has (the approval card, the memory
-/// card and the live view): one rule, so they stay alike.
-pub const CARD_FRAME: &str = "#card{border:1px solid #d4d4dc;border-radius:12px;padding:14px 16px}";
-
 /// The page's and the card's styles: the summary a person reads
-/// (specs/032), and the boxes and markers of the details.
+/// (specs/032), and the boxes and markers of the details. The buttons
+/// are the card's shared ones on the card (`pages::card`), and the
+/// page's own on the page.
 pub const CSS: &str = "dl.fields{margin:10px 0}dl.fields dt{opacity:.75;margin-top:8px}\
 dl.fields dt code{font-weight:400;opacity:.8}dl.fields dt .extra{font-weight:400;font-size:13px;opacity:.7}\
 dl.fields dd{margin:4px 0 0}\
@@ -36,13 +34,17 @@ dl.sum dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}\
 unicode-bidi:isolate;overflow:auto;max-height:50vh;margin:0 0 8px}\
 .warn{background:#fff3d6;color:#6b4700;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:14px}\
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}\
-.row button{min-height:40px;border-radius:9px;padding:8px 18px;margin:0;border:1px solid #9a9aa6;background:transparent;color:inherit}\
-.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
 .exp{font-size:13px;opacity:.7;margin-left:auto}\
 details.more{margin-top:10px;font-size:14px}details.more>summary{opacity:.75;cursor:pointer}\
 fieldset#choices{border:0;padding:0;margin:10px 0}\
 @media(prefers-color-scheme:dark){.value{background:#222229;color:#eee}.q{background:#222229;color:#eee}\
-.warn{background:#2c2513;color:#f0c869}.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
+.warn{background:#2c2513;color:#f0c869}}";
+
+/// The full approval page's buttons, after `CSS`: Approve is the dark
+/// one. The card has the shared card buttons instead (specs/034).
+pub const PAGE_BUTTONS: &str = ".row button{min-height:40px;border-radius:9px;padding:8px 18px;margin:0;border:1px solid #9a9aa6;background:transparent;color:inherit}\
+.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
+@media(prefers-color-scheme:dark){.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
 
 /// What each asking action is called when the person is asked
 /// (specs/032 FR-001): the question, and the words on its two buttons.

@@ -6,22 +6,22 @@
   body { display:flex; flex-direction:column; }
   header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #d4d4dc; }
   header .state { flex:1; min-width:160px; font-weight:600; }
-  button { min-height:36px; font:inherit; padding:6px 14px; border-radius:9px; border:1px solid #9a9aa6; background:transparent; color:inherit; cursor:pointer; }
-  button.go { background:#1b1b1f; color:#fff; border-color:#1b1b1f; font-weight:600; }
+  /*buttons*/
+  button { cursor:pointer; }
   button[hidden] { display:none; }
   main { flex:1; display:flex; align-items:center; justify-content:center; padding:12px 16px; min-height:0; }
   img { max-width:100%; max-height:100%; object-fit:contain; background:#000; border:1px solid #d4d4dc; border-radius:8px; outline:none; }
   img.driving { cursor:crosshair; border-color:#1b1b1f; box-shadow:0 0 0 2px #1b1b1f; }
   .hint { font-size:13px; opacity:.7; padding:0 16px 10px; }
   @media(prefers-color-scheme:dark){ body { background:#111; color:#eee; } header, img { border-color:#3a3a42; }
-    button.go { background:#ececf1; color:#171717; border-color:#ececf1; } img.driving { border-color:#ececf1; box-shadow:0 0 0 2px #ececf1; } }
+    img.driving { border-color:#ececf1; box-shadow:0 0 0 2px #ececf1; } }
 </style></head>
 <body>
 <header>
   <span class="state" id="state">Connecting…</span>
-  <button class="go" id="take">Take over</button>
-  <button id="give" hidden>Hand back to the agent</button>
-  <button id="close">Close</button>
+  <button id="take">Take over</button>
+  <button class="alt" id="give" hidden>Hand back to the agent</button>
+  <button class="alt" id="close">Close</button>
 </header>
 <main><img id="frame" tabindex="0" alt="The agent's browser, live"></main>
 <div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back.</div>

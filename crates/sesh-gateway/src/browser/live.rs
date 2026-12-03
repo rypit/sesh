@@ -94,9 +94,14 @@ fn html(body: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// The view's page: a card with the frame the other cards have.
+/// The view's page: a card, with the shared card style (specs/034).
 fn view_html() -> String {
-    VIEW_HTML.replace("/*card*/", crate::approvals::render::CARD_FRAME)
+    VIEW_HTML.replace("/*card*/", crate::pages::card::STYLE)
+}
+
+/// The window the view opens: not a card, but with the cards' buttons.
+fn control_html() -> String {
+    CONTROL_HTML.replace("/*buttons*/", crate::pages::card::BUTTONS)
 }
 
 async fn view_page(Path(_id): Path<String>) -> Response {
@@ -104,7 +109,7 @@ async fn view_page(Path(_id): Path<String>) -> Response {
 }
 
 async fn control_page(Path(_id): Path<String>) -> Response {
-    html(CONTROL_HTML)
+    html(control_html())
 }
 
 async fn ws(
@@ -350,17 +355,31 @@ mod tests {
         assert_eq!(special_key("F12"), None);
     }
 
-    /// specs/031 T015: the live view is a card like the approval and
-    /// the memory cards: the same frame, buttons and height report.
+    /// specs/031 T015, specs/034 T006: the live view is a card like the
+    /// others: the shared card style (frame, base, buttons), with "Open"
+    /// the plain main button, and the same height report. Its window has
+    /// the cards' buttons.
     #[test]
     fn the_view_is_a_card_like_the_others() {
         let page = view_html();
-        assert!(page.contains(crate::approvals::render::CARD_FRAME));
+        assert!(page.contains(crate::pages::card::STYLE));
+        assert_eq!(page.matches(crate::pages::card::FRAME).count(), 1);
         assert!(!page.contains("/*card*/"), "the marker is replaced");
         assert!(page.contains("<div id=\"card\">") && page.contains("<h1 id=\"head\">"));
         assert!(
-            page.contains("border-radius:9px;") && page.contains("background:#1b1b1f;"),
-            "the cards' buttons"
+            page.contains("<button id=\"open\">Open</button>") && !page.contains("button.go"),
+            "the cards' main button"
+        );
+        let window = control_html();
+        assert!(window.contains(crate::pages::card::BUTTONS) && !window.contains("/*buttons*/"));
+        assert!(
+            window.contains("<button id=\"take\">")
+                && window.contains("<button class=\"alt\" id=\"close\">"),
+            "the cards' main and secondary buttons"
+        );
+        assert!(
+            !window.contains("button.go") && !window.contains("class=\"go\""),
+            "no button style of its own"
         );
         assert!(
             page.contains("getBoundingClientRect().height) + 16"),

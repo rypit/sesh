@@ -82,7 +82,7 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
             }
             b.push_str(&format!(
                 "<div class=row><button class=go data-decision=approve>{yes}</button>\
-<button data-decision=deny>{no}</button><span class=exp>Expires in {} minutes</span></div>",
+<button class=alt data-decision=deny>{no}</button><span class=exp>Expires in {} minutes</span></div>",
                 r.expires_at.saturating_sub(now).div_ceil(60)
             ));
             let standing = standing_html(r);
@@ -197,7 +197,7 @@ pub(super) fn standing_html(r: &approvals::Request) -> String {
 <label><input type=radio name=agents value=all> all my agents</label></p>\
 <p>Until: <label><input type=radio name=expires value=never checked> I revoke it</label> \
 <label><input type=radio name=expires value=30d> 30 days</label></p>\
-<button data-decision=always_allow>Always allow</button><button data-decision=always_deny>Always deny</button></fieldset>",
+<button class='sm alt' data-decision=always_allow>Always allow</button><button class='sm alt' data-decision=always_deny>Always deny</button></fieldset>",
         escape(&r.agent)
     ));
     h
@@ -712,11 +712,10 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Approval</title><style>body{{font:14px system-ui;margin:2px}}{frame}\
-button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+<title>Approval</title><style>{shared}{css}\
+.note{{font-size:12px;margin:12px 0}}#standing button{{margin:4px 8px 4px 0}}#result{{margin:14px 0}}</style>\
 <div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
-        frame = crate::approvals::render::CARD_FRAME,
+        shared = super::card::STYLE,
         css = crate::approvals::render::CSS,
     );
     let csp = format!(

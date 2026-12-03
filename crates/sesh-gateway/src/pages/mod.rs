@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod admin;
 mod approve;
+pub(crate) mod card;
 mod credential_card;
 mod credentials;
 mod feeds;
@@ -135,29 +136,28 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .with_state(gw)
 }
 
-/// The pages the chat shows in a frame (specs/031 FR-003): the approval
-/// card, the small frames under the gateway's posts, a task's login
-/// card and the live browser view. Everything else on this listener is
-/// a page of its own.
+/// The pages the chat shows in a frame (specs/031 FR-003): each is a
+/// card (specs/034, `every_frame_in_the_chat_is_a_card`). Everything
+/// else on this listener is a page of its own. Here, those whose address
+/// is the prefix and one segment more.
+pub(crate) const FRAMED_CARDS: &[&str] = &[
+    "/live/",
+    "/memory-card/",
+    "/credential-card/",
+    "/google-card/",
+    "/logins-card/",
+];
+
+/// The framed pages whose address starts with the prefix: the approval
+/// card, the small frames under the gateway's posts and replies, and a
+/// task's login card.
+pub(crate) const FRAMED_TREES: &[&str] = &["/card/", "/frame/", "/note/", "/task-login/"];
+
 pub(crate) fn framed_page(path: &str) -> bool {
-    let live_view = path
-        .strip_prefix("/live/")
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    live_view
-        || [
-            "/memory-card/",
-            "/credential-card/",
-            "/google-card/",
-            "/logins-card/",
-        ]
-        .iter()
-        .any(|p| {
-            path.strip_prefix(p)
-                .is_some_and(|g| !g.is_empty() && !g.contains('/'))
-        })
-        || ["/card/", "/frame/", "/note/", "/task-login/"]
-            .iter()
-            .any(|p| path.starts_with(p))
+    FRAMED_CARDS.iter().any(|p| {
+        path.strip_prefix(p)
+            .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+    }) || FRAMED_TREES.iter().any(|p| path.starts_with(p))
 }
 
 /// Says, on every page of this listener, who may show it in a frame: a
@@ -415,10 +415,11 @@ fn strict_page(title: &str, body: &str) -> Response {
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}{buttons}</style>\
 {body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
         t = escape(title),
         css = crate::approvals::render::CSS,
+        buttons = crate::approvals::render::PAGE_BUTTONS,
     );
     let csp = format!(
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
