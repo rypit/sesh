@@ -672,7 +672,8 @@ function wire() {
       for (const x of document.querySelectorAll("button")) x.disabled = true;
       document.getElementById("result").textContent = "Working…";
       const [s, t] = await post(base, body);
-      document.getElementById("result").textContent = t.message || ("Error " + s);
+      // The card's own text says what happened; only a failure is added.
+      document.getElementById("result").textContent = s === 200 ? "" : (t.message || ("Error " + s));
       load();
     });
 }
@@ -684,7 +685,8 @@ async function load() {
 }
 // The chat sizes the frame to the height the card tells it (a number,
 // and nothing else); the card acts on nothing the chat sends.
-const tell = () => parent.postMessage({type: "iframe:height", height: document.documentElement.scrollHeight}, "*");
+// The body's own height, so the frame shrinks again when the card does.
+const tell = () => parent.postMessage({type: "iframe:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
 new ResizeObserver(tell).observe(document.body);
 load();"#;
 
