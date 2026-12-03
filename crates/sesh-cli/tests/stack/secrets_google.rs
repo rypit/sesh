@@ -812,9 +812,20 @@ pub(crate) fn google_docs_stack() {
         "FR-003: nothing cut"
     );
     assert_eq!(
-        html.matches("<h1>").count(),
+        html.matches("<h1").count(),
         1,
         "only the page's own heading"
+    );
+    // specs/032: the question is the action's own, and hidden
+    // characters open the details with a notice above the buttons.
+    assert!(
+        html.contains("<h1 class=ask>Send this email?</h1>"),
+        "the question"
+    );
+    assert!(
+        html.contains("<p class=warn>Look at this one closely")
+            && html.contains("<details class=more open>"),
+        "FR-007: a second look"
     );
     assert!(!html.contains('\u{202E}'), "no raw override on the page");
     assert_eq!(decide(fpage, fsecret, "deny"), 200);
