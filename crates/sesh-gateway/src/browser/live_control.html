@@ -30,7 +30,14 @@
   const secret = location.hash.slice(1);
   const img = document.getElementById('frame'), state = document.getElementById('state');
   const take = document.getElementById('take'), give = document.getElementById('give');
-  const labels = { agent: 'The agent is browsing', person: 'Someone else has taken over', you: 'You are in control', closed: 'The browser is closed' };
+  let who = 'the agent', now = null;
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is browsing', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The browser is closed' };
+  const words = () => {
+    give.textContent = 'Hand back to ' + who;
+    document.getElementById('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back.';
+    if (now) state.textContent = labels[now] ? labels[now]() : now;
+  };
   if (!secret) { state.textContent = 'This live view has expired'; return; }
   const ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/#.*$/, '').replace(/\/control\/?$/, '/ws'));
   ws.binaryType = 'blob';
@@ -41,8 +48,16 @@
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
       if (m.type === 'error') { state.textContent = m.error; return; }
+      if (m.type === 'name' && typeof m.name === 'string' && m.name) {
+        who = m.name;
+        document.title = who + "'s browser";
+        img.alt = who + "'s browser, live";
+        words();
+        return;
+      }
       if (m.type !== 'status') return;
-      state.textContent = labels[m.state] || m.state;
+      now = m.state;
+      words();
       mine = m.state === 'you';
       take.hidden = mine; give.hidden = !mine;
       img.classList.toggle('driving', mine);

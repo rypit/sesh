@@ -19,7 +19,7 @@
 </style></head>
 <body>
 <div id="card">
-  <h1>The agent's browser</h1>
+  <h1 id="head">The agent's browser</h1>
   <p class="who"><span class="dot" id="dot"></span><span id="state">Connecting…</span></p>
   <div id="box"><img id="frame" alt="The agent's browser, live"></div>
   <div class="row"><button class="go" id="open">Open</button><span class="exp">Open it to watch closely or take over.</span></div>
@@ -28,7 +28,9 @@
 (() => {
   const secret = location.hash.slice(1);
   const img = document.getElementById('frame'), state = document.getElementById('state'), dot = document.getElementById('dot');
-  const labels = { agent: 'Live: the agent is browsing', person: 'Someone has taken over', you: 'You have taken over', closed: 'The browser is closed' };
+  let who = 'the agent', now = null;
+  const labels = { agent: () => 'Live: ' + who + ' is browsing', person: () => 'Someone has taken over', you: () => 'You have taken over', closed: () => 'The browser is closed' };
+  const show = () => say(labels[now] ? labels[now]() : now, now !== 'closed');
   const height = () => { if (parent !== window) parent.postMessage({ type: 'iframe:height', height: Math.ceil(document.body.getBoundingClientRect().height) + 16 }, '*'); };
   function say(text, live) { state.textContent = text; dot.classList.toggle('on', !!live); height(); }
   function open() {
@@ -45,7 +47,13 @@
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
-      if (m.type === 'status') say(labels[m.state] || m.state, m.state !== 'closed');
+      if (m.type === 'name' && typeof m.name === 'string' && m.name) {
+        who = m.name;
+        document.getElementById('head').textContent = who + "'s browser";
+        img.alt = who + "'s browser, live";
+        if (now) show();
+      }
+      if (m.type === 'status') { now = m.state; show(); }
       if (m.type === 'error') say(m.error);
       return;
     }
