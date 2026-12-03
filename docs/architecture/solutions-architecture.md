@@ -172,9 +172,14 @@ and the audit log.
   site need the person's approval; the agent's call returns "pending"
   and the execution carries on.
 - The gateway stores the exact call with the request. The approval page
-  shows it in full: each value in its own box, under a label the gateway
+  asks a question the gateway writes for that action ("Send this
+  email?") over a summary of the call's real values, with the buttons
+  named for the action. Under it, "Exactly what will be done" shows the
+  call in full: each value in its own box, under a label the gateway
   writes, with each method's key fields first (recipients first for
-  mail), and hidden characters made visible. The ntfy notification is
+  mail), and hidden characters made visible. A hidden character, or an
+  argument the summary has no place for, opens that view and says so
+  above the buttons (ADR 0038). The ntfy notification is
   content-free: it names the agent and the method, with a one-time link
   to the page to approve or deny (ADR 0007, ADR 0016, ADR 0018).
 - Approving runs the stored call once, after the same checks as an

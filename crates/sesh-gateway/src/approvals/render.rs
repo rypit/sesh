@@ -15,15 +15,169 @@ use super::fields::Shown;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
-/// The page's styles for the boxes and markers.
-pub const CSS: &str = "dl.fields{margin:16px 0}dl.fields dt{font-weight:600;margin-top:12px}\
+/// The page's and the card's styles: the summary a person reads
+/// (specs/032), and the boxes and markers of the details.
+pub const CSS: &str = "dl.fields{margin:10px 0}dl.fields dt{opacity:.75;margin-top:8px}\
 dl.fields dt code{font-weight:400;opacity:.8}dl.fields dt .extra{font-weight:400;font-size:13px;opacity:.7}\
 dl.fields dd{margin:4px 0 0}\
-.value{border:2px solid #8a8a8a;border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
-unicode-bidi:isolate;overflow:auto;max-height:60vh;background:#fafaf8;color:#111}\
+.value{border-radius:6px;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
+unicode-bidi:isolate;overflow:auto;max-height:60vh;background:#f3f3f6;color:#111;font:13px ui-monospace,monospace}\
 .mk{background:#ffd84d;color:#000;font:12px ui-monospace,monospace;border-radius:3px;padding:0 2px}\
 mark.na{background:#ffb4a8;color:#000}mark.na sup{font:10px ui-monospace,monospace}\
-@media(prefers-color-scheme:dark){.value{background:#1c1c1c;color:#eee;border-color:#777}}";
+.who{font-size:13px;opacity:.7;margin:0 0 2px}h1.ask{font-size:20px;margin:0 0 10px}\
+dl.sum{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0}dl.sum dt{opacity:.7}\
+dl.sum dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}\
+.lbl{font-size:14px;opacity:.7;margin:10px 0 4px}.head{margin:0 0 6px;overflow-wrap:anywhere}\
+.q{background:#f3f3f6;color:#111;border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
+unicode-bidi:isolate;overflow:auto;max-height:50vh;margin:0 0 8px}\
+.warn{background:#fff3d6;color:#6b4700;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:14px}\
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}\
+.row button{min-height:40px;border-radius:9px;padding:8px 18px;margin:0;border:1px solid #9a9aa6;background:transparent;color:inherit}\
+.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
+.exp{font-size:13px;opacity:.7;margin-left:auto}\
+details.more{margin-top:10px;font-size:14px}details.more>summary{opacity:.75;cursor:pointer}\
+fieldset#choices{border:0;padding:0;margin:10px 0}\
+@media(prefers-color-scheme:dark){.value{background:#222229;color:#eee}.q{background:#222229;color:#eee}\
+.warn{background:#2c2513;color:#f0c869}.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
+
+/// What each asking action is called when the person is asked
+/// (specs/032 FR-001): the question, and the words on its two buttons.
+/// The gateway's words; no argument's value is ever one of them.
+pub const WORDS: &[(&str, &str, &str, &str, &str)] = &[
+    ("mail", "send", "Send this email?", "Send", "Don't send"),
+    (
+        "calendar",
+        "create",
+        "Add this event to your calendar?",
+        "Add it",
+        "Don't add it",
+    ),
+    (
+        "feeds",
+        "add",
+        "Follow this feed?",
+        "Follow",
+        "Don't follow",
+    ),
+    (
+        "schedule",
+        "propose",
+        "Start a schedule?",
+        "Approve",
+        "Deny",
+    ),
+    (
+        "browser",
+        "click",
+        "Press this button on the page?",
+        "Press it",
+        "Don't press it",
+    ),
+    (
+        "browser",
+        "upload",
+        "Upload this file to the page?",
+        "Upload",
+        "Don't upload",
+    ),
+    (
+        "browser",
+        "login",
+        "Log in to this site?",
+        "Log in",
+        "Don't log in",
+    ),
+    (
+        "testgate",
+        "act",
+        "Carry out this test action?",
+        "Approve",
+        "Deny",
+    ),
+];
+
+/// The question and button words for an action; plain ones for an
+/// action that has none of its own.
+pub fn words(connector: &str, method: &str) -> (&'static str, &'static str, &'static str) {
+    WORDS
+        .iter()
+        .find(|w| w.0 == connector && w.1 == method)
+        .map_or(("Approve this action?", "Approve", "Deny"), |w| {
+            (w.2, w.3, w.4)
+        })
+}
+
+/// Fields the summary leaves to the details: the heading already names
+/// the agent.
+const DETAIL_ONLY: &[&str] = &["Run by"];
+
+/// What the summary found that the person should look at twice.
+#[derive(Debug, Default, PartialEq)]
+pub struct Look {
+    /// A value holds a marked hidden or look-alike character.
+    pub hidden: bool,
+    /// An argument the action's summary has no place for.
+    pub unplaced: bool,
+}
+
+/// The summary a person reads (specs/032): the gateway's labelled lines,
+/// then each long text as a quotation. Every value is whole. An
+/// argument with no label of the gateway's isn't shown here; `Look`
+/// says so, and the details hold it.
+pub fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String, Look) {
+    let mut look = Look::default();
+    let (mut rows, mut quotes) = (String::new(), String::new());
+    let (head, used) = headline(connector, method, fields);
+    for f in fields {
+        let value = value_html(&f.value, f.kind);
+        look.hidden |= value.contains("class=mk") || value.contains("class=na");
+        if f.extra {
+            look.unplaced |= !f.restated;
+            continue;
+        }
+        if DETAIL_ONLY.contains(&f.label.as_str()) || used.contains(&f.label.as_str()) {
+            continue;
+        }
+        let label = text_html(&f.label, FieldKind::Other);
+        if f.kind == FieldKind::Text {
+            quotes.push_str(&format!(
+                "<p class=lbl>{label}</p><div class=q dir=auto>{value}</div>"
+            ));
+        } else {
+            rows.push_str(&format!("<dt>{label}</dt><dd dir=auto>{value}</dd>"));
+        }
+    }
+    let rows = if rows.is_empty() {
+        rows
+    } else {
+        format!("<dl class=sum>{rows}</dl>")
+    };
+    (format!("{head}{rows}{quotes}"), look)
+}
+
+/// One line for an action whose labelled values read better together,
+/// and the labels it used: a schedule is "<b>name</b> · every 4 hours,
+/// until …". The name is the agent's text, so it is the bold part and
+/// nothing else is; every value is whole and marked as in a row. If a
+/// part is missing there is no line, and the rows show what there is.
+fn headline(connector: &str, method: &str, fields: &[Shown]) -> (String, Vec<&'static str>) {
+    if (connector, method) != ("schedule", "propose") {
+        return (String::new(), vec![]);
+    }
+    let find = |label: &str| {
+        fields
+            .iter()
+            .find(|f| !f.extra && f.label == label)
+            .map(|f| value_html(&f.value, f.kind))
+    };
+    match (find("Name"), find("Runs"), find("Until")) {
+        (Some(name), Some(runs), Some(until)) => (
+            format!("<p class=head dir=auto><b>{name}</b> · {runs}, until {until}</p>"),
+            vec!["Name", "Runs", "Until"],
+        ),
+        _ => (String::new(), vec![]),
+    }
+}
 
 /// Characters shown as a marker wherever they appear: C0 and C1 controls
 /// and DEL, bidirectional controls, and invisible or format characters.
@@ -135,7 +289,7 @@ pub fn choices_html(choices: &[super::fields::Choice]) -> String {
     if choices.is_empty() {
         return String::new();
     }
-    let mut out = String::from("<fieldset id=choices><legend>Your choices</legend>");
+    let mut out = String::from("<fieldset id=choices>");
     for c in choices {
         let key = text_html(&c.key, FieldKind::Other);
         let label = text_html(&c.label, FieldKind::Other);
@@ -170,13 +324,109 @@ pub fn choices_html(choices: &[super::fields::Choice]) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_summary_is_plain_lines_and_quotations_and_says_what_to_look_at() {
+        // specs/032 FR-002..FR-007.
+        use crate::approvals::fields::Shown;
+        use sesh_core::FieldKind;
+        let f = |label: &str, value: serde_json::Value, kind, extra| Shown {
+            label: label.into(),
+            value,
+            kind,
+            extra,
+            restated: false,
+        };
+        let plain = [
+            f("To", "kim@example.org".into(), FieldKind::Address, false),
+            f("Run by", "ana-main".into(), FieldKind::Other, false),
+            f(
+                "Message",
+                "See <b>you</b> at 5.\nBring cake.".into(),
+                FieldKind::Text,
+                false,
+            ),
+        ];
+        let (html, look) = summary_html("mail", "send", &plain);
+        assert_eq!(look, Look::default());
+        assert!(
+            html.starts_with("<dl class=sum><dt>To</dt><dd dir=auto>"),
+            "{html}"
+        );
+        // A long text is a quotation, whole and escaped.
+        assert!(html.contains("<p class=lbl>Message</p><div class=q dir=auto>"));
+        assert!(
+            html.contains("See &lt;b&gt;you&lt;/b&gt; at 5.\nBring cake."),
+            "{html}"
+        );
+        // The heading names the agent; the summary doesn't repeat it.
+        assert!(!html.contains("Run by") && !html.contains("ana-main"));
+
+        // An argument with no label of the gateway's stays out of the
+        // summary, and the person is told there is more.
+        let (html, look) = summary_html(
+            "mail",
+            "send",
+            &[
+                f("To", "kim@example.org".into(), FieldKind::Address, false),
+                f("bcc", "eve@example.net".into(), FieldKind::Other, true),
+            ],
+        );
+        assert!(!html.contains("eve@example.net") && look.unplaced && !look.hidden);
+
+        // A hidden character is marked in the summary too, and reported;
+        // one in an unplaced argument is reported as well.
+        let (html, look) = summary_html(
+            "mail",
+            "send",
+            &[f(
+                "Message",
+                "pay \u{202E}evil".into(),
+                FieldKind::Text,
+                false,
+            )],
+        );
+        assert!(html.contains("⟦U+202E⟧") && !html.contains('\u{202E}') && look.hidden);
+        let (_, look) = summary_html(
+            "mail",
+            "send",
+            &[f("x", "a\u{200B}b".into(), FieldKind::Other, true)],
+        );
+        assert!(look.hidden && look.unplaced);
+        // One the gateway restates in its own words needs no notice.
+        let mut said = f(
+            "trigger",
+            serde_json::json!({"every_minutes": 240}),
+            FieldKind::Other,
+            true,
+        );
+        said.restated = true;
+        assert_eq!(summary_html("mail", "send", &[said]).1, Look::default());
+        assert_eq!(summary_html("mail", "send", &[]).0, "");
+    }
+
+    #[test]
+    fn every_action_has_words_and_an_unknown_one_plain_ones() {
+        assert_eq!(
+            words("mail", "send"),
+            ("Send this email?", "Send", "Don't send")
+        );
+        assert_eq!(
+            words("nope", "x"),
+            ("Approve this action?", "Approve", "Deny")
+        );
+        // The words are the gateway's: nothing in them is filled in.
+        for w in WORDS {
+            assert!(!w.2.contains('{') && !w.3.contains('{') && !w.4.contains('{'));
+        }
+    }
+
+    #[test]
     fn choices_are_form_controls_with_the_gateways_labels_escaped() {
         use crate::approvals::fields::{Choice, ChoiceKind};
         assert_eq!(choices_html(&[]), "");
         let html = choices_html(&[
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -187,7 +437,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: true,
@@ -207,7 +457,7 @@ mod tests {
         );
         assert!(html.contains("&lt;b&gt;anabot&lt;/b&gt;") && !html.contains("<b>anabot"));
         assert!(
-            html.contains(r#"<input type=checkbox data-choice="loud"> May notify"#),
+            html.contains(r#"<input type=checkbox data-choice="loud"> It may notify"#),
             "{html}"
         );
         assert!(html.contains("(the agent suggested this)"));
@@ -405,6 +655,7 @@ mod tests {
                 value: json!("x"),
                 kind: FieldKind::Other,
                 extra: true,
+                restated: false,
             },
         ];
         let h = fields_html(&f);

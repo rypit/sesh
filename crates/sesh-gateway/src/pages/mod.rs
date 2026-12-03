@@ -55,10 +55,15 @@ use tasks::*;
 /// view. No `/admin` route: those are on the admin listener only (specs/017,
 /// ADR 0024).
 pub fn router(gw: Arc<Gateway>) -> Router {
-    Router::new()
-        .route("/approve/{id}", get(approve_page).post(approve))
+    // The card runs in a frame in the chat, which Open WebUI sandboxes
+    // with no origin of its own: its calls back here are cross-origin.
+    let card = Router::new()
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
+        .layer(axum::middleware::from_fn(framed_calls));
+    Router::new()
+        .route("/approve/{id}", get(approve_page).post(approve))
+        .merge(card)
         .route("/status/{id}", get(status_page))
         // specs/022: a person's own schedules, opened from their chat.
         .route("/frame/{grant}", get(schedules_frame))
@@ -86,6 +91,50 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             refuse_agent_tokens,
         ))
         .with_state(gw)
+}
+
+/// Lets a page of sesh's that runs in a sandboxed frame call back to the
+/// gateway. Such a frame's origin is `null`, so the browser treats the
+/// call as cross-origin: it asks first (a preflight) for a JSON POST,
+/// and lets the page read the answer only if the gateway names that
+/// origin. Nothing is granted by this: the routes behind it take no
+/// cookie and no stored login, only the one-time secret in the body,
+/// which a caller either has or hasn't. Only `null` is named, and only on
+/// the routes this wraps.
+async fn framed_calls(req: Request, next: Next) -> Response {
+    use axum::http::{HeaderValue, Method, header};
+    let framed = req
+        .headers()
+        .get(header::ORIGIN)
+        .is_some_and(|o| o.as_bytes() == b"null");
+    let mut resp = if framed && req.method() == Method::OPTIONS {
+        let mut r = StatusCode::NO_CONTENT.into_response();
+        let h = r.headers_mut();
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("POST"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("content-type"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        r
+    } else {
+        next.run(req).await
+    };
+    let h = resp.headers_mut();
+    h.insert(header::VARY, HeaderValue::from_static("Origin"));
+    if framed {
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("null"),
+        );
+    }
+    resp
 }
 
 /// The operator's API, on its own listener, reachable only from the
@@ -251,6 +300,8 @@ for (const b of document.querySelectorAll("button[data-decision]"))
 
 /// A page that shows values an agent wrote (specs/012 research.md R4): a
 /// policy that allows only its own script, no framing, no other origin.
+/// `title` names the tab; the body brings its own heading (the
+/// approval's question: specs/032).
 fn strict_page(title: &str, body: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
@@ -258,7 +309,7 @@ fn strict_page(title: &str, body: &str) -> Response {
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
-<h1>{t}</h1>{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
+{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
         t = escape(title),
         css = crate::approvals::render::CSS,
     );
@@ -991,7 +1042,12 @@ mod tests {
             method: "act",
             description: "A side effect.",
             args: &args,
-            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(
+                &desc,
+                &[],
+                &[],
+                &args,
+            )),
             target: None,
         };
         let approvals::Gate::Pending(r) = approvals::gate(
@@ -1198,6 +1254,59 @@ mod tests {
             "nothing without the secret"
         );
         let http = reqwest::Client::new();
+        // In the chat the card's frame has no origin (Open WebUI sandboxes
+        // it), so its calls are cross-origin: the browser asks first, and
+        // reads the answer only if the gateway names that origin. Found
+        // broken in a real browser on 2026-12-03: the card stayed on
+        // "Loading…".
+        let ask = http
+            .request(reqwest::Method::OPTIONS, format!("{url}/card/{card}/state"))
+            .header("origin", "null")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ask.status(), 204);
+        let h = ask.headers();
+        assert_eq!(h["access-control-allow-origin"], "null");
+        assert_eq!(h["access-control-allow-methods"], "POST");
+        assert_eq!(h["access-control-allow-headers"], "content-type");
+        for path in [format!("/card/{card}/state"), format!("/card/{card}")] {
+            let framed = http
+                .post(format!("{url}{path}"))
+                .header("origin", "null")
+                .json(&json!({"secret": "wrong"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(framed.status(), 403, "the secret is still what counts");
+            assert_eq!(framed.headers()["access-control-allow-origin"], "null");
+            assert!(
+                framed
+                    .headers()
+                    .get("access-control-allow-credentials")
+                    .is_none()
+            );
+        }
+        // Another site's page is named nothing, and so can read nothing;
+        // and no other route answers a frame's call at all.
+        let other = http
+            .post(format!("{url}/card/{card}/state"))
+            .header("origin", "https://evil.example")
+            .json(&json!({"secret": "wrong"}))
+            .send()
+            .await
+            .unwrap();
+        assert!(other.headers().get("access-control-allow-origin").is_none());
+        let page = http
+            .post(format!("{url}/approve/{}", r.id))
+            .header("origin", "null")
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert!(page.headers().get("access-control-allow-origin").is_none());
         let post = |path: String, body: Value| http.post(format!("{url}{path}")).json(&body).send();
         let no = post(format!("/card/{card}/state"), json!({"secret": "wrong"}))
             .await
@@ -1401,12 +1510,36 @@ mod tests {
         assert!(boxed.contains("&lt;/div&gt;&lt;/dd&gt;&lt;/dl&gt;&lt;h1&gt;Safe&lt;/h1&gt;"));
         assert!(boxed.contains("⟦U+202E⟧") && !html.contains('\u{202E}'));
         assert_eq!(
-            html.matches("<h1>").count(),
+            html.matches("<h1").count(),
             1,
             "only the page's own heading"
         );
         assert!(html.contains("<dt>Note</dt>"));
-        assert!(html.contains("Approving carries this out now, once."));
+        // specs/032: the question and the buttons are the action's own
+        // words; the summary quotes the note whole, marked the same way;
+        // a hidden character opens the details and says why.
+        assert!(
+            html.contains(
+                "<p class=who>Approval Required</p><h1 class=ask>Carry out this test action?</h1>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<button class=go data-decision=approve>Approve</button>"));
+        assert!(html.contains("<span class=exp>Expires in "));
+        let quote = &html[html.find("<div class=q dir=auto>").expect("the quotation")..];
+        let quote = &quote[..quote.find("</div>").unwrap()];
+        assert!(
+            quote.contains("To: boss@example.org") && quote.contains("⟦U+202E⟧"),
+            "{quote}"
+        );
+        assert!(html.contains("<p class=warn>Look at this one closely: it contains hidden"));
+        assert!(
+            html.contains("<details class=more open><summary>Exactly what will be done</summary>")
+        );
+        assert!(
+            html.find("class=warn").unwrap() < html.find("data-decision=approve").unwrap(),
+            "the notice comes before the buttons"
+        );
         let secret = last_secret(&gw);
         assert!(!html.contains(&secret));
         // Approving runs the stored call, once (FR-009, FR-013).
@@ -1460,6 +1593,11 @@ mod tests {
                 && html.contains("hasn't collected")
                 && !html.contains("<button data-decision")
         );
+        // specs/032: once it has run, the details say so in the past.
+        assert!(
+            html.contains("<summary>Exactly what was done</summary>")
+                && !html.contains("will be done")
+        );
     }
 
     /// A pending `testgate.act` request, offering the two choices a
@@ -1477,7 +1615,7 @@ mod tests {
         let choices = choices_to_json(&[
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -1488,7 +1626,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: false,
@@ -1505,7 +1643,12 @@ mod tests {
             method: "act",
             description: "A side effect.",
             args: &args,
-            fields: approvals::fields::to_json(&approvals::fields::shown_fields(&desc, &[], &args)),
+            fields: approvals::fields::to_json(&approvals::fields::shown_fields(
+                &desc,
+                &[],
+                &[],
+                &args,
+            )),
             target: None,
         };
         let approvals::Gate::Pending(r) = approvals::gate(

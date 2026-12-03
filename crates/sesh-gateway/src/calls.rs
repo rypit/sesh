@@ -382,9 +382,9 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
     if !(r.desc.requires_approval || dynamic.is_some()) {
         return Ok(Passage::Run(None));
     }
-    let (description, read, target, choices) = match dynamic {
-        Some(a) => (a.description, a.read, a.target, a.choices),
-        None => (r.desc.description.clone(), vec![], None, vec![]),
+    let (description, read, target, choices, restated) = match dynamic {
+        Some(a) => (a.description, a.read, a.target, a.choices, a.restated),
+        None => (r.desc.description.clone(), vec![], None, vec![], vec![]),
     };
     if reads_first {
         let probe = Ask {
@@ -435,7 +435,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
         method,
         description: &description,
         args,
-        fields: fields::to_json(&fields::shown_fields(r.desc, &read, args)),
+        fields: fields::to_json(&fields::shown_fields(r.desc, &read, &restated, args)),
         target,
         // What only the person chooses (specs/022 R10).
         choices: (!choices.is_empty()).then(|| fields::choices_to_json(&choices)),

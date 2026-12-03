@@ -244,7 +244,7 @@ impl Tools {
         // execution made is one the person was already asked about.
         if let Some(r) = read.iter().find(|r| !approvals::wait::settled(r)) {
             let call = format!("{}.{}", r.connector, r.method);
-            let error = if r.execution.as_deref() == Some(execution) {
+            let waiting = if r.execution.as_deref() == Some(execution) {
                 format!(
                     "{call} needs the person's approval. They have been asked and haven't decided yet. If they approve, the gateway carries it out for you; you don't need to do anything, and don't run it again: its outcome comes to you under \"notices\" in a later reply."
                 )
@@ -253,11 +253,14 @@ impl Tools {
                     "{call} is still waiting for the person's approval; they were asked earlier and haven't decided. If they approve, the gateway carries it out for you, and its outcome comes to you under \"notices\" in a later reply."
                 )
             };
-            is_error = true;
+            // Waiting for the person is the ordinary course of a gated
+            // call, not a failure (ADR 0038): the reply is no error, and
+            // says what happens next.
+            is_error = false;
             body = json!({
                 "status": "approval_pending",
                 "approval": {"id": r.id, "expires_in_secs": r.expires_at.saturating_sub(now)},
-                "error": error,
+                "waiting": waiting,
             });
         }
         if !decided.is_empty() {
@@ -688,10 +691,16 @@ mod tests {
             let (err, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
             assert!(started.elapsed() >= Duration::from_secs(1));
             let b = body(&out);
-            assert!(err);
+            assert!(!err, "waiting for the person is no error");
             assert_eq!(b["status"], "approval_pending");
             assert_eq!(b["approval"]["id"], "r2");
-            assert!(b["error"].as_str().unwrap().contains("don't run it again"));
+            assert!(b["error"].is_null());
+            assert!(
+                b["waiting"]
+                    .as_str()
+                    .unwrap()
+                    .contains("don't run it again")
+            );
             assert_eq!(b["approvals"][0]["id"], "r1");
             assert_eq!(b["approvals"].as_array().unwrap().len(), 1);
             let r2 = t.gw.approvals.get("r2").await.unwrap().unwrap();

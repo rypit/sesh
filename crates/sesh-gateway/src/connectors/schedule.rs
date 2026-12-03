@@ -228,10 +228,13 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
         description: "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.".into(),
         read,
         target: None,
+        // "Runs" and "Until" are the trigger and the end in words; the
+        // quiet-hours choice carries what the agent suggested.
+        restated: vec!["trigger", "ends", "loud"],
         choices: vec![
             Choice {
                 key: WHERE.into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options,
                     value: first,
@@ -239,7 +242,7 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
             },
             Choice {
                 key: LOUD.into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: p.loud,
                     suggested: p.loud,

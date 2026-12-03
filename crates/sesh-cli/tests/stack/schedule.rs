@@ -163,7 +163,7 @@ pub(crate) fn schedule_stack() {
     let notes = stack.notifications().len();
     let a = webui_chat(sam, RT_AGENT, "[agent:schedule] every morning please");
     assert!(
-        a.contains("approval_pending"),
+        a.contains("asked for your approval"),
         "the proposal waits for sam: {a}"
     );
     assert_eq!(stack.notifications().len(), notes + 1, "one request");
@@ -184,12 +184,12 @@ pub(crate) fn schedule_stack() {
     // The page as a person reads it: its text, tags removed.
     let text = page_text(&page);
     for want in [
-        "Each time, the agent is asked",
-        "[agent:brief] Tell me today's first three sailings.",
+        "Each time, the agent will be asked",
+        "Tell me today's first three sailings.",
         "every day at 07:00",
         "Run by",
-        "Where results go",
-        "May notify me during quiet hours",
+        "Post results in",
+        "It may notify me during quiet hours",
     ] {
         assert!(
             text.contains(want),
@@ -236,7 +236,7 @@ pub(crate) fn schedule_stack() {
     assert!(
         stack
             .sesh_ok(&["schedule", "list", "sam", "--full"])
-            .contains("[agent:brief]")
+            .contains("Tell me today's first three sailings.")
     );
     let (chat, msgs) = chat_messages(sam, MAIN_CHAT).expect("sam's main chat");
     assert!(
@@ -280,11 +280,8 @@ pub(crate) fn schedule_stack() {
         "{result}"
     );
     // A gated call that waits takes the place of the script's result,
-    // so the reply says what was asked for; the audit shows the reads.
-    assert!(
-        result.contains("testgate.act needs the person's approval"),
-        "{result}"
-    );
+    // so the reply says approval was asked for; the audit shows the reads.
+    assert!(result.contains("asked for your approval"), "{result}");
     // US4: the gated call the run made is a card on the result.
     assert_eq!(embeds.len(), 1, "one card: {embeds:?}");
     assert!(embeds[0].contains("/card/"), "{embeds:?}");
@@ -346,7 +343,7 @@ pub(crate) fn schedule_stack() {
 
     // FR-020: a run with nothing to report posts nothing, rings nobody.
     let a = webui_chat(sam, RT_AGENT, "[agent:schedule-quiet] watch the harbour");
-    assert!(a.contains("approval_pending"), "{a}");
+    assert!(a.contains("asked for your approval"), "{a}");
     stack.approve_newest();
     let quiet = schedule_id(&stack, "sam", "Harbour watch");
     let (notes, count) = (
@@ -470,7 +467,7 @@ pub(crate) fn schedule_stack() {
     // US2: a schedule that watches a page. The gateway reads the page
     // itself; an unchanged page starts no run and posts nothing.
     let a = webui_chat(sam, RT_AGENT, "[agent:schedule-watch] watch the pier");
-    assert!(a.contains("approval_pending"), "{a}");
+    assert!(a.contains("asked for your approval"), "{a}");
     let (page, _) = stack.newest_link();
     let text = page_text(&page);
     assert!(
@@ -709,7 +706,7 @@ pub(crate) fn schedule_stack() {
     // specs/024 US1 scenario 2: a scheduled run is told who it is, and
     // that nobody is in the chat, by the gateway's block.
     let a = webui_chat(sam, RT_AGENT, "[agent:schedule-whoami] say who you are");
-    assert!(a.contains("approval_pending"), "{a}");
+    assert!(a.contains("asked for your approval"), "{a}");
     stack.approve_newest();
     let roll = schedule_id(&stack, "sam", "Roll call");
     let ran = stack.sesh_ok(&["schedule", "run", "sam", &roll]);

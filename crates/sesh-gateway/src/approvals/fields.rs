@@ -22,6 +22,9 @@ pub struct Shown {
     /// An argument the method declares no label for: the page marks it,
     /// so its name can never pass for one of the gateway's labels.
     pub extra: bool,
+    /// An extra argument the gateway's own fields or choices already
+    /// say in its words (specs/032): the summary needn't point at it.
+    pub restated: bool,
 }
 
 impl Shown {
@@ -32,6 +35,7 @@ impl Shown {
             value: value.into(),
             kind,
             extra: false,
+            restated: false,
         }
     }
 }
@@ -45,6 +49,9 @@ pub struct Asked {
     pub target: Option<Value>,
     /// Choices only the person makes, on the page or the card.
     pub choices: Vec<Choice>,
+    /// Arguments that `read` or `choices` say in the gateway's words
+    /// (a schedule's `trigger` is "Runs: every 4 hours").
+    pub restated: Vec<&'static str>,
 }
 
 impl Asked {
@@ -54,6 +61,7 @@ impl Asked {
             read: vec![],
             target: None,
             choices: vec![],
+            restated: vec![],
         }
     }
 }
@@ -187,7 +195,12 @@ pub fn accept(offered: &[Choice], answers: &Value) -> Result<Value, String> {
 }
 
 /// The fields for a call, in the order the page shows them.
-pub fn shown_fields(desc: &MethodDescriptor, read: &[Shown], args: &Value) -> Vec<Shown> {
+pub fn shown_fields(
+    desc: &MethodDescriptor,
+    read: &[Shown],
+    restated: &[&str],
+    args: &Value,
+) -> Vec<Shown> {
     let mut out: Vec<Shown> = read.to_vec();
     let empty = serde_json::Map::new();
     let a = args.as_object().unwrap_or(&empty);
@@ -198,6 +211,7 @@ pub fn shown_fields(desc: &MethodDescriptor, read: &[Shown], args: &Value) -> Ve
                 value: v.clone(),
                 kind: k.kind,
                 extra: false,
+                restated: false,
             });
         }
     }
@@ -212,18 +226,19 @@ pub fn shown_fields(desc: &MethodDescriptor, read: &[Shown], args: &Value) -> Ve
             value: a[n].clone(),
             kind: FieldKind::Other,
             extra: true,
+            restated: restated.contains(&n.as_str()),
         });
     }
     out
 }
 
-/// As stored with the request: `[[label, value, kind, extra], …]`
+/// As stored with the request: `[[label, value, kind, extra, restated], …]`
 /// (data-model.md `Approval request.fields`).
 pub fn to_json(fields: &[Shown]) -> Value {
     Value::Array(
         fields
             .iter()
-            .map(|f| json!([f.label, f.value, f.kind.as_str(), f.extra]))
+            .map(|f| json!([f.label, f.value, f.kind.as_str(), f.extra, f.restated]))
             .collect(),
     )
 }
@@ -239,6 +254,8 @@ pub fn from_json(v: &Value) -> Vec<Shown> {
                 value: f.get(1)?.clone(),
                 kind: FieldKind::parse(f.get(2)?.as_str()?),
                 extra: f.get(3)?.as_bool()?,
+                // Absent on a request stored before specs/032.
+                restated: f.get(4).and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .collect()
@@ -250,7 +267,7 @@ mod tests {
         vec![
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -261,7 +278,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: true,
@@ -346,7 +363,7 @@ mod tests {
         // recipients, then the subject, then the body.
         let body = "x".repeat(10_000);
         let args = json!({"body": body, "subject": "Hi", "to": ["a@x.org"], "cc": ["b@x.org"]});
-        let f = shown_fields(&desc("mail", "send"), &[], &args);
+        let f = shown_fields(&desc("mail", "send"), &[], &[], &args);
         assert_eq!(labels(&f), ["To", "Cc", "Subject", "Body"]);
         assert_eq!(
             f[3].value.as_str().unwrap().len(),
@@ -383,7 +400,7 @@ mod tests {
         ];
         for (c, m, args, want) in cases {
             assert_eq!(
-                &labels(&shown_fields(&desc(c, m), &[], args)),
+                &labels(&shown_fields(&desc(c, m), &[], &[], args)),
                 want,
                 "{c}.{m}"
             );
@@ -396,7 +413,7 @@ mod tests {
             Shown::gateway("Site", "shop.example", FieldKind::Address),
             Shown::gateway("Button", "Pay now", FieldKind::Other),
         ];
-        let f = shown_fields(&desc("browser", "click"), &read, &json!({"n": 7}));
+        let f = shown_fields(&desc("browser", "click"), &read, &[], &json!({"n": 7}));
         assert_eq!(labels(&f), ["Site", "Button", "Element number"]);
     }
 
@@ -404,6 +421,7 @@ mod tests {
     fn a_missing_optional_field_is_left_out() {
         let f = shown_fields(
             &desc("mail", "send"),
+            &[],
             &[],
             &json!({"to": ["a@x.org"], "subject": "s", "body": "b"}),
         );
@@ -416,10 +434,22 @@ mod tests {
         let f = shown_fields(
             &desc("testgate", "act"),
             &[],
+            &[],
             &json!({"note": "n", "To": "boss@x.org", "aaa": 1}),
         );
         assert_eq!(labels(&f), ["Note", "To", "aaa"]);
         assert!(!f[0].extra && f[1].extra && f[2].extra);
+        // specs/032: one the gateway says in its own words is still
+        // an extra, and marked as restated; old stored rows have no mark.
+        let f = shown_fields(
+            &desc("testgate", "act"),
+            &[],
+            &["aaa"],
+            &json!({"note": "n", "To": "boss@x.org", "aaa": 1}),
+        );
+        assert!(f[2].extra && f[2].restated && !f[1].restated);
+        assert_eq!(from_json(&to_json(&f)), f);
+        assert!(!from_json(&json!([["aaa", 1, "other", true]]))[0].restated);
     }
 
     #[test]
@@ -427,7 +457,7 @@ mod tests {
         // US1 scenario 5: in a stable order.
         let mut d = desc("testgate", "act");
         d.key_fields.clear();
-        let f = shown_fields(&d, &[], &json!({"b": 2, "a": 1}));
+        let f = shown_fields(&d, &[], &[], &json!({"b": 2, "a": 1}));
         assert_eq!(labels(&f), ["a", "b"]);
     }
 
@@ -435,6 +465,7 @@ mod tests {
     fn stored_fields_round_trip_and_junk_is_skipped() {
         let f = shown_fields(
             &desc("mail", "send"),
+            &[],
             &[],
             &json!({"to": ["a@x.org"], "subject": "s", "body": "b"}),
         );
