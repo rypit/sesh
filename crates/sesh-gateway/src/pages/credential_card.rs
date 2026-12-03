@@ -62,7 +62,7 @@ pub(super) async fn replace_form(
 /// A card for `owner` to connect Google: the face of a one-time consent
 /// link. Nothing is typed in it, and it opens nothing: a tab opened from
 /// a card is sandboxed, so the relay writes the link into the reply
-/// (`relay::connect_line`) and the card says how things stand.
+/// (`relay::lines`, the Google row) and the card says how things stand.
 pub fn google_card(gw: &Gateway, owner: &str) -> String {
     let (id, secret) = gw.google.new_consent(owner);
     let base = gw.settings.approvals_base_url.trim_end_matches('/');
@@ -1198,12 +1198,10 @@ mod tests {
         let _turn = gw.turns.begin("anabot", None);
         gw.logins.saved("ana", "x.org", "person", 1).await.unwrap();
         let said = call().await.unwrap();
-        assert_eq!(
-            said,
-            json!({"shown": true}),
-            "nothing of the logins: {said}"
-        );
-        assert_eq!(call().await.unwrap(), json!({"shown": true}));
+        // specs/034 FR-020: the person was told; nothing of the logins.
+        let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
+        assert_eq!(said, shown, "nothing of the logins: {said}");
+        assert_eq!(call().await.unwrap(), shown);
         let cards = gw.turns.take_cards("anabot");
         assert_eq!(cards.len(), 1, "one card: {cards:?}");
         assert!(cards[0].contains("/logins-card/") && cards[0].contains('#'));

@@ -254,6 +254,55 @@ frame rule and the one base style, and no link.
   contextSummary, usage, model, meta` of a stored message
   (`MESSAGE_REPLAY_KEYS`), so no card reaches an agent today; the relay
   doesn't rely on that.
+- **FR-019**: The text the person reads with a card in a chat reply
+  MUST be the gateway's: one table, code and not configuration
+  (`relay::lines::LINES`), gives each kind of card a chat turn can
+  carry one fixed line, or none where the card already says it all.
+  The relay writes a kind's line into the reply as its own italic
+  `*sesh: …*` line when it adds the card, before the reply's end, in
+  the cards' order; a line already in the reply isn't written again.
+  No line holds a value an agent wrote (a task's title included), says
+  the card is "below" or "under" (Open WebUI draws it above the
+  text), or links anywhere, except Google's line, which stays the
+  consent link (specs/033 FR-017). The "task started" and "Connect
+  Google" lines are rows of the table. The lines:
+
+  | Card | Line |
+  |---|---|
+  | Approval (`/card/`) | *sesh: nothing is done until you answer on the card.* |
+  | Memory note (`/note/`) | none: the card says who saved how many |
+  | Memory card (`/memory-card/`, `memory.show()`) | *sesh: your memories are on the card. What you change or forget there counts from your next message.* |
+  | Your logins (`/logins-card/`, `browser.logins()`) | *sesh: the sites sesh keeps a login for are on the card; no password is ever shown, to you or to your agent.* |
+  | Schedules (`/schedules-card/`, `schedule.show()`) | *sesh: your schedules and tasks are on the card; pause, extend or cancel them there.* |
+  | One task started (`task.start`) | *sesh: started in the background. Its result will be posted in the chat; follow or cancel it on the card.* |
+  | Several tasks started | *sesh: started in the background. Each result will be posted in the chat; follow or cancel them on the card.* |
+  | Live view (`/live/`) | none: the card says to open it to watch or take over |
+  | Site login (`/credential-card/`) | *sesh: once it is saved, your agent carries on; if its reply has ended by then, ask it again.* |
+  | Google (`/google-card/`) | *sesh: [Connect Google](the consent link) opens Google's own page in a new tab.* |
+
+  The "task started" line no longer repeats the task's title (the
+  agent's text, cleaned): the card names the task. A reply that isn't
+  streamed carries no card and keeps only the "task started" line, as
+  before. A gateway post (a run's or a task's result, a task waiting
+  for a login) is the gateway's text already and is unchanged.
+- **FR-020**: What an agent is told of a card MUST say that the gateway
+  has already told the person, and that the agent mustn't describe,
+  link to or repeat the card: `memory.show()`, `schedule.show()` and
+  `browser.logins()` return `{"shown": true, "note": …}`
+  (`relay::lines::SHOWN`), still nothing about memories, schedules or
+  logins; `task.start`'s note and its description no longer ask the
+  agent to tell its owner; an `approval_pending` reply's `waiting`
+  says the gateway asked the person in its own words; a credential
+  card's `next`, while the person hasn't answered, no longer asks the
+  agent to point at the card. Every behaviour a note carries stays:
+  saved, run the call again now; declined, don't ask again in this
+  reply; approved, the gateway carries it out and the outcome comes
+  under `notices`. The show methods' descriptions say "on your reply",
+  never "under".
+- **FR-021**: The stub model's scripted reply for a call that put up a
+  card (`task.start`, a site login that isn't stored, the show
+  methods, a call waiting for approval) MUST be a short sentence as a
+  model would write, never the raw tool result, a link or "below".
 
 **Checks**
 
@@ -281,6 +330,9 @@ frame rule and the one base style, and no link.
   another in the order they came, while it streams and after.
 - **SC-006**: No two messages in a row carry the same schedule's or
   task's card.
+- **SC-007**: Every card a chat reply carries comes with at most one
+  line, the gateway's, the same each time for its kind, with no word
+  an agent wrote; and no agent is asked to describe a card.
 
 ## Assumptions
 
@@ -288,7 +340,8 @@ frame rule and the one base style, and no link.
   reply stays a link (specs/033 FR-017: a tab opened from a card is
   sandboxed); the full pages `/schedules/{grant}` and
   `/memories/{grant}` keep working, though nothing in the chat links to
-  them any more; the stub's scripted reply text; what a grant allows,
+  them any more; the stub's scripted reply text, except for a call
+  that put up a card (FR-021); what a grant allows,
   schedules' rules and who may frame a page.
 - **The schedules grant keeps its 30 days**: a scheduled result is read
   long after it is posted, and the same grant already opened the same
