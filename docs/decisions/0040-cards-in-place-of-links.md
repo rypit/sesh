@@ -10,8 +10,9 @@
 sesh adds pages of its own to a chat as frames (ADR 0037). Six are
 cards: the approval card, the memory card, the live view, a site login
 card, the Google card and "Your logins". Two are still a line with a
-link. The schedules frame under a scheduled result, a task's result and
-a "task started" line says "Manage your schedules" and opens the
+link. The schedules frame under the gateway's own notes on a schedule,
+a task's result and a "task started" line says "Manage your schedules"
+and opens the
 person's schedules page in a new tab; the note under a reply that
 changed memories says what changed and has a link, "See what I
 remember", that puts the memory card in its place.
@@ -39,15 +40,21 @@ border was shared (`approvals::render::CARD_FRAME`).
    unchanged; the count and the name stay shown, never trusted.
 3. **A person's schedules and tasks are a card**
    (`/schedules-card/{grant}`, `pages/schedules_card.rs`). Under a
-   scheduled result it shows that schedule first, under a task's
-   result that task, and after a "task started" line everything; the
-   id in its address is a hint for what to show first, looked up as the
-   grant's owner and ignored if it isn't theirs. It has the page's
-   controls: pause, resume, extend and cancel a schedule, cancel a task
-   or delete its record, add a task's login, and the person's
-   notification settings. Every change goes through the page's own
-   handlers (`/schedules/{grant}/act` and `/settings`), so it is
-   checked and audited exactly as on the page.
+   scheduled result and the gateway's notes on a schedule it shows that
+   schedule first, under a task's result that task, and after a "task
+   started" line everything; a scheduled result, which carried no frame
+   before, now carries the card. The id in its address is a hint for
+   what to show first, looked up as the grant's owner and ignored if it
+   isn't theirs. It has the page's controls: pause, resume, extend and
+   cancel a schedule, cancel a task or delete its record, add a task's
+   login, and the person's notification settings. Its words and rules
+   are the page's, shared, not copied. Every change goes through the
+   page's own handlers, which the card reaches at its own address
+   (`/schedules-card/{grant}/act` and `/settings`, as the memory card
+   reaches the memories page's), because a card's calls come from a
+   frame with no origin and only a card's routes answer one; so it is
+   checked and audited exactly as on the page. A task's login card
+   asks there too.
 4. **The grant and what it allows are unchanged.** The card is opened
    by the same schedules page grant (`Page::Schedules`), bound to that
    person, its secret in the address fragment and kept only as a hash.

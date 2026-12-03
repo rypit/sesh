@@ -26,7 +26,7 @@ description: "Task list for feature 034: cards in place of links"
 
 - [x] T008 Tests first, in `pages/mod.rs`: a person sees and changes only their own schedules and tasks from the card; a wrong, expired or other page's grant gets the one answer; a focus id that isn't theirs is ignored; every action is audited as on the page; agent-written text is escaped; `/frame/{grant}` serves the card.
 - [x] T009 Factor `pages/my_schedules.rs` so the page and the card share its words and rules (`schedule_html`, `task_html`, `step_html`, `activity_html`, the settings form).
-- [x] T010 `pages/schedules_card.rs`: `GET /schedules-card/{grant}` (framed, in `framed_page` and its test), `POST /schedules-card/{grant}/state`; the actions through `/schedules/{grant}/act` and `/settings`; Cancel and "Delete this record" take a second tap; "Add the login" swaps the frame for the login card; height told after every render and on every `details` toggle; usable at 358 pixels.
+- [x] T010 `pages/schedules_card.rs`: `GET /schedules-card/{grant}` (framed, in `framed_page` and its test), `POST /schedules-card/{grant}/state`; the actions through the page's handlers for `/schedules/{grant}/act` and `/settings`, at the card's own address (`/schedules-card/{grant}/act`, `/settings`) behind `framed_calls`; Cancel and "Delete this record" take a second tap; "Add the login" swaps the frame for the login card; height told after every render and on every `details` toggle; usable at 358 pixels.
 - [x] T011 Where the card is added: `schedule::run::page_frame` replaced by the card's address with a focus (`?s=` from a run's note and post, `?t=` from `task::post_pending`, none after a "task started" line in `relay.rs`); a task waiting for a login keeps `/task-login/…`. `relay.rs`, `schedule/tests.rs` and `task/tests.rs` expect `/schedules-card/`.
 - [x] T012 `/frame/{grant}` serves the card; remove `/frame/`'s exception from `every_frame_in_the_chat_is_a_card`.
 
@@ -38,7 +38,7 @@ description: "Task list for feature 034: cards in place of links"
 ## Docs and checks
 
 - [x] T015 `AGENTS.md` and the architecture document for parts A and C: `card.rs` as the one place for a card's look, `every_frame_in_the_chat_is_a_card`, the note as a card.
-- [ ] T016 `AGENTS.md`, the architecture document and the README for parts B and D: the schedules paragraph (the page or its card), `schedule.show()` and `[agent:show-schedules]`.
+- [x] T016 `AGENTS.md`, the architecture document and the README for parts B and D: the schedules paragraph (the page or its card), `schedule.show()` and `[agent:show-schedules]`.
 - [ ] T017 `make check`; `schedule_stack`, `task_stack`, `memory_stack`, `browser_stack` and `agent_stack`, one at a time.
 - [ ] T018 Screenshots inside Open WebUI on a stub stack (`STUB_SCRIPT=agent`), light and dark, one at 358 pixels wide: the schedules card under a scheduled result, a task's result and after `[agent:show-schedules]`; the note and the memory card it opens; the approval card, the login card, "Your logins" and the live view.
 

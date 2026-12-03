@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-03
 
-**Status**: In progress
+**Status**: Built
 
 **Input**: Issue #95: "Everything sesh puts in a frame in the chat is a card with one look, and no frame is a bare link."
 
@@ -19,7 +19,7 @@ still a line with a link:
 
 | Frame | Today |
 |---|---|
-| `/frame/{grant}`, under a scheduled result, a task's result and a "task started" line | one link, "Manage your schedules", which opens the person's schedules page in a new tab |
+| `/frame/{grant}`, under the gateway's notes on a schedule, a task's result and a "task started" line | one link, "Manage your schedules", which opens the person's schedules page in a new tab (a scheduled result carries no frame) |
 | `/note/{grant}`, under a reply that changed memories | one line and a link, "See what I remember", which puts the memory card in its place |
 
 The cards don't share one look either: the credential cards have their
@@ -148,8 +148,10 @@ frame rule and the one base style, and no link.
   HTML, rendered by the gateway, and is not a framed page.
   `GET /frame/{grant}` MUST serve the same card.
 - **FR-005**: The card's actions MUST use the schedules page's own
-  routes (`/schedules/{grant}/act` and `/settings`): the same grant,
-  the same rules and the same audit rows.
+  handlers (those of `/schedules/{grant}/act` and `/settings`, which
+  the card reaches at `/schedules-card/{grant}/act` and `/settings`,
+  routes that answer a frame with no origin): the same grant, the same
+  rules and the same audit rows.
 - **FR-006**: The card MUST be opened by the person's schedules page
   grant (`Page::Schedules`, 30 days). A wrong, expired or other page's
   grant MUST get one answer.
@@ -166,8 +168,8 @@ frame rule and the one base style, and no link.
 - **FR-010**: The card MUST tell the chat its height after every render
   and when a section opens or closes, and act on nothing the chat
   sends. It MUST be usable at 358 pixels wide.
-- **FR-011**: A scheduled run's post and note MUST carry the card
-  focused on that schedule, a task's result the card focused on that
+- **FR-011**: A scheduled run's result and the gateway's notes on a
+  schedule MUST carry the card focused on that schedule, a task's result the card focused on that
   task, and a "task started" line the card with no focus.
 
 **The memory note**

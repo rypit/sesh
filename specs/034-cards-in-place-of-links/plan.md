@@ -47,9 +47,12 @@ B (the schedules and tasks card), D (`schedule.show()`).
 - **The live view** takes the shared base through its `/*card*/`
   marker; its window takes the shared buttons through a `/*buttons*/`
   marker, so both stay equal to the cards'.
-- **The schedules card** reuses the page's routes for every change and
-  shares the page's rendering of a schedule, a task, a step and the
-  settings form, so a rule is written once.
+- **The schedules card** reuses the page's handlers for every change,
+  at its own address (`/schedules-card/{grant}/act` and `/settings`,
+  behind `framed_calls`, as the memory card reaches the memories
+  page's), and shares the page's words and rules for a schedule, a
+  task, a step and the settings form, so a rule is written once. A
+  scheduled result, which carried no frame, now carries the card.
 
 ## Constitution Check
 

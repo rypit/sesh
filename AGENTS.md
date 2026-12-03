@@ -262,13 +262,21 @@ only the person's: a connector reads it from `CallCx::chosen`, never
 from arguments. No request or result text goes into a notification, a
 log or the audit log. A watched page is read by the gateway
 (`schedule/watch.rs`), which keeps only a digest of its text. The
-person's own page (`pages/my_schedules.rs`) is opened by a grant in a
-frame on the gateway's posts; pausing, extending, quiet hours and the
-notification limits are set only there or by the operator, never by a
-connector method, and `notify.rs` applies them. `sesh schedule
-list|pause|resume|extend|cancel|run <owner>` is the operator's side;
-`STUB_SCRIPT=agent` plays a scheduled run, and `schedule_stack` tests
-it.
+person's schedules and tasks are a card in the chat
+(`pages/schedules_card.rs`, `/schedules-card/{grant}`; feature 034, ADR
+0040) under a run's result and the gateway's notes (that schedule
+first, `?s=`), a task's result (`?t=`) and a "task started" line, and
+their own page (`pages/my_schedules.rs`), both opened by the same
+30-day grant; `/frame/{grant}` serves the card for older messages. The
+card shares the page's words and rules and changes things only through
+the page's handlers. Pausing, extending, quiet hours and the
+notification limits are set only on the page or its card or by the
+operator, never by a connector method, and `notify.rs` applies them.
+`schedule.show()`, a read that returns nothing about any schedule and
+works only in the owner's chat turn, adds the card to the reply once.
+`sesh schedule list|pause|resume|extend|cancel|run <owner>` is the
+operator's side; `STUB_SCRIPT=agent` plays a scheduled run and
+`[agent:show-schedules]`, and `schedule_stack` tests it.
 Long tasks (feature 023, ADR 0030): `task.start` works only during the
 owner's chat turn, asks nobody and offers no standing rule; a task
 grants nothing, so its changes ask as in a chat. Only the gateway works
