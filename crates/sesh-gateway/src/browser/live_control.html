@@ -2,24 +2,24 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agent's browser</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f6f7f8; --fg:#1c1e21; --muted:#5f6670; --edge:#d4d7dc; --accent:#1a73e8; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1d1f22; --fg:#e8eaed; --muted:#9aa0a6; --edge:#3a3d41; --accent:#8ab4f8; } }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif; }
+  html,body { margin:0; height:100%; font:14px system-ui; }
   body { display:flex; flex-direction:column; }
-  header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 16px; border-bottom:1px solid var(--edge); }
-  header .state { flex:1; min-width:160px; }
-  button { font:inherit; padding:6px 14px; border-radius:8px; border:1px solid var(--edge); background:transparent; color:inherit; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #d4d4dc; }
+  header .state { flex:1; min-width:160px; font-weight:600; }
+  button { min-height:36px; font:inherit; padding:6px 14px; border-radius:9px; border:1px solid #9a9aa6; background:transparent; color:inherit; cursor:pointer; }
+  button.go { background:#1b1b1f; color:#fff; border-color:#1b1b1f; font-weight:600; }
   button[hidden] { display:none; }
-  main { flex:1; display:flex; align-items:center; justify-content:center; padding:8px; min-height:0; }
-  img { max-width:100%; max-height:100%; object-fit:contain; background:#000; border-radius:6px; outline:none; }
-  img.driving { cursor:crosshair; box-shadow:0 0 0 3px var(--accent); }
-  .hint { color:var(--muted); font-size:12px; padding:0 16px 8px; }
+  main { flex:1; display:flex; align-items:center; justify-content:center; padding:12px 16px; min-height:0; }
+  img { max-width:100%; max-height:100%; object-fit:contain; background:#000; border:1px solid #d4d4dc; border-radius:8px; outline:none; }
+  img.driving { cursor:crosshair; border-color:#1b1b1f; box-shadow:0 0 0 2px #1b1b1f; }
+  .hint { font-size:13px; opacity:.7; padding:0 16px 10px; }
+  @media(prefers-color-scheme:dark){ body { background:#111; color:#eee; } header, img { border-color:#3a3a42; }
+    button.go { background:#ececf1; color:#171717; border-color:#ececf1; } img.driving { border-color:#ececf1; box-shadow:0 0 0 2px #ececf1; } }
 </style></head>
 <body>
 <header>
   <span class="state" id="state">Connecting…</span>
-  <button class="primary" id="take">Take over</button>
+  <button class="go" id="take">Take over</button>
   <button id="give" hidden>Hand back to the agent</button>
   <button id="close">Close</button>
 </header>

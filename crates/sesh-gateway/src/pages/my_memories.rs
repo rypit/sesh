@@ -237,10 +237,11 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
 <title>Memories</title><style>{STYLE}{MEM_STYLE}body{{font-size:14px;margin:2px;max-width:none}}\
-#card{{border:1px solid #d4d4dc;border-radius:12px;padding:14px 16px}}h1{{font-size:20px;margin:0 0 6px}}\
+{frame}h1{{font-size:20px;margin:0 0 6px}}\
 h2{{font-size:15px;margin:14px 0 2px}}.note{{font-size:13px;margin:4px 0}}</style>\
 <div id=card><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
-<script nonce={nonce}>{PAGE_JS}</script>"
+<script nonce={nonce}>{PAGE_JS}</script>",
+        frame = crate::approvals::render::CARD_FRAME,
     );
     (headers(&nonce, true), Html(html)).into_response()
 }

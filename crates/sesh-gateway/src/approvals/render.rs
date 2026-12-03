@@ -15,6 +15,10 @@ use super::fields::Shown;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
+/// The frame every card in the chat has (the approval card, the memory
+/// card and the live view): one rule, so they stay alike.
+pub const CARD_FRAME: &str = "#card{border:1px solid #d4d4dc;border-radius:12px;padding:14px 16px}";
+
 /// The page's and the card's styles: the summary a person reads
 /// (specs/032), and the boxes and markers of the details.
 pub const CSS: &str = "dl.fields{margin:10px 0}dl.fields dt{opacity:.75;margin-top:8px}\

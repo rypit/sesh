@@ -78,7 +78,7 @@ pub fn router() -> Router<Arc<Gateway>> {
         .route("/live/{id}/ws", get(ws))
 }
 
-fn html(body: &'static str) -> Response {
+fn html(body: impl Into<String>) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -89,13 +89,18 @@ fn html(body: &'static str) -> Response {
             (header::REFERRER_POLICY, "no-referrer"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        body,
+        body.into(),
     )
         .into_response()
 }
 
+/// The view's page: a card with the frame the other cards have.
+fn view_html() -> String {
+    VIEW_HTML.replace("/*card*/", crate::approvals::render::CARD_FRAME)
+}
+
 async fn view_page(Path(_id): Path<String>) -> Response {
-    html(VIEW_HTML)
+    html(view_html())
 }
 
 async fn control_page(Path(_id): Path<String>) -> Response {
@@ -331,6 +336,26 @@ mod tests {
         assert_eq!(special_key("Enter"), Some(("Enter", 13, Some("\r"))));
         assert_eq!(special_key("a"), None, "printable keys arrive as text");
         assert_eq!(special_key("F12"), None);
+    }
+
+    /// specs/031 T015: the live view is a card like the approval and
+    /// the memory cards: the same frame, buttons and height report.
+    #[test]
+    fn the_view_is_a_card_like_the_others() {
+        let page = view_html();
+        assert!(page.contains(crate::approvals::render::CARD_FRAME));
+        assert!(!page.contains("/*card*/"), "the marker is replaced");
+        assert!(page.contains("<div id=\"card\">") && page.contains("<h1>"));
+        assert!(
+            page.contains("border-radius:9px;") && page.contains("background:#1b1b1f;"),
+            "the cards' buttons"
+        );
+        assert!(
+            page.contains("getBoundingClientRect().height) + 16"),
+            "the height is reported as the other cards report it"
+        );
+        assert!(page.contains("body{background:#111;color:#eee}"), "dark");
+        assert!(!page.contains("max-width:480px"), "as wide as the others");
     }
 
     #[test]

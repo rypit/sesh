@@ -28,6 +28,11 @@ description: "Task list for feature 031: memory cards in the chat"
 - [x] T013 The eval and the stub's scripts; `memory_stack`.
 - [x] T014 Browser check; the architecture document, `AGENTS.md`, the README; `make check`.
 
+## Part 3: the live view as a card
+
+- [x] T015 Test first, then `browser/live.rs` and its pages: the live view is a card like the approval and the memory cards (one frame rule, `approvals::render::CARD_FRAME`; the same buttons, heading, dark colours and height report); the window it opens uses the same buttons and colours.
+- [ ] T016 Browser check on a running stack: the live view inside Open WebUI beside another card.
+
 ## Dependencies
 
-T001 → T002; T003 → T004 → T005 → T006 → T007 → T008; part 2 follows part 1.
+T001 → T002; T003 → T004 → T005 → T006 → T007 → T008; part 2 follows part 1; part 3 follows part 2.
