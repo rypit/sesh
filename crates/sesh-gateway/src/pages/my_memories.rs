@@ -122,11 +122,11 @@ pub fn count(counts: &mut (u64, u64, u64), change: crate::connectors::memory::Ch
     }
 }
 
-/// `GET /note/{grant}?added=&updated=&forgotten=&by=`: the small frame
-/// under a reply in which memories changed. It holds no fact: a count,
-/// the agent's display name, and one link that puts the card in this
-/// frame's place (specs/031 FR-009), with the secret from the frame's
-/// own address.
+/// `GET /note/{grant}?added=&updated=&forgotten=&by=`: the small card
+/// under a reply in which memories changed (specs/034 FR-012). It holds
+/// no fact: a count, the agent's display name, and one button that puts
+/// the memory card in this frame's place (specs/031 FR-009), with the
+/// secret from the frame's own address.
 pub(super) async fn memories_note(
     Path(_grant): Path<String>,
     Query(q): Query<HashMap<String, String>>,
@@ -143,16 +143,24 @@ pub(super) async fn memories_note(
         .filter(|b: &String| !b.trim().is_empty())
         .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
     let text = note_text(&name, n("added"), n("updated"), n("forgotten"));
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Memory</title><style>body{{font:14px system-ui;margin:8px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}a{{color:#9cf}}}}</style>\
-<span>{}.</span> <a id=open href='#'>See what I remember</a>\
-<script nonce={nonce}>document.getElementById('open').addEventListener('click', (e) => {{ e.preventDefault(); location.replace(location.pathname.replace('/note/', '/memory-card/') + location.hash); }});</script>",
-        escape(&text)
-    );
-    (headers(&nonce, true), Html(html)).into_response()
+    super::card::page(
+        "Memory",
+        NOTE_STYLE,
+        &format!(
+            "<p class=who>Memory</p><div class=row><span>{}.</span>\
+<button class='sm alt' id=open>See what I remember</button></div>",
+            escape(&text)
+        ),
+        NOTE_JS,
+    )
 }
+
+/// The note is one line: its words, and the button at the end of it.
+const NOTE_STYLE: &str =
+    ".row{margin:2px 0 0}.row button{margin-left:auto}#result:empty{display:none}";
+
+const NOTE_JS: &str = "document.getElementById('open').addEventListener('click', () => \
+location.replace(location.pathname.replace('/note/', '/memory-card/') + location.hash));";
 
 const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
 async function post(path, body) {

@@ -950,9 +950,20 @@ mod tests {
             html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
             "{html}"
         );
-        // specs/031 FR-009: the link puts the card in the note's place.
-        assert!(html.contains("See what I remember") && html.contains("'/memory-card/'"));
-        assert!(!html.contains("target=_blank"), "{html}");
+        // specs/031 FR-009, specs/034 FR-012: the note is a card, and
+        // its button puts the memory card in its place. No link.
+        assert!(html.contains(card::STYLE), "{html}");
+        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains("<button class='sm alt' id=open>See what I remember</button>")
+                && html.contains("'/memory-card/'")
+                && html.contains("location.replace("),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<a ") && !html.contains("target=_blank"),
+            "{html}"
+        );
         assert!(!html.contains("Tromsø"), "the note holds no fact");
         // No name given: the default; counts that aren't numbers: none.
         let html = http
@@ -1648,6 +1659,60 @@ mod tests {
             GatewaySettings::default().frame_ancestors(),
             "frame-ancestors 'none'"
         );
+    }
+
+    /// specs/034 FR-003, US4: every page a frame in the chat may show is
+    /// a card: the one frame rule and the shared base, and no link.
+    #[tokio::test]
+    async fn every_frame_in_the_chat_is_a_card() {
+        // Each kind of framed page, by its prefix, with an address of it.
+        let frames = [
+            ("/card/", "/card/c1"),
+            ("/note/", "/note/g1?added=2&by=max"),
+            ("/frame/", "/frame/g1"),
+            ("/task-login/", "/task-login/g1/t1"),
+            ("/live/", "/live/abc"),
+            ("/memory-card/", "/memory-card/g1"),
+            ("/credential-card/", "/credential-card/f1"),
+            ("/google-card/", "/google-card/c1"),
+            ("/logins-card/", "/logins-card/g1"),
+        ];
+        for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
+            assert!(
+                frames.iter().any(|(q, _)| q == p),
+                "{p} is a framed page this test doesn't check"
+            );
+        }
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw).await;
+        for (prefix, path) in frames {
+            assert!(framed_page(path.split('?').next().unwrap()), "{path}");
+            let html = reqwest::get(format!("{url}{path}"))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            // TEMPORARY (specs/034 T012): the schedules frame is still a
+            // bare link until part B makes it the schedules card. This is
+            // the only exception; T012 removes it.
+            if prefix == "/frame/" {
+                continue;
+            }
+            assert!(
+                html.contains(card::STYLE),
+                "{path}: the shared base\n{html}"
+            );
+            assert_eq!(
+                html.matches(card::FRAME).count(),
+                1,
+                "{path}: the frame rule, once"
+            );
+            assert!(
+                !html.to_ascii_lowercase().contains("<a "),
+                "{path}: a link\n{html}"
+            );
+        }
     }
 
     #[tokio::test]

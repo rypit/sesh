@@ -12,7 +12,7 @@ description: "Task list for feature 034: cards in place of links"
 
 ## Part A: one stylesheet for every card (US4)
 
-- [ ] T002 Test first, in `pages/mod.rs`: `every_frame_in_the_chat_is_a_card`: every path `framed_page` accepts, listed in the test (which fails if `framed_page` gains a prefix the list lacks), serves a page with the frame rule and the shared base and no `<a ` element. `/frame/` is a temporary, commented exception until T012.
+- [x] T002 Test first, in `pages/mod.rs`: `every_frame_in_the_chat_is_a_card`: every path `framed_page` accepts, listed in the test (which fails if `framed_page` gains a prefix the list lacks), serves a page with the frame rule and the shared base and no `<a ` element. `/frame/` is a temporary, commented exception until T012.
 - [x] T003 `pages/card.rs`: the frame rule (moved from `approvals::render::CARD_FRAME`, one definition), the base style and buttons, `shell`, `page` and `BASE_JS` (moved from `credential_card.rs`); the credential, Google and logins cards on it, with no visual change.
 - [x] T004 The memory card on the shared base: its buttons take the shared classes (at least 36 pixels tall, specs/031 SC-005), and Forget's second tap is `.danger` then `.sure-go`, in place. The memories page is unchanged.
 - [x] T005 The approval card on the shared base: the page-only button rules move from `render::CSS` to the full page's own style; the card's buttons are the shared ones (`alt` on the secondary ones). The full page is unchanged.
@@ -20,7 +20,7 @@ description: "Task list for feature 034: cards in place of links"
 
 ## Part C: the memory note card (US3)
 
-- [ ] T007 Tests first, then `pages/my_memories.rs`: the note is a card on `card::page`: "Memory", one line with the count and the agent's display name (bounded, cleaned, escaped, as before), and a `.sm.alt` button "See what I remember" that puts the memory card in its place; no link.
+- [x] T007 Tests first, then `pages/my_memories.rs`: the note is a card on `card::page`: "Memory", one line with the count and the agent's display name (bounded, cleaned, escaped, as before), and a `.sm.alt` button "See what I remember" that puts the memory card in its place; no link.
 
 ## Part B: the schedules and tasks card (US1)
 
