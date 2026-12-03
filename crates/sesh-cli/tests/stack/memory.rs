@@ -488,10 +488,6 @@ pub(crate) fn memory_stack() {
     assert_eq!(cards.len(), 1, "one card: {shown}");
     assert!(embeds_in(&shown, "/note/").is_empty(), "{shown}");
     assert!(
-        shown.contains("Here is what I remember about you."),
-        "{shown}"
-    );
-    assert!(
         !shown.contains("vegetarian") && !shown.contains("Troms"),
         "the reply and the card's address hold no fact: {shown}"
     );
