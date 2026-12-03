@@ -552,6 +552,7 @@ async fn say(gw: &Gateway, t: &LongTask, text: &str, embeds: Vec<String>) -> Opt
         model: t.agent.clone(),
         embeds,
         files: vec![],
+        moves: None,
     };
     let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
     crate::schedule::run::post_to(gw, to, post, crate::approvals::now(), "")
@@ -741,6 +742,8 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             embeds,
             // specs/028 FR-009: the files the task handed over.
             files: crate::files::out::given(gw, &t.owner, Of::Task(&t.id)).await,
+            // specs/034 FR-017: the card moves here from right above.
+            moves: crate::pages::Focus::Task(&t.id).mark(),
         };
         let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
         match crate::schedule::run::post_to(

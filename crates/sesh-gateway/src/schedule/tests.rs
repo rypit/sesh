@@ -377,6 +377,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let mine =
         w.gw.webui
@@ -472,6 +473,7 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let chat =
         w.gw.webui
@@ -497,6 +499,92 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     let talk = t.iter().find(|(title, _)| title == "Ferry talk").unwrap();
     assert_eq!(talk.1.len(), 2);
     assert!(talk.1[1].contains("This schedule is approved."));
+}
+
+/// Each message of ana's one chat with the agent, in order: its text and
+/// its schedules cards.
+fn cards_by_message(w: &World) -> Vec<(String, Vec<String>)> {
+    let s = w.webui.lock().unwrap();
+    let chat = s.chats.values().next().unwrap();
+    chat.thread()
+        .into_iter()
+        .map(|text| {
+            let m = chat
+                .messages
+                .values()
+                .find(|m| m["content"] == text.as_str())
+                .unwrap();
+            let cards = m["embeds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str())
+                .filter(|e| e.contains("/schedules-card/"))
+                .map(String::from)
+                .collect();
+            (text, cards)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn consecutive_posts_about_a_schedule_carry_its_card_once() {
+    // specs/034 FR-017: the card moves to the newest of the gateway's
+    // posts about the schedule while nothing else is between them.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let mark = format!("?s={id}#");
+    let first = cards_by_message(&w);
+    let opening = first.last().unwrap();
+    assert!(opening.0.contains("This schedule is approved."));
+    assert_eq!(opening.1.len(), 1, "{first:?}");
+    let due = |w: &World| {
+        let id = id.clone();
+        let gw = w.gw.clone();
+        async move {
+            gw.schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap()
+        }
+    };
+    let at = due(&w).await;
+    assert_eq!(tick(&w.gw, at).await.posted, 1);
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert!(
+        after[n - 2].1.is_empty(),
+        "moved off the opening: {after:?}"
+    );
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    assert!(after[n - 1].1[0].contains(&mark));
+    // A note right under the result takes it from there.
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    run::note(&w.gw, &s, "a note").await.unwrap();
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert!(after[n - 2].1.is_empty(), "{after:?}");
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    // Once the person has written, the next post brings its own and the
+    // one above stays.
+    {
+        let mut st = w.webui.lock().unwrap();
+        let chat = st.chats.keys().next().unwrap().clone();
+        st.person_says(&chat, "thanks");
+    }
+    run::note(&w.gw, &s, "another note").await.unwrap();
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert_eq!(
+        after[n - 3].1.len(),
+        1,
+        "kept above the person's: {after:?}"
+    );
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    // Every message has at most one schedules card.
+    assert!(after.iter().all(|(_, c)| c.len() <= 1), "{after:?}");
 }
 
 #[tokio::test]
@@ -770,6 +858,7 @@ async fn a_deleted_chat_moves_the_schedule_to_the_main_chat() {
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let chat =
         w.gw.webui

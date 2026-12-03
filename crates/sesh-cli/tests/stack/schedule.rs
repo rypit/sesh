@@ -290,6 +290,14 @@ pub(crate) fn schedule_stack() {
         embeds[1].contains("/schedules-card/") && embeds[1].contains(&format!("?s={id}#")),
         "{embeds:?}"
     );
+    // FR-017: the card moved to the result; no two messages in a row
+    // carry this schedule's card.
+    let mark = format!("?s={id}#");
+    let has = |m: &(String, Vec<String>)| m.1.iter().any(|e| e.contains(&mark));
+    assert!(
+        msgs.windows(2).all(|w| !(has(&w[0]) && has(&w[1]))),
+        "{msgs:?}"
+    );
     // FR-024: the notification says who and where, never what.
     let all = stack.notifications();
     let titles: Vec<&str> = all.iter().filter_map(|n| n["title"].as_str()).collect();

@@ -264,7 +264,9 @@ and the audit log.
   results notify. The same grant opens their schedules page, which has
   the same controls and is no longer linked from the chat; the card
   changes things only through the page's handlers. Older messages'
-  frames (`/frame/…`) show the card. No connector method reads or
+  frames (`/frame/…`) show the card. When the gateway posts about a
+  schedule or task right under its own message carrying that card, the
+  card moves to the new post. No connector method reads or
   changes these.
 - In a person's quiet hours a schedule's notifications are held, and
   one notification follows when they end; the result is posted to the

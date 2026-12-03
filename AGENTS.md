@@ -271,7 +271,9 @@ person's schedules and tasks are a card in the chat
 0040) under a run's result and the gateway's notes (that schedule
 first, `?s=`), a task's result (`?t=`) and a "task started" line, and
 their own page (`pages/my_schedules.rs`), both opened by the same
-30-day grant; `/frame/{grant}` serves the card for older messages. The
+30-day grant; `/frame/{grant}` serves the card for older messages. A
+post whose card the message right above already carries takes it from
+there (`Post::moves`, `Focus::mark`; specs/034 FR-017). The
 card shares the page's words and rules and changes things only through
 the page's handlers. Pausing, extending, quiet hours and the
 notification limits are set only on the page or its card or by the

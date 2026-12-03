@@ -29,6 +29,25 @@ pub enum Focus<'a> {
     Task(&'a str),
 }
 
+impl Focus<'_> {
+    /// What names the card shown with this focus among a message's
+    /// embeds (specs/034 FR-017): its focus, which no other card's
+    /// address has. `None` with no focus.
+    pub fn mark(&self) -> Option<String> {
+        match self {
+            Focus::All => None,
+            Focus::Schedule(s) => Some(format!("{}#", focus_query("s", s))),
+            Focus::Task(t) => Some(format!("{}#", focus_query("t", t))),
+        }
+    }
+}
+
+/// `?k=v`, `v` encoded.
+fn focus_query(k: &str, v: &str) -> String {
+    let v: String = url::form_urlencoded::byte_serialize(v.as_bytes()).collect();
+    format!("?{k}={v}")
+}
+
 /// A new grant for `owner`'s schedules: its id and secret.
 async fn grant(gw: &Gateway, owner: &str) -> Option<(String, String)> {
     gw.schedules
@@ -46,14 +65,10 @@ fn base(gw: &Gateway) -> &str {
 /// reaches the model when the person replies, embeds don't.
 pub async fn schedules_card(gw: &Gateway, owner: &str, focus: Focus<'_>) -> Option<String> {
     let (id, secret) = grant(gw, owner).await?;
-    let q = |k: &str, v: &str| {
-        let v: String = url::form_urlencoded::byte_serialize(v.as_bytes()).collect();
-        format!("?{k}={v}")
-    };
     let focus = match focus {
         Focus::All => String::new(),
-        Focus::Schedule(s) => q("s", s),
-        Focus::Task(t) => q("t", t),
+        Focus::Schedule(s) => focus_query("s", s),
+        Focus::Task(t) => focus_query("t", t),
     };
     Some(format!("{}/schedules-card/{id}{focus}#{secret}", base(gw)))
 }

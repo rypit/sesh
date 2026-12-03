@@ -179,7 +179,8 @@ frame rule and the one base style, and no link.
   sends. It MUST be usable at 358 pixels wide.
 - **FR-011**: A scheduled run's result and the gateway's notes on a
   schedule MUST carry the card focused on that schedule, a task's result the card focused on that
-  task, and a "task started" line the card with no focus.
+  task, and a "task started" line the card with no focus; a card on
+  the message right above moves to the newer post (FR-017).
 
 **The memory note**
 
@@ -225,6 +226,26 @@ frame rule and the one base style, and no link.
   opaque, and a card's `frame-ancestors` can't name it; Chrome refused
   every card in the stack. Making it work would mean a card that any
   site may frame, which ADR 0037 rules out.
+- **FR-017**: When the gateway posts about a schedule (a note or a
+  run's result) or a task (its result) with that schedule's or task's
+  card, and the message right above it in the chat is an assistant's
+  message carrying the card for the same schedule or task (the same
+  focus, `?s=` or `?t=`), the card MUST move: it is taken off the
+  message above, and that message's other cards stay. With anything
+  between them (the person's message, a reply, a card for another
+  schedule or for none), both keep theirs. If the person writes while
+  the post is made and it ends up under their message, the card MUST
+  stay on the message above. No schema change: the chat's own history,
+  which a post reads anyway, says what is right above.
+
+  *Why move, not leave off* (the rule the follow-up was asked to
+  judge): left off the newer post, the card of a quiet chat would stay
+  on the first note, days up, while each new result has none; moved,
+  the controls are always on the newest post, and consecutive posts
+  never show the same card twice. A post after the person wrote keeps
+  its own, because the earlier card is then part of an older
+  exchange. A "task started" line's card has no focus and is never
+  moved or taken.
 
 **Checks**
 
@@ -250,6 +271,8 @@ frame rule and the one base style, and no link.
   scrolling.
 - **SC-005**: Every card of a reply stays on the screen, one under
   another in the order they came, while it streams and after.
+- **SC-006**: No two messages in a row carry the same schedule's or
+  task's card.
 
 ## Assumptions
 

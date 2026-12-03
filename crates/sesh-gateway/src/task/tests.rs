@@ -478,6 +478,75 @@ async fn a_task_always_ends_at_its_limits_or_after_failures() {
 }
 
 #[tokio::test]
+async fn a_tasks_result_takes_its_card_from_right_above_and_no_other() {
+    // specs/034 FR-017.
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    w.runtime.lock().unwrap().reply = "Cheapest: Nordline, 240 kr.".into();
+    let _ = checkpoint_first(&w, 0);
+    let key = w.gw.keys.chat("ana").unwrap();
+    let above = |text: &str, card: String| crate::webui_chats::Post {
+        content: text.into(),
+        model: "anabot".into(),
+        embeds: vec!["http://127.0.0.1:7002/card/c1#x".into(), card],
+        files: vec![],
+        moves: None,
+    };
+    // The "task started" reply's card has no focus; then a message of
+    // the gateway's that carries this task's card, right above.
+    w.gw.webui
+        .add(
+            &key,
+            &chat,
+            &above(
+                "started",
+                "http://127.0.0.1:7002/schedules-card/gA#x".into(),
+            ),
+            now(),
+        )
+        .await
+        .unwrap();
+    w.gw.webui
+        .add(
+            &key,
+            &chat,
+            &above(
+                "waiting",
+                format!("http://127.0.0.1:7002/schedules-card/gB?t={id}#x"),
+            ),
+            now(),
+        )
+        .await
+        .unwrap();
+    let out = tick(&w.gw, now()).await;
+    assert_eq!(out.posted, 1, "{out:?}");
+    let s = w.webui.lock().unwrap();
+    let c = &s.chats[&chat];
+    let embeds = |text: &str| {
+        c.messages
+            .values()
+            .find(|m| m["content"] == text)
+            .map(|m| m["embeds"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        embeds("waiting"),
+        json!(["http://127.0.0.1:7002/card/c1#x"]),
+        "moved to the result"
+    );
+    assert_eq!(
+        embeds("started").as_array().unwrap().len(),
+        2,
+        "not this task's"
+    );
+    let result = &c.messages[c.current.as_ref().unwrap()]["embeds"];
+    assert!(
+        result[0].as_str().unwrap().contains(&format!("?t={id}#")),
+        "{result}"
+    );
+}
+
+#[tokio::test]
 async fn a_task_whose_agent_is_gone_ends_and_says_so() {
     let w = world().await;
     let t = super::store::LongTask::new("t-ghost", "ana", "ghost", "", "Old", "Do it.", now(), 24);
