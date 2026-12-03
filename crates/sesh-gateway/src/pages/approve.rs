@@ -45,9 +45,9 @@ pub(super) async fn approve_page(
 /// request is unchanged and names the id only.
 pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u64) -> String {
     use crate::approvals::{fields, render};
-    let who = escape(shown.unwrap_or(&r.agent));
     let (question, yes, no) = render::words(&r.connector, &r.method);
-    let mut b = format!("<p class=who>{who} is asking</p><h1 class=ask>{question}</h1>");
+    // The chat names the agent above the card; the details name it too.
+    let mut b = format!("<p class=who>Approval Required</p><h1 class=ask>{question}</h1>");
     let asked = escape(&heading(r, shown));
     let shown = r.fields.as_ref().map(fields::from_json);
     if shown.is_none() {

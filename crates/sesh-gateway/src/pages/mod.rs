@@ -1519,7 +1519,9 @@ mod tests {
         // words; the summary quotes the note whole, marked the same way;
         // a hidden character opens the details and says why.
         assert!(
-            html.contains("<h1 class=ask>Carry out this test action?</h1>"),
+            html.contains(
+                "<p class=who>Approval Required</p><h1 class=ask>Carry out this test action?</h1>"
+            ),
             "{html}"
         );
         assert!(html.contains("<button class=go data-decision=approve>Approve</button>"));

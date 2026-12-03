@@ -64,9 +64,9 @@ box outside the details.
    view gives its name, when it runs and until when in one line, the
    request as a quotation, and the person's choices as the only
    controls.
-3. **Given** any request, **When** it is shown, **Then** the agent is
-   named once, by its display name, and nothing that can't be changed
-   looks like a field.
+3. **Given** any request, **When** it is shown, **Then** it is
+   headed "Approval Required", the agent is named in the details, and
+   nothing that can't be changed looks like a field.
 4. **Given** the page on a phone and the card in the chat, **When** the
    same request is shown on each, **Then** both say the same thing.
 5. **Given** an action with no summary of its own, **When** it asks,
@@ -146,8 +146,8 @@ neither.
   code, a question in plain words, the words for its two buttons, and
   how its values are laid out: a headline, labelled lines, and quoted
   text. A test MUST fail for an asking action without them.
-- **FR-002**: The view MUST show the question, the agent's display
-  name once, the summary, the person's choices if any, the buttons,
+- **FR-002**: The view MUST show "Approval Required", the question,
+  the summary, the person's choices if any, the buttons,
   and when the request expires; and nothing else above the details.
 - **FR-003**: Every word of the summary other than the values MUST be
   the gateway's. No argument's value MUST ever be used as a label, a

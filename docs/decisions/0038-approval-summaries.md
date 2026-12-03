@@ -29,8 +29,9 @@ hidden.
    action that is gone.
 2. **A summary of real values.** Under the question: the fields the
    gateway labels, as plain lines; each long text as a quotation, whole,
-   escaped and with hidden characters marked as before. The agent is
-   named once, above the question, by its display name.
+   escaped and with hidden characters marked as before. Above the
+   question the view says "Approval Required"; the agent is named in
+   the details, and in the chat by the chat's own heading.
 3. **Only choices are controls.** What the person may choose
    (`Asked::choices`) is the only thing drawn as a control. Standing
    rules, where an action offers them, sit under "Always allow or
