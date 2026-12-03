@@ -486,7 +486,7 @@ fn started_line(titles: &[String]) -> Option<String> {
     }
     let names: Vec<String> = titles.iter().map(|t| plain_title(t)).collect();
     Some(format!(
-        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*",
+        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; follow or cancel it on the card in this message.*",
         names.join("; ")
     ))
 }
@@ -802,7 +802,7 @@ async fn chat(
                             let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
                             let _ = tx.send(Ok(Bytes::from(format!("data: {chunk}\n\n")))).await;
                             if let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
-                                && let Some(frame) = crate::schedule::run::page_frame(&gw2, &owner).await
+                                && let Some(frame) = crate::pages::schedules_card(&gw2, &owner, crate::pages::Focus::All).await
                             {
                                 pending_embeds.push(embed_event(&frame));
                             }
@@ -1434,7 +1434,7 @@ mod tests {
                 )
                 .send()
         };
-        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*";
+        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; follow or cancel it on the card in this message.*";
 
         // Streamed: the line is the last text, before the end marker,
         // with the way in to the person's page as an embed.
@@ -1459,7 +1459,8 @@ mod tests {
         assert!(done_at.is_some(), "{text}");
         assert_eq!(embeds.len(), 1, "{text}");
         assert!(
-            embeds[0].starts_with("http://sesh.test:7002/frame/"),
+            embeds[0].starts_with("http://sesh.test:7002/schedules-card/")
+                && !embeds[0].contains('?'),
             "{embeds:?}"
         );
 

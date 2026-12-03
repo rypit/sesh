@@ -320,7 +320,7 @@ pub async fn tick(gw: &crate::Gateway, now: u64) -> Tick {
                 .is_ok()
         {
             let text = format!(
-                "This schedule ends on {}. To keep it, open your schedules from the link in this message and choose Extend; otherwise it ends then.",
+                "This schedule ends on {}. To keep it, choose Extend on the card in this message; otherwise it ends then.",
                 crate::connectors::schedule::local_time(gw, s.ends_at)
             );
             if let Ok(chat) = run::note(gw, &s, &text).await {

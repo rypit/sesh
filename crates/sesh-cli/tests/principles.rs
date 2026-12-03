@@ -352,6 +352,7 @@ const SHOWN_READERS: &[(&str, &[&str])] = &[
         &[
             "pages/approve.rs",
             "pages/my_memories.rs",
+            "pages/schedules_card.rs",
             "schedule/run.rs",
             "browser/live.rs",
         ],

@@ -349,6 +349,19 @@ async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() 
         posted.last().unwrap(),
         "**Crossings** · background task · Finished, nothing was changed\n\nCheapest: Nordline, 240 kr."
     );
+    // Under it, the schedules card showing this task first (specs/034).
+    let card = {
+        let s = w.webui.lock().unwrap();
+        let c = &s.chats[&chat];
+        c.messages[c.current.as_ref().unwrap()]["embeds"][0]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(
+        card.contains("/schedules-card/") && card.contains(&format!("?t={id}#")),
+        "{card}"
+    );
     // The notification: who and where, nothing of the errand.
     let n = w.gw.notifier.sent().last().unwrap().clone();
     assert_eq!(

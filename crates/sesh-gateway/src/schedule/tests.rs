@@ -541,9 +541,16 @@ async fn a_due_schedule_runs_once_and_its_result_is_posted_with_a_content_free_n
         let s = w.webui.lock().unwrap();
         let chat = s.chats.values().next().unwrap();
         let m = &chat.messages[chat.current.as_ref().unwrap()];
+        // What the runtime tried to embed is dropped; the gateway's
+        // card for this schedule is all there is (specs/034 FR-011).
+        let embeds = m["embeds"].as_array().expect("the schedules card");
+        assert_eq!(embeds.len(), 1, "{embeds:?}");
+        let card = embeds[0].as_str().unwrap();
         assert!(
-            m.get("embeds").is_none(),
-            "what the runtime tried to embed is dropped"
+            card.starts_with("http://")
+                && card.contains("/schedules-card/")
+                && card.contains(&format!("?s={id}#")),
+            "{card}"
         );
         assert!(chat.unread);
     }
@@ -908,7 +915,9 @@ async fn an_approval_asked_in_a_run_becomes_a_card_and_its_outcome_is_posted_lat
         let chat = s.chats.values().next().unwrap();
         let m = &chat.messages[chat.current.as_ref().unwrap()];
         let embeds = m["embeds"].as_array().unwrap().clone();
-        assert_eq!(embeds.len(), 1);
+        // The approval's card, then the schedules card (specs/034).
+        assert_eq!(embeds.len(), 2, "{embeds:?}");
+        assert!(embeds[1].as_str().unwrap().contains(&format!("?s={id}#")));
         embeds[0].as_str().unwrap().to_string()
     };
     let (path, secret) = card.split_once('#').unwrap();
@@ -1443,7 +1452,12 @@ pub(crate) fn newest_grant(w: &World, user: &str) -> (String, String) {
         .expect("a frame under the post")
         .to_string();
     let (path, secret) = frame.split_once('#').unwrap();
-    assert!(path.contains("/frame/"), "{frame}");
+    // specs/034: the schedules card, showing that schedule first.
+    let (path, focus) = path.split_once('?').expect("a focus");
+    assert!(
+        path.contains("/schedules-card/") && focus.starts_with("s="),
+        "{frame}"
+    );
     (
         path.rsplit('/').next().unwrap().to_string(),
         secret.to_string(),
@@ -1471,7 +1485,18 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
         assert!(
             thread
                 .iter()
-                .all(|m| !m.contains(&secret) && !m.contains("/frame/"))
+                .all(|m| !m.contains(&secret) && !m.contains("/schedules-card/"))
+        );
+    }
+    // The card under it shows this schedule first (specs/034 FR-011).
+    {
+        let s = w.webui.lock().unwrap();
+        let chat = s.chats.values().find(|c| c.user == "id-ana").unwrap();
+        let m = &chat.messages[chat.current.as_ref().unwrap()];
+        let frame = m["embeds"][0].as_str().unwrap();
+        assert!(
+            frame.contains(&format!("/schedules-card/{grant}?s={id}#")),
+            "{frame}"
         );
     }
     let url = serve_pages(&w).await;
@@ -1515,12 +1540,11 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
     // The frame sits in the chat; with no Open WebUI address known
     // here, nobody may frame it (specs/031).
     assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+    // specs/034: an old message's frame shows the schedules card.
+    let old = frame.text().await.unwrap();
     assert!(
-        frame
-            .text()
-            .await
-            .unwrap()
-            .contains("Manage your schedules")
+        old.contains("<title>Schedules and tasks</title>") && !old.contains("Ferry"),
+        "{old}"
     );
 
     // With the grant's secret: the list, every value escaped.
@@ -1600,6 +1624,7 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
         let m = &chat.messages[chat.current.as_ref().unwrap()];
         let f = m["embeds"][0].as_str().unwrap().to_string();
         let (p, sec) = f.split_once('#').unwrap();
+        let p = p.split('?').next().unwrap();
         (p.rsplit('/').next().unwrap().to_string(), sec.to_string())
     };
     let (s, v) = post(
@@ -1761,9 +1786,11 @@ async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes
     let out = tick(&w.gw, s.ends_at - 6 * 86_400).await;
     assert_eq!(out.offered, 1);
     let t = threads(&w, "id-ana");
-    assert!(t[0].1.iter().any(|m| m.contains(
-        "To keep it, open your schedules from the link in this message and choose Extend"
-    )));
+    assert!(
+        t[0].1
+            .iter()
+            .any(|m| m.contains("To keep it, choose Extend on the card in this message"))
+    );
     let offer =
         w.gw.notifier
             .sent()

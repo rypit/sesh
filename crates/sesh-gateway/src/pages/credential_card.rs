@@ -137,7 +137,7 @@ pub(super) async fn task_login_frame(Path((_grant, _task)): Path<(String, String
 }
 
 const TASK_JS: &str = r#"const parts = location.pathname.split("/"), task = parts.pop(), grant = parts.pop();
-const act = (action) => post("/schedules/" + grant + "/act", {secret: location.hash.slice(1), task, action});
+const act = (action) => post("/schedules-card/" + grant + "/act", {secret: location.hash.slice(1), task, action});
 const only = (s, t) => { document.getElementById("body").textContent = ""; say(t.message || ("Error " + s)); tell(); };
 act("login_card").then(([s, t]) => {
   if (s !== 200 || !t.card) return only(s, t);

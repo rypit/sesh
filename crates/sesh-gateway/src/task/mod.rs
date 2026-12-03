@@ -464,12 +464,7 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
         // FR-016: a card in the task's chat opens the gateway's own
         // one-time form. The frame carries the person's grant, never the
         // site or a secret of the store.
-        let frame = crate::schedule::run::page_frame(gw, &t.owner)
-            .await
-            .map(|f| {
-                f.replacen("/frame/", "/task-login/", 1)
-                    .replacen('#', &format!("/{}#", t.id), 1)
-            });
+        let frame = crate::pages::task_login_card(gw, &t.owner, &t.id).await;
         let text = format!(
             "This task needs a login for {} that isn't stored yet. Add it on the card in this message; the task carries on once it is stored. Your agent never sees it.",
             t.waiting_ref
@@ -686,10 +681,12 @@ pub async fn post_pending(gw: &Gateway) -> usize {
         let Some(text) = t.result.clone() else {
             continue;
         };
-        let mut embeds: Vec<String> = crate::schedule::run::page_frame(gw, &t.owner)
-            .await
-            .into_iter()
-            .collect();
+        // specs/034: the schedules card, showing this task first.
+        let mut embeds: Vec<String> =
+            crate::pages::schedules_card(gw, &t.owner, crate::pages::Focus::Task(&t.id))
+                .await
+                .into_iter()
+                .collect();
         // specs/024 R5: memories the task changed, from its steps.
         let changed = crate::schedule::run::memory_changes(gw, Of::Task(&t.id)).await;
         if let Some(note) = crate::pages::note_for(gw, &t.agent, changed).await {

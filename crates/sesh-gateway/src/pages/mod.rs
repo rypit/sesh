@@ -34,6 +34,7 @@ mod my_memories;
 mod my_schedules;
 mod policy;
 mod schedules;
+mod schedules_card;
 mod search;
 mod status;
 mod tasks;
@@ -57,6 +58,8 @@ use my_memories::{memories_act, memories_card, memories_note, memories_page, mem
 use my_schedules::*;
 use policy::*;
 use schedules::*;
+pub use schedules_card::{Focus, schedules_card, task_login_card};
+use schedules_card::{schedules_card_page, schedules_card_state};
 use search::*;
 use status::*;
 use tasks::*;
@@ -103,14 +106,25 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/google-card/{id}", get(google_card_page))
         .route("/google-card/{id}/state", post(google_card_state))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/034: a person's schedules and tasks, as a card in the chat
+    // (a sandboxed frame, as above). `/frame/` is the address the frames
+    // already in people's chats hold. Its changes go through the page's
+    // own handlers.
+    let schedules = Router::new()
+        .route("/frame/{grant}", get(schedules_card_page))
+        .route("/schedules-card/{grant}", get(schedules_card_page))
+        .route("/schedules-card/{grant}/state", post(schedules_card_state))
+        .route("/schedules-card/{grant}/act", post(schedules_person_act))
+        .route("/schedules-card/{grant}/settings", post(schedules_settings))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
         .merge(memories)
         .merge(credentials)
+        .merge(schedules)
         .route("/status/{id}", get(status_page))
-        // specs/022: a person's own schedules, opened from their chat.
-        .route("/frame/{grant}", get(schedules_frame))
+        // specs/022: a person's own schedules page.
         .route("/schedules/{grant}", get(schedules_page))
         .route("/schedules/{grant}/state", post(schedules_state))
         .route("/schedules/{grant}/act", post(schedules_person_act))
@@ -146,11 +160,12 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/credential-card/",
     "/google-card/",
     "/logins-card/",
+    "/schedules-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
-/// card, the small frames under the gateway's posts and replies, and a
-/// task's login card.
+/// card, the schedules card at the address older messages hold, the
+/// memory note under a reply, and a task's login card.
 pub(crate) const FRAMED_TREES: &[&str] = &["/card/", "/frame/", "/note/", "/task-login/"];
 
 pub(crate) fn framed_page(path: &str) -> bool {
@@ -910,6 +925,416 @@ mod tests {
         assert!(!facts[0].profile);
     }
 
+    /// A gateway where ana's one agent is shown as "Max" and ben has one
+    /// of his own, with schedules and tasks for both (specs/034).
+    async fn schedules_world() -> Arc<Gateway> {
+        let settings = GatewaySettings {
+            webui_origins: vec!["https://chat.example.net".into()],
+            ..Default::default()
+        };
+        let mut g = gateway(Audit::memory(), settings);
+        let agent = |name: &str, owner: &str, shown: Option<&str>| sesh_core::Agent {
+            owner: owner.into(),
+            name: name.into(),
+            token_sha256: sesh_core::token_hash(&format!("tok-{name}")),
+            connectors: vec!["schedule".into()],
+            runtime: None,
+            display_name: shown.map(String::from),
+            persona: None,
+        };
+        g.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![
+                agent("alice", "ana", Some("Max")),
+                agent("benbot", "ben", None),
+                agent("cybot", "cy", Some("Juno")),
+            ],
+        });
+        let gw = Arc::new(g);
+        let sched = |owner: &str, id: &str, agent: &str, name: &str, request: &str| {
+            let mut s = crate::schedule::store::tests::sample(owner, id);
+            (s.agent, s.name, s.request) = (agent.into(), name.into(), request.into());
+            s
+        };
+        let now = approvals::now();
+        let mut weekly = sched(
+            "ana",
+            "s-weekly",
+            "alice",
+            "<b>Weekly</b> brief",
+            "Sum up my <script>week</script> & mail",
+        );
+        weekly.ends_at = now + 60 * 86_400;
+        let mut tides = sched("ana", "s-tides", "alice", "Tides", "The tides.");
+        tides.ends_at = now + 3 * 86_400;
+        let bens = sched("ben", "s-bens", "benbot", "Ben's ferries", "Ben's request");
+        for s in [&weekly, &tides, &bens] {
+            gw.schedules.insert(s, 20).await.unwrap();
+        }
+        gw.schedules
+            .change(
+                "ana",
+                "s-tides",
+                crate::schedule::store::Change::Pause(crate::schedule::store::PausedWhy::Person),
+            )
+            .await
+            .unwrap();
+        let task = |owner: &str, id: &str, agent: &str, title: &str| {
+            crate::task::store::LongTask::new(
+                id,
+                owner,
+                agent,
+                "",
+                title,
+                "Compare <i>them</i>.",
+                now,
+                24,
+            )
+        };
+        gw.tasks
+            .insert(&task("ana", "t-cross", "alice", "<i>Crossings</i>"), 5)
+            .await
+            .unwrap();
+        let mut done = task("ana", "t-done", "alice", "Old errand");
+        gw.tasks.insert(&done, 5).await.unwrap();
+        {
+            use crate::task::store::State as T;
+            done.state = T::Running;
+            gw.tasks.save(&done, T::Due).await.unwrap();
+            done.end(T::Done, "agent", now);
+            gw.tasks.save(&done, T::Running).await.unwrap();
+        }
+        gw.tasks
+            .insert(&task("ben", "t-bens", "benbot", "Ben's errand"), 5)
+            .await
+            .unwrap();
+        gw.tasks
+            .add_step(&crate::task::store::Step {
+                long_task: Some("t-cross".into()),
+                connector: "search".into(),
+                method: "web".into(),
+                effect: "read".into(),
+                outcome: "ok".into(),
+                summary: "<b>Nordline</b> 240 kr".into(),
+                at: now,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        gw
+    }
+
+    #[tokio::test]
+    async fn the_schedules_card_shows_and_changes_only_the_persons_own() {
+        // specs/034 US1; FR-004 to FR-010.
+        use crate::schedule::store::{Page, State as Sched};
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: String, mut body: Value| {
+            if body.get("secret").is_none() {
+                body["secret"] = json!(secret);
+            }
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let r = r.await.unwrap();
+                (
+                    r.status().as_u16(),
+                    r.json::<Value>().await.unwrap_or(Value::Null),
+                )
+            }
+        };
+        let state = |focus: Value| post(format!("/schedules-card/{g}/state"), focus);
+        let html = |v: &Value| v["html"].as_str().unwrap_or_default().to_string();
+
+        // The card is a page for a frame, and holds nothing itself. The
+        // old frame's address serves the same card (FR-004).
+        for path in [format!("/schedules-card/{g}"), format!("/frame/{g}")] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            let csp = r.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!(
+                csp.ends_with("frame-ancestors https://chat.example.net"),
+                "{path}: {csp}"
+            );
+            let page = r.text().await.unwrap();
+            assert!(page.contains(card::STYLE), "{path}: {page}");
+            assert!(
+                page.contains("<title>Schedules and tasks</title>"),
+                "{page}"
+            );
+            assert!(
+                !page.contains("Weekly") && !page.contains(&secret),
+                "{page}"
+            );
+            assert!(!page.to_ascii_lowercase().contains("<a "), "{page}");
+            // It tells the chat its height, also when a section opens or
+            // closes, and listens to nothing the chat sends (FR-010).
+            assert!(page.contains("iframe:height") && page.contains("\"toggle\""));
+            assert!(!page.contains("\"message\"") && !page.contains("onmessage"));
+        }
+        // Its calls come from a frame with no origin of its own.
+        let ask = http
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("{url}/schedules-card/{g}/act"),
+            )
+            .header("origin", "null")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ask.status(), 204);
+        assert_eq!(ask.headers()["access-control-allow-origin"], "null");
+        // So a task's login card asks there too, not at the page's.
+        let login = http
+            .get(format!("{url}/task-login/{g}/t-cross"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            login.contains(r#"post("/schedules-card/" + grant + "/act""#),
+            "{login}"
+        );
+
+        // No focus: everything of hers, nothing of ben's (FR-007).
+        let (s, v) = state(json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        let all = html(&v);
+        assert!(
+            all.contains("<p class=who>Schedules and tasks</p>"),
+            "{all}"
+        );
+        assert!(all.contains("<h1>Your schedules and tasks</h1>"), "{all}");
+        assert!(all.contains("<h2>Schedules (2)</h2>") && all.contains("<h2>Tasks (2)</h2>"));
+        for theirs in ["Ben", "s-bens", "t-bens"] {
+            assert!(!all.contains(theirs), "{theirs}: {all}");
+        }
+        // What an agent or a person wrote is text, set apart (FR-008).
+        assert!(
+            all.contains("<bdi>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
+                && all.contains("<bdi>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
+                && !all.contains("<b>Weekly")
+                && !all.contains("<i>Crossings"),
+            "{all}"
+        );
+        // The buttons the page offers, small; a cancel takes a second tap.
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=pause data-id=\"s-weekly\">Pause</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=resume data-id=\"s-tides\">Resume</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=extend data-id=\"s-tides\">Extend</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            !all.contains("data-act=extend data-id=\"s-weekly\""),
+            "not in its last week"
+        );
+        assert!(
+            all.contains("<button class='sm danger' data-ask>Cancel</button>"),
+            "{all}"
+        );
+        assert!(all.contains("<button class='sm sure-go' data-act=cancel data-id=\"s-weekly\">Cancel it</button><button class='sm alt' data-keep>Keep</button>"), "{all}");
+        assert!(
+            all.contains("data-act=cancel_task data-id=\"t-cross\">Cancel it</button>"),
+            "{all}"
+        );
+        assert!(
+            all.contains("data-act=delete_task data-id=\"t-done\">Delete it</button>"),
+            "{all}"
+        );
+        assert!(all.contains("<button class='sm danger' data-ask>Delete this record</button>"));
+        // Activity and the notification settings, folded.
+        assert!(
+            all.contains("<summary>Activity</summary>")
+                && all.contains("search.web: ok — &lt;b&gt;Nordline&lt;/b&gt; 240 kr"),
+            "{all}"
+        );
+        assert!(all.contains("<summary>Notifications</summary>") && all.contains("id=daily_max"));
+        assert!(!all.contains("<a ") && !all.contains("<script"), "{all}");
+
+        // A schedule first: its name, its state and its details (FR-011).
+        let (_, v) = state(json!({"schedule": "s-weekly"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<h1 dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</h1>"),
+            "{one}"
+        );
+        assert!(one.contains("Next run: "), "{one}");
+        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=req dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</div>"), "{one}");
+        assert!(
+            one.contains("Asked of <bdi>Max</bdi>"),
+            "the display name: {one}"
+        );
+        assert!(
+            one.contains("data-act=loud_on data-id=\"s-weekly\""),
+            "{one}"
+        );
+        assert!(
+            one.contains("<h2>Other schedules (1)</h2>") && one.contains("<h2>Tasks (2)</h2>"),
+            "{one}"
+        );
+        // A task first.
+        let (_, v) = state(json!({"task": "t-cross"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<h1 dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</h1>"),
+            "{one}"
+        );
+        assert!(
+            one.contains("<h2>Schedules (2)</h2>") && one.contains("<h2>Other tasks (1)</h2>"),
+            "{one}"
+        );
+        // Ben's ids are no focus: her own card, nothing of his.
+        for focus in [
+            json!({"schedule": "s-bens"}),
+            json!({"task": "t-bens"}),
+            json!({"schedule": "nope"}),
+        ] {
+            let (s, v) = state(focus.clone()).await;
+            assert_eq!(s, 200);
+            assert_eq!(html(&v), all, "{focus}");
+        }
+
+        // Every wrong way in gets one answer, on every route (FR-006).
+        let (mem, mem_secret) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, 3600, now)
+            .await
+            .unwrap();
+        let (old, old_secret) = gw
+            .schedules
+            .grant_for("ana", Page::Schedules, 10, now - 60)
+            .await
+            .unwrap();
+        for (grant, sec) in [
+            (g.as_str(), "wrong"),
+            ("nope", secret.as_str()),
+            (mem.as_str(), mem_secret.as_str()),
+            (old.as_str(), old_secret.as_str()),
+        ] {
+            for route in ["state", "act", "settings"] {
+                let (s, v) = post(
+                    format!("/schedules-card/{grant}/{route}"),
+                    json!({"secret": sec, "schedule": "s-weekly", "action": "cancel", "daily_max": 1, "results_on": true}),
+                )
+                .await;
+                assert_eq!(
+                    (s, v["message"].as_str()),
+                    (403, Some(schedules_card::GONE)),
+                    "{grant} {route}"
+                );
+                assert!(v.get("html").is_none());
+            }
+        }
+        assert_eq!(
+            gw.schedules.get("ana", "s-weekly").await.unwrap().state,
+            Sched::Active
+        );
+
+        // Her changes, by the page's own rules, audited as on the page.
+        let act = |body: Value| post(format!("/schedules-card/{g}/act"), body);
+        let (s, v) = act(json!({"schedule": "s-weekly", "action": "pause"})).await;
+        assert_eq!(
+            (s, v["message"].as_str()),
+            (200, Some("Paused. It won't run until you resume it."))
+        );
+        assert_eq!(
+            gw.schedules.get("ana", "s-weekly").await.unwrap().state,
+            Sched::Paused
+        );
+        let (s, _) = act(json!({"schedule": "s-bens", "action": "cancel"})).await;
+        assert_eq!(s, 404, "not hers");
+        assert_eq!(
+            gw.schedules.get("ben", "s-bens").await.unwrap().state,
+            Sched::Active
+        );
+        let (s, _) = act(json!({"task": "t-bens", "action": "cancel_task"})).await;
+        assert_eq!(s, 404, "not hers");
+        let (s, v) = act(json!({"task": "t-cross", "action": "cancel_task"})).await;
+        assert_eq!(
+            (s, v["message"].as_str()),
+            (200, Some("Cancelled. It does nothing more.")),
+            "{v}"
+        );
+        let (s, v) = post(
+            format!("/schedules-card/{g}/settings"),
+            json!({"quiet_from": "22:00", "quiet_to": "07:00", "daily_max": 3, "results_on": false}),
+        )
+        .await;
+        assert_eq!((s, v["message"].as_str()), (200, Some("Saved.")));
+        assert_eq!(
+            gw.schedules.notify_settings("ana").await.unwrap().daily_max,
+            3
+        );
+        let e = format!("{:?}", gw.audit.entries());
+        for want in [
+            "schedule s-weekly pause by its owner",
+            "task t-cross cancel_task by its owner",
+            "notification settings changed by ana",
+        ] {
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        for text in ["Weekly", "Sum up", "Crossings", "Nordline"] {
+            assert!(!e.contains(text), "{text} in the audit log");
+        }
+        // The card shows the new state.
+        let (_, v) = state(json!({"schedule": "s-weekly"})).await;
+        assert!(html(&v).contains("Paused by you"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn the_schedules_card_with_nothing_says_whom_to_ask() {
+        // specs/034 Edge Cases: the agent by the name the person knows,
+        // or "your agent" when there isn't just one.
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        for (owner, want) in [
+            (
+                "cy",
+                "You have no schedules or tasks. Ask <bdi>Juno</bdi> to set one up.",
+            ),
+            (
+                "dee",
+                "You have no schedules or tasks. Ask your agent to set one up.",
+            ),
+        ] {
+            let (g, secret) = gw.schedules.grant(owner, now).await.unwrap();
+            let v: Value = http
+                .post(format!("{url}/schedules-card/{g}/state"))
+                .json(&json!({"secret": secret}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let html = v["html"].as_str().unwrap();
+            assert!(html.contains(want), "{html}");
+            assert!(!html.contains("<h2>"), "no empty sections: {html}");
+        }
+    }
+
     #[tokio::test]
     async fn the_note_holds_a_count_and_a_way_in_and_only_it_may_be_framed() {
         // specs/024 R5; contracts/pages-and-cli.md, "The note".
@@ -1593,6 +2018,7 @@ mod tests {
         assert!(framed_page("/logins-card/g1") && !framed_page("/logins-card/g1/act"));
         assert!(!framed_page("/credential-card/f1/state") && !framed_page("/google/start/c1"));
         assert!(framed_page("/memory-card/g"));
+        assert!(framed_page("/schedules-card/g") && !framed_page("/schedules-card/g/state"));
         for own in [
             "/approve/x",
             "/memories/g",
@@ -1600,6 +2026,8 @@ mod tests {
             "/live/abc/control",
             "/memory-card/g/act",
             "/memory-card/",
+            "/schedules-card/",
+            "/schedules-card/g/act",
             "/form/x",
             "/live/",
         ] {
@@ -1635,6 +2063,7 @@ mod tests {
             format!("/card/{card}"),
             "/note/g1?added=1".to_string(),
             "/frame/g1".to_string(),
+            "/schedules-card/g1".to_string(),
             "/task-login/g1/t1".to_string(),
             "/live/abc".to_string(),
         ] {
@@ -1676,6 +2105,7 @@ mod tests {
             ("/credential-card/", "/credential-card/f1"),
             ("/google-card/", "/google-card/c1"),
             ("/logins-card/", "/logins-card/g1"),
+            ("/schedules-card/", "/schedules-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(
@@ -1685,7 +2115,7 @@ mod tests {
         }
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
         let url = serve(gw).await;
-        for (prefix, path) in frames {
+        for (_, path) in frames {
             assert!(framed_page(path.split('?').next().unwrap()), "{path}");
             let html = reqwest::get(format!("{url}{path}"))
                 .await
@@ -1693,12 +2123,6 @@ mod tests {
                 .text()
                 .await
                 .unwrap();
-            // TEMPORARY (specs/034 T012): the schedules frame is still a
-            // bare link until part B makes it the schedules card. This is
-            // the only exception; T012 removes it.
-            if prefix == "/frame/" {
-                continue;
-            }
             assert!(
                 html.contains(card::STYLE),
                 "{path}: the shared base\n{html}"

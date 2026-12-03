@@ -24,11 +24,11 @@ description: "Task list for feature 034: cards in place of links"
 
 ## Part B: the schedules and tasks card (US1)
 
-- [ ] T008 Tests first, in `pages/mod.rs`: a person sees and changes only their own schedules and tasks from the card; a wrong, expired or other page's grant gets the one answer; a focus id that isn't theirs is ignored; every action is audited as on the page; agent-written text is escaped; `/frame/{grant}` serves the card.
-- [ ] T009 Factor `pages/my_schedules.rs` so the page and the card share its words and rules (`schedule_html`, `task_html`, `step_html`, `activity_html`, the settings form).
-- [ ] T010 `pages/schedules_card.rs`: `GET /schedules-card/{grant}` (framed, in `framed_page` and its test), `POST /schedules-card/{grant}/state`; the actions through `/schedules/{grant}/act` and `/settings`; Cancel and "Delete this record" take a second tap; "Add the login" swaps the frame for the login card; height told after every render and on every `details` toggle; usable at 358 pixels.
-- [ ] T011 Where the card is added: `schedule::run::page_frame` replaced by the card's address with a focus (`?s=` from a run's note and post, `?t=` from `task::post_pending`, none after a "task started" line in `relay.rs`); a task waiting for a login keeps `/task-login/…`. `relay.rs`, `schedule/tests.rs` and `task/tests.rs` expect `/schedules-card/`.
-- [ ] T012 `/frame/{grant}` serves the card; remove `/frame/`'s exception from `every_frame_in_the_chat_is_a_card`.
+- [x] T008 Tests first, in `pages/mod.rs`: a person sees and changes only their own schedules and tasks from the card; a wrong, expired or other page's grant gets the one answer; a focus id that isn't theirs is ignored; every action is audited as on the page; agent-written text is escaped; `/frame/{grant}` serves the card.
+- [x] T009 Factor `pages/my_schedules.rs` so the page and the card share its words and rules (`schedule_html`, `task_html`, `step_html`, `activity_html`, the settings form).
+- [x] T010 `pages/schedules_card.rs`: `GET /schedules-card/{grant}` (framed, in `framed_page` and its test), `POST /schedules-card/{grant}/state`; the actions through `/schedules/{grant}/act` and `/settings`; Cancel and "Delete this record" take a second tap; "Add the login" swaps the frame for the login card; height told after every render and on every `details` toggle; usable at 358 pixels.
+- [x] T011 Where the card is added: `schedule::run::page_frame` replaced by the card's address with a focus (`?s=` from a run's note and post, `?t=` from `task::post_pending`, none after a "task started" line in `relay.rs`); a task waiting for a login keeps `/task-login/…`. `relay.rs`, `schedule/tests.rs` and `task/tests.rs` expect `/schedules-card/`.
+- [x] T012 `/frame/{grant}` serves the card; remove `/frame/`'s exception from `every_frame_in_the_chat_is_a_card`.
 
 ## Part D: `schedule.show()` (US2)
 
