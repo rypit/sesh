@@ -252,8 +252,8 @@ and the audit log.
 - The person's schedules and tasks are a card in the chat (ADR 0040),
   served by the approvals listener: the gateway adds it under a run's
   result and its own notes on a schedule (showing that schedule
-  first), under a task's result (that task first) and after a "task
-  started" line, and when the agent calls `schedule.show()` (a read
+  first), under a task's result (that task first) and on a reply that
+  started a task, and when the agent calls `schedule.show()` (a read
   that returns nothing about any schedule, only in the owner's chat
   turn). It is opened with a grant: a secret in the address's
   fragment, kept only as a hash, bound to that person, for 30 days,
@@ -786,10 +786,10 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   A reply's cards stay on its message one under another: each
   `embeds` event the relay adds carries all of them so far, in order,
   because Open WebUI's page shows only the latest event's list.
-  The text with a card is the gateway's: one fixed line for each kind
-  of card (none where the card says it all), written into the reply
-  before its end, in the cards' order; the agent is told the person
-  was told and doesn't describe the card (specs/034 FR-019, FR-020).
+  The card says what it is: the gateway writes no text with it, except
+  Google's consent link, which a card can't open, and the agent is
+  told the card on its reply tells the person, so a short reply is
+  enough (specs/034 FR-019, FR-020).
   The admin API (`/admin/*`) is only on the admin listener (`:7005`),
   which Compose publishes on the host's loopback alone, so a phone on
   the tailnet can't reach it (ADR 0024).

@@ -211,16 +211,18 @@ a second frame rule or a link. Open WebUI's page shows only the list of
 a message's latest `embeds` event, so every event the relay sends
 carries all of the reply's cards so far, in order (`relay::Frames`,
 `replace` from the second card); never send a card in an `embeds`
-event of its own beside `Frames`. The text with a card is the
-gateway's (feature 034 FR-019): `relay::lines::LINES` gives each kind
-of card one fixed line, or none where the card says it all, which
-`Frames` writes into the reply as `*sesh: …*` before its end, in the
-cards' order and once; a new kind of card gets a row, and no line holds
-an agent's text, a link (Google's consent line aside) or "below". What
-a call that puts up a card tells the agent (`lines::SHOWN` from the
-show methods, `task.start`'s note, `approval_pending`'s `waiting`, a
-credential card's `next`) says the person was told, and not to
-describe, link to or repeat the card.
+event of its own beside `Frames`. The card says what it is: the
+gateway writes no text with it (feature 034 FR-019), except Google's
+consent link, which a card can't open. `relay::lines::LINES` gives every
+kind of card its row, all none but Google's; a new kind of card gets a
+row there, and no line may hold an agent's text, another link or
+"below". What a call that puts up a card tells the agent
+(`lines::SHOWN` from the show methods, `task.start`'s note,
+`approval_pending`'s `waiting`, a credential card's `next`) says the
+card on its reply tells the person: don't describe, list, link to or
+repeat it; a short reply is enough. The stub's scripted chat never
+pastes a tool result, JSON or a link into a reply (`sentence` in
+`crates/sesh-stub-llm`, `no_step_ever_pastes_a_tool_result`).
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
 a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
@@ -277,8 +279,9 @@ log or the audit log. A watched page is read by the gateway
 (`schedule/watch.rs`), which keeps only a digest of its text. The
 person's schedules and tasks are a card in the chat
 (`pages/schedules_card.rs`, `/schedules-card/{grant}`; feature 034, ADR
-0040) under a run's result and the gateway's notes (that schedule
-first, `?s=`), a task's result (`?t=`) and a "task started" line, and
+0040) with a run's result and the gateway's notes (that schedule
+first, `?s=`), a task's result (`?t=`) and a reply that started a task
+(the card alone says so), and
 their own page (`pages/my_schedules.rs`), both opened by the same
 30-day grant; `/frame/{grant}` serves the card for older messages. A
 post whose card the message right above already carries takes it from
