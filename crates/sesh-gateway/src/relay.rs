@@ -49,8 +49,25 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
         obj.remove(f);
     }
     strip_attachments(&mut v);
+    strip_cards(&mut v);
     strip_consent_links(&mut v);
     serde_json::to_vec(&v).ok()
+}
+
+/// Removes a message's cards from a request (specs/034 FR-018): a card's
+/// address carries its secret after the `#`, and the agent never needs
+/// it. Open WebUI doesn't replay them today; this doesn't rely on that.
+fn strip_cards(v: &mut Value) {
+    for m in v
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(o) = m.as_object_mut() {
+            o.remove("embeds");
+        }
+    }
 }
 
 /// The path of the gateway's one-time Google consent link (specs/033).
@@ -1574,6 +1591,25 @@ mod tests {
         );
         assert_eq!(filter_request(b"[1]"), None);
         assert_eq!(filter_request(b"not json"), None);
+    }
+
+    #[test]
+    fn no_card_reaches_a_runtime() {
+        // specs/034 FR-018: a message's cards (their addresses, each
+        // with its secret after the #) never reach the agent, whatever
+        // the chat app replays of a message.
+        let body = json!({"model": "m", "messages": [
+            {"role": "user", "content": "show my schedules"},
+            {"role": "assistant", "content": "Here they are.",
+             "embeds": ["https://h:7002/schedules-card/g1?s=a#s3cret", "https://h:7002/note/g2#n0te"]},
+            {"role": "user", "content": "thanks"}]});
+        let out: Value =
+            serde_json::from_slice(&filter_request(body.to_string().as_bytes()).unwrap()).unwrap();
+        let text = out.to_string();
+        for gone in ["\"embeds\"", "schedules-card", "/note/", "s3cret", "n0te"] {
+            assert!(!text.contains(gone), "{gone} reached the runtime: {text}");
+        }
+        assert_eq!(out["messages"][1]["content"], "Here they are.");
     }
 
     #[test]

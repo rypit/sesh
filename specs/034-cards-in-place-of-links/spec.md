@@ -247,6 +247,13 @@ frame rule and the one base style, and no link.
   its own, because the earlier card is then part of an older
   exchange. A "task started" line's card has no focus and is never
   moved or taken.
+- **FR-018**: A message's cards MUST NOT reach an agent: the relay
+  removes `embeds` from every message it forwards, as it removes files
+  (specs/028 FR-003). A card's address carries its secret after the
+  `#`. Open WebUI 0.13.5 replays only `id, role, content, output, files,
+  contextSummary, usage, model, meta` of a stored message
+  (`MESSAGE_REPLAY_KEYS`), so no card reaches an agent today; the relay
+  doesn't rely on that.
 
 **Checks**
 
