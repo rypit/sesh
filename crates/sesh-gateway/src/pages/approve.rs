@@ -56,7 +56,7 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
     }
     let mut look = render::Look::default();
     if let Some(f) = &shown {
-        let (summary, l) = render::summary_html(f);
+        let (summary, l) = render::summary_html(&r.connector, &r.method, f);
         b.push_str(&summary);
         look = l;
     }
@@ -82,13 +82,13 @@ pub(super) fn approval_body(r: &approvals::Request, shown: Option<&str>, now: u6
             }
             b.push_str(&format!(
                 "<div class=row><button class=go data-decision=approve>{yes}</button>\
-<button data-decision=deny>{no}</button><span class=exp>Done once, now. Expires in {} minutes.</span></div>",
+<button data-decision=deny>{no}</button><span class=exp>Expires in {} minutes</span></div>",
                 r.expires_at.saturating_sub(now).div_ceil(60)
             ));
             let standing = standing_html(r);
             if !standing.is_empty() {
                 b.push_str(&format!(
-                    "<details class=more><summary>Decide for the future</summary>{standing}</details>"
+                    "<details class=more><summary>Always allow or deny requests like this</summary>{standing}</details>"
                 ));
             }
         }
@@ -670,7 +670,7 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Approval</title><style>body{{font:14px system-ui;margin:8px}}h1{{font-size:16px}}\
+<title>Approval</title><style>body{{font:14px system-ui;margin:2px}}#card{{border:1px solid #d4d4dc;border-radius:12px;padding:14px 16px}}\
 button{{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}}.note{{font-size:12px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
 <div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",

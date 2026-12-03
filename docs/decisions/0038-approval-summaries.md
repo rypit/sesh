@@ -33,8 +33,9 @@ hidden.
    named once, above the question, by its display name.
 3. **Only choices are controls.** What the person may choose
    (`Asked::choices`) is the only thing drawn as a control. Standing
-   rules, where an action offers them, sit under "Decide for the
-   future".
+   rules, where an action offers them, sit under "Always allow or
+   deny requests like this". A schedule's name, rhythm and end read as
+   one line; the name is the agent's text, so it alone is bold.
 4. **The whole call stays.** "Exactly what will be done" holds the
    stored request's line (display name and id, the call's name) and
    every field as it was shown before. After a decision it reads "was

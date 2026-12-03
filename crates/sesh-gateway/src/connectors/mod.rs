@@ -308,7 +308,7 @@ const APPROVAL_DISPLAY: &[Display] = {
             "propose",
             &[
                 ("title", "Name", Other),
-                ("request", "Each time, the agent is asked", Text),
+                ("request", "Each time, the agent will be asked", Text),
             ],
             "scheduled",
         ),

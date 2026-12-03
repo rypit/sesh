@@ -17,17 +17,17 @@ use sesh_core::FieldKind;
 
 /// The page's and the card's styles: the summary a person reads
 /// (specs/032), and the boxes and markers of the details.
-pub const CSS: &str = "dl.fields{margin:16px 0}dl.fields dt{font-weight:600;margin-top:12px}\
+pub const CSS: &str = "dl.fields{margin:10px 0}dl.fields dt{opacity:.75;margin-top:8px}\
 dl.fields dt code{font-weight:400;opacity:.8}dl.fields dt .extra{font-weight:400;font-size:13px;opacity:.7}\
 dl.fields dd{margin:4px 0 0}\
-.value{border:2px solid #8a8a8a;border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
-unicode-bidi:isolate;overflow:auto;max-height:60vh;background:#fafaf8;color:#111}\
+.value{border-radius:6px;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
+unicode-bidi:isolate;overflow:auto;max-height:60vh;background:#f3f3f6;color:#111;font:13px ui-monospace,monospace}\
 .mk{background:#ffd84d;color:#000;font:12px ui-monospace,monospace;border-radius:3px;padding:0 2px}\
 mark.na{background:#ffb4a8;color:#000}mark.na sup{font:10px ui-monospace,monospace}\
 .who{font-size:13px;opacity:.7;margin:0 0 2px}h1.ask{font-size:20px;margin:0 0 10px}\
 dl.sum{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0}dl.sum dt{opacity:.7}\
 dl.sum dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}\
-.lbl{font-size:14px;opacity:.7;margin:10px 0 4px}\
+.lbl{font-size:14px;opacity:.7;margin:10px 0 4px}.head{margin:0 0 6px;overflow-wrap:anywhere}\
 .q{background:#f3f3f6;color:#111;border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
 unicode-bidi:isolate;overflow:auto;max-height:50vh;margin:0 0 8px}\
 .warn{background:#fff3d6;color:#6b4700;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:14px}\
@@ -36,8 +36,8 @@ unicode-bidi:isolate;overflow:auto;max-height:50vh;margin:0 0 8px}\
 .row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
 .exp{font-size:13px;opacity:.7;margin-left:auto}\
 details.more{margin-top:10px;font-size:14px}details.more>summary{opacity:.75;cursor:pointer}\
-fieldset#choices{border:0;padding:0;margin:10px 0}fieldset#choices legend{font-size:13px;opacity:.7;padding:0}\
-@media(prefers-color-scheme:dark){.value{background:#1c1c1c;color:#eee;border-color:#777}.q{background:#222229;color:#eee}\
+fieldset#choices{border:0;padding:0;margin:10px 0}\
+@media(prefers-color-scheme:dark){.value{background:#222229;color:#eee}.q{background:#222229;color:#eee}\
 .warn{background:#2c2513;color:#f0c869}.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
 
 /// What each asking action is called when the person is asked
@@ -124,9 +124,10 @@ pub struct Look {
 /// then each long text as a quotation. Every value is whole. An
 /// argument with no label of the gateway's isn't shown here; `Look`
 /// says so, and the details hold it.
-pub fn summary_html(fields: &[Shown]) -> (String, Look) {
+pub fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String, Look) {
     let mut look = Look::default();
     let (mut rows, mut quotes) = (String::new(), String::new());
+    let (head, used) = headline(connector, method, fields);
     for f in fields {
         let value = value_html(&f.value, f.kind);
         look.hidden |= value.contains("class=mk") || value.contains("class=na");
@@ -134,7 +135,7 @@ pub fn summary_html(fields: &[Shown]) -> (String, Look) {
             look.unplaced |= !f.restated;
             continue;
         }
-        if DETAIL_ONLY.contains(&f.label.as_str()) {
+        if DETAIL_ONLY.contains(&f.label.as_str()) || used.contains(&f.label.as_str()) {
             continue;
         }
         let label = text_html(&f.label, FieldKind::Other);
@@ -151,7 +152,31 @@ pub fn summary_html(fields: &[Shown]) -> (String, Look) {
     } else {
         format!("<dl class=sum>{rows}</dl>")
     };
-    (format!("{rows}{quotes}"), look)
+    (format!("{head}{rows}{quotes}"), look)
+}
+
+/// One line for an action whose labelled values read better together,
+/// and the labels it used: a schedule is "<b>name</b> · every 4 hours,
+/// until …". The name is the agent's text, so it is the bold part and
+/// nothing else is; every value is whole and marked as in a row. If a
+/// part is missing there is no line, and the rows show what there is.
+fn headline(connector: &str, method: &str, fields: &[Shown]) -> (String, Vec<&'static str>) {
+    if (connector, method) != ("schedule", "propose") {
+        return (String::new(), vec![]);
+    }
+    let find = |label: &str| {
+        fields
+            .iter()
+            .find(|f| !f.extra && f.label == label)
+            .map(|f| value_html(&f.value, f.kind))
+    };
+    match (find("Name"), find("Runs"), find("Until")) {
+        (Some(name), Some(runs), Some(until)) => (
+            format!("<p class=head dir=auto><b>{name}</b> · {runs}, until {until}</p>"),
+            vec!["Name", "Runs", "Until"],
+        ),
+        _ => (String::new(), vec![]),
+    }
 }
 
 /// Characters shown as a marker wherever they appear: C0 and C1 controls
@@ -264,7 +289,7 @@ pub fn choices_html(choices: &[super::fields::Choice]) -> String {
     if choices.is_empty() {
         return String::new();
     }
-    let mut out = String::from("<fieldset id=choices><legend>Your choices</legend>");
+    let mut out = String::from("<fieldset id=choices>");
     for c in choices {
         let key = text_html(&c.key, FieldKind::Other);
         let label = text_html(&c.label, FieldKind::Other);
@@ -320,7 +345,7 @@ mod tests {
                 false,
             ),
         ];
-        let (html, look) = summary_html(&plain);
+        let (html, look) = summary_html("mail", "send", &plain);
         assert_eq!(look, Look::default());
         assert!(
             html.starts_with("<dl class=sum><dt>To</dt><dd dir=auto>"),
@@ -337,22 +362,34 @@ mod tests {
 
         // An argument with no label of the gateway's stays out of the
         // summary, and the person is told there is more.
-        let (html, look) = summary_html(&[
-            f("To", "kim@example.org".into(), FieldKind::Address, false),
-            f("bcc", "eve@example.net".into(), FieldKind::Other, true),
-        ]);
+        let (html, look) = summary_html(
+            "mail",
+            "send",
+            &[
+                f("To", "kim@example.org".into(), FieldKind::Address, false),
+                f("bcc", "eve@example.net".into(), FieldKind::Other, true),
+            ],
+        );
         assert!(!html.contains("eve@example.net") && look.unplaced && !look.hidden);
 
         // A hidden character is marked in the summary too, and reported;
         // one in an unplaced argument is reported as well.
-        let (html, look) = summary_html(&[f(
-            "Message",
-            "pay \u{202E}evil".into(),
-            FieldKind::Text,
-            false,
-        )]);
+        let (html, look) = summary_html(
+            "mail",
+            "send",
+            &[f(
+                "Message",
+                "pay \u{202E}evil".into(),
+                FieldKind::Text,
+                false,
+            )],
+        );
         assert!(html.contains("⟦U+202E⟧") && !html.contains('\u{202E}') && look.hidden);
-        let (_, look) = summary_html(&[f("x", "a\u{200B}b".into(), FieldKind::Other, true)]);
+        let (_, look) = summary_html(
+            "mail",
+            "send",
+            &[f("x", "a\u{200B}b".into(), FieldKind::Other, true)],
+        );
         assert!(look.hidden && look.unplaced);
         // One the gateway restates in its own words needs no notice.
         let mut said = f(
@@ -362,8 +399,8 @@ mod tests {
             true,
         );
         said.restated = true;
-        assert_eq!(summary_html(&[said]).1, Look::default());
-        assert_eq!(summary_html(&[]).0, "");
+        assert_eq!(summary_html("mail", "send", &[said]).1, Look::default());
+        assert_eq!(summary_html("mail", "send", &[]).0, "");
     }
 
     #[test]
@@ -389,7 +426,7 @@ mod tests {
         let html = choices_html(&[
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -400,7 +437,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: true,
@@ -420,7 +457,7 @@ mod tests {
         );
         assert!(html.contains("&lt;b&gt;anabot&lt;/b&gt;") && !html.contains("<b>anabot"));
         assert!(
-            html.contains(r#"<input type=checkbox data-choice="loud"> May notify"#),
+            html.contains(r#"<input type=checkbox data-choice="loud"> It may notify"#),
             "{html}"
         );
         assert!(html.contains("(the agent suggested this)"));

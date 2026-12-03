@@ -184,12 +184,12 @@ pub(crate) fn schedule_stack() {
     // The page as a person reads it: its text, tags removed.
     let text = page_text(&page);
     for want in [
-        "Each time, the agent is asked",
+        "Each time, the agent will be asked",
         "[agent:brief] Tell me today's first three sailings.",
         "every day at 07:00",
         "Run by",
-        "Where results go",
-        "May notify me during quiet hours",
+        "Post results in",
+        "It may notify me during quiet hours",
     ] {
         assert!(
             text.contains(want),

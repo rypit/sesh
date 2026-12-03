@@ -364,7 +364,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
     );
     assert_eq!(
         json[1],
-        json!({"key": LOUD, "label": "May notify me during quiet hours",
+        json!({"key": LOUD, "label": "It may notify me during quiet hours",
         "kind": "flag", "value": true, "suggested": true})
     );
 

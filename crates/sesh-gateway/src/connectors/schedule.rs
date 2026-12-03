@@ -234,7 +234,7 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
         choices: vec![
             Choice {
                 key: WHERE.into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options,
                     value: first,
@@ -242,7 +242,7 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
             },
             Choice {
                 key: LOUD.into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: p.loud,
                     suggested: p.loud,

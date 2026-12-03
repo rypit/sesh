@@ -267,7 +267,7 @@ mod tests {
         vec![
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -278,7 +278,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: true,

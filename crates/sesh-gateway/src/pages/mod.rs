@@ -1523,7 +1523,7 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<button class=go data-decision=approve>Approve</button>"));
-        assert!(html.contains("Done once, now. Expires in"));
+        assert!(html.contains("<span class=exp>Expires in "));
         let quote = &html[html.find("<div class=q dir=auto>").expect("the quotation")..];
         let quote = &quote[..quote.find("</div>").unwrap()];
         assert!(
@@ -1613,7 +1613,7 @@ mod tests {
         let choices = choices_to_json(&[
             Choice {
                 key: "where".into(),
-                label: "Where results go".into(),
+                label: "Post results in".into(),
                 kind: ChoiceKind::OneOf {
                     options: vec![
                         ("this".into(), "This chat".into()),
@@ -1624,7 +1624,7 @@ mod tests {
             },
             Choice {
                 key: "loud".into(),
-                label: "May notify me during quiet hours".into(),
+                label: "It may notify me during quiet hours".into(),
                 kind: ChoiceKind::Flag {
                     value: false,
                     suggested: false,
