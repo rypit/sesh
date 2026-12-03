@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "The gateway should be aware of the models' context limits probably, right? How should those be configured" and "we will make inference configurations required during setup". Decided on 2026-12-01: `sesh init` requires the embedding model with its vector size, the reranking model and a context limit for each model; `sesh up` refuses an install that lacks them, naming what is missing.
 

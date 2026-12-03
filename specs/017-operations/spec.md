@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-30
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Feature 017, operations (from issue #17's open Operations items). Backup and restore: `sesh backup` writes one archive of everything a household's sesh holds (each service's Postgres database, the secrets and key record, sesh.toml and the gateway's config files, and the volumes that hold data: Paperless documents, Open WebUI uploads, agent runtimes' data, browser profiles), and `sesh restore <archive>` rebuilds a working stack from it on a clean machine; no secret value is printed. Upgrades: sesh's own Postgres schema gets a version, `sesh up` migrates forward and refuses to run a gateway image older than the schema; `sesh doctor` checks the CLI and the gateway image versions match. The admin API moves off the approvals listener (the phone's port, :7002) to its own listener reachable only from the host's loopback, so the phone's port serves only approval pages, cards, forms and the live view. `sesh doctor` checks the phone path: the approval link base isn't loopback, Tailscale serves the approvals and ntfy ports, and ntfy has an upstream base URL for iOS push. Out of scope: the hardening items of #17 (reply size limits, feeds private ranges, audit reader and retention, login flood, principle checks), which become a later feature; replacing Infisical (decided in 014). Operator works from mobile: sensible defaults, record assumptions, no clarification questions."
 

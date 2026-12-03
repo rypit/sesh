@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "The gateway should support a channel to the model that is restricted to sesh capabilities only for tasks like this. They will include different headers and instructions for single purpose tasks like file indexing. Embeddings may also follow this path. Memory may also use this channel. Make it its own feature ahead of files."
 

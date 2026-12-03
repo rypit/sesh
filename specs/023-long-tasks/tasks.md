@@ -46,7 +46,7 @@ description: "Task list for feature 023: long tasks"
 - [x] T021 [US4] Tests first, then retention (research R11): the gateway's daily task deletes ended tasks and their steps after `retention_days`.
 - [x] T022 [US2] `task_stack` gains quickstart steps 4 and 5; `ops_stack` gains a task and its steps through backup and restore.
 - [x] T023 `docs/architecture/solutions-architecture.md`, `AGENTS.md`, `README.md`; `crates/sesh-cli/tests/principles.rs` if a module map changes.
-- [ ] T024 `make check`; `make images`; `make stack-test` one at a time: `task_stack`, `schedule_stack`, `eval_stack`, `ops_stack`.
+- [x] T024 `make check`; `make images`; `make stack-test` one at a time: `task_stack`, `schedule_stack`, `eval_stack`, `ops_stack`.
 
 ## Dependencies
 

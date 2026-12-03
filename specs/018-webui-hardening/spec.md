@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-30
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Open WebUI hardening, as the first step toward Open WebUI being sesh's primary interface. (1) The gateway's chat relay forwards every SSE event from the agent runtime unchanged, so an untrusted runtime can put any Open WebUI event (embeds/iframes of any URL, notifications, files, sources, status, message replacement) into a person's chat. The relay must drop every `event` the runtime sends and pass on only events the gateway itself writes (today: the live browser embed). (2) Open WebUI v0.13.5 ships agent features that are on by default and give models or users a way around the gateway (constitution II): MCP/OpenAPI tool servers, code execution and the code interpreter, plus Open Terminal / Terminals / machines over SSH / Tether, Python Tools and Functions, and Channels (off by default, shared between people, against IV). Pin each off explicitly and add a `sesh doctor` check that they stay off; Automations are a later decision and stay off for now. Identify the exact switches for terminals, machines and Tether in the 0.13.5 source. (3) Find out whether Open WebUI renders markdown images (and links) from a model's reply, which would let an injected instruction exfiltrate private data through the person's browser; if it does, strip or neutralise outside image URLs, or block them with a content-security policy. Later features move approvals into Open WebUI and add runtime evals and an Agents SDK runtime; this feature must not depend on them. Every guarantee gets a negative test."
 

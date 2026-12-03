@@ -40,7 +40,7 @@ description: "Task list for feature 019: Agents SDK runtime"
 
 ## Phase 7: Polish
 
-- [ ] T013 `make check`; `make images`; `make stack-test` for each stack test that runs a runtime, one at a time.
+- [x] T013 `make check`; `make images`; `make stack-test` for each stack test that runs a runtime, one at a time.
 
 ## Dependencies
 

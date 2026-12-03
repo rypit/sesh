@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Durable secret-store setup and secret rotation (issue #17, Operations; keep Infisical, constitution III, ADR 0007). Setup: `sesh up`'s Infisical bootstrap must survive a failure at any step — every value Infisical returns is saved the moment it is received, so a rerun resumes where it stopped instead of losing the one-time admin token; each step is idempotent; if the admin token is lost after bootstrap, `sesh up` says so plainly with the recovery path; `sesh doctor` checks the gateway can authenticate to the secret store. Rotation: `sesh secret rotate <NAME>` and `sesh secret list` (names, what uses each, when last rotated, never values) that rotate one secret end to end, apply it where it lives, restart only the services that read it and verify they come back; values that encrypt stored data are refused with an explanation, and `sesh up` never regenerates a missing one once data exists. A rotation that fails partway leaves the old value working or reports exactly which service needs attention; secrets.env is backed up before each change. No value is ever printed or logged. Operator works from mobile: sensible defaults, record assumptions, no clarification questions."
 

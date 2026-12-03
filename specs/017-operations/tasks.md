@@ -120,8 +120,8 @@ This comes first: backup and the doctor use the admin API.
   - `docs/architecture/solutions-architecture.md`: the admin listener, backup and restore, schema versions, the phone check;
   - `AGENTS.md`: `sesh backup` and `sesh restore`, the admin port, schema steps;
   - `README.md`: Operator mode and the roadmap.
-- [ ] T020 Tick the items 012–016 fixed in issue #17, naming the feature for each (with the user's go-ahead), and link 017's PR.
-- [ ] T021 `make check`, then open the PR. CI runs the stack tests.
+- [x] T020 Tick the items 012–016 fixed in issue #17, naming the feature for each (with the user's go-ahead), and link 017's PR.
+- [x] T021 `make check`, then open the PR. CI runs the stack tests.
 
 ## Dependencies
 

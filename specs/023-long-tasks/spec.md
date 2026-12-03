@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-01
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: User description: "Feature 023, long tasks (gap 4 of issue #68)": a person hands their agent an errand that takes longer than one reply, and it carries on while they are away. The gateway owns the task and is the only thing that resumes it. Its status is reported honestly, results and questions arrive in the person's chat, and each person has an Activity view of what their agents did and are waiting on. Clarified on 2026-12-01: the agent starts a task without asking, since a task has no more authority than the chat; "confirmed" means the service's own reply to the change said it took effect.
 

@@ -39,7 +39,7 @@ description: "Task list for feature 021: approvals that wait, and MCP elicitatio
 ## Phase 7: Polish
 
 - [x] T011 `docs/architecture/solutions-architecture.md` (the approval flow and MCP sections), `AGENTS.md` (one line), and close-out notes for #51 and #60 in the PR.
-- [ ] T012 `make check`; `make images`; `make stack-test STACK_TESTS=gateway_stack`, then `eval_stack`.
+- [x] T012 `make check`; `make images`; `make stack-test STACK_TESTS=gateway_stack`, then `eval_stack`.
 
 ## Dependencies
 
