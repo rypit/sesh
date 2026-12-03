@@ -325,10 +325,12 @@ async fn propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
     // The opening message, in the chat the person chose. The schedule
-    // stands even if Open WebUI can't be reached just now.
+    // stands even if Open WebUI can't be reached just now. The agent is
+    // named as the approval named it (specs/034 FR-015).
+    let shown = crate::approvals::display_name(&gw.agents, &s.agent);
     let opening = format!(
         "This schedule is approved.\n\n**Each time, {} is asked:**\n\n{}\n\n**Runs:** {}\n\n**Until:** {}",
-        s.agent,
+        crate::approvals::asker(shown.as_deref(), &s.agent),
         s.request,
         s.trigger.words(),
         local_time(gw, s.ends_at)

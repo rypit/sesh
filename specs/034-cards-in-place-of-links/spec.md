@@ -200,7 +200,8 @@ frame rule and the one base style, and no link.
 
 - **FR-015**: Wherever an approval names the agent to the person (its
   page and card, the standing rule's "only …", a schedule proposal's
-  "Run by" and "My main chat with …", the approval's notification) and
+  "Run by" and "My main chat with …", the approval's notification), a
+  schedule's opening message ("Each time, … is asked") and
   a long task's notification, the agent MUST be named by its display
   name (`Agent::shown()`, specs/024 FR-003), with the id in brackets
   where the id stood alone, escaped as text; the stored request, the

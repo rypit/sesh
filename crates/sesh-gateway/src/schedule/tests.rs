@@ -447,6 +447,12 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     assert!(t[0].1[1].starts_with("**sesh** · Ferry sailings\n\nThis schedule is approved."));
     assert!(t[0].1[1].contains("Tell me today's first three sailings."));
     assert!(t[0].1[1].contains("every day at 07:00"));
+    // Who is asked: as the approval named it (specs/034 FR-015).
+    assert!(
+        t[0].1[1].contains("**Each time, sesh (anabot) is asked:**"),
+        "{}",
+        t[0].1[1]
+    );
     assert!(w.webui.lock().unwrap().chats.values().all(|c| c.pinned));
     assert_eq!(
         threads(&w, "id-ben"),
