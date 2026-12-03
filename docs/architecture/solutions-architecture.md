@@ -500,7 +500,8 @@ Each store has one job:
   the profile except by forgetting it.
 - **Every save is shown**: the relay adds a note to a reply in which
   memories changed (a count and the agent's display name, no fact), as
-  an embed, which opens the person's memories card in its place. A
+  an embed: a small card whose button opens the person's memories card
+  in its place (ADR 0040). A
   scheduled run's and a long task's result carry the same note, counted
   from their steps.
 - **The person's card and page** (`pages/my_memories.rs`, ADR 0037):
@@ -767,6 +768,8 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   isn't from the calling agent's own executor (ADR 0017).
 - The approvals listener (`:7002`) is the phone's port: it serves only
   approval pages, cards, forms, the Google consent and the live view.
+  Every page it serves for a frame in the chat is a card with one look,
+  from one module (`pages/card.rs`), and holds no link (ADR 0040).
   The admin API (`/admin/*`) is only on the admin listener (`:7005`),
   which Compose publishes on the host's loopback alone, so a phone on
   the tailnet can't reach it (ADR 0024).

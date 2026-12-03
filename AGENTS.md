@@ -200,13 +200,22 @@ a page in `pages::framed_page` names the install's Open WebUI addresses
 `approvals_base_url`), and every other page refuses every frame. A new
 framed page is added to `framed_page` and its test; never set
 `frame-ancestors` or `X-Frame-Options` in a page.
+Every framed page is a card (feature 034, ADR 0040): `pages/card.rs` is
+the one place for a card's look (`card::STYLE`: the frame rule, the base
+style and the buttons; `card::shell` and `card::page`), and a card adds
+only its own rules after it. A plain `button` is the main action, `.alt`
+secondary, `.sm` small, and `.danger`, then `.sure-go` on a second tap in
+place, a thing that can't be undone. `every_frame_in_the_chat_is_a_card`
+fetches every prefix `framed_page` accepts and fails on a missing style,
+a second frame rule or a link.
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
 a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
 and that page (`pages::CARD_SECS`). Only the relay adds it
 (`relay::memory_embed`): when the agent called `memory.show()`, a read
 that returns nothing about the memories and works only in the owner's
-chat turn, or from the note under a reply. A change on the card is
+chat turn, or from the note under a reply, a small card whose button
+puts the memory card in its place. A change on the card is
 audited first, with the id and never the text. Who changed a memory,
 when and where is in `memory_changes` (schema 9), written only through
 `memory::Store::record` with a `Source` the gateway derives, never from
