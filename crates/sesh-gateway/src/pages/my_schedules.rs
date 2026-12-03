@@ -293,7 +293,7 @@ pub(super) fn task_actions(t: &crate::task::store::LongTask) -> Vec<(&'static st
 pub(super) async fn task_steps(gw: &Gateway, t: &crate::task::store::LongTask) -> (String, String) {
     use crate::task::store::Of;
     let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
-    let (headline, _) = crate::task::status(&steps);
+    let headline = crate::task::status_line(t.state, &steps);
     (escape(&headline), steps.iter().map(step_html).collect())
 }
 
@@ -724,7 +724,7 @@ mod tests {
             "Cancelled by the operator",
             "Stopped at its limit",
         ] {
-            for headline in ["Finished, nothing was changed", "Prepared", "Submitted"] {
+            for headline in ["Nothing was changed", "Prepared", "Submitted"] {
                 assert_eq!(said(state, headline), format!("{state}. {headline}"));
             }
         }

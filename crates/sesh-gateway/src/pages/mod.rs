@@ -1313,6 +1313,203 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_task_that_did_not_finish_never_says_finished() {
+        // specs/034 follow-up: every task state against what its steps
+        // changed, on the page and on the card's focused task. The status
+        // line comes from the steps alone (FR-019); the state's words say
+        // how it ended, and only a finished task says "Finished".
+        use crate::task::store::{LongTask, State as T, Step};
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        fn change(id: &str, outcome: &str, confirmed: bool) -> Step {
+            Step {
+                long_task: Some(id.into()),
+                connector: "testgate".into(),
+                method: "act".into(),
+                effect: "change".into(),
+                outcome: outcome.into(),
+                confirmed,
+                digest: "testgate.act".into(),
+                ..Default::default()
+            }
+        }
+        fn read(id: &str) -> Step {
+            Step {
+                long_task: Some(id.into()),
+                connector: "search".into(),
+                method: "web".into(),
+                effect: "read".into(),
+                outcome: "ok".into(),
+                ..Default::default()
+            }
+        }
+        // What the steps came to: nothing (a read, and a change refused),
+        // a change waiting for the person, and a change made.
+        fn nothing(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "denied", false)]
+        }
+        fn waits(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "pending", false)]
+        }
+        fn made(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "approved", true)]
+        }
+        type Steps = fn(&str) -> Vec<Step>;
+        const WAIT: &str = "…Decide on the card in the chat, or from the notification";
+        // (state, ended by, its steps, the line as shown); a line that
+        // starts with "…" is the end of one that starts with a time.
+        let table: Vec<(T, &str, Steps, String)> = vec![
+            (
+                T::Done,
+                "agent",
+                nothing,
+                "Finished, nothing was changed".into(),
+            ),
+            (T::Done, "agent", waits, "Finished. Prepared".into()),
+            (T::Done, "agent", made, "Finished. Confirmed".into()),
+            (
+                T::Failed,
+                "agent_gone",
+                nothing,
+                "Stopped: it failed. Nothing was changed".into(),
+            ),
+            (
+                T::Failed,
+                "agent_gone",
+                waits,
+                "Stopped: it failed. Nothing was changed".into(),
+            ),
+            (
+                T::Failed,
+                "agent_gone",
+                made,
+                "Stopped: it failed. Confirmed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                nothing,
+                "Cancelled by you. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                waits,
+                "Cancelled by you. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                made,
+                "Cancelled by you. Confirmed".into(),
+            ),
+            (
+                T::Cancelled,
+                "operator",
+                nothing,
+                "Cancelled by the operator. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "operator",
+                made,
+                "Cancelled by the operator. Confirmed".into(),
+            ),
+            (
+                T::Expired,
+                "deadline",
+                nothing,
+                "Stopped at its limit. Nothing was changed".into(),
+            ),
+            (
+                T::Expired,
+                "deadline",
+                made,
+                "Stopped at its limit. Confirmed".into(),
+            ),
+            (
+                T::Waiting,
+                "",
+                nothing,
+                format!("{WAIT}. Nothing has been changed yet"),
+            ),
+            (T::Waiting, "", waits, format!("{WAIT}. Prepared")),
+            (T::Waiting, "", made, format!("{WAIT}. Confirmed")),
+            (
+                T::Due,
+                "",
+                nothing,
+                "In progress. Nothing has been changed yet".into(),
+            ),
+            (T::Due, "", waits, "In progress. Prepared".into()),
+            (T::Due, "", made, "In progress. Confirmed".into()),
+        ];
+        for (i, (state, by, steps, _)) in table.iter().enumerate() {
+            let id = format!("t-k{i}");
+            let mut t = LongTask::new(&id, "ana", "alice", "", &format!("K{i}"), "Do it.", now, 24);
+            gw.tasks.insert(&t, 100).await.unwrap();
+            if matches!(state, T::Waiting | T::Done) {
+                t.state = T::Running;
+                gw.tasks.save(&t, T::Due).await.unwrap();
+            }
+            let from = t.state;
+            if *state == T::Waiting {
+                t.wait("approval", "ap-1", now);
+            } else if !state.live() {
+                t.end(*state, by, now);
+            }
+            gw.tasks.save(&t, from).await.unwrap();
+            for mut s in steps(&id) {
+                s.at = now;
+                gw.tasks.add_step(&s).await.unwrap();
+            }
+        }
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+        let html = |path: String, mut body: Value| {
+            body["secret"] = json!(secret);
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let v: Value = r.await.unwrap().json().await.unwrap();
+                v["html"].as_str().unwrap_or_default().to_string()
+            }
+        };
+        // The text after `open` (itself after `from`), up to its `</p>`.
+        let between = |h: &str, from: &str, open: &str| -> String {
+            let at = h.find(from).unwrap_or_else(|| panic!("{from} in {h}")) + from.len();
+            let rest = &h[at..];
+            let rest = &rest[rest.find(open).unwrap() + open.len()..];
+            rest[..rest.find("</p>").unwrap()].to_string()
+        };
+        let agrees = |got: &str, want: &str| match want.strip_prefix('…') {
+            Some(end) => got.starts_with("Waiting for your approval since ") && got.ends_with(end),
+            None => got == want,
+        };
+        let page = html(format!("/schedules/{g}/state"), json!({})).await;
+        for (i, (state, by, _, want)) in table.iter().enumerate() {
+            let want = format!("{want}.");
+            let on_page = between(&page, &format!("<section><h3>K{i}</h3>"), "</div><p>");
+            assert!(
+                agrees(&on_page, &want),
+                "page, {state:?} by {by:?}: {on_page:?}, not {want:?}"
+            );
+            let focus = json!({"task": format!("t-k{i}")});
+            let card = html(format!("/schedules-card/{g}/state"), focus).await;
+            let on_card = between(&card, &format!("<h1 dir=auto>K{i}</h1>"), "<p class=note>");
+            assert!(
+                agrees(&on_card, &want),
+                "card, {state:?} by {by:?}: {on_card:?}, not {want:?}"
+            );
+            if *state != T::Done {
+                for said in [&on_page, &on_card] {
+                    assert!(!said.contains("Finished"), "{state:?}: {said}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn the_schedules_card_with_nothing_says_whom_to_ask() {
         // specs/034 Edge Cases: the agent by the name the person knows,
         // or "your agent" when there isn't just one.

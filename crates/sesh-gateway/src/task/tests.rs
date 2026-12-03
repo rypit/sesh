@@ -548,6 +548,86 @@ fn the_status_line_comes_from_the_gateways_record_alone() {
     );
 }
 
+#[test]
+fn a_result_says_finished_only_for_a_task_that_finished() {
+    // specs/034 follow-up: how it ended against what its steps changed,
+    // as the result is posted in the chat. A finished task's line is as
+    // before; a stopped one never says "Finished".
+    let t =
+        super::store::LongTask::new("t-1", "ana", "alice", "", "Crossings", "Do it.", now(), 24);
+    let read = step("search", "web", "read", "ok", false);
+    let nothing = vec![
+        read.clone(),
+        step("mail", "send", "change", "denied", false),
+    ];
+    let waits = vec![
+        read.clone(),
+        step("testgate", "act", "change", "pending", false),
+    ];
+    let made = vec![
+        read.clone(),
+        step("testgate", "act", "change", "approved", true),
+    ];
+    let reads = vec![read.clone()];
+    let head = "**Crossings** · background task · ";
+    let no = "Not made: mail.send (you said no)";
+    let wait = "Waiting for you: testgate.act";
+    let yes = "Changes made: testgate.act (confirmed)";
+    let failed = Some("it failed 2 times in a row");
+    let cancelled = Some("you cancelled it");
+    let table: Vec<(Option<&str>, &Vec<super::store::Step>, String)> = vec![
+        (
+            None,
+            &nothing,
+            format!("{head}Finished, nothing was changed\n\n{no}"),
+        ),
+        (None, &waits, format!("{head}Prepared\n\n{wait}")),
+        (None, &made, format!("{head}Confirmed\n\n{yes}")),
+        (
+            failed,
+            &nothing,
+            format!("{head}Stopped: it failed 2 times in a row\n\nNothing was changed.\n{no}"),
+        ),
+        (
+            failed,
+            &waits,
+            format!("{head}Stopped: it failed 2 times in a row\n\nNothing was changed.\n{wait}"),
+        ),
+        (
+            failed,
+            &made,
+            format!("{head}Stopped: it failed 2 times in a row\n\n{yes}"),
+        ),
+        (
+            cancelled,
+            &nothing,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed.\n{no}"),
+        ),
+        (
+            cancelled,
+            &waits,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed.\n{wait}"),
+        ),
+        (
+            cancelled,
+            &made,
+            format!("{head}Stopped: you cancelled it\n\n{yes}"),
+        ),
+        (
+            cancelled,
+            &reads,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed."),
+        ),
+    ];
+    for (stopped, steps, want) in table {
+        let got = super::result_text(&t, steps, stopped, "");
+        assert_eq!(got, want, "{stopped:?}");
+        if stopped.is_some() {
+            assert!(!got.contains("Finished"), "{got}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_reply_that_claims_a_change_the_gateway_never_ran_changes_no_status() {
     // US3 scenario 3.

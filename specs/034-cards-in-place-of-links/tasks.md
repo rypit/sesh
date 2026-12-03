@@ -46,6 +46,8 @@ description: "Task list for feature 034: cards in place of links"
 
 - [x] T019 Tests first, then FR-015: an approval names the agent as its person knows it. `approvals::display_name` (the one reader of `Agent::shown()` for approvals, in `SHOWN_READERS` in place of `pages/approve.rs`) and `approvals::asker` ("max (house)"); the page and the card's heading and standing "only …" (`pages/approve.rs`), the notification (`Ask::shown`, `calls.rs`), `schedule.propose`'s "Run by" and main-chat choice (`connectors/schedule.rs`) and a long task's notification (`notify::task`). Tests: `the_page_the_card_and_the_push_name_the_agent_by_its_display_name`, `the_notification_names_the_agent_as_its_person_knows_it`, `the_display_name_is_read_from_the_agents_file`, and the schedule and task tests' expectations; `secrets_stack`'s notification text. specs/024's contract lists the places.
 
+- [x] T020 Tests first (`a_task_that_did_not_finish_never_says_finished` in `pages/mod.rs`, `a_result_says_finished_only_for_a_task_that_finished` in `task/tests.rs`: every state against nothing changed, a change waiting and a change made, on the page, the card and the result in the chat), then `task::status_line`: a task that failed, was cancelled or stopped says "Nothing was changed" or what it changed, never "Finished, nothing was changed"; one still going says "Nothing has been changed yet"; a stopped result says "Nothing was changed." also above what wasn't made. A finished task's lines are unchanged.
+
 ## Dependencies
 
 T001 → part A (T002 → T003 → T004, T005, T006) → part C (T007) → part B (T008 → T009 → T010 → T011 → T012) → part D (T013 → T014) → T015, T016 → T017 → T018.

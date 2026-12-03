@@ -124,6 +124,12 @@ frame rule and the one base style, and no link.
   (`/task-login/…`), as today.
 - **The note's counts and name in the address**: shown, never trusted:
   bounded, cleaned and escaped, as today.
+- **A task that didn't finish**: only a finished task's status line says
+  "Finished". One that failed, was cancelled or stopped at its limit
+  says so and then "Nothing was changed" or what it changed ("Stopped:
+  it failed. Nothing was changed."); one still going says "Nothing has
+  been changed yet" or what it changed; on the page, the card and its
+  result in the chat, from its steps alone.
 
 ## Requirements *(mandatory)*
 
