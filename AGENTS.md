@@ -211,7 +211,16 @@ a second frame rule or a link. Open WebUI's page shows only the list of
 a message's latest `embeds` event, so every event the relay sends
 carries all of the reply's cards so far, in order (`relay::Frames`,
 `replace` from the second card); never send a card in an `embeds`
-event of its own beside `Frames`.
+event of its own beside `Frames`. The text with a card is the
+gateway's (feature 034 FR-019): `relay::lines::LINES` gives each kind
+of card one fixed line, or none where the card says it all, which
+`Frames` writes into the reply as `*sesh: …*` before its end, in the
+cards' order and once; a new kind of card gets a row, and no line holds
+an agent's text, a link (Google's consent line aside) or "below". What
+a call that puts up a card tells the agent (`lines::SHOWN` from the
+show methods, `task.start`'s note, `approval_pending`'s `waiting`, a
+credential card's `next`) says the person was told, and not to
+describe, link to or repeat the card.
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
 a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
@@ -313,7 +322,8 @@ one-time form lasting `credential_card::CARD_SECS`, and stored only by
 `approve::fill`, which audits first and never a value. Google's card
 (`/google-card/{id}`) types and opens nothing: a tab opened from a card
 is sandboxed, so the relay writes the gateway's own "Connect Google"
-line with the consent link into the reply (`relay::connect_line`) and
+line with the consent link into the reply (its row in
+`relay::lines::LINES`) and
 removes every consent link from what an agent is sent
 (`relay::strip_consent_links`). `site_logins` (schema 10, only through
 `browser/logins.rs`) says which sites have a stored login, never a
