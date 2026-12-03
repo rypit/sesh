@@ -95,7 +95,7 @@ pub(crate) fn secrets_stack() {
         n[0]["title"]
             .as_str()
             .unwrap()
-            .contains("alice wants to run testgate.act"),
+            .contains("Approve: sesh wants to run testgate.act"),
         "{}",
         n[0]
     );
@@ -160,7 +160,7 @@ pub(crate) fn secrets_stack() {
     let last = stack.notifications().last().unwrap().clone();
     let msg = last["message"].as_str().unwrap().to_string();
     assert_eq!(
-        msg, "Agent alice wants to run testgate.act. Tap to review.",
+        msg, "sesh (alice) wants to run testgate.act. Tap to review.",
         "ADR 0016"
     );
     let (page, _) = last["actions"][0]["url"]
@@ -887,7 +887,7 @@ pub(crate) fn google_docs_stack() {
         retry(|| stack
             .notifications()
             .iter()
-            .any(|m| m["title"].as_str().unwrap_or("").contains("house"))),
+            .any(|m| m["message"].as_str().unwrap_or("").contains("house"))),
         "sam is asked"
     );
     for (user, key, topic) in [
@@ -898,7 +898,7 @@ pub(crate) fn google_docs_stack() {
             !stack
                 .notifications_as(user, key, topic)
                 .iter()
-                .any(|m| m["title"].as_str().unwrap_or("").contains("house")),
+                .any(|m| m["message"].as_str().unwrap_or("").contains("house")),
             "{user} saw sam's approval"
         );
     }

@@ -73,6 +73,19 @@ async fn a_task_starts_only_in_its_owners_chat_turn_and_asks_nobody() {
         .await
         .unwrap();
     assert_eq!(r["state"], "due", "{r}");
+    // specs/034 FR-020: the card tells the person; the agent isn't asked
+    // to, nor to describe the card, and a short reply is enough.
+    let note = r["note"].as_str().unwrap();
+    assert!(
+        note.contains("The card on your reply")
+            && note.contains("Don't describe")
+            && note.contains("a short reply is enough"),
+        "{note}"
+    );
+    assert!(
+        !note.contains("Tell your owner") && !note.contains("own words"),
+        "{note}"
+    );
     let t =
         w.gw.tasks
             .get("ana", r["id"].as_str().unwrap())
@@ -349,11 +362,29 @@ async fn a_task_is_worked_in_pieces_and_its_result_is_posted_where_it_started() 
         posted.last().unwrap(),
         "**Crossings** · background task · Finished, nothing was changed\n\nCheapest: Nordline, 240 kr."
     );
+    // Under it, the schedules card showing this task first (specs/034).
+    let card = {
+        let s = w.webui.lock().unwrap();
+        let c = &s.chats[&chat];
+        c.messages[c.current.as_ref().unwrap()]["embeds"][0]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(
+        card.contains("/schedules-card/") && card.contains(&format!("?t={id}#")),
+        "{card}"
+    );
     // The notification: who and where, nothing of the errand.
     let n = w.gw.notifier.sent().last().unwrap().clone();
     assert_eq!(
         (n.topic.as_str(), n.title.as_str()),
         ("ana-topic", "Your agent finished a task")
+    );
+    // The agent as ana knows it, then its id, as an approval names it.
+    assert_eq!(
+        n.message,
+        "sesh (anabot) finished a background task. Tap to read."
     );
     assert!(n.link.ends_with(&format!("/c/{chat}")), "{}", n.link);
     let said = format!("{} {}", n.title, n.message);
@@ -460,6 +491,75 @@ async fn a_task_always_ends_at_its_limits_or_after_failures() {
 }
 
 #[tokio::test]
+async fn a_tasks_result_takes_its_card_from_right_above_and_no_other() {
+    // specs/034 FR-017.
+    let w = world().await;
+    let (id, chat) = started(&w).await;
+    w.runtime.lock().unwrap().reply = "Cheapest: Nordline, 240 kr.".into();
+    let _ = checkpoint_first(&w, 0);
+    let key = w.gw.keys.chat("ana").unwrap();
+    let above = |text: &str, card: String| crate::webui_chats::Post {
+        content: text.into(),
+        model: "anabot".into(),
+        embeds: vec!["http://127.0.0.1:7002/card/c1#x".into(), card],
+        files: vec![],
+        moves: None,
+    };
+    // The "task started" reply's card has no focus; then a message of
+    // the gateway's that carries this task's card, right above.
+    w.gw.webui
+        .add(
+            &key,
+            &chat,
+            &above(
+                "started",
+                "http://127.0.0.1:7002/schedules-card/gA#x".into(),
+            ),
+            now(),
+        )
+        .await
+        .unwrap();
+    w.gw.webui
+        .add(
+            &key,
+            &chat,
+            &above(
+                "waiting",
+                format!("http://127.0.0.1:7002/schedules-card/gB?t={id}#x"),
+            ),
+            now(),
+        )
+        .await
+        .unwrap();
+    let out = tick(&w.gw, now()).await;
+    assert_eq!(out.posted, 1, "{out:?}");
+    let s = w.webui.lock().unwrap();
+    let c = &s.chats[&chat];
+    let embeds = |text: &str| {
+        c.messages
+            .values()
+            .find(|m| m["content"] == text)
+            .map(|m| m["embeds"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        embeds("waiting"),
+        json!(["http://127.0.0.1:7002/card/c1#x"]),
+        "moved to the result"
+    );
+    assert_eq!(
+        embeds("started").as_array().unwrap().len(),
+        2,
+        "not this task's"
+    );
+    let result = &c.messages[c.current.as_ref().unwrap()]["embeds"];
+    assert!(
+        result[0].as_str().unwrap().contains(&format!("?t={id}#")),
+        "{result}"
+    );
+}
+
+#[tokio::test]
 async fn a_task_whose_agent_is_gone_ends_and_says_so() {
     let w = world().await;
     let t = super::store::LongTask::new("t-ghost", "ana", "ghost", "", "Old", "Do it.", now(), 24);
@@ -531,6 +631,86 @@ fn the_status_line_comes_from_the_gateways_record_alone() {
             ]
         )
     );
+}
+
+#[test]
+fn a_result_says_finished_only_for_a_task_that_finished() {
+    // specs/034 follow-up: how it ended against what its steps changed,
+    // as the result is posted in the chat. A finished task's line is as
+    // before; a stopped one never says "Finished".
+    let t =
+        super::store::LongTask::new("t-1", "ana", "alice", "", "Crossings", "Do it.", now(), 24);
+    let read = step("search", "web", "read", "ok", false);
+    let nothing = vec![
+        read.clone(),
+        step("mail", "send", "change", "denied", false),
+    ];
+    let waits = vec![
+        read.clone(),
+        step("testgate", "act", "change", "pending", false),
+    ];
+    let made = vec![
+        read.clone(),
+        step("testgate", "act", "change", "approved", true),
+    ];
+    let reads = vec![read.clone()];
+    let head = "**Crossings** · background task · ";
+    let no = "Not made: mail.send (you said no)";
+    let wait = "Waiting for you: testgate.act";
+    let yes = "Changes made: testgate.act (confirmed)";
+    let failed = Some("it failed 2 times in a row");
+    let cancelled = Some("you cancelled it");
+    let table: Vec<(Option<&str>, &Vec<super::store::Step>, String)> = vec![
+        (
+            None,
+            &nothing,
+            format!("{head}Finished, nothing was changed\n\n{no}"),
+        ),
+        (None, &waits, format!("{head}Prepared\n\n{wait}")),
+        (None, &made, format!("{head}Confirmed\n\n{yes}")),
+        (
+            failed,
+            &nothing,
+            format!("{head}Stopped: it failed 2 times in a row\n\nNothing was changed.\n{no}"),
+        ),
+        (
+            failed,
+            &waits,
+            format!("{head}Stopped: it failed 2 times in a row\n\nNothing was changed.\n{wait}"),
+        ),
+        (
+            failed,
+            &made,
+            format!("{head}Stopped: it failed 2 times in a row\n\n{yes}"),
+        ),
+        (
+            cancelled,
+            &nothing,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed.\n{no}"),
+        ),
+        (
+            cancelled,
+            &waits,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed.\n{wait}"),
+        ),
+        (
+            cancelled,
+            &made,
+            format!("{head}Stopped: you cancelled it\n\n{yes}"),
+        ),
+        (
+            cancelled,
+            &reads,
+            format!("{head}Stopped: you cancelled it\n\nNothing was changed."),
+        ),
+    ];
+    for (stopped, steps, want) in table {
+        let got = super::result_text(&t, steps, stopped, "");
+        assert_eq!(got, want, "{stopped:?}");
+        if stopped.is_some() {
+            assert!(!got.contains("Finished"), "{got}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1040,6 +1220,10 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     );
     let n = w.gw.notifier.sent().last().unwrap().clone();
     assert_eq!(n.title, "Your agent needs you");
+    assert_eq!(
+        n.message,
+        "A background task by sesh (anabot) is waiting for you. Tap to see."
+    );
     assert!(
         !format!("{} {}", n.title, n.message).contains("bank"),
         "{n:?}"

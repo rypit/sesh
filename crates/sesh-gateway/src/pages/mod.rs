@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod admin;
 mod approve;
+pub(crate) mod card;
 mod credential_card;
 mod credentials;
 mod feeds;
@@ -33,6 +34,7 @@ mod my_memories;
 mod my_schedules;
 mod policy;
 mod schedules;
+mod schedules_card;
 mod search;
 mod status;
 mod tasks;
@@ -56,6 +58,8 @@ use my_memories::{memories_act, memories_card, memories_note, memories_page, mem
 use my_schedules::*;
 use policy::*;
 use schedules::*;
+pub use schedules_card::{Focus, schedules_card, task_login_card};
+use schedules_card::{schedules_card_page, schedules_card_state};
 use search::*;
 use status::*;
 use tasks::*;
@@ -102,14 +106,25 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/google-card/{id}", get(google_card_page))
         .route("/google-card/{id}/state", post(google_card_state))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/034: a person's schedules and tasks, as a card in the chat
+    // (a sandboxed frame, as above). `/frame/` is the address the frames
+    // already in people's chats hold. Its changes go through the page's
+    // own handlers.
+    let schedules = Router::new()
+        .route("/frame/{grant}", get(schedules_card_page))
+        .route("/schedules-card/{grant}", get(schedules_card_page))
+        .route("/schedules-card/{grant}/state", post(schedules_card_state))
+        .route("/schedules-card/{grant}/act", post(schedules_person_act))
+        .route("/schedules-card/{grant}/settings", post(schedules_settings))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
         .merge(memories)
         .merge(credentials)
+        .merge(schedules)
         .route("/status/{id}", get(status_page))
-        // specs/022: a person's own schedules, opened from their chat.
-        .route("/frame/{grant}", get(schedules_frame))
+        // specs/022: a person's own schedules page.
         .route("/schedules/{grant}", get(schedules_page))
         .route("/schedules/{grant}/state", post(schedules_state))
         .route("/schedules/{grant}/act", post(schedules_person_act))
@@ -135,29 +150,29 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .with_state(gw)
 }
 
-/// The pages the chat shows in a frame (specs/031 FR-003): the approval
-/// card, the small frames under the gateway's posts, a task's login
-/// card and the live browser view. Everything else on this listener is
-/// a page of its own.
+/// The pages the chat shows in a frame (specs/031 FR-003): each is a
+/// card (specs/034, `every_frame_in_the_chat_is_a_card`). Everything
+/// else on this listener is a page of its own. Here, those whose address
+/// is the prefix and one segment more.
+pub(crate) const FRAMED_CARDS: &[&str] = &[
+    "/live/",
+    "/memory-card/",
+    "/credential-card/",
+    "/google-card/",
+    "/logins-card/",
+    "/schedules-card/",
+];
+
+/// The framed pages whose address starts with the prefix: the approval
+/// card, the schedules card at the address older messages hold, the
+/// memory note under a reply, and a task's login card.
+pub(crate) const FRAMED_TREES: &[&str] = &["/card/", "/frame/", "/note/", "/task-login/"];
+
 pub(crate) fn framed_page(path: &str) -> bool {
-    let live_view = path
-        .strip_prefix("/live/")
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    live_view
-        || [
-            "/memory-card/",
-            "/credential-card/",
-            "/google-card/",
-            "/logins-card/",
-        ]
-        .iter()
-        .any(|p| {
-            path.strip_prefix(p)
-                .is_some_and(|g| !g.is_empty() && !g.contains('/'))
-        })
-        || ["/card/", "/frame/", "/note/", "/task-login/"]
-            .iter()
-            .any(|p| path.starts_with(p))
+    FRAMED_CARDS.iter().any(|p| {
+        path.strip_prefix(p)
+            .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+    }) || FRAMED_TREES.iter().any(|p| path.starts_with(p))
 }
 
 /// Says, on every page of this listener, who may show it in a frame: a
@@ -415,10 +430,11 @@ fn strict_page(title: &str, body: &str) -> Response {
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}</style>\
+@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}{buttons}</style>\
 {body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
         t = escape(title),
         css = crate::approvals::render::CSS,
+        buttons = crate::approvals::render::PAGE_BUTTONS,
     );
     let csp = format!(
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -909,6 +925,624 @@ mod tests {
         assert!(!facts[0].profile);
     }
 
+    /// A gateway where ana's one agent is shown as "Max" and ben has one
+    /// of his own, with schedules and tasks for both (specs/034).
+    async fn schedules_world() -> Arc<Gateway> {
+        let settings = GatewaySettings {
+            webui_origins: vec!["https://chat.example.net".into()],
+            ..Default::default()
+        };
+        let mut g = gateway(Audit::memory(), settings);
+        let agent = |name: &str, owner: &str, shown: Option<&str>| sesh_core::Agent {
+            owner: owner.into(),
+            name: name.into(),
+            token_sha256: sesh_core::token_hash(&format!("tok-{name}")),
+            connectors: vec!["schedule".into()],
+            runtime: None,
+            display_name: shown.map(String::from),
+            persona: None,
+        };
+        g.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![
+                agent("alice", "ana", Some("Max")),
+                agent("benbot", "ben", None),
+                agent("cybot", "cy", Some("Juno")),
+            ],
+        });
+        let gw = Arc::new(g);
+        let sched = |owner: &str, id: &str, agent: &str, name: &str, request: &str| {
+            let mut s = crate::schedule::store::tests::sample(owner, id);
+            (s.agent, s.name, s.request) = (agent.into(), name.into(), request.into());
+            s
+        };
+        let now = approvals::now();
+        let mut weekly = sched(
+            "ana",
+            "s-weekly",
+            "alice",
+            "<b>Weekly</b> brief",
+            "Sum up my <script>week</script> & mail",
+        );
+        weekly.ends_at = now + 60 * 86_400;
+        let mut tides = sched("ana", "s-tides", "alice", "Tides", "The tides.");
+        tides.ends_at = now + 3 * 86_400;
+        let bens = sched("ben", "s-bens", "benbot", "Ben's ferries", "Ben's request");
+        for s in [&weekly, &tides, &bens] {
+            gw.schedules.insert(s, 20).await.unwrap();
+        }
+        gw.schedules
+            .change(
+                "ana",
+                "s-tides",
+                crate::schedule::store::Change::Pause(crate::schedule::store::PausedWhy::Person),
+            )
+            .await
+            .unwrap();
+        let task = |owner: &str, id: &str, agent: &str, title: &str| {
+            crate::task::store::LongTask::new(
+                id,
+                owner,
+                agent,
+                "",
+                title,
+                "Compare <i>them</i>.",
+                now,
+                24,
+            )
+        };
+        gw.tasks
+            .insert(&task("ana", "t-cross", "alice", "<i>Crossings</i>"), 5)
+            .await
+            .unwrap();
+        let mut done = task("ana", "t-done", "alice", "Old errand");
+        gw.tasks.insert(&done, 5).await.unwrap();
+        {
+            use crate::task::store::State as T;
+            done.state = T::Running;
+            gw.tasks.save(&done, T::Due).await.unwrap();
+            done.end(T::Done, "agent", now);
+            gw.tasks.save(&done, T::Running).await.unwrap();
+        }
+        gw.tasks
+            .insert(&task("ben", "t-bens", "benbot", "Ben's errand"), 5)
+            .await
+            .unwrap();
+        gw.tasks
+            .add_step(&crate::task::store::Step {
+                long_task: Some("t-cross".into()),
+                connector: "search".into(),
+                method: "web".into(),
+                effect: "read".into(),
+                outcome: "ok".into(),
+                summary: "<b>Nordline</b> 240 kr".into(),
+                at: now,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        gw
+    }
+
+    #[tokio::test]
+    async fn the_schedules_card_shows_and_changes_only_the_persons_own() {
+        // specs/034 US1; FR-004 to FR-010.
+        use crate::schedule::store::{Page, State as Sched};
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: String, mut body: Value| {
+            if body.get("secret").is_none() {
+                body["secret"] = json!(secret);
+            }
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let r = r.await.unwrap();
+                (
+                    r.status().as_u16(),
+                    r.json::<Value>().await.unwrap_or(Value::Null),
+                )
+            }
+        };
+        let state = |focus: Value| post(format!("/schedules-card/{g}/state"), focus);
+        let html = |v: &Value| v["html"].as_str().unwrap_or_default().to_string();
+
+        // The card is a page for a frame, and holds nothing itself. The
+        // old frame's address serves the same card (FR-004).
+        for path in [format!("/schedules-card/{g}"), format!("/frame/{g}")] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            let csp = r.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!(
+                csp.ends_with("frame-ancestors https://chat.example.net"),
+                "{path}: {csp}"
+            );
+            let page = r.text().await.unwrap();
+            assert!(page.contains(card::STYLE), "{path}: {page}");
+            assert!(
+                page.contains("<title>Schedules and tasks</title>"),
+                "{page}"
+            );
+            assert!(
+                !page.contains("Weekly") && !page.contains(&secret),
+                "{page}"
+            );
+            assert!(!page.to_ascii_lowercase().contains("<a "), "{page}");
+            // It tells the chat its height, also when a section opens or
+            // closes, and listens to nothing the chat sends (FR-010).
+            assert!(page.contains("iframe:height") && page.contains("\"toggle\""));
+            assert!(!page.contains("\"message\"") && !page.contains("onmessage"));
+        }
+        // Its calls come from a frame with no origin of its own.
+        let ask = http
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("{url}/schedules-card/{g}/act"),
+            )
+            .header("origin", "null")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ask.status(), 204);
+        assert_eq!(ask.headers()["access-control-allow-origin"], "null");
+        // So a task's login card asks there too, not at the page's.
+        let login = http
+            .get(format!("{url}/task-login/{g}/t-cross"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            login.contains(r#"post("/schedules-card/" + grant + "/act""#),
+            "{login}"
+        );
+
+        // No focus: everything of hers, nothing of ben's (FR-007).
+        let (s, v) = state(json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        let all = html(&v);
+        assert!(
+            all.contains("<p class=who>Schedules and tasks</p>"),
+            "{all}"
+        );
+        assert!(all.contains("<h1>Your schedules and tasks</h1>"), "{all}");
+        assert!(all.contains("<h2>Schedules (2)</h2>") && all.contains("<h2>Tasks (2)</h2>"));
+        for theirs in ["Ben", "s-bens", "t-bens"] {
+            assert!(!all.contains(theirs), "{theirs}: {all}");
+        }
+        // What an agent or a person wrote is text, set apart (FR-008).
+        assert!(
+            all.contains("<bdi>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
+                && all.contains("<bdi>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
+                && !all.contains("<b>Weekly")
+                && !all.contains("<i>Crossings"),
+            "{all}"
+        );
+        // The buttons the page offers, small; a cancel takes a second tap.
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=pause data-id=\"s-weekly\">Pause</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=resume data-id=\"s-tides\">Resume</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "<button class='sm alt' data-act=extend data-id=\"s-tides\">Extend</button>"
+            ),
+            "{all}"
+        );
+        assert!(
+            !all.contains("data-act=extend data-id=\"s-weekly\""),
+            "not in its last week"
+        );
+        assert!(
+            all.contains("<button class='sm danger' data-ask>Cancel</button>"),
+            "{all}"
+        );
+        assert!(all.contains("<button class='sm sure-go' data-act=cancel data-id=\"s-weekly\">Cancel it</button><button class='sm alt' data-keep>Keep</button>"), "{all}");
+        assert!(
+            all.contains("data-act=cancel_task data-id=\"t-cross\">Cancel it</button>"),
+            "{all}"
+        );
+        assert!(
+            all.contains("data-act=delete_task data-id=\"t-done\">Delete it</button>"),
+            "{all}"
+        );
+        assert!(all.contains("<button class='sm danger' data-ask>Delete this record</button>"));
+        // Activity and the notification settings, folded.
+        assert!(
+            all.contains("<summary>Activity</summary>")
+                && all.contains("search.web: ok — &lt;b&gt;Nordline&lt;/b&gt; 240 kr"),
+            "{all}"
+        );
+        assert!(all.contains("<summary>Notifications</summary>") && all.contains("id=daily_max"));
+        assert!(!all.contains("<a ") && !all.contains("<script"), "{all}");
+
+        // A schedule first: its name, its state and its details (FR-011).
+        let (_, v) = state(json!({"schedule": "s-weekly"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<h1 dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</h1>"),
+            "{one}"
+        );
+        assert!(one.contains("Next run: "), "{one}");
+        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=req dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</div>"), "{one}");
+        assert!(
+            one.contains("Asked of <bdi>Max</bdi>"),
+            "the display name: {one}"
+        );
+        assert!(
+            one.contains("data-act=loud_on data-id=\"s-weekly\""),
+            "{one}"
+        );
+        assert!(
+            one.contains("<h2>Other schedules (1)</h2>") && one.contains("<h2>Tasks (2)</h2>"),
+            "{one}"
+        );
+        // A task first.
+        let (_, v) = state(json!({"task": "t-cross"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<h1 dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</h1>"),
+            "{one}"
+        );
+        assert!(
+            one.contains("<h2>Schedules (2)</h2>") && one.contains("<h2>Other tasks (1)</h2>"),
+            "{one}"
+        );
+        // A finished task says so once, on the card and on the page.
+        let (_, v) = state(json!({"task": "t-done"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<p class=note>Finished, nothing was changed.</p>"),
+            "{one}"
+        );
+        let (_, v) = post(format!("/schedules/{g}/state"), json!({})).await;
+        for h in [one.as_str(), all.as_str(), html(&v).as_str()] {
+            assert!(!h.contains("Finished. Finished"), "said twice: {h}");
+        }
+        // Ben's ids are no focus: her own card, nothing of his.
+        for focus in [
+            json!({"schedule": "s-bens"}),
+            json!({"task": "t-bens"}),
+            json!({"schedule": "nope"}),
+        ] {
+            let (s, v) = state(focus.clone()).await;
+            assert_eq!(s, 200);
+            assert_eq!(html(&v), all, "{focus}");
+        }
+
+        // Every wrong way in gets one answer, on every route (FR-006).
+        let (mem, mem_secret) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, 3600, now)
+            .await
+            .unwrap();
+        let (old, old_secret) = gw
+            .schedules
+            .grant_for("ana", Page::Schedules, 10, now - 60)
+            .await
+            .unwrap();
+        for (grant, sec) in [
+            (g.as_str(), "wrong"),
+            ("nope", secret.as_str()),
+            (mem.as_str(), mem_secret.as_str()),
+            (old.as_str(), old_secret.as_str()),
+        ] {
+            for route in ["state", "act", "settings"] {
+                let (s, v) = post(
+                    format!("/schedules-card/{grant}/{route}"),
+                    json!({"secret": sec, "schedule": "s-weekly", "action": "cancel", "daily_max": 1, "results_on": true}),
+                )
+                .await;
+                assert_eq!(
+                    (s, v["message"].as_str()),
+                    (403, Some(schedules_card::GONE)),
+                    "{grant} {route}"
+                );
+                assert!(v.get("html").is_none());
+            }
+        }
+        assert_eq!(
+            gw.schedules.get("ana", "s-weekly").await.unwrap().state,
+            Sched::Active
+        );
+
+        // Her changes, by the page's own rules, audited as on the page.
+        let act = |body: Value| post(format!("/schedules-card/{g}/act"), body);
+        let (s, v) = act(json!({"schedule": "s-weekly", "action": "pause"})).await;
+        assert_eq!(
+            (s, v["message"].as_str()),
+            (200, Some("Paused. It won't run until you resume it."))
+        );
+        assert_eq!(
+            gw.schedules.get("ana", "s-weekly").await.unwrap().state,
+            Sched::Paused
+        );
+        let (s, _) = act(json!({"schedule": "s-bens", "action": "cancel"})).await;
+        assert_eq!(s, 404, "not hers");
+        assert_eq!(
+            gw.schedules.get("ben", "s-bens").await.unwrap().state,
+            Sched::Active
+        );
+        let (s, _) = act(json!({"task": "t-bens", "action": "cancel_task"})).await;
+        assert_eq!(s, 404, "not hers");
+        let (s, v) = act(json!({"task": "t-cross", "action": "cancel_task"})).await;
+        assert_eq!(
+            (s, v["message"].as_str()),
+            (200, Some("Cancelled. It does nothing more.")),
+            "{v}"
+        );
+        let (s, v) = post(
+            format!("/schedules-card/{g}/settings"),
+            json!({"quiet_from": "22:00", "quiet_to": "07:00", "daily_max": 3, "results_on": false}),
+        )
+        .await;
+        assert_eq!((s, v["message"].as_str()), (200, Some("Saved.")));
+        assert_eq!(
+            gw.schedules.notify_settings("ana").await.unwrap().daily_max,
+            3
+        );
+        let e = format!("{:?}", gw.audit.entries());
+        for want in [
+            "schedule s-weekly pause by its owner",
+            "task t-cross cancel_task by its owner",
+            "notification settings changed by ana",
+        ] {
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        for text in ["Weekly", "Sum up", "Crossings", "Nordline"] {
+            assert!(!e.contains(text), "{text} in the audit log");
+        }
+        // The card shows the new state.
+        let (_, v) = state(json!({"schedule": "s-weekly"})).await;
+        assert!(html(&v).contains("Paused by you"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_did_not_finish_never_says_finished() {
+        // specs/034 follow-up: every task state against what its steps
+        // changed, on the page and on the card's focused task. The status
+        // line comes from the steps alone (FR-019); the state's words say
+        // how it ended, and only a finished task says "Finished".
+        use crate::task::store::{LongTask, State as T, Step};
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        fn change(id: &str, outcome: &str, confirmed: bool) -> Step {
+            Step {
+                long_task: Some(id.into()),
+                connector: "testgate".into(),
+                method: "act".into(),
+                effect: "change".into(),
+                outcome: outcome.into(),
+                confirmed,
+                digest: "testgate.act".into(),
+                ..Default::default()
+            }
+        }
+        fn read(id: &str) -> Step {
+            Step {
+                long_task: Some(id.into()),
+                connector: "search".into(),
+                method: "web".into(),
+                effect: "read".into(),
+                outcome: "ok".into(),
+                ..Default::default()
+            }
+        }
+        // What the steps came to: nothing (a read, and a change refused),
+        // a change waiting for the person, and a change made.
+        fn nothing(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "denied", false)]
+        }
+        fn waits(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "pending", false)]
+        }
+        fn made(id: &str) -> Vec<Step> {
+            vec![read(id), change(id, "approved", true)]
+        }
+        type Steps = fn(&str) -> Vec<Step>;
+        const WAIT: &str = "…Decide on the card in the chat, or from the notification";
+        // (state, ended by, its steps, the line as shown); a line that
+        // starts with "…" is the end of one that starts with a time.
+        let table: Vec<(T, &str, Steps, String)> = vec![
+            (
+                T::Done,
+                "agent",
+                nothing,
+                "Finished, nothing was changed".into(),
+            ),
+            (T::Done, "agent", waits, "Finished. Prepared".into()),
+            (T::Done, "agent", made, "Finished. Confirmed".into()),
+            (
+                T::Failed,
+                "agent_gone",
+                nothing,
+                "Stopped: it failed. Nothing was changed".into(),
+            ),
+            (
+                T::Failed,
+                "agent_gone",
+                waits,
+                "Stopped: it failed. Nothing was changed".into(),
+            ),
+            (
+                T::Failed,
+                "agent_gone",
+                made,
+                "Stopped: it failed. Confirmed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                nothing,
+                "Cancelled by you. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                waits,
+                "Cancelled by you. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "person",
+                made,
+                "Cancelled by you. Confirmed".into(),
+            ),
+            (
+                T::Cancelled,
+                "operator",
+                nothing,
+                "Cancelled by the operator. Nothing was changed".into(),
+            ),
+            (
+                T::Cancelled,
+                "operator",
+                made,
+                "Cancelled by the operator. Confirmed".into(),
+            ),
+            (
+                T::Expired,
+                "deadline",
+                nothing,
+                "Stopped at its limit. Nothing was changed".into(),
+            ),
+            (
+                T::Expired,
+                "deadline",
+                made,
+                "Stopped at its limit. Confirmed".into(),
+            ),
+            (
+                T::Waiting,
+                "",
+                nothing,
+                format!("{WAIT}. Nothing has been changed yet"),
+            ),
+            (T::Waiting, "", waits, format!("{WAIT}. Prepared")),
+            (T::Waiting, "", made, format!("{WAIT}. Confirmed")),
+            (
+                T::Due,
+                "",
+                nothing,
+                "In progress. Nothing has been changed yet".into(),
+            ),
+            (T::Due, "", waits, "In progress. Prepared".into()),
+            (T::Due, "", made, "In progress. Confirmed".into()),
+        ];
+        for (i, (state, by, steps, _)) in table.iter().enumerate() {
+            let id = format!("t-k{i}");
+            let mut t = LongTask::new(&id, "ana", "alice", "", &format!("K{i}"), "Do it.", now, 24);
+            gw.tasks.insert(&t, 100).await.unwrap();
+            if matches!(state, T::Waiting | T::Done) {
+                t.state = T::Running;
+                gw.tasks.save(&t, T::Due).await.unwrap();
+            }
+            let from = t.state;
+            if *state == T::Waiting {
+                t.wait("approval", "ap-1", now);
+            } else if !state.live() {
+                t.end(*state, by, now);
+            }
+            gw.tasks.save(&t, from).await.unwrap();
+            for mut s in steps(&id) {
+                s.at = now;
+                gw.tasks.add_step(&s).await.unwrap();
+            }
+        }
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+        let html = |path: String, mut body: Value| {
+            body["secret"] = json!(secret);
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let v: Value = r.await.unwrap().json().await.unwrap();
+                v["html"].as_str().unwrap_or_default().to_string()
+            }
+        };
+        // The text after `open` (itself after `from`), up to its `</p>`.
+        let between = |h: &str, from: &str, open: &str| -> String {
+            let at = h.find(from).unwrap_or_else(|| panic!("{from} in {h}")) + from.len();
+            let rest = &h[at..];
+            let rest = &rest[rest.find(open).unwrap() + open.len()..];
+            rest[..rest.find("</p>").unwrap()].to_string()
+        };
+        let agrees = |got: &str, want: &str| match want.strip_prefix('…') {
+            Some(end) => got.starts_with("Waiting for your approval since ") && got.ends_with(end),
+            None => got == want,
+        };
+        let page = html(format!("/schedules/{g}/state"), json!({})).await;
+        for (i, (state, by, _, want)) in table.iter().enumerate() {
+            let want = format!("{want}.");
+            let on_page = between(&page, &format!("<section><h3>K{i}</h3>"), "</div><p>");
+            assert!(
+                agrees(&on_page, &want),
+                "page, {state:?} by {by:?}: {on_page:?}, not {want:?}"
+            );
+            let focus = json!({"task": format!("t-k{i}")});
+            let card = html(format!("/schedules-card/{g}/state"), focus).await;
+            let on_card = between(&card, &format!("<h1 dir=auto>K{i}</h1>"), "<p class=note>");
+            assert!(
+                agrees(&on_card, &want),
+                "card, {state:?} by {by:?}: {on_card:?}, not {want:?}"
+            );
+            if *state != T::Done {
+                for said in [&on_page, &on_card] {
+                    assert!(!said.contains("Finished"), "{state:?}: {said}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_schedules_card_with_nothing_says_whom_to_ask() {
+        // specs/034 Edge Cases: the agent by the name the person knows,
+        // or "your agent" when there isn't just one.
+        let gw = schedules_world().await;
+        let now = approvals::now();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        for (owner, want) in [
+            (
+                "cy",
+                "You have no schedules or tasks. Ask <bdi>Juno</bdi> to set one up.",
+            ),
+            (
+                "dee",
+                "You have no schedules or tasks. Ask your agent to set one up.",
+            ),
+        ] {
+            let (g, secret) = gw.schedules.grant(owner, now).await.unwrap();
+            let v: Value = http
+                .post(format!("{url}/schedules-card/{g}/state"))
+                .json(&json!({"secret": secret}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let html = v["html"].as_str().unwrap();
+            assert!(html.contains(want), "{html}");
+            assert!(!html.contains("<h2>"), "no empty sections: {html}");
+        }
+    }
+
     #[tokio::test]
     async fn the_note_holds_a_count_and_a_way_in_and_only_it_may_be_framed() {
         // specs/024 R5; contracts/pages-and-cli.md, "The note".
@@ -949,9 +1583,20 @@ mod tests {
             html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
             "{html}"
         );
-        // specs/031 FR-009: the link puts the card in the note's place.
-        assert!(html.contains("See what I remember") && html.contains("'/memory-card/'"));
-        assert!(!html.contains("target=_blank"), "{html}");
+        // specs/031 FR-009, specs/034 FR-012: the note is a card, and
+        // its button puts the memory card in its place. No link.
+        assert!(html.contains(card::STYLE), "{html}");
+        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains("<button class='sm alt' id=open>See what I remember</button>")
+                && html.contains("'/memory-card/'")
+                && html.contains("location.replace("),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<a ") && !html.contains("target=_blank"),
+            "{html}"
+        );
         assert!(!html.contains("Tromsø"), "the note holds no fact");
         // No name given: the default; counts that aren't numbers: none.
         let html = http
@@ -1369,10 +2014,12 @@ mod tests {
             .unwrap()
             .methods["act"]
             .clone();
+        let shown = approvals::display_name(&gw.agents, "alice");
         let ask = approvals::Ask {
             choices: None,
             quiet_until: None,
             agent: "alice",
+            shown: shown.as_deref(),
             execution: "exec_page",
             topic: "t",
             connector: "testgate",
@@ -1581,6 +2228,7 @@ mod tests {
         assert!(framed_page("/logins-card/g1") && !framed_page("/logins-card/g1/act"));
         assert!(!framed_page("/credential-card/f1/state") && !framed_page("/google/start/c1"));
         assert!(framed_page("/memory-card/g"));
+        assert!(framed_page("/schedules-card/g") && !framed_page("/schedules-card/g/state"));
         for own in [
             "/approve/x",
             "/memories/g",
@@ -1588,6 +2236,8 @@ mod tests {
             "/live/abc/control",
             "/memory-card/g/act",
             "/memory-card/",
+            "/schedules-card/",
+            "/schedules-card/g/act",
             "/form/x",
             "/live/",
         ] {
@@ -1623,6 +2273,7 @@ mod tests {
             format!("/card/{card}"),
             "/note/g1?added=1".to_string(),
             "/frame/g1".to_string(),
+            "/schedules-card/g1".to_string(),
             "/task-login/g1/t1".to_string(),
             "/live/abc".to_string(),
         ] {
@@ -1647,6 +2298,116 @@ mod tests {
             GatewaySettings::default().frame_ancestors(),
             "frame-ancestors 'none'"
         );
+    }
+
+    /// specs/034 FR-003, US4: every page a frame in the chat may show is
+    /// a card: the one frame rule and the shared base, and no link.
+    #[tokio::test]
+    async fn every_frame_in_the_chat_is_a_card() {
+        // Each kind of framed page, by its prefix, with an address of it.
+        let frames = [
+            ("/card/", "/card/c1"),
+            ("/note/", "/note/g1?added=2&by=max"),
+            ("/frame/", "/frame/g1"),
+            ("/task-login/", "/task-login/g1/t1"),
+            ("/live/", "/live/abc"),
+            ("/memory-card/", "/memory-card/g1"),
+            ("/credential-card/", "/credential-card/f1"),
+            ("/google-card/", "/google-card/c1"),
+            ("/logins-card/", "/logins-card/g1"),
+            ("/schedules-card/", "/schedules-card/g1"),
+        ];
+        for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
+            assert!(
+                frames.iter().any(|(q, _)| q == p),
+                "{p} is a framed page this test doesn't check"
+            );
+        }
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw).await;
+        for (_, path) in frames {
+            assert!(framed_page(path.split('?').next().unwrap()), "{path}");
+            let html = reqwest::get(format!("{url}{path}"))
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            assert!(
+                html.contains(card::STYLE),
+                "{path}: the shared base\n{html}"
+            );
+            assert_eq!(
+                html.matches(card::FRAME).count(),
+                1,
+                "{path}: the frame rule, once"
+            );
+            assert!(
+                !html.to_ascii_lowercase().contains("<a "),
+                "{path}: a link\n{html}"
+            );
+            // Every card says what it is above its title (specs/034).
+            if path.starts_with("/memory-card/") {
+                assert!(
+                    html.contains("<p class=who>Memory</p><h1>"),
+                    "{path}: its label\n{html}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_page_the_card_and_the_push_name_the_agent_by_its_display_name() {
+        // specs/034 follow-up (specs/024 FR-003): where the id was shown
+        // to the person, the display name is, with the id in brackets;
+        // the stored request and the audit keep the id.
+        let mut g = gateway(Audit::memory(), GatewaySettings::default());
+        let mut agents = g.agents.all();
+        agents
+            .iter_mut()
+            .find(|a| a.name == "alice")
+            .unwrap()
+            .display_name = Some("max".into());
+        g.agents = crate::Agents::fixed(sesh_core::AgentsFile { agents });
+        let gw = Arc::new(g);
+        let r = ask_act(&gw, json!({"note": "water the plants"})).await;
+        let push = gw.notifier.sent().last().unwrap().clone();
+        assert_eq!(push.title, "Approve: max wants to run testgate.act");
+        assert_eq!(
+            push.message,
+            "max (alice) wants to run testgate.act. Tap to review."
+        );
+        let url = serve(gw.clone()).await;
+        let page = reqwest::get(format!("{url}/approve/{}", r.id))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let (card, secret) =
+            gw.cards
+                .issue(&r.id, "alice", "id-ana", std::time::Duration::from_secs(60));
+        let state: Value = reqwest::Client::new()
+            .post(format!("{url}/card/{card}/state"))
+            .json(&json!({"secret": secret}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let card = state["html"].as_str().unwrap();
+        for html in [page.as_str(), card] {
+            assert!(
+                html.contains("<p>max (alice) wants to run testgate.act")
+                    && html.contains("only max (alice)</label>")
+                    && !html.contains("Agent alice")
+                    && !html.contains("only alice"),
+                "{html}"
+            );
+        }
+        assert_eq!(r.agent, "alice");
+        assert!(!r.shown_text.contains("max"));
     }
 
     #[tokio::test]
@@ -1796,7 +2557,7 @@ mod tests {
                 && html.contains("data-decision=always_deny"),
             "{html}"
         );
-        assert!(html.contains("water the plants") && html.contains("only alice"));
+        assert!(html.contains("water the plants") && html.contains("only sesh (alice)"));
         let secret = last_secret(&gw);
         let http = reqwest::Client::new();
         let post =
@@ -2051,6 +2812,7 @@ mod tests {
             choices: Some(choices),
             quiet_until: None,
             agent: "alice",
+            shown: None,
             execution: "exec_page",
             topic: "t",
             connector: "testgate",

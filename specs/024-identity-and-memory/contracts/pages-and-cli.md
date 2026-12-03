@@ -73,6 +73,11 @@ sesh memory link <owner>              # prints the page's address
 | The chat app's list of agents | display name |
 | A new main chat's name (specs/022) | display name |
 | The note | display name |
-| A person's approval request and card | display name, then the id in brackets |
+| A person's approval request and card, and its "only …" for a standing rule | display name, then the id in brackets |
+| An approval's notification (specs/034 FR-015) | title: display name; message: display name, then the id in brackets |
+| A schedule proposal's approval (specs/034 FR-015) | "Run by": display name, then the id in brackets; "My main chat with": display name |
+| A schedule's opening message (specs/034 FR-015) | "Each time, … is asked": display name, then the id in brackets |
+| A long task's notification (specs/034 FR-015) | display name, then the id in brackets |
 | The browser's live view card and its window (specs/031) | display name |
+| The schedules and tasks card (specs/034) | display name |
 | The audit log and every `sesh` command | id |

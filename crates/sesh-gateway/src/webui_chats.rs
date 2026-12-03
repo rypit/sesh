@@ -115,6 +115,28 @@ pub struct Post {
     /// Files handed over in the run (specs/028): Open WebUI's own file
     /// items, shown as cards under the message.
     pub files: Vec<Value>,
+    /// The card this post carries that moves to it (specs/034 FR-017):
+    /// the part of its address that names it (the schedules card's
+    /// focus, `Focus::mark`). If the message right above carries an embed
+    /// with this mark, it is taken off that one, so consecutive posts
+    /// about one schedule or task don't repeat its card.
+    pub moves: Option<String>,
+}
+
+/// Takes the embeds holding `mark` off message `m`, if it is an
+/// assistant's (specs/034 FR-017). Returns whether any went. The list
+/// stays, empty if nothing is left: Open WebUI merges a message's fields
+/// into what it has, so a message sent without `embeds` would keep them.
+fn take_card(m: &mut Value, mark: &str) -> bool {
+    if m["role"] != "assistant" {
+        return false;
+    }
+    let Some(list) = m.get_mut("embeds").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let n = list.len();
+    list.retain(|e| !e.as_str().is_some_and(|e| e.contains(mark)));
+    list.len() < n
 }
 
 /// Open WebUI's file item for one of a person's files: what a message's
@@ -602,7 +624,9 @@ impl WebuiChats {
             return Ok(id);
         };
         // Put the parent's children back as the person left them, and
-        // hang the new message under the end of their branch.
+        // hang the new message under the end of their branch. A card
+        // taken off the parent goes back: the new message isn't right
+        // under it any more.
         let mut patch = Map::new();
         if let Some(p) = parent.as_deref()
             && let Some(mut pm) = after.messages.get(p).cloned()
@@ -610,6 +634,9 @@ impl WebuiChats {
             let mut kids = known.clone();
             kids.extend(raced.iter().cloned());
             pm["childrenIds"] = json!(kids);
+            if let Some(e) = before.messages.get(p).and_then(|b| b.get("embeds")) {
+                pm["embeds"] = e.clone();
+            }
             patch.insert(p.to_string(), pm);
         }
         let leaf = after.leaf(theirs);
@@ -617,6 +644,9 @@ impl WebuiChats {
         let mut kids: Vec<Value> = lm["childrenIds"].as_array().cloned().unwrap_or_default();
         kids.push(json!(id));
         lm["childrenIds"] = json!(kids);
+        if let Some(mark) = &post.moves {
+            take_card(&mut lm, mark);
+        }
         patch.insert(leaf.clone(), lm);
         patch.insert(id.clone(), message(&id, Some(&leaf), post, at));
         self.update(key, chat, json!({"currentId": id, "messages": patch}))
@@ -643,6 +673,10 @@ impl WebuiChats {
             let mut kids: Vec<Value> = pm["childrenIds"].as_array().cloned().unwrap_or_default();
             kids.push(json!(id));
             pm["childrenIds"] = json!(kids);
+            // specs/034 FR-017: the card moves to the new message.
+            if let Some(mark) = &post.moves {
+                take_card(&mut pm, mark);
+            }
             patch.insert(p.to_string(), pm);
         }
         self.update(key, chat, json!({"currentId": id, "messages": patch}))
@@ -1110,11 +1144,23 @@ pub mod fake {
                             return no();
                         };
                         // Open WebUI merges the messages it is sent into
-                        // the ones it has (research R1, tested).
+                        // the ones it has (research R1, tested), and a
+                        // message's fields into what it holds: a field
+                        // left out keeps its value (found on a stack,
+                        // specs/034 FR-017).
                         let hist = &b["chat"]["history"];
                         if let Some(ms) = hist["messages"].as_object() {
                             for (k, v) in ms {
-                                c.messages.insert(k.clone(), v.clone());
+                                match (c.messages.get_mut(k), v.as_object()) {
+                                    (Some(Value::Object(old)), Some(new)) => {
+                                        for (f, x) in new {
+                                            old.insert(f.clone(), x.clone());
+                                        }
+                                    }
+                                    _ => {
+                                        c.messages.insert(k.clone(), v.clone());
+                                    }
+                                }
                             }
                         }
                         if let Some(cur) = hist["currentId"].as_str() {
@@ -1211,7 +1257,109 @@ mod tests {
             model: "anabot".into(),
             embeds: vec![],
             files: vec![],
+            moves: None,
         }
+    }
+
+    /// A post carrying the schedules card for schedule `s`, which moves.
+    fn with_card(text: &str, s: &str, grant: &str) -> Post {
+        Post {
+            embeds: vec![
+                "https://gw.example/card/c1#x".into(),
+                format!("https://gw.example/schedules-card/{grant}?s={s}#secret"),
+            ],
+            moves: Some(format!("?s={s}#")),
+            ..post(text)
+        }
+    }
+
+    fn embeds_of(st: &fake::St, chat: &str, text: &str) -> Value {
+        let s = st.lock().unwrap();
+        s.chats[chat]
+            .messages
+            .values()
+            .find(|m| m["content"] == text)
+            .map(|m| m.get("embeds").cloned().unwrap_or(Value::Null))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_schedules_card_moves_to_the_next_post_about_the_same_schedule() {
+        // specs/034 FR-017.
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        w.add("key-ana", &chat, &with_card("one", "s1", "g1"), 101)
+            .await
+            .unwrap();
+        w.add("key-ana", &chat, &with_card("two", "s1", "g2"), 102)
+            .await
+            .unwrap();
+        // Right under it: the card moves; the other cards stay.
+        assert_eq!(
+            embeds_of(&st, &chat, "one"),
+            json!(["https://gw.example/card/c1#x"])
+        );
+        assert_eq!(
+            embeds_of(&st, &chat, "two"),
+            json!([
+                "https://gw.example/card/c1#x",
+                "https://gw.example/schedules-card/g2?s=s1#secret"
+            ])
+        );
+        // A message with nothing else keeps an empty list, so the card
+        // goes in Open WebUI, which merges a message's fields.
+        let lone = Post {
+            embeds: vec!["https://gw.example/schedules-card/g3?s=s1#secret".into()],
+            moves: Some("?s=s1#".into()),
+            ..post("three")
+        };
+        w.add("key-ana", &chat, &lone, 103).await.unwrap();
+        w.add("key-ana", &chat, &with_card("four", "s1", "g4"), 104)
+            .await
+            .unwrap();
+        assert_eq!(embeds_of(&st, &chat, "three"), json!([]), "sent empty");
+        // Another schedule's card stays where it is.
+        w.add("key-ana", &chat, &with_card("five", "s2", "g5"), 105)
+            .await
+            .unwrap();
+        assert_eq!(embeds_of(&st, &chat, "four").as_array().unwrap().len(), 2);
+        // With the person's message between, both keep theirs.
+        st.lock().unwrap().person_says(&chat, "thanks");
+        w.add("key-ana", &chat, &with_card("six", "s2", "g6"), 106)
+            .await
+            .unwrap();
+        assert_eq!(embeds_of(&st, &chat, "five").as_array().unwrap().len(), 2);
+        assert_eq!(embeds_of(&st, &chat, "six").as_array().unwrap().len(), 2);
+        // A post that doesn't move a card takes nothing off.
+        w.add("key-ana", &chat, &post("seven"), 107).await.unwrap();
+        assert_eq!(embeds_of(&st, &chat, "six").as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_card_stays_above_when_the_person_writes_meanwhile() {
+        // specs/034 FR-017: the new message ends up under the person's,
+        // not right under the card, so the card is put back.
+        let (st, w) = setup().await;
+        let chat = w
+            .create("key-ana", "Ferry", &post("approved"), 100)
+            .await
+            .unwrap();
+        w.add("key-ana", &chat, &with_card("one", "s1", "g1"), 101)
+            .await
+            .unwrap();
+        st.lock().unwrap().race = Some((chat.clone(), "and the last one back?".into()));
+        w.add("key-ana", &chat, &with_card("two", "s1", "g2"), 102)
+            .await
+            .unwrap();
+        assert_eq!(
+            st.lock().unwrap().chats[&chat].thread(),
+            vec!["approved", "one", "and the last one back?", "two"]
+        );
+        assert_eq!(embeds_of(&st, &chat, "one").as_array().unwrap().len(), 2);
+        assert_eq!(embeds_of(&st, &chat, "two").as_array().unwrap().len(), 2);
     }
 
     async fn setup() -> (fake::St, WebuiChats) {

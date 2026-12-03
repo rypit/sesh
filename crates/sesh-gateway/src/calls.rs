@@ -356,6 +356,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
     if can_ask && !reads_first {
         let probe = Ask {
             agent: &r.agent,
+            shown: None,
             execution: &r.execution,
             topic: &r.scope.topic,
             connector,
@@ -389,6 +390,7 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
     if reads_first {
         let probe = Ask {
             agent: &r.agent,
+            shown: None,
             execution: &r.execution,
             topic: &r.scope.topic,
             connector,
@@ -427,8 +429,10 @@ async fn gate(gw: &Gateway, r: &Resolved<'_>, call: &Call) -> Result<Passage, St
             Decision::Ask(_) => {}
         }
     }
+    let shown = approvals::display_name(&gw.agents, &r.agent);
     let ask = Ask {
         agent: &r.agent,
+        shown: shown.as_deref(),
         execution: &r.execution,
         topic: &r.scope.topic,
         connector,

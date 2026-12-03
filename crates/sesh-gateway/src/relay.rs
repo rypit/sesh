@@ -1,10 +1,12 @@
 //! The chat listener (specs/010 research.md R2, ADR 0014): Open WebUI
 //! talks to each agent runtime through the gateway, which forwards the
 //! request without Open WebUI's tools and streams the reply back as a
-//! plain reply only (specs/018, ADR 0025: `reply`), adding one `embeds`
-//! event (the live browser window) when the agent uses its browser during
-//! the request. The runtime checks its own API key. The relay forwards a
-//! chat only from the agent's owner, verified from the signed
+//! plain reply only (specs/018, ADR 0025: `reply`), adding the gateway's
+//! own cards (the live browser window, approval and credential cards, the
+//! memory note, the schedules card) as `embeds` events, each carrying
+//! every card so far ([`Frames`]). The runtime checks its own API key.
+//! The relay forwards a chat only from the agent's owner, verified from
+//! the signed
 //! `X-OpenWebUI-User-Jwt` header and the owner's linked account (specs/016,
 //! ADR 0022); anything else is refused and audited, and reaches nothing.
 
@@ -25,6 +27,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod lines;
 pub mod reply;
 pub mod turns;
 
@@ -47,8 +50,25 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
         obj.remove(f);
     }
     strip_attachments(&mut v);
+    strip_cards(&mut v);
     strip_consent_links(&mut v);
     serde_json::to_vec(&v).ok()
+}
+
+/// Removes a message's cards from a request (specs/034 FR-018): a card's
+/// address carries its secret after the `#`, and the agent never needs
+/// it. Open WebUI doesn't replay them today; this doesn't rely on that.
+fn strip_cards(v: &mut Value) {
+    for m in v
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(o) = m.as_object_mut() {
+            o.remove("embeds");
+        }
+    }
 }
 
 /// The path of the gateway's one-time Google consent link (specs/033).
@@ -100,30 +120,11 @@ fn strip_links_in(text: &mut String) -> usize {
     gone
 }
 
-/// The gateway's own line in a reply whose turn needs Google connected
-/// (specs/033 US2): an ordinary link, because a tab opened from a card
-/// is sandboxed and Google's page doesn't work in one. `card` is the
-/// Google card's address; the link is the consent link it is the face
-/// of.
-fn connect_line(card: &str) -> Option<String> {
-    card.contains("/google-card/").then(|| {
-        format!(
-            "\n\n*sesh: [Connect Google]({}) opens Google's own page in a new tab.*\n\n",
-            card.replacen("/google-card/", CONSENT_PATH, 1)
-        )
-    })
-}
-
-/// What the relay sends for a credential card made in the turn: the
-/// gateway's line with the link, for Google, then the card.
-fn card_events(card: &str) -> Vec<Vec<u8>> {
-    let mut out = vec![];
-    if let Some(line) = connect_line(card) {
-        let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
-        out.push(format!("data: {chunk}\n\n").into_bytes());
-    }
-    out.push(embed_event(card));
-    out
+/// A reply event that adds `text` to the reply's words: how the relay
+/// writes the gateway's own lines ([`lines`]).
+fn text_chunk(text: &str) -> Vec<u8> {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+    format!("data: {chunk}\n\n").into_bytes()
 }
 
 /// Removes every image, file and other non-text part from a request's
@@ -422,13 +423,81 @@ async fn memory_embed(gw: &Gateway, agent: &str, counts: (u64, u64, u64)) -> Opt
     crate::pages::note_for(gw, agent, counts).await
 }
 
-/// The SSE event that adds the live window to the Open WebUI message.
+/// The SSE event that adds a frame to the Open WebUI message.
 pub fn embed_event(url: &str) -> Vec<u8> {
     format!(
         "data: {}\n\n",
         json!({"event": {"type": "embeds", "data": {"embeds": [url]}}})
     )
     .into_bytes()
+}
+
+/// The SSE event that puts `cards` in place of the message's embeds,
+/// in order: Open WebUI's page shows each `embeds` event's list as the
+/// message's embeds, dropping those it showed before, and with
+/// `replace` it stores that list as it is, too (without it, it stores
+/// the new ones before the old).
+pub fn embeds_event(cards: &[String]) -> Vec<u8> {
+    format!(
+        "data: {}\n\n",
+        json!({"event": {"type": "embeds", "data": {"embeds": cards, "replace": true}}})
+    )
+    .into_bytes()
+}
+
+/// The cards on one streamed reply (specs/034 FR-016). Open WebUI's
+/// page shows only the list of a message's latest `embeds` event, so a
+/// card sent alone after another took that one's place until the chat
+/// was opened again. The relay keeps the reply's cards in the order they
+/// came and, whenever one is added, sends the whole list again; Open
+/// WebUI lays them one under another. The first card goes out alone,
+/// exactly as before.
+///
+/// The gateway writes no text with a card (specs/034 FR-019), except
+/// Google's consent link, which a card can't open ([`lines::LINES`]); a
+/// line already in the reply isn't written again.
+#[derive(Debug, Default)]
+pub struct Frames {
+    cards: Vec<String>,
+    sent: usize,
+    said: Vec<String>,
+    unsaid: Vec<String>,
+}
+
+impl Frames {
+    /// Adds a card, of the kind its address says; one already on the
+    /// message isn't added again.
+    pub fn add(&mut self, card: String) {
+        if self.cards.contains(&card) {
+            return;
+        }
+        if let Some(line) = lines::Card::of(&card).and_then(|k| lines::line(k, &card))
+            && !self.said.contains(&line)
+        {
+            self.said.push(line.clone());
+            self.unsaid.push(line);
+        }
+        self.cards.push(card);
+    }
+
+    /// The reply events that write the lines not yet written, in order;
+    /// sent before the reply's end.
+    pub fn lines(&mut self) -> Vec<Vec<u8>> {
+        self.unsaid.drain(..).map(|l| text_chunk(&l)).collect()
+    }
+
+    /// The event that shows every card of the message, if one was added
+    /// since the last.
+    pub fn event(&mut self) -> Option<Vec<u8>> {
+        if self.cards.len() == self.sent {
+            return None;
+        }
+        self.sent = self.cards.len();
+        Some(match self.cards.as_slice() {
+            [one] => embed_event(one),
+            all => embeds_event(all),
+        })
+    }
 }
 
 /// The SSE event that puts file cards on the Open WebUI message
@@ -464,31 +533,6 @@ fn is_end(ev: &[u8]) -> bool {
         .trim()
         .strip_prefix("data:")
         .is_some_and(|d| d.trim() == "[DONE]")
-}
-
-/// A task's title as the gateway repeats it: the agent wrote it, so only
-/// its plain words are kept, and nothing that could be markup or a link.
-fn plain_title(title: &str) -> String {
-    title
-        .chars()
-        .filter(|c| c.is_alphanumeric() || " ,.'-&+?".contains(*c))
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The gateway's own line on a reply whose turn started tasks (specs/023
-/// FR-001a): the agent can neither suppress nor word it.
-fn started_line(titles: &[String]) -> Option<String> {
-    if titles.is_empty() {
-        return None;
-    }
-    let names: Vec<String> = titles.iter().map(|t| plain_title(t)).collect();
-    Some(format!(
-        "\n\n*sesh: started in the background: {}. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*",
-        names.join("; ")
-    ))
 }
 
 /// The text a reduced reply event adds, if any.
@@ -718,11 +762,10 @@ async fn chat(
         let mut counts = BTreeMap::new();
         tally(&mut counts, &kinds);
         audit_dropped(&gw, &agent, &counts).await;
-        // specs/023 FR-001a: the gateway says that a task started.
-        if let Some(line) = started_line(&gw.turns.take_started(&agent)) {
-            let content = &mut out["choices"][0]["message"]["content"];
-            *content = json!(format!("{}{line}", content.as_str().unwrap_or("")));
-        }
+        // A reply that isn't a stream carries no card, and the gateway
+        // writes no text for a task started in it (specs/034 FR-019): its
+        // result is posted in the chat with the schedules card.
+        gw.turns.take_started(&agent);
         // A reply that isn't a stream carries no events: the files handed
         // over are among the person's files, and the gateway says so.
         let given = gw.files.turns.take(&agent);
@@ -745,7 +788,10 @@ async fn chat(
         let _turn = turn;
         let mut upstream = r.bytes_stream();
         let mut events = Events::default();
+        // The gateway's own events after the reply's words: lines and
+        // files; the cards go in `frames`, sent whole.
         let mut pending_embeds: Vec<Vec<u8>> = vec![];
+        let mut frames = Frames::default();
         let mut embedded = false;
         let mut counts = BTreeMap::new();
         let mut carded = std::collections::HashSet::new();
@@ -756,7 +802,7 @@ async fn chat(
                 used = in_use.recv(), if !embedded => {
                     if matches!(used, Ok(ref a) if *a == agent) {
                         let (id, secret) = gw2.browser.live.issue(&agent, &user, ttl);
-                        pending_embeds.push(embed_event(&crate::browser::live::url(&gw2, &id, &secret)));
+                        frames.add(crate::browser::live::url(&gw2, &id, &secret));
                         embedded = true;
                     }
                 }
@@ -768,13 +814,18 @@ async fn chat(
                         && carded.insert(request.clone())
                     {
                         let (id, secret) = gw2.cards.issue(&request, &agent, &user, ttl);
-                        pending_embeds.push(embed_event(&card_url(&gw2, &id, &secret)));
+                        frames.add(card_url(&gw2, &id, &secret));
                     }
                 }
                 // specs/033: a card made while a call's reply waits for
                 // the person goes out at once, not with the next words.
                 () = gw2.turns.card_news() => {
-                    for e in gw2.turns.take_cards(&agent).iter().flat_map(|c| card_events(c)) {
+                    for c in gw2.turns.take_cards(&agent) {
+                        frames.add(c);
+                    }
+                    let mut out = frames.lines();
+                    out.extend(frames.event());
+                    for e in out {
                         if tx.send(Ok(Bytes::from(e))).await.is_err() { break; }
                     }
                 }
@@ -795,17 +846,14 @@ async fn chat(
                         let (ev, kinds) = reply::reduce_event(&ev);
                         tally(&mut counts, &kinds);
                         // specs/023 FR-001a: before the reply's end, the
-                        // gateway says that a task started, in its words.
+                        // gateway shows that a task started: the schedules
+                        // card says it, with no text (specs/034 FR-019).
                         if ev.as_deref().is_some_and(is_end)
-                            && let Some(line) = started_line(&gw2.turns.take_started(&agent))
+                            && !gw2.turns.take_started(&agent).is_empty()
+                            && let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
+                            && let Some(frame) = crate::pages::schedules_card(&gw2, &owner, crate::pages::Focus::All).await
                         {
-                            let chunk = json!({"choices": [{"index": 0, "delta": {"content": line}}]});
-                            let _ = tx.send(Ok(Bytes::from(format!("data: {chunk}\n\n")))).await;
-                            if let Some(owner) = gw2.agents.get(&agent).map(|a| a.owner)
-                                && let Some(frame) = crate::schedule::run::page_frame(&gw2, &owner).await
-                            {
-                                pending_embeds.push(embed_event(&frame));
-                            }
+                            frames.add(frame);
                         }
                         if ev.as_deref().is_some_and(is_end) {
                             // specs/024 R5: memories changed during the turn: a note
@@ -816,13 +864,13 @@ async fn chat(
                                 }
                             }
                             if let Some(note) = memory_embed(&gw2, &agent, memories).await {
-                                pending_embeds.push(embed_event(&note));
+                                frames.add(note);
                                 memories = (0, 0, 0);
                             }
                             // specs/033 FR-001: a card for each secret a
                             // call in this turn was refused for.
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.extend(card_events(&card));
+                                frames.add(card);
                             }
                             // specs/028 FR-008: the files handed over in
                             // the turn, as cards under the reply.
@@ -830,9 +878,16 @@ async fn chat(
                         }
                         if !ev.as_deref().is_some_and(is_end) {
                             for card in gw2.turns.take_cards(&agent) {
-                                pending_embeds.extend(card_events(&card));
+                                frames.add(card);
                             }
                         }
+                        pending_embeds.extend(frames.event());
+                        // The gateway's lines go before the event, and so
+                        // before the reply's end (specs/034 FR-019).
+                        for l in frames.lines() {
+                            if tx.send(Ok(Bytes::from(l))).await.is_err() { gone = true; break; }
+                        }
+                        if gone { break; }
                         if let Some(ev) = ev
                             && tx.send(Ok(Bytes::from(ev))).await.is_err() { gone = true; break; }
                         for e in pending_embeds.drain(..) {
@@ -861,13 +916,16 @@ async fn chat(
             }
         }
         if let Some(note) = memory_embed(&gw2, &agent, memories).await {
-            pending_embeds.push(embed_event(&note));
+            frames.add(note);
         }
         for card in gw2.turns.take_cards(&agent) {
-            pending_embeds.extend(card_events(&card));
+            frames.add(card);
         }
         pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
-        for e in pending_embeds.drain(..) {
+        let mut last = frames.lines();
+        last.extend(frames.event());
+        last.append(&mut pending_embeds);
+        for e in last {
             let _ = tx.send(Ok(Bytes::from(e))).await;
         }
         drop(tx);
@@ -1364,7 +1422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reply_that_started_a_task_says_so_in_the_gateways_words() {
+    async fn a_reply_that_started_a_task_carries_the_card_and_no_text() {
         // specs/023 FR-001a, research R2.
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let up = format!("http://{}", l.local_addr().unwrap());
@@ -1434,10 +1492,11 @@ mod tests {
                 )
                 .send()
         };
-        let line = "\n\n*sesh: started in the background: Crossings. Its result will be posted in the chat; open your schedules from the link in this message to follow or cancel it.*";
+        // specs/034 FR-019: the schedules card says it; the gateway
+        // writes no text, and no word of the title.
 
-        // Streamed: the line is the last text, before the end marker,
-        // with the way in to the person's page as an embed.
+        // Streamed: no text of the gateway's, nothing after the end marker,
+        // and the schedules card as an embed.
         let text = send(true, "Crossings").await.unwrap().text().await.unwrap();
         let (mut content, mut embeds, mut done_at, mut n) = (String::new(), vec![], None, 0);
         for data in text.lines().filter_map(|l| l.strip_prefix("data: ")) {
@@ -1455,15 +1514,16 @@ mod tests {
                 embeds.push(e.to_string());
             }
         }
-        assert_eq!(content, format!("On it. sesh: nothing was started.{line}"));
+        assert_eq!(content, "On it. sesh: nothing was started.");
         assert!(done_at.is_some(), "{text}");
         assert_eq!(embeds.len(), 1, "{text}");
         assert!(
-            embeds[0].starts_with("http://sesh.test:7002/frame/"),
+            embeds[0].starts_with("http://sesh.test:7002/schedules-card/")
+                && !embeds[0].contains('?'),
             "{embeds:?}"
         );
 
-        // Not streamed: the same line, at the end of the reply.
+        // Not streamed: no card and no text.
         let v: Value = send(false, "Crossings")
             .await
             .unwrap()
@@ -1472,7 +1532,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             v["choices"][0]["message"]["content"],
-            format!("On it. sesh: nothing was started.{line}")
+            "On it. sesh: nothing was started."
         );
         // A turn that started nothing gets no line.
         let v: Value = send(false, "").await.unwrap().json().await.unwrap();
@@ -1480,7 +1540,7 @@ mod tests {
             v["choices"][0]["message"]["content"],
             "On it. sesh: nothing was started."
         );
-        // A title is the agent's text: only its plain words are repeated.
+        // A title is the agent's text: no word of it is repeated.
         let v: Value = send(false, "![x](http://evil.example/a.png) **Book** `now`")
             .await
             .unwrap()
@@ -1488,14 +1548,10 @@ mod tests {
             .await
             .unwrap();
         let said = v["choices"][0]["message"]["content"].as_str().unwrap();
-        assert!(
-            said.contains("started in the background: xhttpevil.examplea.png Book now."),
-            "{said}"
-        );
-        assert!(
-            !said.contains("](") && !said.contains("://") && !said.contains('`'),
-            "{said}"
-        );
+        assert_eq!(said, "On it. sesh: nothing was started.");
+        for word in ["evil", "Book", "now", "png", "](", "://", "`"] {
+            assert!(!said.contains(word), "{word}: {said}");
+        }
     }
 
     #[test]
@@ -1511,6 +1567,25 @@ mod tests {
         );
         assert_eq!(filter_request(b"[1]"), None);
         assert_eq!(filter_request(b"not json"), None);
+    }
+
+    #[test]
+    fn no_card_reaches_a_runtime() {
+        // specs/034 FR-018: a message's cards (their addresses, each
+        // with its secret after the #) never reach the agent, whatever
+        // the chat app replays of a message.
+        let body = json!({"model": "m", "messages": [
+            {"role": "user", "content": "show my schedules"},
+            {"role": "assistant", "content": "Here they are.",
+             "embeds": ["https://h:7002/schedules-card/g1?s=a#s3cret", "https://h:7002/note/g2#n0te"]},
+            {"role": "user", "content": "thanks"}]});
+        let out: Value =
+            serde_json::from_slice(&filter_request(body.to_string().as_bytes()).unwrap()).unwrap();
+        let text = out.to_string();
+        for gone in ["\"embeds\"", "schedules-card", "/note/", "s3cret", "n0te"] {
+            assert!(!text.contains(gone), "{gone} reached the runtime: {text}");
+        }
+        assert_eq!(out["messages"][1]["content"], "Here they are.");
     }
 
     #[test]
@@ -2142,14 +2217,192 @@ mod tests {
         .unwrap();
         assert!(!sent.contains("s3cret"), "{sent}");
 
-        let events = card_events("http://h:7002/google-card/abc#s");
-        assert_eq!(events.len(), 2);
-        let line = String::from_utf8(events[0].clone()).unwrap();
+        // The Google card's line is the consent link it is the face of;
+        // no other card's line links (relay::lines).
+        let mut f = Frames::default();
+        f.add("http://h:7002/google-card/abc#s".into());
+        let line = String::from_utf8(f.lines().concat()).unwrap();
         assert!(
             line.contains("[Connect Google](http://h:7002/google/start/abc#s)"),
             "{line}"
         );
-        assert_eq!(card_events("http://h:7002/credential-card/abc#s").len(), 1);
+        f.add("http://h:7002/credential-card/abc#s".into());
+        let line = String::from_utf8(f.lines().concat()).unwrap();
+        assert!(
+            !line.contains("](") && !line.contains("/google/start/"),
+            "{line}"
+        );
+    }
+
+    /// The `embeds` events in `body`: each one's list and whether it
+    /// replaces the message's.
+    fn frames_in(body: &str) -> Vec<(Vec<String>, bool)> {
+        body.lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+            .filter(|v| v["event"]["type"] == "embeds")
+            .map(|v| {
+                let d = &v["event"]["data"];
+                let list = d["embeds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.as_str().unwrap().to_string())
+                    .collect();
+                (list, d["replace"] == true)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_card_of_a_reply_stays_on_it_in_order() {
+        // specs/034 FR-016: Open WebUI's page shows only the latest
+        // embeds event's list, so each event carries every card so far.
+        let base = "http://sesh.test:7002";
+        let mut f = Frames::default();
+        assert_eq!(f.event(), None, "no card, nothing sent");
+        f.add(format!("{base}/live/l1#a"));
+        // One card: exactly as before.
+        assert_eq!(
+            f.event().unwrap(),
+            embed_event(&format!("{base}/live/l1#a"))
+        );
+        assert_eq!(f.event(), None, "nothing new, nothing sent");
+        f.add(format!("{base}/live/l1#a"));
+        assert_eq!(f.event(), None, "the same card isn't added twice");
+        f.add(format!("{base}/card/c1#b"));
+        f.add(format!("{base}/note/g1?added=1&by=max#c"));
+        let ev = String::from_utf8(f.event().unwrap()).unwrap();
+        let got = frames_in(&ev);
+        assert_eq!(
+            got,
+            vec![(
+                vec![
+                    format!("{base}/live/l1#a"),
+                    format!("{base}/card/c1#b"),
+                    format!("{base}/note/g1?added=1&by=max#c"),
+                ],
+                true
+            )],
+            "every card, in order, in place of what was shown"
+        );
+    }
+
+    /// The text the reply events in `events` add, in order.
+    fn said_in(events: &[Vec<u8>]) -> String {
+        events
+            .iter()
+            .filter_map(|e| delta_text(e))
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    #[test]
+    fn a_reply_gets_no_text_with_a_card_but_googles_link_once() {
+        // specs/034 FR-019: the cards say it all; only Google's consent
+        // link is written, once, in the cards' order.
+        let base = "http://sesh.test:7002";
+        let mut f = Frames::default();
+        assert!(f.lines().is_empty(), "no card, no line");
+        for card in [
+            "/live/l1#a",
+            "/card/c1#b",
+            "/note/g1?added=1&by=%3Cb%3Eevil#c",
+            "/schedules-card/g2#e",
+            "/memory-card/g3#f",
+            "/logins-card/g4#g",
+            "/credential-card/f1#h",
+            "/x/1#i",
+        ] {
+            f.add(format!("{base}{card}"));
+        }
+        assert!(f.lines().is_empty(), "no card has a line but Google's");
+        f.add(format!("{base}/google-card/k1#s"));
+        f.add(format!("{base}/google-card/k1#s"));
+        let said = said_in(&f.lines());
+        assert_eq!(
+            said,
+            format!(
+                "\n\n*sesh: [Connect Google]({base}/google/start/k1#s) opens Google's own page in a new tab.*\n\n"
+            )
+        );
+        assert!(f.lines().is_empty(), "written once");
+        let ev = String::from_utf8(f.event().unwrap()).unwrap();
+        assert_eq!(frames_in(&ev)[0].0.len(), 9, "every card still goes on");
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_several_cards_carries_them_all_in_one_list() {
+        // specs/034 FR-016: a task started and memories changed in one
+        // turn: the schedules card then the note, in one list.
+        use crate::connectors::memory::Change;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}", l.local_addr().unwrap());
+        let mut gw = crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        );
+        gw.settings.browser.chat_upstream = up;
+        gw.settings.approvals_base_url = "http://sesh.test:7002".into();
+        gw.agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent_of("ana")],
+        });
+        gw.users = crate::Users::fixed(users());
+        gw.webui_jwt_secret = "s3cret".into();
+        let gw = Arc::new(gw);
+        let gw2 = gw.clone();
+        let fake = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let gw = gw2.clone();
+                async move {
+                    gw.turns.note_started("ana-bot", "Crossings");
+                    let _ = gw.remembered.send(("ana-bot".into(), Change::Added));
+                    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "On it."}}]});
+                    axum::response::Response::builder()
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from(format!("data: {chunk}\n\ndata: [DONE]\n\n")))
+                        .unwrap()
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(l, fake).await });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/agent/ana-bot/v1/chat/completions",
+            l.local_addr().unwrap()
+        );
+        let app = router().with_state(gw.clone());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let header = jwt("s3cret", json!({"sub": "id-ana", "exp": u64::MAX / 2}));
+        let body = reqwest::Client::new()
+            .post(&url)
+            .header(USER_HEADER, &header)
+            .header("content-type", "application/json")
+            .body(
+                json!({"model": "ana-bot", "stream": true,
+                    "messages": [{"role": "user", "content": "go"}]})
+                .to_string(),
+            )
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let got = frames_in(&body);
+        assert_eq!(got.len(), 1, "{body}");
+        let (cards, replace) = &got[0];
+        assert!(replace, "{got:?}");
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert!(
+            cards[0].starts_with("http://sesh.test:7002/schedules-card/"),
+            "{cards:?}"
+        );
+        assert!(
+            cards[1].starts_with("http://sesh.test:7002/note/") && cards[1].contains("?added=1&"),
+            "{cards:?}"
+        );
     }
 
     #[test]

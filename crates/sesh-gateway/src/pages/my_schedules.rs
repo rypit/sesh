@@ -1,14 +1,23 @@
 //! A person's own schedules page (specs/022 contracts/pages-and-cli.md,
-//! research R6), on the approvals listener. It is opened from a small
-//! frame the gateway adds to its own posts in the person's chat, with a
-//! grant: a secret in the address's fragment, of which only the hash is
-//! kept, bound to that person. No agent reaches any of it.
+//! research R6), on the approvals listener, opened with a grant: a
+//! secret in the address's fragment, of which only the hash is kept,
+//! bound to that person. No agent reaches any of it. Its words and rules
+//! (what a schedule's or a task's state is called, which buttons are
+//! offered, the steps, the settings) are shared with the schedules and
+//! tasks card (`schedules_card.rs`, specs/034), and its handlers for a
+//! change serve the card too.
 
 use super::*;
 use crate::schedule::store::{Change, EndedBy, PausedWhy, Schedule, State as Sched, StoreError};
 
-/// The grant's owner, or the one answer every bad grant gets.
-async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Response> {
+/// The grant's owner, or the one answer every bad grant gets: the
+/// page's, or on the card (`card`) the card's.
+pub(super) async fn owner_of(
+    gw: &Gateway,
+    grant: &str,
+    b: &Value,
+    card: bool,
+) -> Result<String, Response> {
     let secret = b["secret"].as_str().unwrap_or("");
     match gw
         .schedules
@@ -16,6 +25,7 @@ async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Respon
         .await
     {
         Ok(Some(owner)) => Ok(owner),
+        Ok(None) if card => Err(msg(StatusCode::FORBIDDEN, super::schedules_card::GONE)),
         Ok(None) => Err(msg(
             StatusCode::FORBIDDEN,
             "This link has expired. Open your schedules from a newer message in the chat.",
@@ -53,20 +63,6 @@ pub(super) const STYLE: &str = "body{font:16px system-ui;margin:24px;max-width:7
 button{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}.note{font-size:14px;opacity:.8}\
 .req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}section{border-top:1px solid #ccc;padding:8px 0}\
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}.req{background:#222}}";
-
-/// `GET /frame/{grant}`: the small frame under the gateway's own posts,
-/// with one link that opens the page. The grant's secret is in the
-/// frame's own address fragment, which the script hands on.
-pub(super) async fn schedules_frame(Path(_grant): Path<String>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Your schedules</title><style>body{{font:14px system-ui;margin:8px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}a{{color:#9cf}}}}</style>\
-<a id=open target=_blank rel=noopener href='#'>Manage your schedules</a>\
-<script nonce={nonce}>document.getElementById('open').href = location.pathname.replace('/frame/', '/schedules/') + location.hash;</script>"
-    );
-    (headers(&nonce, true), Html(html)).into_response()
-}
 
 const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
 async function post(path, body) {
@@ -124,17 +120,11 @@ fn button(act: &str, id: &str, label: &str) -> String {
     )
 }
 
-/// One schedule as its owner sees it. Every value an agent wrote is
-/// escaped; the labels and buttons are the gateway's.
-async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
+/// What a schedule's state is called, with its next run when it has
+/// one: the gateway's words.
+pub(super) fn schedule_state(gw: &Gateway, s: &Schedule) -> String {
     let local = |t: u64| crate::connectors::schedule::local_time(gw, t);
-    let last = gw
-        .schedules
-        .tasks(&s.id, 1)
-        .await
-        .ok()
-        .and_then(|t| t.into_iter().next());
-    let state = match (s.state, s.paused_why.as_str()) {
+    match (s.state, s.paused_why.as_str()) {
         (Sched::Active, _) => format!(
             "Next run: {}",
             escape(&s.next_run_at.map(local).unwrap_or_default())
@@ -145,12 +135,22 @@ async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
         (Sched::Paused, _) => "Paused: it can't run right now".to_string(),
         (Sched::Cancelled, _) => "Cancelled".to_string(),
         (Sched::Ended, _) => "Ended".to_string(),
-    };
-    let last = match last {
+    }
+}
+
+/// How its last run went, in the gateway's words.
+pub(super) async fn last_run(gw: &Gateway, s: &Schedule) -> String {
+    let last = gw
+        .schedules
+        .tasks(&s.id, 1)
+        .await
+        .ok()
+        .and_then(|t| t.into_iter().next());
+    match last {
         None => "It hasn't run yet.".to_string(),
         Some(t) => format!(
             "Last: {} ({}).",
-            escape(&local(t.due_at)),
+            escape(&crate::connectors::schedule::local_time(gw, t.due_at)),
             match t.status.as_str() {
                 "done" => "a result was posted",
                 "nothing" => "nothing to report",
@@ -160,38 +160,60 @@ async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
                 _ => "in progress",
             }
         ),
-    };
-    let mut buttons = String::new();
+    }
+}
+
+/// Where a schedule's results go, in the gateway's words.
+pub(super) fn posts_to(s: &Schedule) -> &'static str {
+    if s.chat_id.is_empty() {
+        "your main chat with the agent"
+    } else {
+        "the chat you chose"
+    }
+}
+
+/// What its owner may do to a schedule now, in order: each action and
+/// its button's words. The page and the card offer exactly these.
+pub(super) fn schedule_actions(s: &Schedule, now: u64) -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![];
     if s.state == Sched::Active {
-        buttons.push_str(&button("pause", &s.id, "Pause"));
+        out.push(("pause", "Pause"));
     }
     // Only what the person paused themselves, or what failed, is theirs
     // to resume; a schedule that can't run stays paused.
     if s.state == Sched::Paused
         && matches!(s.paused_why.as_str(), "person" | "failures" | "operator")
     {
-        buttons.push_str(&button("resume", &s.id, "Resume"));
+        out.push(("resume", "Resume"));
     }
     if s.state.live() {
         // Offered in its last week, as the chat says (FR-007a).
         if s.ends_at.saturating_sub(now) <= 7 * 86_400 {
-            buttons.push_str(&button("extend", &s.id, "Extend"));
+            out.push(("extend", "Extend"));
         }
         // Whether it may notify during quiet hours is the person's alone.
-        buttons.push_str(&if s.loud {
-            button("loud_off", &s.id, "Keep it quiet during quiet hours")
+        out.push(if s.loud {
+            ("loud_off", "Keep it quiet during quiet hours")
         } else {
-            button("loud_on", &s.id, "Let it notify me during quiet hours")
+            ("loud_on", "Let it notify me during quiet hours")
         });
         if !s.chat_id.is_empty() {
-            buttons.push_str(&button(
-                "to_main_chat",
-                &s.id,
-                "Post to my main chat instead",
-            ));
+            out.push(("to_main_chat", "Post to my main chat instead"));
         }
-        buttons.push_str(&button("cancel", &s.id, "Cancel"));
+        out.push(("cancel", "Cancel"));
     }
+    out
+}
+
+/// One schedule as its owner sees it. Every value an agent wrote is
+/// escaped; the labels and buttons are the gateway's.
+async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
+    let state = schedule_state(gw, s);
+    let last = last_run(gw, s).await;
+    let buttons: String = schedule_actions(s, now)
+        .into_iter()
+        .map(|(act, label)| button(act, &s.id, label))
+        .collect();
     format!(
         "<section><h2>{}</h2><p class=note>Asked of {} · {}</p><div class=req dir=auto>{}</div>\
 <p>{state}. {last}</p><p class=note>Ends: {} · Posts to {}.</p>{buttons}</section>",
@@ -199,16 +221,12 @@ async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
         escape(&s.agent),
         escape(&s.trigger.words()),
         escape(&s.request),
-        escape(&local(s.ends_at)),
-        if s.chat_id.is_empty() {
-            "your main chat with the agent"
-        } else {
-            "the chat you chose"
-        },
+        escape(&crate::connectors::schedule::local_time(gw, s.ends_at)),
+        posts_to(s),
     )
 }
 
-fn step_html(s: &crate::task::store::Step) -> String {
+pub(super) fn step_html(s: &crate::task::store::Step) -> String {
     let outcome = match s.outcome.as_str() {
         "pending" => "waiting for you",
         "approved" => "done, with your approval",
@@ -231,14 +249,12 @@ fn step_html(s: &crate::task::store::Step) -> String {
     )
 }
 
-/// One long task as its owner sees it (specs/023 US4). Everything an
-/// agent or a page wrote is escaped; the words around it are the
-/// gateway's.
-async fn task_html(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
-    use crate::task::store::{Of, State as Task};
+/// What a long task's state is called (specs/023 US4): the gateway's
+/// words, with what it waits for escaped.
+pub(super) fn task_state(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
+    use crate::task::store::State as Task;
     let local = |at: u64| crate::connectors::schedule::local_time(gw, at);
-    let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
-    let state = match (t.state, t.waiting_for.as_str()) {
+    match (t.state, t.waiting_for.as_str()) {
         (Task::Due, _) => "In progress".to_string(),
         (Task::Running, _) => "Working on it now".to_string(),
         (Task::Waiting, "approval") => format!(
@@ -257,40 +273,88 @@ async fn task_html(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
             _ => "Cancelled by you".to_string(),
         },
         (Task::Expired, _) => "Stopped at its limit".to_string(),
-    };
-    let (headline, _) = crate::task::status(&steps);
-    let list: String = steps.iter().map(step_html).collect();
-    let buttons = if t.waiting_for == "login" {
-        button("login_form", &t.id, "Add the login") + &button("cancel_task", &t.id, "Cancel")
+    }
+}
+
+/// What its owner may do to a long task now: each action and its
+/// button's words. The page and the card offer exactly these.
+pub(super) fn task_actions(t: &crate::task::store::LongTask) -> Vec<(&'static str, &'static str)> {
+    if t.waiting_for == "login" {
+        vec![("login_form", "Add the login"), ("cancel_task", "Cancel")]
     } else if t.state.live() {
-        button("cancel_task", &t.id, "Cancel")
+        vec![("cancel_task", "Cancel")]
     } else {
-        button("delete_task", &t.id, "Delete this record")
+        vec![("delete_task", "Delete this record")]
+    }
+}
+
+/// A long task's status line, from its steps alone (escaped), and its
+/// steps as list items.
+pub(super) async fn task_steps(gw: &Gateway, t: &crate::task::store::LongTask) -> (String, String) {
+    use crate::task::store::Of;
+    let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
+    let headline = crate::task::status_line(t.state, &steps);
+    (escape(&headline), steps.iter().map(step_html).collect())
+}
+
+/// A task's state and its status line, as one sentence's worth: the
+/// status line alone when it already starts with the state's words, so
+/// a finished task doesn't say "Finished" twice (specs/034).
+pub(super) fn state_and_status(state: &str, headline: &str) -> String {
+    if headline.starts_with(state) {
+        headline.to_string()
+    } else {
+        format!("{state}. {headline}")
+    }
+}
+
+/// One long task as its owner sees it (specs/023 US4). Everything an
+/// agent or a page wrote is escaped; the words around it are the
+/// gateway's. `who` names its agent; `buttons` adds the person's
+/// controls.
+async fn task_html(
+    gw: &Gateway,
+    t: &crate::task::store::LongTask,
+    who: &str,
+    buttons: bool,
+) -> String {
+    let state = task_state(gw, t);
+    let (headline, list) = task_steps(gw, t).await;
+    let said = state_and_status(&state, &headline);
+    let buttons: String = if buttons {
+        task_actions(t)
+            .into_iter()
+            .map(|(act, label)| button(act, &t.id, label))
+            .collect()
+    } else {
+        String::new()
     };
     format!(
-        "<section><h3>{}</h3><p class=note>Asked of {} · started {}</p><div class=req dir=auto>{}</div>\
-<p>{state}. {}.</p><ol>{list}</ol>{buttons}</section>",
+        "<section><h3>{}</h3><p class=note>Asked of {who} · started {}</p><div class=req dir=auto>{}</div>\
+<p>{said}.</p><ol>{list}</ol>{buttons}</section>",
         escape(&t.title),
-        escape(&t.agent),
-        escape(&local(t.created_at)),
+        escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
         escape(&t.request),
-        escape(&headline),
     )
 }
 
-/// The Activity section: the owner's long tasks, newest first, and their
-/// schedules' latest runs, each with its steps.
-async fn activity_html(gw: &Gateway, owner: &str) -> String {
+/// What the owner's agents did: their long tasks, newest first, and
+/// their schedules' latest runs, each with its steps. Empty when there
+/// is nothing. `who` names an agent (escaped); `buttons` adds the
+/// person's controls to each task.
+pub(super) async fn activity(
+    gw: &Gateway,
+    owner: &str,
+    who: &(dyn Fn(&str) -> String + Sync),
+    buttons: bool,
+) -> String {
     use crate::task::store::Of;
-    let mut html = String::from(
-        "<h2>Activity</h2><p class=note>What your agents did while you were away. Steps are kept here for a while after a task ends, and only you can see them.</p>",
-    );
+    let mut html = String::new();
     let tasks = gw.tasks.list(owner, true).await.unwrap_or_default();
     for t in tasks.iter().take(20) {
-        html.push_str(&task_html(gw, t).await);
+        html.push_str(&task_html(gw, t, &who(&t.agent), buttons).await);
     }
     // The latest run of each schedule that recorded steps.
-    let mut runs = String::new();
     for s in gw.schedules.list(owner, true).await.unwrap_or_default() {
         for run in gw.schedules.tasks(&s.id, 2).await.unwrap_or_default() {
             let steps = gw.tasks.steps(Of::Run(&run.id)).await.unwrap_or_default();
@@ -298,18 +362,48 @@ async fn activity_html(gw: &Gateway, owner: &str) -> String {
                 continue;
             }
             let list: String = steps.iter().map(step_html).collect();
-            runs.push_str(&format!(
+            html.push_str(&format!(
                 "<section><h3>{}</h3><p class=note>Scheduled run · {}</p><ol>{list}</ol></section>",
                 escape(&s.name),
                 escape(&crate::connectors::schedule::local_time(gw, run.due_at)),
             ));
         }
     }
-    if tasks.is_empty() && runs.is_empty() {
-        html.push_str("<p>Nothing yet.</p>");
-    }
-    html.push_str(&runs);
     html
+}
+
+/// What the Activity section says it is.
+pub(super) const ACTIVITY_NOTE: &str = "What your agents did while you were away. Steps are kept here for a while after a task ends, and only you can see them.";
+
+/// The Activity section on the page.
+async fn activity_html(gw: &Gateway, owner: &str) -> String {
+    let items = activity(gw, owner, &|a| escape(a), true).await;
+    format!(
+        "<h2>Activity</h2><p class=note>{ACTIVITY_NOTE}</p>{}",
+        if items.is_empty() {
+            "<p>Nothing yet.</p>"
+        } else {
+            &items
+        }
+    )
+}
+
+/// The person's own notification settings (FR-025), as a form the page
+/// and the card both show; its button is `#save`.
+pub(super) fn settings_html(set: &crate::schedule::store::NotifySettings) -> String {
+    format!(
+        "<p><label>Quiet hours from <input type=time id=quiet_from value=\"{}\"></label> \
+<label>to <input type=time id=quiet_to value=\"{}\"></label> <span class=note>(leave both empty for none)</span></p>\
+<p class=note>During quiet hours your schedules post without ringing, and you get one notification when they end. \
+A schedule you let notify during quiet hours still rings.</p>\
+<p><label>At most <input type=number id=daily_max min=0 max=1000 value={}> result notifications a day</label></p>\
+<p><label><input type=checkbox id=results_on{}> Notify me when a result is posted</label></p>\
+<p class=note>Requests for your approval always notify you.</p><button id=save>Save</button>",
+        escape(&set.quiet_from),
+        escape(&set.quiet_to),
+        set.daily_max,
+        if set.results_on { " checked" } else { "" },
+    )
 }
 
 /// `cancel_task`, `delete_task`, `login_form` or `login_card` on one of the owner's
@@ -401,7 +495,7 @@ pub(super) async fn schedules_state(
     Path(grant): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
-    let owner = match owner_of(&gw, &grant, &b).await {
+    let owner = match owner_of(&gw, &grant, &b, false).await {
         Ok(o) => o,
         Err(r) => return r,
     };
@@ -431,31 +525,28 @@ pub(super) async fn schedules_state(
         .await
         .unwrap_or_default();
     html.push_str(&format!(
-        "<section id=settings><h2>Notifications</h2>\
-<p><label>Quiet hours from <input type=time id=quiet_from value=\"{}\"></label> \
-<label>to <input type=time id=quiet_to value=\"{}\"></label> <span class=note>(leave both empty for none)</span></p>\
-<p class=note>During quiet hours your schedules post without ringing, and you get one notification when they end. \
-A schedule you let notify during quiet hours still rings.</p>\
-<p><label>At most <input type=number id=daily_max min=0 max=1000 value={}> result notifications a day</label></p>\
-<p><label><input type=checkbox id=results_on{}> Notify me when a result is posted</label></p>\
-<p class=note>Requests for your approval always notify you.</p><button id=save>Save</button></section>",
-        escape(&set.quiet_from),
-        escape(&set.quiet_to),
-        set.daily_max,
-        if set.results_on { " checked" } else { "" },
+        "<section id=settings><h2>Notifications</h2>{}</section>",
+        settings_html(&set)
     ));
     Json(json!({"html": html, "count": list.len()})).into_response()
 }
 
-/// `POST /schedules/{grant}/act` with `{schedule, action}`: the person's
-/// own pause, resume, extend, cancel or move to the main chat. The owner
-/// comes from the grant alone.
+/// Whether a call came from the schedules card (specs/034), whose
+/// calls reach these handlers at its own address.
+fn from_card(uri: &axum::http::Uri) -> bool {
+    uri.path().starts_with("/schedules-card/")
+}
+
+/// `POST /schedules/{grant}/act` and `/schedules-card/{grant}/act` with
+/// `{schedule, action}`: the person's own pause, resume, extend, cancel
+/// or move to the main chat. The owner comes from the grant alone.
 pub(super) async fn schedules_person_act(
     State(gw): State<Arc<Gateway>>,
+    uri: axum::http::Uri,
     Path(grant): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
-    let owner = match owner_of(&gw, &grant, &b).await {
+    let owner = match owner_of(&gw, &grant, &b, from_card(&uri)).await {
         Ok(o) => o,
         Err(r) => return r,
     };
@@ -563,15 +654,17 @@ pub(super) async fn schedules_person_act(
     }
 }
 
-/// `POST /schedules/{grant}/settings`: the person's own quiet hours,
-/// daily limit and whether results notify. The owner comes from the
-/// grant alone; no agent and no other person reaches these.
+/// `POST /schedules/{grant}/settings` and `/schedules-card/{grant}/settings`:
+/// the person's own quiet hours, daily limit and whether results
+/// notify. The owner comes from the grant alone; no agent and no other
+/// person reaches these.
 pub(super) async fn schedules_settings(
     State(gw): State<Arc<Gateway>>,
+    uri: axum::http::Uri,
     Path(grant): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
-    let owner = match owner_of(&gw, &grant, &b).await {
+    let owner = match owner_of(&gw, &grant, &b, from_card(&uri)).await {
         Ok(o) => o,
         Err(r) => return r,
     };
@@ -609,5 +702,31 @@ pub(super) async fn schedules_settings(
             StatusCode::SERVICE_UNAVAILABLE,
             "Schedules are unavailable.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_state_and_its_status_line_never_say_the_same_thing_twice() {
+        // specs/034: "Finished" and "Finished, nothing was changed".
+        let said = super::state_and_status;
+        assert_eq!(
+            said("Finished", "Finished, nothing was changed"),
+            "Finished, nothing was changed"
+        );
+        assert_eq!(said("Finished", "Confirmed"), "Finished. Confirmed");
+        for state in [
+            "In progress",
+            "Working on it now",
+            "Stopped: it failed",
+            "Cancelled by you",
+            "Cancelled by the operator",
+            "Stopped at its limit",
+        ] {
+            for headline in ["Nothing was changed", "Prepared", "Submitted"] {
+                assert_eq!(said(state, headline), format!("{state}. {headline}"));
+            }
+        }
     }
 }

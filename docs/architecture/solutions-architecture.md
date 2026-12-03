@@ -249,12 +249,25 @@ and the audit log.
   egress proxy; the address must be public when it is proposed. It
   keeps only a digest of the page's text. An unchanged page starts no
   run and calls no model.
-- The person's own schedules page is on the approvals listener. It is
-  opened from a frame the gateway adds to its own posts, with a grant:
-  a secret in the address's fragment, kept only as a hash, bound to that
-  person, for 30 days. There the person pauses, resumes, extends or
-  cancels a schedule, and sets their own quiet hours, daily limit and
-  whether results notify. No connector method reads or changes these.
+- The person's schedules and tasks are a card in the chat (ADR 0040),
+  served by the approvals listener: the gateway adds it under a run's
+  result and its own notes on a schedule (showing that schedule
+  first), under a task's result (that task first) and on a reply that
+  started a task, and when the agent calls `schedule.show()` (a read
+  that returns nothing about any schedule, only in the owner's chat
+  turn). It is opened with a grant: a secret in the address's
+  fragment, kept only as a hash, bound to that person, for 30 days,
+  because a result is read long after it is posted. There the person
+  pauses, resumes, extends or cancels a schedule (a cancel takes a
+  second tap), cancels a task or deletes its record, adds a task's
+  login, and sets their own quiet hours, daily limit and whether
+  results notify. The same grant opens their schedules page, which has
+  the same controls and is no longer linked from the chat; the card
+  changes things only through the page's handlers. Older messages'
+  frames (`/frame/…`) show the card. When the gateway posts about a
+  schedule or task right under its own message carrying that card, the
+  card moves to the new post. No connector method reads or
+  changes these.
 - In a person's quiet hours a schedule's notifications are held, and
   one notification follows when they end; the result is posted to the
   chat all the same. A schedule the person marked may notify anyway. A
@@ -280,9 +293,9 @@ and the audit log.
   untrusted content. A task ends after 20 pieces or 24 hours at most.
 - The gateway records each call a piece or a scheduled run makes as a
   step, with up to 500 characters of what came back. Steps are the
-  owner's alone, shown on their own page under Activity, and deleted 30
-  days after the task ends. They are never written to the audit log, a
-  log or a notification.
+  owner's alone, shown on their card and page under Activity, and
+  deleted 30 days after the task ends. They are never written to the
+  audit log, a log or a notification.
 - A change a task already made is not made again: a repeated call gets
   the recorded outcome.
 - When a piece ends with an approval request nobody answered, the task
@@ -500,7 +513,8 @@ Each store has one job:
   the profile except by forgetting it.
 - **Every save is shown**: the relay adds a note to a reply in which
   memories changed (a count and the agent's display name, no fact), as
-  an embed, which opens the person's memories card in its place. A
+  an embed: a small card whose button opens the person's memories card
+  in its place (ADR 0040). A
   scheduled run's and a long task's result carry the same note, counted
   from their steps.
 - **The person's card and page** (`pages/my_memories.rs`, ADR 0037):
@@ -767,6 +781,15 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   isn't from the calling agent's own executor (ADR 0017).
 - The approvals listener (`:7002`) is the phone's port: it serves only
   approval pages, cards, forms, the Google consent and the live view.
+  Every page it serves for a frame in the chat is a card with one look,
+  from one module (`pages/card.rs`), and holds no link (ADR 0040).
+  A reply's cards stay on its message one under another: each
+  `embeds` event the relay adds carries all of them so far, in order,
+  because Open WebUI's page shows only the latest event's list.
+  The card says what it is: the gateway writes no text with it, except
+  Google's consent link, which a card can't open, and the agent is
+  told the card on its reply tells the person, so a short reply is
+  enough (specs/034 FR-019, FR-020).
   The admin API (`/admin/*`) is only on the admin listener (`:7005`),
   which Compose publishes on the host's loopback alone, so a phone on
   the tailnet can't reach it (ADR 0024).
@@ -814,7 +837,7 @@ Everything else is configuration.
 | `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
 | `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
 | `secrets` | `request_credential(site)` | the user fills the form |
-| `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
+| `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `show()`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
 | `task` (ADR 0030) | `start({title, request})`, `checkpoint({next})`, `status({id?})` | none: `start` and `checkpoint` change only the gateway's own record |
 
 **Document ingestion**

@@ -759,9 +759,12 @@ pub(crate) fn memory_stack() {
 /// The gateway's approvals listener, as the person's phone reaches it.
 const APPROVALS: &str = "http://127.0.0.1:7002";
 
-/// The embeds in a streamed reply whose address contains `part`.
+/// The embeds in a streamed reply whose address contains `part`, each
+/// once: each `embeds` event carries every card so far (specs/034
+/// FR-016).
 pub(crate) fn embeds_in(stream: &str, part: &str) -> Vec<String> {
-    stream
+    let mut out: Vec<String> = vec![];
+    for e in stream
         .lines()
         .filter_map(|l| l.strip_prefix("data: "))
         .filter_map(|d| serde_json::from_str::<Value>(d).ok())
@@ -773,7 +776,12 @@ pub(crate) fn embeds_in(stream: &str, part: &str) -> Vec<String> {
         })
         .filter_map(|e| e.as_str().map(String::from))
         .filter(|e| e.contains(part))
-        .collect()
+    {
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    out
 }
 
 /// The grant and the secret in a note's or a link's address.

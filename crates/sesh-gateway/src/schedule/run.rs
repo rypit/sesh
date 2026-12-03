@@ -157,6 +157,7 @@ async fn new_main(
         model: agent.to_string(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let chat = gw.webui.create(key, &shown, &first, at).await?;
     // Pinning is a convenience: the chat is still there without it.
@@ -261,29 +262,28 @@ pub(crate) async fn memory_changes(
     n
 }
 
-/// The frame that opens `owner`'s schedules page (research R6), with a
-/// new grant. It goes on a message as an embed, never in its text: text
-/// reaches the model when the person replies, embeds don't.
-pub(crate) async fn page_frame(gw: &Gateway, owner: &str) -> Option<String> {
-    let (id, secret) = gw
-        .schedules
-        .grant(owner, crate::approvals::now())
-        .await
-        .ok()?;
-    Some(format!(
-        "{}/frame/{id}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
-    ))
+/// The schedules card for `s`'s owner, showing `s` first (specs/034):
+/// it goes on a message as an embed, never in its text.
+async fn card(gw: &Gateway, s: &Schedule) -> Option<String> {
+    crate::pages::schedules_card(gw, &s.owner, crate::pages::Focus::Schedule(&s.id)).await
 }
 
-/// Posts a message of the gateway's own for schedule `s`, with the way
-/// in to the owner's schedules page under it (FR-023).
+/// What names `s`'s card on a message: it moves to the next post about
+/// `s` right under it (specs/034 FR-017).
+fn card_mark(s: &Schedule) -> Option<String> {
+    crate::pages::Focus::Schedule(&s.id).mark()
+}
+
+/// Posts a message of the gateway's own for schedule `s`, with the
+/// owner's schedules card under it (FR-023, specs/034); the card moves
+/// off the message right above, if that one carries it (FR-017).
 pub async fn note(gw: &Gateway, s: &Schedule, text: &str) -> Result<String, Error> {
     let post = Post {
         content: own(&s.name, text),
         model: s.agent.clone(),
-        embeds: page_frame(gw, &s.owner).await.into_iter().collect(),
+        embeds: card(gw, s).await.into_iter().collect(),
         files: vec![],
+        moves: card_mark(s),
     };
     post_for(gw, s, post, crate::approvals::now()).await
 }
@@ -466,12 +466,16 @@ pub async fn post_pending(gw: &Gateway) -> usize {
         {
             embeds.push(note);
         }
+        // specs/034: the schedules card, showing this schedule first.
+        embeds.extend(card(gw, &s).await);
         let post = Post {
             content: text,
             model: s.agent.clone(),
             embeds,
             // specs/028 FR-009: the files the run handed over.
             files: crate::files::out::given(gw, &s.owner, crate::task::store::Of::Run(&t.id)).await,
+            // specs/034 FR-017: the card moves here from right above.
+            moves: card_mark(&s),
         };
         match post_for(gw, &s, post, crate::approvals::now()).await {
             Ok(chat) => {

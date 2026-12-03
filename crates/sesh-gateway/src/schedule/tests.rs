@@ -352,7 +352,9 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
         ("Runs".to_string(), json!("every weekday at 07:00"))
     );
     assert_eq!(read[1].0, "Until");
-    assert_eq!(read[2], ("Run by".to_string(), json!("anabot")));
+    // Named as ana knows it: the display name, then the id (specs/034
+    // follow-up, specs/024 FR-003).
+    assert_eq!(read[2], ("Run by".to_string(), json!("sesh (anabot)")));
     // specs/032: "Runs", "Until" and the quiet-hours choice say these
     // in the gateway's words, so the summary doesn't point at them.
     assert_eq!(a.restated, ["trigger", "ends", "loud"]);
@@ -360,7 +362,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
     assert_eq!(json[0]["key"], WHERE);
     assert_eq!(
         json[0]["options"],
-        json!([{"value": MAIN, "label": "My main chat with anabot"}])
+        json!([{"value": MAIN, "label": "My main chat with sesh"}])
     );
     assert_eq!(
         json[1],
@@ -375,6 +377,7 @@ async fn the_person_is_asked_in_the_gateways_words_and_chooses_where_results_go(
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let mine =
         w.gw.webui
@@ -444,6 +447,12 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     assert!(t[0].1[1].starts_with("**sesh** · Ferry sailings\n\nThis schedule is approved."));
     assert!(t[0].1[1].contains("Tell me today's first three sailings."));
     assert!(t[0].1[1].contains("every day at 07:00"));
+    // Who is asked: as the approval named it (specs/034 FR-015).
+    assert!(
+        t[0].1[1].contains("**Each time, sesh (anabot) is asked:**"),
+        "{}",
+        t[0].1[1]
+    );
     assert!(w.webui.lock().unwrap().chats.values().all(|c| c.pinned));
     assert_eq!(
         threads(&w, "id-ben"),
@@ -470,6 +479,7 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let chat =
         w.gw.webui
@@ -495,6 +505,92 @@ async fn a_schedule_is_made_only_by_an_approved_proposal() {
     let talk = t.iter().find(|(title, _)| title == "Ferry talk").unwrap();
     assert_eq!(talk.1.len(), 2);
     assert!(talk.1[1].contains("This schedule is approved."));
+}
+
+/// Each message of ana's one chat with the agent, in order: its text and
+/// its schedules cards.
+fn cards_by_message(w: &World) -> Vec<(String, Vec<String>)> {
+    let s = w.webui.lock().unwrap();
+    let chat = s.chats.values().next().unwrap();
+    chat.thread()
+        .into_iter()
+        .map(|text| {
+            let m = chat
+                .messages
+                .values()
+                .find(|m| m["content"] == text.as_str())
+                .unwrap();
+            let cards = m["embeds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str())
+                .filter(|e| e.contains("/schedules-card/"))
+                .map(String::from)
+                .collect();
+            (text, cards)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn consecutive_posts_about_a_schedule_carry_its_card_once() {
+    // specs/034 FR-017: the card moves to the newest of the gateway's
+    // posts about the schedule while nothing else is between them.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let mark = format!("?s={id}#");
+    let first = cards_by_message(&w);
+    let opening = first.last().unwrap();
+    assert!(opening.0.contains("This schedule is approved."));
+    assert_eq!(opening.1.len(), 1, "{first:?}");
+    let due = |w: &World| {
+        let id = id.clone();
+        let gw = w.gw.clone();
+        async move {
+            gw.schedules
+                .get("ana", &id)
+                .await
+                .unwrap()
+                .next_run_at
+                .unwrap()
+        }
+    };
+    let at = due(&w).await;
+    assert_eq!(tick(&w.gw, at).await.posted, 1);
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert!(
+        after[n - 2].1.is_empty(),
+        "moved off the opening: {after:?}"
+    );
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    assert!(after[n - 1].1[0].contains(&mark));
+    // A note right under the result takes it from there.
+    let s = w.gw.schedules.get("ana", &id).await.unwrap();
+    run::note(&w.gw, &s, "a note").await.unwrap();
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert!(after[n - 2].1.is_empty(), "{after:?}");
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    // Once the person has written, the next post brings its own and the
+    // one above stays.
+    {
+        let mut st = w.webui.lock().unwrap();
+        let chat = st.chats.keys().next().unwrap().clone();
+        st.person_says(&chat, "thanks");
+    }
+    run::note(&w.gw, &s, "another note").await.unwrap();
+    let after = cards_by_message(&w);
+    let n = after.len();
+    assert_eq!(
+        after[n - 3].1.len(),
+        1,
+        "kept above the person's: {after:?}"
+    );
+    assert_eq!(after[n - 1].1.len(), 1, "{after:?}");
+    // Every message has at most one schedules card.
+    assert!(after.iter().all(|(_, c)| c.len() <= 1), "{after:?}");
 }
 
 #[tokio::test]
@@ -541,9 +637,16 @@ async fn a_due_schedule_runs_once_and_its_result_is_posted_with_a_content_free_n
         let s = w.webui.lock().unwrap();
         let chat = s.chats.values().next().unwrap();
         let m = &chat.messages[chat.current.as_ref().unwrap()];
+        // What the runtime tried to embed is dropped; the gateway's
+        // card for this schedule is all there is (specs/034 FR-011).
+        let embeds = m["embeds"].as_array().expect("the schedules card");
+        assert_eq!(embeds.len(), 1, "{embeds:?}");
+        let card = embeds[0].as_str().unwrap();
         assert!(
-            m.get("embeds").is_none(),
-            "what the runtime tried to embed is dropped"
+            card.starts_with("http://")
+                && card.contains("/schedules-card/")
+                && card.contains(&format!("?s={id}#")),
+            "{card}"
         );
         assert!(chat.unread);
     }
@@ -761,6 +864,7 @@ async fn a_deleted_chat_moves_the_schedule_to_the_main_chat() {
         model: "anabot".into(),
         embeds: vec![],
         files: vec![],
+        moves: None,
     };
     let chat =
         w.gw.webui
@@ -870,6 +974,56 @@ async fn an_agent_lists_and_cancels_only_its_owners_schedules() {
 }
 
 #[tokio::test]
+async fn show_adds_the_schedules_card_only_in_a_chat_with_the_person() {
+    // specs/034 US2, FR-013: a read that says nothing about any schedule.
+    let w = world().await;
+    let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
+    let show = || call(&w, "ana", "anabot", "show", json!({}), None);
+    // Nobody is in the chat.
+    let why = show().await.unwrap_err();
+    assert!(why.contains("only in a chat with the person"), "{why}");
+    assert!(w.gw.turns.take_cards("anabot").is_empty());
+    let turn = w.gw.turns.begin("anabot", None);
+    // A scheduled run or a task's piece can't open a card.
+    w.gw.runs.begin("anabot", &id, "t");
+    assert!(show().await.is_err());
+    w.gw.runs.end("anabot");
+    assert!(w.gw.turns.take_cards("anabot").is_empty());
+    let out = show().await.unwrap();
+    // specs/034 FR-020: the person was told; nothing of the schedules.
+    let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
+    assert_eq!(out, shown, "nothing of the schedules");
+    assert_eq!(show().await.unwrap(), shown);
+    let cards = w.gw.turns.take_cards("anabot");
+    assert_eq!(cards.len(), 1, "once a turn: {cards:?}");
+    let (path, secret) = cards[0].split_once('#').unwrap();
+    assert!(
+        path.contains("/schedules-card/") && !path.contains('?') && !secret.is_empty(),
+        "{path}"
+    );
+    // The card opens ana's own schedules.
+    let grant = path.rsplit('/').next().unwrap();
+    assert_eq!(
+        w.gw.schedules
+            .grant_owner(grant, secret, crate::approvals::now())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("ana")
+    );
+    drop(turn);
+    use crate::connectors::Connector;
+    assert!(
+        ScheduleConnector
+            .effects()
+            .contains(&("schedule", "show", sesh_core::Effect::Read))
+    );
+    assert!(!ScheduleConnector.may_ask("show"));
+    let d = crate::connectors::schedule::descriptor();
+    assert!(d.methods.contains_key("show"), "offered to agents");
+}
+
+#[tokio::test]
 async fn an_approval_asked_in_a_run_becomes_a_card_and_its_outcome_is_posted_later() {
     let w = world().await;
     let id = approved(&w, "req-1", ferry(), json!({WHERE: MAIN, LOUD: false})).await;
@@ -908,7 +1062,9 @@ async fn an_approval_asked_in_a_run_becomes_a_card_and_its_outcome_is_posted_lat
         let chat = s.chats.values().next().unwrap();
         let m = &chat.messages[chat.current.as_ref().unwrap()];
         let embeds = m["embeds"].as_array().unwrap().clone();
-        assert_eq!(embeds.len(), 1);
+        // The approval's card, then the schedules card (specs/034).
+        assert_eq!(embeds.len(), 2, "{embeds:?}");
+        assert!(embeds[1].as_str().unwrap().contains(&format!("?s={id}#")));
         embeds[0].as_str().unwrap().to_string()
     };
     let (path, secret) = card.split_once('#').unwrap();
@@ -1443,7 +1599,12 @@ pub(crate) fn newest_grant(w: &World, user: &str) -> (String, String) {
         .expect("a frame under the post")
         .to_string();
     let (path, secret) = frame.split_once('#').unwrap();
-    assert!(path.contains("/frame/"), "{frame}");
+    // specs/034: the schedules card, showing that schedule first.
+    let (path, focus) = path.split_once('?').expect("a focus");
+    assert!(
+        path.contains("/schedules-card/") && focus.starts_with("s="),
+        "{frame}"
+    );
     (
         path.rsplit('/').next().unwrap().to_string(),
         secret.to_string(),
@@ -1471,7 +1632,18 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
         assert!(
             thread
                 .iter()
-                .all(|m| !m.contains(&secret) && !m.contains("/frame/"))
+                .all(|m| !m.contains(&secret) && !m.contains("/schedules-card/"))
+        );
+    }
+    // The card under it shows this schedule first (specs/034 FR-011).
+    {
+        let s = w.webui.lock().unwrap();
+        let chat = s.chats.values().find(|c| c.user == "id-ana").unwrap();
+        let m = &chat.messages[chat.current.as_ref().unwrap()];
+        let frame = m["embeds"][0].as_str().unwrap();
+        assert!(
+            frame.contains(&format!("/schedules-card/{grant}?s={id}#")),
+            "{frame}"
         );
     }
     let url = serve_pages(&w).await;
@@ -1515,12 +1687,11 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
     // The frame sits in the chat; with no Open WebUI address known
     // here, nobody may frame it (specs/031).
     assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+    // specs/034: an old message's frame shows the schedules card.
+    let old = frame.text().await.unwrap();
     assert!(
-        frame
-            .text()
-            .await
-            .unwrap()
-            .contains("Manage your schedules")
+        old.contains("<title>Schedules and tasks</title>") && !old.contains("Ferry"),
+        "{old}"
     );
 
     // With the grant's secret: the list, every value escaped.
@@ -1600,6 +1771,7 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
         let m = &chat.messages[chat.current.as_ref().unwrap()];
         let f = m["embeds"][0].as_str().unwrap().to_string();
         let (p, sec) = f.split_once('#').unwrap();
+        let p = p.split('?').next().unwrap();
         (p.rsplit('/').next().unwrap().to_string(), sec.to_string())
     };
     let (s, v) = post(
@@ -1761,9 +1933,11 @@ async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes
     let out = tick(&w.gw, s.ends_at - 6 * 86_400).await;
     assert_eq!(out.offered, 1);
     let t = threads(&w, "id-ana");
-    assert!(t[0].1.iter().any(|m| m.contains(
-        "To keep it, open your schedules from the link in this message and choose Extend"
-    )));
+    assert!(
+        t[0].1
+            .iter()
+            .any(|m| m.contains("To keep it, choose Extend on the card in this message"))
+    );
     let offer =
         w.gw.notifier
             .sent()
@@ -2007,6 +2181,7 @@ async fn quiet_hours_hold_a_runs_notifications_until_they_end() {
     let args = json!({"note": "x"});
     let ask = crate::approvals::Ask {
         agent: "anabot",
+        shown: None,
         execution: "e1",
         topic: "ana-topic",
         connector: "testgate",

@@ -282,9 +282,22 @@ pub(crate) fn schedule_stack() {
     // A gated call that waits takes the place of the script's result,
     // so the reply says approval was asked for; the audit shows the reads.
     assert!(result.contains("asked for your approval"), "{result}");
-    // US4: the gated call the run made is a card on the result.
-    assert_eq!(embeds.len(), 1, "one card: {embeds:?}");
+    // US4: the gated call the run made is a card on the result; then
+    // the schedules card, showing this schedule first (specs/034).
+    assert_eq!(embeds.len(), 2, "two cards: {embeds:?}");
     assert!(embeds[0].contains("/card/"), "{embeds:?}");
+    assert!(
+        embeds[1].contains("/schedules-card/") && embeds[1].contains(&format!("?s={id}#")),
+        "{embeds:?}"
+    );
+    // FR-017: the card moved to the result; no two messages in a row
+    // carry this schedule's card.
+    let mark = format!("?s={id}#");
+    let has = |m: &(String, Vec<String>)| m.1.iter().any(|e| e.contains(&mark));
+    assert!(
+        msgs.windows(2).all(|w| !(has(&w[0]) && has(&w[1]))),
+        "{msgs:?}"
+    );
     // FR-024: the notification says who and where, never what.
     let all = stack.notifications();
     let titles: Vec<&str> = all.iter().filter_map(|n| n["title"].as_str()).collect();
@@ -385,27 +398,95 @@ pub(crate) fn schedule_stack() {
         body.contains("Ferry sailings") && body.contains("Harbour watch"),
         "{body}"
     );
+    // specs/034 US2: asked to show them, the reply carries the card and
+    // names none of them.
+    let shown = super::agent::relay_stream(
+        &stack,
+        RT_AGENT,
+        &stack.webui_id("sam"),
+        "[agent:show-schedules] what have you got scheduled?",
+    );
+    let cards = super::memory::embeds_in(&shown, "/schedules-card/");
+    assert_eq!(cards.len(), 1, "one card: {shown}");
+    // The reply's text, joined from its streamed pieces.
+    let said: String = shown
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|v| {
+            v["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
+    // specs/034 FR-019: the card alone, no text of the gateway's, and
+    // the agent's own short reply (FR-021).
+    assert_eq!(said, "There you are.", "{shown}");
+    assert!(
+        !shown.contains("Ferry") && !shown.contains("Harbour"),
+        "{shown}"
+    );
+    let (card, card_secret) = cards[0].split_once('#').unwrap();
+    assert!(!card.contains('?'), "no focus: {card}");
+    let (s, v) = call(
+        "POST",
+        &format!("{card}/state"),
+        None,
+        Some(json!({"secret": card_secret})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let all = v["html"].as_str().unwrap_or_default();
+    assert!(
+        all.contains("<h1>Your schedules and tasks</h1>")
+            && all.contains("Ferry sailings")
+            && all.contains("Harbour watch"),
+        "{all}"
+    );
 
-    // US3: the gateway's own posts carry a frame that opens sam's own
-    // schedules page. The grant's secret is in the frame's fragment only,
-    // and no post has the page's address in its text.
+    // US3, specs/034: the gateway's own posts carry the schedules card,
+    // showing that schedule first. The grant's secret is in the card's
+    // fragment only, and no post has an address in its text.
     let (_, msgs) = chat_messages(sam, MAIN_CHAT).unwrap();
     let frame = msgs
         .iter()
         .flat_map(|m| m.1.iter())
-        .find(|e| e.contains("/frame/"))
-        .unwrap_or_else(|| panic!("no frame on the gateway's posts: {msgs:?}"))
+        .find(|e| e.contains("/schedules-card/"))
+        .unwrap_or_else(|| panic!("no card on the gateway's posts: {msgs:?}"))
         .clone();
     assert!(
-        msgs.iter()
-            .all(|m| !m.0.contains("/schedules/") && !m.0.contains("/frame/")),
+        msgs.iter().all(|m| !m.0.contains("/schedules/")
+            && !m.0.contains("/schedules-card/")
+            && !m.0.contains("/frame/")),
         "{msgs:?}"
     );
     let (path, grant_secret) = frame.split_once('#').unwrap();
-    let mine = format!(
-        "http://127.0.0.1:7002/schedules/{}",
-        path.split("/frame/").nth(1).unwrap()
-    );
+    let (path, focus) = path.split_once('?').expect("a focus");
+    assert!(focus.starts_with("s="), "{frame}");
+    let grant = path.split("/schedules-card/").nth(1).unwrap();
+    // The card is a page only this install's Open WebUI may frame, and
+    // the address older messages hold serves it too.
+    for shell in [
+        format!("http://127.0.0.1:7002/schedules-card/{grant}"),
+        format!("http://127.0.0.1:7002/frame/{grant}"),
+    ] {
+        let mut r = agent().get(&shell).call().unwrap();
+        let csp = r
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            csp.ends_with("frame-ancestors http://127.0.0.1:3000 http://localhost:3000"),
+            "{shell}: {csp}"
+        );
+        let page = r.body_mut().read_to_string().unwrap();
+        assert!(
+            page.contains("<title>Schedules and tasks</title>") && !page.contains("Ferry"),
+            "{page}"
+        );
+    }
+    let mine = format!("http://127.0.0.1:7002/schedules-card/{grant}");
     let person = |route: &str, mut body: Value| {
         body["secret"] = json!(grant_secret);
         call("POST", &format!("{mine}/{route}"), None, Some(body))
@@ -417,13 +498,20 @@ pub(crate) fn schedule_stack() {
         shown.contains("Ferry sailings") && shown.contains("Harbour watch"),
         "{shown}"
     );
-    let (s, _) = call(
+    let (s, v) = call(
         "POST",
         &format!("{mine}/state"),
         None,
         Some(json!({"secret": "0".repeat(64)})),
     );
-    assert_eq!(s, 403, "the page's address alone opens nothing");
+    assert_eq!(s, 403, "the card's address alone opens nothing");
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("This card expired."),
+        "{v}"
+    );
     // Sam pauses and resumes one; the operator sees who did it.
     let (s, v) = person("act", json!({"schedule": quiet, "action": "pause"}));
     assert_eq!(s, 200, "{v}");
@@ -435,7 +523,7 @@ pub(crate) fn schedule_stack() {
     let (s, v) = person("act", json!({"schedule": quiet, "action": "resume"}));
     assert_eq!(s, 200, "{v}");
     let (s, _) = person("act", json!({"schedule": quiet, "action": "run"}));
-    assert_eq!(s, 400, "the page offers only the person's actions");
+    assert_eq!(s, 400, "the card offers only the person's actions");
 
     // FR-007a: in a schedule's last week the gateway offers, once, to
     // extend it; only sam (or the operator) can.

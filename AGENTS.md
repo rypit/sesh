@@ -200,13 +200,37 @@ a page in `pages::framed_page` names the install's Open WebUI addresses
 `approvals_base_url`), and every other page refuses every frame. A new
 framed page is added to `framed_page` and its test; never set
 `frame-ancestors` or `X-Frame-Options` in a page.
+Every framed page is a card (feature 034, ADR 0040): `pages/card.rs` is
+the one place for a card's look (`card::STYLE`: the frame rule, the base
+style and the buttons; `card::shell` and `card::page`), and a card adds
+only its own rules after it. A plain `button` is the main action, `.alt`
+secondary, `.sm` small, and `.danger`, then `.sure-go` on a second tap in
+place, a thing that can't be undone. `every_frame_in_the_chat_is_a_card`
+fetches every prefix `framed_page` accepts and fails on a missing style,
+a second frame rule or a link. Open WebUI's page shows only the list of
+a message's latest `embeds` event, so every event the relay sends
+carries all of the reply's cards so far, in order (`relay::Frames`,
+`replace` from the second card); never send a card in an `embeds`
+event of its own beside `Frames`. The card says what it is: the
+gateway writes no text with it (feature 034 FR-019), except Google's
+consent link, which a card can't open. `relay::lines::LINES` gives every
+kind of card its row, all none but Google's; a new kind of card gets a
+row there, and no line may hold an agent's text, another link or
+"below". What a call that puts up a card tells the agent
+(`lines::SHOWN` from the show methods, `task.start`'s note,
+`approval_pending`'s `waiting`, a credential card's `next`) says the
+card on its reply tells the person: don't describe, list, link to or
+repeat it; a short reply is enough. The stub's scripted chat never
+pastes a tool result, JSON or a link into a reply (`sentence` in
+`crates/sesh-stub-llm`, `no_step_ever_pastes_a_tool_result`).
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
 a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
 and that page (`pages::CARD_SECS`). Only the relay adds it
 (`relay::memory_embed`): when the agent called `memory.show()`, a read
 that returns nothing about the memories and works only in the owner's
-chat turn, or from the note under a reply. A change on the card is
+chat turn, or from the note under a reply, a small card whose button
+puts the memory card in its place. A change on the card is
 audited first, with the id and never the text. Who changed a memory,
 when and where is in `memory_changes` (schema 9), written only through
 `memory::Store::record` with a `Source` the gateway derives, never from
@@ -253,13 +277,24 @@ only the person's: a connector reads it from `CallCx::chosen`, never
 from arguments. No request or result text goes into a notification, a
 log or the audit log. A watched page is read by the gateway
 (`schedule/watch.rs`), which keeps only a digest of its text. The
-person's own page (`pages/my_schedules.rs`) is opened by a grant in a
-frame on the gateway's posts; pausing, extending, quiet hours and the
-notification limits are set only there or by the operator, never by a
-connector method, and `notify.rs` applies them. `sesh schedule
-list|pause|resume|extend|cancel|run <owner>` is the operator's side;
-`STUB_SCRIPT=agent` plays a scheduled run, and `schedule_stack` tests
-it.
+person's schedules and tasks are a card in the chat
+(`pages/schedules_card.rs`, `/schedules-card/{grant}`; feature 034, ADR
+0040) with a run's result and the gateway's notes (that schedule
+first, `?s=`), a task's result (`?t=`) and a reply that started a task
+(the card alone says so), and
+their own page (`pages/my_schedules.rs`), both opened by the same
+30-day grant; `/frame/{grant}` serves the card for older messages. A
+post whose card the message right above already carries takes it from
+there (`Post::moves`, `Focus::mark`; specs/034 FR-017). The
+card shares the page's words and rules and changes things only through
+the page's handlers. Pausing, extending, quiet hours and the
+notification limits are set only on the page or its card or by the
+operator, never by a connector method, and `notify.rs` applies them.
+`schedule.show()`, a read that returns nothing about any schedule and
+works only in the owner's chat turn, adds the card to the reply once.
+`sesh schedule list|pause|resume|extend|cancel|run <owner>` is the
+operator's side; `STUB_SCRIPT=agent` plays a scheduled run and
+`[agent:show-schedules]`, and `schedule_stack` tests it.
 Long tasks (feature 023, ADR 0030): `task.start` works only during the
 owner's chat turn, asks nobody and offers no standing rule; a task
 grants nothing, so its changes ask as in a chat. Only the gateway works
@@ -290,7 +325,8 @@ one-time form lasting `credential_card::CARD_SECS`, and stored only by
 `approve::fill`, which audits first and never a value. Google's card
 (`/google-card/{id}`) types and opens nothing: a tab opened from a card
 is sandboxed, so the relay writes the gateway's own "Connect Google"
-line with the consent link into the reply (`relay::connect_line`) and
+line with the consent link into the reply (its row in
+`relay::lines::LINES`) and
 removes every consent link from what an agent is sent
 (`relay::strip_consent_links`). `site_logins` (schema 10, only through
 `browser/logins.rs`) says which sites have a stored login, never a

@@ -87,6 +87,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
 - [x] 031 Memory cards ([`specs/031-memory-cards/`](specs/031-memory-cards/)): ask your agent what it remembers and a card appears in the chat where you correct or forget each fact; each one says who changed it last, the agent or you, with its history. Only sesh's own frames appear in a chat, and a previewed page can send nothing out
 - [x] 032 Approval summaries ([`specs/032-approval-summaries/`](specs/032-approval-summaries/)): an approval reads as a question and a short summary in sesh's own words, with the whole call one tap away
+- [x] 034 Cards in place of links ([`specs/034-cards-in-place-of-links/`](specs/034-cards-in-place-of-links/)): every frame sesh adds to a chat is a card with one look; under a scheduled result or a task's result you pause, extend or cancel it right there, and you can ask your agent to show your schedules and tasks
 
 Planned, in no fixed order:
 

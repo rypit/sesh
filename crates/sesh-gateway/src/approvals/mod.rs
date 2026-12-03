@@ -83,6 +83,24 @@ pub fn shown_text(agent: &str, connector: &str, method: &str, description: &str)
     format!("Agent {agent} wants to run {connector}.{method}: {description}")
 }
 
+/// The display name of agent `id`, if it is still in the agents file
+/// (specs/024 FR-003). Only for showing the person who asks, on an
+/// approval's page, card and notification: nothing looks an agent up by
+/// it, and the stored request and the audit name the id.
+pub fn display_name(agents: &crate::Agents, id: &str) -> Option<String> {
+    agents.get(id).map(|a| a.shown().to_string())
+}
+
+/// The agent as an approval names it to the person: its display name,
+/// then its id in brackets; the id alone once the agent is gone. Text,
+/// for the caller to escape.
+pub fn asker(shown: Option<&str>, id: &str) -> String {
+    match shown {
+        Some(name) => format!("{name} ({id})"),
+        None => id.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     pub id: String,
@@ -760,6 +778,9 @@ pub enum Gate {
 
 pub struct Ask<'a> {
     pub agent: &'a str,
+    /// The agent's display name (`display_name`), for the person's
+    /// notification only; `None` once the agent is gone.
+    pub shown: Option<&'a str>,
     /// The execution that asked; the run on approval is audited under it.
     pub execution: &'a str,
     /// Where the person is asked: the agent's owner's topic.
@@ -897,8 +918,18 @@ pub async fn ask_person(
     let note = Note {
         topic: ask.topic.to_string(),
         // Content-free (ADR 0016): the values stay on the approval page.
-        title: format!("Approve: {} wants to run {call}", ask.agent),
-        message: format!("Agent {} wants to run {call}. Tap to review.", ask.agent),
+        // Named as the person knows the agent (specs/024 FR-003).
+        title: format!(
+            "Approve: {} wants to run {call}",
+            ask.shown.unwrap_or(ask.agent)
+        ),
+        message: match ask.shown {
+            Some(_) => format!(
+                "{} wants to run {call}. Tap to review.",
+                asker(ask.shown, ask.agent)
+            ),
+            None => format!("Agent {} wants to run {call}. Tap to review.", ask.agent),
+        },
         link: format!(
             "{}/approve/{}#{secret}",
             limits.base_url.trim_end_matches('/'),
@@ -1006,6 +1037,7 @@ mod tests {
             choices: None,
             quiet_until: None,
             agent,
+            shown: None,
             execution: "exec_1",
             topic: "sesh-approvals-test",
             connector: "testgate",
@@ -1063,6 +1095,55 @@ mod tests {
             )
         );
         assert_eq!(a.len(), 64);
+    }
+
+    #[tokio::test]
+    async fn the_notification_names_the_agent_as_its_person_knows_it() {
+        // specs/034 follow-up (specs/024 FR-003): the push says the
+        // display name, then the id; the stored request keeps the id.
+        let (s, n, l) = (Store::memory(), Notifier::memory(), limits());
+        let args = json!({"note": "hi"});
+        let mut a = ask("house", &args);
+        a.shown = Some("max");
+        let Gate::Pending(r) = gate(&s, &n, &l, &a, 1000).await else {
+            panic!()
+        };
+        let sent = n.sent()[0].clone();
+        assert_eq!(sent.title, "Approve: max wants to run testgate.act");
+        assert_eq!(
+            sent.message,
+            "max (house) wants to run testgate.act. Tap to review."
+        );
+        assert_eq!(r.agent, "house");
+        assert!(r.shown_text.starts_with("Agent house ") && !r.shown_text.contains("max"));
+        // An agent no longer in the agents file is named by its id.
+        let (s, n) = (Store::memory(), Notifier::memory());
+        gate(&s, &n, &l, &ask("house", &args), 1000).await;
+        assert_eq!(
+            n.sent()[0].message,
+            "Agent house wants to run testgate.act. Tap to review."
+        );
+    }
+
+    #[test]
+    fn the_display_name_is_read_from_the_agents_file() {
+        let agent = |name: &str, shown: Option<&str>| sesh_core::Agent {
+            owner: "ana".into(),
+            name: name.into(),
+            token_sha256: String::new(),
+            connectors: vec![],
+            runtime: None,
+            display_name: shown.map(str::to_string),
+            persona: None,
+        };
+        let agents = crate::Agents::fixed(sesh_core::AgentsFile {
+            agents: vec![agent("house", Some("max")), agent("plain", None)],
+        });
+        assert_eq!(display_name(&agents, "house").as_deref(), Some("max"));
+        assert_eq!(display_name(&agents, "plain").as_deref(), Some("sesh"));
+        assert_eq!(display_name(&agents, "gone"), None);
+        assert_eq!(asker(Some("max"), "house"), "max (house)");
+        assert_eq!(asker(None, "house"), "house");
     }
 
     #[test]
@@ -1195,6 +1276,7 @@ mod tests {
             choices: None,
             quiet_until: None,
             agent: "alice",
+            shown: None,
             execution: "exec_1",
             topic: "t",
             connector: "browser",

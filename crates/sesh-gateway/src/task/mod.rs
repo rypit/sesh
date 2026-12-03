@@ -161,10 +161,49 @@ fn piece_request(t: &LongTask, steps: &[Step]) -> String {
     out
 }
 
-/// The gateway's own statement of what a task changed, from its steps
-/// alone (FR-019 to FR-021): a headline, and the lines under it. The
-/// agent's reply is never read for this.
+/// What a task's steps came to, as its headline says it.
+#[derive(Clone, Copy, PartialEq)]
+enum Came {
+    /// No change was made, and none waits for the person.
+    Nothing,
+    /// No change was made; one waits for the person.
+    Prepared,
+    Confirmed,
+    Submitted,
+}
+
+/// The gateway's own statement of what a finished task changed, from
+/// its steps alone (FR-019 to FR-021): a headline, and the lines under
+/// it. The agent's reply is never read for this.
 pub fn status(steps: &[Step]) -> (String, Vec<String>) {
+    let (came, lines) = account(steps);
+    let headline = match came {
+        Came::Nothing => "Finished, nothing was changed",
+        Came::Prepared => "Prepared",
+        Came::Confirmed => "Confirmed",
+        Came::Submitted => "Submitted",
+    };
+    (headline.to_string(), lines)
+}
+
+/// The status line of a task in `state`, from its steps alone, as its
+/// owner's page and card show it after the state's words: only a
+/// finished task's says "Finished" (specs/034). A task that ended
+/// otherwise with no change made says nothing was changed, also when one
+/// was still waiting for the person; one still going, that nothing has
+/// been changed yet.
+pub fn status_line(state: State, steps: &[Step]) -> String {
+    let (came, _) = account(steps);
+    match (state, came) {
+        (State::Done, _) => status(steps).0,
+        (s, Came::Nothing) if s.live() => "Nothing has been changed yet".to_string(),
+        (s, Came::Nothing | Came::Prepared) if !s.live() => "Nothing was changed".to_string(),
+        _ => status(steps).0,
+    }
+}
+
+/// What `steps` came to, and the lines that say which change is which.
+fn account(steps: &[Step]) -> (Came, Vec<String>) {
     // Each change by its digest, in the order first seen, with its last
     // outcome: an approval asked and later decided is one change.
     let mut changes: Vec<&Step> = vec![];
@@ -227,32 +266,36 @@ pub fn status(steps: &[Step]) -> (String, Vec<String>) {
     if !not_made.is_empty() {
         lines.push(format!("Not made: {}", not_made.join(", ")));
     }
-    let headline = if made.is_empty() {
+    let came = if made.is_empty() {
         if waiting.is_empty() {
-            "Finished, nothing was changed"
+            Came::Nothing
         } else {
-            "Prepared"
+            Came::Prepared
         }
     } else if made.iter().all(|s| s.confirmed) {
-        "Confirmed"
+        Came::Confirmed
     } else {
-        "Submitted"
+        Came::Submitted
     };
-    (headline.to_string(), lines)
+    (came, lines)
 }
 
 /// A task's result as it is posted: the gateway's status line, its
-/// account of the changes, then the agent's own words (FR-022).
+/// account of the changes, then the agent's own words (FR-022). A task
+/// that stopped says why in place of the headline, and that nothing was
+/// changed when no change was made (specs/034).
 fn result_text(t: &LongTask, steps: &[Step], stopped: Option<&str>, reply: &str) -> String {
-    let (headline, lines) = status(steps);
+    let (headline, mut lines) = status(steps);
     let headline = match stopped {
-        Some(why) => format!("Stopped: {why}"),
+        Some(why) => {
+            if matches!(account(steps).0, Came::Nothing | Came::Prepared) {
+                lines.insert(0, "Nothing was changed.".to_string());
+            }
+            format!("Stopped: {why}")
+        }
         None => headline,
     };
     let mut out = format!("**{}** · background task · {headline}", t.title);
-    if stopped.is_some() && lines.is_empty() {
-        out.push_str("\n\nNothing was changed.");
-    }
     if !lines.is_empty() {
         out.push_str(&format!("\n\n{}", lines.join("\n")));
     }
@@ -464,12 +507,7 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
         // FR-016: a card in the task's chat opens the gateway's own
         // one-time form. The frame carries the person's grant, never the
         // site or a secret of the store.
-        let frame = crate::schedule::run::page_frame(gw, &t.owner)
-            .await
-            .map(|f| {
-                f.replacen("/frame/", "/task-login/", 1)
-                    .replacen('#', &format!("/{}#", t.id), 1)
-            });
+        let frame = crate::pages::task_login_card(gw, &t.owner, &t.id).await;
         let text = format!(
             "This task needs a login for {} that isn't stored yet. Add it on the card in this message; the task carries on once it is stored. Your agent never sees it.",
             t.waiting_ref
@@ -514,6 +552,7 @@ async fn say(gw: &Gateway, t: &LongTask, text: &str, embeds: Vec<String>) -> Opt
         model: t.agent.clone(),
         embeds,
         files: vec![],
+        moves: None,
     };
     let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
     crate::schedule::run::post_to(gw, to, post, crate::approvals::now(), "")
@@ -686,10 +725,12 @@ pub async fn post_pending(gw: &Gateway) -> usize {
         let Some(text) = t.result.clone() else {
             continue;
         };
-        let mut embeds: Vec<String> = crate::schedule::run::page_frame(gw, &t.owner)
-            .await
-            .into_iter()
-            .collect();
+        // specs/034: the schedules card, showing this task first.
+        let mut embeds: Vec<String> =
+            crate::pages::schedules_card(gw, &t.owner, crate::pages::Focus::Task(&t.id))
+                .await
+                .into_iter()
+                .collect();
         // specs/024 R5: memories the task changed, from its steps.
         let changed = crate::schedule::run::memory_changes(gw, Of::Task(&t.id)).await;
         if let Some(note) = crate::pages::note_for(gw, &t.agent, changed).await {
@@ -701,6 +742,8 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             embeds,
             // specs/028 FR-009: the files the task handed over.
             files: crate::files::out::given(gw, &t.owner, Of::Task(&t.id)).await,
+            // specs/034 FR-017: the card moves here from right above.
+            moves: crate::pages::Focus::Task(&t.id).mark(),
         };
         let to = (t.owner.as_str(), t.agent.as_str(), t.chat_id.as_str());
         match crate::schedule::run::post_to(

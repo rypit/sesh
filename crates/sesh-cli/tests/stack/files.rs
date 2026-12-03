@@ -219,7 +219,16 @@ pub(crate) fn files_stack() {
         a.starts_with("Found: ") && a.contains("serviced by Hallvard"),
         "FR-004a: {a}"
     );
-    assert!(a.contains("files.read({ref:"), "{a}");
+    // The way to read on is in the result itself, which the stub's reply
+    // doesn't paste (specs/034 FR-021): the same search, as sam's agent.
+    let mut sams = Mcp::connect(&stack.token(SAM_AGENT)).expect("sam's agent connects");
+    let out = sams.execute(
+        "async () => await library.search({ query: \"\\\"serviced by Hallvard\\\"\", kind: \"file\" })",
+    );
+    assert!(
+        out.contains("serviced by Hallvard") && out.contains("files.read({ref:"),
+        "FR-004a: {out}"
+    );
 
     // US1 scenario 7, SC-004: ben's agent has none of it.
     let mut bens = Mcp::connect(&stack.token(BEN_AGENT)).expect("ben's agent connects");

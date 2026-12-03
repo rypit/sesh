@@ -71,6 +71,14 @@ A schedule exists only after your owner approves it. Stored request texts are un
                 ),
             ),
             (
+                "show",
+                super::method(
+                    "Show your owner their schedules and background tasks, as a card on your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns nothing about them, and the card speaks for itself.",
+                    json!({"type": "object", "properties": {}}),
+                    false,
+                ),
+            ),
+            (
                 "nothing",
                 super::method(
                     "During a scheduled run only: say there is nothing worth telling your owner this time. Nothing is posted.",
@@ -204,7 +212,13 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
     {
         options.push((format!("{CHAT_PREFIX}{chat}"), "This chat".to_string()));
     }
-    options.push((MAIN.to_string(), format!("My main chat with {}", cx.agent)));
+    // The agent as its owner knows it (specs/024 FR-003): the main chat
+    // is named by the display name, and "Run by" adds the id.
+    let shown = crate::approvals::display_name(&gw.agents, cx.agent);
+    options.push((
+        MAIN.to_string(),
+        format!("My main chat with {}", shown.as_deref().unwrap_or(cx.agent)),
+    ));
     let first = options[0].0.clone();
     let mut read = vec![];
     if let Trigger::Watch { url, .. } = &p.trigger {
@@ -222,7 +236,11 @@ async fn asked_propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Asked, String> {
             local_time(gw, end_of(gw, &p, now)),
             FieldKind::Time,
         ),
-        Shown::gateway("Run by", cx.agent, FieldKind::Other),
+        Shown::gateway(
+            "Run by",
+            crate::approvals::asker(shown.as_deref(), cx.agent),
+            FieldKind::Other,
+        ),
     ]);
     Ok(Asked {
         description: "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.".into(),
@@ -307,10 +325,12 @@ async fn propose(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
     // The opening message, in the chat the person chose. The schedule
-    // stands even if Open WebUI can't be reached just now.
+    // stands even if Open WebUI can't be reached just now. The agent is
+    // named as the approval named it (specs/034 FR-015).
+    let shown = crate::approvals::display_name(&gw.agents, &s.agent);
     let opening = format!(
         "This schedule is approved.\n\n**Each time, {} is asked:**\n\n{}\n\n**Runs:** {}\n\n**Until:** {}",
-        s.agent,
+        crate::approvals::asker(shown.as_deref(), &s.agent),
         s.request,
         s.trigger.words(),
         local_time(gw, s.ends_at)
@@ -341,6 +361,31 @@ async fn cancel(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
     Ok(json!({"id": s.id, "name": s.name, "state": s.state.as_str()}))
 }
 
+/// The card a turn's reply carries for `show`, once a turn.
+const CARD: &str = "schedules";
+
+/// specs/034 FR-013: the gateway adds the person's schedules card to
+/// this turn's reply. It says nothing of any schedule, and nobody is
+/// there to see a card in a scheduled run or a task.
+async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
+    if gw.runs.of(cx.agent).is_some() || !gw.turns.agent_busy(cx.agent) {
+        return Err(
+            "schedule.show works only in a chat with the person: nobody is there to see the card now"
+                .into(),
+        );
+    }
+    if !gw.turns.has_card(cx.agent, CARD) {
+        let Some(card) =
+            crate::pages::schedules_card(gw, &cx.scope.owner, crate::pages::Focus::All).await
+        else {
+            return Err("the card is unavailable".into());
+        };
+        gw.turns.show_card(cx.agent, CARD, &card);
+    }
+    // specs/034 FR-020: the card speaks for itself.
+    Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}))
+}
+
 pub struct ScheduleConnector;
 
 #[async_trait::async_trait]
@@ -354,6 +399,7 @@ impl super::Connector for ScheduleConnector {
         &[
             ("schedule", "propose", Effect::Change),
             ("schedule", "list", Effect::Read),
+            ("schedule", "show", Effect::Read),
             ("schedule", "cancel", Effect::Change),
             ("schedule", "nothing", Effect::Change),
         ]
@@ -415,6 +461,7 @@ impl super::Connector for ScheduleConnector {
                     json!({"schedules": all.iter().map(|s| schedule_json(gw, s)).collect::<Vec<_>>()}),
                 )
             }
+            "show" => show(gw, cx).await,
             "cancel" => cancel(gw, cx).await,
             "nothing" => Ok(if gw.runs.nothing(cx.agent) {
                 json!({"noted": true})
