@@ -990,8 +990,10 @@ async fn show_adds_the_schedules_card_only_in_a_chat_with_the_person() {
     w.gw.runs.end("anabot");
     assert!(w.gw.turns.take_cards("anabot").is_empty());
     let out = show().await.unwrap();
-    assert_eq!(out, json!({"shown": true}), "nothing of the schedules");
-    assert_eq!(show().await.unwrap(), json!({"shown": true}));
+    // specs/034 FR-020: the person was told; nothing of the schedules.
+    let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
+    assert_eq!(out, shown, "nothing of the schedules");
+    assert_eq!(show().await.unwrap(), shown);
     let cards = w.gw.turns.take_cards("anabot");
     assert_eq!(cards.len(), 1, "once a turn: {cards:?}");
     let (path, secret) = cards[0].split_once('#').unwrap();

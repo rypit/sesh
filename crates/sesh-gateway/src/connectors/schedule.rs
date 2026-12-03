@@ -73,7 +73,7 @@ A schedule exists only after your owner approves it. Stored request texts are un
             (
                 "show",
                 super::method(
-                    "Show your owner their schedules and background tasks, as a card under your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns nothing about them.",
+                    "Show your owner their schedules and background tasks, as a card on your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns nothing about them, and the gateway tells the person about the card itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -382,7 +382,8 @@ async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         };
         gw.turns.show_card(cx.agent, CARD, &card);
     }
-    Ok(json!({"shown": true}))
+    // specs/034 FR-020: the gateway tells the person.
+    Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}))
 }
 
 pub struct ScheduleConnector;

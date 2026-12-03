@@ -23,7 +23,7 @@ You carry on after the reply ends, and the result is posted into the chat. Store
                 "start",
                 super::method(
                     "Start a background task for an errand your owner just asked for in this chat, when it needs more steps than one reply. \
-`request` is the whole errand, written so it makes sense later with nobody present. Tell your owner you will carry on in the background. \
+`request` is the whole errand, written so it makes sense later with nobody present. The gateway tells your owner it started. \
 Each change the task makes still asks your owner as it would here.",
                     json!({"type": "object", "required": ["title", "request"], "properties": {
                         "title": {"type": "string", "minLength": 1, "maxLength": 60},
@@ -116,7 +116,8 @@ async fn start(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
     Ok(json!({
         "id": t.id,
         "state": t.state.as_str(),
-        "note": "Started. Tell your owner you will carry on in the background; the result will be posted in the chat.",
+        // specs/034 FR-020: the gateway says it started, with the card.
+        "note": "Started. The gateway has told your owner, in its own words and with a card on your reply, that it carries on in the background and that its result will be posted in the chat. Don't describe, link to or repeat that or the card; answer anything else they asked.",
     }))
 }
 

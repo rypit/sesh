@@ -43,7 +43,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "show",
                 super::method(
-                    "Show the person what you remember about them, as a card under your reply where they can correct or forget each fact. Use it when they ask to see or manage their memories. It returns nothing about the facts.",
+                    "Show the person what you remember about them, as a card on your reply where they can correct or forget each fact. Use it when they ask to see or manage their memories. It returns nothing about the facts, and the gateway tells the person about the card itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -1174,7 +1174,8 @@ pub async fn call(
                 );
             }
             gw.turns.note_show(agent);
-            Ok(json!({"shown": true}))
+            // specs/034 FR-020: the gateway tells the person.
+            Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}))
         }
         _ => Err(format!("memory.{method} doesn't exist")),
     }
@@ -1952,7 +1953,12 @@ mod tests {
         assert!(call(&gw, &s, "alice", "show", &json!({})).await.is_err());
         gw.runs.end("alice");
         let out = call(&gw, &s, "alice", "show", &json!({})).await.unwrap();
-        assert_eq!(out, json!({"shown": true}));
+        // specs/034 FR-020: the agent is told the person was told, and
+        // nothing of the memories.
+        assert_eq!(
+            out,
+            json!({"shown": true, "note": crate::relay::lines::SHOWN})
+        );
         assert!(gw.turns.take_show("alice"), "noted for the reply");
         assert!(!gw.turns.take_show("alice"), "once");
         // A turn that ends without its reply shows nothing in a later one.
