@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod admin;
 mod approve;
+mod credential_card;
 mod credentials;
 mod feeds;
 mod files;
@@ -37,6 +38,8 @@ mod tasks;
 
 use admin::*;
 use approve::*;
+pub use credential_card::login_card;
+use credential_card::{credential_card, credential_card_save, credential_card_state};
 use credentials::*;
 use feeds::*;
 use google::*;
@@ -73,10 +76,19 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/memory-card/{grant}/state", post(memories_state))
         .route("/memory-card/{grant}/act", post(memories_act))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/033: a credential card, typed into in a frame in the chat.
+    let credentials = Router::new()
+        .route(
+            "/credential-card/{id}",
+            get(credential_card).post(credential_card_save),
+        )
+        .route("/credential-card/{id}/state", post(credential_card_state))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
         .merge(memories)
+        .merge(credentials)
         .route("/status/{id}", get(status_page))
         // specs/022: a person's own schedules, opened from their chat.
         .route("/frame/{grant}", get(schedules_frame))
@@ -114,9 +126,10 @@ pub(crate) fn framed_page(path: &str) -> bool {
         .strip_prefix("/live/")
         .is_some_and(|id| !id.is_empty() && !id.contains('/'));
     live_view
-        || path
-            .strip_prefix("/memory-card/")
-            .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+        || ["/memory-card/", "/credential-card/"].iter().any(|p| {
+            path.strip_prefix(p)
+                .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+        })
         || ["/card/", "/frame/", "/note/", "/task-login/"]
             .iter()
             .any(|p| path.starts_with(p))

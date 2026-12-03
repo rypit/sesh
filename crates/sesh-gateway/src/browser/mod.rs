@@ -475,11 +475,31 @@ pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str)
         Ok(None) if gw.runs.needs_login(agent, site) => Some(format!(
             "no login is stored for {site}; this task will wait while your owner is asked to add one. Finish this reply now, without the login."
         )),
+        // specs/033: in a chat with the person, the gateway puts a card
+        // under the reply where they add the login; one card a site.
+        Ok(None) if gw.turns.has_card(agent, site) => Some(asked_in_chat(site)),
+        Ok(None) if gw.turns.wants_card(agent, site) => {
+            match crate::pages::login_card(gw, &scope.owner, site).await {
+                Some(card) => {
+                    gw.turns.note_card(agent, site, &card);
+                    Some(asked_in_chat(site))
+                }
+                None => Some("credential store unavailable".into()),
+            }
+        }
         Ok(None) => Some(format!(
             "no login is stored for {site}; ask the person to add one with `sesh browser login {} {site}`",
             scope.owner
         )),
     }
+}
+
+/// What the agent is told when its owner has been shown a card for
+/// `site`'s login: nothing of the card, and what to do now.
+fn asked_in_chat(site: &str) -> String {
+    format!(
+        "no login is stored for {site}; your owner is being shown a card under this reply to add one. Finish this reply now, without the login, and tell them to ask again once they have saved it."
+    )
 }
 
 /// `login(site)` (FR-006): fills the owner's stored login only on that

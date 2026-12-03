@@ -581,39 +581,55 @@ pub(super) async fn form_submit(
 ) -> Response {
     let secret = b["secret"].as_str().unwrap_or("");
     let value = b["value"].as_str().unwrap_or("");
-    let Ok(Some(f)) = gw.approvals.get_form(&id).await else {
-        return msg(StatusCode::FORBIDDEN, "This link isn't valid.");
+    let (status, message) = fill(&gw, &id, secret, value, "operator").await;
+    msg(status, message)
+}
+
+/// Stores `value` as the secret of one-time form `id`, if `secret` is
+/// the form's and it is unused and in time. `who` is whose act the audit
+/// log records: the operator's form, or the person's card (specs/033).
+/// It is recorded before the value is stored, with what it is for and
+/// never the value; with the audit log down nothing is stored.
+pub(super) async fn fill(
+    gw: &Gateway,
+    id: &str,
+    secret: &str,
+    value: &str,
+    who: &str,
+) -> (StatusCode, &'static str) {
+    let Ok(Some(f)) = gw.approvals.get_form(id).await else {
+        return (StatusCode::FORBIDDEN, "This link isn't valid.");
     };
     let what = format!("{}/{}", f.connector, f.name);
     if !approvals::ct_eq(&approvals::sha256_hex(secret), &f.secret_sha256) {
         audit(
-            &gw,
-            "operator",
+            gw,
+            who,
             Some(&f.connector),
             None,
             "refused",
             format!("credential.fill refused {what}: wrong secret"),
         )
         .await;
-        return msg(StatusCode::FORBIDDEN, "This link isn't valid.");
+        return (StatusCode::FORBIDDEN, "This link isn't valid.");
     }
     if f.used_at.is_some() {
         audit(
-            &gw,
-            "operator",
+            gw,
+            who,
             Some(&f.connector),
             None,
             "refused",
             format!("credential.fill refused {what}: already used"),
         )
         .await;
-        return msg(StatusCode::CONFLICT, "This link was already used.");
+        return (StatusCode::CONFLICT, "This link was already used.");
     }
     if f.expires_at <= approvals::now() {
-        return msg(StatusCode::GONE, "This link expired.");
+        return (StatusCode::GONE, "This link expired.");
     }
     if value.is_empty() || value.len() > 8192 {
-        return msg(
+        return (
             StatusCode::BAD_REQUEST,
             "The value must be 1 to 8192 characters.",
         );
@@ -622,7 +638,7 @@ pub(super) async fn form_submit(
         let v: Value = serde_json::from_str(value).unwrap_or(Value::Null);
         let filled = |k: &str| v[k].as_str().is_some_and(|s| !s.is_empty());
         if !filled("username") || !filled("password") {
-            return msg(
+            return (
                 StatusCode::BAD_REQUEST,
                 "Fill in the user name and the password.",
             );
@@ -630,15 +646,30 @@ pub(super) async fn form_submit(
         if v["totp"].as_str().is_some_and(|t| !t.trim().is_empty())
             && crate::browser::totp::base32(v["totp"].as_str().unwrap_or("")).is_none()
         {
-            return msg(
+            return (
                 StatusCode::BAD_REQUEST,
                 "That authenticator key isn't valid (letters A-Z and digits 2-7).",
             );
         }
     }
-    match gw.approvals.use_form(&id, approvals::now()).await {
+    if !audit(
+        gw,
+        who,
+        Some(&f.connector),
+        None,
+        "allowed",
+        format!("credential.fill {what}"),
+    )
+    .await
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Nothing was saved: the record of it couldn't be written.",
+        );
+    }
+    match gw.approvals.use_form(id, approvals::now()).await {
         Ok(true) => {}
-        _ => return msg(StatusCode::CONFLICT, "This link was already used."),
+        _ => return (StatusCode::CONFLICT, "This link was already used."),
     }
     if gw
         .secrets
@@ -646,21 +677,12 @@ pub(super) async fn form_submit(
         .await
         .is_err()
     {
-        return msg(
+        return (
             StatusCode::SERVICE_UNAVAILABLE,
             "The secret store is unavailable; ask for a new link.",
         );
     }
-    audit(
-        &gw,
-        "operator",
-        Some(&f.connector),
-        None,
-        "allowed",
-        format!("credential.fill {what}"),
-    )
-    .await;
-    msg(StatusCode::OK, "Saved. You can close this page.")
+    (StatusCode::OK, "Saved. You can close this page.")
 }
 
 /// The card's shell (specs/015 contracts/approvals.md): it shows nothing

@@ -736,6 +736,11 @@ async fn chat(
                                 pending_embeds.push(embed_event(&note));
                                 memories = (0, 0, 0);
                             }
+                            // specs/033 FR-001: a card for each secret a
+                            // call in this turn was refused for.
+                            for card in gw2.turns.take_cards(&agent) {
+                                pending_embeds.push(embed_event(&card));
+                            }
                             // specs/028 FR-008: the files handed over in
                             // the turn, as cards under the reply.
                             pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
@@ -769,6 +774,9 @@ async fn chat(
         }
         if let Some(note) = memory_embed(&gw2, &agent, memories).await {
             pending_embeds.push(embed_event(&note));
+        }
+        for card in gw2.turns.take_cards(&agent) {
+            pending_embeds.push(embed_event(&card));
         }
         pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));
         for e in pending_embeds.drain(..) {

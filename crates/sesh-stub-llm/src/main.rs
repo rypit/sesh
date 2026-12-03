@@ -551,6 +551,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "send" => "Send",
             "terminal" => "Terminal",
             "browse" => "Browser",
+            "login" => "Login",
             "remember" | "remember-me" => "Remembered",
             "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami" => "Schedule",
             "brief" => "Brief",
@@ -560,6 +561,12 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             | "task-login-start" | "task-login" => "Task",
             _ => "Result",
         };
+        // specs/033: a login that isn't stored: the gateway's card asks.
+        if step == "login" && r.contains("no login is stored") {
+            return Some(say(
+                "I need your login for that site. Add it on the card here, then ask me again.",
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -592,6 +599,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "remember" => REMEMBER,
         "remember-me" => REMEMBER_ME,
         "show-memories" => "async () => await memory.show()",
+        "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
         "schedule-watch" => SCHEDULE_WATCH,

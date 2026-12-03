@@ -42,7 +42,14 @@ struct Inner {
     /// Agents that asked, during their turn, for their owner's memories
     /// to be shown (specs/031 FR-008), until the relay has added the card.
     show: std::collections::HashSet<String>,
+    /// Credential cards the gateway made during an agent's turn
+    /// (specs/033 FR-001): what each is for, and its address, until the
+    /// relay has added them to the reply.
+    cards: HashMap<String, Vec<(String, String)>>,
 }
+
+/// The most credential cards one reply carries.
+pub const CARDS_MAX: usize = 3;
 
 impl Inner {
     fn count(&self) -> usize {
@@ -85,6 +92,7 @@ impl Drop for Turn {
                     // in a later one.
                     g.started.remove(&self.agent);
                     g.show.remove(&self.agent);
+                    g.cards.remove(&self.agent);
                 }
             }
         }
@@ -197,6 +205,46 @@ impl Turns {
             .entry(agent.to_string())
             .or_default()
             .push(title.to_string());
+    }
+
+    /// Whether a card for `what` may still be made in `agent`'s turn:
+    /// none is noted for it yet, and the reply has room.
+    pub fn wants_card(&self, agent: &str, what: &str) -> bool {
+        let g = self.inner.locked();
+        let noted = g.cards.get(agent);
+        g.by_agent.contains_key(agent)
+            && noted.is_none_or(|v| v.len() < CARDS_MAX && v.iter().all(|(w, _)| w != what))
+    }
+
+    /// Whether a card for `what` is noted in `agent`'s turn.
+    pub fn has_card(&self, agent: &str, what: &str) -> bool {
+        self.inner
+            .locked()
+            .cards
+            .get(agent)
+            .is_some_and(|v| v.iter().any(|(w, _)| w == what))
+    }
+
+    /// A credential card for `what` was made in `agent`'s turn.
+    pub fn note_card(&self, agent: &str, what: &str, address: &str) {
+        self.inner
+            .locked()
+            .cards
+            .entry(agent.to_string())
+            .or_default()
+            .push((what.to_string(), address.to_string()));
+    }
+
+    /// The cards noted for `agent` since the last call, for its reply.
+    pub fn take_cards(&self, agent: &str) -> Vec<String> {
+        self.inner
+            .locked()
+            .cards
+            .remove(agent)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect()
     }
 
     /// `agent` asked for its owner's memories card during its turn.
