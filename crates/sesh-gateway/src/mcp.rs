@@ -185,11 +185,46 @@ impl Tools {
             courtesy.waiting(r);
         }
         let limit = std::time::Duration::from_secs(gw.settings.approval_wait_secs);
-        let read =
-            approvals::wait::wait(&gw.approvals, &gw.decided, asked, limit, cancelled, |r| {
-                courtesy.settled(r)
-            })
-            .await;
+        // specs/033: the reply also waits for the person to answer a
+        // credential card made in this turn, so the agent can carry on
+        // by itself once a login is saved.
+        let (gone, _) = tokio::sync::watch::channel(false);
+        let left = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
+            while !*rx.borrow() {
+                if rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        let (read, cards) = {
+            let both = async {
+                tokio::join!(
+                    approvals::wait::wait(
+                        &gw.approvals,
+                        &gw.decided,
+                        asked,
+                        limit,
+                        left(gone.subscribe()),
+                        |r| courtesy.settled(r)
+                    ),
+                    async {
+                        tokio::select! {
+                            c = gw.turns.wait_cards(agent, limit) => c,
+                            () = left(gone.subscribe()) => gw.turns.wait_cards(agent, std::time::Duration::ZERO).await,
+                        }
+                    }
+                )
+            };
+            tokio::pin!(both);
+            tokio::pin!(cancelled);
+            tokio::select! {
+                r = &mut both => r,
+                () = &mut cancelled => {
+                    gone.send_replace(true);
+                    both.await
+                }
+            }
+        };
         let now = approvals::now();
         let mut decided = vec![];
         for r in read.iter().filter(|r| approvals::wait::settled(r)) {
@@ -277,6 +312,14 @@ impl Tools {
             }
             body["approvals"] = Value::Array(decided);
         }
+        if !cards.is_empty() {
+            body["cards"] = Value::Array(
+                cards
+                    .iter()
+                    .map(|(what, end)| told_card(what, *end))
+                    .collect(),
+            );
+        }
         if !notices.is_empty() {
             body["notices"] = Value::Array(notices);
         }
@@ -315,6 +358,28 @@ pub trait Courtesy {
     fn waiting(&self, _r: &approvals::Request) {}
     /// A waited-for request was decided.
     fn settled(&self, _r: &approvals::Request) {}
+}
+
+/// What the agent is told of a credential card its owner was shown
+/// (specs/033): the gateway's name for what was missing, what the
+/// person did, and what to do now. Nothing of the card itself.
+fn told_card(what: &str, end: Option<crate::relay::turns::CardEnd>) -> Value {
+    use crate::relay::turns::CardEnd;
+    let (outcome, next) = match end {
+        Some(CardEnd::Saved) => (
+            "saved",
+            "Your owner has provided it. Run the call that needed it again now.",
+        ),
+        Some(CardEnd::Declined) => (
+            "declined",
+            "Your owner chose not to provide it. Carry on without it and don't ask for it again in this reply.",
+        ),
+        None => (
+            "waiting",
+            "Your owner hasn't answered yet. Finish your reply without it, and tell them to use the card in this reply and then ask you again.",
+        ),
+    };
+    json!({"for": what, "outcome": outcome, "next": next})
 }
 
 /// No courtesy: a client without URL-mode elicitation.
@@ -744,6 +809,70 @@ mod tests {
             assert!(!err);
             let b = body(&out);
             assert!(b.get("approvals").is_none() && b.get("notices").is_none());
+        }
+
+        #[tokio::test]
+        async fn the_reply_waits_for_a_credential_card_and_says_how_it_ended() {
+            // specs/033 FR-016: saved within the wait, the agent is told
+            // to run the call again; nothing of the card is in the reply.
+            use crate::relay::turns::CardEnd;
+            let t = tools(60);
+            let _turn = t.gw.turns.begin("alice", None);
+            t.gw.turns.note_card(
+                "alice",
+                "x.org",
+                "the login for x.org",
+                "http://h/credential-card/f1#s3cret",
+            );
+            let started = std::time::Instant::now();
+            let saves = async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                t.gw.turns.settle_card("f1", CardEnd::Saved)
+            };
+            let ((_, out), live) =
+                tokio::join!(t.reply("alice", "e1", completed(), never(), &Plain), saves);
+            assert!(live && started.elapsed() < Duration::from_secs(5));
+            let b = body(&out);
+            assert_eq!(b["cards"][0]["for"], "the login for x.org");
+            assert_eq!(b["cards"][0]["outcome"], "saved");
+            assert!(
+                b["cards"][0]["next"]
+                    .as_str()
+                    .unwrap()
+                    .contains("again now"),
+                "{b}"
+            );
+            assert!(
+                !out.contains("credential-card") && !out.contains("s3cret"),
+                "{out}"
+            );
+            // Told once.
+            let (_, next) = t.reply("alice", "e2", completed(), never(), &Plain).await;
+            assert!(body(&next).get("cards").is_none(), "{next}");
+
+            // Nobody answers: the reply comes at the limit and says so;
+            // a reply the client gave up on doesn't wait at all.
+            let t = tools(0);
+            let _turn = t.gw.turns.begin("alice", None);
+            t.gw.turns.note_card(
+                "alice",
+                "x.org",
+                "the login for x.org",
+                "http://h/credential-card/f2#s",
+            );
+            let (_, out) = t.reply("alice", "e1", completed(), never(), &Plain).await;
+            assert_eq!(body(&out)["cards"][0]["outcome"], "waiting", "{out}");
+            let t = tools(60);
+            let _turn = t.gw.turns.begin("alice", None);
+            t.gw.turns.note_card(
+                "alice",
+                "x.org",
+                "the login for x.org",
+                "http://h/credential-card/f3#s",
+            );
+            let started = std::time::Instant::now();
+            let _ = t.reply("alice", "e1", completed(), async {}, &Plain).await;
+            assert!(started.elapsed() < Duration::from_secs(5));
         }
 
         #[tokio::test]

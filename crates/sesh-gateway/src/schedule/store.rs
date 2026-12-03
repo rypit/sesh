@@ -336,6 +336,8 @@ struct Grant {
 pub enum Page {
     Schedules,
     Memories,
+    /// The card of a person's stored logins (specs/033).
+    Logins,
 }
 
 impl Page {
@@ -343,6 +345,7 @@ impl Page {
         match self {
             Page::Schedules => "schedules",
             Page::Memories => "memories",
+            Page::Logins => "logins",
         }
     }
 }

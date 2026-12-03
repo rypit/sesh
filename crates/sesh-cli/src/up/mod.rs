@@ -77,6 +77,7 @@ pub const STEPS: &[(u32, &str)] = &[
     (7, include_str!("../../../../deploy/postgres/steps/7.sql")),
     (8, include_str!("../../../../deploy/postgres/steps/8.sql")),
     (9, include_str!("../../../../deploy/postgres/steps/9.sql")),
+    (10, include_str!("../../../../deploy/postgres/steps/10.sql")),
 ];
 
 /// Gives `index_passages` its vector column at `dimensions`, or replaces
@@ -1364,6 +1365,7 @@ mod tests {
                 "GRANT USAGE ON SEQUENCE index_passages_id_seq TO sesh_gateway;",
                 "GRANT INSERT, SELECT, UPDATE, DELETE ON files TO sesh_gateway;",
                 "GRANT INSERT, SELECT, DELETE ON memory_changes TO sesh_gateway;",
+                "GRANT INSERT, SELECT, UPDATE, DELETE ON site_logins TO sesh_gateway;",
                 "GRANT SELECT ON schema_version TO sesh_gateway;",
             ]
         );
@@ -2098,7 +2100,7 @@ mod tests {
         // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks);
         // specs/024: schema 6 (the profile); specs/027: schema 7 (the
         // index); specs/028: schema 8 (files).
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 10);
         let dir = ready("step2");
         let c = schema_fake(true, Some(1));
         let out = run(&dir, &c, &router()).unwrap();
@@ -2240,6 +2242,33 @@ mod tests {
         // It goes with its memory, and has no column for a memory's text.
         assert!(table.contains("REFERENCES memories (id) ON DELETE CASCADE"));
         for column in ["fact", "text NOT NULL,\n  body", "before", "after"] {
+            assert!(!table.contains(column), "{column}");
+        }
+        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
+    }
+
+    #[test]
+    fn a_032_stack_is_stepped_to_the_site_logins_schema() {
+        // specs/033 US5: from version 9, one step, after a backup.
+        let dir = ready("step10");
+        let c = schema_fake(true, Some(9));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema 9 → 10"), "{out:?}");
+        assert!(!out.iter().any(|l| l == "schema 8 → 9"), "{out:?}");
+        let calls = c.calls.borrow().clone();
+        assert!(
+            calls
+                .iter()
+                .any(|x| x.starts_with("exec_to_file postgres pg_dump")),
+            "a backup first"
+        );
+        let table = GATEWAY_SQL
+            .split("CREATE TABLE IF NOT EXISTS site_logins (")
+            .nth(1)
+            .and_then(|t| t.split(");").next())
+            .expect("the table");
+        // A host name and who saved it; no column for a login.
+        for column in ["password", "username", "totp", "value", "secret"] {
             assert!(!table.contains(column), "{column}");
         }
         assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));

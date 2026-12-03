@@ -22,10 +22,12 @@ use std::sync::Arc;
 
 mod admin;
 mod approve;
+mod credential_card;
 mod credentials;
 mod feeds;
 mod files;
 mod google;
+mod logins_card;
 mod memory;
 mod my_memories;
 mod my_schedules;
@@ -37,9 +39,17 @@ mod tasks;
 
 use admin::*;
 use approve::*;
+use credential_card::{
+    credential_card, credential_card_decline, credential_card_forget, credential_card_save,
+    credential_card_state, google_card_decline, google_card_page, google_card_state,
+    task_login_frame,
+};
+pub use credential_card::{google_card, login_card};
 use credentials::*;
 use feeds::*;
 use google::*;
+pub use logins_card::logins_card;
+use logins_card::{logins_card_act, logins_card_page, logins_card_state};
 use memory::*;
 pub use my_memories::{CARD_SECS, card_for, count, note_for, note_text, note_url};
 use my_memories::{memories_act, memories_card, memories_note, memories_page, memories_state};
@@ -73,10 +83,30 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/memory-card/{grant}/state", post(memories_state))
         .route("/memory-card/{grant}/act", post(memories_act))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/033: a credential card, typed into in a frame in the chat.
+    let credentials = Router::new()
+        .route(
+            "/credential-card/{id}",
+            get(credential_card).post(credential_card_save),
+        )
+        .route("/credential-card/{id}/state", post(credential_card_state))
+        .route(
+            "/credential-card/{id}/decline",
+            post(credential_card_decline),
+        )
+        .route("/credential-card/{id}/forget", post(credential_card_forget))
+        .route("/logins-card/{grant}", get(logins_card_page))
+        .route("/logins-card/{grant}/state", post(logins_card_state))
+        .route("/logins-card/{grant}/act", post(logins_card_act))
+        .route("/google-card/{id}/decline", post(google_card_decline))
+        .route("/google-card/{id}", get(google_card_page))
+        .route("/google-card/{id}/state", post(google_card_state))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
         .merge(memories)
+        .merge(credentials)
         .route("/status/{id}", get(status_page))
         // specs/022: a person's own schedules, opened from their chat.
         .route("/frame/{grant}", get(schedules_frame))
@@ -114,9 +144,17 @@ pub(crate) fn framed_page(path: &str) -> bool {
         .strip_prefix("/live/")
         .is_some_and(|id| !id.is_empty() && !id.contains('/'));
     live_view
-        || path
-            .strip_prefix("/memory-card/")
-            .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+        || [
+            "/memory-card/",
+            "/credential-card/",
+            "/google-card/",
+            "/logins-card/",
+        ]
+        .iter()
+        .any(|p| {
+            path.strip_prefix(p)
+                .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+        })
         || ["/card/", "/frame/", "/note/", "/task-login/"]
             .iter()
             .any(|p| path.starts_with(p))
@@ -1539,6 +1577,9 @@ mod tests {
         // specs/031 FR-003, US3 scenario 3.
         assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
         assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
+        assert!(framed_page("/credential-card/f1") && framed_page("/google-card/c1"));
+        assert!(framed_page("/logins-card/g1") && !framed_page("/logins-card/g1/act"));
+        assert!(!framed_page("/credential-card/f1/state") && !framed_page("/google/start/c1"));
         assert!(framed_page("/memory-card/g"));
         for own in [
             "/approve/x",

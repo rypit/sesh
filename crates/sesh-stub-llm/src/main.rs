@@ -540,6 +540,19 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             Value::String(s) => s.clone(),
             other => other.to_string(),
         });
+    // specs/033: the gateway's reply waited for the card and says the
+    // login was saved: the call is run again, once.
+    let tools_so_far = messages[at + 1..]
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .count();
+    let result = result.filter(|r| {
+        !(step == "login"
+            && tools_so_far == 1
+            && r.contains("cards")
+            && r.contains("saved")
+            && r.contains("again now"))
+    });
     if let Some(r) = result {
         let label = match step {
             "weather" => "Forecast",
@@ -551,6 +564,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             "send" => "Send",
             "terminal" => "Terminal",
             "browse" => "Browser",
+            "login" => "Login",
             "remember" | "remember-me" => "Remembered",
             "schedule" | "schedule-quiet" | "schedule-watch" | "schedule-whoami" => "Schedule",
             "brief" => "Brief",
@@ -560,6 +574,25 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             | "task-login-start" | "task-login" => "Task",
             _ => "Result",
         };
+        // specs/033: a login that isn't stored: the gateway's card asks.
+        if step == "login" && r.contains("declined") && r.contains("cards") {
+            return Some(say("All right, I'll carry on without that login."));
+        }
+        if step == "login" && r.contains("no login is stored") {
+            return Some(say(
+                "I need your login for that site. Add it on the card in this reply, then ask me again.",
+            ));
+        }
+        // specs/033: the card lists them; the reply names none.
+        if step == "show-logins" {
+            return Some(say(
+                if r.contains("shown") && !r.contains("\"isError\":true") {
+                    "Here are the logins sesh keeps for you."
+                } else {
+                    "I can't show your logins here."
+                },
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -592,6 +625,8 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "remember" => REMEMBER,
         "remember-me" => REMEMBER_ME,
         "show-memories" => "async () => await memory.show()",
+        "show-logins" => "async () => await browser.logins()",
+        "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
         "schedule-watch" => SCHEDULE_WATCH,
@@ -1692,6 +1727,40 @@ mod tests {
         );
         let r = runtime_request(json!([{"role": "user", "content": "[agent:recall-profile]"}]));
         assert_eq!(message(&r, true, Some("agent")).0["content"], "No notes.");
+    }
+
+    #[test]
+    fn a_login_saved_on_its_card_is_tried_again_once() {
+        // specs/033: the gateway's reply says how the card ended.
+        let ask = |tools: &[&str]| {
+            let mut msgs = vec![json!({"role": "user", "content": "[agent:login] my bank"})];
+            for t in tools {
+                msgs.push(json!({"role": "assistant", "content": null}));
+                msgs.push(json!({"role": "tool", "content": t}));
+            }
+            message(&runtime_request(Value::Array(msgs)), true, Some("agent")).0
+        };
+        let code = |m: &Value| {
+            m["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .map(String::from)
+        };
+        assert!(code(&ask(&[])).unwrap().contains("browser.login"));
+        let saved = r#"{"result":"no login is stored","cards":[{"outcome":"saved","next":"Run the call that needed it again now."}]}"#;
+        assert!(code(&ask(&[saved])).unwrap().contains("browser.login"));
+        assert!(code(&ask(&[saved, saved])).is_none(), "once");
+        let no = r#"{"result":"no login is stored","cards":[{"outcome":"declined"}]}"#;
+        assert_eq!(
+            ask(&[no])["content"],
+            "All right, I'll carry on without that login."
+        );
+        let waiting = r#"{"result":"no login is stored","cards":[{"outcome":"waiting"}]}"#;
+        assert!(
+            ask(&[waiting])["content"]
+                .as_str()
+                .unwrap()
+                .contains("on the card in this reply")
+        );
     }
 
     #[test]

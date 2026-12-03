@@ -760,7 +760,7 @@ pub(crate) fn memory_stack() {
 const APPROVALS: &str = "http://127.0.0.1:7002";
 
 /// The embeds in a streamed reply whose address contains `part`.
-fn embeds_in(stream: &str, part: &str) -> Vec<String> {
+pub(crate) fn embeds_in(stream: &str, part: &str) -> Vec<String> {
     stream
         .lines()
         .filter_map(|l| l.strip_prefix("data: "))

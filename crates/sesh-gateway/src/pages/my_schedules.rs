@@ -68,36 +68,6 @@ pub(super) async fn schedules_frame(Path(_grant): Path<String>) -> Response {
     (headers(&nonce, true), Html(html)).into_response()
 }
 
-/// `GET /task-login/{grant}/{task}`: the card under the message of a
-/// task that waits for a site login (specs/023 R6). It holds nothing of
-/// the task. Its button asks, with the grant's secret from the frame's
-/// own address, for a one-time form, and then offers it as a link that
-/// opens outside the chat's page: the login is typed on the gateway's
-/// own page, never in a frame.
-pub(super) async fn task_login_frame(Path((_grant, _task)): Path<(String, String)>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>A login is needed</title><style>body{{font:14px system-ui;margin:8px}}button{{font-size:14px;padding:5px 12px}}\
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}a{{color:#9cf}}}}</style>\
-<button id=add>Add the login</button> <span id=out></span>\
-<script nonce={nonce}>{LOGIN_JS}</script>"
-    );
-    (headers(&nonce, true), Html(html)).into_response()
-}
-
-const LOGIN_JS: &str = r#"const parts = location.pathname.split("/"), task = parts.pop(), grant = parts.pop();
-document.getElementById("add").addEventListener("click", async () => {
-  const out = document.getElementById("out");
-  const r = await fetch("/schedules/" + grant + "/act", {method: "POST", headers: {"content-type": "application/json"},
-    body: JSON.stringify({secret: location.hash.slice(1), task, action: "login_form"})});
-  const t = await r.json().catch(() => ({}));
-  if (r.status !== 200 || !t.url) { out.textContent = t.message || ("Error " + r.status); return; }
-  const a = document.createElement("a");
-  a.href = t.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the one-time login form";
-  out.replaceChildren(a);
-});"#;
-
 const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
 async function post(path, body) {
   const r = await fetch(base + path, {method: "POST", headers: {"content-type": "application/json"},
@@ -342,10 +312,29 @@ async fn activity_html(gw: &Gateway, owner: &str) -> String {
     html
 }
 
-/// `cancel_task`, `delete_task` or `login_form` on one of the owner's
+/// `cancel_task`, `delete_task`, `login_form` or `login_card` on one of the owner's
 /// long tasks.
 async fn task_act(gw: &Gateway, owner: &str, id: &str, action: &str) -> Response {
     use crate::task::store::TaskError;
+    if action == "login_card" {
+        // specs/033: the form the task's card shows. The site is the
+        // task's own, never one the card sends. Saving it is audited.
+        let t = match gw.tasks.get(owner, id).await {
+            Ok(t) => t,
+            Err(TaskError::NotFound) => return msg(StatusCode::NOT_FOUND, "no such task"),
+            Err(_) => return msg(StatusCode::SERVICE_UNAVAILABLE, "Tasks are unavailable."),
+        };
+        if t.waiting_for != "login" {
+            return msg(StatusCode::CONFLICT, "This task isn't waiting for a login.");
+        }
+        return match super::credential_card::login_form(gw, owner, &t.waiting_ref).await {
+            Some((id, secret)) => {
+                Json(json!({"card": format!("/credential-card/{id}"), "secret": secret}))
+                    .into_response()
+            }
+            None => msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable."),
+        };
+    }
     if action == "login_form" {
         // A one-time form for the site this task waits on. The site is
         // the task's own, never one the page sends.
@@ -475,7 +464,10 @@ pub(super) async fn schedules_person_act(
         b["action"].as_str().unwrap_or(""),
     );
     // specs/023: the person's own long tasks, by the same grant.
-    if matches!(action, "cancel_task" | "delete_task" | "login_form") {
+    if matches!(
+        action,
+        "cancel_task" | "delete_task" | "login_form" | "login_card"
+    ) {
         return task_act(&gw, &owner, b["task"].as_str().unwrap_or(""), action).await;
     }
     let now = approvals::now();

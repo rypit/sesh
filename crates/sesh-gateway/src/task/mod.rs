@@ -471,7 +471,7 @@ pub async fn run_piece(gw: &Gateway, mut t: LongTask) {
                     .replacen('#', &format!("/{}#", t.id), 1)
             });
         let text = format!(
-            "This task needs a login for {} that isn't stored yet. Add it with the button below; the task carries on once it is stored. Your agent never sees it.",
+            "This task needs a login for {} that isn't stored yet. Add it on the card in this message; the task carries on once it is stored. Your agent never sees it.",
             t.waiting_ref
         );
         if let Some(chat) = say(gw, &t, &text, frame.into_iter().collect()).await {

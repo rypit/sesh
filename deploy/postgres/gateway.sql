@@ -498,6 +498,21 @@ REVOKE ALL ON memory_changes FROM PUBLIC;
 REVOKE ALL ON memory_changes FROM sesh_gateway;
 GRANT INSERT, SELECT, DELETE ON memory_changes TO sesh_gateway;
 
+-- Which sites a person has a login stored for (specs/033, ADR 0039), so
+-- their card can list and forget them: the secret store keeps a login
+-- under a hash and can't say. A host name, when and by whom; never a
+-- login.
+CREATE TABLE IF NOT EXISTS site_logins (
+  owner     text NOT NULL,
+  site      text NOT NULL CHECK (char_length(site) <= 253),
+  saved_at  bigint NOT NULL,
+  saved_by  text NOT NULL CHECK (saved_by IN ('person', 'operator')),
+  PRIMARY KEY (owner, site)
+);
+REVOKE ALL ON site_logins FROM PUBLIC;
+REVOKE ALL ON site_logins FROM sesh_gateway;
+GRANT INSERT, SELECT, UPDATE, DELETE ON site_logins TO sesh_gateway;
+
 -- The version of this schema (specs/017, ADR 0024): one row per version
 -- applied, recorded by `sesh up`. The gateway reads it at start and refuses
 -- a version newer than its own; only the superuser writes it.

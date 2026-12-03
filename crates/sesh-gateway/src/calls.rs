@@ -767,6 +767,7 @@ pub mod tests {
             keys: Default::default(),
             schedules: crate::schedule::store::Store::memory(),
             tasks: crate::task::store::Store::memory(),
+            logins: Default::default(),
             webui: crate::webui_chats::WebuiChats::new(""),
             runs: Default::default(),
             pages: Default::default(),

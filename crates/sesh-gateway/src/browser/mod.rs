@@ -6,6 +6,7 @@
 pub mod cdp;
 pub mod egress;
 pub mod live;
+pub mod logins;
 pub mod session;
 pub mod sites;
 pub mod totp;
@@ -36,6 +37,15 @@ pub struct Hub {
     /// Site-login forms: credential name → (owner, site), to show the
     /// site on the form (`sesh browser login`).
     pub site_forms: std::sync::Mutex<HashMap<String, (String, String)>>,
+    /// The login cards made because a site didn't take the stored login
+    /// (specs/033): their form ids. Only the card's wording rests on it.
+    pub refused_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards the person answered "Not now": their form ids.
+    pub declined_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards the person asked for to replace a stored login.
+    pub replace_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards on which the person forgot the stored login.
+    pub forgotten_forms: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for Hub {
@@ -47,6 +57,10 @@ impl Default for Hub {
             approved_sites: std::sync::Mutex::default(),
             live: live::Grants::default(),
             site_forms: std::sync::Mutex::default(),
+            refused_forms: std::sync::Mutex::default(),
+            declined_forms: std::sync::Mutex::default(),
+            replace_forms: std::sync::Mutex::default(),
+            forgotten_forms: std::sync::Mutex::default(),
         }
     }
 }
@@ -160,6 +174,14 @@ pub fn descriptor() -> ConnectorDescriptor {
                 super::connectors::method(
                     "Log in to the site the browser is on with the login the person stored for it (the first time, the person is asked). Returns only whether it worked.",
                     json!({"type": "object", "required": ["site"], "properties": {"site": {"type": "string", "minLength": 3, "maxLength": 253}}}),
+                    false,
+                ),
+            ),
+            (
+                "logins",
+                super::connectors::method(
+                    "Show the person which site logins (and Google connection) sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns nothing about them.",
+                    json!({"type": "object", "properties": {}}),
                     false,
                 ),
             ),
@@ -366,6 +388,24 @@ pub async fn call(
     method: &str,
     args: &Value,
 ) -> Result<Value, String> {
+    // specs/033 US5: the gateway adds the person's card to this turn's
+    // reply. It says nothing of what is stored, and nobody is there to
+    // see a card in a scheduled run or a task.
+    if method == "logins" {
+        if gw.runs.of(agent).is_some() || !gw.turns.agent_busy(agent) {
+            return Err(
+                "browser.logins works only in a chat with the person: nobody is there to see the card now"
+                    .into(),
+            );
+        }
+        if !gw.turns.has_card(agent, LOGINS_CARD) {
+            let Some(card) = crate::pages::logins_card(gw, &scope.owner).await else {
+                return Err("the card is unavailable".into());
+            };
+            gw.turns.show_card(agent, LOGINS_CARD, &card);
+        }
+        return Ok(json!({"shown": true}));
+    }
     let b = &gw.settings.browser;
     let timeout = Duration::from_secs(b.read_timeout_secs);
     if method == "read" {
@@ -475,11 +515,43 @@ pub async fn missing_login(gw: &Gateway, scope: &Scope, agent: &str, site: &str)
         Ok(None) if gw.runs.needs_login(agent, site) => Some(format!(
             "no login is stored for {site}; this task will wait while your owner is asked to add one. Finish this reply now, without the login."
         )),
+        // specs/033: in a chat with the person, the gateway puts a card
+        // in the reply where they add the login; one card a site.
+        Ok(None) if gw.turns.has_card(agent, site) => {
+            Some(asked_in_chat(site, gw.turns.card_end(agent, site)))
+        }
+        Ok(None) if gw.turns.wants_card(agent, site) => {
+            match crate::pages::login_card(gw, &scope.owner, site, false).await {
+                Some(card) => {
+                    gw.turns
+                        .note_card(agent, site, &format!("the login for {site}"), &card);
+                    Some(asked_in_chat(site, None))
+                }
+                None => Some("credential store unavailable".into()),
+            }
+        }
         Ok(None) => Some(format!(
             "no login is stored for {site}; ask the person to add one with `sesh browser login {} {site}`",
             scope.owner
         )),
     }
+}
+
+/// What a turn's "Your logins" card is noted as: no host name has a
+/// space, so no site's card is taken for it.
+const LOGINS_CARD: &str = "your logins";
+
+/// What the agent is told when its owner has been shown a card for
+/// `site`'s login: nothing of the card, and what happens now.
+fn asked_in_chat(site: &str, end: Option<crate::relay::turns::CardEnd>) -> String {
+    if end == Some(crate::relay::turns::CardEnd::Declined) {
+        return format!(
+            "no login is stored for {site}, and your owner chose not to add one. Carry on without it and don't ask for it again in this reply."
+        );
+    }
+    format!(
+        "no login is stored for {site}; your owner is being asked for it on a card in this reply. End this script now: the gateway's reply to it waits for them and says under \"cards\" whether they saved it."
+    )
 }
 
 /// `login(site)` (FR-006): fills the owner's stored login only on that
@@ -556,6 +628,18 @@ async fn login(
     gw.browser.approve_site(&scope.owner, site);
     let after = s.run("login_fields", json!({})).await?;
     let ok = after["pass"].as_u64().unwrap_or(0) == 0;
+    // specs/033: the site didn't take the stored login. In a chat with
+    // the person, a card in the reply lets them replace it.
+    if !ok
+        && gw.turns.wants_card(agent, site)
+        && let Some(card) = crate::pages::login_card(gw, &scope.owner, site, true).await
+    {
+        gw.turns
+            .note_card(agent, site, &format!("a new login for {site}"), &card);
+        return Ok(json!({"ok": false, "note": format!(
+            "{site} didn't seem to accept the stored login; your owner is being asked for a new one on a card in this reply. End this script now: the gateway's reply to it waits for them and says under \"cards\" whether they saved it."
+        )}));
+    }
     Ok(json!({"ok": ok}))
 }
 
@@ -575,6 +659,7 @@ impl crate::connectors::Connector for Browser {
             ("browser", "read", Effect::Read),
             ("browser", "snapshot", Effect::Read),
             ("browser", "downloads", Effect::Read),
+            ("browser", "logins", Effect::Read),
             ("browser", "open", Effect::Change),
             ("browser", "click", Effect::Change),
             ("browser", "type", Effect::Change),
@@ -720,6 +805,7 @@ mod tests {
                 "click",
                 "downloads",
                 "login",
+                "logins",
                 "open",
                 "read",
                 "snapshot",

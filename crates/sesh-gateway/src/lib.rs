@@ -207,6 +207,8 @@ pub struct Gateway {
     pub runs: schedule::run::Runs,
     /// Long tasks and the steps of tasks and scheduled runs (specs/023).
     pub tasks: task::store::Store,
+    /// Which sites each person has a login stored for (specs/033).
+    pub logins: browser::logins::Logins,
     /// How a watched page is read (the agent's browser).
     pub pages: schedule::watch::Reader,
 }
