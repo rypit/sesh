@@ -64,6 +64,12 @@ impl Compose for FakeCompose {
             .push(format!("up {}", services.join(" ")));
         Ok(())
     }
+    fn start(&self, services: &[&str]) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(format!("start {}", services.join(" ")));
+        Ok(())
+    }
     fn restart(&self, service: &str) -> Result<()> {
         self.calls.borrow_mut().push(format!("restart {service}"));
         Ok(())
