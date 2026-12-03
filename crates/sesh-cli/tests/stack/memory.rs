@@ -474,6 +474,139 @@ pub(crate) fn memory_stack() {
     let quiet = relay_stream(&stack, MEM_AGENT, &sam_id, "[agent:recall-profile] again");
     assert!(embeds_in(&quiet, "/note/").is_empty(), "{quiet}");
 
+    // ---- specs/031: the card in the chat, and who changed what ----
+
+    // US1: asked to show them, the reply carries the gateway's card (and
+    // no note), with no fact in its address or in the reply's text.
+    let shown = relay_stream(
+        &stack,
+        MEM_AGENT,
+        &sam_id,
+        "[agent:show-memories] what do you remember about me?",
+    );
+    let cards = embeds_in(&shown, "/memory-card/");
+    assert_eq!(cards.len(), 1, "one card: {shown}");
+    assert!(embeds_in(&shown, "/note/").is_empty(), "{shown}");
+    assert!(
+        !shown.contains("vegetarian") && !shown.contains("Troms"),
+        "the reply and the card's address hold no fact: {shown}"
+    );
+    let (cg, cs) = memories_grant(&cards[0]);
+    let card = |path: &str, mut body: Value| {
+        body["secret"] = json!(cs);
+        call(
+            "POST",
+            &format!("{APPROVALS}/memory-card/{cg}/{path}"),
+            None,
+            Some(body),
+        )
+    };
+    // Only this install's Open WebUI may frame it (FR-003).
+    let r = agent()
+        .get(&format!("{APPROVALS}/memory-card/{cg}"))
+        .call()
+        .unwrap();
+    let csp = r
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        csp.ends_with("frame-ancestors http://127.0.0.1:3000 http://localhost:3000"),
+        "{csp}"
+    );
+    // US2: each memory says who wrote it and where.
+    let (s, v) = card("state", json!({}));
+    assert_eq!(s, 200, "{v}");
+    let facts = v["facts"].as_array().unwrap().clone();
+    let veg_card = facts
+        .iter()
+        .find(|f| f["fact"] == "Is vegetarian")
+        .unwrap_or_else(|| panic!("{v}"))
+        .clone();
+    assert_eq!(veg_card["history"][0]["kind"], "added", "{veg_card}");
+    assert_eq!(veg_card["history"][0]["by"], MEM_AGENT);
+    assert_eq!(veg_card["history"][0]["place"], "chat");
+    assert!(
+        v["html"]
+            .as_str()
+            .unwrap()
+            .contains("sesh added this in a chat"),
+        "{v}"
+    );
+    // Her own edit: what the agent is sent next is the new text, and
+    // nothing about who changed it (FR-012).
+    let veg_id = veg_card["id"].as_str().unwrap();
+    let (s, v) = card(
+        "act",
+        json!({"action": "edit", "fact": veg_id, "text": "Is vegetarian, and eats fish"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        v["html"].as_str().unwrap().contains("You edited this"),
+        "{v}"
+    );
+    webui_chat(&sam, MEM_AGENT, "ok then");
+    let block = stack
+        .stub_requests()
+        .last()
+        .and_then(|r| r["memory"].as_str().map(String::from))
+        .expect("the profile");
+    assert!(block.contains("Is vegetarian, and eats fish"), "{block}");
+    for word in ["edited", "added this", MEM_AGENT, "You "] {
+        assert!(!block.contains(word), "{word} reached the model: {block}");
+    }
+    // Past the limit it is refused and nothing changes; another
+    // person's memory isn't there.
+    let (s, _) = card(
+        "act",
+        json!({"action": "edit", "fact": veg_id, "text": "x".repeat(501)}),
+    );
+    assert_eq!(s, 400);
+    let (s, _) = card(
+        "act",
+        json!({"action": "edit", "fact": veg_id, "text": "Is vegetarian"}),
+    );
+    assert_eq!(s, 200, "back as it was");
+    let (s, v) = card("state", json!({}));
+    assert_eq!(s, 200);
+    let kinds: Vec<String> = v["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == veg_id)
+        .map(|f| {
+            f["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{} {}",
+                        e["kind"].as_str().unwrap(),
+                        e["by"].as_str().unwrap()
+                    )
+                })
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        kinds,
+        [
+            format!("added {MEM_AGENT}"),
+            format!("profile_on {MEM_AGENT}"),
+            "edited person".to_string(),
+            "edited person".to_string()
+        ]
+    );
+    // No memory's text is in the audit log for any of it.
+    let log = stack.sesh_ok(&["audit", "--connector", "memory", "--limit", "200"]);
+    assert!(
+        log.contains("memory.page.edited sam") && !log.contains("eats fish"),
+        "{log}"
+    );
+
     // US3: the person's page, opened with the note's grant.
     let (sams, sams_secret) = memories_grant(note);
     let (s, v) = memories_post(&sams, "state", json!({"secret": sams_secret}));

@@ -335,6 +335,17 @@ pub fn card_url(gw: &Gateway, id: &str, secret: &str) -> String {
     )
 }
 
+/// What a reply gets for its owner's memories (specs/031 FR-008,
+/// FR-009): the card, if the agent asked for it to be shown in this
+/// turn; otherwise the note, if memories changed in it. Never both: the
+/// card shows what changed.
+async fn memory_embed(gw: &Gateway, agent: &str, counts: (u64, u64, u64)) -> Option<String> {
+    if gw.turns.take_show(agent) {
+        return crate::pages::card_for(gw, agent).await;
+    }
+    crate::pages::note_for(gw, agent, counts).await
+}
+
 /// The SSE event that adds the live window to the Open WebUI message.
 pub fn embed_event(url: &str) -> Vec<u8> {
     format!(
@@ -721,7 +732,7 @@ async fn chat(
                                     crate::pages::count(&mut memories, change);
                                 }
                             }
-                            if let Some(note) = crate::pages::note_for(&gw2, &agent, memories).await {
+                            if let Some(note) = memory_embed(&gw2, &agent, memories).await {
                                 pending_embeds.push(embed_event(&note));
                                 memories = (0, 0, 0);
                             }
@@ -756,7 +767,7 @@ async fn chat(
                 crate::pages::count(&mut memories, change);
             }
         }
-        if let Some(note) = crate::pages::note_for(&gw2, &agent, memories).await {
+        if let Some(note) = memory_embed(&gw2, &agent, memories).await {
             pending_embeds.push(embed_event(&note));
         }
         pending_embeds.extend(files_event(gw2.files.turns.take(&agent)));

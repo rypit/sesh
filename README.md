@@ -85,6 +85,8 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 028 Files ([`specs/028-files/`](specs/028-files/)): attach a document or a photo to a chat and your agent can read it, find passages in it and answer from it; your files stay in Open WebUI, where you already see and delete them. Your agent can hand files back as cards under its reply: a text, Markdown or CSV file it writes, a PDF or a spreadsheet the gateway makes from its content, or a file it holds (a mail attachment, a stored document, a download). `sesh files list|remove <owner>` is the operator's side, and `[gateway.files] max_age_days` removes files past an age.
 - [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
 - [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
+- [x] 031 Memory cards ([`specs/031-memory-cards/`](specs/031-memory-cards/)): ask your agent what it remembers and a card appears in the chat where you correct or forget each fact; each one says who changed it last, the agent or you, with its history. Only sesh's own frames appear in a chat, and a previewed page can send nothing out
+- [x] 032 Approval summaries ([`specs/032-approval-summaries/`](specs/032-approval-summaries/)): an approval reads as a question and a short summary in sesh's own words, with the whole call one tap away
 
 Planned, in no fixed order:
 
@@ -151,6 +153,11 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   subscribe in the ntfy app as `u-<user>`, with `NTFY_PASSWORD_<USER>`
   from `secrets.env`. See
   [004's quickstart](specs/004-secrets-approvals/quickstart.md).
+- **Cards in the chat:** sesh's cards (an approval, the live browser
+  window) are shown only inside your Open WebUI. `sesh up` expects it on
+  the same host as `approvals_base_url`. If you open Open WebUI at
+  another address, list it in `sesh.toml`, or the cards stay empty:
+  `[gateway]` `webui_origins = ["https://chat.example.net"]`.
 
 `sesh eval` runs a fixed set of tasks against a model through its alias.
 Each run uses its own short-lived gateway with fake resources, so it

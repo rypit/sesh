@@ -7,6 +7,10 @@
 # Open Terminal servers are connections (MACHINE_CONNECTIONS, alias
 # TERMINAL_SERVER_CONNECTIONS); Tether's tools and terminals need tool
 # servers. Tether's own models stay with their person.
+#
+# Not a switch, but re-checked with them: IFRAME_CSP, the policy on every
+# HTML preview (webui::IFRAME_POLICY, ADR 0037). Check that each preview
+# is still a srcdoc frame that carries it.
 ENABLE_PLUGINS                                       pinned
 ENABLE_TOOLS                                         pinned
 ENABLE_FUNCTIONS                                     pinned

@@ -140,6 +140,14 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
                 .into(),
         ),
     }
+    // specs/031 FR-002: what a previewed page may do.
+    match s.config.pointer("/ui/iframe_csp").and_then(Value::as_str) {
+        Some(p) if p == crate::webui::IFRAME_POLICY => {}
+        _ => out.push(
+            "IFRAME_CSP isn't sesh's (a page previewed from a reply could send what it holds to another site)"
+                .into(),
+        ),
+    }
     out
 }
 
@@ -149,7 +157,7 @@ pub(crate) mod tests {
     use crate::webui::Features;
     use serde_json::json;
 
-    const POLICY: &str = "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://127.0.0.1:7002; object-src 'none'";
+    const POLICY: &str = "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'";
 
     /// What a correctly pinned Open WebUI reports.
     pub(crate) fn pinned() -> Features {
@@ -192,7 +200,7 @@ pub(crate) mod tests {
         }
         Features {
             admin: Some(Value::Object(admin)),
-            config: json!({"features": features}),
+            config: json!({"features": features, "ui": {"iframe_csp": crate::webui::IFRAME_POLICY}}),
             permissions,
             connections: Value::Object(connections),
             tools: Some(json!([])),
@@ -303,6 +311,14 @@ pub(crate) mod tests {
         let mut s = pinned();
         s.policy = Some("img-src *".into());
         assert!(problems(&s, POLICY)[0].contains("is \"img-src *\""));
+        // specs/031 FR-002: a previewed page's own policy, missing or loosened.
+        for odd in [json!(""), json!("default-src *"), Value::Null] {
+            let mut s = pinned();
+            s.config["ui"]["iframe_csp"] = odd;
+            let got = problems(&s, POLICY);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(got[0].starts_with("IFRAME_CSP isn't sesh's"));
+        }
     }
 
     /// A pinned Open WebUI's answers, for the doctor's other fakes.

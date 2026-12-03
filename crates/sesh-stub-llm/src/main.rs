@@ -560,6 +560,16 @@ fn agent_scripted(req: &Value) -> Option<Value> {
             | "task-login-start" | "task-login" => "Task",
             _ => "Result",
         };
+        // specs/031: the card says it; the reply holds no memory.
+        if step == "show-memories" {
+            return Some(say(
+                if r.contains("shown") && !r.contains("\"isError\":true") {
+                    "Here is what I remember about you."
+                } else {
+                    "I can't show your memories here."
+                },
+            ));
+        }
         // A call that waits for the person: said as a model would, in
         // a sentence, never as the gateway's reply spelled out.
         if r.contains("approval_pending") {
@@ -581,6 +591,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "browse" => BROWSE,
         "remember" => REMEMBER,
         "remember-me" => REMEMBER_ME,
+        "show-memories" => "async () => await memory.show()",
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
         "schedule-watch" => SCHEDULE_WATCH,

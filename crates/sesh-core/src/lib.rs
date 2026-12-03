@@ -20,7 +20,7 @@ pub const AGENTS_FILE: &str = "agents.toml";
 /// audit retention, `audit_prune()` (specs/020, ADR 0026). 4: schedules
 /// (specs/022, ADR 0029). 5: long tasks (specs/023, ADR 0030). 6: a
 /// fact's profile mark and a grant's page (specs/024, ADR 0031).
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -520,6 +520,37 @@ mod tests {
     }
 
     #[test]
+    fn open_webuis_addresses_are_origins_and_nothing_else() {
+        // specs/031: they go into a response header.
+        let with = |o: &str| GatewaySettings {
+            webui_origins: vec![o.into()],
+            ..Default::default()
+        };
+        for ok in [
+            "https://chat.example.net",
+            "http://127.0.0.1:3000",
+            "http://[::1]:3000",
+        ] {
+            with(ok).validate().unwrap();
+        }
+        for bad in [
+            "chat.example.net",
+            "https://",
+            "https://a/b",
+            "https://a; script-src *",
+            "https://a b",
+            "*",
+            "'self'",
+        ] {
+            assert!(with(bad).validate().is_err(), "{bad}");
+        }
+        assert_eq!(
+            with("https://chat.example.net").frame_ancestors(),
+            "frame-ancestors https://chat.example.net"
+        );
+    }
+
+    #[test]
     fn owners_are_users_only_and_users_validate() {
         let f = AgentsFile::parse(&format!(
             "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nconnectors = [\"search\"]\n",
@@ -880,6 +911,12 @@ pub struct GatewaySettings {
     /// Base of the approval and form links the person opens (specs/004).
     #[serde(default = "d_approvals_base")]
     pub approvals_base_url: String,
+    /// The addresses people open Open WebUI at (scheme, host and port):
+    /// the only sites that may show the gateway's cards in a frame
+    /// (specs/031). Left empty in `sesh.toml`, `sesh up` works it out
+    /// from `approvals_base_url` and the Open WebUI port.
+    #[serde(default)]
+    pub webui_origins: Vec<String>,
     #[serde(default = "d_approval_ttl")]
     pub approval_ttl_secs: u64,
     #[serde(default = "d_form_ttl")]
@@ -1574,6 +1611,32 @@ impl Default for Upstreams {
     }
 }
 
+/// A web origin and nothing else: it goes into a response header.
+fn is_origin(o: &str) -> bool {
+    let Some(host) = o
+        .strip_prefix("https://")
+        .or_else(|| o.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+}
+
+impl GatewaySettings {
+    /// The `frame-ancestors` rule for a page the chat shows in a frame:
+    /// Open WebUI's addresses, or nobody when none is known.
+    pub fn frame_ancestors(&self) -> String {
+        if self.webui_origins.is_empty() {
+            "frame-ancestors 'none'".into()
+        } else {
+            format!("frame-ancestors {}", self.webui_origins.join(" "))
+        }
+    }
+}
+
 impl Default for GatewaySettings {
     fn default() -> Self {
         GatewaySettings {
@@ -1583,6 +1646,7 @@ impl Default for GatewaySettings {
             home: None,
             upstreams: Upstreams::default(),
             approvals_base_url: d_approvals_base(),
+            webui_origins: vec![],
             approval_ttl_secs: d_approval_ttl(),
             approval_wait_secs: d_approval_wait(),
             form_ttl_secs: d_form_ttl(),
@@ -1632,6 +1696,13 @@ impl GatewaySettings {
             || self.approvals_base_url.starts_with("https://"))
         {
             bail!("gateway.approvals_base_url must be an http(s) URL");
+        }
+        for o in &self.webui_origins {
+            if !is_origin(o) {
+                bail!(
+                    "gateway.webui_origins holds \"{o}\": each must be a scheme, a host and an optional port, like https://chat.example.net"
+                );
+            }
         }
         if !(10..=86_400).contains(&self.approval_ttl_secs)
             || !(10..=86_400).contains(&self.form_ttl_secs)
@@ -1804,7 +1875,7 @@ mod identity_tests {
                 bad.memory
             );
         }
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
     }
 
     #[test]
@@ -2035,6 +2106,6 @@ mod identity_tests {
             assert!(s.validate().is_err(), "case {i}");
         }
         assert!(CONNECTOR_NAMES.contains(&"library"));
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
     }
 }

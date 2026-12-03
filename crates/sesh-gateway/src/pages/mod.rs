@@ -41,8 +41,8 @@ use credentials::*;
 use feeds::*;
 use google::*;
 use memory::*;
-pub use my_memories::{count, note_for, note_text, note_url};
-use my_memories::{memories_act, memories_note, memories_page, memories_state};
+pub use my_memories::{CARD_SECS, card_for, count, note_for, note_text, note_url};
+use my_memories::{memories_act, memories_card, memories_note, memories_page, memories_state};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
@@ -61,9 +61,22 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/024, specs/031: a person's own memories, as a page of its
+    // own and as a card in the chat (a sandboxed frame, as above), and
+    // the note that opens the card.
+    let memories = Router::new()
+        .route("/note/{grant}", get(memories_note))
+        .route("/memories/{grant}", get(memories_page))
+        .route("/memories/{grant}/state", post(memories_state))
+        .route("/memories/{grant}/act", post(memories_act))
+        .route("/memory-card/{grant}", get(memories_card))
+        .route("/memory-card/{grant}/state", post(memories_state))
+        .route("/memory-card/{grant}/act", post(memories_act))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
+        .merge(memories)
         .route("/status/{id}", get(status_page))
         // specs/022: a person's own schedules, opened from their chat.
         .route("/frame/{grant}", get(schedules_frame))
@@ -71,11 +84,6 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules/{grant}/state", post(schedules_state))
         .route("/schedules/{grant}/act", post(schedules_person_act))
         .route("/schedules/{grant}/settings", post(schedules_settings))
-        // specs/024: a person's own memories, and the note that opens them.
-        .route("/note/{grant}", get(memories_note))
-        .route("/memories/{grant}", get(memories_page))
-        .route("/memories/{grant}/state", post(memories_state))
-        .route("/memories/{grant}/act", post(memories_act))
         // specs/023: the card of a task that waits for a site login.
         .route("/task-login/{grant}/{task}", get(task_login_frame))
         .route("/form/{id}", get(form_page).post(form_submit))
@@ -88,9 +96,70 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
+            who_may_frame,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            gw.clone(),
             refuse_agent_tokens,
         ))
         .with_state(gw)
+}
+
+/// The pages the chat shows in a frame (specs/031 FR-003): the approval
+/// card, the small frames under the gateway's posts, a task's login
+/// card and the live browser view. Everything else on this listener is
+/// a page of its own.
+pub(crate) fn framed_page(path: &str) -> bool {
+    let live_view = path
+        .strip_prefix("/live/")
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    live_view
+        || path
+            .strip_prefix("/memory-card/")
+            .is_some_and(|g| !g.is_empty() && !g.contains('/'))
+        || ["/card/", "/frame/", "/note/", "/task-login/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
+/// Says, on every page of this listener, who may show it in a frame: a
+/// framed page names the household's Open WebUI and nobody else, and
+/// any other page refuses every frame. A page sets no such rule itself,
+/// so there is one place to get it right.
+async fn who_may_frame(State(gw): State<Arc<Gateway>>, req: Request, next: Next) -> Response {
+    use axum::http::{HeaderValue, header};
+    let framed = framed_page(req.uri().path());
+    let mut resp = next.run(req).await;
+    // A reply with no policy of its own (an error, a JSON answer) gets
+    // the rule alone.
+    let policy = resp
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let mut kept: Vec<String> = policy
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !d.starts_with("frame-ancestors"))
+        .map(str::to_string)
+        .collect();
+    let rule = if framed {
+        gw.settings.frame_ancestors()
+    } else {
+        "frame-ancestors 'none'".to_string()
+    };
+    kept.push(rule);
+    let policy = kept.join("; ");
+    let h = resp.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&policy) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    if framed {
+        h.remove(header::X_FRAME_OPTIONS);
+    } else {
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
+    resp
 }
 
 /// Lets a page of sesh's that runs in a sandboxed frame call back to the
@@ -441,7 +510,7 @@ mod tests {
         );
 
         // One answer for every bad way in, and it shows nothing.
-        let denied = "This link has expired. Open your memories from a newer message in the chat.";
+        let denied = "This link has expired. Ask your agent to show your memories again.";
         for (grant, sec) in [
             (g.as_str(), "wrong"),
             (g.as_str(), ben_secret.as_str()),
@@ -564,13 +633,242 @@ mod tests {
             format!("memory.page.profile ana {home} on"),
             format!("memory.page.profile ana {home} off"),
             format!("memory.page.forgotten ana 1 {milk}"),
-            "memory.page.forgotten ana 1 all".to_string(),
+            "memory.page.forgotten ana all".to_string(),
         ] {
             assert!(e.contains(&want), "{want}: {e}");
         }
         for text in ["Tromsø", "oat milk", "marigold"] {
             assert!(!e.contains(text), "{text} in the audit log");
         }
+    }
+
+    #[tokio::test]
+    async fn the_card_edits_and_forgets_and_says_who_changed_what() {
+        // specs/031 US1, US2; FR-005, FR-006, FR-010, FR-011, FR-014, FR-015.
+        use crate::connectors::memory::{Source, call};
+        use crate::schedule::store::Page;
+        let settings = GatewaySettings {
+            webui_origins: vec!["https://chat.example.net".into()],
+            ..Default::default()
+        };
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        let scope = crate::owners::Scope {
+            owner: "ana".into(),
+            topic: "t-ana".into(),
+        };
+        let saved = async |fact: &str| {
+            call(&gw, &scope, "alice", "remember", &json!({"fact": fact}))
+                .await
+                .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let home = saved("Lives in <img src=x onerror=alert(1)> Tromsø").await;
+        let milk = saved("Prefers oat milk").await;
+        let old = gw
+            .memory
+            .insert("ana", "alice", "From before")
+            .await
+            .unwrap();
+        let (g, secret) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, CARD_SECS, approvals::now())
+            .await
+            .unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        let post = |path: String, mut body: Value| {
+            body["secret"] = json!(secret);
+            let r = http.post(format!("{url}{path}")).json(&body).send();
+            async move {
+                let r = r.await.unwrap();
+                (
+                    r.status().as_u16(),
+                    r.json::<Value>().await.unwrap_or(Value::Null),
+                )
+            }
+        };
+        let act = |body: Value| post(format!("/memory-card/{g}/act"), body);
+
+        // The card is a page for a frame, and holds nothing itself.
+        let r = http
+            .get(format!("{url}/memory-card/{g}"))
+            .send()
+            .await
+            .unwrap();
+        let csp = r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            csp.ends_with("frame-ancestors https://chat.example.net"),
+            "{csp}"
+        );
+        let page = r.text().await.unwrap();
+        assert!(!page.contains("Tromsø") && !page.contains(&secret));
+        // It tells the chat its height and listens to nothing (FR-007).
+        assert!(page.contains("iframe:height") && !page.contains("addEventListener(\"message\""));
+        assert!(!page.contains("onmessage"));
+
+        // Each memory: its text as text, who changed it last, its history.
+        let (s, v) = post(format!("/memory-card/{g}/state"), json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        let html = v["html"].as_str().unwrap();
+        assert!(
+            html.contains("&lt;img src=x onerror=alert(1)&gt;") && !html.contains("<img"),
+            "{html}"
+        );
+        assert!(html.contains("sesh added this · <time data-at="), "{html}");
+        assert!(html.contains("<li>sesh added this in a chat · "), "{html}");
+        // One from before its history was kept says what the store holds.
+        assert!(html.contains("Saved by sesh · last changed "), "{html}");
+        // A frame can't ask for the words: no forgetting everything here.
+        assert!(!html.contains("forget_all"), "{html}");
+        let fact = |v: &Value, id: &str| {
+            v["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(
+            fact(&v, &home)["last"],
+            json!({"kind": "added", "by": "alice", "place": "chat", "name": "",
+                "at": fact(&v, &home)["last"]["at"]})
+        );
+        assert_eq!(fact(&v, &old)["history"], json!([]));
+
+        // Her edit: the new text, and the latest entry says she did it.
+        let (s, v) =
+            act(json!({"action": "edit", "fact": milk, "text": " Prefers soy milk "})).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(fact(&v, &milk)["fact"], "Prefers soy milk");
+        assert_eq!(fact(&v, &milk)["agent"], "alice", "who saved it stays");
+        assert_eq!(fact(&v, &milk)["last"]["kind"], "edited");
+        assert_eq!(fact(&v, &milk)["last"]["by"], "person");
+        assert_eq!(fact(&v, &milk)["history"].as_array().unwrap().len(), 2);
+        assert!(v["html"].as_str().unwrap().contains("You edited this · "));
+        // Past the limit, or empty: refused in plain words, nothing changes.
+        for text in ["x".repeat(501), "  ".to_string()] {
+            let (s, v) = act(json!({"action": "edit", "fact": milk, "text": text})).await;
+            assert_eq!(s, 400);
+            assert!(
+                v["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("1 to 500 characters")
+            );
+        }
+        // The same text as another: the two are one, and the card says so.
+        let (s, v) = act(json!({"action": "edit", "fact": old, "text": "prefers soy milk."})).await;
+        assert_eq!(s, 200);
+        assert!(
+            v["message"]
+                .as_str()
+                .unwrap()
+                .contains("the other was kept")
+        );
+        assert_eq!(v["facts"].as_array().unwrap().len(), 2);
+        assert_eq!(fact(&v, &old), Value::Null);
+
+        // The profile mark is in the history too; forgetting takes it all.
+        let (s, v) = act(json!({"action": "profile_on", "fact": home})).await;
+        assert_eq!(s, 200);
+        assert_eq!(fact(&v, &home)["last"]["kind"], "profile_on");
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("<li>You put this in your profile · ")
+        );
+        // The line under it still says who wrote it.
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("<p class=note>sesh added this · ")
+        );
+        let (s, v) = act(json!({"action": "forget", "fact": home})).await;
+        assert_eq!(s, 200);
+        assert_eq!(fact(&v, &home), Value::Null);
+        let left = gw.memory.history("ana").await.unwrap();
+        assert!(left.iter().all(|e| e.memory == milk), "{left:?}");
+        let (s, _) = act(json!({"action": "forget_all", "confirm": "forget everything"})).await;
+        assert_eq!(s, 400, "not from a frame");
+        // An id that isn't one never reaches the audit log.
+        let (s, _) = act(json!({"action": "forget", "fact": "Tromsø is home"})).await;
+        assert_eq!(s, 404);
+
+        // Audited as hers, with ids and no text; the operator's mark says so.
+        let e = format!("{:?}", gw.audit.entries());
+        for want in [
+            format!("memory.page.edited ana {milk}"),
+            format!("memory.page.profile ana {home} on"),
+            format!("memory.page.forgotten ana 1 {home}"),
+        ] {
+            assert!(e.contains(&want), "{want}: {e}");
+        }
+        for text in ["Tromsø", "soy milk", "oat milk"] {
+            assert!(!e.contains(text), "{text} in the audit log");
+        }
+        crate::connectors::memory::set_profile(&gw, "ana", &milk, true, &Source::operator())
+            .await
+            .unwrap();
+        let (_, v) = post(format!("/memory-card/{g}/state"), json!({})).await;
+        assert!(
+            v["html"]
+                .as_str()
+                .unwrap()
+                .contains("<li>The operator put this in your profile · "),
+            "{v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_on_the_card_is_audited_first_or_not_made() {
+        // specs/031 FR-014.
+        use crate::schedule::store::Page;
+        let mut g = gateway(Audit::memory(), GatewaySettings::default());
+        g.audit = Audit::Memory {
+            entries: Default::default(),
+            broken: true,
+            fails_after: None,
+        };
+        let gw = Arc::new(g);
+        let id = gw
+            .memory
+            .insert("ana", "alice", "Prefers oat milk")
+            .await
+            .unwrap();
+        let (grant, secret) = gw
+            .schedules
+            .grant_for("ana", Page::Memories, CARD_SECS, approvals::now())
+            .await
+            .unwrap();
+        let url = serve(gw.clone()).await;
+        let http = reqwest::Client::new();
+        for body in [
+            json!({"action": "forget", "fact": id}),
+            json!({"action": "edit", "fact": id, "text": "Prefers soy milk"}),
+            json!({"action": "profile_on", "fact": id}),
+        ] {
+            let mut body = body;
+            body["secret"] = json!(secret);
+            let r = http
+                .post(format!("{url}/memory-card/{grant}/act"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 503, "{body}");
+        }
+        let facts = gw.memory.list("ana", 10).await.unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].fact, "Prefers oat milk");
+        assert!(!facts[0].profile);
     }
 
     #[tokio::test]
@@ -605,16 +903,17 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string();
-        assert!(
-            !csp.contains("frame-ancestors"),
-            "the note sits in the chat: {csp}"
-        );
+        // The note sits in the chat; with no Open WebUI address known
+        // here, nobody may frame it (specs/031).
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
         let html = r.text().await.unwrap();
         assert!(
             html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
             "{html}"
         );
-        assert!(html.contains("See what I remember") && html.contains("'/memories/'"));
+        // specs/031 FR-009: the link puts the card in the note's place.
+        assert!(html.contains("See what I remember") && html.contains("'/memory-card/'"));
+        assert!(!html.contains("target=_blank"), "{html}");
         assert!(!html.contains("Tromsø"), "the note holds no fact");
         // No name given: the default; counts that aren't numbers: none.
         let html = http
@@ -1233,6 +1532,80 @@ mod tests {
                 && e.contains(&format!("policy.rule {id} revoked"))
         );
         assert!(!e.contains("water the plants"));
+    }
+
+    #[tokio::test]
+    async fn only_the_households_open_webui_may_frame_a_card_and_nothing_frames_a_page() {
+        // specs/031 FR-003, US3 scenario 3.
+        assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
+        assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
+        assert!(framed_page("/memory-card/g"));
+        for own in [
+            "/approve/x",
+            "/memories/g",
+            "/schedules/g",
+            "/live/abc/control",
+            "/memory-card/g/act",
+            "/memory-card/",
+            "/form/x",
+            "/live/",
+        ] {
+            assert!(!framed_page(own), "{own}");
+        }
+        let settings = GatewaySettings {
+            webui_origins: vec![
+                "https://chat.example.net".into(),
+                "http://127.0.0.1:3000".into(),
+            ],
+            ..Default::default()
+        };
+        let gw = Arc::new(gateway(Audit::memory(), settings));
+        let r = ask_act(&gw, json!({"note": "n"})).await;
+        let ttl = std::time::Duration::from_secs(60);
+        let (card, _) = gw.cards.issue(&r.id, "alice", "id-ana", ttl);
+        let url = serve(gw.clone()).await;
+        let policy = |path: String| {
+            let url = url.clone();
+            async move {
+                let r = reqwest::get(format!("{url}{path}")).await.unwrap();
+                (
+                    r.headers()
+                        .get("content-security-policy")
+                        .map(|v| v.to_str().unwrap().to_string())
+                        .unwrap_or_default(),
+                    r.headers().contains_key("x-frame-options"),
+                )
+            }
+        };
+        let who = "frame-ancestors https://chat.example.net http://127.0.0.1:3000";
+        for framed in [
+            format!("/card/{card}"),
+            "/note/g1?added=1".to_string(),
+            "/frame/g1".to_string(),
+            "/task-login/g1/t1".to_string(),
+            "/live/abc".to_string(),
+        ] {
+            let (csp, xfo) = policy(framed.clone()).await;
+            assert!(csp.ends_with(who), "{framed}: {csp}");
+            assert_eq!(csp.matches("frame-ancestors").count(), 1, "{framed}: {csp}");
+            assert!(!xfo, "{framed}");
+        }
+        for own in [
+            format!("/approve/{}", r.id),
+            "/memories/g1".to_string(),
+            "/schedules/g1".to_string(),
+            "/live/abc/control".to_string(),
+        ] {
+            let (csp, xfo) = policy(own.clone()).await;
+            assert!(csp.ends_with("frame-ancestors 'none'"), "{own}: {csp}");
+            assert_eq!(csp.matches("frame-ancestors").count(), 1, "{own}: {csp}");
+            assert!(xfo, "{own}");
+        }
+        // No address known: nobody frames anything.
+        assert_eq!(
+            GatewaySettings::default().frame_ancestors(),
+            "frame-ancestors 'none'"
+        );
     }
 
     #[tokio::test]
