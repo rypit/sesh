@@ -1203,6 +1203,17 @@ mod tests {
             one.contains("<h2>Schedules (2)</h2>") && one.contains("<h2>Other tasks (1)</h2>"),
             "{one}"
         );
+        // A finished task says so once, on the card and on the page.
+        let (_, v) = state(json!({"task": "t-done"})).await;
+        let one = html(&v);
+        assert!(
+            one.contains("<p class=note>Finished, nothing was changed.</p>"),
+            "{one}"
+        );
+        let (_, v) = post(format!("/schedules/{g}/state"), json!({})).await;
+        for h in [one.as_str(), all.as_str(), html(&v).as_str()] {
+            assert!(!h.contains("Finished. Finished"), "said twice: {h}");
+        }
         // Ben's ids are no focus: her own card, nothing of his.
         for focus in [
             json!({"schedule": "s-bens"}),

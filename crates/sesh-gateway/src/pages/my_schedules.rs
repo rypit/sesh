@@ -297,6 +297,17 @@ pub(super) async fn task_steps(gw: &Gateway, t: &crate::task::store::LongTask) -
     (escape(&headline), steps.iter().map(step_html).collect())
 }
 
+/// A task's state and its status line, as one sentence's worth: the
+/// status line alone when it already starts with the state's words, so
+/// a finished task doesn't say "Finished" twice (specs/034).
+pub(super) fn state_and_status(state: &str, headline: &str) -> String {
+    if headline.starts_with(state) {
+        headline.to_string()
+    } else {
+        format!("{state}. {headline}")
+    }
+}
+
 /// One long task as its owner sees it (specs/023 US4). Everything an
 /// agent or a page wrote is escaped; the words around it are the
 /// gateway's. `who` names its agent; `buttons` adds the person's
@@ -309,6 +320,7 @@ async fn task_html(
 ) -> String {
     let state = task_state(gw, t);
     let (headline, list) = task_steps(gw, t).await;
+    let said = state_and_status(&state, &headline);
     let buttons: String = if buttons {
         task_actions(t)
             .into_iter()
@@ -319,7 +331,7 @@ async fn task_html(
     };
     format!(
         "<section><h3>{}</h3><p class=note>Asked of {who} · started {}</p><div class=req dir=auto>{}</div>\
-<p>{state}. {headline}.</p><ol>{list}</ol>{buttons}</section>",
+<p>{said}.</p><ol>{list}</ol>{buttons}</section>",
         escape(&t.title),
         escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
         escape(&t.request),
@@ -690,5 +702,31 @@ pub(super) async fn schedules_settings(
             StatusCode::SERVICE_UNAVAILABLE,
             "Schedules are unavailable.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_state_and_its_status_line_never_say_the_same_thing_twice() {
+        // specs/034: "Finished" and "Finished, nothing was changed".
+        let said = super::state_and_status;
+        assert_eq!(
+            said("Finished", "Finished, nothing was changed"),
+            "Finished, nothing was changed"
+        );
+        assert_eq!(said("Finished", "Confirmed"), "Finished. Confirmed");
+        for state in [
+            "In progress",
+            "Working on it now",
+            "Stopped: it failed",
+            "Cancelled by you",
+            "Cancelled by the operator",
+            "Stopped at its limit",
+        ] {
+            for headline in ["Finished, nothing was changed", "Prepared", "Submitted"] {
+                assert_eq!(said(state, headline), format!("{state}. {headline}"));
+            }
+        }
     }
 }

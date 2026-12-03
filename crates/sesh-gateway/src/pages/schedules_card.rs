@@ -10,7 +10,7 @@
 
 use super::my_schedules::{
     ACTIVITY_NOTE, activity, last_run, owner_of, posts_to, schedule_actions, schedule_state,
-    settings_html, task_actions, task_state, task_steps,
+    settings_html, state_and_status, task_actions, task_state, task_steps,
 };
 use super::*;
 use crate::schedule::store::{GRANT_SECS, Page, Schedule};
@@ -251,11 +251,11 @@ async fn focus_task(gw: &Gateway, t: &LongTask) -> String {
     let (sp, sure) = controls(&t.id, &task_actions(t));
     let (headline, list) = task_steps(gw, t).await;
     format!(
-        "<h1 dir=auto>{}</h1><p class=note>{}. {headline}.</p><div class=ctl>{sp}{sure}</div>\
+        "<h1 dir=auto>{}</h1><p class=note>{}.</p><div class=ctl>{sp}{sure}</div>\
 <details data-k=details><summary>Details</summary><div class=req dir=auto>{}</div>\
 <p class=note>Asked of <bdi>{}</bdi> · started {}</p><ol>{list}</ol></details>",
         escape(&t.title),
-        task_state(gw, t),
+        state_and_status(&task_state(gw, t), &headline),
         escape(&t.request),
         shown(gw, &t.agent),
         escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
