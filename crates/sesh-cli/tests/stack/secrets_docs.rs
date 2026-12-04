@@ -826,7 +826,10 @@ pub(crate) fn docs_stack() {
         "{reply}"
     );
     assert_eq!(
-        stack.audit_count("agent = 'tempbot' AND connector = 'testgate' AND outcome = 'allowed'"),
+        // The person's yes is a row of its own; the run it asked for isn't.
+        stack.audit_count(
+            "agent = 'tempbot' AND connector = 'testgate' AND outcome = 'allowed' AND reason LIKE 'approved %'"
+        ),
         0,
         "SC-005: nothing ran"
     );
