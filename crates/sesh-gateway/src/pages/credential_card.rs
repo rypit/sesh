@@ -1256,10 +1256,14 @@ mod tests {
         let _turn = gw.turns.begin("anabot", None);
         gw.logins.saved("ana", "x.org", "person", 1).await.unwrap();
         let said = call().await.unwrap();
-        // specs/034 FR-020: the person was told; nothing of the logins.
-        let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
-        assert_eq!(said, shown, "nothing of the logins: {said}");
-        assert_eq!(call().await.unwrap(), shown);
+        // specs/035 FR-001: the person was told, and the agent is given
+        // the sites the card lists.
+        assert_eq!(said["note"], crate::relay::lines::SHOWN);
+        assert_eq!(
+            crate::connectors::summary_rows(&said)["sites"],
+            json!(["x.org"])
+        );
+        assert_eq!(call().await.unwrap(), said);
         let cards = gw.turns.take_cards("anabot");
         assert_eq!(cards.len(), 1, "one card: {cards:?}");
         assert!(cards[0].contains("/logins-card/") && cards[0].contains('#'));

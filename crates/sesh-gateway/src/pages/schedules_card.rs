@@ -301,6 +301,9 @@ fn task_row(gw: &Gateway, t: &LongTask) -> String {
     )
 }
 
+/// The most tasks the card lists (and so `schedule.show`'s summary).
+pub const TASKS_SHOWN: usize = 20;
+
 /// The card's HTML for `owner`, showing `schedule` or `task` first when
 /// it is theirs. Every word is the gateway's except what an agent or the
 /// person wrote, which is escaped and set apart.
@@ -327,7 +330,7 @@ async fn card_html(
         .list(owner, true)
         .await
         .map_err(|_| unavailable())?;
-    tasks.truncate(20);
+    tasks.truncate(TASKS_SHOWN);
     // The focus, looked up as the owner: anything else is no focus.
     let fs = match schedule {
         Some(id) => gw.schedules.get(owner, id).await.ok(),

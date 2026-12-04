@@ -56,8 +56,9 @@ pub const LINES: &[(Card, Option<&str>)] = &[
 ];
 
 /// What `memory.show()`, `schedule.show()` and `browser.logins()` tell
-/// the agent beside `"shown": true`: nothing of what the card holds.
-pub const SHOWN: &str = "The card on your reply shows your owner this; nothing of what is on it comes to you. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
+/// the agent beside `"shown": true` and the summary of what the card
+/// shows (specs/035 FR-002, contracts/methods.md).
+pub const SHOWN: &str = "The card on your reply shows your owner this; you have it below to answer and act on. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
 
 /// The path that tells a card's kind.
 const PATHS: &[(&str, Card)] = &[
@@ -196,17 +197,25 @@ mod tests {
 
     #[test]
     fn the_agent_is_told_the_card_speaks_for_itself() {
-        // specs/034 FR-020: said plainly; the gateway writes nothing.
+        // specs/034 FR-020, amended by specs/035 FR-002: the agent is
+        // given what the card shows, to answer and act on, and told not
+        // to describe, list, link to or repeat it.
         for must in [
             "card on your reply",
-            "Don't describe",
-            "link to",
-            "repeat",
-            "a short reply",
+            "to answer and act on",
+            "Don't describe, list, link to or repeat it",
+            "a short reply is enough",
+            "Answer anything else",
         ] {
             assert!(SHOWN.contains(must), "{must}");
         }
-        for never in ["below", "under", "own words"] {
+        for never in [
+            "nothing of what is on it comes to you",
+            "card below",
+            "card is below",
+            "under",
+            "own words",
+        ] {
             assert!(!SHOWN.contains(never), "{never}");
         }
     }

@@ -989,11 +989,37 @@ async fn show_adds_the_schedules_card_only_in_a_chat_with_the_person() {
     assert!(show().await.is_err());
     w.gw.runs.end("anabot");
     assert!(w.gw.turns.take_cards("anabot").is_empty());
+    // A task of ana's, and one of another person's.
+    let task = crate::task::store::tests::sample("ana", "task-1");
+    w.gw.tasks.insert(&task, 10).await.unwrap();
+    let other = crate::task::store::tests::sample("ben", "task-2");
+    w.gw.tasks.insert(&other, 10).await.unwrap();
     let out = show().await.unwrap();
-    // specs/034 FR-020: the person was told; nothing of the schedules.
-    let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
-    assert_eq!(out, shown, "nothing of the schedules");
-    assert_eq!(show().await.unwrap(), shown);
+    // specs/035 FR-001: the agent is given what the card shows: each
+    // schedule's id, name, state and next run, each task's id, title and
+    // state, the owner's alone, as data.
+    assert_eq!(out["shown"], true);
+    assert_eq!(out["note"], crate::relay::lines::SHOWN);
+    assert_eq!(out["left_out"], 0);
+    let rows = crate::connectors::summary_rows(&out);
+    let s = &rows["schedules"][0];
+    assert_eq!(rows["schedules"].as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(
+        (&s["id"], &s["name"], &s["state"]),
+        (&json!(id), &json!("Ferry sailings"), &json!("active"))
+    );
+    assert!(s["next_run"].as_str().is_some_and(|t| !t.is_empty()), "{s}");
+    assert_eq!(
+        rows["tasks"],
+        json!([{"id": "task-1", "title": "Crossings", "state": task.state.as_str()}])
+    );
+    let text = out["summary"].as_str().unwrap();
+    assert!(text.starts_with(crate::mcp::UNTRUSTED_HEADER));
+    assert!(
+        !text.contains("first three sailings") && !text.contains("Compare them"),
+        "the card's rows show no request: {text}"
+    );
+    assert_eq!(show().await.unwrap(), out);
     let cards = w.gw.turns.take_cards("anabot");
     assert_eq!(cards.len(), 1, "once a turn: {cards:?}");
     let (path, secret) = cards[0].split_once('#').unwrap();
