@@ -10,9 +10,11 @@
 //! - An ask's link is its card's address, the ask's own id with its secret
 //!   in the fragment; a posted result's is the chat's address.
 //! - Quiet hours (local time, maybe past midnight) hold everything but an
-//!   ask: when they end, one notification says how many updates waited,
-//!   and nothing of what they are ([`Limited::release`]). An ask rings
-//!   through them: held, it would expire unanswered.
+//!   ask and a result the person let ring: when they end, one
+//!   notification says how many updates waited, and nothing of what they
+//!   are ([`Limited::release`]). An ask rings through them: held, it would
+//!   expire unanswered. A result rings through them only when the person
+//!   chose so for what it is about (`Notification::Posted::rings`).
 //! - The results switch and the daily limit silence a posted result's
 //!   notification only.
 
@@ -307,8 +309,10 @@ impl Limited {
         if result && !p.set.results_on {
             return Ok(());
         }
-        // An ask rings through quiet hours: held, it would expire.
-        if kind != "ask" && quiet_until(&p.set, now, &tz).is_some() {
+        // An ask rings through quiet hours: held, it would expire. So does
+        // a result of what the person let ring then (a schedule's choice).
+        let rings = matches!(n, Notification::Posted { rings: true, .. });
+        if kind != "ask" && !rings && quiet_until(&p.set, now, &tz).is_some() {
             let mut held = p.held.clone();
             held.push(kind.to_string());
             return self
@@ -600,7 +604,43 @@ mod tests {
             owner: Owner(owner.into()),
             agent: AgentId("a1".into()),
             chat: "chat-1".into(),
+            rings: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_result_the_person_let_ring_rings_through_quiet_hours_under_the_daily_limit() {
+        // L-RUN-017 (a schedule the person let notify them in quiet hours),
+        // L-RUN-018
+        let w = world(REG, |_| {}).await;
+        let (l, sent) = limited(&w);
+        let quiet = NotifySettings {
+            quiet_from: "22:00".into(),
+            quiet_to: "07:00".into(),
+            daily_max: 1,
+            ..NotifySettings::default()
+        };
+        w.kernel
+            .set_notify_settings(&w.person("ana"), quiet)
+            .await
+            .unwrap();
+        // 23:00 in Oslo.
+        w.clock.set(START + 14 * 3600);
+        let rings = Notification::Posted {
+            owner: Owner("ana".into()),
+            agent: AgentId("a1".into()),
+            chat: "chat-1".into(),
+            rings: true,
+        };
+        l.send(&posted("ana")).await.unwrap();
+        l.send(&rings).await.unwrap();
+        l.send(&rings).await.unwrap();
+        let m = sent.0.lock().unwrap().clone();
+        assert_eq!(m.len(), 1, "the held one waits, and the limit holds");
+        assert_eq!(
+            m[0].message,
+            "Robin (a1) posted a result in your chat. Tap to read."
+        );
     }
 
     #[tokio::test]

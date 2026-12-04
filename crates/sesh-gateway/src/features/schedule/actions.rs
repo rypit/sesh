@@ -4,9 +4,13 @@
 //!   the person's yes, with where results go as the person chose it
 //!   (`cx.chosen`): never from the arguments. It is checked before
 //!   anyone is asked, and again when it runs.
-//! - `pause`, `resume`, `extend`, `cancel` and `run`, and the person's
-//!   notification settings, are the person's (on the card) and the
-//!   operator's (commands): no tool.
+//! - `cancel` is also the agent's, when the person asks it to: it always
+//!   asks them, naming the schedule from its stored row (`about_cancel`),
+//!   and offers no standing rule. On the card and by the operator it
+//!   cancels at once (a gate applies only to an agent's change, d5).
+//! - `pause`, `resume`, `extend`, `run`, `ring` and `hush`, and the
+//!   person's notification settings, are the person's (on the card) and
+//!   the operator's (commands): no tool.
 //! - `nothing` is a scheduled run's "nothing worth telling this time".
 
 use super::store::{self, Move, New, Schedule};
@@ -14,7 +18,7 @@ use super::trigger::{self, Asked, Day, Trigger};
 use super::{LIST, Limits, limits, watch};
 use crate::core::cards::model::words::{Slot, Time, TimeStyle};
 use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use crate::core::declare::Words;
+use crate::core::declare::{Described, Words};
 use crate::core::input::NoArgs;
 use crate::core::notify::NotifySettings;
 use crate::core::runs::{Background, SourceKind, Tell};
@@ -27,6 +31,9 @@ type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
 
 /// The choice of where results go (`Prompt::choices`).
 pub const WHERE: &str = "where";
+/// The choice of whether its results may notify the person during their
+/// quiet hours (`Prompt::choices`): unticked unless they tick it.
+pub const RINGS: &str = "rings";
 
 // -- Arguments ----------------------------------------------------------------
 
@@ -227,6 +234,7 @@ pub fn propose<'a>(cx: &'a mut Cx<'_>, a: Propose) -> Run<'a> {
                 chat: chat.as_deref(),
                 next_run_at: next,
                 ends_at: p.ends_at,
+                rings: chosen.flag(RINGS),
                 now: cx.now,
             },
         )
@@ -257,6 +265,7 @@ fn schedule_json(cx: &Cx<'_>, s: &Schedule, full: bool) -> Value {
         "state": s.state,
         "paused_why": s.paused_why,
         "skipped": s.skipped,
+        "notifies_in_quiet_hours": s.rings,
     });
     if full {
         // What the agent wrote and the person approved: data, like any
@@ -425,8 +434,52 @@ pub fn extend<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     })
 }
 
+/// `cancel`'s check, before the person is asked about an agent's call:
+/// the schedule is the owner's and has not ended.
+pub fn check_cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        if known(cx, &a.id).await?.live() {
+            Ok(())
+        } else {
+            Err(Refusal::Conflict(NOT_LIVE))
+        }
+    })
+}
+
+/// What an agent's `cancel` asks about: the schedule's stored name and the
+/// request the person approved, read from its row, never from the call.
+pub fn about_cancel<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ById,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let s = known(cx, &a.id).await?;
+        let mut out = vec![
+            Described {
+                label: Words::new("Schedule"),
+                value: s.name.clone(),
+                kind: sesh_core::FieldKind::Other,
+            },
+            Described {
+                label: Words::new("Each time, your agent is asked"),
+                value: s.request.clone(),
+                kind: sesh_core::FieldKind::Text,
+            },
+        ];
+        if let Some(t) = &s.trigger {
+            out.push(Described {
+                label: Words::new("Runs"),
+                value: t.words(),
+                kind: sesh_core::FieldKind::Other,
+            });
+        }
+        Ok(out)
+    })
+}
+
 /// `cancel`: it never runs again; a run of it in progress or queued is
-/// cancelled with it.
+/// cancelled with it. An agent's call gets here only with the person's
+/// yes.
 pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
     Box::pin(async move {
         let s = known(cx, &a.id).await?;
@@ -443,6 +496,38 @@ pub fn cancel<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
         Ok(Outcome::result(json!({"id": s.id, "state": s.state}))
             .saying(Words::new("Cancelled. It won't run again.")))
     })
+}
+
+/// `ring` and `hush`: whether a live schedule's results may notify the
+/// person during their quiet hours.
+fn rings<'a>(cx: &'a mut Cx<'_>, a: ById, on: bool) -> Run<'a> {
+    Box::pin(async move {
+        let s = known(cx, &a.id).await?;
+        if !store::set_rings(&cx.rows, &s.id, on).await? {
+            return Err(Refusal::Conflict(NOT_LIVE));
+        }
+        let (said, told) = if on {
+            (
+                "It may now notify you during quiet hours.",
+                "The operator let this schedule notify you during quiet hours.",
+            )
+        } else {
+            (
+                "Its results now wait for your quiet hours to end.",
+                "The operator made this schedule's results wait for your quiet hours to end.",
+            )
+        };
+        tell_if_operator(cx, &s, Words::new(told)).await?;
+        Ok(Outcome::result(json!({"id": s.id, "rings": on})).saying(Words::new(said)))
+    })
+}
+
+pub fn ring<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    rings(cx, a, true)
+}
+
+pub fn hush<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    rings(cx, a, false)
 }
 
 /// `run` (the operator's): a run now, whatever the time; its next time

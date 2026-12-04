@@ -257,6 +257,8 @@ async fn ended(cx: &mut Cx<'_>, e: Ended) -> Result<Posting, Refusal> {
     Ok(match e.end {
         End::Cancelled => Posting::Nothing,
         _ if failed || quiet => Posting::Nothing,
+        // The person let it notify them in quiet hours: its result rings.
+        _ if s.rings => Posting::PostRinging(CardRef::about(LIST, s.id.clone())),
         _ => Posting::PostWith(CardRef::about(LIST, s.id.clone())),
     })
 }

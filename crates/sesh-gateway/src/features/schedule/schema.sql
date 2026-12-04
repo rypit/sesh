@@ -38,6 +38,9 @@ CREATE TABLE schedules (
     last_end       text,
     -- The operator asked for a run now, whatever the time.
     run_now        boolean NOT NULL DEFAULT false,
+    -- The person let its results notify them during their quiet hours:
+    -- chosen with their yes, changed only on its card or by the operator.
+    rings          boolean NOT NULL DEFAULT false,
     created_at     bigint NOT NULL,
     CHECK (state IN ('cancelled', 'ended') OR ended_by = '')
 );

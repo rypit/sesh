@@ -49,6 +49,7 @@ impl crate::core::declare::Seed for ScheduleSeed {
                     chat: None,
                     next_run_at: cx.now + 3600,
                     ends_at: cx.now + 86_400 * 30,
+                    rings: false,
                     now: cx.now,
                 },
             )
@@ -204,14 +205,17 @@ async fn the_declaration_is_what_it_should_be() {
     for id in ["propose", "list", "show", "nothing"] {
         assert_eq!(tool(id), Some(ToolIn::AnyRun), "{id}");
     }
-    // No tool pauses, resumes, extends, cancels or runs one, or reads or
-    // sets the person's notifications.
+    // Cancel is a tool in the person's chat only, and always asks.
+    assert_eq!(tool("cancel"), Some(ToolIn::ChatRun));
+    // No tool pauses, resumes, extends or runs one, lets it ring in quiet
+    // hours, or reads or sets the person's notifications.
     for id in [
         "pause",
         "resume",
         "extend",
-        "cancel",
         "run",
+        "ring",
+        "hush",
         "notifications",
         "set_notifications",
     ] {
@@ -236,7 +240,22 @@ async fn the_declaration_is_what_it_should_be() {
     let Ask::Always(prompt) = &c.ask else {
         panic!("always asks")
     };
-    assert_eq!(prompt.choices.len(), 1);
+    assert_eq!(prompt.choices.len(), 2);
+    // Whether it may ring in quiet hours is the person's alone: no argument
+    // ticks it.
+    assert_eq!(
+        prompt.choices[1].kind,
+        crate::core::declare::ChoiceKind::Flag { from: None }
+    );
+    // Cancel always asks, offers no standing rule, and is asked about the
+    // schedule's own row.
+    let c = SCHEDULE.actions.iter().find(|a| a.id == "cancel").unwrap();
+    let Does::Change(c) = &c.does else { panic!() };
+    assert!(!c.standing && c.check.is_some());
+    let Ask::Always(prompt) = &c.ask else {
+        panic!("always asks")
+    };
+    assert!(prompt.about.is_some() && prompt.choices.is_empty());
     // The database holds it too: the gateway may delete no schedule, nor
     // change what was approved.
     let w = world(REG, |_| {}).await;
@@ -309,12 +328,20 @@ async fn a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose() {
     assert!(matches!(said, Ok(Pressed::Said(m)) if m == "Approved, and done."));
     let row = &w
         .db
-        .admin_rows("SELECT agent, chat, state, next_run_at, request FROM schedules")
+        .admin_rows("SELECT agent, chat, state, next_run_at, request, rings FROM schedules")
         .await[0];
     assert_eq!(row.get::<_, String>("agent"), "a1");
     assert_eq!(row.get::<_, Option<String>>("chat"), None);
+    assert!(
+        !row.get::<_, bool>("rings"),
+        "unticked unless the person ticks it"
+    );
     assert_eq!(row.get::<_, String>("state"), "active");
     assert!(row.get::<_, i64>("next_run_at") > START);
+    assert!(
+        html.contains("It may notify me during quiet hours"),
+        "{html}"
+    );
     // Another, choosing nothing: this chat, the one the ask was made in.
     let o = w
         .kernel
@@ -1065,4 +1092,216 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
         "no follow-up of {id}'s stale run"
     );
     assert_eq!(s.rt.seen().len(), 4);
+}
+
+// -- Quiet hours ------------------------------------------------------------------
+
+#[tokio::test]
+async fn only_the_person_lets_a_schedule_ring_in_quiet_hours_and_its_results_then_do() {
+    // L-RUN-017 (a schedule the person let notify them in quiet hours; d31
+    // as amended), L-RUN-008, the core's approval choices (`cx.chosen`)
+    let w = &world(REG, |_| {}).await;
+    // An agent can't tick it: no argument is read for it.
+    let mut args = ferry();
+    args["rings"] = json!(true);
+    let r = w
+        .kernel
+        .act(&w.agent("a1", 1), "schedule", "propose", args)
+        .await;
+    assert!(r.is_err(), "no such argument");
+    assert_eq!(count(w, "SELECT count(*) FROM asks").await, 0);
+    // The person ticks it with their yes.
+    let o = w
+        .kernel
+        .act(
+            &w.agent("a1", 1),
+            "schedule",
+            "propose",
+            json!({"title": "Ferry", "request": "Tell me the first sailing.", "every_minutes": 60}),
+        )
+        .await
+        .unwrap();
+    let card = ask_card(w, o.result["ask"].as_str().unwrap()).await;
+    w.press(&card, "yes", json!({"choice_0": "main", "choice_1": true}))
+        .await
+        .unwrap();
+    let id: String = w.db.admin_rows("SELECT id FROM schedules").await[0].get("id");
+    assert_eq!(col(w, &id, "rings").await.as_deref(), Some("true"));
+    // The chat's run is over; the scheduler runs it.
+    end_chats(w).await;
+    let rt = Arc::new(FakeRuntime::default());
+    let chats = Arc::new(FakeChats::default());
+    let sched = Scheduler::new(w.kernel.clone(), rt.clone(), chats.clone());
+    // Its result's notification rings through quiet hours.
+    w.clock.set(START + 3600);
+    rt.reply("a1", "06:10.");
+    assert_eq!(sched.tick().await.started, 1);
+    let rang = |w: &World| {
+        w.channel
+            .sent()
+            .iter()
+            .filter_map(|n| match n {
+                Notification::Posted { rings, .. } => Some(*rings),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rang(w), [true]);
+    // The person hushes it on the card; the next result waits.
+    let list = w
+        .card("ana", "schedule", "list", Some(&id), Some("a1"))
+        .await;
+    let html = w.draw(&list).await.unwrap();
+    assert!(html.contains("Keep it quiet in quiet hours"), "{html}");
+    w.press(&list, "hush", json!({"id": id})).await.unwrap();
+    assert_eq!(col(w, &id, "rings").await.as_deref(), Some("false"));
+    w.clock.set(START + 7200);
+    rt.reply("a1", "06:10 again.");
+    assert_eq!(sched.tick().await.started, 1);
+    assert_eq!(rang(w), [true, false]);
+    // And lets it ring again; the operator may too, and the person is told.
+    w.press(&list, "ring", json!({"id": id})).await.unwrap();
+    assert_eq!(col(w, &id, "rings").await.as_deref(), Some("true"));
+    let op = w.operator("ana").await;
+    w.kernel
+        .act(&op, "schedule", "hush", json!({"id": id}))
+        .await
+        .unwrap();
+    sched.tick().await;
+    assert!(
+        chats
+            .posts()
+            .last()
+            .unwrap()
+            .0
+            .text
+            .contains("The operator made this schedule's results wait")
+    );
+    // No agent changes it.
+    let w2 = world(REG, |_| {}).await;
+    for action in ["ring", "hush"] {
+        let r = w2
+            .kernel
+            .act(&w2.agent("a1", 1), "schedule", action, json!({"id": id}))
+            .await;
+        assert_eq!(r.unwrap_err().status, 404, "{action}");
+    }
+}
+
+// -- An agent's cancel --------------------------------------------------------------
+
+#[tokio::test]
+async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_yes() {
+    // L-RUN-008 (cancel asks; no standing rule), L-APR-057 (refused before
+    // anyone is asked), L-APR-006 (the person reads what it acts on)
+    let w = world(REG, |_| {}).await;
+    let id = schedule(
+        &w,
+        "ana",
+        "a1",
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 86_400,
+    )
+    .await;
+    let bens = schedule(
+        &w,
+        "ben",
+        "b1",
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 86_400,
+    )
+    .await;
+    // Another's schedule, or none: refused before anyone is asked.
+    for other in [bens.as_str(), "0123456789abcdef0123456789abcdef"] {
+        let r = w
+            .kernel
+            .act(
+                &w.agent("a1", 1),
+                "schedule",
+                "cancel",
+                json!({"id": other}),
+            )
+            .await;
+        assert_eq!(r.unwrap_err().status, 404);
+    }
+    assert_eq!(count(&w, "SELECT count(*) FROM asks").await, 0);
+    // No standing rule can allow it.
+    let rule = w
+        .kernel
+        .make_rule(
+            &w.operator("ana").await,
+            RuleRequest {
+                agent: None,
+                action: "schedule.cancel".into(),
+                scope: json!({}),
+                effect: "allow".into(),
+                expires_at: None,
+            },
+        )
+        .await;
+    assert_eq!(rule.unwrap_err().status, 400);
+    // It asks, and the card names the schedule from its own row.
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "schedule", "cancel", json!({"id": id}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], json!(true));
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Cancel this schedule?"), "{html}");
+    assert!(html.contains("Ferry") && html.contains("Tell me the first sailing."));
+    assert!(
+        !html.contains("holds more than the summary shows"),
+        "{html}"
+    );
+    assert_eq!(col(&w, &id, "state").await.as_deref(), Some("active"));
+    // Declined: it stays, and the same call isn't asked again.
+    w.press(&card, "no", json!({})).await.unwrap();
+    assert_eq!(col(&w, &id, "state").await.as_deref(), Some("active"));
+    let again = w
+        .kernel
+        .act(&w.agent("a1", 2), "schedule", "cancel", json!({"id": id}))
+        .await;
+    assert_eq!(again.unwrap_err().status, 403);
+    // Another schedule, approved: cancelled, as the person's.
+    let other = schedule(
+        &w,
+        "ana",
+        "a1",
+        json!({"every_minutes": 60}),
+        START + 60,
+        START + 86_400,
+    )
+    .await;
+    let o = w
+        .kernel
+        .act(
+            &w.agent("a1", 3),
+            "schedule",
+            "cancel",
+            json!({"id": other}),
+        )
+        .await
+        .unwrap();
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    let said = w.press(&card, "yes", json!({})).await;
+    let audit: Vec<String> = w
+        .db
+        .admin_rows("SELECT actor || ' ' || outcome || ' ' || coalesce(reason, '') AS r FROM audit WHERE action = 'cancel' ORDER BY id")
+        .await
+        .iter()
+        .map(|r| r.get("r"))
+        .collect();
+    assert!(
+        matches!(said, Ok(Pressed::Said(ref m)) if m == "Approved, and done."),
+        "{said:?} {audit:?}"
+    );
+    assert_eq!(col(&w, &other, "state").await.as_deref(), Some("cancelled"));
+    assert_eq!(col(&w, &other, "ended_by").await.as_deref(), Some("person"));
+    assert_eq!(col(&w, &id, "state").await.as_deref(), Some("active"));
+    // Ben's is untouched.
+    assert_eq!(col(&w, &bens, "state").await.as_deref(), Some("active"));
 }

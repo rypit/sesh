@@ -113,9 +113,12 @@ impl Cx<'_> {
     /// Cancels every queued or running run of this feature's schedule or
     /// goal `id`, and withdraws every ask its runs still wait on: nothing
     /// they did changes anything afterwards, and no run follows them. How
-    /// many runs it ended.
+    /// many runs it ended. An agent's call may, only as the stored call of
+    /// the person's yes (a schedule cancelled on the person's answer).
     pub async fn cancel_runs(&self, kind: Background, id: &str) -> Result<u64, Refusal> {
-        self.not_an_agent()?;
+        if !self.on_yes() {
+            self.not_an_agent()?;
+        }
         let source_kind = match kind {
             Background::Schedule => SourceKind::Schedule,
             Background::Goal => SourceKind::Goal,

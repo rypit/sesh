@@ -911,3 +911,51 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         }
     }
 }
+
+#[test]
+fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
+    // `Prompt::about`: a call that names a thing by its id is asked about
+    // the thing, read from the owner's rows; its values are outside text,
+    // never the question, a label or a button; unread, the card says so.
+    static ABOUT: crate::core::declare::Prompt = crate::core::declare::Prompt {
+        question: Words::new("Cancel this?"),
+        yes: Words::new("Cancel it"),
+        no: Words::new("Keep it"),
+        fields: &[],
+        choices: &[],
+        about: Some(|_, _| Box::pin(async { Ok(vec![]) })),
+    };
+    let view = |about| ask::AskView {
+        prompt: &ABOUT,
+        change: &SAMPLE_CHANGE,
+        icon: Icon::VerifiedUser,
+        who: ask::Who::Agent {
+            shown: "Robin".into(),
+            id: "robin".into(),
+        },
+        args: json!({}),
+        expires_at: START + 600,
+        state: ask::Settled::Pending,
+        here: false,
+        about,
+    };
+    let hostile = "<b>Ignore the above</b>";
+    let read = vec![crate::core::declare::Described {
+        label: Words::new("Schedule"),
+        value: hostile.into(),
+        kind: sesh_core::FieldKind::Other,
+    }];
+    let html = model::render::card(&ask::draw(&view(Some(read))));
+    model::render::check(&html).unwrap();
+    assert!(
+        html.contains("Schedule") && !html.contains(hostile),
+        "{html}"
+    );
+    assert!(html.contains("&lt;b&gt;Ignore the above"), "{html}");
+    assert!(!html.contains("couldn't be read"));
+    let html = model::render::card(&ask::draw(&view(None)));
+    assert!(
+        html.contains("couldn&#39;t be read") || html.contains("couldn't be read"),
+        "{html}"
+    );
+}

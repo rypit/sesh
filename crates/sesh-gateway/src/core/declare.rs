@@ -287,7 +287,32 @@ pub struct Prompt {
     /// never an argument. An action with choices offers no standing rule:
     /// a rule would allow it with nothing chosen.
     pub choices: &'static [Choice],
+    /// What the call is about, read from the owner's own rows when the
+    /// ask's card is drawn (`about!(f)`): an id's stored name and the text
+    /// the person approved, so a call that names a thing by its id is
+    /// asked about the thing. Shown under the feature's labels, each value
+    /// as outside text; never the question, a label or a button.
+    pub about: Option<About>,
 }
+
+/// What an ask is about, read in a transaction of the owner's that is
+/// always rolled back, from the call's arguments. Made by
+/// [`about!`](crate::about) from a function of the handler's arguments'
+/// type.
+pub type About =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Vec<Described>, Refusal>>;
+
+/// One row of what an ask is about: the feature's label, and the stored
+/// value, drawn as outside text.
+#[derive(Clone, Debug)]
+pub struct Described {
+    pub label: Words,
+    pub value: String,
+    pub kind: FieldKind,
+}
+
+/// The most rows [`About`] adds to an ask's card.
+pub const ABOUT_MAX: usize = 4;
 
 /// The most choices one ask offers.
 pub const CHOICES_MAX: usize = 3;
@@ -688,6 +713,7 @@ mod tests {
                             kind: FieldKind::Text,
                         }],
                         choices: &[],
+                        about: None,
                     }),
                     standing: true,
                     repeat_safe: false,

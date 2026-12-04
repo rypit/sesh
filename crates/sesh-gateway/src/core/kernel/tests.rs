@@ -1805,6 +1805,7 @@ mod reading {
                             kind: sesh_core::FieldKind::Other,
                         }],
                         choices: &[],
+                        about: None,
                     },
                     crate::asks!(asks),
                 ),

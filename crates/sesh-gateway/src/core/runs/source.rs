@@ -97,6 +97,11 @@ pub enum Posting {
     /// As `Post`, with this card of the source's feature first among
     /// them (a schedule's card about that schedule).
     PostWith(crate::core::cx::CardRef),
+    /// As `PostWith`, and its notification rings through the person's
+    /// quiet hours: they chose so for what it is about (a schedule they
+    /// let notify them then). The results switch and the daily limit
+    /// still apply.
+    PostRinging(crate::core::cx::CardRef),
     /// Post nothing; the run's effects are dropped (d20).
     Nothing,
 }

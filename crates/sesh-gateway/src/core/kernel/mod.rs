@@ -1761,7 +1761,10 @@ impl Kernel {
                 note,
                 &mut entry,
                 rec.as_mut(),
-                ask.chosen.clone().map(super::cx::Chosen),
+                // Always some: the stored call of the person's yes.
+                Some(super::cx::Chosen(
+                    ask.chosen.clone().unwrap_or_else(|| json!({})),
+                )),
             )
             .await;
         let written = rec.as_ref().is_none_or(|r| r.written);

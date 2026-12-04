@@ -158,8 +158,19 @@ pub struct Prompt {
     pub question: Words, pub yes: Words, pub no: Words,
     pub fields: &'static [KeyField],   // shown first, under the core's labels
     pub choices: &'static [Choice],    // only the person's: Choice { key, label, kind: PostIn | Flag { from } }
+    pub about: Option<About>,          // about!(f): what the call is about, from the owner's rows
 }
 ```
+
+An ask's **about** (`Prompt::about`, made by `about!(f)` from a
+function of the handler's arguments' type) is read when its card is
+drawn, as the person, in a transaction of theirs that is always rolled
+back: rows of `Described { label, value, kind }` (at most `ABOUT_MAX`),
+the feature's fixed label over a stored value drawn as outside text,
+first in the card's summary. A call that names a thing by its id
+(`schedule.cancel`) is so asked about the thing as stored, never as
+the agent describes it; a value is never the question, a label or a
+button. Unread, the card says so.
 
 An ask's **choices** (at most three) are what only the person decides
 while answering: the ask's card draws them, the yes sends them, the
@@ -167,7 +178,9 @@ core checks each against the prompt (a `PostIn` offers "this chat",
 when the ask was made in a stored chat, and the main chat; a `Flag`
 starts from a boolean argument) and stores them with the ask, and the
 stored call's handler reads them as `cx.chosen` (`Chosen::post_in`,
-`flag`), never from its arguments. An action with choices offers no
+`flag`), never from its arguments; `cx.chosen` is `Some` (empty when
+the prompt offers none) for every stored call of the person's yes, and
+`cx.on_yes()` says so. An action with choices offers no
 standing rule (the walk refuses it): a rule would allow it with nothing
 chosen. `schedule.propose` is the first. `counts: false` marks a change
 to sesh's own record of the run it is called in (`goal.checkpoint`,
@@ -459,11 +472,12 @@ pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
 pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::runs`)
     fn due(&self, cx, now) -> Vec<Due>;                     // what is due for cx.owner
     fn resume(&self, cx, kind, id) -> Option<Due>;          // a follow-up's request again
-    fn ended(&self, cx, Ended) -> Posting;                  // Post | PostWith(CardRef) | Nothing
+    fn ended(&self, cx, Ended) -> Posting;                  // Post | PostWith(CardRef) | PostRinging(CardRef) | Nothing
 }
 // What a source may ask of the core through its Cx (never an agent's):
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
 //   cx.cancel_runs(kind, id)        // its runs of that schedule or goal end cancelled, their asks withdrawn
+//                                   // (an agent's call only as the stored call of the person's yes)
 //   cx.tell(Tell { agent, chat, words, card, notify })  // a note in the person's chat, posted by the core
 //   cx.record_status(kind, id) -> Status  // every run of it, from the record alone
 //   cx.owner_linked(), cx.time_zone()
@@ -532,6 +546,10 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   all its runs); any other run's, that run's.
 - `Posting::PostWith(card)` puts the source's card first among what
   rides on the result (a schedule's card about that schedule).
+  `PostRinging(card)` does the same, and its `Posted` notification rings
+  through the person's quiet hours (`runs.rings`): the source says so
+  only for what the person let notify them then (a schedule's own
+  choice, made with their yes and changed on its card).
 - A run's end state and its status line (`Status`: what was made,
   confirmed or submitted, what waits, what was not made and why) come
   from the record alone, never from the agent's reply.
@@ -607,14 +625,16 @@ pub enum Effect {
   supplies none of those words. An ask's words are the hold's note.
 - Notifications go through `Notifier` and are a closed set:
   `Notification::Ask` (who asks, the action, the ask's id and its
-  secret for the link's fragment), `Posted` (who posted, in which chat)
+  secret for the link's fragment), `Posted` (who posted, in which chat,
+  and whether it rings in quiet hours)
   and `Said` (a feature's `Notify`, its fixed `Words`). Nothing an agent
   wrote, no request, result, name, title or site can be in one. The
   core's `notify::Limited` writes every word (the agent by its display
   name with its id; an ask's link is its card's address,
   `/c/core/ask/<id>#<secret>`; a post's is the chat's) and applies each
   person's settings (`notify_prefs`): quiet hours (local time, maybe
-  past midnight) hold everything but an ask, and one notification says
+  past midnight) hold everything but an ask and a `Posted` that rings
+  (`PostRinging`), and one notification says
   how many waited when they end (`Limited::release`, a supervised job);
   the results switch and the daily limit silence `Posted` only. An ask
   rings through quiet hours (held, it would expire unanswered). Only the

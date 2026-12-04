@@ -721,11 +721,17 @@ async fn only_the_core_posts_a_result_into_the_owners_own_chat() {
     let sent = w.channel.sent();
     assert_eq!(sent.len(), 1);
     match &sent[0] {
-        Notification::Posted { owner, agent, chat } => {
+        Notification::Posted {
+            owner,
+            agent,
+            chat,
+            rings,
+        } => {
             assert_eq!(
                 (owner.0.as_str(), agent.0.as_str(), chat.as_str()),
                 ("ana", "a1", "c-ana")
-            )
+            );
+            assert!(!rings, "held in quiet hours unless the source says");
         }
         n => panic!("{n:?}"),
     }

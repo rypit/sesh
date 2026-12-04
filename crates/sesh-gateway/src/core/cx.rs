@@ -84,8 +84,9 @@ pub struct Cx<'a> {
     /// File references: issued for its own files, resolved for the agent.
     pub files: Files<'a>,
     /// What the person chose while answering the ask whose stored call
-    /// this is (`Prompt::choices`); `None` for any other call. Never from
-    /// the arguments.
+    /// this is (`Prompt::choices`, empty when it offers none); `None` for
+    /// any other call, so `Some` is the person's yes ([`Cx::on_yes`]).
+    /// Never from the arguments.
     pub chosen: Option<Chosen>,
     feature: &'static Feature,
     k: &'a Kernel,
@@ -95,6 +96,13 @@ pub struct Cx<'a> {
 /// each value against the prompt's choices when they answered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chosen(pub(in crate::core) Value);
+
+impl Cx<'_> {
+    /// This call is the stored call of the person's yes to an ask.
+    pub fn on_yes(&self) -> bool {
+        self.chosen.is_some()
+    }
+}
 
 impl Chosen {
     /// A `Flag` choice: whether it was ticked.

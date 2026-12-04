@@ -36,6 +36,8 @@ pub struct Schedule {
     pub last_run_at: Option<i64>,
     pub last_end: Option<String>,
     pub run_now: bool,
+    /// Its results may notify the person during their quiet hours.
+    pub rings: bool,
     pub created_at: i64,
 }
 
@@ -48,7 +50,7 @@ impl Schedule {
 
 const COLS: &str = "id, agent, name, request, trigger::text AS trigger, chat, state, paused_why, \
     ended_by, next_run_at, offered_at, ends_at, period_secs, extend_offered, failures, skipped, \
-    page_digest, seen_digest, last_run_at, last_end, run_now, created_at";
+    page_digest, seen_digest, last_run_at, last_end, run_now, rings, created_at";
 
 impl FromRow for Schedule {
     fn from_row(r: &Row) -> Result<Self, data::Error> {
@@ -77,6 +79,7 @@ impl FromRow for Schedule {
             last_run_at: data::col(r, "last_run_at")?,
             last_end: data::col(r, "last_end")?,
             run_now: data::col(r, "run_now")?,
+            rings: data::col(r, "rings")?,
             created_at: data::col(r, "created_at")?,
         })
     }
@@ -92,6 +95,7 @@ pub struct New<'a> {
     pub chat: Option<&'a str>,
     pub next_run_at: i64,
     pub ends_at: i64,
+    pub rings: bool,
     pub now: i64,
 }
 
@@ -99,8 +103,8 @@ pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
     let trigger = s.trigger.to_json().to_string();
     rows.execute(
         "INSERT INTO schedules (id, agent, name, request, trigger, chat, state, next_run_at, \
-         ends_at, period_secs, created_at) \
-         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10)",
+         ends_at, period_secs, created_at, rings) \
+         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, 'active', $7, $8, $9, $10, $11)",
         &[
             &s.id,
             &s.agent,
@@ -112,6 +116,7 @@ pub async fn insert(rows: &Rows<'_>, s: &New<'_>) -> Result<(), Refusal> {
             &s.ends_at,
             &(s.ends_at - s.now).max(1),
             &s.now,
+            &s.rings,
         ],
     )
     .await?;
@@ -224,6 +229,18 @@ pub async fn extend(rows: &Rows<'_>, id: &str, ends_at: i64) -> Result<bool, Ref
             "UPDATE schedules SET ends_at = $2, extend_offered = false \
              WHERE id = $1 AND state IN ('active', 'paused') AND ends_at < $2",
             &[&id, &ends_at],
+        )
+        .await?
+        == 1)
+}
+
+/// Whether live schedule `id`'s results may notify the person during their
+/// quiet hours: true if it is live and now says so.
+pub async fn set_rings(rows: &Rows<'_>, id: &str, rings: bool) -> Result<bool, Refusal> {
+    Ok(rows
+        .execute(
+            "UPDATE schedules SET rings = $2 WHERE id = $1 AND state IN ('active', 'paused')",
+            &[&id, &rings],
         )
         .await?
         == 1)

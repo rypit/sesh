@@ -259,6 +259,39 @@ macro_rules! asks {
 }
 pub use crate::asks;
 
+/// A typed "what is this ask about?", as a feature writes it
+/// (`Prompt::about`).
+pub type TypedAbout<T> =
+    for<'a, 'c> fn(
+        &'a mut Cx<'c>,
+        T,
+    ) -> BoxFuture<'a, Result<Vec<crate::core::declare::Described>, Refusal>>;
+
+/// Its arguments, deserialised (the kernel has checked them).
+pub fn about_args_for<T: Args>(_: TypedAbout<T>, args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|_| {
+        Refusal::Invalid(crate::core::declare::Words::new(
+            "The arguments don't fit this action.",
+        ))
+    })
+}
+
+/// What an ask is about, as the declaration holds it, from a typed
+/// function of the handler's arguments' type:
+/// `about: Some(about!(about_cancel))`.
+#[macro_export]
+macro_rules! about {
+    ($f:path) => {{
+        let about: $crate::core::declare::About =
+            |cx, args| match $crate::core::input::about_args_for($f, args) {
+                Ok(a) => $f(cx, a),
+                Err(r) => Box::pin(async move { Err(r) }),
+            };
+        about
+    }};
+}
+pub use crate::about;
+
 /// A typed handler as the declaration holds it: its schema, the check
 /// that arguments fit its type, and the handler behind every surface,
 /// all from the one function, so they cannot disagree.

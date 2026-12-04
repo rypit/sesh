@@ -82,6 +82,8 @@ struct Waiting {
     chat: Option<String>,
     text: String,
     effects: Vec<Delivery>,
+    /// Its notification rings through quiet hours (`Posting::PostRinging`).
+    rings: bool,
 }
 
 impl Scheduler {
@@ -168,6 +170,7 @@ impl Scheduler {
                     owner: w.owner,
                     agent: w.agent,
                     chat: to.chat,
+                    rings: w.rings,
                 })
                 .await;
         }
@@ -338,7 +341,7 @@ impl Scheduler {
         let rows = tx
             .rows()
             .query(
-                "SELECT id, owner, agent, chat, result, effects::text AS effects FROM runs \
+                "SELECT id, owner, agent, chat, result, effects::text AS effects, rings FROM runs \
                  WHERE state = 'ended' AND post AND posted_at IS NULL ORDER BY id",
                 &[],
             )
@@ -353,6 +356,7 @@ impl Scheduler {
                     chat: data::col(r, "chat")?,
                     text: data::col::<Option<String>>(r, "result")?.unwrap_or_default(),
                     effects: Delivery::list(&serde_json::from_str(&effects).unwrap_or(Value::Null)),
+                    rings: data::col(r, "rings")?,
                 })
             })
             .collect()

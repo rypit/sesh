@@ -173,11 +173,14 @@ pub enum Notification {
         ask: String,
         secret: Secret,
     },
-    /// A background run's result was posted in this chat.
+    /// A background run's result was posted in this chat. `rings`: the
+    /// person let what it is about notify them during their quiet hours
+    /// (a schedule's own choice, `Posting::PostRinging`).
     Posted {
         owner: Owner,
         agent: AgentId,
         chat: String,
+        rings: bool,
     },
     /// A feature's own fixed words (`Effect::Notify`).
     Said {

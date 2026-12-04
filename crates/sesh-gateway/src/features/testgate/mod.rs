@@ -50,6 +50,7 @@ pub static TESTGATE: Feature = Feature {
                     kind: sesh_core::FieldKind::Text,
                 }],
                 choices: &[],
+                about: None,
             }),
             standing: true,
             repeat_safe: false,

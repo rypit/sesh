@@ -294,9 +294,11 @@ terms below are used as defined there.
     earlier specs and ADRs stay as history and are not kept in step.
 
 31. **An ask's notification is not held for quiet hours.** A person's
-    quiet hours hold every other notification; one that says an agent
-    is waiting for an answer is sent at once, so that an ask cannot
-    expire unanswered while it waits to be announced.
+    quiet hours hold every other notification but the results of a
+    schedule they let notify them then (a choice only they make, with
+    their yes or on its card); one that says an agent is waiting for an
+    answer is sent at once, so that an ask cannot expire unanswered
+    while it waits to be announced.
 
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.

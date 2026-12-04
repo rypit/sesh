@@ -211,6 +211,9 @@ CREATE TABLE runs (
   result      text,
   posted_at   bigint,
   posted_chat text,
+  -- The person let its result notify them in quiet hours (a schedule's
+  -- own choice): never content.
+  rings       boolean NOT NULL DEFAULT false,
   effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
   CHECK ((state = 'ended') = (end_state IS NOT NULL)),
   CHECK (posted_at IS NULL OR result IS NULL),

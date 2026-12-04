@@ -647,6 +647,7 @@ static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {
         },
     ],
     choices: &[],
+    about: None,
 };
 
 /// The core's own cards (an ask's and the credential card), each by its
@@ -665,6 +666,7 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
         expires_at: 1_768_471_200,
         state,
         here: false,
+        about: Some(vec![]),
     };
     vec![
         (

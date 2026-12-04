@@ -1,6 +1,7 @@
 //! The schedules card (ADR 0029, ADR 0040, ADR 0043 d3): the person's
 //! schedules, each with the controls only they and the operator have
-//! (pause, resume, extend, cancel), and their notification settings. About
+//! (pause, resume, extend, cancel, and whether it may notify them during
+//! quiet hours), and their notification settings. About
 //! one schedule, that one comes first with its details; the same card in a
 //! larger shell is their own page (`/p/schedule/list/<grant>`). A name or
 //! a request is outside text; every other word is the feature's.
@@ -49,6 +50,12 @@ fn buttons(s: &Schedule) -> Vec<Action> {
         _ => return out,
     }
     out.push(small("extend", "Extend"));
+    // Whether it may notify during quiet hours is the person's alone.
+    out.push(if s.rings {
+        small("hush", "Keep it quiet in quiet hours")
+    } else {
+        small("ring", "Let it notify me in quiet hours")
+    });
     out.push(Action {
         verb: "cancel",
         label: Words::new("Cancel"),
@@ -109,6 +116,11 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             vec![Slot::Time(Time::new(s.ends_at, TimeStyle::DateTime))],
         ))),
         Block::Note(Line::from(posts)),
+        Block::Note(Line::from(if s.rings {
+            "It may notify you during your quiet hours."
+        } else {
+            "During your quiet hours its results wait to notify you until they end."
+        })),
     ];
     if let Some(url) = s.trigger.as_ref().and_then(|t| t.watched()) {
         details.push(Block::Note(
@@ -155,7 +167,7 @@ fn settings(set: &NotifySettings) -> Vec<Block> {
     let time = |s: &str| clock(s).map(|(h, m)| (h as u8, m as u8));
     vec![
         Block::Note(Line::from(
-            "Quiet hours hold notifications until they end, but for a request that waits for your answer. The daily limit and the switch are for results.",
+            "Quiet hours hold notifications until they end, but for a request that waits for your answer and the results of a schedule you let notify you then. The daily limit and the switch are for results.",
         )),
         Block::Form(vec![
             Field {
@@ -308,6 +320,7 @@ pub fn sample(t: &Texts) -> Vec<Schedule> {
         last_run_at: None,
         last_end: None,
         run_now: false,
+        rings: state == "active",
         created_at: DAY - 30 * 86_400,
     };
     let weekdays = [Day::Mon, Day::Tue, Day::Wed, Day::Thu, Day::Fri];

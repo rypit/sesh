@@ -545,9 +545,10 @@ impl Scheduler {
             r => format!("{}\n\n{r}", status.text(&end)),
         };
         let post = posting != Posting::Nothing;
+        let rings = matches!(posting, Posting::PostRinging(_));
         // A card the source puts first among what rides on the result.
         let first = match (&posting, run.feature.as_deref()) {
-            (Posting::PostWith(c), Some(feature)) => k
+            (Posting::PostWith(c) | Posting::PostRinging(c), Some(feature)) => k
                 .card_decl(feature, c.card)
                 .map(|_| {
                     let d = crate::core::effects::Delivery {
@@ -565,11 +566,11 @@ impl Scheduler {
                 Box::pin(async move {
                     if post {
                         rows.execute(
-                            "UPDATE runs SET post = true, result = $2, \
+                            "UPDATE runs SET post = true, result = $2, rings = $4, \
                              effects = $3::text::jsonb || (SELECT coalesce(jsonb_agg(e ORDER BY n), \
                              '[]'::jsonb) FROM jsonb_array_elements(effects) WITH ORDINALITY AS x(e, n) \
                              WHERE NOT $3::text::jsonb @> jsonb_build_array(e)) WHERE id = $1",
-                            &[&id.0, &text, &first],
+                            &[&id.0, &text, &first, &rings],
                         )
                         .await
                     } else {

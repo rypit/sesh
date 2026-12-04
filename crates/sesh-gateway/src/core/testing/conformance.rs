@@ -1371,6 +1371,7 @@ mod tests {
                             label: Words::new("Where"),
                             kind: crate::core::declare::ChoiceKind::PostIn,
                         }],
+                        about: None,
                     }),
                     standing: true,
                     repeat_safe: false,

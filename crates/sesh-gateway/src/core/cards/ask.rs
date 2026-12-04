@@ -120,6 +120,9 @@ pub(in crate::core) struct AskView<'a> {
     pub state: Settled,
     /// The ask was made in a stored chat, which a `PostIn` choice offers.
     pub here: bool,
+    /// What the call is about, read from the owner's rows
+    /// (`Prompt::about`); `None` when it couldn't be read.
+    pub about: Option<Vec<crate::core::declare::Described>>,
 }
 
 /// An ask's card, drawn from the ask alone (and so from a fixture).
@@ -150,6 +153,22 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     let mut summary = vec![];
     let mut full = vec![];
     let mut hidden = false;
+    // What it is about first: the stored values under the feature's labels.
+    for d in v
+        .about
+        .iter()
+        .flatten()
+        .take(crate::core::declare::ABOUT_MAX)
+    {
+        let value = vec![Outside::whole(&d.value, d.kind)];
+        hidden |= value.iter().any(marked);
+        summary.push(CallRow {
+            label: Outside::new(&d.label.text(), 200),
+            extra: false,
+            kind: d.kind,
+            value,
+        });
+    }
     for k in prompt.fields {
         if let Some(v) = obj.get(k.arg) {
             let value = value_lines(v, k.kind);
@@ -188,6 +207,11 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
             rows: summary,
             full: false,
         });
+    }
+    if prompt.about.is_some() && v.about.is_none() {
+        card = card.with(Block::Warn(Words::new(
+            "What this is about couldn't be read just now. Decline it if you aren't sure.",
+        )));
     }
     if hidden {
         card = card.with(Block::Warn(Words::new(
@@ -347,6 +371,10 @@ impl Kernel {
             None => Who::Gone(ask.agent.clone()),
         };
         let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
+        let about = match (prompt.about, pending) {
+            (Some(about), true) => self.ask_about(o, &ask, about).await,
+            _ => Some(vec![]),
+        };
         Ok(draw(&AskView {
             prompt,
             change,
@@ -356,7 +384,37 @@ impl Kernel {
             expires_at: ask.expires_at,
             state,
             here,
+            about,
         }))
+    }
+
+    /// What ask `ask` is about (`Prompt::about`), read as the person in a
+    /// transaction of theirs that is always rolled back; `None` when it
+    /// can't be read.
+    async fn ask_about(
+        &self,
+        o: &Opened,
+        ask: &crate::core::asks::Ask,
+        about: crate::core::declare::About,
+    ) -> Option<Vec<crate::core::declare::Described>> {
+        let f = self
+            .registry
+            .iter()
+            .copied()
+            .find(|f| f.id == ask.feature)?;
+        let mut conn = self.pool.conn().await.ok()?;
+        let scope = crate::core::data::Scope::owner(o.owner.as_str()).ok()?;
+        let tx = conn.begin(scope).await.ok()?;
+        let actor = Self::person_of(o);
+        let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx =
+                crate::core::cx::Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added)
+                    .for_agent(Some(&ask.agent));
+            about(&mut cx, ask.args.clone().unwrap_or(Value::Null)).await
+        };
+        let _ = tx.rollback().await;
+        r.ok()
     }
 
     /// The stored chat ask `ask` was made in, if it was made in one: its

@@ -628,13 +628,24 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
 - **32**: the core owns quiet hours and the limits and applies them;
   the schedule's card and `sesh schedule notifications|set_notifications
   <owner>` show and set them through `cx.notify_settings()` and
-  `cx.set_notify_settings()`, which no agent's call may use. With d31
-  the proposal's "may notify me in quiet hours" choice is gone: an ask
-  always rings, results always wait for quiet hours to end.
-- **38**: `Surfaces` is the mark: `pause`, `resume`, `extend`,
-  `cancel`, `run`, `notifications` and `set_notifications` are commands
-  (and card buttons), never tools; `schedule.cancel` is no longer an
-  agent's tool. The schedule's test holds it.
+  `cx.set_notify_settings()`, which no agent's call may use. An ask
+  always rings (d31). A schedule's results wait for quiet hours to end
+  unless the person chose, with their yes, "It may notify me during
+  quiet hours" (`Prompt::choices`, a `Flag` no argument ticks, read
+  from `cx.chosen`); then its results ring through them
+  (`Posting::PostRinging`), under the results switch and the daily
+  limit still. The schedule's card shows it and changes it (`ring`,
+  `hush`), as does the operator (`sesh schedule ring|hush <owner>`); no
+  tool does.
+- **38**: `Surfaces` is the mark: `pause`, `resume`, `extend`, `run`,
+  `ring`, `hush`, `notifications` and `set_notifications` are commands
+  (and card buttons), never tools. `schedule.cancel` is also an agent's
+  tool, in the person's chat only (`ToolIn::ChatRun`): it always asks
+  the person, with no standing rule, naming the schedule by its stored
+  name, request and timing (`Prompt::about`, read from its row, shown
+  as outside text), and cancels only on their yes. The card's button
+  and `sesh schedule cancel <owner>` cancel without asking (d5). The
+  schedule's test holds it.
 - **40**: an operator's change to a person's schedule is told to the
   person, as a note in the schedule's chat with its card (L-OPS-010);
   the agent is told nothing. A person's own change on the card is no
