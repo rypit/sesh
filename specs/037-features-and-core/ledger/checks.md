@@ -22,7 +22,9 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 (`tests.rs`, `reply.rs`), `ports/tests.rs`, `notify.rs` and `hooks.rs`.
 `memory/tests.rs` is `crates/sesh-gateway/src/features/memory/tests.rs`,
 the first feature's tier (T017); `web/tests.rs`, `wiki/tests.rs`,
-`weather/tests.rs` and `places/tests.rs` are beside it (T026).
+`weather/tests.rs` and `places/tests.rs` are beside it (T026), and so
+are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
+`crates/sesh-gateway/src/core/text.rs`.
 
 | Ledger id | Test |
 | --- | --- |
@@ -340,9 +342,45 @@ Lines of these areas no test above checks yet, and why:
 - L-EGR-007, L-EGR-008's and L-EGR-009's network halves: stack (T033).
 
 | L-EGR-052 | `wiki/tests.rs::an_article_path_cannot_leave_the_librarys_content`; `handles.rs::a_service_at_one_address_is_reached_there_by_path_with_its_query_encoded` (the core's half: no dot segment, literal or encoded, query, fragment or backslash leaves a service's address) |
-| L-UNT-062 | `wiki/tests.rs::strip_tags_is_safe_on_any_utf8`; `wiki/tests.rs::a_search_then_its_article_reads_as_plain_text`; `wiki/tests.rs::results_and_pages_parse_as_they_should`; `web/tests.rs::a_search_returns_titles_addresses_and_snippets_within_its_limit`; `web/tests.rs::results_take_the_limit_and_leave_out_the_rest` (web's results are mapped and limited, not stripped: SearXNG sends text, as it did) |
+| L-UNT-062 | `text.rs::tests::strip_tags_is_safe_on_any_utf8` (moved to the core with `strip_tags`: wiki and news read markup); `wiki/tests.rs::a_search_then_its_article_reads_as_plain_text`; `wiki/tests.rs::results_and_pages_parse_as_they_should`; `web/tests.rs::a_search_returns_titles_addresses_and_snippets_within_its_limit`; `web/tests.rs::results_take_the_limit_and_leave_out_the_rest` (web's results are mapped and limited, not stripped: SearXNG sends text, as it did) |
 | L-OTH-019 | `weather/tests.rs::a_forecast_parses_its_days_and_rounds_its_place`; `weather/tests.rs::with_no_place_the_forecast_is_the_households_home`; `places/tests.rs::a_name_finds_at_most_five_places_with_their_coordinates`; `places/tests.rs::nearby_searches_a_bounded_box_around_home_for_one_plain_kind`; `places/tests.rs::places_and_boxes_are_made_as_they_should_be` |
 | L-MDL-028 | `weather/tests.rs::with_no_place_the_forecast_is_the_households_home`; `weather/tests.rs::with_no_home_set_a_forecast_needs_a_place` (the feature's half: the home is the operator's, `[features.weather]`; the model's half is eval, T034) |
+
+| L-EGR-025 | `news/tests.rs::the_declaration_is_what_it_should_be` (Miniflux is the one service news declares); `news/tests.rs::an_agents_add_asks_and_adds_to_the_owners_own_account_on_the_yes` (every request went to Miniflux, none to the feed) |
+| L-APR-056 | `news/tests.rs::an_agents_add_asks_and_adds_to_the_owners_own_account_on_the_yes` |
+| L-APR-057 | `news/tests.rs::a_bad_request_is_refused_before_anyone_is_asked_or_miniflux_is_changed`; `kernel/tests.rs::a_change_whose_check_refuses_is_refused_before_anyone_is_asked` (the core's half: `Change::check`) |
+| L-UNT-060 | `news/tests.rs::feed_text_is_plain_and_capped`; `news/tests.rs::each_agent_reads_only_its_owners_feeds`; `text.rs::tests::markup_becomes_plain_text` |
+| L-UNT-061 | `news/tests.rs::a_bad_request_is_refused_before_anyone_is_asked_or_miniflux_is_changed` |
+| L-EGR-027 | `news/tests.rs::a_bad_request_is_refused_before_anyone_is_asked_or_miniflux_is_changed`; `news/tests.rs::stub_modes_relaxation_lets_a_private_feed_be_asked_about` (the relaxation is news' `private_feeds` setting now, not a list of hosts) |
+| L-ISO-064 | `news/tests.rs::each_agent_reads_only_its_owners_feeds`; `news/tests.rs::accounts_are_matched_exactly_or_made_and_no_password_leaks` |
+| L-SEC-050 | `news/tests.rs::accounts_are_matched_exactly_or_made_and_no_password_leaks` (a person's Miniflux password is derived from the admin's for them, never kept) |
+| L-OPS-008 | `news/tests.rs::the_operator_lists_adds_and_removes_a_persons_feeds`; `news/tests.rs::a_feeds_error_is_listed_as_plain_text` (one owner's list through `sesh news list <owner>`; the all-owners list went with `sesh feed list`) |
+| L-AUD-030 | `news/tests.rs::the_operator_lists_adds_and_removes_a_persons_feeds` (a feed's name is an id-sized `name`, kept verbatim) |
+| L-OTH-012 | `news/tests.rs::dates_and_names_are_read_as_they_should_be`; `news/tests.rs::the_operator_lists_adds_and_removes_a_persons_feeds` (not a feed: fixed words); `news/tests.rs::each_agent_reads_only_its_owners_feeds` (`latest` returns the items) |
+| L-CNT-036 | `news/tests.rs::without_its_service_or_its_password_nothing_is_done` (feature) |
+| L-CNT-039 | `news/tests.rs::dates_and_names_are_read_as_they_should_be` (a feed's name); `news/tests.rs::the_declaration_is_what_it_should_be` (the limit is news' `max_feeds`, 1 to 1000, 50) |
+| L-EGR-030 | `news/tests.rs::the_declaration_is_what_it_should_be` (the feeds half: `private_feeds` is 0 by default) |
+| L-SEC-031 | `seams/secrets.rs::given_tests::an_installs_credential_given_by_sesh_up_is_read_before_the_store` (an install's credential `sesh up` gives: `SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD` is the store's `NEWS__ADMIN_PASSWORD`; a person's key is never taken from the environment) |
+
+## Left by T021 (news)
+
+- L-OPS-013 (rotating Miniflux's admin password through its seam): not
+  built. The core's commands act for one owner; a change to a service's
+  own admin account is the install's, and needs an install-wide
+  command the core doesn't have. `sesh secret rotate
+  MINIFLUX_ADMIN_PASSWORD` still posts to the old gateway's
+  `/admin/feeds/admin-password`, which the new gateway doesn't serve.
+- L-OPS-047's `feeds` check: retired with `sesh feed`; whether a
+  feature's health is a doctor check is the CLI's (T031).
+- L-EGR-026, L-OPS-021, and the per-owner account on a real Miniflux
+  (open question 7): stack (T033). `tests/stack/feeds.rs` still runs
+  `sesh feed`.
+- L-EGR-056, L-OTH-034: the stub's `fake_miniflux.rs` and
+  `fake_feeds.rs` (T029); the eval adds its feed through `sesh news
+  add`'s route now.
+- L-UNT-037's feed part: eval (T030, T034).
+- L-EGR-029, L-EGR-031: unchanged CLI tests (`relax()` now sets news'
+  `private_feeds`).
 
 ## Left by T026 (web, wiki, weather, places)
 

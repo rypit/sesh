@@ -330,11 +330,6 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         rules,
         asked: tokio::sync::broadcast::channel(64).0,
         cards: Default::default(),
-        miniflux: connectors::feeds::Miniflux::new(
-            &env("SESH_MINIFLUX_USER").unwrap_or_default(),
-            &env("SESH_MINIFLUX_PASSWORD").unwrap_or_default(),
-        )
-        .with_reply_limit(settings.reply_limits.default_bytes),
         paperless: sesh_gateway::connectors::docs::Paperless::new(
             &env("SESH_PAPERLESS_USER").unwrap_or_default(),
             &env("SESH_PAPERLESS_PASSWORD").unwrap_or_default(),

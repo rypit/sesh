@@ -107,14 +107,13 @@ fn mode(_: &Path, _: u32) -> Result<()> {
 /// The eval gateway's settings: every upstream is the fakes (research.md R2).
 pub fn eval_gateway() -> GatewaySettings {
     let mut g = GatewaySettings::default();
-    for c in crate::up::compose::FAKED_SERVICES {
+    for c in crate::up::compose::FAKED_SERVICES
+        .iter()
+        .chain(&["miniflux"])
+    {
         g.outside.insert(c.to_string(), FAKES.into());
     }
-    for u in [
-        &mut g.upstreams.test,
-        &mut g.upstreams.paperless,
-        &mut g.upstreams.miniflux,
-    ] {
+    for u in [&mut g.upstreams.test, &mut g.upstreams.paperless] {
         *u = FAKES.into();
     }
     // Memory and the index (specs/013 R6, specs/027): the eval gateway's
@@ -129,7 +128,8 @@ pub fn eval_gateway() -> GatewaySettings {
         .map(|s| s.to_string())
         .collect();
     // The fakes serve the feeds, on a private address (specs/020 R2).
-    g.feed_allow = vec!["fakes".into()];
+    g.features
+        .insert("news".into(), serde_json::json!({"private_feeds": 1}));
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
     // The reply waits 5 s for the person (specs/021 R7): long enough for
     // approve-no-repeat's approval during the call, short for the tasks
@@ -453,13 +453,13 @@ pub fn eval_compose(dir: &Path) -> DockerCompose {
     eval_compose_with(dir, "", "")
 }
 
-/// sam's `harbour` feed in fake Miniflux, added through the
-/// same admin endpoint as `sesh feed add` (specs/006 research.md R9).
+/// sam's `harbour` feed in fake Miniflux, added as `sesh news add` adds
+/// one (specs/006 research.md R9).
 pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     let r = http.post(
-        &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/feeds/add"),
+        &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/commands/news/add"),
         Some(admin_token),
-        &json!({"owner": EVAL_USER, "url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}),
+        &json!({"owner": EVAL_USER, "args": {"url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}}),
     )?;
     if r.status != 200 {
         bail!("adding the eval's feed failed ({}): {}", r.status, r.body);
@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(g.outside["open-meteo"], FAKES);
         // specs/005: Paperless is a fake too; nothing real.
         assert_eq!(g.upstreams.paperless, FAKES);
-        assert_eq!(g.upstreams.miniflux, FAKES, "fake Miniflux");
+        assert_eq!(g.outside["miniflux"], FAKES, "fake Miniflux");
         assert_eq!(audit, rdir.join("audit/audit.jsonl"));
         assert!(rdir.join("compose.yaml").exists());
         #[cfg(unix)]

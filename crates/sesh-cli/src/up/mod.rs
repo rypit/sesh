@@ -1258,7 +1258,13 @@ mod tests {
                 "{name} relaxed in compose.yaml"
             );
             let in_yaml = super::COMPOSE_RELAX_YAML.contains(name);
-            let assigned = format!(".{name} =");
+            // A gateway setting (`g.x.name =`), or a feature's own
+            // (`["name"] =` in its section).
+            let assigned = if relax_body.contains(&format!("[\"{name}\"] =")) {
+                format!("[\"{name}\"] =")
+            } else {
+                format!(".{name} =")
+            };
             let in_relax = relax_body.contains(&assigned);
             assert_eq!(
                 source.matches(&assigned).count(),
@@ -1276,7 +1282,7 @@ mod tests {
         let (a, b) = (toml::to_string(&a).unwrap(), toml::to_string(&b).unwrap());
         let changed: Vec<&str> = a
             .lines()
-            .filter(|l| !b.lines().any(|x| x == *l))
+            .filter(|l| !b.lines().any(|x| x == *l) && !l.starts_with('['))
             .filter_map(|l| l.split(" =").next())
             .collect();
         for c in &changed {

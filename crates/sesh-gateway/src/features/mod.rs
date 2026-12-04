@@ -10,6 +10,7 @@
 use crate::core::declare::Feature;
 
 pub mod memory;
+pub mod news;
 pub mod places;
 pub mod weather;
 pub mod web;
@@ -23,4 +24,5 @@ pub static REGISTRY: &[&Feature] = &[
     &wiki::WIKI,
     &weather::WEATHER,
     &places::PLACES,
+    &news::NEWS,
 ];

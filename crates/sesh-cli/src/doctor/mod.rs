@@ -154,7 +154,6 @@ pub fn run_with(
     checks.push(gateway_check(http));
     checks.push(credentials_check(secrets, http));
     checks.push(paperless_check(secrets, http));
-    checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
     checks.push(search_check(secrets, http));
@@ -1158,39 +1157,6 @@ mod tests {
         assert!(c.status == Status::Warn && !c.detail.contains("not meaning"));
         let c = search_check(&s, &reply(json!({"state": "unavailable"})));
         assert_eq!(c.status, Status::Fail);
-    }
-
-    #[test]
-    fn feeds_counts_per_owner_and_warns_on_failures() {
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/feeds"));
-                (200, body.clone())
-            })
-        };
-        let ok = json!({"state": "ok", "feeds": [
-            {"owner": "ana", "name": "a", "error": null},
-            {"owner": "ana", "name": "b", "error": null},
-            {"owner": "sam", "name": "h", "error": null}
-        ]});
-        let c = feeds_check(&s, &reply(ok));
-        assert_eq!(c.status, Status::Pass);
-        assert_eq!(c.detail, "feeds: ana 2, sam 1");
-        let bad = json!({"state": "ok", "feeds": [{"owner": "ana", "name": "big", "error": "the feed answered 500"}]});
-        let c = feeds_check(&s, &reply(bad));
-        assert_eq!(c.status, Status::Warn);
-        assert!(
-            c.detail.contains("ana/big (the feed answered 500)"),
-            "{}",
-            c.detail
-        );
-        let down = json!({"state": "unavailable", "message": "the feed service is unavailable"});
-        let c = feeds_check(&s, &reply(down));
-        assert_eq!(c.status, Status::Warn);
-        let none = json!({"state": "ok", "feeds": []});
-        assert_eq!(feeds_check(&s, &reply(none)).detail, "no feeds yet");
     }
 
     #[test]

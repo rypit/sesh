@@ -6,7 +6,6 @@
 //! trait, never by its name. One module per upstream family.
 
 pub mod docs;
-pub mod feeds;
 pub mod files;
 pub mod library;
 pub mod schedule;
@@ -124,7 +123,6 @@ pub trait Connector: Send + Sync {
 /// Every connector, in the order agents see them.
 static REGISTRY: &[&dyn Connector] = &[
     &docs::Docs,
-    &feeds::Feeds,
     &crate::browser::Browser,
     &library::Library,
     &files::Files,
@@ -140,8 +138,6 @@ static REGISTRY: &[&dyn Connector] = &[
 pub const CONFIRMS: &[(&str, &str, bool)] = &[
     // Paperless takes the file and files it later.
     ("docs", "upload", false),
-    // Miniflux answers with the new feed's id.
-    ("feeds", "add", true),
     // The gateway can't tell what a web page's answer means.
     ("browser", "open", false),
     ("browser", "click", false),

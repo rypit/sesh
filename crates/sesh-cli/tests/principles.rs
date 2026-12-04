@@ -76,9 +76,8 @@ const COMPONENTS: &[Component] = &[
             "/v1/entries",
             "/v1/categories",
         ],
-        // Until `news` is ported (T021) nothing in the gateway reaches it;
-        // then its own seam, `features/news/client.rs`.
-        gateway: &[],
+        // The news feature's own seam (ADR 0043 d9, d27).
+        gateway: &["features/news/client.rs"],
         cli: &[],
     },
     Component {

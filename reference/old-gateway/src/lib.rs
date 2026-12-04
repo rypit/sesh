@@ -183,7 +183,6 @@ pub struct Gateway {
     pub cards: approvals::cards::Cards,
     pub paperless: connectors::docs::Paperless,
     /// The feed service (specs/006): one Miniflux user per owner.
-    pub miniflux: connectors::feeds::Miniflux,
     /// Approvals a running execution is waiting for, by execution id.
     pub pending: Mutex<std::collections::HashMap<String, Vec<approvals::Request>>>,
     /// The gateway's model channel (specs/026): its only way to a model.

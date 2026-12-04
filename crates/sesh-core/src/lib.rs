@@ -321,14 +321,6 @@ impl UsersFile {
     }
 }
 
-/// A feed's name (specs/006 data-model.md): `[a-z0-9][a-z0-9-]{0,31}`.
-pub fn valid_feed_name(name: &str) -> bool {
-    let mut c = name.chars();
-    matches!(c.next(), Some('a'..='z' | '0'..='9'))
-        && name.len() <= 32
-        && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '-')
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentsFile {
@@ -716,24 +708,6 @@ mod tests {
     }
 
     #[test]
-    fn feed_names_and_settings() {
-        assert!(valid_feed_name("harbour") && valid_feed_name("nrk-2") && valid_feed_name("9news"));
-        for bad in ["", "-x", "News", "a b", "a.b", &"a".repeat(33)] {
-            assert!(!valid_feed_name(bad), "{bad}");
-        }
-        let s = GatewaySettings::default();
-        assert_eq!(s.feeds_max_per_owner, 50);
-        assert_eq!(s.upstreams.miniflux, "http://miniflux:8080");
-        let bad = GatewaySettings {
-            feeds_max_per_owner: 0,
-            ..GatewaySettings::default()
-        };
-        assert!(bad.validate().is_err());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.feeds_max_per_owner, 50, "older gateway.toml files load");
-    }
-
-    #[test]
     fn features_settings_and_outside_addresses_pass_through_to_the_gateway() {
         // specs/037: `[gateway.features.<id>]` and `[gateway.outside]` in
         // sesh.toml are `[features.<id>]` and `[outside]` in gateway.toml,
@@ -874,7 +848,6 @@ mod tests {
         let s = GatewaySettings::default();
         assert_eq!(s.reply_limits.default_bytes, 2 << 20);
         assert_eq!(s.reply_limits.docs_bytes, 16 << 20);
-        assert!(s.feed_allow.is_empty(), "no relaxation by default");
         assert_eq!(s.login_failures_per_minute, 20);
         assert_eq!(s.audit.retention_days, 365);
         assert_eq!(
@@ -981,9 +954,6 @@ pub struct GatewaySettings {
     pub upload_max_bytes: u64,
     #[serde(default = "d_ref_ttl")]
     pub ref_ttl_secs: u64,
-    /// Feeds (specs/006 data-model.md, Gateway settings).
-    #[serde(default = "d_feeds_per_owner")]
-    pub feeds_max_per_owner: u32,
     /// The gateway's alias on each agent runtime's network (specs/009
     /// research.md R5): its agent listener also binds there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1012,10 +982,6 @@ pub struct GatewaySettings {
     /// The most a connector reads of an outside reply (specs/020 R1).
     #[serde(default)]
     pub reply_limits: ReplyLimits,
-    /// Stub mode only: hosts whose private addresses a feed may use
-    /// (specs/020 R2, a testing relaxation).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub feed_allow: Vec<String>,
     /// Failed agent logins per source per minute before 429 (specs/020 R6).
     #[serde(default = "d_login_failures")]
     pub login_failures_per_minute: u32,
@@ -1515,9 +1481,6 @@ pub struct Upstreams {
     pub test: String,
     #[serde(default = "d_paperless")]
     pub paperless: String,
-    /// The feed service (specs/006 research.md R1).
-    #[serde(default = "d_miniflux")]
-    pub miniflux: String,
 }
 
 fn d_deadline() -> u64 {
@@ -1565,19 +1528,12 @@ fn d_upload_max() -> u64 {
 fn d_ref_ttl() -> u64 {
     3600
 }
-fn d_miniflux() -> String {
-    "http://miniflux:8080".into()
-}
-fn d_feeds_per_owner() -> u32 {
-    50
-}
 
 impl Default for Upstreams {
     fn default() -> Self {
         Upstreams {
             test: d_test(),
             paperless: d_paperless(),
-            miniflux: d_miniflux(),
         }
     }
 }
@@ -1628,7 +1584,6 @@ impl Default for GatewaySettings {
             mail_results_max: d_mail_max(),
             upload_max_bytes: d_upload_max(),
             ref_ttl_secs: d_ref_ttl(),
-            feeds_max_per_owner: d_feeds_per_owner(),
             agent_listen: vec![],
             executor_listen: None,
             browser: BrowserSettings::default(),
@@ -1637,7 +1592,6 @@ impl Default for GatewaySettings {
             search: SearchSettings::default(),
             files: FilesSettings::default(),
             reply_limits: ReplyLimits::default(),
-            feed_allow: vec![],
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
@@ -1694,9 +1648,6 @@ impl GatewaySettings {
         }
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");
-        }
-        if !(1..=1000).contains(&self.feeds_max_per_owner) {
-            bail!("gateway.feeds_max_per_owner must be 1-1000");
         }
         let r = &self.reply_limits;
         if [r.default_bytes, r.docs_bytes]

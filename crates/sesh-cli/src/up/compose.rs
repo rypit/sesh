@@ -51,9 +51,9 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
         "the refusal to fill a stored login over plain http",
     ),
     (
-        "feed_allow",
+        "private_feeds",
         Place::Relax,
-        "the gateway's refusal of feeds on private addresses (specs/020 R2)",
+        "the news feature's refusal of feeds on private addresses (specs/020 R2)",
     ),
     (
         "wait_secs",
@@ -80,15 +80,16 @@ pub fn relax(g: &mut GatewaySettings) {
     g.browser.allow_http_login = true;
     // Tests wait for a takeover to time out; the household keeps 60 s.
     g.browser.wait_secs = 5;
-    // The stub's fake feeds are on a private address (specs/020 R2).
-    g.feed_allow = vec![STUB_FEEDS_HOST.to_string()];
+    // The stub's fake feeds are on a private address (specs/020 R2): a
+    // setting of the news feature's own.
+    g.features
+        .entry("news".into())
+        .or_insert_with(|| serde_json::json!({}))["private_feeds"] = serde_json::json!(1);
     // Tests that approve after the reply wait less for it; the household
     // keeps 60 s (specs/021).
     g.approval_wait_secs = 5;
 }
 
-/// The stub's host, where it serves the fake feeds.
-pub const STUB_FEEDS_HOST: &str = "stub-llm";
 pub const POSTGRES_INIT_SQL: &str = include_str!("../../../../deploy/postgres/init.sql");
 
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");

@@ -11,7 +11,6 @@ mod config;
 mod credential;
 mod doctor;
 mod eval;
-mod feed;
 mod files;
 mod host;
 mod inference_stack;
@@ -151,11 +150,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Add, remove or list the feeds (RSS, Atom) a user follows.
-    Feed {
-        #[command(subcommand)]
-        command: FeedCommand,
-    },
     /// List secrets, rotate one, or rebuild the secret store (values are never shown).
     Secret {
         #[command(subcommand)]
@@ -238,22 +232,6 @@ enum AuditCommand {
     /// Delete rows older than gateway.audit.retention_days now (the gateway
     /// also does this daily).
     Prune,
-}
-
-#[derive(Subcommand)]
-enum FeedCommand {
-    /// Add a feed for a user (public http/https addresses only).
-    Add {
-        owner: String,
-        url: String,
-        /// A short name (a-z, 0-9, -); default: from the host.
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Remove a feed.
-    Remove { owner: String, name: String },
-    /// List feeds, with who added each and its last fetch.
-    List { owner: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -670,22 +648,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         println!("{line}");
                     }
                 }
-            }
-        }
-        Command::Feed { command } => {
-            // Longer than the gateway waits for Miniflux to add a feed (35 s).
-            let http = UreqHttp::new(Duration::from_secs(45));
-            let lines = match command {
-                FeedCommand::Add { owner, url, name } => {
-                    vec![feed::add(&dir, &http, &owner, &url, name.as_deref())?]
-                }
-                FeedCommand::Remove { owner, name } => {
-                    vec![feed::remove(&dir, &http, &owner, &name)?]
-                }
-                FeedCommand::List { owner } => feed::list(&dir, &http, owner.as_deref())?,
-            };
-            for line in lines {
-                println!("{line}");
             }
         }
         Command::Secret { command } => {

@@ -52,6 +52,11 @@ One `Action` per read or change, whatever surface reaches it:
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done })`: none has a default. Memory's changes
   never ask (`Ask::Never`): one owner's notes, nothing shared.
+  `news.add` asks every time (`Ask::Always`), offers standing rules
+  matched on the feed's site, and declares `check:
+  Some(checked!(check_add))`, a function of its arguments' type run
+  before the gate, so a bad, duplicate or over-limit address is
+  refused before anyone is asked; its handler calls it again.
 - `surfaces`: `tool: Some(ToolIn::AnyRun)` for the agent (a read is
   never `ChatRun`), `command: Some(Print::Json)` for the operator. A
   card's button names the action itself. Leaving a surface out is the
@@ -94,13 +99,23 @@ address is the default; the operator (or a test stack, pointing it at
 the fakes) moves it with `[outside] searxng = "…"`. Reach it only with
 `cx.outside.call(SEARXNG.component, "/search", &[("q", query)],
 Req::default())`: the core builds the address and encodes the query.
-Check `r.success()` and read `r.json()` or `r.text()`; refuse with
+A write is the same call with `Req { method: Some(Method::Put), json:
+Some(&body), .. }` (or a multipart `form`), and a service that wants a
+login gets `basic: Some((user, &secret))`. Check `r.success()` and
+read `r.json()` or `r.text()`; refuse with
 `Refusal::Outside(Words)` in your own fixed words, or `NotFound`. Give
 the agent only the fields you map (`web`: title, address, snippet), and
-never put what the service said into a `Words`. A setting without a
+never put what the service said into a `Words`. Markup an outside
+service sends is made plain with `crate::core::text::strip_tags` (and
+`cut`). A service's admin password that `sesh up` generates is a
+`Credential { whose: Whose::Install, kind: CredentialKind::Key }` read
+with `cx.secrets.get`; `sesh up` gives it as
+`SESH_CREDENTIAL_<FEATURE>__<NAME>`. A setting without a
 meaningful default (the household's home) is read with
 `cx.settings.given`. Tests: `FakeService::start(answer)` and
-`s.outside.insert(component, svc.url)` in the world's `tune`; add the
+`s.outside.insert(component, svc.url)` in the world's `tune` (its
+answer is a closure: a stateful fake keeps its state in a `Mutex`, as
+news' Miniflux does); add the
 component to the map in `crates/sesh-cli/tests/principles.rs` with a
 marker only your `client.rs` holds (its default address or its API's
 path).

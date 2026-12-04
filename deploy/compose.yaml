@@ -265,10 +265,10 @@ services:
       # admin and enforces owners itself.
       SESH_PAPERLESS_USER: sesh-gateway
       SESH_PAPERLESS_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
-      # Feeds (specs/006, ADR 0009): the gateway is Miniflux's admin and
-      # enforces owners itself.
-      SESH_MINIFLUX_USER: sesh-gateway
-      SESH_MINIFLUX_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
+      # News (ADR 0009, ADR 0043 d27): the install's credential of the
+      # news feature, Miniflux's admin (`sesh-gateway`) password; the
+      # gateway enforces owners itself.
+      SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
       # Its own router key, for its model channel (specs/026, ADR 0033):
       # limited to the sesh- aliases. Set by `sesh up`.
       SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}

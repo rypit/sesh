@@ -760,7 +760,6 @@ pub mod tests {
             asked: tokio::sync::broadcast::channel(64).0,
             cards: Default::default(),
             paperless: crate::connectors::docs::Paperless::new("", ""),
-            miniflux: crate::connectors::feeds::Miniflux::new("", ""),
             pending: Default::default(),
             decided: Default::default(),
             channel: crate::model::Channel::none(),
