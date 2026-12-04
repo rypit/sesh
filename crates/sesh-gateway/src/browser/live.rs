@@ -6,7 +6,7 @@
 
 use crate::Gateway;
 use crate::pages::card::words::{Line, Outside, Words};
-use crate::pages::card::{Action, Block, Card, Style, Target};
+use crate::pages::card::{Action, Block, Card, CardKind, Style, Target};
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -129,7 +129,7 @@ pub(crate) fn view_card(name: Option<&str>) -> Card {
         Some(n) => Line::from(Outside::new(n, 64)).then("'s browser"),
         None => Line::from("The agent's browser"),
     };
-    Card::new(LABEL)
+    Card::new(CardKind::Live, LABEL)
         .with(Block::Heading(head))
         .with(Block::Live)
         .with(Block::Note(Line::from(
@@ -436,7 +436,7 @@ mod tests {
         assert!(page.contains(&format!("{STREAM_JS}{CARD_JS}</script>")));
         let card = render::card(&view_card(Some("max")));
         assert!(
-            card.starts_with("<div id=card><p class=who>Browser</p><h1><bdi dir=auto>max</bdi>&#39;s browser</h1>"),
+            card.starts_with("<div id=card><p class=who><span class=\"ico ico-language\" aria-hidden=true></span>Browser</p><h1><bdi dir=auto>max</bdi>&#39;s browser</h1>"),
             "its label above its title, as the other cards: {card}"
         );
         assert!(
@@ -494,7 +494,11 @@ mod tests {
         let (status, v) = got(ask(id, &secret).await).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         let html = v["html"].as_str().unwrap();
-        assert!(html.contains("<p class=who>Browser</p>") && html.contains("class=live"));
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-language\" aria-hidden=true></span>Browser</p>"
+            ) && html.contains("class=live")
+        );
         assert_eq!(v["message"], "Connecting…");
     }
 

@@ -1266,7 +1266,7 @@ onerror=alert(1)&gt; Tromsø</textarea>"
         assert_eq!(s, 200, "{v}");
         let all = html(&v);
         assert!(
-            all.contains("<p class=who>Schedules and tasks</p>"),
+            all.contains("<p class=who><span class=\"ico ico-event_repeat\" aria-hidden=true></span>Schedules and tasks</p>"),
             "{all}"
         );
         assert!(all.contains("<h1>Your schedules and tasks</h1>"), "{all}");
@@ -1773,7 +1773,12 @@ data-keep=\"Keep\">Delete this record</button>"
         // its /state with the counts and the name from the address's
         // query, which are shown, never trusted.
         assert!(html.contains(card::STYLE), "{html}");
-        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
+            "{html}"
+        );
         assert!(
             !html.contains("&lt;b&gt;max") && !html.contains("Tromsø"),
             "{html}"
@@ -1801,7 +1806,12 @@ data-keep=\"Keep\">Delete this record</button>"
         );
         // specs/031 FR-009, specs/034 FR-012: its button puts the memory
         // card in its place, with the same grant. No link.
-        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
+            "{html}"
+        );
         assert!(
             html.contains(
                 "<button type=button data-act=open data-replace=/memory-card/ class=sm>\
@@ -2813,7 +2823,7 @@ See what I remember</button>"
             // Every card says what it is above its title (specs/034).
             if path.starts_with("/memory-card/") {
                 assert!(
-                    html.contains("<p class=who>Memory</p>"),
+                    html.contains("<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"),
                     "{path}: its label\n{html}"
                 );
             }
@@ -3191,7 +3201,7 @@ See what I remember</button>"
         // words; the summary quotes the note whole, marked the same way;
         // a hidden character opens the details and says why.
         assert!(
-            html.contains("<p class=who>Approval Required</p><h1>Carry out this test action?</h1>"),
+            html.contains("<p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>Approval Required</p><h1>Carry out this test action?</h1>"),
             "{html}"
         );
         assert!(html.contains(
@@ -3207,7 +3217,7 @@ See what I remember</button>"
             quote.contains("To: boss@example.org") && quote.contains("⟦U+202E⟧"),
             "{quote}"
         );
-        assert!(html.contains("<p class=warn>Look at this one closely: it contains hidden"));
+        assert!(html.contains("<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Look at this one closely: it contains hidden"));
         assert!(
             html.contains(
                 "<details data-k=exact open><summary>Exactly what will be done</summary>"

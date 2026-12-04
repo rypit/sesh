@@ -266,7 +266,7 @@ pub(super) async fn card(
         (Some(id), None) => gw.tasks.get(owner, id).await.ok(),
         _ => None,
     };
-    let mut card = Card::new("Schedules and tasks");
+    let mut card = Card::new(CardKind::Schedules, "Schedules and tasks");
     if let Some(s) = &fs {
         card.blocks.extend(focus_schedule(gw, s, now).await);
     } else if let Some(t) = &ft {

@@ -17,6 +17,7 @@ use super::*;
 // The model is used by the cards as they move onto it (specs/035 Phase 7).
 #[allow(dead_code)]
 pub(crate) mod fixtures;
+pub(crate) mod icon;
 #[allow(dead_code)]
 pub(crate) mod render;
 #[allow(dead_code)]
@@ -68,10 +69,14 @@ pub(crate) const THEME_VARS: &[&str] = &[
 /// marked places.
 #[allow(dead_code)]
 mod model {
+    use super::icon::Icon;
     use super::words::{Line, Outside, Time, Words};
     use sesh_core::FieldKind;
 
     pub struct Card {
+        /// The icon before the label: the kind's, or an approval's
+        /// connector's (FR-031); never from outside text.
+        pub icon: Icon,
         /// The small grey label above the title: "Memory", "Calendar".
         pub label: Words,
         pub blocks: Vec<Block>,
@@ -83,12 +88,23 @@ mod model {
     }
 
     impl Card {
-        pub fn new(label: impl Into<Words>) -> Self {
+        /// A card of `kind`, with its icon.
+        pub fn new(kind: CardKind, label: impl Into<Words>) -> Self {
             Card {
+                icon: kind.icon(),
                 label: label.into(),
                 blocks: Vec::new(),
                 poll: None,
                 touch: false,
+            }
+        }
+
+        /// An approval card, with the icon of the connector that asks
+        /// (its stored name, matched against fixed names).
+        pub fn approval(connector: &str, label: impl Into<Words>) -> Self {
+            Card {
+                icon: Icon::of_connector(connector),
+                ..Card::new(CardKind::Approval, label)
             }
         }
 
@@ -356,6 +372,23 @@ mod model {
             self.prefixes()[0]
         }
 
+        /// Its icon (FR-031). An approval's is its connector's
+        /// (`Card::approval`); this is the one it shows otherwise.
+        pub fn icon(self) -> Icon {
+            match self {
+                CardKind::Approval => Icon::VerifiedUser,
+                CardKind::Note | CardKind::Memory => Icon::Psychology,
+                CardKind::Schedules => Icon::EventRepeat,
+                CardKind::Logins => Icon::Key,
+                CardKind::SiteLogin => Icon::Password,
+                CardKind::TaskLogin => Icon::LockOpen,
+                CardKind::Google => Icon::AddLink,
+                CardKind::Live => Icon::Language,
+                CardKind::Agenda => Icon::CalendarMonth,
+                CardKind::Draft => Icon::EditNote,
+            }
+        }
+
         /// What opens it.
         pub fn grant(self) -> &'static str {
             match self {
@@ -526,8 +559,9 @@ pub(crate) fn live_page(label: impl Into<words::Words>, stream: &'static str) ->
 fn shell(kind: CardKind, label: words::Words, stream: &str, full: bool) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let class = if full { " class=page" } else { "" };
-    let card =
-        render::card(&Card::new(label.clone()).with(Block::Note(words::Line::from("Loading…"))));
+    let card = render::card(
+        &Card::new(kind, label.clone()).with(Block::Note(words::Line::from("Loading…"))),
+    );
     let html = format!(
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -592,7 +626,7 @@ mod tests {
         )));
         assert!(csp.contains("style-src 'self' 'unsafe-inline'"), "{csp}");
         assert!(html.contains(
-            "<div id=card><p class=who>Memory</p><p class=note>Loading…</p>\
+            "<div id=card><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p><p class=note>Loading…</p>\
 <p id=result role=status></p></div>"
         ));
         assert!(!html.to_ascii_lowercase().contains("<a "));
@@ -768,7 +802,8 @@ mod tests {
         for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
             assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
         }
-        assert!(STYLE.len() < 6 * 1024, "{} bytes", STYLE.len());
+        // 6 KiB, and about 900 bytes for the icons (specs/035 FR-031).
+        assert!(STYLE.len() < 7 * 1024, "{} bytes", STYLE.len());
         assert!(STYLE.contains("color-scheme:light dark"));
         assert!(STYLE.contains("html,body{background:var(--bg)"));
         assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
@@ -812,8 +847,11 @@ mod tests {
         ] {
             assert!(STYLE.contains(c), "{c}");
         }
-        // Nothing it loads: no address, no import.
-        for no in ["url(", "@import", "http"] {
+        // Nothing it loads but the icon font, from the cards' own origin
+        // (FR-032): no other address, no import.
+        assert_eq!(STYLE.matches("url(").count(), 1);
+        assert!(STYLE.contains("url(/card-icons.woff2)"));
+        for no in ["@import", "http"] {
             assert!(!STYLE.contains(no), "{no}");
         }
     }

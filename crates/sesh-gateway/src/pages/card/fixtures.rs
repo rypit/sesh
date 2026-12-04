@@ -111,7 +111,7 @@ fn schedule() -> Vec<Fixture> {
                 .then(o("Fjordferry timetable")),
         ])
     };
-    let all = Card::new("Schedules and tasks")
+    let all = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading("Your schedules and tasks".into()))
         .with(Block::Subheading(Words::fill(
             "Schedules ({})",
@@ -131,7 +131,7 @@ fn schedule() -> Vec<Fixture> {
         })
         .with(activity())
         .with(notify());
-    let mut running = Card::new("Schedules and tasks")
+    let mut running = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Compare ferry crossings"))))
         .with(Block::Note(
             Line::from("Working on it now. ")
@@ -169,7 +169,7 @@ fn schedule() -> Vec<Fixture> {
             more: 0,
         })
         .with(notify());
-    let mut paused = Card::new("Schedules and tasks")
+    let mut paused = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Tides at the harbour"))))
         .with(Block::Note(
             Line::from(o("Every day at 06:00"))
@@ -219,7 +219,7 @@ fn schedule() -> Vec<Fixture> {
             more: 0,
         })
         .with(notify());
-    let mut waiting = Card::new("Schedules and tasks")
+    let mut waiting = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Book the ferry"))))
         .with(Block::Note(
             Line::from("Waiting for a login for ")
@@ -705,7 +705,7 @@ fn hostile_card(h: &str) -> Card {
             collect: &[],
         },
     };
-    Card::new("Memory")
+    Card::new(CardKind::Memory, "Memory")
         .poll(4)
         .touch()
         .with(Block::Heading(l()))
@@ -789,7 +789,7 @@ mod tests {
             card: "draft",
             state: Some("sent"),
             kind: CardKind::Draft,
-            content: Card::new("Mail"),
+            content: Card::new(CardKind::Draft, "Mail"),
         };
         assert_eq!(f.stem(), "mail/draft-sent");
     }
@@ -809,7 +809,7 @@ mod tests {
             card: "note",
             state: None,
             kind: CardKind::Note,
-            content: Card::new("Memory").with(Block::Note(Line::from("Saved"))),
+            content: Card::new(CardKind::Note, "Memory").with(Block::Note(Line::from("Saved"))),
         };
         let html = page(&f);
         assert!(html.starts_with("<!doctype html>"), "{html}");
@@ -824,8 +824,10 @@ mod tests {
         for no in ["<script", "<link", "<img", "src=", "href=", "@import"] {
             assert!(!html.contains(no), "{no}");
         }
-        // The one `url(` is the embedded font, whole.
-        assert_eq!(html.matches("url(").count(), 1);
+        // The `url(`s are the shared style's icon font and the embedded
+        // font, whole.
+        assert_eq!(html.matches("url(").count(), 2);
+        assert_eq!(html.matches("url(/card-icons.woff2)").count(), 1);
         let start = html.find("url(data:font/ttf;base64,").unwrap() + 25;
         let end = start + html[start..].find(')').unwrap();
         use base64::Engine;

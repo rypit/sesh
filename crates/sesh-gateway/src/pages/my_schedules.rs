@@ -598,7 +598,7 @@ pub(super) async fn schedules_state(
             );
         }
     };
-    let mut card = Card::new("Schedules")
+    let mut card = Card::new(CardKind::Schedules, "Schedules")
         .with(Block::Heading("Your schedules".into()))
         .with(Block::Note(
             "What your agents are asked again while you are away. Only you can pause, extend or cancel one here."

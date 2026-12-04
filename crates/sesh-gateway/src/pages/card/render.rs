@@ -19,7 +19,8 @@ pub fn card(c: &Card) -> String {
         .unwrap_or_default();
     let touch = if c.touch { " class=touch" } else { "" };
     format!(
-        "<div id=card{touch}{poll}><p class=who>{}</p>{}<p id=result role=status></p></div>",
+        "<div id=card{touch}{poll}><p class=who>{}{}</p>{}<p id=result role=status></p></div>",
+        c.icon.html(),
         c.label.html(),
         blocks(&c.blocks)
     )
@@ -34,7 +35,11 @@ fn block(b: &Block) -> String {
         Block::Heading(l) => format!("<h1>{}</h1>", l.html()),
         Block::Subheading(w) => format!("<h2>{}</h2>", w.html()),
         Block::Note(l) => format!("<p class=note>{}</p>", l.html()),
-        Block::Warn(w) => format!("<p class=warn>{}</p>", w.html()),
+        Block::Warn(w) => format!(
+            "<p class=warn>{}{}</p>",
+            super::icon::Icon::Warning.html(),
+            w.html()
+        ),
         Block::Quote(o) => format!("<div class=quote>{}</div>", o.html()),
         Block::Fields(fs) => {
             let mut out = String::from("<dl class=fields>");
@@ -344,6 +349,7 @@ pub(crate) fn check(html: &str) -> Result<(), String> {
         "role",
         "alt",
         "hidden",
+        "aria-hidden",
     ];
     let lower = html.to_ascii_lowercase();
     for bad in ["<a ", "<a>", "<script", "javascript:"] {
@@ -477,7 +483,7 @@ mod tests {
         );
         assert_eq!(
             one(Block::Warn("Check it".into())),
-            "<p class=warn>Check it</p>"
+            "<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Check it</p>"
         );
         assert_eq!(
             one(Block::Quote(Outside::lines("a\nb", 100))),
@@ -853,18 +859,61 @@ class=sm>Replace</button>"
             assert!(RowId::new(bad).is_none(), "{bad}");
         }
         assert_eq!(
-            card(&Card::new("Memory").touch()),
-            "<div id=card class=touch><p class=who>Memory</p><p id=result role=status></p></div>"
+            card(&Card::new(CardKind::Memory, "Memory").touch()),
+            "<div id=card class=touch><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>\
+Memory</p><p id=result role=status></p></div>"
         );
         assert_eq!(
-            card(&Card::new("Approval").poll(3)),
-            "<div id=card data-poll=3><p class=who>Approval</p><p id=result role=status></p></div>"
+            card(&Card::new(CardKind::Approval, "Approval").poll(3)),
+            "<div id=card data-poll=3><p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>\
+Approval</p><p id=result role=status></p></div>"
         );
         assert_eq!(
-            card(&Card::new("Memory").with(Block::Heading(Line::from("Your memories")))),
-            "<div id=card><p class=who>Memory</p><h1>Your memories</h1>\
-<p id=result role=status></p></div>"
+            card(
+                &Card::new(CardKind::Memory, "Memory")
+                    .with(Block::Heading(Line::from("Your memories")))
+            ),
+            "<div id=card><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>\
+<h1>Your memories</h1><p id=result role=status></p></div>"
         );
+    }
+
+    #[test]
+    fn a_card_shows_its_icon_before_its_label_and_nothing_else() {
+        // An approval's icon is its connector's; the kind's otherwise.
+        for (c, name) in [
+            ("mail", "mail"),
+            ("feeds", "rss_feed"),
+            ("<b>x", "verified_user"),
+        ] {
+            let html = card(&Card::approval(c, "Approval Required"));
+            assert!(
+                html.starts_with(&format!(
+                    "<div id=card><p class=who><span class=\"ico ico-{name}\" aria-hidden=true></span>Approval Required</p>"
+                )),
+                "{html}"
+            );
+            assert_eq!(html.matches("<span").count(), 1, "{html}");
+            check(&html).unwrap();
+            assert!(!html.contains("<b>x"));
+        }
+        for k in CardKind::ALL {
+            let html = card(&Card::new(k, "Label"));
+            assert!(
+                html.contains(&format!("<p class=who>{}Label</p>", k.icon().html())),
+                "{html}"
+            );
+            check(&html).unwrap();
+        }
+        // A warning inside a card shows its own icon.
+        assert_eq!(
+            one(Block::Warn(Words::new("Careful"))),
+            "<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Careful</p>"
+        );
+        // The check takes the icon's span and no other new attribute.
+        check("<span class=\"ico ico-mail\" aria-hidden=true></span>").unwrap();
+        assert!(check("<span class=ico aria-label=x></span>").is_err());
+        assert!(check("<span class=ico title=x></span>").is_err());
     }
 
     #[test]

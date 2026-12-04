@@ -113,7 +113,7 @@ pub(super) async fn task_login_state(
         // Nothing to show: the gateway's own words say why.
         let said = v["message"].as_str().unwrap_or("The card is unavailable.");
         return Json(
-            json!({"html": super::card::render::card(&Card::new(LABEL)), "message": said}),
+            json!({"html": super::card::render::card(&Card::new(CardKind::TaskLogin, LABEL)), "message": said}),
         )
         .into_response();
     };
@@ -160,7 +160,7 @@ pub(super) async fn credential_card_cancel(
             )
             .await;
             Json(json!({
-                "html": super::card::render::card(&Card::new(LABEL)),
+                "html": super::card::render::card(&Card::new(CardKind::TaskLogin, LABEL)),
                 "message": "Cancelled. It does nothing more.",
             }))
             .into_response()
@@ -230,8 +230,13 @@ fn body(f: &Form, site: &str, now: u64, how: How) -> String {
 /// A login card (specs/035 Phase 7): what it asks, the fields the login
 /// is typed in, and its buttons, in each of its states.
 pub(crate) fn login_card_of(f: &Form, site: &str, now: u64, how: How) -> Card {
+    let kind = if how.task {
+        CardKind::TaskLogin
+    } else {
+        CardKind::SiteLogin
+    };
     let done = |label: &'static str, heading: Line, note: Line| {
-        Card::new(label)
+        Card::new(kind, label)
             .with(Block::Heading(heading))
             .with(Block::Note(note))
     };
@@ -365,7 +370,7 @@ pub(crate) fn login_card_of(f: &Form, site: &str, now: u64, how: How) -> Card {
     } else {
         actions.push(post("decline", "Not now", Style::Alt, "decline"));
     }
-    Card::new(who)
+    Card::new(kind, who)
         .with(Block::Heading(ask))
         .with(Block::Note(note))
         .with(Block::Form(vec![
@@ -578,7 +583,7 @@ impl GoogleShown {
 /// nothing and opens nothing: the link is in the reply.
 pub(crate) fn google_card_of(shown: GoogleShown) -> Card {
     let card = |label: &'static str, heading: &'static str, note: &'static str| {
-        Card::new(label)
+        Card::new(CardKind::Google, label)
             .with(Block::Heading(Line::from(heading)))
             .with(Block::Note(Line::from(note)))
     };
@@ -1060,7 +1065,7 @@ mod tests {
         assert!(
             words.contains(
                 "<button type=button data-act=decline data-path=decline class=alt>Not now</button>"
-            ) && words.starts_with("<div id=card data-poll=4><p class=who>Google needed</p>")
+            ) && words.starts_with("<div id=card data-poll=4><p class=who><span class=\"ico ico-add_link\" aria-hidden=true></span>Google needed</p>")
                 && words.contains("data-style=relative"),
             "{words}"
         );
@@ -1481,7 +1486,7 @@ mod tests {
         assert_eq!(status, 200, "{v}");
         let words = v["html"].as_str().unwrap();
         assert!(
-            words.contains("<p class=who>Login needed · a task is waiting</p>")
+            words.contains("<p class=who><span class=\"ico ico-lock_open\" aria-hidden=true></span>Login needed · a task is waiting</p>")
                 && words.contains("<h1>Add your login for fake-bank.test?</h1>")
                 && words.contains("data-act=cancel_task data-path=cancel")
                 && !words.contains("Bank<")

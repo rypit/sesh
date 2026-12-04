@@ -42,7 +42,7 @@ pub(crate) fn card_of(a: &Agenda) -> Card {
     } else {
         Words::fill("The next {} days", vec![Slot::Num(i64::from(a.days))])
     };
-    let mut c = Card::new("Calendar").with(Block::Heading(Line::from(heading)));
+    let mut c = Card::new(CardKind::Agenda, "Calendar").with(Block::Heading(Line::from(heading)));
     if a.events.is_empty() {
         return c.with(Block::Note(Line::from(
             "Nothing on your calendar for these days.",
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(s, 200, "{v}");
         let html = v["html"].as_str().unwrap();
         card::render::check(html).unwrap();
-        assert!(html.contains("<p class=who>Calendar</p><h1>The next 3 days</h1>"));
+        assert!(html.contains("<p class=who><span class=\"ico ico-calendar_month\" aria-hidden=true></span>Calendar</p><h1>The next 3 days</h1>"));
         assert!(html.contains("<bdi dir=auto>Dentist</bdi>") && html.contains("Bins"));
         assert!(!html.contains("Ben&#39;s"), "only its owner's: {html}");
         assert!(html.contains("data-style=day") && html.contains("data-style=time"));

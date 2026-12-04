@@ -54,7 +54,8 @@ pub(super) fn approval_card(r: &approvals::Request, name: Option<&str>, now: u64
     use crate::approvals::{fields, render};
     let (question, yes, no) = render::words(&r.connector, &r.method);
     let open = r.state == "pending" && r.expires_at > now;
-    let mut c = Card::new("Approval Required").with(Block::Heading(question.into()));
+    let mut c =
+        Card::approval(&r.connector, "Approval Required").with(Block::Heading(question.into()));
     if open || r.state == "running" {
         c = c.poll(3);
     }
@@ -928,5 +929,28 @@ mod tests {
         );
         // The stored request still names the id only.
         assert!(!r.shown_text.contains("max"));
+    }
+
+    #[test]
+    fn the_approval_card_shows_the_icon_of_the_connector_that_asks() {
+        // specs/035 FR-031: by the stored connector, never by the
+        // agent's text (its description, an argument).
+        use super::super::card::icon::Icon;
+        for (connector, icon) in [
+            ("mail", Icon::Mail),
+            ("calendar", Icon::CalendarMonth),
+            ("browser", Icon::Language),
+            ("schedule", Icon::EventRepeat),
+            ("feeds", Icon::RssFeed),
+            ("docs", Icon::VerifiedUser),
+        ] {
+            let mut r = approvals::Request::pending("r1".into(), "ana-main", connector, "x", 0);
+            r.shown_text = approvals::shown_text("ana-main", connector, "x", "ico-mail calendar");
+            let c = approval_card(&r, None, 0);
+            assert_eq!(c.icon, icon, "{connector}");
+            let html = super::super::card::render::card(&c);
+            assert_eq!(html.matches("class=\"ico ").count(), 1, "{html}");
+            assert!(html.contains(&icon.html()), "{html}");
+        }
     }
 }
