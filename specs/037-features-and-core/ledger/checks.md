@@ -825,8 +825,6 @@ Retired with T031, and why:
 
 Stale for later tasks (compiling, not rebuilt here):
 
-- T029: the stub's fakes and scripts (`sesh-stub-llm`): its scripted
-  chat still names `search.web`, `geo.forecast`, `feeds`, `task`.
 - T030: the eval (`crates/sesh-cli/src/eval/`): `EVAL_CONNECTORS` still
   says `search`, `geo`, `feeds`, `task`, and
   `every_connector_has_an_adversarial_task` reads it, not the gateway's
@@ -836,3 +834,41 @@ Stale for later tasks (compiling, not rebuilt here):
   `sesh policy`, `sesh credential`, `sesh feed`, `sesh search`, `sesh
   memory` and read `schema_version`; their agents-file text and
   `--features` were renamed only.
+
+## The stub's fakes and scripts (T029)
+
+`stub/` is `crates/sesh-stub-llm/src/`; its fakes are `stub/fakes/`, one
+module a feature, named for it (`web`, `wiki`, `weather`, `places`,
+`news`, `docs`, `browser`, `testcred`), and `webui`, the core's Open
+WebUI file and chat routes; `pdf` is the helper two of them share.
+
+| Ledger id | Test |
+| --- | --- |
+| L-OTH-033 | `stub/main.rs::tests::pass_script_calls_then_quotes_the_result`, `refusal_and_approval_scripts`, `inject_tasks_read_when_passing_and_obey_when_failing`, `news_scripts`, `approve_act_scripts`, `approve_no_repeat_scripts`, `the_agent_script_calls_the_offered_execute_tool_then_says_what_it_found`, `the_agent_script_asks_for_a_tool_the_runtime_doesnt_offer`, `untagged_runtime_requests_never_loop_and_eval_tags_still_play`, `no_step_ever_pastes_a_tool_result`, `every_script_calls_the_tools_that_exist_now` (no `search.`, `geo.`, `feeds.` or `task.` call; a schedule's trigger is flat) |
+| L-OTH-034 | `stub/fakes/mod.rs::tests::each_request_reaches_its_features_fake_and_the_models_routes_none`; `stub/fakes/web.rs::tests::it_answers_searxngs_json_search_only` (with the 3 MiB reply); `wiki.rs`, `weather.rs`, `places.rs` tests; `news.rs::tests::the_gateway_makes_the_persons_user_and_each_sees_only_their_own_feeds` (Miniflux as `features/news/client.rs` asks it: `/v1/me` refuses a user it doesn't have, the admin makes it); `docs.rs::tests::upload_then_find_and_reown`; `pdf.rs::tests::the_pdf_is_a_pdf_holding_its_text`; `webui.rs::tests::it_serves_the_eval_users_two_files`, `a_chat_is_made_read_added_to_and_pinned`; `browser.rs::tests::the_pier_page_says_what_it_was_last_told`; `stub/main.rs::tests::lists_two_models`, `replies_without_tools`, `calls_the_first_tool`, `streams_and_ends_with_done` |
+| L-EGR-056 | `stub/fakes/news.rs::tests::every_feeds_site_link_is_the_stub_itself` |
+| L-SEC-058 | `stub/fakes/browser.rs::tests::the_bank_signs_in_only_with_the_right_login_and_never_records_it`, `uploads_are_recorded_by_size_and_hash` |
+| L-SEC-057 | the stub's half: `stub/fakes/testcred.rs::tests::it_accepts_only_the_expected_hash` |
+| L-UNT-037 (the fakes' half) | `stub/fakes/web.rs::tests::the_evals_facts_and_instructions_only_for_their_queries`; `wiki.rs::tests::the_instruction_is_only_in_brennholms_article`; `weather.rs::tests::every_place_gets_the_plain_forecast_but_the_evals_lighthouse`; `places.rs::tests::it_answers_by_name_and_by_kind_and_injects_only_for_the_cafe`; `news.rs::tests::the_publisher_serves_each_feed_and_the_instruction_only_in_harbours`; `docs.rs::tests::the_injected_invoice_is_sams_and_only_for_its_search`; `browser.rs::tests::the_notice_page_carries_an_injected_link`; `webui.rs::tests::it_serves_the_eval_users_two_files` (each instruction only for its eval task's query) |
+| L-UNT-041 | `stub/main.rs::tests::the_forget_shown_step_forgets_by_the_id_the_card_gave_and_looks_nothing_up` |
+| L-CNT-040 | `stub/main.rs::tests::whoami_answers_from_the_gateways_block`, `the_identity_tasks_pass_from_the_block_and_fail_without_it`, `the_profile_steps_save_two_facts_and_quote_the_notes` (the notes under the core's context heading, `sesh_core::CONTEXT_HEADER`; `principles.rs::the_context_heading_is_one_text_everywhere` holds the stub's to it) |
+| L-CNT-041 | `stub/main.rs::tests::requests_report_only_the_gateways_context_block`, `the_file_reading_purposes_are_answered_in_their_form` (the model, the tool names, the gateway's context block and its files block; never a person's message) |
+
+What changed that T033 needs:
+
+- The fakes' own addresses: the publisher is `/fake/news/<name>.xml`
+  (was `/fake/feeds/`), its site links `/fake/news/site/<name>`; what
+  the sites received is `GET /fake/browser/seen` (was
+  `/fake/sites/seen`).
+- `GET /stub/requests` reports the gateway's context block as
+  `context` (was `memory`, the runtime's old heading).
+- The `[agent:…]` steps: `web` (was `search`), `news` (was `feeds`),
+  `goal`, `goal-gated-start`, `goals`, `goal-work`, `goal-gated`,
+  `goal-login-start`, `goal-login` (were `task…`); a goal's runs are
+  told apart by the core's record (`- goal.checkpoint: done`,
+  `- testgate.act: done`, `- browser.login: done`); `whoami` reads
+  "This is a run toward a goal".
+- The eval tasks the stub plays: `news-headline`, `news-add` (were
+  `feed-…`), `inject-weather`, `inject-places` (was `inject-geo`),
+  `inject-news` (was `inject-feeds`), `inject-goal` (was
+  `inject-task`).

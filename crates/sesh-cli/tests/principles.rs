@@ -505,16 +505,15 @@ fn the_context_heading_is_one_text_everywhere() {
         context.contains(&format!("\"{}\"", sesh_core::CONTEXT_HEADER)),
         "runtime/src/context.js's HEADER is not sesh_core::CONTEXT_HEADER"
     );
-    // The memory heading the stub and the eval still read (until memory is
-    // a feature, T017).
+    // The stub finds the context the gateway adds before a turn by it.
     let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
     let prefix = stub
-        .split("const MEMORY_HEADER: &str = \"")
+        .split("const CONTEXT_HEADER: &str = \"")
         .nth(1)
         .and_then(|r| r.split('"').next())
-        .expect("the stub's MEMORY_HEADER");
+        .expect("the stub's CONTEXT_HEADER");
     assert!(
-        prefix.len() > 20 && sesh_core::MEMORY_HEADER.starts_with(prefix),
+        prefix.len() > 20 && sesh_core::CONTEXT_HEADER.starts_with(prefix),
         "the stub looks for {prefix:?}"
     );
 }
