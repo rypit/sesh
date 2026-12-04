@@ -20,8 +20,6 @@ use icon::Icon;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardKind {
     Approval,
-    Note,
-    Memory,
     Schedules,
     Logins,
     SiteLogin,
@@ -30,10 +28,8 @@ pub enum CardKind {
 }
 
 impl CardKind {
-    pub const ALL: [CardKind; 8] = [
+    pub const ALL: [CardKind; 6] = [
         CardKind::Approval,
-        CardKind::Note,
-        CardKind::Memory,
         CardKind::Schedules,
         CardKind::Logins,
         CardKind::SiteLogin,
@@ -46,8 +42,6 @@ impl CardKind {
     pub const fn prefixes(self) -> &'static [&'static str] {
         match self {
             CardKind::Approval => &["/card/"],
-            CardKind::Note => &["/note/"],
-            CardKind::Memory => &["/memory-card/"],
             CardKind::Schedules => &["/schedules-card/", "/frame/"],
             CardKind::Logins => &["/logins-card/"],
             CardKind::SiteLogin => &["/credential-card/"],
@@ -65,7 +59,6 @@ impl CardKind {
     pub fn icon(self) -> Icon {
         match self {
             CardKind::Approval => Icon::VerifiedUser,
-            CardKind::Note | CardKind::Memory => Icon::Psychology,
             CardKind::Schedules => Icon::EventRepeat,
             CardKind::Logins => Icon::Key,
             CardKind::SiteLogin => Icon::Password,
@@ -78,8 +71,6 @@ impl CardKind {
     pub fn grant(self) -> &'static str {
         match self {
             CardKind::Approval => "approval card",
-            CardKind::Note => "none (counts in the query)",
-            CardKind::Memory => "page grant, Memories",
             CardKind::Schedules | CardKind::TaskLogin => "page grant, Schedules",
             CardKind::Logins => "page grant, Logins",
             CardKind::SiteLogin => "one-time form",
@@ -91,11 +82,10 @@ impl CardKind {
     /// `None` for one that lasts until decided or for the session.
     pub fn lifetime(self) -> Option<u64> {
         match self {
-            CardKind::Memory => Some(crate::pages::my_memories::CARD_SECS),
             CardKind::Logins => Some(crate::pages::logins_card::LOGINS_SECS),
             CardKind::Schedules | CardKind::TaskLogin => Some(crate::schedule::store::GRANT_SECS),
             CardKind::SiteLogin => Some(crate::pages::credential_card::CARD_SECS),
-            CardKind::Approval | CardKind::Note | CardKind::Live => None,
+            CardKind::Approval | CardKind::Live => None,
         }
     }
 }
@@ -194,8 +184,6 @@ mod tests {
     fn each_kind_of_card_has_its_icon() {
         let want = [
             (CardKind::Approval, Icon::VerifiedUser),
-            (CardKind::Note, Icon::Psychology),
-            (CardKind::Memory, Icon::Psychology),
             (CardKind::Schedules, Icon::EventRepeat),
             (CardKind::Logins, Icon::Key),
             (CardKind::SiteLogin, Icon::Password),
@@ -241,21 +229,20 @@ mod tests {
                 "{p} has no kind"
             );
         }
-        assert_eq!(CardKind::Memory.lifetime(), Some(3600));
         assert_eq!(CardKind::Schedules.lifetime(), Some(30 * 86_400));
         assert_eq!(CardKind::SiteLogin.lifetime(), Some(900));
         assert_eq!(CardKind::Approval.lifetime(), None);
         assert_eq!(
-            address("https://sesh.example/", CardKind::Memory, "g1", "s3"),
-            "https://sesh.example/memory-card/g1#s3"
+            address("https://sesh.example/", CardKind::Logins, "g1", "s3"),
+            "https://sesh.example/logins-card/g1#s3"
         );
         assert_eq!(
             address("https://sesh.example", CardKind::Schedules, "g1?s=x", "s3"),
             "https://sesh.example/schedules-card/g1?s=x#s3"
         );
         assert_eq!(
-            address("https://sesh.example", CardKind::Note, "g1?added=1", ""),
-            "https://sesh.example/note/g1?added=1"
+            address("https://sesh.example", CardKind::Logins, "g1?x=1", ""),
+            "https://sesh.example/logins-card/g1?x=1"
         );
     }
 }

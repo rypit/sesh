@@ -30,8 +30,6 @@ mod credentials;
 mod feeds;
 mod files;
 mod logins_card;
-mod memory;
-mod my_memories;
 mod my_schedules;
 mod policy;
 mod schedules;
@@ -51,11 +49,6 @@ use credentials::*;
 use feeds::*;
 pub use logins_card::logins_card;
 use logins_card::{logins_card_act, logins_card_page, logins_card_state};
-use memory::*;
-pub use my_memories::{CARD_SECS, card_for, count, note_for, note_text, note_url};
-use my_memories::{
-    memories_act, memories_card, memories_note, memories_note_state, memories_page, memories_state,
-};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
@@ -75,19 +68,6 @@ pub fn router(gw: Arc<Gateway>) -> Router {
     let card = Router::new()
         .route("/card/{id}", get(card_page).post(card_decide))
         .route("/card/{id}/state", post(card_state))
-        .layer(axum::middleware::from_fn(framed_calls));
-    // specs/024, specs/031: a person's own memories, as a page of its
-    // own and as a card in the chat (a sandboxed frame, as above), and
-    // the note that opens the card.
-    let memories = Router::new()
-        .route("/note/{grant}", get(memories_note))
-        .route("/note/{grant}/state", post(memories_note_state))
-        .route("/memories/{grant}", get(memories_page))
-        .route("/memories/{grant}/state", post(memories_state))
-        .route("/memories/{grant}/act", post(memories_act))
-        .route("/memory-card/{grant}", get(memories_card))
-        .route("/memory-card/{grant}/state", post(memories_state))
-        .route("/memory-card/{grant}/act", post(memories_act))
         .layer(axum::middleware::from_fn(framed_calls));
     // specs/033: a credential card, typed into in a frame in the chat.
     let credentials = Router::new()
@@ -122,7 +102,6 @@ pub fn router(gw: Arc<Gateway>) -> Router {
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
-        .merge(memories)
         .merge(credentials)
         .merge(schedules)
         .route("/status/{id}", get(status_page))
@@ -162,16 +141,15 @@ pub fn router(gw: Arc<Gateway>) -> Router {
 /// is the prefix and one segment more.
 pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/live/",
-    "/memory-card/",
     "/credential-card/",
     "/logins-card/",
     "/schedules-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
-/// card, the schedules card at the address older messages hold, the
-/// memory note under a reply, and a task's login card.
-pub(crate) const FRAMED_TREES: &[&str] = &["/card/", "/frame/", "/note/", "/task-login/"];
+/// card, the schedules card at the address older messages hold, and a
+/// task's login card.
+pub(crate) const FRAMED_TREES: &[&str] = &["/card/", "/frame/", "/task-login/"];
 
 pub(crate) fn framed_page(path: &str) -> bool {
     FRAMED_CARDS.iter().any(|p| {
@@ -322,15 +300,10 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/files", get(files::files_list))
         .route("/admin/files/remove", post(files::files_remove))
         .route("/admin/files/status", get(files::files_status))
-        .route("/admin/memory", get(memory_list))
-        .route("/admin/memory/forget", post(memory_forget))
-        .route("/admin/memory/status", get(memory_status))
         .route("/admin/model/check", get(model_check))
         .route("/admin/search/status", get(search_status))
         .route("/admin/search/rebuild", post(search_rebuild))
         .route("/admin/search/check", post(search_check))
-        .route("/admin/memory/profile", post(memory_profile))
-        .route("/admin/memory/link", post(memory_link))
         .route("/admin/policy", get(policy_list).post(policy_create))
         .route("/admin/policy/revoke", post(policy_revoke))
         .route("/admin/schedules", get(schedules_list))
@@ -671,482 +644,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 405);
-    }
-
-    #[tokio::test]
-    async fn a_person_sees_and_changes_only_their_own_memories() {
-        // specs/024 US3; contracts/pages-and-cli.md, "The page".
-        use crate::schedule::store::{GRANT_SECS, Page};
-        let mut settings = GatewaySettings::default();
-        settings.memory.profile_max_facts = 1;
-        let gw = Arc::new(gateway(Audit::memory(), settings));
-        let home = gw
-            .memory
-            .insert("ana", "ana-main", "Lives in <b>Tromsø</b> & likes it")
-            .await
-            .unwrap();
-        let milk = gw
-            .memory
-            .insert("ana", "ana-main", "Prefers oat milk")
-            .await
-            .unwrap();
-        let bens = gw
-            .memory
-            .insert("ben", "ben-main", "Ben's code word is marigold")
-            .await
-            .unwrap();
-        let now = approvals::now();
-        let grant = async |owner: &str, page: Page| {
-            gw.schedules
-                .grant_for(owner, page, GRANT_SECS, now)
-                .await
-                .unwrap()
-        };
-        let (g, secret) = grant("ana", Page::Memories).await;
-        let (ben_g, ben_secret) = grant("ben", Page::Memories).await;
-        let (sched_g, sched_secret) = grant("ana", Page::Schedules).await;
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let post = |path: String, body: Value| {
-            let r = http.post(format!("{url}{path}")).json(&body).send();
-            async move {
-                let r = r.await.unwrap();
-                (
-                    r.status().as_u16(),
-                    r.json::<Value>().await.unwrap_or(Value::Null),
-                )
-            }
-        };
-        let state = |g: &str, s: &str| post(format!("/memories/{g}/state"), json!({"secret": s}));
-        let act = |g: &str, s: &str, mut body: Value| {
-            body["secret"] = json!(s);
-            post(format!("/memories/{g}/act"), body)
-        };
-
-        // Her facts and no one else's, each with who wrote it and when.
-        let (s, v) = state(&g, &secret).await;
-        assert_eq!(s, 200);
-        let facts = v["facts"].as_array().unwrap();
-        assert_eq!(facts.len(), 2);
-        assert!(
-            facts
-                .iter()
-                .all(|f| f["agent"] == "ana-main" && f["profile"] == false)
-        );
-        assert!(
-            facts
-                .iter()
-                .all(|f| f["updated"].as_str().is_some_and(|u| !u.is_empty()))
-        );
-        let html = v["html"].as_str().unwrap();
-        assert!(!v.to_string().contains("marigold"), "ben's fact: {v}");
-        // A fact is shown as text, never as markup.
-        assert!(
-            html.contains("Lives in &lt;b&gt;Tromsø&lt;/b&gt; &amp; likes it")
-                && !html.contains("<b>Tromsø"),
-            "{html}"
-        );
-        assert_eq!(
-            v["profile"],
-            json!({"facts": 0, "chars": 0, "max_facts": 1, "max_chars": 2000})
-        );
-
-        // One answer for every bad way in, and it shows nothing.
-        let denied = "This link has expired. Ask your agent to show your memories again.";
-        for (grant, sec) in [
-            (g.as_str(), "wrong"),
-            (g.as_str(), ben_secret.as_str()),
-            ("no-such-grant", secret.as_str()),
-            (sched_g.as_str(), sched_secret.as_str()),
-        ] {
-            let (s, v) = state(grant, sec).await;
-            assert_eq!((s, v["message"].as_str()), (403, Some(denied)), "{grant}");
-            assert!(v.get("facts").is_none() && v.get("html").is_none());
-            let (s, v) = act(grant, sec, json!({"action": "forget", "fact": home})).await;
-            assert_eq!((s, v["message"].as_str()), (403, Some(denied)));
-        }
-        // An expired grant gets the same.
-        let (old, old_secret) = gw
-            .schedules
-            .grant_for("ana", Page::Memories, 10, now - 60)
-            .await
-            .unwrap();
-        assert_eq!(state(&old, &old_secret).await.0, 403);
-        // The memories grant doesn't open her schedules either.
-        let (s, _) = post(format!("/schedules/{g}/state"), json!({"secret": secret})).await;
-        assert_eq!(s, 403);
-
-        // The profile, within its bound.
-        let (s, v) = act(&g, &secret, json!({"action": "profile_on", "fact": home})).await;
-        assert_eq!(s, 200, "{v}");
-        assert_eq!(v["profile"]["facts"], 1);
-        assert!(
-            v["html"]
-                .as_str()
-                .unwrap()
-                .contains("<h2>Your profile</h2>")
-        );
-        let (s, v) = act(&g, &secret, json!({"action": "profile_on", "fact": milk})).await;
-        assert_eq!(s, 409);
-        assert!(
-            v["message"]
-                .as_str()
-                .unwrap()
-                .contains("at most 1 facts and 2000 characters"),
-            "{v}"
-        );
-        assert_eq!(
-            gw.memory.profile("ana").await.unwrap().len(),
-            1,
-            "nothing changed"
-        );
-        let (s, _) = act(&g, &secret, json!({"action": "profile_off", "fact": home})).await;
-        assert_eq!(s, 200);
-        assert!(gw.memory.profile("ana").await.unwrap().is_empty());
-        assert_eq!(
-            gw.memory.list("ana", 10).await.unwrap().len(),
-            2,
-            "still remembered"
-        );
-
-        // Another person's fact is "no longer there" through her grant,
-        // and hers through his.
-        for action in ["forget", "profile_on", "profile_off"] {
-            let (s, _) = act(&g, &secret, json!({"action": action, "fact": bens})).await;
-            assert_eq!(s, 404, "{action}");
-            let (s, _) = act(&ben_g, &ben_secret, json!({"action": action, "fact": home})).await;
-            assert_eq!(s, 404, "{action}");
-        }
-        assert_eq!(gw.memory.list("ben", 10).await.unwrap().len(), 1);
-
-        // Deleting one; forgetting everything only with the words.
-        let (s, v) = act(&g, &secret, json!({"action": "forget", "fact": milk})).await;
-        assert_eq!((s, v["facts"].as_array().map(Vec::len)), (200, Some(1)));
-        for confirm in [json!(null), json!("yes"), json!("forget")] {
-            let (s, _) = act(
-                &g,
-                &secret,
-                json!({"action": "forget_all", "confirm": confirm}),
-            )
-            .await;
-            assert_eq!(s, 400);
-        }
-        assert_eq!(gw.memory.list("ana", 10).await.unwrap().len(), 1);
-        let (s, v) = act(
-            &g,
-            &secret,
-            json!({"action": "forget_all", "confirm": "forget everything"}),
-        )
-        .await;
-        assert_eq!(s, 200);
-        assert!(
-            v["html"]
-                .as_str()
-                .unwrap()
-                .contains("remember nothing about you yet")
-        );
-        assert_eq!(
-            gw.memory.list("ben", 10).await.unwrap().len(),
-            1,
-            "never ben's"
-        );
-        assert_eq!(act(&g, &secret, json!({"action": "rename"})).await.0, 400);
-
-        // An agent's token is refused on every route, even with the secret.
-        for (m, path) in [
-            ("GET", format!("/memories/{g}")),
-            ("GET", format!("/note/{g}?added=1")),
-            ("POST", format!("/memories/{g}/state")),
-            ("POST", format!("/memories/{g}/act")),
-        ] {
-            let r = http
-                .request(m.parse().unwrap(), format!("{url}{path}"))
-                .bearer_auth("tok-alice")
-                .json(&json!({"secret": secret}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(r.status(), 403, "{m} {path}");
-        }
-
-        // Each change is audited with the owner and the id, never the text.
-        let e = format!("{:?}", gw.audit.entries());
-        for want in [
-            format!("memory.page.profile ana {home} on"),
-            format!("memory.page.profile ana {home} off"),
-            format!("memory.page.forgotten ana 1 {milk}"),
-            "memory.page.forgotten ana all".to_string(),
-        ] {
-            assert!(e.contains(&want), "{want}: {e}");
-        }
-        for text in ["Tromsø", "oat milk", "marigold"] {
-            assert!(!e.contains(text), "{text} in the audit log");
-        }
-    }
-
-    #[tokio::test]
-    async fn the_card_edits_and_forgets_and_says_who_changed_what() {
-        // specs/031 US1, US2; FR-005, FR-006, FR-010, FR-011, FR-014, FR-015.
-        use crate::connectors::memory::{Source, call};
-        use crate::schedule::store::Page;
-        let settings = GatewaySettings {
-            webui_origins: vec!["https://chat.example.net".into()],
-            ..Default::default()
-        };
-        let gw = Arc::new(gateway(Audit::memory(), settings));
-        let scope = crate::owners::Scope {
-            owner: "ana".into(),
-            topic: "t-ana".into(),
-        };
-        let saved = async |fact: &str| {
-            call(&gw, &scope, "alice", "remember", &json!({"fact": fact}))
-                .await
-                .unwrap()["id"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        };
-        let home = saved("Lives in <img src=x onerror=alert(1)> Tromsø").await;
-        let milk = saved("Prefers oat milk").await;
-        let old = gw
-            .memory
-            .insert("ana", "alice", "From before")
-            .await
-            .unwrap();
-        let (g, secret) = gw
-            .schedules
-            .grant_for("ana", Page::Memories, CARD_SECS, approvals::now())
-            .await
-            .unwrap();
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let post = |path: String, mut body: Value| {
-            body["secret"] = json!(secret);
-            let r = http.post(format!("{url}{path}")).json(&body).send();
-            async move {
-                let r = r.await.unwrap();
-                (
-                    r.status().as_u16(),
-                    r.json::<Value>().await.unwrap_or(Value::Null),
-                )
-            }
-        };
-        let act = |body: Value| post(format!("/memory-card/{g}/act"), body);
-
-        // The card is a page for a frame, and holds nothing itself.
-        let r = http
-            .get(format!("{url}/memory-card/{g}"))
-            .send()
-            .await
-            .unwrap();
-        let csp = r.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert!(
-            csp.ends_with("frame-ancestors https://chat.example.net"),
-            "{csp}"
-        );
-        let page = r.text().await.unwrap();
-        assert!(!page.contains("Tromsø") && !page.contains(&secret));
-        // It tells the chat its height and listens to nothing (FR-007).
-        assert!(page.contains("iframe:height") && !page.contains("addEventListener(\"message\""));
-        assert!(!page.contains("onmessage"));
-
-        // Each memory: its text as text, who changed it last, its history.
-        let (s, v) = post(format!("/memory-card/{g}/state"), json!({})).await;
-        assert_eq!(s, 200, "{v}");
-        let html = v["html"].as_str().unwrap();
-        assert!(
-            html.contains("&lt;img src=x onerror=alert(1)&gt;") && !html.contains("<img"),
-            "{html}"
-        );
-        assert!(
-            html.contains("<bdi dir=auto>sesh</bdi> added this · <time "),
-            "{html}"
-        );
-        assert!(
-            html.contains("<li><bdi dir=auto>sesh</bdi> added this in a chat · "),
-            "{html}"
-        );
-        // One from before its history was kept says what the store holds.
-        assert!(
-            html.contains("Saved by <bdi dir=auto>sesh</bdi> · last changed "),
-            "{html}"
-        );
-        // specs/035: each memory is a group with its id; its editor, a tap
-        // away in its place, holds the text exactly, as a value; Forget
-        // takes a second tap; its buttons are 36 pixels (specs/031 SC-005).
-        card::render::check(html).unwrap();
-        assert!(html.starts_with("<div id=card class=touch>"), "{html}");
-        assert!(
-            html.contains(&format!("<div class=group data-id={home}><div class=view>")),
-            "{html}"
-        );
-        assert!(
-            html.contains(
-                "<textarea id=text name=text maxlength=500>Lives in &lt;img src=x \
-onerror=alert(1)&gt; Tromsø</textarea>"
-            ),
-            "{html}"
-        );
-        assert!(
-            html.contains("data-act=edit_open data-toggle")
-                && html.contains("data-act=edit data-collect=\"text\" data-path=act>Save")
-                && html.contains("data-act=forget data-path=act class=danger data-danger"),
-            "{html}"
-        );
-        // A frame can't ask for the words: no forgetting everything here.
-        assert!(!html.contains("forget_all"), "{html}");
-        let fact = |v: &Value, id: &str| {
-            v["facts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|f| f["id"] == id)
-                .cloned()
-                .unwrap_or(Value::Null)
-        };
-        assert_eq!(
-            fact(&v, &home)["last"],
-            json!({"kind": "added", "by": "alice", "place": "chat", "name": "",
-                "at": fact(&v, &home)["last"]["at"]})
-        );
-        assert_eq!(fact(&v, &old)["history"], json!([]));
-
-        // Her edit: the new text, and the latest entry says she did it.
-        let (s, v) =
-            act(json!({"action": "edit", "fact": milk, "text": " Prefers soy milk "})).await;
-        assert_eq!(s, 200, "{v}");
-        assert_eq!(fact(&v, &milk)["fact"], "Prefers soy milk");
-        assert_eq!(fact(&v, &milk)["agent"], "alice", "who saved it stays");
-        assert_eq!(fact(&v, &milk)["last"]["kind"], "edited");
-        assert_eq!(fact(&v, &milk)["last"]["by"], "person");
-        assert_eq!(fact(&v, &milk)["history"].as_array().unwrap().len(), 2);
-        assert!(v["html"].as_str().unwrap().contains("You edited this · "));
-        // Past the limit, or empty: refused in plain words, nothing changes.
-        for text in ["x".repeat(501), "  ".to_string()] {
-            let (s, v) = act(json!({"action": "edit", "fact": milk, "text": text})).await;
-            assert_eq!(s, 400);
-            assert!(
-                v["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("1 to 500 characters")
-            );
-        }
-        // The same text as another: the two are one, and the card says so.
-        let (s, v) = act(json!({"action": "edit", "fact": old, "text": "prefers soy milk."})).await;
-        assert_eq!(s, 200);
-        assert!(
-            v["message"]
-                .as_str()
-                .unwrap()
-                .contains("the other was kept")
-        );
-        assert_eq!(v["facts"].as_array().unwrap().len(), 2);
-        assert_eq!(fact(&v, &old), Value::Null);
-
-        // The profile mark is in the history too; forgetting takes it all.
-        let (s, v) = act(json!({"action": "profile_on", "fact": home})).await;
-        assert_eq!(s, 200);
-        assert_eq!(fact(&v, &home)["last"]["kind"], "profile_on");
-        assert!(
-            v["html"]
-                .as_str()
-                .unwrap()
-                .contains("<li>You put this in your profile · ")
-        );
-        // The line under it still says who wrote it.
-        assert!(
-            v["html"]
-                .as_str()
-                .unwrap()
-                .contains("<p class=note><bdi dir=auto>sesh</bdi> added this · ")
-        );
-        let (s, v) = act(json!({"action": "forget", "fact": home})).await;
-        assert_eq!(s, 200);
-        assert_eq!(fact(&v, &home), Value::Null);
-        let left = gw.memory.history("ana").await.unwrap();
-        assert!(left.iter().all(|e| e.memory == milk), "{left:?}");
-        let (s, _) = act(json!({"action": "forget_all", "confirm": "forget everything"})).await;
-        assert_eq!(s, 400, "not from a frame");
-        // An id that isn't one never reaches the audit log.
-        let (s, _) = act(json!({"action": "forget", "fact": "Tromsø is home"})).await;
-        assert_eq!(s, 404);
-        // The card script sends the group's id as `id` (specs/035).
-        let (s, v) = act(json!({"action": "profile_on", "id": milk})).await;
-        assert_eq!((s, fact(&v, &milk)["profile"].as_bool()), (200, Some(true)));
-        let (s, _) = act(json!({"action": "profile_off", "id": milk})).await;
-        assert_eq!(s, 200);
-
-        // Audited as hers, with ids and no text; the operator's mark says so.
-        let e = format!("{:?}", gw.audit.entries());
-        for want in [
-            format!("memory.page.edited ana {milk}"),
-            format!("memory.page.profile ana {home} on"),
-            format!("memory.page.forgotten ana 1 {home}"),
-        ] {
-            assert!(e.contains(&want), "{want}: {e}");
-        }
-        for text in ["Tromsø", "soy milk", "oat milk"] {
-            assert!(!e.contains(text), "{text} in the audit log");
-        }
-        crate::connectors::memory::set_profile(&gw, "ana", &milk, true, &Source::operator())
-            .await
-            .unwrap();
-        let (_, v) = post(format!("/memory-card/{g}/state"), json!({})).await;
-        assert!(
-            v["html"]
-                .as_str()
-                .unwrap()
-                .contains("<li>The operator put this in your profile · "),
-            "{v}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_change_on_the_card_is_audited_first_or_not_made() {
-        // specs/031 FR-014.
-        use crate::schedule::store::Page;
-        let mut g = gateway(Audit::memory(), GatewaySettings::default());
-        g.audit = Audit::Memory {
-            entries: Default::default(),
-            broken: true,
-            fails_after: None,
-        };
-        let gw = Arc::new(g);
-        let id = gw
-            .memory
-            .insert("ana", "alice", "Prefers oat milk")
-            .await
-            .unwrap();
-        let (grant, secret) = gw
-            .schedules
-            .grant_for("ana", Page::Memories, CARD_SECS, approvals::now())
-            .await
-            .unwrap();
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        for body in [
-            json!({"action": "forget", "fact": id}),
-            json!({"action": "edit", "fact": id, "text": "Prefers soy milk"}),
-            json!({"action": "profile_on", "fact": id}),
-        ] {
-            let mut body = body;
-            body["secret"] = json!(secret);
-            let r = http
-                .post(format!("{url}/memory-card/{grant}/act"))
-                .json(&body)
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(r.status(), 503, "{body}");
-        }
-        let facts = gw.memory.list("ana", 10).await.unwrap();
-        assert_eq!(facts.len(), 1);
-        assert_eq!(facts[0].fact, "Prefers oat milk");
-        assert!(!facts[0].profile);
     }
 
     /// A gateway where ana's one agent is shown as "Max" and ben has one
@@ -1801,330 +1298,6 @@ data-keep=\"Keep\">Delete this record</button>"
     }
 
     #[tokio::test]
-    async fn the_note_holds_a_count_and_a_way_in_and_only_it_may_be_framed() {
-        // specs/024 R5; contracts/pages-and-cli.md, "The note".
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        gw.memory
-            .insert("ana", "ana-main", "Lives in Tromsø")
-            .await
-            .unwrap();
-        assert_eq!(note_text("sesh", 2, 0, 0), "sesh saved 2 memories");
-        assert_eq!(
-            note_text("max", 1, 1, 1),
-            "max saved 1 memory, updated 1 memory, forgot 1 memory"
-        );
-        assert_eq!(note_text("sesh", 0, 0, 3), "sesh forgot 3 memories");
-        let link = note_url(&gw, "g1", "s3cret", "Måns & co", (2, 0, 1));
-        assert!(
-            link.ends_with("/note/g1?added=2&updated=0&forgotten=1&by=M%C3%A5ns+%26+co#s3cret"),
-            "{link}"
-        );
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let r = http
-            .get(format!(
-                "{url}/note/g1?added=2&updated=0&forgotten=1&by=%3Cb%3Emax"
-            ))
-            .send()
-            .await
-            .unwrap();
-        let csp = r.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .to_string();
-        // The note sits in the chat; with no Open WebUI address known
-        // here, nobody may frame it (specs/031).
-        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
-        let html = r.text().await.unwrap();
-        // specs/035: the note is a card on the model: its shell, then
-        // its /state with the counts and the name from the address's
-        // query, which are shown, never trusted.
-        assert!(html.contains(card::STYLE), "{html}");
-        assert!(
-            html.contains(
-                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
-            ),
-            "{html}"
-        );
-        assert!(
-            !html.contains("&lt;b&gt;max") && !html.contains("Tromsø"),
-            "{html}"
-        );
-        let state = |q: &'static str| {
-            let (http, url) = (http.clone(), url.clone());
-            async move {
-                let v: Value = http
-                    .post(format!("{url}/note/g1/state{q}"))
-                    .header("origin", "null")
-                    .json(&json!({"secret": "anything"}))
-                    .send()
-                    .await
-                    .unwrap()
-                    .json()
-                    .await
-                    .unwrap();
-                v["html"].as_str().unwrap_or_default().to_string()
-            }
-        };
-        let html = state("?added=2&updated=0&forgotten=1&by=%3Cb%3Emax").await;
-        assert!(
-            html.contains("<bdi dir=auto>&lt;b&gt;max</bdi> saved 2 memories, forgot 1 memory."),
-            "{html}"
-        );
-        // specs/031 FR-009, specs/034 FR-012: its button puts the memory
-        // card in its place, with the same grant. No link.
-        assert!(
-            html.contains(
-                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
-            ),
-            "{html}"
-        );
-        assert!(
-            html.contains(
-                "<button type=button data-act=open data-replace=/memory-card/ class=sm>\
-See what I remember</button>"
-            ),
-            "{html}"
-        );
-        card::render::check(&html).unwrap();
-        assert!(!html.contains("Tromsø"), "the note holds no fact");
-        // No name given: the default; counts that aren't numbers: none.
-        let html = state("?added=x").await;
-        assert!(
-            html.contains("<bdi dir=auto>sesh</bdi> changed no memories."),
-            "{html}"
-        );
-        // The page itself is never framed, and shows nothing without the secret.
-        let r = http.get(format!("{url}/memories/g1")).send().await.unwrap();
-        let csp = r.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
-        assert!(!r.text().await.unwrap().contains("Tromsø"));
-    }
-
-    #[tokio::test]
-    async fn the_operator_marks_a_profile_fact_and_issues_a_link() {
-        // specs/024 FR-023, FR-034.
-        let mut settings = GatewaySettings::default();
-        settings.memory.profile_max_facts = 1;
-        settings.approvals_base_url = "http://sesh.test:7002".into();
-        let gw = Arc::new(gateway(Audit::memory(), settings));
-        let a = gw
-            .memory
-            .insert("ana", "ana-main", "Lives in Tromsø")
-            .await
-            .unwrap();
-        let b = gw
-            .memory
-            .insert("ana", "ana-main", "Prefers oat milk")
-            .await
-            .unwrap();
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let post = |path: &str, token: &str, body: Value| {
-            let r = http
-                .post(format!("{url}{path}"))
-                .bearer_auth(token)
-                .json(&body)
-                .send();
-            async move {
-                let r = r.await.unwrap();
-                (
-                    r.status().as_u16(),
-                    r.json::<Value>().await.unwrap_or(Value::Null),
-                )
-            }
-        };
-        for path in ["/admin/memory/profile", "/admin/memory/link"] {
-            assert_eq!(
-                post(path, "wrong", json!({"owner": "ana"})).await.0,
-                401,
-                "{path}"
-            );
-            assert_eq!(
-                post(path, "tok-alice", json!({"owner": "ana"})).await.0,
-                403,
-                "{path}"
-            );
-            assert_eq!(
-                post(path, "admin-token", json!({"owner": "zed"})).await.0,
-                404,
-                "{path}"
-            );
-        }
-        let mark = |id: &str, on: bool| {
-            post(
-                "/admin/memory/profile",
-                "admin-token",
-                json!({"owner": "ana", "id": id, "on": on}),
-            )
-        };
-        assert_eq!(mark(&a, true).await.0, 200);
-        assert_eq!(
-            mark(&b, true).await.0,
-            409,
-            "the same bound as the person's"
-        );
-        assert_eq!(mark("no-such-id", true).await.0, 404);
-        let list: Value = http
-            .get(format!("{url}/admin/memory?owner=ana"))
-            .bearer_auth("admin-token")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let marks: Vec<(String, bool)> = list["facts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| {
-                (
-                    f["id"].as_str().unwrap().to_string(),
-                    f["profile"].as_bool().unwrap(),
-                )
-            })
-            .collect();
-        assert!(
-            marks.contains(&(a.clone(), true)) && marks.contains(&(b.clone(), false)),
-            "{marks:?}"
-        );
-        assert_eq!(mark(&a, false).await.0, 200);
-        assert!(gw.memory.profile("ana").await.unwrap().is_empty());
-
-        // The link opens her memories page, and only that.
-        let (s, v) = post("/admin/memory/link", "admin-token", json!({"owner": "ana"})).await;
-        assert_eq!((s, v["hours"].as_u64()), (200, Some(24)));
-        let link = v["url"].as_str().unwrap();
-        let (page, secret) = link.split_once('#').unwrap();
-        let grant = page
-            .strip_prefix("http://sesh.test:7002/memories/")
-            .unwrap();
-        let state: Value = http
-            .post(format!("{url}/memories/{grant}/state"))
-            .json(&json!({"secret": secret}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(state["facts"].as_array().unwrap().len(), 2);
-        let r = http
-            .post(format!("{url}/schedules/{grant}/state"))
-            .json(&json!({"secret": secret}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 403);
-        let e = format!("{:?}", gw.audit.entries());
-        assert!(
-            e.contains(&format!("memory.profile.set ana {a} on")) && e.contains("memory.link ana"),
-            "{e}"
-        );
-        assert!(
-            !e.contains("Tromsø") && !e.contains(secret),
-            "no fact and no secret in the audit log"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_operator_lists_and_forgets_one_owners_memories() {
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        let keep = gw
-            .memory
-            .insert("ana", "house", "the bins go out on Tuesday")
-            .await
-            .unwrap();
-        let gone = gw
-            .memory
-            .insert("ana", "house", "the gate code changed")
-            .await
-            .unwrap();
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let r = http
-            .get(format!("{url}/admin/memory?owner=ana"))
-            .bearer_auth("tok-alice")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 403, "agents never reach the operator's view");
-        let l: Value = http
-            .get(format!("{url}/admin/memory?owner=ana"))
-            .bearer_auth("admin-token")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(l["facts"].as_array().unwrap().len(), 2);
-        assert_eq!(l["facts"][0]["id"], gone.as_str(), "newest first");
-        let none = http
-            .get(format!("{url}/admin/memory?owner=zed"))
-            .bearer_auth("admin-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(none.status(), 404);
-        let f: Value = http
-            .post(format!("{url}/admin/memory/forget"))
-            .bearer_auth("admin-token")
-            .json(&json!({"owner": "ana", "id": gone}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(f["forgotten"], 1);
-        let l = gw.memory.list("ana", 10).await.unwrap();
-        assert_eq!(
-            l.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
-            vec![keep]
-        );
-        let e = format!("{:?}", gw.audit.entries());
-        assert!(
-            e.contains("memory.forgotten ana 1") && !e.contains("gate code"),
-            "no fact text in the audit log: {e}"
-        );
-        let st: Value = http
-            .get(format!("{url}/admin/memory/status"))
-            .bearer_auth("admin-token")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        // No embedding model here: nothing is embedded, so nothing waits
-        // (specs/027: a fact's vector is its passage's, in the index).
-        assert_eq!(
-            (
-                st["state"].as_str(),
-                st["missing"].as_u64(),
-                st["embed"].as_bool()
-            ),
-            (Some("ok"), Some(0), Some(false))
-        );
-        let all: Value = http
-            .post(format!("{url}/admin/memory/forget"))
-            .bearer_auth("admin-token")
-            .json(&json!({"owner": "ana", "all": true}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(all["forgotten"], 1);
-    }
-
-    #[tokio::test]
     async fn agent_tokens_are_refused_and_admin_needs_its_token() {
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
         let url = serve(gw.clone()).await;
@@ -2507,12 +1680,12 @@ See what I remember</button>"
     #[tokio::test]
     async fn only_the_households_open_webui_may_frame_a_card_and_nothing_frames_a_page() {
         // specs/031 FR-003, US3 scenario 3.
-        assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
+        assert!(framed_page("/card/x") && !framed_page("/note/g") && framed_page("/frame/g"));
         assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
         assert!(framed_page("/credential-card/f1") && !framed_page("/google-card/c1"));
         assert!(framed_page("/logins-card/g1") && !framed_page("/logins-card/g1/act"));
         assert!(!framed_page("/credential-card/f1/state") && !framed_page("/agenda-card/g1"));
-        assert!(framed_page("/memory-card/g"));
+        assert!(!framed_page("/memory-card/g"));
         assert!(framed_page("/schedules-card/g") && !framed_page("/schedules-card/g/state"));
         for own in [
             "/approve/x",
@@ -2556,7 +1729,6 @@ See what I remember</button>"
         let who = "frame-ancestors https://chat.example.net http://127.0.0.1:3000";
         for framed in [
             format!("/card/{card}"),
-            "/note/g1?added=1".to_string(),
             "/frame/g1".to_string(),
             "/schedules-card/g1".to_string(),
             "/task-login/g1/t1".to_string(),
@@ -2569,7 +1741,6 @@ See what I remember</button>"
         }
         for own in [
             format!("/approve/{}", r.id),
-            "/memories/g1".to_string(),
             "/schedules/g1".to_string(),
             "/live/abc/control".to_string(),
         ] {
@@ -2684,31 +1855,6 @@ See what I remember</button>"
                 let path = format!("/card/{card}");
                 state_of(url, &path, String::new(), json!({"secret": secret})).await
             }
-            "/note/" => {
-                let by: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
-                state_of(url, "/note/g1", "?added=1&by=".to_string() + &by, json!({})).await
-            }
-            // A memory's text, hers; and the history's name of a run.
-            "/memory-card/" => {
-                use crate::connectors::memory::Source;
-                let id = gw.memory.insert("ana", "alice", text).await.unwrap();
-                let by = Source {
-                    agent: Some("alice".into()),
-                    place: "schedule",
-                    name: text.into(),
-                };
-                crate::connectors::memory::set_profile(gw, "ana", &id, true, &by)
-                    .await
-                    .unwrap();
-                let now = approvals::now();
-                let (g, secret) = gw
-                    .schedules
-                    .grant_for("ana", crate::schedule::store::Page::Memories, 3600, now)
-                    .await
-                    .unwrap();
-                let path = format!("/memory-card/{g}");
-                state_of(url, &path, String::new(), json!({"secret": secret})).await
-            }
             // A schedule's name and request, a task's title, request,
             // what it waits for and a step's summary, all hers.
             "/schedules-card/" | "/frame/" => {
@@ -2786,11 +1932,9 @@ See what I remember</button>"
         // Each kind of framed page, by its prefix, with an address of it.
         let frames = [
             ("/card/", "/card/c1"),
-            ("/note/", "/note/g1?added=2&by=max"),
             ("/frame/", "/frame/g1"),
             ("/task-login/", "/task-login/g1/t1"),
             ("/live/", "/live/abc"),
-            ("/memory-card/", "/memory-card/g1"),
             ("/credential-card/", "/credential-card/f1"),
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
@@ -2845,13 +1989,6 @@ See what I remember</button>"
                 !html.to_ascii_lowercase().contains("<a "),
                 "{path}: a link\n{html}"
             );
-            // Every card says what it is above its title (specs/034).
-            if path.starts_with("/memory-card/") {
-                assert!(
-                    html.contains("<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"),
-                    "{path}: its label\n{html}"
-                );
-            }
         }
     }
 

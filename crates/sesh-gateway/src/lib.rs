@@ -170,8 +170,6 @@ pub struct Gateway {
     pub refs: std::sync::Arc<refs::Refs>,
     /// The browser (specs/010): sessions, egress refusals, live grants.
     pub browser: browser::Hub,
-    /// Memory (specs/011): facts per owner, in the gateway's database.
-    pub memory: connectors::memory::Store,
     /// What the gateway knows of each person's files (specs/028).
     pub files: files::Files,
     /// The index (specs/027): everything a person has that can be found.
@@ -181,9 +179,6 @@ pub struct Gateway {
     /// Requests just asked, by agent (specs/015 R6): the chat relay adds
     /// a card for each to the owner's reply.
     pub asked: tokio::sync::broadcast::Sender<(String, String)>,
-    /// Memory changes just made, by agent (specs/024 R5): the chat relay
-    /// counts them for the turn in progress and adds a note to the reply.
-    pub remembered: tokio::sync::broadcast::Sender<(String, connectors::memory::Change)>,
     /// Approval cards' grants.
     pub cards: approvals::cards::Cards,
     pub paperless: connectors::docs::Paperless,

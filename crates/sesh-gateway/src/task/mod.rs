@@ -726,16 +726,11 @@ pub async fn post_pending(gw: &Gateway) -> usize {
             continue;
         };
         // specs/034: the schedules card, showing this task first.
-        let mut embeds: Vec<String> =
+        let embeds: Vec<String> =
             crate::pages::schedules_card(gw, &t.owner, crate::pages::Focus::Task(&t.id))
                 .await
                 .into_iter()
                 .collect();
-        // specs/024 R5: memories the task changed, from its steps.
-        let changed = crate::schedule::run::memory_changes(gw, Of::Task(&t.id)).await;
-        if let Some(note) = crate::pages::note_for(gw, &t.agent, changed).await {
-            embeds.push(note);
-        }
         let post = Post {
             content: text,
             model: t.agent.clone(),

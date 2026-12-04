@@ -13,10 +13,6 @@
 pub enum Card {
     /// An approval card (`/card/`).
     Approval,
-    /// The note on a reply in which memories changed (`/note/`).
-    MemoryNote,
-    /// The memory card, from `memory.show()` (`/memory-card/`).
-    MemoryCard,
     /// "Your logins", from `browser.logins()` (`/logins-card/`).
     Logins,
     /// The schedules card, from `schedule.show()` or a task started in
@@ -35,15 +31,13 @@ pub enum Card {
 /// link, went with Google).
 pub const LINES: &[(Card, Option<&str>)] = &[
     (Card::Approval, None),
-    (Card::MemoryNote, None),
-    (Card::MemoryCard, None),
     (Card::Logins, None),
     (Card::Schedules, None),
     (Card::Live, None),
     (Card::SiteLogin, None),
 ];
 
-/// What `memory.show()`, `schedule.show()` and `browser.logins()` tell
+/// What `schedule.show()` and `browser.logins()` tell
 /// the agent beside `"shown": true` and the summary of what the card
 /// shows (specs/035 FR-002, contracts/methods.md).
 pub const SHOWN: &str = "The card on your reply shows your owner this; you have it below to answer and act on. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
@@ -51,8 +45,6 @@ pub const SHOWN: &str = "The card on your reply shows your owner this; you have 
 /// The path that tells a card's kind.
 const PATHS: &[(&str, Card)] = &[
     ("/card/", Card::Approval),
-    ("/note/", Card::MemoryNote),
-    ("/memory-card/", Card::MemoryCard),
     ("/logins-card/", Card::Logins),
     ("/schedules-card/", Card::Schedules),
     ("/live/", Card::Live),
@@ -82,10 +74,8 @@ pub fn line(kind: Card) -> Option<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Card; 7] = [
+    const ALL: [Card; 5] = [
         Card::Approval,
-        Card::MemoryNote,
-        Card::MemoryCard,
         Card::Logins,
         Card::Schedules,
         Card::Live,
@@ -97,13 +87,7 @@ mod tests {
         // A new kind fails to build here until it is listed.
         for c in ALL {
             match c {
-                Card::Approval
-                | Card::MemoryNote
-                | Card::MemoryCard
-                | Card::Logins
-                | Card::Schedules
-                | Card::Live
-                | Card::SiteLogin => {}
+                Card::Approval | Card::Logins | Card::Schedules | Card::Live | Card::SiteLogin => {}
             }
             assert_eq!(
                 LINES.iter().filter(|(k, _)| *k == c).count(),

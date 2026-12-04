@@ -115,7 +115,7 @@ mod tests {
         let gw = Arc::new(gw);
         let p = Put {
             owner: "ana",
-            kind: "memory",
+            kind: "file",
             r#ref: "f1",
             title: "",
             fields: json!({}),
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(s["state"], "ok");
         assert_eq!(
             s["counts"],
-            json!([{"owner": "ana", "kind": "memory", "items": 1, "passages": 1, "waiting": 0, "expiring": 1}])
+            json!([{"owner": "ana", "kind": "file", "items": 1, "passages": 1, "waiting": 0, "expiring": 1}])
         );
         // No models here: the status says so, and nothing waits for one.
         assert_eq!(

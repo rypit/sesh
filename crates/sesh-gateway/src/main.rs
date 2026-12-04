@@ -131,7 +131,6 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::schedule::seed_for_eval(&gw).await;
     }
     let listeners = Listeners::bind(&gw.settings).await?;
-    tokio::spawn(connectors::memory::backfill(gw.clone()));
     tokio::spawn(sesh_gateway::index::sweeper(gw.clone()));
     tokio::spawn(sesh_gateway::index::worker::run(gw.clone()));
     tokio::spawn(sesh_gateway::files::reader(gw.clone()));
@@ -216,13 +215,6 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
     {
         Some(url) if url.starts_with("postgres") => approvals::Store::postgres(url),
         _ => approvals::Store::memory(),
-    };
-    // Memory (specs/011) lives in the gateway's database, like approvals.
-    let memory = match env("SESH_APPROVALS_DATABASE_URL")
-        .or_else(|| audit_url.clone().filter(|u| u.starts_with("postgres")))
-    {
-        Some(url) if url.starts_with("postgres") => connectors::memory::Store::postgres(url),
-        _ => connectors::memory::Store::memory(),
     };
     // The index (specs/027) too.
     let index = match env("SESH_APPROVALS_DATABASE_URL")
@@ -333,12 +325,10 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
             .into(),
         refs: Default::default(),
         browser: Default::default(),
-        memory,
         index,
         files,
         rules,
         asked: tokio::sync::broadcast::channel(64).0,
-        remembered: tokio::sync::broadcast::channel(64).0,
         cards: Default::default(),
         miniflux: connectors::feeds::Miniflux::new(
             &env("SESH_MINIFLUX_USER").unwrap_or_default(),

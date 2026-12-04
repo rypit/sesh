@@ -17,7 +17,6 @@ mod host;
 mod inference_stack;
 mod infisical;
 mod init;
-mod memory;
 mod minimum_versions;
 mod policy;
 mod runtime;
@@ -165,11 +164,6 @@ enum Command {
         #[command(subcommand)]
         command: SecretCommand,
     },
-    /// See or forget what agents remember for a user.
-    Memory {
-        #[command(subcommand)]
-        command: MemoryCommand,
-    },
     /// List or remove a user's files (the ones they sent and their agents made).
     Files {
         #[command(subcommand)]
@@ -274,34 +268,6 @@ enum SecretCommand {
     ResetStore {
         #[arg(long)]
         yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum MemoryCommand {
-    /// List an owner's memories, newest first.
-    List {
-        owner: String,
-        #[arg(long, default_value_t = 50)]
-        limit: u32,
-    },
-    /// Put one memory in an owner's profile (sent to their agents on
-    /// every turn), or take it out with --off.
-    Profile {
-        owner: String,
-        id: String,
-        #[arg(long)]
-        off: bool,
-    },
-    /// Print a link to an owner's memories page, good for a day.
-    Link { owner: String },
-    /// Forget one memory by id, or all of an owner's with --all.
-    Forget {
-        owner: String,
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
-        id: Option<String>,
-        #[arg(long)]
-        all: bool,
     },
 }
 
@@ -831,22 +797,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 FilesCommand::List { owner } => files::list(&dir, &http, &owner)?,
                 FilesCommand::Remove { owner, r#ref, .. } => {
                     vec![files::remove(&dir, &http, &owner, r#ref.as_deref())?]
-                }
-            };
-            for line in lines {
-                println!("{line}");
-            }
-        }
-        Command::Memory { command } => {
-            let http = UreqHttp::new(Duration::from_secs(15));
-            let lines = match command {
-                MemoryCommand::List { owner, limit } => memory::list(&dir, &http, &owner, limit)?,
-                MemoryCommand::Profile { owner, id, off } => {
-                    vec![memory::profile(&dir, &http, &owner, &id, !off)?]
-                }
-                MemoryCommand::Link { owner } => memory::link(&dir, &http, &owner)?,
-                MemoryCommand::Forget { owner, id, .. } => {
-                    vec![memory::forget(&dir, &http, &owner, id.as_deref())?]
                 }
             };
             for line in lines {

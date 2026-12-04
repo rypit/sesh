@@ -16,14 +16,6 @@ pub struct Kind {
     pub searchable: bool,
 }
 
-/// A fact an agent remembered (specs/011): the passage is the fact.
-pub const MEMORY: Kind = Kind {
-    name: "memory",
-    ttl: None,
-    read: None,
-    searchable: true,
-};
-
 /// One of the person's files (specs/028): its name is the title, its
 /// description and subjects the short fields, its text the body.
 pub const FILE: Kind = Kind {
@@ -44,7 +36,6 @@ pub const CHECK: Kind = Kind {
 
 /// Every kind. A row whose kind isn't here can't be written.
 pub static KINDS: &[Kind] = &[
-    MEMORY,
     FILE,
     CHECK,
     #[cfg(test)]
@@ -88,7 +79,7 @@ pub(crate) mod tests {
             assert_eq!(get(k.name).map(|g| g.name), Some(k.name));
         }
         assert!(get("nothing").is_none());
-        assert!(get("memory").is_some_and(|k| k.ttl.is_none() && k.searchable));
+        assert!(get("file").is_some_and(|k| k.ttl.is_none() && k.searchable));
         // The check's fixture never outlives its run by long, and agents
         // can't ask for it.
         assert!(get("check").is_some_and(|k| k.ttl.is_some() && !k.searchable));

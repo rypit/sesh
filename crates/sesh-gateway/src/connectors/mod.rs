@@ -10,7 +10,6 @@ pub mod feeds;
 pub mod files;
 pub mod geo;
 pub mod library;
-pub mod memory;
 pub mod schedule;
 pub mod search;
 pub mod task;
@@ -133,7 +132,6 @@ static REGISTRY: &[&dyn Connector] = &[
     &docs::Docs,
     &feeds::Feeds,
     &crate::browser::Browser,
-    &memory::Memory,
     &library::Library,
     &files::Files,
     &schedule::ScheduleConnector,
@@ -162,8 +160,6 @@ pub const CONFIRMS: &[(&str, &str, bool)] = &[
     ("files", "write", true),
     ("files", "make", true),
     ("files", "give", true),
-    ("memory", "remember", true),
-    ("memory", "forget", true),
     ("schedule", "propose", true),
     ("schedule", "cancel", true),
     ("schedule", "nothing", true),
@@ -876,11 +872,7 @@ mod display_tests {
         // description says it returns what its card shows, and ends
         // "…and the card speaks for itself."
         let all = all(false);
-        for (c, m) in [
-            ("memory", "show"),
-            ("schedule", "show"),
-            ("browser", "logins"),
-        ] {
+        for (c, m) in [("schedule", "show"), ("browser", "logins")] {
             let d = &all.iter().find(|d| d.name == c).unwrap().methods[m].description;
             assert!(
                 d.ends_with("and the card speaks for itself."),
@@ -1045,9 +1037,12 @@ mod registry_tests {
     #[test]
     fn the_registry_serves_exactly_the_shared_connector_names() {
         // specs/013 R10: the eval suite checks its side of this list.
+        // A connector ported to a feature (specs/037) is served by the
+        // features' registry instead.
         let mut served: Vec<&str> = REGISTRY
             .iter()
             .flat_map(|c| c.names().iter().copied())
+            .chain(crate::features::REGISTRY.iter().map(|f| f.id))
             .collect();
         let mut shared = sesh_core::CONNECTOR_NAMES.to_vec();
         served.sort();
@@ -1089,16 +1084,10 @@ mod registry_tests {
         assert!(of("browser").unwrap().identified_by_what_it_reads("upload"));
         assert!(!of("browser").unwrap().identified_by_what_it_reads("login"));
         assert!(of("browser").unwrap().may_ask("login"));
-        assert!(
-            !of("memory").unwrap().may_ask("remember"),
-            "one owner's memory: nothing shared to ask about (specs/016)"
-        );
         for owner in ["docs", "feeds"] {
             assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");
         }
-        for not in [
-            "search", "geo", "browser", "memory", "library", "files", "testgate",
-        ] {
+        for not in ["search", "geo", "browser", "library", "files", "testgate"] {
             assert!(!of(not).unwrap().reaches_owner_data(), "{not}");
         }
     }

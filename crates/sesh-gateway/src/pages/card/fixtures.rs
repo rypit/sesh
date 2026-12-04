@@ -11,10 +11,10 @@ pub const NOW: i64 = 1_768_467_600;
 
 /// One card in one state, as a screenshot shows it.
 pub struct Fixture {
-    /// The folder under `docs/screenshots/cards/`: `memory`, `schedule`,
+    /// The folder under `docs/screenshots/cards/`: `schedule`,
     /// `browser` or `feeds`.
     pub connector: &'static str,
-    /// The card's name in the file: `memory-card`, `logins-card`.
+    /// The card's name in the file: `logins-card`.
     pub card: &'static str,
     /// The state in the file, after the card's name: `empty`, `sent`.
     pub state: Option<&'static str>,
@@ -38,7 +38,6 @@ impl Fixture {
 /// card adds its own.
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
-    all.extend(memory());
     all.extend(approvals());
     all.extend(schedule());
     all.extend(logins());
@@ -465,98 +464,6 @@ fn approvals() -> Vec<Fixture> {
     ]
 }
 
-/// The memory note and the memory card (specs/035 T032, T035).
-fn memory() -> Vec<Fixture> {
-    use crate::connectors::memory::{Event, Fact, Source};
-    use crate::pages::my_memories::{memories_card_of, note_card};
-    let set = sesh_core::MemorySettings::default();
-    let names = |a: &str| (a == "max").then(|| "Max".to_string());
-    let at = |mins: i64| u64::try_from(NOW - mins * 60).unwrap_or(0);
-    let fact = |id: &str, text: &str, profile: bool| Fact {
-        id: id.into(),
-        owner: "ana".into(),
-        agent: "max".into(),
-        fact: text.into(),
-        updated: "2026-01-15".into(),
-        profile,
-    };
-    let by = |agent: Option<&str>, place: &'static str, name: &str| Source {
-        agent: agent.map(Into::into),
-        place,
-        name: name.into(),
-    };
-    let ev = |memory: &str, kind: &str, by: Source, mins: i64| Event {
-        memory: memory.into(),
-        kind: kind.into(),
-        by,
-        at: at(mins),
-    };
-    let facts = vec![
-        fact(
-            "m1",
-            "Prefers the train to flying when the trip is under six hours.",
-            false,
-        ),
-        fact(
-            "m2",
-            "Has a standing piano lesson on Thursdays at 17:30.",
-            false,
-        ),
-        fact("m3", "Lives in Tromsø, Norway.", true),
-    ];
-    let events = [
-        ev("m1", "added", by(Some("max"), "chat", ""), 30),
-        ev(
-            "m2",
-            "added",
-            by(Some("max"), "schedule", "Weekly brief"),
-            60 * 26,
-        ),
-        ev("m2", "edited", by(None, "card", ""), 60 * 5),
-        ev("m3", "added", by(Some("max"), "chat", ""), 60 * 24 * 9),
-        ev("m3", "profile_on", by(None, "card", ""), 60 * 24 * 2),
-    ];
-    let of = |id: &str| -> Vec<&Event> { events.iter().filter(|e| e.memory == id).collect() };
-    let chars = facts
-        .iter()
-        .filter(|f| f.profile)
-        .map(|f| f.fact.chars().count())
-        .sum();
-    let card = |facts: &[Fact], count, chars| {
-        memories_card_of(&set, &names, facts, &of, (count, chars), true)
-    };
-    vec![
-        fixture(
-            "memory",
-            "note",
-            None,
-            CardKind::Note,
-            note_card("Max", (2, 1, 0)),
-        ),
-        fixture(
-            "memory",
-            "memory-card",
-            None,
-            CardKind::Memory,
-            card(&facts, 1, chars),
-        ),
-        fixture(
-            "memory",
-            "memory-card",
-            Some("profile"),
-            CardKind::Memory,
-            card(&facts[2..], 1, chars),
-        ),
-        fixture(
-            "memory",
-            "memory-card",
-            Some("empty"),
-            CardKind::Memory,
-            card(&[], 0, 0),
-        ),
-    ]
-}
-
 /// The font family a gallery page names: the repository's DejaVu Sans.
 const GALLERY_FONT: &str = "sesh-gallery";
 
@@ -659,7 +566,7 @@ pub fn hostile() -> Vec<Fixture> {
             connector: "hostile",
             card: "hostile",
             state: None,
-            kind: CardKind::Memory,
+            kind: CardKind::Logins,
             content: crate::core::cards::model::hostile_card(h),
         })
         .collect()
@@ -680,7 +587,7 @@ mod tests {
 
     #[test]
     fn the_fixtures_are_named_once_in_the_contracts_folders() {
-        let folders = ["memory", "schedule", "browser", "feeds"];
+        let folders = ["schedule", "browser", "feeds"];
         let mut seen = std::collections::HashSet::new();
         for f in all() {
             assert!(folders.contains(&f.connector), "{}", f.stem());
@@ -737,15 +644,15 @@ mod tests {
     #[test]
     fn a_gallery_page_draws_without_a_script_or_the_network() {
         let f = Fixture {
-            connector: "memory",
-            card: "note",
+            connector: "browser",
+            card: "logins-card",
             state: None,
-            kind: CardKind::Note,
-            content: Card::new(CardKind::Note, "Memory").with(Block::Note(Line::from("Saved"))),
+            kind: CardKind::Logins,
+            content: Card::new(CardKind::Logins, "Logins").with(Block::Note(Line::from("Saved"))),
         };
         let html = page(&f);
         assert!(html.starts_with("<!doctype html>"), "{html}");
-        assert!(html.contains("<title>memory/note</title>"));
+        assert!(html.contains("<title>browser/logins-card</title>"));
         // The shared style, with the icon font embedded in place of its
         // address.
         let (before, after) = super::super::STYLE.split_once(ICON_FONT_URL).unwrap();

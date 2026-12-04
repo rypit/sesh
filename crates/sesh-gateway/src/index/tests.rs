@@ -267,7 +267,7 @@ async fn kinds_limits_and_more() {
         )
         .await;
     }
-    put(&ix, "alice", "memory", "m1", "", "Mia doesn't eat butter.").await;
+    put(&ix, "alice", "check", "m1", "", "Mia doesn't eat butter.").await;
     let f = find(&ix, "alice", "butter").await;
     assert_eq!(f.hits.len(), 6);
     let only = |kind| Options {
@@ -279,7 +279,7 @@ async fn kinds_limits_and_more() {
             &settings(),
             "alice",
             "butter",
-            &only("memory"),
+            &only("check"),
             &NoModels,
             1000,
         )
@@ -338,7 +338,7 @@ async fn kinds_limits_and_more() {
         &settings(),
         Put {
             owner: "alice",
-            kind: "memory",
+            kind: "check",
             r#ref: "m2",
             title: "",
             fields: json!({"profile": true}),
@@ -351,7 +351,7 @@ async fn kinds_limits_and_more() {
     .unwrap();
     let o = Options {
         without: Some("profile"),
-        ..only("memory")
+        ..only("check")
     };
     let f = ix
         .search(&settings(), "alice", "butter", &o, &NoModels, 1000)
@@ -661,14 +661,14 @@ async fn status_counts_and_nothing_else() {
     let ix = Index::memory();
     put(&ix, "bob", "note", "x", "secret title", "secret words").await;
     put(&ix, "alice", "note", "manual", "", MANUAL).await;
-    put(&ix, "alice", "memory", "m", "", "A fact.").await;
+    put(&ix, "alice", "check", "m", "", "A fact.").await;
     let c = ix.status("t").await.unwrap();
     assert_eq!(
         c.iter()
             .map(|c| (c.owner.as_str(), c.kind.as_str(), c.items))
             .collect::<Vec<_>>(),
         vec![
-            ("alice", "memory", 1),
+            ("alice", "check", 1),
             ("alice", "note", 1),
             ("bob", "note", 1)
         ]

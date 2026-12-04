@@ -159,7 +159,7 @@ mod tests {
     use sesh_core::{Agent, AgentsFile, User, UsersFile, token_hash};
     use std::time::Duration;
 
-    /// Two people, one agent each, both with memory and the library.
+    /// Two people, one agent each, both with the library.
     fn gw() -> Gateway {
         let settings = sesh_core::GatewaySettings::default();
         let mut gw = crate::calls::tests::gateway(Audit::memory(), settings);
@@ -167,7 +167,7 @@ mod tests {
             owner: owner.into(),
             name: name.into(),
             token_sha256: token_hash(&format!("tok-{name}")),
-            connectors: vec!["memory".into(), "library".into()],
+            connectors: vec!["library".into()],
             runtime: None,
             display_name: None,
             persona: None,
@@ -205,105 +205,6 @@ mod tests {
         let r = run(gw, agent, "library", "search", args).await;
         assert_eq!(r.status, 200, "{:?}", r.body);
         r.body["result"].clone()
-    }
-
-    #[tokio::test]
-    async fn an_agent_finds_what_it_remembered_by_phrase_and_by_words() {
-        let gw = gw();
-        for fact in [
-            "The garage said the timing belt is due at 120,000 km.",
-            "Mia's school starts at 8:15.",
-        ] {
-            let r = run(&gw, "ana-main", "memory", "remember", json!({"fact": fact})).await;
-            assert_eq!(r.status, 200, "{:?}", r.body);
-        }
-        let out = search(&gw, "ana-main", json!({"query": "\"timing belt is due\""})).await;
-        let first = &out["results"][0];
-        assert_eq!(first["kind"], "memory");
-        assert_eq!(
-            first["passage"],
-            "The garage said the timing belt is due at 120,000 km."
-        );
-        assert_eq!(first["matched"], json!(["phrase", "words"]));
-        // The fact is the passage: no title, no place, nothing more to read.
-        assert!(first.get("title").is_none() && first.get("place").is_none());
-        assert!(first.get("read").is_none());
-        assert_eq!(out["more"], false);
-        // No models here: the reply says both steps were skipped.
-        assert_eq!(
-            (&out["reranked"], &out["meaning"]),
-            (&json!(false), &json!(false))
-        );
-        let out = search(
-            &gw,
-            "ana-main",
-            json!({"query": "school start", "kind": "memory", "limit": 1}),
-        )
-        .await;
-        assert_eq!(out["results"].as_array().unwrap().len(), 1);
-        // The reference is the fact's id: memory.forget takes it, and the
-        // fact then leaves the index too.
-        let id = first["ref"].as_str().unwrap();
-        let r = run(&gw, "ana-main", "memory", "forget", json!({"id": id})).await;
-        assert_eq!(r.status, 200, "{:?}", r.body);
-        let out = search(&gw, "ana-main", json!({"query": "timing belt"})).await;
-        assert_eq!(out["results"], json!([]));
-        assert_eq!(out["more"], false);
-    }
-
-    #[tokio::test]
-    async fn no_argument_reaches_another_persons_things() {
-        let gw = gw();
-        let r = run(
-            &gw,
-            "ben-main",
-            "memory",
-            "remember",
-            json!({"fact": "Ben's code word is marigold."}),
-        )
-        .await;
-        let bens = r.body["result"]["id"].as_str().unwrap().to_string();
-        run(
-            &gw,
-            "ana-main",
-            "memory",
-            "remember",
-            json!({"fact": "Ana's code word is juniper."}),
-        )
-        .await;
-        for args in [
-            json!({"query": "code word marigold"}),
-            json!({"query": "\"marigold\""}),
-            json!({"query": "code word", "in": bens}),
-            json!({"query": "code word", "kind": "memory", "in": bens, "limit": 20}),
-            json!({"query": "ben marigold"}),
-        ] {
-            let out = search(&gw, "ana-main", args.clone()).await;
-            assert!(!out.to_string().contains("marigold"), "{args}: {out}");
-            assert_eq!(out["more"], false, "{args}");
-        }
-        // Naming his item looks the same as naming none of hers.
-        let his = search(&gw, "ana-main", json!({"query": "code word", "in": bens})).await;
-        let none = search(
-            &gw,
-            "ana-main",
-            json!({"query": "code word", "in": "no-such-item"}),
-        )
-        .await;
-        assert_eq!(his, none);
-        // An owner is not an argument.
-        let r = run(
-            &gw,
-            "ana-main",
-            "library",
-            "search",
-            json!({"query": "code", "owner": "ben"}),
-        )
-        .await;
-        assert_eq!(r.status, 400, "{:?}", r.body);
-        // He finds his own.
-        let out = search(&gw, "ben-main", json!({"query": "marigold"})).await;
-        assert_eq!(out["results"].as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -357,43 +258,8 @@ mod tests {
             d.methods["search"].input["properties"]["kind"]["enum"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("memory"))
+                .contains(&json!("file"))
         );
-    }
-
-    #[tokio::test]
-    async fn the_audit_row_holds_counts_and_no_content() {
-        let gw = gw();
-        run(
-            &gw,
-            "ana-main",
-            "memory",
-            "remember",
-            json!({"fact": "The alarm code is 4711."}),
-        )
-        .await;
-        search(
-            &gw,
-            "ana-main",
-            json!({"query": "\"alarm code\" 4711", "kind": "memory", "in": "abc", "limit": 3}),
-        )
-        .await;
-        search(&gw, "ana-main", json!({"query": "alarm"})).await;
-        let e = gw.audit.entries();
-        let rows: Vec<_> = e
-            .iter()
-            .filter(|x| x.connector.as_deref() == Some("library"))
-            .collect();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].outcome, "allowed");
-        assert_eq!(rows[0].args_summary["kind"], "memory");
-        assert_eq!(rows[0].args_summary["limit"], 3);
-        // Whether `in` was given, not what it was.
-        assert_eq!(rows[0].args_summary["in"], "(3 chars)");
-        assert_eq!(rows[0].reason.as_deref(), Some("0 results"));
-        assert_eq!(rows[1].reason.as_deref(), Some("1 results"));
-        let all = format!("{rows:?}");
-        assert!(!all.contains("alarm") && !all.contains("4711"), "{all}");
     }
 
     #[test]
@@ -419,7 +285,7 @@ mod tests {
         let found = index::Found {
             hits: vec![
                 hit("file", Some("files.read({ref: \"r1\", from: 48210})")),
-                hit("memory", None),
+                hit("file", None),
             ],
             more: true,
             reranked: true,
