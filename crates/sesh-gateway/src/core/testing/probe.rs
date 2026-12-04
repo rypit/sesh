@@ -92,6 +92,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("added"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(add),
@@ -115,6 +116,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("removed"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(remove),
@@ -148,6 +150,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: false,
                 done: Words::new("sent"),
+                check: Some(crate::checked!(send_check)),
             }),
             surfaces: BOTH,
             run: crate::typed!(send),
@@ -162,6 +165,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: true,
                 confirms: true,
                 done: Words::new("marked"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(touch),
@@ -176,6 +180,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("added"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(later),
@@ -197,6 +202,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("pinned"),
+                check: None,
             }),
             surfaces: Surfaces {
                 tool: Some(ToolIn::ChatRun),
@@ -223,6 +229,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: false,
                 confirms: true,
                 done: Words::new("forgotten"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(forget),
@@ -237,6 +244,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: true,
                 confirms: true,
                 done: Words::new("marked"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(seen),
@@ -272,6 +280,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: true,
                 confirms: true,
                 done: Words::new("kept"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(note),
@@ -286,6 +295,7 @@ pub(crate) static PROBE: Feature = Feature {
                 repeat_safe: true,
                 confirms: true,
                 done: Words::new("removed"),
+                check: None,
             }),
             surfaces: BOTH,
             run: crate::typed!(unnote),
@@ -768,6 +778,32 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, R
             .execute("DELETE FROM probe_items WHERE text = $1", &[&args.text])
             .await?;
         Ok(Outcome::result(json!({"removed": n})))
+    })
+}
+
+/// The site `send` is never allowed to send to: refused by its check,
+/// before anyone is asked.
+pub(crate) const NEVER_SITE: &str = "never.example";
+
+/// `send`'s check: no item goes to [`NEVER_SITE`]. It tries to write,
+/// to show that a check's writes never last.
+fn send_check<'a>(cx: &'a mut Cx<'_>, args: Send) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        cx.rows
+            .execute(
+                "INSERT INTO probe_items (owner, text) VALUES ($1, 'written by a check')",
+                &[&cx.owner.as_str()],
+            )
+            .await?;
+        if url::Url::parse(&args.url)
+            .ok()
+            .is_some_and(|u| u.host_str() == Some(NEVER_SITE))
+        {
+            return Err(Refusal::Invalid(Words::new(
+                "That site never takes items; nothing was sent.",
+            )));
+        }
+        Ok(())
     })
 }
 

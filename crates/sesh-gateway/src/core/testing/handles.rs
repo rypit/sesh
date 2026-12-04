@@ -83,6 +83,13 @@ static KIT: Feature = Feature {
             run: crate::typed!(call),
         },
         Action {
+            id: "send",
+            about: Words::new("Sends to its service with each method and body."),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: crate::typed!(send),
+        },
+        Action {
             id: "later",
             about: Words::new("Runs its background purpose."),
             does: Does::Read,
@@ -138,6 +145,69 @@ fn call<'a>(cx: &'a mut Cx<'_>, args: PathQuery) -> BoxFuture<'a, Result<Outcome
             .outside
             .call("kit-service", &args.path, &[("q", &args.q)], Req::default())
             .await?;
+        Ok(Outcome::result(json!({"status": r.status})))
+    })
+}
+
+/// `send`'s arguments: how to send.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct How {
+    how: String,
+}
+
+fn send<'a>(cx: &'a mut Cx<'_>, args: How) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    use crate::core::outside::{Method, Part};
+    use crate::core::seams::secrets::SecretValue;
+    Box::pin(async move {
+        let pw = SecretValue::new("kit-pw".into());
+        let body = json!({"title": "x"});
+        let parts = [
+            Part::Text("title", "a bill"),
+            Part::File {
+                field: "document",
+                name: "bill.pdf",
+                mime: "application/pdf",
+                bytes: b"%PDF-1.4 kit",
+            },
+        ];
+        let bad = [Part::File {
+            field: "document",
+            name: "x",
+            mime: "not a type\n",
+            bytes: b"x",
+        }];
+        let req = match args.how.as_str() {
+            "put" => Req {
+                method: Some(Method::Put),
+                json: Some(&body),
+                basic: Some(("kit-user", &pw)),
+                ..Req::default()
+            },
+            "delete" => Req {
+                method: Some(Method::Delete),
+                ..Req::default()
+            },
+            "patch" => Req {
+                method: Some(Method::Patch),
+                json: Some(&body),
+                ..Req::default()
+            },
+            "post" => Req {
+                json: Some(&body),
+                ..Req::default()
+            },
+            "form" => Req {
+                form: Some(&parts),
+                ..Req::default()
+            },
+            "bad-form" => Req {
+                form: Some(&bad),
+                ..Req::default()
+            },
+            _ => Req::default(),
+        };
+        let r = cx.outside.call("kit-service", "/x", &[], req).await?;
         Ok(Outcome::result(json!({"status": r.status})))
     })
 }
@@ -698,6 +768,56 @@ async fn a_service_at_one_address_is_reached_there_by_path_with_its_query_encode
         .await
         .unwrap_err();
     assert_eq!(e.message, "kit-service could not be reached.");
+}
+
+#[tokio::test]
+async fn a_request_has_its_method_its_body_and_its_basic_login() {
+    // contract §4 (`cx.outside`: a request's method, a JSON or multipart
+    // body, basic authentication; a GET carries none of them)
+    let svc = super::fakes::FakeService::start(|_| (200, b"{}".to_vec())).await;
+    let w = world(REG, at(&svc.url)).await;
+    let send = |how: &str| {
+        let who = w.agent("a1", 1);
+        let k = w.kernel.clone();
+        let args = json!({"how": how});
+        async move { k.act(&who, "kit", "send", args).await }
+    };
+    for (how, method) in [
+        ("get", "GET"),
+        ("put", "PUT"),
+        ("delete", "DELETE"),
+        ("patch", "PATCH"),
+        ("post", "POST"),
+        ("form", "POST"),
+    ] {
+        send(how).await.unwrap();
+        assert_eq!(svc.last().method, method, "{how}");
+    }
+    let seen = svc.seen();
+    let [get, put, delete, patch, post, form] = &seen[..] else {
+        panic!("six requests")
+    };
+    assert!(get.body.is_empty() && get.basic.is_none() && get.content_type.is_none());
+    assert_eq!(put.json(), json!({"title": "x"}));
+    assert_eq!(
+        put.basic,
+        Some(("kit-user".to_string(), "kit-pw".to_string()))
+    );
+    assert!(delete.body.is_empty() && delete.basic.is_none());
+    assert_eq!(patch.json(), json!({"title": "x"}));
+    assert_eq!(post.json(), json!({"title": "x"}));
+    assert!(
+        form.content_type
+            .as_deref()
+            .is_some_and(|c| c.starts_with("multipart/form-data"))
+    );
+    let body = String::from_utf8_lossy(&form.body);
+    assert!(body.contains("name=\"title\"") && body.contains("a bill"));
+    assert!(body.contains("filename=\"bill.pdf\"") && body.contains("%PDF-1.4 kit"));
+    // A part whose type isn't one is refused unsent.
+    let e = send("bad-form").await.unwrap_err();
+    assert_eq!(e.status, 502);
+    assert_eq!(svc.seen().len(), 6);
 }
 
 #[test]

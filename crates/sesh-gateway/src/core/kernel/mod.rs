@@ -40,7 +40,7 @@ use super::asks::{self, Ask};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
 use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
 use super::data::{self, Pool, Scope};
-use super::declare::{Action, Ask as AskRule, Call, Carry, Change, Does, Feature, ToolIn};
+use super::declare::{Action, Ask as AskRule, Call, Carry, Change, Check, Does, Feature, ToolIn};
 use super::directory::Directory;
 use super::effects::{Notifier, Sessions};
 use super::input;
@@ -687,6 +687,10 @@ impl Kernel {
         }
         let mut note = None;
         if let (Actor::Agent { agent, run }, Does::Change(change)) = (actor, &a.does) {
+            if let Some(check) = change.check {
+                self.check(actor, &d.owner, f, check, &args, rec.as_ref())
+                    .await?;
+            }
             match self
                 .gate(agent, *run, &d.owner, f, a, change, &args, entry, rec)
                 .await?
@@ -1333,40 +1337,44 @@ impl Kernel {
                     };
                     let _ = self.write_rec(rec, outcome, false, summary).await;
                 }
-                Err(match why {
-                    Refusal::Invalid(w) => Failure {
-                        logged: Logged::Refused,
-                        reason: w.text(),
-                        refused: refused(400, w.text()),
-                    },
-                    Refusal::NotFound => Failure {
-                        logged: Logged::Refused,
-                        reason: "not found".into(),
-                        refused: refused(404, "not found"),
-                    },
-                    Refusal::Conflict(w) => Failure {
-                        logged: Logged::Refused,
-                        reason: w.text(),
-                        refused: refused(409, w.text()),
-                    },
-                    Refusal::Data(e) => Failure {
-                        logged: Logged::Failed,
-                        reason: e.to_string(),
-                        refused: refused(500, "the database failed; nothing was changed"),
-                    },
-                    Refusal::Unavailable(w) => Failure {
-                        logged: Logged::Failed,
-                        reason: w.text(),
-                        refused: refused(503, w.text()),
-                    },
-                    Refusal::Outside(w) => Failure {
-                        logged: Logged::Refused,
-                        reason: w.text(),
-                        refused: refused(502, w.text()),
-                    },
-                })
+                Err(failure(why))
             }
         }
+    }
+
+    /// A change's check (`Change::check`), for an agent's call before the
+    /// gate: in a transaction bound to the owner that is always rolled
+    /// back. Its refusal is audited and nobody is asked.
+    async fn check(
+        &self,
+        actor: &Actor,
+        owner: &Owner,
+        f: &'static Feature,
+        check: Check,
+        args: &Value,
+        rec: Option<&Rec>,
+    ) -> Result<(), Stop> {
+        let down = |_| stop(503, DB_DOWN, "database unavailable");
+        let mut conn = self.pool.conn().await.map_err(down)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(self, f, owner, actor, tx.rows(), self.now(), added);
+            if let Some(rec) = rec {
+                cx = cx.in_run(&rec.run);
+            }
+            check(&mut cx, args.clone()).await
+        };
+        let _ = tx.rollback().await;
+        r.map_err(|why| {
+            let fail = failure(why);
+            Stop::Audit {
+                outcome: fail.logged,
+                status: fail.refused.status,
+                message: fail.refused.message,
+                reason: format!("{CHECKED}{}", fail.reason),
+            }
+        })
     }
 
     /// `f` in a transaction bound to `owner`, committed if it succeeds.
@@ -1920,6 +1928,47 @@ struct Failure {
     logged: Logged,
     reason: String,
     refused: Refused,
+}
+
+/// How a check's refusal's audit row begins: nobody was asked and
+/// nothing ran.
+pub(crate) const CHECKED: &str = "refused before anyone was asked: ";
+
+/// A handler's or a check's refusal, as the caller and the audit log
+/// have it.
+fn failure(why: Refusal) -> Failure {
+    match why {
+        Refusal::Invalid(w) => Failure {
+            logged: Logged::Refused,
+            reason: w.text(),
+            refused: refused(400, w.text()),
+        },
+        Refusal::NotFound => Failure {
+            logged: Logged::Refused,
+            reason: "not found".into(),
+            refused: refused(404, "not found"),
+        },
+        Refusal::Conflict(w) => Failure {
+            logged: Logged::Refused,
+            reason: w.text(),
+            refused: refused(409, w.text()),
+        },
+        Refusal::Data(e) => Failure {
+            logged: Logged::Failed,
+            reason: e.to_string(),
+            refused: refused(500, "the database failed; nothing was changed"),
+        },
+        Refusal::Unavailable(w) => Failure {
+            logged: Logged::Failed,
+            reason: w.text(),
+            refused: refused(503, w.text()),
+        },
+        Refusal::Outside(w) => Failure {
+            logged: Logged::Refused,
+            reason: w.text(),
+            refused: refused(502, w.text()),
+        },
+    }
 }
 
 /// Step 3's check of the arguments: against the schema derived from the

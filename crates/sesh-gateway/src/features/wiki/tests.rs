@@ -3,7 +3,7 @@
 //! its seam. Each test names the ledger lines it checks.
 
 use super::WIKI;
-use super::client::{self, article_path, page, results, strip_tags};
+use super::client::{self, article_path, page, results};
 use crate::core::declare::{Does, Feature, ToolIn};
 use crate::core::kernel::Refused;
 use crate::core::testing::fakes::{Asked, FakeService};
@@ -167,18 +167,6 @@ async fn an_article_path_cannot_leave_the_librarys_content() {
         article_path("wiki/A/Ray").as_deref(),
         Some("/content/wiki/A/Ray")
     );
-}
-
-#[test]
-fn strip_tags_is_safe_on_any_utf8() {
-    // L-UNT-062 (safely on any UTF-8)
-    let html = "<p>caf\u{e9}</p><style>p{content:\"\u{e9}\u{2603}\u{1f600}\"}</style>\
-                <SCRIPT>let s='\u{130}\u{e9}';</SCRIPT>\u{130}stanbul <b>\u{2603}</b>";
-    assert_eq!(strip_tags(html), "caf\u{e9} \u{130}stanbul \u{2603}");
-    // Unclosed blocks and stray brackets never panic.
-    assert_eq!(strip_tags("a<style>\u{e9}\u{e9}"), "a");
-    assert_eq!(strip_tags("\u{e9}<script\u{e9}"), "\u{e9}");
-    assert_eq!(strip_tags("<\u{e9}>x"), "x");
 }
 
 #[test]

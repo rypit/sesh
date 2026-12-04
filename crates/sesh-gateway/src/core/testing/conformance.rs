@@ -733,7 +733,21 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                     })
                 };
                 let done = of("allowed") || of("refused") || of("failed");
-                if !(of("attempted") && done) {
+                // An agent's call its check refused before the gate ran
+                // nothing: its one row says so (`Change::check`).
+                let checked = s == "tool"
+                    && matches!(&a.does, Does::Change(c) if c.check.is_some())
+                    && rows.iter().any(|r| {
+                        r["feature"] == f.id
+                            && r["action"] == a.id
+                            && r["actor"] == kind
+                            && r["owner"] == "ana"
+                            && r["outcome"] == "refused"
+                            && r["reason"]
+                                .as_str()
+                                .is_some_and(|x| x.starts_with(crate::core::kernel::CHECKED))
+                    });
+                if !(of("attempted") && done) && !checked {
                     problems.push(format!(
                         "{}.{} on {s}: no intent and outcome rows",
                         f.id, a.id
@@ -867,12 +881,16 @@ fn id_args(schema: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `args` with each id the seed named in place of the sample's.
+/// `args` with each id the seed named in place of the sample's: a number
+/// where the sample has one (an outside service's id), else a string.
 fn with_ids(mut args: Value, ids: &Ids) -> Value {
     if let Some(o) = args.as_object_mut() {
         for (k, id) in ids {
-            if o.contains_key(*k) {
-                o.insert(k.to_string(), json!(id));
+            if let Some(v) = o.get_mut(*k) {
+                *v = match id.parse::<i64>() {
+                    Ok(n) if v.is_number() => json!(n),
+                    _ => json!(id),
+                };
             }
         }
     }
@@ -1294,6 +1312,7 @@ mod tests {
                     repeat_safe: false,
                     confirms: true,
                     done: Words::new("kept"),
+                    check: None,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -1498,6 +1517,7 @@ mod tests {
                     repeat_safe: false,
                     confirms: true,
                     done: Words::new("dropped"),
+                    check: None,
                 }),
                 surfaces: BY_ID,
                 run: crate::typed!(drop_kept),

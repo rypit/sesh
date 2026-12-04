@@ -44,6 +44,7 @@ const fn change(repeat_safe: bool, done: &'static str) -> Does {
         repeat_safe,
         confirms: true,
         done: Words::new(done),
+        check: None,
     })
 }
 

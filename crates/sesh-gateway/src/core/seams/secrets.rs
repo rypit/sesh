@@ -263,6 +263,117 @@ impl SecretStore for Infisical {
     }
 }
 
+/// The install's credentials `sesh up` gives in the gateway's
+/// environment, in front of the store (specs/037; constitution III): a
+/// service's admin password that `sesh init` generated and the service
+/// itself is set up with, which the feature that reaches the service
+/// declares as `Whose::Install`. `SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD`
+/// is read as the store's `NEWS__ADMIN_PASSWORD`. Only an install's key
+/// (`FEATURE__NAME`, nothing after) is taken; a person's is never given
+/// here. Only the core reads them, through `cx.secrets`, as from the
+/// store.
+pub struct Given {
+    given: std::collections::HashMap<String, SecretValue>,
+    store: std::sync::Arc<dyn SecretStore>,
+}
+
+/// The environment's prefix for a given credential.
+pub const GIVEN_PREFIX: &str = "SESH_CREDENTIAL_";
+
+/// Whether `key` is an install's credential's: `FEATURE__NAME`.
+fn install_key(key: &str) -> bool {
+    key.matches("__").count() == 1
+        && key
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && key.starts_with(|c: char| c.is_ascii_uppercase())
+        && !key.ends_with('_')
+}
+
+impl Given {
+    /// `store`, with each of `vars` named `SESH_CREDENTIAL_<KEY>` (an
+    /// install's key, and a value that isn't empty) in front of it.
+    pub fn new(
+        store: std::sync::Arc<dyn SecretStore>,
+        vars: impl IntoIterator<Item = (String, String)>,
+    ) -> Given {
+        let given = vars
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.strip_prefix(GIVEN_PREFIX)?;
+                (install_key(key) && !v.is_empty()).then(|| (key.to_string(), SecretValue::new(v)))
+            })
+            .collect();
+        Given { given, store }
+    }
+
+    /// `store`, with the gateway's environment's given credentials.
+    pub fn from_env(store: std::sync::Arc<dyn SecretStore>) -> Given {
+        Given::new(store, std::env::vars())
+    }
+}
+
+impl SecretStore for Given {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>> {
+        match self.given.get(key) {
+            Some(v) => {
+                let v = v.clone();
+                Box::pin(async move { Ok(Some(v)) })
+            }
+            None => self.store.get(key),
+        }
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), StoreDown>> {
+        self.store.put(key, value)
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreDown>> {
+        self.store.delete(key)
+    }
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        self.store.check()
+    }
+}
+
+#[cfg(test)]
+mod given_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_installs_credential_given_by_sesh_up_is_read_before_the_store() {
+        // L-SEC-031 (the install's half: `sesh up` gives a service's admin
+        // password by its credential's key; a person's key is never taken)
+        let g = Given::new(
+            std::sync::Arc::new(NoStore),
+            [
+                ("SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD", "pw-1"),
+                ("SESH_CREDENTIAL_NEWS__TOKEN__PABC", "a person's"),
+                ("SESH_CREDENTIAL_DOCS__EMPTY", ""),
+                ("SESH_CREDENTIAL_news__lower", "x"),
+                ("NEWS__OTHER", "not given"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string())),
+        );
+        let get = |k: &'static str| {
+            let g = &g;
+            async move { g.get(k).await.unwrap().map(|v| v.expose().to_string()) }
+        };
+        assert_eq!(get("NEWS__ADMIN_PASSWORD").await.as_deref(), Some("pw-1"));
+        for none in [
+            "NEWS__TOKEN__PABC",
+            "DOCS__EMPTY",
+            "news__lower",
+            "NEWS__OTHER",
+        ] {
+            assert_eq!(get(none).await, None, "{none}");
+        }
+        assert!(format!("{:?}", g.get("NEWS__ADMIN_PASSWORD").await).contains("(…)"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! L-SEC-002: the seam reads, creates and replaces; a refused login

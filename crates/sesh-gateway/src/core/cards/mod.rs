@@ -584,6 +584,7 @@ static SAMPLE_CHANGE: super::declare::Change = super::declare::Change {
     repeat_safe: false,
     confirms: true,
     done: Words::new("sent"),
+    check: None,
 };
 
 static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {

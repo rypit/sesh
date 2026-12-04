@@ -212,7 +212,17 @@ pub struct Change {
     pub confirms: bool,
     /// The word an approved run's outcome uses: `"added"`.
     pub done: Words,
+    /// What an agent's call is checked against before the gate, so that
+    /// a call that could never run is refused before anyone is asked
+    /// (L-APR-057): `checked!(check_add)`. Read-only: it writes nothing
+    /// and is rolled back. The handler checks again when it runs.
+    pub check: Option<Check>,
 }
+
+/// A change's check, its arguments erased: made by
+/// [`checked!`](crate::checked) from one typed function, of the same
+/// arguments' type as the handler.
+pub type Check = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// Whether an agent's call of a change asks the person.
 pub enum Ask {
@@ -609,6 +619,7 @@ mod tests {
                     repeat_safe: false,
                     confirms: true,
                     done: Words::new("added"),
+                    check: None,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),

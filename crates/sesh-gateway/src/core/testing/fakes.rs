@@ -334,11 +334,17 @@ pub(crate) struct FakeService {
 /// One request a [`FakeService`] was sent.
 #[derive(Clone, Debug)]
 pub(crate) struct Asked {
+    pub method: String,
     pub path: String,
     /// The query's pairs, decoded, in order.
     pub query: Vec<(String, String)>,
     /// What it said it was (its User-Agent).
     pub agent: Option<String>,
+    /// Its basic authentication: user name and password.
+    pub basic: Option<(String, String)>,
+    /// Its `Content-Type`.
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
 }
 
 impl Asked {
@@ -349,16 +355,30 @@ impl Asked {
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
+
+    /// The body as JSON (`Null` when it isn't).
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+
+    /// The user name it authenticated as, if any.
+    pub fn user(&self) -> Option<&str> {
+        self.basic.as_ref().map(|(u, _)| u.as_str())
+    }
 }
 
 /// What a fake service answers: a status and a body.
-pub(crate) type Answer = fn(&Asked) -> (u16, Vec<u8>);
+pub(crate) type Answer = std::sync::Arc<dyn Fn(&Asked) -> (u16, Vec<u8>) + Send + Sync>;
 
 impl FakeService {
     /// Starts one on a free loopback port.
-    pub async fn start(answer: Answer) -> std::sync::Arc<FakeService> {
+    pub async fn start(
+        answer: impl Fn(&Asked) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    ) -> std::sync::Arc<FakeService> {
         use axum::extract::State;
-        use axum::http::{HeaderMap, StatusCode, Uri};
+        use axum::http::{HeaderMap, Method, StatusCode, Uri};
+        use base64::Engine;
+        let answer: Answer = std::sync::Arc::new(answer);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let svc = std::sync::Arc::new(FakeService {
             url: format!("http://{}", l.local_addr().unwrap()),
@@ -367,10 +387,25 @@ impl FakeService {
         type Shared = (std::sync::Arc<FakeService>, Answer);
         async fn serve(
             State((svc, answer)): State<Shared>,
+            method: Method,
             uri: Uri,
             h: HeaderMap,
+            body: axum::body::Bytes,
         ) -> (StatusCode, Vec<u8>) {
+            let header = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+            let basic = header("authorization")
+                .and_then(|v| v.strip_prefix("Basic ").map(str::to_string))
+                .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+                .and_then(|d| String::from_utf8(d).ok())
+                .and_then(|d| {
+                    d.split_once(':')
+                        .map(|(u, p)| (u.to_string(), p.to_string()))
+                });
             let asked = Asked {
+                method: method.to_string(),
+                basic,
+                content_type: header("content-type"),
+                body: body.to_vec(),
                 path: uri.path().to_string(),
                 query: url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
                     .into_owned()

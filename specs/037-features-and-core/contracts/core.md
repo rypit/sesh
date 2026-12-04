@@ -35,6 +35,7 @@ gw/
     channel.rs       cx.model: declared purposes on the model channel, one audit row a call
     deferred.rs      deferred work and the supervisor (§10)
     shown.rs         a show action's summary (§7)
+    text.rs          outside markup made plain text (strip_tags, cut): two features read markup
     commands.rs      the operator's generic surface (§11)
     seams/           secrets (Infisical), model (the router), ntfy, webui (Open WebUI as the owner),
                      runtime (the agents' runtimes), executor, keys; db is data.rs
@@ -145,6 +146,7 @@ pub struct Change {
     pub repeat_safe: bool,
     pub confirms: bool,                // its reply shows it took effect
     pub done: Words,                   // "added"
+    pub check: Option<Check>,          // checked!(f): before the gate, read-only
 }
 
 pub struct Prompt {
@@ -172,6 +174,16 @@ arguments alone, and the kernel calls it only for an agent's call.
 a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
 `Exact`; a source is an argument, a URL argument's host, or a bare host
 argument. There is no address kind (d29).
+
+A change's `check` (`checked!(f)`, `f` taking the handler's arguments'
+type and returning `Result<(), Refusal>`) is run for an agent's call
+before the gate, in a transaction of the owner's that is always rolled
+back: a call that could never run (a bad address, a duplicate, a
+bound reached) is refused before anyone is asked, audited with one row
+whose reason begins "refused before anyone was asked" and no attempt
+(L-APR-057). A person's and the operator's calls are not checked first;
+the handler checks again when it runs, as it does for an approved
+call. `news.add` is the first.
 
 A `Change` cannot be declared without its scope, its ask and whether
 it confirms. That replaces `effects()`, `policies()`, `CONFIRMS`,
@@ -223,7 +235,9 @@ order:
    `repeated` and no attempt. In a goal's run, a change an earlier run
    of the goal made is answered "already done" the same way (§6).
 4. **Gate**, only when the actor is an agent and the action is a
-   change (d5) that asks for these arguments: an earlier identical ask
+   change (d5), after its `check` if it declares one (a refusal there is
+   audited and nobody is asked), and only if it asks for these
+   arguments: an earlier identical ask
    (still waiting, running, or its outcome collected once), then the
    owner's standing rules (deny, then the most specific allow; asks if
    they can't be read), then a new ask, within the agent's limits. The
@@ -311,10 +325,18 @@ A handler emits effects by returning them in its `Outcome`; there is no
   alone. Where a value is kept is the core's rule
   (`credentials::store_key`: `FEATURE__NAME`, `__P<digest of owner>`,
   `__S<digest of owner and host>`). A value is a `SecretValue`: no
-  `Display`, its debug form shows nothing.
-- `cx.outside.call(component, path, query, Req)`: a GET of `path` (from
-  `/`, under the service's address and its path) on a service declared
-  `At`, the query's values encoded by the core so none becomes another
+  `Display`, its debug form shows nothing. An install's credential that
+  `sesh up` generates for a service it sets up (Miniflux's and
+  Paperless's admin passwords) is given in the gateway's environment
+  as `SESH_CREDENTIAL_<FEATURE>__<NAME>` and read, through the same
+  seam, before the store (`seams::secrets::Given`); only an install's
+  key is taken there, never a person's.
+- `cx.outside.call(component, path, query, Req)`: a request for `path`
+  (from `/`, under the service's address and its path) on a service
+  declared `At`: a GET, a POST when `Req` carries a JSON body or a
+  multipart form (`Part::Text`, `Part::File`), or `Req::method`'s
+  (`Put`, `Patch`, `Delete`), with a bearer token, a key header or basic
+  authentication from a `SecretValue`; the query's values encoded by the core so none becomes another
   parameter; a path with a dot segment (literal or encoded), a query, a
   fragment or a backslash is refused unsent. `cx.outside.get(url, Req)`
   / `send`: an `At` service's exact origin, or, for `Public`, any host
@@ -807,9 +829,10 @@ owner-scoped tables under the policy and granted to
 - **feature**: a feature's own rules, with its outside service faked
   at its seam, in `features/<id>/tests.rs` on the same world
   (`w.card`, `w.draw`, `w.press` drive a card as the person;
-  `testing::fakes::FakeService` is a service on loopback that answers by
-  path and query and keeps each request, put at the component's address
-  through `Settings::outside`). Memory's is the first; `web`, `wiki`,
+  `testing::fakes::FakeService` is a service on loopback that answers
+  each request (method, path, query, basic login, body) from a closure,
+  which may keep state, and keeps each request, put at the component's
+  address through `Settings::outside`). Memory's is the first; `web`, `wiki`,
   `weather` and `places` are the first with an outside service.
 - **stack**, **eval**: as the ledger assigns.
 

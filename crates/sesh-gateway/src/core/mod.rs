@@ -36,3 +36,4 @@ pub mod shown;
 pub mod tables;
 #[cfg(test)]
 pub(crate) mod testing;
+pub mod text;

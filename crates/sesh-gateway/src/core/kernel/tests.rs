@@ -564,6 +564,59 @@ async fn an_agents_change_that_asks_changes_nothing_until_the_person_says_yes() 
 }
 
 #[tokio::test]
+async fn a_change_whose_check_refuses_is_refused_before_anyone_is_asked() {
+    // L-APR-057's kernel half (`Change::check`: an agent's call is checked
+    // before the gate; a refusal is audited, nobody is asked, nothing a
+    // check wrote lasts; a person or the operator is not checked first)
+    use crate::core::testing::probe::NEVER_SITE;
+    let w = w().await;
+    let a1 = w.agent("a1", 3);
+    let before = w.db.audit_rows().await.len();
+    let never = json!({"url": format!("https://{NEVER_SITE}/x"), "text": "t"});
+    let e = w
+        .kernel
+        .act(&a1, "probe", "send", never.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (400, "That site never takes items; nothing was sent.")
+    );
+    assert!(w.channel.all().is_empty(), "nobody was asked");
+    assert!(
+        items(&w).await.is_empty(),
+        "the check's write was rolled back"
+    );
+    let rows = w.db.audit_rows().await;
+    assert_eq!(rows.len(), before + 1, "one row, and no attempt");
+    assert_eq!(rows[before]["outcome"], "refused");
+    assert_eq!(
+        rows[before]["reason"],
+        "refused before anyone was asked: That site never takes items; nothing was sent."
+    );
+    let n = w.db.admin_rows("SELECT count(*) AS n FROM asks").await[0].get::<_, i64>("n");
+    assert_eq!(n, 0);
+    // A call its check passes asks as before.
+    let o = w
+        .kernel
+        .act(
+            &a1,
+            "probe",
+            "send",
+            json!({"url": "https://fine.example/x", "text": "t"}),
+        )
+        .await
+        .unwrap();
+    ask_of(&o);
+    assert!(items(&w).await.is_empty(), "nothing before the yes");
+    // The operator acts without the gate, and without the check: the
+    // handler is theirs to refuse.
+    let op = w.operator("ana").await;
+    w.kernel.act(&op, "probe", "send", never).await.unwrap();
+    assert_eq!(items(&w).await, [pair("ana", "t")]);
+}
+
+#[tokio::test]
 async fn an_asks_secret_reaches_only_the_approval_channel() {
     // L-APR-034, L-SEC-043
     let w = w().await;

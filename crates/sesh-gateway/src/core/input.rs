@@ -161,6 +161,33 @@ pub fn args_for<T: Args>(_: TypedFn<T>, args: Value) -> Result<T, Refusal> {
     })
 }
 
+/// A typed check, as a feature writes it (`Change::check`).
+pub type TypedCheck<T> = for<'a, 'c> fn(&'a mut Cx<'c>, T) -> BoxFuture<'a, Result<(), Refusal>>;
+
+/// A typed check's arguments, deserialised (the kernel has checked them).
+pub fn check_args_for<T: Args>(_: TypedCheck<T>, args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|_| {
+        Refusal::Invalid(crate::core::declare::Words::new(
+            "The arguments don't fit this action.",
+        ))
+    })
+}
+
+/// A change's check as the declaration holds it, from a typed function:
+/// `check: Some(checked!(check_add))`.
+#[macro_export]
+macro_rules! checked {
+    ($f:path) => {{
+        let check: $crate::core::declare::Check =
+            |cx, args| match $crate::core::input::check_args_for($f, args) {
+                Ok(a) => $f(cx, a),
+                Err(r) => Box::pin(async move { Err(r) }),
+            };
+        check
+    }};
+}
+pub use crate::checked;
+
 /// A typed handler as the declaration holds it: its schema, the check
 /// that arguments fit its type, and the handler behind every surface,
 /// all from the one function, so they cannot disagree.

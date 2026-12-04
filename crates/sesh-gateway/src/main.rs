@@ -30,6 +30,9 @@
 //! - `SESH_INFISICAL_URL`, `SESH_INFISICAL_CLIENT_ID`,
 //!   `SESH_INFISICAL_CLIENT_SECRET`, `SESH_INFISICAL_PROJECT_ID`: the
 //!   secret store (any unset: no credential is set)
+//! - `SESH_CREDENTIAL_<FEATURE>__<NAME>`: an install's credential that
+//!   `sesh up` gives (a service's admin password), read as the store's
+//!   `<FEATURE>__<NAME>` (`core::seams::secrets::Given`)
 //! - `SESH_GATEWAY_ADMIN_TOKEN`: the operator's token
 //! - `SESH_WEBUI_JWT_SECRET`: what Open WebUI signs its user header with
 //!   (unset: every chat is refused)
@@ -58,7 +61,7 @@ use sesh_gateway::core::seams::keys::Keys;
 use sesh_gateway::core::seams::model::Channel;
 use sesh_gateway::core::seams::ntfy::Ntfy;
 use sesh_gateway::core::seams::runtime::Runtimes;
-use sesh_gateway::core::seams::secrets::{Infisical, NoStore, SecretStore, SecretValue};
+use sesh_gateway::core::seams::secrets::{Given, Infisical, NoStore, SecretStore, SecretValue};
 use sesh_gateway::core::seams::webui::Webui;
 use sesh_gateway::core::tables;
 use sesh_gateway::features;
@@ -219,7 +222,7 @@ async fn main() -> anyhow::Result<()> {
             clock,
         )
         .with_seams(Seams {
-            secrets: secret_store(),
+            secrets: Arc::new(Given::from_env(secret_store())),
             model: Arc::new(Channel::new(&s.channel, env("SESH_CHANNEL_KEY"))),
         }),
     );

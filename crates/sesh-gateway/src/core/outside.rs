@@ -107,6 +107,23 @@ fn public_v4(ip: Ipv4Addr) -> bool {
         || o[0] >= 240)
 }
 
+/// The addresses `u`'s host is: itself when it is an address, else what
+/// it resolves to; none when it has no host or resolves to none. With
+/// [`public`], a feature checks an address it hands to a service that
+/// fetches it (a feed's), which the gateway itself never fetches.
+pub async fn addresses(u: &url::Url) -> Vec<IpAddr> {
+    let port = u.port_or_known_default().unwrap_or(80);
+    match u.host() {
+        Some(url::Host::Ipv4(ip)) => vec![ip.into()],
+        Some(url::Host::Ipv6(ip)) => vec![ip.into()],
+        Some(url::Host::Domain(d)) => tokio::net::lookup_host((d, port))
+            .await
+            .map(|a| a.map(|s| s.ip()).collect())
+            .unwrap_or_default(),
+        None => vec![],
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The handle
 
@@ -134,15 +151,56 @@ impl Reply {
     }
 }
 
+/// A request's method. With none given, a request is a GET, or a POST
+/// when it carries a body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// One part of a multipart form.
+pub enum Part<'b> {
+    /// A text field.
+    Text(&'b str, &'b str),
+    /// A file: its field, its name, its type and its bytes.
+    File {
+        field: &'b str,
+        name: &'b str,
+        mime: &'b str,
+        bytes: &'b [u8],
+    },
+}
+
 /// What a request carries besides its address.
 #[derive(Default)]
 pub struct Req<'b> {
-    /// A JSON body (then the request is a POST).
+    /// Its method: see [`Method`].
+    pub method: Option<Method>,
+    /// A JSON body.
     pub json: Option<&'b Value>,
+    /// A multipart form's parts (in place of a JSON body).
+    pub form: Option<&'b [Part<'b>]>,
     /// The feature's own credential, as a bearer token.
     pub bearer: Option<&'b SecretValue>,
     /// A credential in a header the service names.
     pub key_header: Option<(&'static str, &'b SecretValue)>,
+    /// A user name and its password, as HTTP basic authentication.
+    pub basic: Option<(&'b str, &'b SecretValue)>,
+}
+
+impl Req<'_> {
+    /// The method it is sent with.
+    pub fn method(&self) -> Method {
+        match self.method {
+            Some(m) => m,
+            None if self.json.is_some() || self.form.is_some() => Method::Post,
+            None => Method::Get,
+        }
+    }
 }
 
 /// A feature's HTTP client: only its declared hosts.
@@ -159,6 +217,7 @@ const REFUSED_PATH: Words =
     Words::new("That path is not one this feature may ask for; nothing was sent.");
 const NOT_PUBLIC: Words =
     Words::new("That address is on a home or private network; nothing was sent.");
+const BAD_PART: Words = Words::new("A file's type is not one that can be sent; nothing was sent.");
 const TOO_LARGE: &str = "The reply from {} was larger than {} bytes; none of it was used.";
 const UNREACHABLE: &str = "{} could not be reached.";
 const BROKEN: &str = "{} sent a reply that could not be read.";
@@ -332,15 +391,45 @@ impl<'a> Http<'a> {
         let client = builder
             .build()
             .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?;
-        let mut rb = match req.json {
-            Some(body) => client.post(u).json(body),
-            None => client.get(u),
+        let method = match req.method() {
+            Method::Get => reqwest::Method::GET,
+            Method::Post => reqwest::Method::POST,
+            Method::Put => reqwest::Method::PUT,
+            Method::Patch => reqwest::Method::PATCH,
+            Method::Delete => reqwest::Method::DELETE,
         };
+        let mut rb = client.request(method, u);
+        if let Some(body) = req.json {
+            rb = rb.json(body);
+        } else if let Some(parts) = req.form {
+            let mut form = reqwest::multipart::Form::new();
+            for p in parts {
+                form = match p {
+                    Part::Text(k, v) => form.text(k.to_string(), v.to_string()),
+                    Part::File {
+                        field,
+                        name,
+                        mime,
+                        bytes,
+                    } => {
+                        let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+                            .file_name(name.to_string())
+                            .mime_str(mime)
+                            .map_err(|_| Refusal::Outside(BAD_PART))?;
+                        form.part(field.to_string(), part)
+                    }
+                };
+            }
+            rb = rb.multipart(form);
+        }
         if let Some(t) = req.bearer {
             rb = rb.bearer_auth(t.expose());
         }
         if let Some((h, v)) = req.key_header {
             rb = rb.header(h, v.expose());
+        }
+        if let Some((user, password)) = req.basic {
+            rb = rb.basic_auth(user, Some(password.expose()));
         }
         let resp = rb
             .send()

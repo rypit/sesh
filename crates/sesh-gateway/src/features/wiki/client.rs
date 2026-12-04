@@ -8,6 +8,7 @@
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside, Words};
 use crate::core::outside::Req;
+use crate::core::text::{strip_tags, unescape};
 use serde_json::{Value, json};
 
 /// kiwix-serve, on the gateway's `search` network unless the operator
@@ -84,14 +85,6 @@ fn tag<'a>(block: &'a str, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
-fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-}
-
 /// kiwix-serve's OpenSearch XML (`<item><title/><link/><description/>`)
 /// as results: title, the article's path, and the snippet as text.
 pub fn results(xml: &str, limit: usize) -> Value {
@@ -109,59 +102,6 @@ pub fn results(xml: &str, limit: usize) -> Value {
             })
             .collect(),
     )
-}
-
-/// Whether `b` starts with the ASCII `pat`, ignoring ASCII case.
-fn starts_with_ci(b: &[u8], pat: &str) -> bool {
-    b.get(..pat.len())
-        .is_some_and(|h| h.eq_ignore_ascii_case(pat.as_bytes()))
-}
-
-/// Text without tags, `<script>` and `<style>` blocks, its whitespace
-/// made single. Safe on any UTF-8: tag names are matched as ASCII bytes,
-/// and text is only sliced at char boundaries.
-pub fn strip_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    let mut skip_until: Option<&str> = None;
-    let bytes = html.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(end) = skip_until {
-            if starts_with_ci(&bytes[i..], end) {
-                i += end.len();
-                skip_until = None;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if starts_with_ci(&bytes[i..], "<script") {
-            skip_until = Some("</script>");
-            continue;
-        }
-        if starts_with_ci(&bytes[i..], "<style") {
-            skip_until = Some("</style>");
-            continue;
-        }
-        // `i` is on a char boundary here (skipping ends after an ASCII
-        // pattern); if it ever weren't, stop rather than panic.
-        let Some(c) = html.get(i..).and_then(|r| r.chars().next()) else {
-            break;
-        };
-        match c {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                out.push(' ');
-            }
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-        i += c.len_utf8();
-    }
-    let text = unescape(&out);
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// An article's HTML as title and text, the text at most `cap` bytes and
