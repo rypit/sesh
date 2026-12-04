@@ -646,6 +646,10 @@ pub(crate) fn google_docs_stack() {
         String::from_utf8_lossy(&up.stderr)
     );
 
+    // ana's Open WebUI account, for the chats with anachat (specs/035).
+    // It runs `sesh up` again, so before any MCP session is opened.
+    stack.chat_user("ana", &env);
+
     let mut anabot = Mcp::connect(&stack.token("anabot")).expect("anabot connects");
     let mut benbot = Mcp::connect(&stack.token("benbot")).expect("benbot connects");
     let mut house = Mcp::connect(&stack.token("house")).expect("house connects");
@@ -1020,7 +1024,6 @@ pub(crate) fn google_docs_stack() {
         out.contains("works only in a chat with the person"),
         "{out}"
     );
-    stack.chat_user("ana", &env);
     let ana_id = stack.webui_id("ana");
     let shown = relay_stream(
         &stack,
