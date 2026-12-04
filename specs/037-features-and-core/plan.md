@@ -4,9 +4,11 @@
 
 ## Summary
 
-The gateway's code becomes two parts: a core (the kernel, the
-scheduler, the chat relay, the ports, the shared seams) and features
-(one folder and one declaration each). The work is a long move with no
+The gateway's code becomes two parts: a core and features (one folder
+and one declaration each). The core is exactly the things a feature
+declares into (the kernel and runs, with the scheduler and the chat
+relay; the card model; the index; file references; hooks and deferred
+work) and the ports and shared seams. The work is a long move with no
 change in behaviour, so it lands behind a guard: a layer test that
 lists today's violations and only lets the list shrink.
 
@@ -14,15 +16,23 @@ Seven parts, in this order. Only **A** is planned to the file level.
 
 - **A** the vocabulary, the folder layout and the layer test. No code
   moves.
-- **B** the kernel's entry point for actions, with the agent's call
-  path on it. No feature moves.
+- **B** the kernel's entry point for actions and the declaration, with
+  the agent's call path on it. No feature moves.
 - **C** memory moves, as the proof of the shape: one folder, one
-  declaration, its three surfaces on one handler each, its hooks.
+  declaration, its three surfaces on one handler each. With it come
+  the parts of the core it declares into: the card model, the index
+  and the generic client for commands.
 - **D** the hooks, each replacing its private routes.
-- **E** the scheduler becomes the core's; `schedule` and `task` hand it
-  work.
-- **F** the other features move, one per pull request.
+- **E** runs become the core's, with their record and the scheduler;
+  long tasks become goals, and `schedule` and `goal` are ordinary
+  features.
+- **F** the other features move, one per pull request. File references
+  become the core's before the first feature that issues one moves.
 - **G** `search` and `geo` become four features.
+
+From part B on, each table that lists features is derived from the
+declarations as its features move, and goes when the last one has
+(spec FR-009).
 
 The open questions in [spec.md](spec.md) are decided before the part
 that needs them: 1 and 2 before C, 3 and 4 before D, the names before
@@ -38,7 +48,7 @@ G.
 
 **Testing**: `make check` for every part; the stack tests one at a time for each moved feature (`memory_stack` for part C); CI is the final check.
 
-**Constraints**: no behaviour change except the tool names of part G; one feature per pull request; the gateway stays one crate until its modules are acyclic.
+**Constraints**: no behaviour change except names (the `goal` tools of part E, the four features of part G, a command named for its feature); one feature per pull request; the gateway stays one crate until its modules are acyclic.
 
 ## Constitution Check
 
@@ -48,12 +58,12 @@ G.
 - **II (one way out)**: unchanged. Tools stay exactly what the Code Mode MCP exposes; outbound requests become the kernel's.
 - **III (agents never see secrets)**: strengthened. Only the kernel reads the secret store; a feature gets a narrowed handle.
 - **IV (per-user isolation)**: strengthened. The kernel derives the owner for every action from every surface, not only for agent calls.
-- **V (side effects need approval)**: unchanged for agents. The person's own action on a card needs no approval, as on today's cards and pages; it is always audited first.
-- **VI (agent content never trusted)**: unchanged. A before-a-turn hook's text is untrusted by contract; effects are never authored by the agent.
+- **V (side effects need approval)**: unchanged for agents. A gate applies only to an agent's change. A card's button is the person's answer to an ask or the person acting; when the person acts no gate applies, as on today's cards and pages, and the audit always does.
+- **VI (agent content never trusted)**: unchanged. A before-a-turn hook's text is untrusted by contract; effects are never authored by the agent. When a table of words is derived, a word on a card or an approval stays fixed text by type.
 - **VII (local-first)**: unchanged. No new outside reach; part G renames the reach to four services that exist today.
 - **VIII (adopt before build)**: unchanged rule, new placement. Still one module per component; the component map's entry for SearXNG, Kiwix, Open-Meteo and Nominatim becomes four.
 - **IX (swappable inference)**: unchanged. The model channel stays the gateway's only way to a model, and becomes the kernel's.
-- **X (every guarantee is executable)**: the layer test is added first. Every check that names a module follows it when it moves; none is removed.
+- **X (every guarantee is executable)**: the layer test is added first. Every check that names a module follows it when it moves. A completeness check on a hand-written table gives way only to the type that derives the table.
 
 The constitution's wording ("every feature goes through specify…",
 "`specs/NNN-feature/`") changes to "spec" as a PATCH amendment, in the
@@ -81,21 +91,28 @@ Names below the two top folders are proposed.
 core/
 ├── kernel/      # actions, actors, the gate, audit, approvals, rules,
 │                # secrets, outbound requests, the model channel,
-│                # effects and notices, the hook list
-├── scheduler/   # starts runs and pieces, records their steps
-├── relay/       # a person's message: turns, the reply, its cards
+│                # effects and notices
+├── runs/        # a run, its record, its end states, waiting on a
+│                # person, posting a result
+├── scheduler/   # starts the runs no message starts
+├── relay/       # starts a run from a person's message; the reply
+├── cards/       # the card model, grants, delivery
+├── index/       # everything a person has that can be found
+├── refs/        # file references: ids, owner and agent, expiry
+├── hooks/       # the closed list; deferred work and its supervisor
 ├── ports/       # the addresses the gateway listens on
 └── seams/       # Postgres, Infisical, ntfy, the model router,
                  # Open WebUI, the executor
 features/
 ├── mod.rs       # the registry: one line a feature
 ├── memory/      # first to move
+├── library/     # the tools and commands that search the index
 ├── files/
 ├── docs/        # with its seam to Paperless
 ├── feeds/       # with its seam to Miniflux
 ├── browser/     # with its seam to the browser (CDP)
 ├── schedule/
-├── task/
+├── goal/        # today's `task`
 ├── web/ wiki/ weather/ places/   # names open; a seam each
 └── testgate/    # test stacks only
 ```
@@ -105,38 +122,59 @@ Where today's modules go:
 | Today | Goes to |
 | --- | --- |
 | `calls.rs`, `audit.rs`, `approvals/`, `policy.rs`, `secrets.rs`, `owners.rs`, `capability.rs`, `limits.rs`, `redact.rs`, `model.rs`, `notify.rs` | the kernel, or a core seam where it reaches a component |
-| `schedule::scheduler`, `schedule/run.rs`, `Gateway.runs`, the step half of `task/` | the scheduler |
+| `schedule/run.rs`, `Gateway.runs`, the `tasks` table, `task_steps` with `task::record_step` and `task::already_made`, the turns of `relay/turns.rs` | runs |
+| `schedule::scheduler` | the scheduler |
 | `relay.rs`, `relay/` | the relay, without what it knows of memory, files, tasks and the browser |
-| `listen.rs`, `auth.rs`, `mcp.rs`, `main.rs`'s listeners, the page and card shells in `pages/` | ports |
+| `pages/card/`, the grants and `pages::framed_page` | the card model |
+| `index/` | the index; its kinds come from declarations |
+| `refs.rs`, `connectors::attachment` and `connectors::file_bytes` | file references; each source's bytes go to the feature that issues it |
+| `listen.rs`, `auth.rs`, `mcp.rs`, `main.rs`'s listeners | ports |
 | `db.rs`, `webui_chats.rs`, `executor.rs` | core seams |
 | `connectors/memory.rs`, `pages/memory.rs`, `pages/my_memories.rs` | `features/memory/` |
+| `connectors/library.rs`, `pages/search.rs` | `features/library/` |
 | `connectors/files.rs`, `files/`, `pages/files.rs` | `features/files/` |
 | `connectors/docs.rs`, `connectors/feeds.rs`, `pages/feeds.rs` | `features/docs/`, `features/feeds/` |
 | `browser/`, `pages/logins_card.rs`, `pages/credential_card.rs` | `features/browser/` |
 | `connectors/schedule.rs`, the rest of `schedule/`, `pages/schedules*.rs`, `pages/my_schedules.rs` | `features/schedule/` |
-| `connectors/task.rs`, the rest of `task/`, `pages/tasks.rs` | `features/task/` |
+| `connectors/task.rs`, the rest of `task/` (`long_tasks`), `pages/tasks.rs` | `features/goal/` |
 | `connectors/search.rs`, `connectors/geo.rs`, the `Upstream` in `connectors/mod.rs` | the four of part G |
 
-**Not placed by the agreed model**, to settle before the part that
-meets them:
+Outside the gateway:
 
-- `index/` and `connectors/library.rs`. Memory, files and
-  `library.search` all use the index; the model names neither a
-  "library" feature's ownership of it nor an index handle.
-- `refs.rs` and `connectors::file_bytes`. A file reference crosses
-  features today (a download from the browser, a document, one of the
-  person's files), and `file_bytes` names each source.
-- The card model, `pages/card/`. ADR 0041 keeps it one model; this plan
-  assumes it is the core's, drawn for every feature.
-- The commands' code. The surface is the `sesh` CLI, a separate crate
-  (`crates/sesh-cli/src/memory.rs` and its like), so a feature's
-  command lives outside the feature's folder unless the declaration
-  generates it. This bears on FR-008.
-- The closed lists that name features today: `sesh_core::CONNECTOR_NAMES`,
-  `CONFIRMS`, `APPROVAL_DISPLAY`, `approvals::render::WORDS`,
-  `relay::lines::LINES`, `pages::framed_page`, `index/kinds.rs`,
-  `up::STEPS`. Each becomes part of a declaration or stays a core list
-  with a completeness test; FR-008 needs the first.
+- **Commands.** Today the CLI has a module for each feature's commands
+  (`crates/sesh-cli/src/memory.rs`, `feed.rs`, `files.rs`,
+  `schedule.rs`, `task.rs`, `search.rs`). One generic client replaces
+  them: it asks the gateway what a feature's commands are and runs the
+  one named. Commands that belong to no feature (`up`, `doctor`,
+  `backup`, `user`, `agent` and their like) stay as they are.
+- **Fakes and eval tasks.** A feature's fake and its adversarial eval
+  task carry its name, so removing it is its folder, its registry line
+  and those two. Today's names don't all match
+  (`fake_miniflux.rs` for feeds, `fake_paperless.rs` for docs,
+  `inject-task`); each is renamed when its feature moves.
+
+The tables that list features today, each derived from the
+declarations when its features have moved (spec FR-009):
+
+| Table | Today |
+| --- | --- |
+| the features' names | `sesh_core::CONNECTOR_NAMES` |
+| whether a change's reply confirms it | `connectors::CONFIRMS` |
+| what an approval shows first | `APPROVAL_DISPLAY` in `connectors/mod.rs` |
+| an approval's question and buttons | `approvals::render::WORDS` |
+| a card's line in a reply | `relay::lines::LINES` |
+| the framed prefixes | `pages::framed_page` |
+| the card kinds and fixtures | `CardKind`, `card::fixtures` |
+| the index's kinds | `index/kinds.rs` |
+| each feature's store | the `Gateway` struct's fields |
+| the background jobs | the `tokio::spawn` lines of `main.rs` |
+
+What each table guarded is kept by types, and one test prints every
+feature's words for review.
+
+One thing ADR 0043 does not list: a feature declares its tables, and
+today `deploy/postgres/gateway.sql` and `up::STEPS` name them. This is
+settled with open question 1, before part C.
 
 ## The layer test (part A)
 
@@ -146,14 +184,19 @@ reusing its `sources("sesh-gateway")`:
 - **`PARTS`**: a map from each source path (a file, or a folder with a
   trailing `/`) to `Core` or `Feature(name)`, and for each feature the
   module paths that name it (`crate::connectors::memory`,
-  `connectors::memory::`, `crate::task::`, …).
+  `connectors::memory::`, `crate::task::`, …). The index, file
+  references, the card model, runs and the scheduler are `Core`. The
+  map uses today's names: `task` is the feature that becomes `goal`.
 - **`KNOWN`**: today's violations, each `(file, feature named)`.
 - **Tests**:
   - `every_gateway_file_is_core_or_one_feature`: a file in no part
     fails.
   - `the_core_names_no_feature_and_no_feature_names_another`: a
     violation not in `KNOWN` fails, naming file and feature. The
-    registry file is the one exception.
+    registry file is the one exception. No feature has a declared
+    interface yet, so in part A every name of another feature counts;
+    the test allows a feature's declared interface from the part that
+    adds the declaration (B).
   - `the_known_violations_only_shrink`: an entry of `KNOWN` that no
     longer occurs fails, and `KNOWN.len()` may not exceed a constant
     that is only ever lowered.
@@ -167,6 +210,7 @@ takes over.
 
 ## Complexity Tracking
 
-None in part A. Two things to justify later, each in the part that
-adds it: a connection pool (open question 1), and both shapes existing
-side by side between parts B and G.
+None in part A. Three things to justify later, each in the part that
+adds it: a connection pool (open question 1), the generic client's
+protocol for commands (part C), and both shapes existing side by side
+between parts B and G.

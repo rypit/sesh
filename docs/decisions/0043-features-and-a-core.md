@@ -65,7 +65,8 @@ terms below are used as defined there.
    sesh's codebase, and an agent reaches it through the same wiring as
    any other. The test: a feature is removed by deleting its folder and
    its registry line in the gateway, plus its same-named fake and eval
-   task. Nothing else names it.
+   task. No list and no core code names it; another feature may use it
+   only through its declared interface.
 3. **Three surfaces, one per audience.** **Tools** for the agent:
    exactly what the Code Mode MCP exposes to scripts. **Cards** for the
    person: a person's full page is the same card in a larger shell, not

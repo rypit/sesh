@@ -16,8 +16,8 @@ feature uses stays in that feature.
 
 **Feature.** One folder with one declaration, named for what it does,
 not for the service behind it. Its tools carry its name. No feature is
-privileged. It can be removed by deleting its folder and one registry
-line.
+privileged. It can be removed by deleting its folder and its registry
+line in the gateway, plus its same-named fake and eval task.
 *Today*: memory, spread over `gw/connectors/memory.rs`,
 `gw/pages/my_memories.rs`, `gw/pages/memory.rs`, `Gateway.memory`,
 `Gateway.remembered` and `runtime/src/recall.js`.
@@ -80,7 +80,8 @@ start to finish. It has who it is for, what started it, a record of
 what it called, and one end state. The core owns runs.
 *Today*: three things under three names. A chat turn (`relay::turns`,
 in memory only), a scheduled run or check (a row of the `tasks` table)
-and a long task's piece (`Gateway.runs`, in memory).
+and a long task's piece (`Gateway.runs`, in memory, marks whichever
+background run an agent has in progress).
 
 **Run record.** What a run called, entry by entry, with each outcome.
 For the owner's activity, never for the audit log.
