@@ -434,7 +434,7 @@ impl Scheduler {
                 .await;
         };
         let kind = match run.source_kind {
-            SourceKind::Goal => sesh_core::identity::Kind::Task,
+            SourceKind::Goal => sesh_core::identity::Kind::Goal,
             _ => sesh_core::identity::Kind::ScheduledRun,
         };
         let req = RunRequest {
@@ -500,11 +500,17 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let (id, e) = (run.id, end.clone());
+        // A goal's status covers every run of it; any other run's, its own.
+        let goal = (run.source_kind == SourceKind::Goal).then(|| run.source.clone());
         let ended = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     let moved = super::end(&rows, id, &e, why, now).await?;
-                    Ok((moved, entries(&rows, id).await?))
+                    let record = match goal {
+                        Some(g) => entries_of(&rows, SourceKind::Goal, &g, None).await?,
+                        None => entries(&rows, id).await?,
+                    };
+                    Ok((moved, record))
                 })
             })
             .await;

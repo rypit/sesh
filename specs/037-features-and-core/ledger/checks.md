@@ -599,3 +599,43 @@ unit tests.
   `webui_url` and `chat_url`; the schedule's limits are its settings).
 - The eval's `inject-schedule` task and the stub's schedule script call
   `trigger` as an object (now flat arguments): T029, T030.
+
+`goal/tests.rs` is `crates/sesh-gateway/src/features/goal/tests.rs`
+(T025); its runs' changes are the core's test feature's.
+
+| Ledger id | Test |
+| --- | --- |
+| L-RUN-008 | `goal/tests.rs::the_declaration_is_what_it_should_be` (the goal's: cancelling and the operator's list have no tool); `goal/tests.rs::a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn` |
+| L-RUN-009 | `goal/tests.rs::the_declaration_is_what_it_should_be` |
+| L-RUN-010 | `goal/tests.rs::a_goal_is_worked_in_runs_until_its_agent_is_done_and_its_status_is_the_records` (a goal's result, posted by the core with its card) |
+| L-RUN-019 | `goal/tests.rs::a_goal_always_ends_at_its_limits_or_after_its_retries` (its stop is a note; the notification names nothing) |
+| L-RUN-023 | `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so` |
+| L-RUN-024 | `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so` (the cap); `goal/tests.rs::a_goal_always_ends_at_its_limits_or_after_its_retries` |
+| L-RUN-025 | `goal/tests.rs::a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn` (the goal's states; a run in progress when it is cancelled changes nothing afterwards and is followed by none: `cx.cancel_runs`) |
+| L-RUN-026 | `goal/tests.rs::a_goal_is_worked_in_runs_until_its_agent_is_done_and_its_status_is_the_records` (posting at the goal's end, nothing before; nothing more after) |
+| L-RUN-028 | `crates/sesh-gateway/src/features/mod.rs::tests::every_change_says_whether_its_reply_confirms_it` (over `REGISTRY`: `Change::confirms` is declared with every change, a read has none, no browser change confirms) |
+| L-RUN-029 | `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so` |
+| L-RUN-030 | `goal/tests.rs::a_goal_waits_for_its_owners_answer_and_carries_on_after_it` (an approval, a declined one, and a site login) |
+| L-RUN-031 | `goal/tests.rs::a_restart_leaves_a_goal_due_with_its_run_counted` |
+| L-RUN-038 | `goal/tests.rs::a_goal_is_worked_in_runs_until_its_agent_is_done_and_its_status_is_the_records` (a goal's status covers every one of its runs, on its posted result, its card and `goal.status`); `goal/tests.rs::a_goal_waits_for_its_owners_answer_and_carries_on_after_it` ("Prepared") |
+| L-RUN-041 | `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned` (goals: never a live one) |
+| L-RUN-051 | `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned` (the goal's half: titles and requests only with `full`) |
+| L-ISO-076 | `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so` (its chat is the starting run's own); `goal/tests.rs::a_goal_is_worked_in_runs_until_its_agent_is_done_and_its_status_is_the_records` (its result goes there) |
+| L-APR-041 | `goal/tests.rs::a_goal_waits_for_its_owners_answer_and_carries_on_after_it` (the goal's own state) |
+| L-APR-042 | `goal/tests.rs::a_goal_waits_for_its_owners_answer_and_carries_on_after_it` (a goal's run's change asks as in a chat) |
+| L-CNT-016 | `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned` (no goal title or request in the audit log) |
+| L-CNT-022 | `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned` ("after its goal ends": the goal goes after `keep_days`) |
+| L-UNT-028 | `goal/tests.rs::a_goal_is_worked_in_runs_until_its_agent_is_done_and_its_status_is_the_records` (the errand, then what the agent said remains, under the gateway's own untrusted header) |
+| L-OPS-010 | `goal/tests.rs::a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn` (the operator's cancel of a goal, told to the person) |
+
+## Left by T025 (goal)
+
+- L-CRD-023 (a goal's card moving to the newest post): not built.
+- `sesh_core::CONNECTOR_NAMES` and the CLI's `KNOWN_CONNECTORS` still
+  say `task` (T031); an agent granted `goal` is refused by `sesh agent
+  add` until then.
+- The stub's scripted goal (`[agent:...]` pieces, the "This is a
+  background task" line it matches) and the eval's goal task: T029,
+  T030. `tests/stack/task.rs`: T033.
+- L-OPS-047's `tasks` check: retired with `sesh task`; the supervisor's
+  report holds the scheduler's job.

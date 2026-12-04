@@ -806,37 +806,6 @@ mod tests {
     }
 
     #[test]
-    fn task_settings_default_and_validate() {
-        // specs/023 data-model.md, "Settings".
-        let d = GatewaySettings::default().tasks;
-        assert_eq!((d.max_per_owner, d.max_hours, d.max_pieces), (3, 24, 20));
-        assert_eq!((d.piece_secs, d.retry, d.retention_days), (300, 2, 30));
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.tasks, TaskSettings::default(), "older files load");
-        let with = |f: fn(&mut TaskSettings)| {
-            let mut g = GatewaySettings::default();
-            f(&mut g.tasks);
-            g
-        };
-        assert!(with(|t| t.retention_days = 0).validate().is_ok());
-        assert!(with(|t| t.retry = 0).validate().is_ok());
-        for bad in [
-            with(|t| t.max_per_owner = 0),
-            with(|t| t.max_per_owner = 21),
-            with(|t| t.max_hours = 0),
-            with(|t| t.max_hours = 169),
-            with(|t| t.max_pieces = 0),
-            with(|t| t.max_pieces = 101),
-            with(|t| t.piece_secs = 29),
-            with(|t| t.piece_secs = 1801),
-            with(|t| t.retry = 6),
-            with(|t| t.retention_days = 366),
-        ] {
-            assert!(bad.validate().is_err(), "{:?}", bad.tasks);
-        }
-    }
-
-    #[test]
     fn hardening_settings_default_and_validate() {
         // specs/020 data-model.md.
         let s = GatewaySettings::default();
@@ -978,9 +947,6 @@ pub struct GatewaySettings {
     /// Schedules' limits (specs/022 data-model.md).
     #[serde(default)]
     pub schedules: ScheduleSettings,
-    /// Long tasks' limits (specs/023).
-    #[serde(default)]
-    pub tasks: TaskSettings,
     /// The household's time zone, an IANA name, for schedules' times of
     /// day (specs/022 research R8). Unset means UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1013,38 +979,6 @@ impl Default for ScheduleSettings {
             run_secs: 300,
             webui_url: "http://open-webui:8080".into(),
             chat_url: "http://127.0.0.1:3000".into(),
-        }
-    }
-}
-
-/// Long tasks' limits (specs/023 data-model.md, "Settings").
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct TaskSettings {
-    /// Tasks one person may have in progress.
-    pub max_per_owner: u32,
-    /// A task's whole life, waiting included.
-    pub max_hours: u32,
-    /// Pieces a task may be worked in.
-    pub max_pieces: u32,
-    /// One piece's time limit.
-    pub piece_secs: u64,
-    /// Times a failed piece is tried again before the task fails.
-    pub retry: u32,
-    /// Days an ended task and its steps are kept; with 0 they go at the
-    /// gateway's next daily pass after the result is posted.
-    pub retention_days: u32,
-}
-
-impl Default for TaskSettings {
-    fn default() -> Self {
-        TaskSettings {
-            max_per_owner: 3,
-            max_hours: 24,
-            max_pieces: 20,
-            piece_secs: 300,
-            retry: 2,
-            retention_days: 30,
         }
     }
 }
@@ -1494,7 +1428,6 @@ impl Default for GatewaySettings {
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
-            tasks: TaskSettings::default(),
             time_zone: None,
             identity: IdentitySettings::default(),
         }
@@ -1591,25 +1524,6 @@ impl GatewaySettings {
         }
         if !(100..=10_000).contains(&m.profile_max_chars) {
             bail!("gateway.memory.profile_max_chars must be 100-10000");
-        }
-        let t = &self.tasks;
-        if !(1..=20).contains(&t.max_per_owner) {
-            bail!("gateway.tasks.max_per_owner must be 1-20");
-        }
-        if !(1..=168).contains(&t.max_hours) {
-            bail!("gateway.tasks.max_hours must be 1 hour-1 week");
-        }
-        if !(1..=100).contains(&t.max_pieces) {
-            bail!("gateway.tasks.max_pieces must be 1-100");
-        }
-        if !(30..=1800).contains(&t.piece_secs) {
-            bail!("gateway.tasks.piece_secs must be 30 s-30 minutes");
-        }
-        if t.retry > 5 {
-            bail!("gateway.tasks.retry must be 0-5");
-        }
-        if t.retention_days > 365 {
-            bail!("gateway.tasks.retention_days must be 0-365");
         }
         if let Some(z) = &self.time_zone
             && jiff::tz::TimeZone::get(z).is_err()

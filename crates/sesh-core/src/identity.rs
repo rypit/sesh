@@ -18,8 +18,9 @@ pub enum Kind {
     Chat,
     /// The gateway started the turn for a schedule (specs/022).
     ScheduledRun,
-    /// The gateway started the turn for a piece of a long task (specs/023).
-    Task,
+    /// The gateway started the turn as a run toward a goal (specs/023,
+    /// specs/037).
+    Goal,
 }
 
 /// Whether the memory paragraph tells the agent to mark profile facts:
@@ -55,7 +56,9 @@ pub fn block_with(
     let turn = match kind {
         Kind::Chat => format!("This is a live chat with {who}."),
         Kind::ScheduledRun => "This is a scheduled run. Nobody is in the chat.".to_string(),
-        Kind::Task => "This is a background task. Nobody is in the chat.".to_string(),
+        Kind::Goal => {
+            "This is a run toward a goal your owner gave you. Nobody is in the chat.".to_string()
+        }
     };
     let mut settings = String::new();
     if let Some(home) = &owner.home {
@@ -236,9 +239,11 @@ Reply in plain text or Markdown.";
         let b = block(&agent(&["search"]), &ana(), WHEN, None, Kind::ScheduledRun);
         assert!(b.contains("\nThis is a scheduled run. Nobody is in the chat.\n"));
         assert!(!b.contains("live chat"));
-        // A piece of a long task (specs/023) is told the same of the chat.
-        let t = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Task);
-        assert!(t.contains("\nThis is a background task. Nobody is in the chat.\n"));
+        // A run toward a goal is told the same of the chat.
+        let t = block(&agent(&["search"]), &ana(), WHEN, None, Kind::Goal);
+        assert!(t.contains(
+            "\nThis is a run toward a goal your owner gave you. Nobody is in the chat.\n"
+        ));
         assert!(!t.contains("live chat") && !t.contains("scheduled run"));
     }
 
@@ -282,7 +287,7 @@ Reply in plain text or Markdown.";
 
     #[test]
     fn the_data_line_is_always_there() {
-        for kind in [Kind::Chat, Kind::ScheduledRun, Kind::Task] {
+        for kind in [Kind::Chat, Kind::ScheduledRun, Kind::Goal] {
             for connectors in [&["search"][..], &["memory", "browser"][..]] {
                 let b = block(&agent(connectors), &ana(), WHEN, None, kind);
                 assert!(b.contains(DATA_LINE));

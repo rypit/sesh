@@ -189,6 +189,30 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// What every run of this feature's schedule or goal `id` came to,
+    /// from their record alone (a goal's status line on its card and in
+    /// its status): never from an agent's reply.
+    pub async fn record_status(
+        &self,
+        kind: Background,
+        id: &str,
+    ) -> Result<super::Status, Refusal> {
+        let source_kind = match kind {
+            Background::Schedule => SourceKind::Schedule,
+            Background::Goal => SourceKind::Goal,
+        };
+        let entries = self
+            .rows
+            .all::<super::Entry>(
+                "SELECT e.run, e.at, e.feature, e.action, e.does, e.outcome, e.confirms, \
+                 e.digest, e.summary, e.ask FROM run_entries e JOIN runs r ON r.id = e.run \
+                 WHERE r.source_kind = $1 AND r.source = $2 AND r.feature = $3 ORDER BY e.id",
+                &[&source_kind.as_str(), &id, &self.feature().id],
+            )
+            .await?;
+        Ok(super::Status::of(&entries))
+    }
+
     /// Whether the owner's results can reach them: they are linked to
     /// their chat account.
     pub fn owner_linked(&self) -> bool {

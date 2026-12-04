@@ -18,7 +18,6 @@ mod init;
 mod minimum_versions;
 mod policy;
 mod runtime;
-mod task;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
 mod ntfy;
@@ -157,11 +156,6 @@ enum Command {
         #[command(subcommand)]
         command: PolicyCommand,
     },
-    /// List or cancel a person's background tasks.
-    Task {
-        #[command(subcommand)]
-        command: TaskCommand,
-    },
     /// Manage users (each has their own approval topic and agents).
     User {
         #[command(subcommand)]
@@ -274,20 +268,6 @@ enum PolicyCommand {
     Deny(RuleArgs),
     /// Revoke a rule: the next matching call asks again.
     Revoke { id: String },
-}
-
-#[derive(Subcommand)]
-enum TaskCommand {
-    /// One owner's tasks in progress (--all adds ended ones; --full shows what was asked).
-    List {
-        owner: String,
-        #[arg(long)]
-        all: bool,
-        #[arg(long)]
-        full: bool,
-    },
-    /// Stop a task: it does nothing more.
-    Cancel { owner: String, id: String },
 }
 
 #[derive(Subcommand)]
@@ -610,18 +590,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     };
                     secret_cmd::reset_store(&ctx, yes)?
                 }
-            };
-            for line in lines {
-                println!("{line}");
-            }
-        }
-        Command::Task { command } => {
-            let http = UreqHttp::new(Duration::from_secs(30));
-            let lines = match command {
-                TaskCommand::List { owner, all, full } => {
-                    task::list(&dir, &http, &owner, all, full)?
-                }
-                TaskCommand::Cancel { owner, id } => vec![task::cancel(&dir, &http, &owner, &id)?],
             };
             for line in lines {
                 println!("{line}");

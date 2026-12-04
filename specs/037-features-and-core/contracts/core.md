@@ -451,6 +451,7 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
 //   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
 //   cx.cancel_runs(kind, id)        // its runs of that schedule or goal end cancelled, their asks withdrawn
 //   cx.tell(Tell { agent, chat, words, card, notify })  // a note in the person's chat, posted by the core
+//   cx.record_status(kind, id) -> Status  // every run of it, from the record alone
 //   cx.owner_linked(), cx.time_zone()
 pub struct Due { kind: Background, id, agent, words: Words, request: String, chat: Option<String> }
 
@@ -513,6 +514,8 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   reached), the text erased once posted, and `Notification::Noted` (who
   and where, nothing else) when asked. A schedule's end, its extension's
   offer and its pause are notes; a goal stopped at a limit is one.
+- A goal's posted status covers every run of the goal (the record of
+  all its runs); any other run's, that run's.
 - `Posting::PostWith(card)` puts the source's card first among what
   rides on the result (a schedule's card about that schedule).
 - A run's end state and its status line (`Status`: what was made,

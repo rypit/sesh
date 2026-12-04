@@ -27,7 +27,7 @@ use serde_json::Value;
 
 pub use handle::{Tell, Waits};
 pub use source::{Background, Due, Ended, Posting, RunSource, Why};
-pub use status::Status;
+pub use status::{Came, Status};
 
 /// What started a run (contract §6).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -11,6 +11,7 @@ use crate::core::declare::Feature;
 
 pub mod docs;
 pub mod files;
+pub mod goal;
 pub mod library;
 pub mod memory;
 pub mod news;
@@ -33,4 +34,52 @@ pub static REGISTRY: &[&Feature] = &[
     &docs::DOCS,
     &files::FILES,
     &schedule::SCHEDULE,
+    &goal::GOAL,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::REGISTRY;
+    use crate::core::declare::{Ask, Does};
+
+    /// L-RUN-028: every change says whether its reply confirms it (a
+    /// `Change` can't be declared without it, and a read has no such
+    /// word), and no browser change is marked as confirming. A change to
+    /// sesh's own record of a run (`counts: false`) never asks, offers no
+    /// rule and is safe to repeat.
+    #[test]
+    fn every_change_says_whether_its_reply_confirms_it() {
+        let mut changes = 0;
+        for f in REGISTRY {
+            for a in f.actions {
+                let Does::Change(c) = &a.does else { continue };
+                changes += 1;
+                if f.id == "browser" {
+                    assert!(!c.confirms, "{}.{} confirms", f.id, a.id);
+                }
+                if !c.counts {
+                    assert!(
+                        matches!(c.ask, Ask::Never) && !c.standing && c.repeat_safe,
+                        "{}.{}",
+                        f.id,
+                        a.id
+                    );
+                }
+            }
+        }
+        assert!(changes > 0);
+        let confirms = |feature: &str, action: &str| {
+            REGISTRY
+                .iter()
+                .find(|f| f.id == feature)
+                .and_then(|f| f.actions.iter().find(|a| a.id == action))
+                .and_then(|a| match &a.does {
+                    Does::Change(c) => Some(c.confirms),
+                    Does::Read => None,
+                })
+        };
+        assert_eq!(confirms("goal", "start"), Some(true));
+        assert_eq!(confirms("schedule", "propose"), Some(true));
+        assert_eq!(confirms("goal", "status"), None, "a read says nothing");
+    }
+}

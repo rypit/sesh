@@ -649,3 +649,21 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
 - **Notes**: a feature's own fixed words in the person's chat
   (`cx.tell`), the core posting them like a result; a schedule's end,
   extension offer and pauses are notes.
+
+## Decided while porting goal (T025)
+
+- **61**: a goal starts only in a chat's run (`ToolIn::ChatRun`); an
+  answer's run is not one.
+- **3** (for the goal, as the contract reads d19): a goal waiting on an
+  ask is resumed by the core's follow-up run on a yes; declined or
+  expired, it carries on by itself at the next pass (`cx.waiting`), its
+  next run told the outcome as a notice. A site login it waits on is
+  the same: provided, the follow-up; declined, it carries on.
+- **15**: a goal's run whose call is refused for approvals being down
+  goes on to its own end; a failed run is retried `retry` times.
+- **A goal's status** covers every run of the goal (the core computes
+  it so for a goal's posted result; `cx.record_status` for its card and
+  `goal.status`), never the agent's reply.
+- **Words**: the feature, its tools, tables, card and command are
+  `goal`; the identity block's background kind says "a run toward a
+  goal".

@@ -146,12 +146,13 @@ cancels a run itself: `cx.cancel_runs(kind, id)` asks the core to end
 its runs of one schedule or goal, `cx.waiting(run)` says what a run that
 ended waiting waits on now, and `cx.tell(Tell { … })` leaves the person
 a note in its own fixed words with one of its cards. `schedule` is the
-first (a watched page read in `due`, before any write); `goal` (T025)
-the second. An action that runs only on the person's yes and needs
+first (a watched page read in `due`, before any write); `goal` the
+second (a run that ends without its checkpoint finishes it; one that
+ends waiting waits, and `cx.waiting` says when to carry on). An action that runs only on the person's yes and needs
 their decision (where results go) declares `Prompt::choices` and reads
 `cx.chosen`, never an argument; such an action offers no standing rule.
-A change to the run's own record (`schedule.nothing`) declares
-`counts: false`.
+A change to the run's own record (`schedule.nothing`,
+`goal.checkpoint`) declares `counts: false`.
 
 ## 5. Cards
 

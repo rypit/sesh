@@ -519,9 +519,9 @@ async fn a_goals_next_run_is_told_what_it_did_so_far_as_untrusted() {
         "This is a probe run. Do what the request says."
     );
     // The identity block names the agent by its display name, as a
-    // background task, and never its id or its token.
+    // run toward a goal, and never its id or its token.
     assert!(seen[1].identity.contains("Robin"), "{}", seen[1].identity);
-    assert!(seen[1].identity.contains("background task"));
+    assert!(seen[1].identity.contains("a run toward a goal"));
     assert!(!seen[1].identity.contains("tok-a1"));
 }
 
