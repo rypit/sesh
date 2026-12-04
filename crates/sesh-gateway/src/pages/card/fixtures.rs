@@ -111,7 +111,7 @@ fn schedule() -> Vec<Fixture> {
                 .then(o("Fjordferry timetable")),
         ])
     };
-    let all = Card::new("Schedules and tasks")
+    let all = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading("Your schedules and tasks".into()))
         .with(Block::Subheading(Words::fill(
             "Schedules ({})",
@@ -131,7 +131,7 @@ fn schedule() -> Vec<Fixture> {
         })
         .with(activity())
         .with(notify());
-    let mut running = Card::new("Schedules and tasks")
+    let mut running = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Compare ferry crossings"))))
         .with(Block::Note(
             Line::from("Working on it now. ")
@@ -169,7 +169,7 @@ fn schedule() -> Vec<Fixture> {
             more: 0,
         })
         .with(notify());
-    let mut paused = Card::new("Schedules and tasks")
+    let mut paused = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Tides at the harbour"))))
         .with(Block::Note(
             Line::from(o("Every day at 06:00"))
@@ -219,7 +219,7 @@ fn schedule() -> Vec<Fixture> {
             more: 0,
         })
         .with(notify());
-    let mut waiting = Card::new("Schedules and tasks")
+    let mut waiting = Card::new(CardKind::Schedules, "Schedules and tasks")
         .with(Block::Heading(Line::from(o("Book the ferry"))))
         .with(Block::Note(
             Line::from("Waiting for a login for ")
@@ -632,12 +632,16 @@ const GALLERY_FONT: &str = "sesh-gallery";
 /// (specs/035 research.md R11, `examples/card-gallery.rs`): the shell's
 /// structure with the card drawn in place, the shared style inline, then
 /// `--app-font-family` (the theme variable an operator would set) set to
-/// the repository's DejaVu Sans, embedded. No script (nothing has to run
-/// to draw it), no link and no address: it needs no network. Times show
-/// as the renderer writes them (UTC), not localised by the card script.
+/// the repository's DejaVu Sans, embedded. The icon font is embedded too,
+/// in place of its address. No script (nothing has to run to draw it), no
+/// link and no address: it needs no network. Times show as the renderer
+/// writes them (UTC), not localised by the card script.
 pub(crate) fn page(f: &Fixture) -> String {
     use base64::Engine;
-    let font = base64::engine::general_purpose::STANDARD.encode(crate::files::make::font::DATA);
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let font = b64(crate::files::make::font::DATA);
+    let icons = format!("url(data:font/woff2;base64,{})", b64(super::icon::FONT));
+    let style = super::STYLE.replace(ICON_FONT_URL, &icons);
     format!(
         "<!doctype html><html lang=en-GB><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -645,10 +649,14 @@ pub(crate) fn page(f: &Fixture) -> String {
 <style>@font-face{{font-family:{GALLERY_FONT};src:url(data:font/ttf;base64,{font}) format(\"truetype\")}}\
 :root{{--app-font-family:{GALLERY_FONT}}}</style>{}",
         super::words::escape(&f.stem(), sesh_core::FieldKind::Text),
-        super::STYLE,
+        style,
         super::render::card(&f.content),
     )
 }
+
+/// The icon font's address in the shared style, which the gallery
+/// replaces with the font itself.
+const ICON_FONT_URL: &str = "url(/card-icons.woff2)";
 
 /// Outside text that tries to be what it isn't: markup, a link, a
 /// script, an event, a style, `javascript:`, every kind of hidden and
@@ -705,7 +713,7 @@ fn hostile_card(h: &str) -> Card {
             collect: &[],
         },
     };
-    Card::new("Memory")
+    Card::new(CardKind::Memory, "Memory")
         .poll(4)
         .touch()
         .with(Block::Heading(l()))
@@ -789,7 +797,7 @@ mod tests {
             card: "draft",
             state: Some("sent"),
             kind: CardKind::Draft,
-            content: Card::new("Mail"),
+            content: Card::new(CardKind::Draft, "Mail"),
         };
         assert_eq!(f.stem(), "mail/draft-sent");
     }
@@ -809,12 +817,15 @@ mod tests {
             card: "note",
             state: None,
             kind: CardKind::Note,
-            content: Card::new("Memory").with(Block::Note(Line::from("Saved"))),
+            content: Card::new(CardKind::Note, "Memory").with(Block::Note(Line::from("Saved"))),
         };
         let html = page(&f);
         assert!(html.starts_with("<!doctype html>"), "{html}");
         assert!(html.contains("<title>memory/note</title>"));
-        assert!(html.contains(super::super::STYLE));
+        // The shared style, with the icon font embedded in place of its
+        // address.
+        let (before, after) = super::super::STYLE.split_once(ICON_FONT_URL).unwrap();
+        assert!(html.contains(before) && html.contains(after));
         assert!(html.contains(&render::card(&f.content)));
         let first = html.find("</style>").unwrap();
         assert!(
@@ -824,15 +835,26 @@ mod tests {
         for no in ["<script", "<link", "<img", "src=", "href=", "@import"] {
             assert!(!html.contains(no), "{no}");
         }
-        // The one `url(` is the embedded font, whole.
-        assert_eq!(html.matches("url(").count(), 1);
-        let start = html.find("url(data:font/ttf;base64,").unwrap() + 25;
-        let end = start + html[start..].find(')').unwrap();
-        use base64::Engine;
-        let font = base64::engine::general_purpose::STANDARD
-            .decode(&html[start..end])
-            .unwrap();
-        assert_eq!(font, crate::files::make::font::DATA);
+        // The two `url(`s are the embedded fonts, whole: the icons and
+        // the text's.
+        assert_eq!(html.matches("url(").count(), 2);
+        assert!(!html.contains(ICON_FONT_URL));
+        let embedded = |head: &str| {
+            let start = html.find(head).unwrap() + head.len();
+            let end = start + html[start..].find(')').unwrap();
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(&html[start..end])
+                .unwrap()
+        };
+        assert_eq!(
+            embedded("url(data:font/ttf;base64,"),
+            crate::files::make::font::DATA
+        );
+        assert_eq!(
+            embedded("url(data:font/woff2;base64,"),
+            super::super::icon::FONT
+        );
     }
 
     #[test]

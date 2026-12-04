@@ -166,6 +166,13 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/health", get(|| async { "ok" }))
         // specs/035: the operator's stylesheet, for the cards.
         .route("/theme.css", get(theme_css))
+        // specs/035: the cards' icon font, compiled in. A font is fetched
+        // in CORS mode, and a card's frame has no origin of its own.
+        .merge(
+            Router::new()
+                .route("/card-icons.woff2", get(card_icons))
+                .layer(axum::middleware::from_fn(framed_calls)),
+        )
         .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
@@ -260,6 +267,23 @@ async fn theme_css(State(gw): State<Arc<Gateway>>) -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         css,
+    )
+        .into_response()
+}
+
+/// The cards' icon font (specs/035 FR-032, contracts/card-page.md): the
+/// committed subset of Material Symbols, compiled in, so nothing fetches
+/// it from anywhere else. Cached a year: its bytes change only with a
+/// release.
+async fn card_icons() -> Response {
+    use axum::http::header;
+    (
+        [
+            (header::CONTENT_TYPE, "font/woff2"),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        card::icon::FONT,
     )
         .into_response()
 }
@@ -476,7 +500,7 @@ fn strict_page(title: &str, card: &str) -> Response {
         style = card::STYLE,
     );
     let csp = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     (
         [
@@ -604,6 +628,62 @@ mod tests {
         assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
         assert_eq!(r.text().await.unwrap(), "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_icon_font_is_served_as_compiled_in_and_nothing_else() {
+        // specs/035 FR-032, contracts/card-page.md `/card-icons.woff2`.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .get(format!("{url}/card-icons.woff2"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let h = r.headers().clone();
+        assert_eq!(h["content-type"], "font/woff2");
+        assert_eq!(h["cache-control"], "public, max-age=31536000, immutable");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        // Who may frame it is unchanged: nobody, like every page that
+        // isn't a card.
+        assert_eq!(h["x-frame-options"], "DENY");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert_eq!(csp.matches("frame-ancestors").count(), 1, "{csp}");
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+        assert!(!framed_page("/card-icons.woff2"));
+        assert_eq!(r.bytes().await.unwrap().as_ref(), card::icon::FONT);
+        // A card's frame is sandboxed, with no origin of its own, and a
+        // font is fetched in CORS mode: it may read it, as it may call.
+        let r = http
+            .get(format!("{url}/card-icons.woff2"))
+            .header("origin", "null")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["access-control-allow-origin"], "null");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), card::icon::FONT);
+        // Only that one address, and only to read.
+        for path in [
+            "/card-icons.woff2/",
+            "/card-icons.woff2/x",
+            "/card-icons.woff",
+            "/card-icons.ttf",
+            "/assets/card-icons.woff2",
+            "/DejaVuSans.ttf",
+        ] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            assert_eq!(r.status(), 404, "{path}");
+        }
+        let r = http
+            .post(format!("{url}/card-icons.woff2"))
+            .body("x")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 405);
     }
 
     #[tokio::test]
@@ -1266,7 +1346,7 @@ onerror=alert(1)&gt; Tromsø</textarea>"
         assert_eq!(s, 200, "{v}");
         let all = html(&v);
         assert!(
-            all.contains("<p class=who>Schedules and tasks</p>"),
+            all.contains("<p class=who><span class=\"ico ico-event_repeat\" aria-hidden=true></span>Schedules and tasks</p>"),
             "{all}"
         );
         assert!(all.contains("<h1>Your schedules and tasks</h1>"), "{all}");
@@ -1773,7 +1853,12 @@ data-keep=\"Keep\">Delete this record</button>"
         // its /state with the counts and the name from the address's
         // query, which are shown, never trusted.
         assert!(html.contains(card::STYLE), "{html}");
-        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
+            "{html}"
+        );
         assert!(
             !html.contains("&lt;b&gt;max") && !html.contains("Tromsø"),
             "{html}"
@@ -1801,7 +1886,12 @@ data-keep=\"Keep\">Delete this record</button>"
         );
         // specs/031 FR-009, specs/034 FR-012: its button puts the memory
         // card in its place, with the same grant. No link.
-        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
+            "{html}"
+        );
         assert!(
             html.contains(
                 "<button type=button data-act=open data-replace=/memory-card/ class=sm>\
@@ -2813,7 +2903,7 @@ See what I remember</button>"
             // Every card says what it is above its title (specs/034).
             if path.starts_with("/memory-card/") {
                 assert!(
-                    html.contains("<p class=who>Memory</p>"),
+                    html.contains("<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"),
                     "{path}: its label\n{html}"
                 );
             }
@@ -3161,6 +3251,8 @@ See what I remember</button>"
             csp.contains("default-src 'none'") && csp.contains("script-src 'nonce-"),
             "{csp}"
         );
+        // The card's icon font, from this origin only (specs/035 FR-032).
+        assert!(csp.contains("font-src 'self';"), "{csp}");
         assert_eq!(page.headers()["x-frame-options"], "DENY");
         let html = page.text().await.unwrap();
         let nonce = csp
@@ -3191,7 +3283,7 @@ See what I remember</button>"
         // words; the summary quotes the note whole, marked the same way;
         // a hidden character opens the details and says why.
         assert!(
-            html.contains("<p class=who>Approval Required</p><h1>Carry out this test action?</h1>"),
+            html.contains("<p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>Approval Required</p><h1>Carry out this test action?</h1>"),
             "{html}"
         );
         assert!(html.contains(
@@ -3207,7 +3299,7 @@ See what I remember</button>"
             quote.contains("To: boss@example.org") && quote.contains("⟦U+202E⟧"),
             "{quote}"
         );
-        assert!(html.contains("<p class=warn>Look at this one closely: it contains hidden"));
+        assert!(html.contains("<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Look at this one closely: it contains hidden"));
         assert!(
             html.contains(
                 "<details data-k=exact open><summary>Exactly what will be done</summary>"

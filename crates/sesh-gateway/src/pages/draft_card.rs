@@ -62,7 +62,8 @@ fn discard() -> Action {
 /// The draft as it is now, with Send and Discard; `changed` when it
 /// changed since the person last saw it. Every field is outside text.
 pub(crate) fn shown_card(d: &Draft, changed: bool, issued_at: u64) -> Card {
-    let mut c = Card::new("Mail").with(Block::Heading(Line::from("A draft to send")));
+    let mut c =
+        Card::new(CardKind::Draft, "Mail").with(Block::Heading(Line::from("A draft to send")));
     if changed {
         c = c.with(Block::Warn(Words::new(
             "This draft changed since you saw it. Nothing was sent: read it again before you send it.",
@@ -106,7 +107,7 @@ pub(crate) fn ended_card(end: DraftEnd) -> Card {
             "Sending it failed, and it won't be tried again from this card. Ask your agent to draft it again.",
         ),
     };
-    Card::new("Mail")
+    Card::new(CardKind::Draft, "Mail")
         .with(Block::Heading(Line::from(title)))
         .with(Block::Note(Line::from(note)))
 }
@@ -114,7 +115,7 @@ pub(crate) fn ended_card(end: DraftEnd) -> Card {
 /// The draft isn't in the person's Gmail (deleted there, or never
 /// theirs).
 pub(crate) fn gone_card() -> Card {
-    Card::new("Mail")
+    Card::new(CardKind::Draft, "Mail")
         .with(Block::Heading(Line::from("This draft is gone")))
         .with(Block::Note(Line::from(
             "It is no longer in your Gmail. Ask your agent to draft it again.",
@@ -470,7 +471,7 @@ pub(super) mod tests {
         let h = v["html"].as_str().unwrap();
         card::render::check(h).unwrap();
         for part in [
-            "<p class=who>Mail</p>",
+            "<p class=who><span class=\"ico ico-edit_note\" aria-hidden=true></span>Mail</p>",
             "<dt>To</dt><dd><div class=value><bdi dir=auto>clinic@example.org</bdi>",
             "<dt>Cc</dt>",
             "<bdi dir=auto>Tuesday</bdi>",

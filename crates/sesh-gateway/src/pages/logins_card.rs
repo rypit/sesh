@@ -61,7 +61,7 @@ const LABEL: Words = Words::new("Your logins");
 /// a login is on it.
 pub(crate) fn card_of(sites: &[SiteLogin], google: bool) -> Card {
     if sites.is_empty() && !google {
-        return Card::new(LABEL)
+        return Card::new(CardKind::Logins, LABEL)
             .with(Block::Heading(Line::from("sesh keeps no login for you")))
             .with(Block::Note(Line::from(
                 "When your agent needs one, it asks you on a card in the chat.",
@@ -92,7 +92,7 @@ pub(crate) fn card_of(sites: &[SiteLogin], google: bool) -> Card {
             id: None,
         });
     }
-    Card::new(LABEL)
+    Card::new(CardKind::Logins, LABEL)
         .with(Block::Heading(Line::from("What sesh keeps for you")))
         .with(Block::Note(Line::from(
             "Your agent can use each only on its own site, and never sees it.",

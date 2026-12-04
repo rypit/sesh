@@ -181,7 +181,7 @@ pub(super) fn note_card(name: &str, (added, updated, forgotten): (u64, u64, u64)
     if none {
         line = line.then(" changed no memories");
     }
-    Card::new("Memory")
+    Card::new(CardKind::Note, "Memory")
         .with(Block::Note(line.then(".")))
         .with(Block::Buttons {
             actions: vec![Action {
@@ -441,7 +441,7 @@ pub(super) fn memories_card_of<'a>(
     (count, chars): (u32, usize),
     card: bool,
 ) -> Card {
-    let mut c = Card::new("Memory").touch();
+    let mut c = Card::new(CardKind::Memory, "Memory").touch();
     if card {
         c = c.with(Block::Heading("What I remember about you".into()));
     } else {
