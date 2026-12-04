@@ -249,6 +249,16 @@ terms below are used as defined there.
     CI's stack jobs run on request; the whole new suite runs before the
     merge.
 
+    The tiers serve three aims, in this order when they pull apart:
+    complete (every ledger line has its check), quick (wall time, for
+    one test and for the whole suite) and easy to use (one command, no
+    hidden setup). A tier may be reshaped, split or merged for them,
+    and an existing test is rewritten to fit rather than preserved. No
+    test passes by doing nothing: one that needs something that is not
+    there fails, or is not built. The gateway's real-browser test,
+    which today returns at once unless a variable is set, runs in CI by
+    default in whatever form the browser feature's tests take.
+
 24. **The owner is enforced by Postgres.** Every feature table has an
     `owner` column and forced row-level security with one policy the
     core writes; the kernel sets the owner when it opens an action's
