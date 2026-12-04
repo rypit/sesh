@@ -138,10 +138,11 @@ fn field(f: &Field) -> String {
     match &f.input {
         Input::Text { value, max } => format!(
             "<label class=field><span>{label}</span><input type=text id={id} name={id} \
-maxlength={max} autocomplete=off value=\"{}\"></label>",
+maxlength={max} autocomplete=off{}></label>",
+            // No value is no attribute: an empty field carries nothing.
             value
                 .as_ref()
-                .map(|v| escape_value(v.text()))
+                .map(|v| format!(" value=\"{}\"", escape_value(v.text())))
                 .unwrap_or_default()
         ),
         Input::Password { max } => format!(
@@ -485,7 +486,7 @@ data-style=datetime>15 January 2026, 09:00 UTC</time></span></div>"
                 f("password", "Password", Input::Password { max: 500 }),
             ])),
             "<div class=form><label class=field><span>Username</span><input type=text id=username \
-name=username maxlength=200 autocomplete=off value=\"\"></label><label class=field>\
+name=username maxlength=200 autocomplete=off></label><label class=field>\
 <span>Password</span><input type=password id=password name=password maxlength=500 \
 autocomplete=off></label></div>"
         );
