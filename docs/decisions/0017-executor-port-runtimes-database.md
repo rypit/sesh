@@ -10,6 +10,7 @@ The cleanup audit (issue #25) found three gaps at the gateway's
 boundary.
 
 - **The executor port.** The gateway bound `:7001` on `0.0.0.0`, so
+- **Amended by**: ADR 0043 (decisions 9, 17: Postgres is a core seam reached through a pool, and a feature gets only an owner-bound transaction the kernel opens, never a `Db` of its own)
   every network it is on reached it: Open WebUI on `chat`, Infisical,
   ntfy, Postgres, the embedding service, each agent runtime and each
   browser. A call still needs a per-run capability and must come from

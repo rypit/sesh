@@ -4,6 +4,7 @@
 - **Date**: 2026-12-01
 - **Feature**: specs/022-schedules
 - **Supersedes / Amends**: ADR 0025 (Open WebUI's API keys are switched on, limited to its chat routes; its automations stay off); ADR 0014 (the `chat` network now carries calls both ways)
+- **Amended by**: ADR 0043 (decision 7: a scheduled run is a run that the core's scheduler starts, records and posts; `schedule` is an ordinary feature with its tools, cards, commands and table)
 
 ## Context
 

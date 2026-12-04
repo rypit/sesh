@@ -4,7 +4,7 @@
 - **Date**: 2026-12-03
 - **Feature**: specs/031-memory-cards
 - **Supersedes / Amends**: ADR 0025 (Open WebUI's content policy: item 5 is replaced by the policy here); ADR 0031 (the note under a reply opens the card in its place, and its grant lasts an hour)
-- **Amended by**: ADR 0041 (decision 7: `memory.show()` returns a summary of the memories the card shows; the memory card and note are built from the one card model in `pages/card/` and follow Open WebUI's theme; who may frame a card is unchanged)
+- **Amended by**: ADR 0041 (decision 7: `memory.show()` returns a summary of the memories the card shows; the memory card and note are built from the one card model in `pages/card/` and follow Open WebUI's theme; who may frame a card is unchanged); ADR 0043 (decisions 11, 20: `memory.show()` works in any run, and its card is an effect the core delivers, not the relay's `memory_embed`)
 
 ## Context
 

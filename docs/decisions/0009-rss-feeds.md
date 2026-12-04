@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-27
 - **Feature**: specs/006-rss-feeds
+- **Amended by**: ADR 0043 (decisions 9, 27: the feature, its tools and its command are `news`, and its Miniflux seam lives in that feature's folder)
 
 ## Context
 

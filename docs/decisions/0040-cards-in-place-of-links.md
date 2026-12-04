@@ -4,7 +4,7 @@
 - **Date**: 2026-12-03
 - **Feature**: specs/034-cards-in-place-of-links
 - **Supersedes / Amends**: ADR 0029 (the person's schedules are set on their page or its card, no longer only on the page); ADR 0037 (the note under a reply is a card; the schedules frame is a card)
-- **Amended by**: ADR 0041 (decision 1: a card's look and script are the one card model in `pages/card/`, its style on Open WebUI's theme variables, in place of `pages/card.rs`; decision 7: `schedule.show()` returns a summary of the schedules and tasks the card shows)
+- **Amended by**: ADR 0041 (decision 1: a card's look and script are the one card model in `pages/card/`, its style on Open WebUI's theme variables, in place of `pages/card.rs`; decision 7: `schedule.show()` returns a summary of the schedules and tasks the card shows); ADR 0043 (decisions 3, 20, 30: the schedules page is the card in a larger shell; `schedule.show()` works in any run; `/frame/{grant}` is not kept, since no old card address gets an alias)
 
 ## Context
 

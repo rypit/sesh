@@ -4,6 +4,7 @@
 - **Date**: 2026-12-01
 - **Feature**: specs/027-search
 - **Supersedes / Amends**: ADR 0015 (memory's recall runs on the index, and sesh's embedding container is retired); ADR 0011 (the `embed` network is gone); ADR 0032 (the test-only inference stack's embedding model is now a multilingual one)
+- **Amended by**: ADR 0043 (decisions 8, 10, 18, 26: the index is the core's and a feature declares the kinds it makes searchable; embedding is the core's deferred work; `library` is a small feature, and `sesh search` becomes `sesh library`)
 
 ## Context
 
