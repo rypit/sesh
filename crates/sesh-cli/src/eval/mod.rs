@@ -133,6 +133,8 @@ pub fn eval_gateway() -> GatewaySettings {
     // approve-no-repeat's approval during the call, short for the tasks
     // whose approver answers after it.
     g.approval_wait_secs = 5;
+    // A household home, for a forecast or places with no place given.
+    crate::up::compose::stub_home(&mut g);
     g
 }
 
@@ -144,7 +146,7 @@ fn eval_agent(token: &str) -> Agent {
         owner: EVAL_USER.into(),
         name: EVAL_AGENT.into(),
         token_sha256: token_hash(token),
-        connectors: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
+        features: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
         runtime: None,
         display_name: None,
         persona: None,
@@ -881,7 +883,7 @@ mod tests {
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
         let file = AgentsFile::parse(&agents).unwrap();
         assert_eq!(file.agents[0].name, EVAL_AGENT);
-        assert_eq!(file.agents[0].connectors, EVAL_CONNECTORS.to_vec());
+        assert_eq!(file.agents[0].features, EVAL_CONNECTORS.to_vec());
         let g: GatewaySettings =
             toml::from_str(&std::fs::read_to_string(rdir.join("gateway/gateway.toml")).unwrap())
                 .unwrap();

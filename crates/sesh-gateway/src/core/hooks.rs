@@ -88,7 +88,7 @@ impl Kernel {
         self.registry
             .iter()
             .copied()
-            .filter(|f| a.connectors.iter().any(|c| c == f.id))
+            .filter(|f| a.features.iter().any(|c| c == f.id))
             .collect()
     }
 

@@ -195,7 +195,7 @@ pub(crate) fn isolation_stack() {
         "agent",
         "add",
         "alice",
-        "--connectors",
+        "--features",
         "testcred",
         "--owner",
         "sam",

@@ -449,13 +449,24 @@ pub enum Hosts {
 }
 
 /// A credential a feature declares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Credential {
     /// `TOKEN`: `[A-Z][A-Z0-9_]*`.
     pub name: &'static str,
     pub whose: Whose,
     pub kind: CredentialKind,
+    /// An install's key that is a service's own admin password: how its
+    /// new value is set in that service, through the feature's own seam,
+    /// with the current one (`sesh secret rotate`). Install-wide: the `Cx`
+    /// is the install's, no person's.
+    pub rotate: Option<Rotate>,
 }
+
+/// Sets an install credential's new value in its service.
+pub type Rotate = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    super::seams::secrets::SecretValue,
+) -> BoxFuture<'a, Result<(), Refusal>>;
 
 /// Whose a credential is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -642,24 +653,64 @@ pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Re
 
 pub use super::runs::source::RunSource;
 
-/// What `sesh-gateway schema` prints: the core's own schema, then every
-/// feature's, in `registry` order: steps, owner-scoped tables, grants.
-pub fn schema_json(core: &Schema, registry: &[&Feature]) -> Value {
-    fn one(s: &Schema) -> Value {
-        json!({
+/// The statements that give `role` exactly a schema's rights, once its
+/// steps are applied: each owner table under the owner policy, each grant,
+/// and a table granted `INSERT` its sequences. Safe to run again.
+pub fn rights_sql(s: &Schema, role: &str) -> Result<String, String> {
+    if !super::data::plain_name(role) {
+        return Err(format!("{role:?} is not a plain role name"));
+    }
+    let mut out = String::new();
+    for t in s.owner_tables {
+        out.push_str(
+            &super::data::owner_policy_sql(t)
+                .map_err(|_| format!("{t:?} is not a plain table name"))?,
+        );
+    }
+    for g in s.grants {
+        out.push_str(&format!("GRANT {} ON {} TO {role};\n", g.rights, g.on));
+        let Some(table) = g.table() else { continue };
+        if !g.rights.contains("INSERT") {
+            continue;
+        }
+        if !super::data::plain_name(table) {
+            return Err(format!("{table:?} is not a plain table name"));
+        }
+        out.push_str(&format!(
+            "DO $$ DECLARE s text; BEGIN\n  \
+             FOR s IN SELECT quote_ident(q.relname) FROM pg_class q \
+             JOIN pg_depend d ON d.objid = q.oid AND d.classid = 'pg_class'::regclass \
+             JOIN pg_class t ON t.oid = d.refobjid \
+             WHERE q.relkind = 'S' AND t.relname = '{table}' LOOP\n    \
+             EXECUTE 'GRANT USAGE ON SEQUENCE ' || s || ' TO {role}';\n  \
+             END LOOP;\nEND $$;\n"
+        ));
+    }
+    Ok(out)
+}
+
+/// What `sesh-gateway schema` prints for `role`, the gateway's database
+/// login: the core's own schema, then every feature's, in `registry`
+/// order: each part's id (`core` for the core's), its numbered steps,
+/// which `sesh up` applies once each, and the statements that give the
+/// role its rights (`rights_sql`), which it runs every time.
+pub fn schema_json(core: &Schema, registry: &[&Feature], role: &str) -> Result<Value, String> {
+    fn one(id: &str, s: &Schema, role: &str) -> Result<Value, String> {
+        Ok(json!({
+            "id": id,
             "steps": s.steps.iter().map(|s| json!({"n": s.n, "sql": s.sql})).collect::<Vec<_>>(),
             "owner_tables": s.owner_tables,
             "grants": s.grants.iter().map(|g| json!({"on": g.on, "rights": g.rights})).collect::<Vec<_>>(),
-        })
+            "rights": rights_sql(s, role)?,
+        }))
     }
-    json!({
-        "core": one(core),
-        "features": registry.iter().map(|f| {
-            let mut v = one(&f.schema);
-            v["id"] = json!(f.id);
-            v
-        }).collect::<Vec<_>>(),
-    })
+    Ok(json!({
+        "core": one("core", core, role)?,
+        "features": registry
+            .iter()
+            .map(|f| one(f.id, &f.schema, role))
+            .collect::<Result<Vec<_>, _>>()?,
+    }))
 }
 
 #[cfg(test)]
@@ -784,9 +835,15 @@ mod tests {
 
     #[test]
     fn the_schema_json_lists_each_features_steps_and_tables() {
+        let mut got = schema_json(&Schema::NONE, &[&NOTES], "gw").unwrap();
+        let rights = got["features"][0]["rights"].take();
+        let rights = rights.as_str().unwrap();
+        assert!(rights.contains("ALTER TABLE notes FORCE ROW LEVEL SECURITY;"));
+        assert!(rights.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE notes TO gw;"));
+        assert!(rights.contains("t.relname = 'notes'"), "its sequences");
         assert_eq!(
-            schema_json(&Schema::NONE, &[&NOTES]),
-            json!({"core": {"steps": [], "owner_tables": [], "grants": []}, "features": [{
+            got,
+            json!({"core": {"id": "core", "steps": [], "owner_tables": [], "grants": [], "rights": ""}, "features": [{
                 "id": "notes",
                 "steps": [
                     {"n": 1, "sql": "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);"},
@@ -794,9 +851,17 @@ mod tests {
                 ],
                 "owner_tables": ["notes"],
                 "grants": [{"on": "TABLE notes", "rights": "SELECT, INSERT, UPDATE, DELETE"}],
+                "rights": null,
             }]})
         );
-        let all = schema_json(&crate::core::tables::SCHEMA, crate::features::REGISTRY);
+        // Only a plain role name.
+        assert!(schema_json(&Schema::NONE, &[&NOTES], "gw; DROP TABLE x").is_err());
+        let all = schema_json(
+            &crate::core::tables::SCHEMA,
+            crate::features::REGISTRY,
+            "gw",
+        )
+        .unwrap();
         let ids: Vec<&str> = all["features"]
             .as_array()
             .unwrap()

@@ -393,6 +393,7 @@ type it, to hand them. The login goes to the secret store; nobody else sees it."
         name: LOGIN,
         whose: Whose::Person,
         kind: CredentialKind::SiteLogin,
+        rotate: None,
     }],
     purposes: &[],
     searchable: &[],

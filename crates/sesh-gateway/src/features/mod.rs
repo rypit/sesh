@@ -60,9 +60,37 @@ pub fn registry(tests: bool) -> &'static [&'static Feature] {
     WITH.get_or_init(|| REGISTRY.iter().chain(TESTS).copied().collect())
 }
 
+/// What `sesh-gateway features` prints: the features every gateway
+/// serves, and those only a test stack's does. The CLI and the eval learn
+/// the names from here (ADR 0043 d10, d25).
+pub fn list_json() -> serde_json::Value {
+    serde_json::json!({
+        "features": REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>(),
+        "tests": TESTS.iter().map(|f| f.id).collect::<Vec<_>>(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{REGISTRY, TESTS, registry};
+    use super::{REGISTRY, TESTS, list_json, registry};
+
+    /// L-OPS-032 (the gateway's half): the one list the CLI reads.
+    #[test]
+    fn the_list_the_cli_reads_is_the_registrys() {
+        let v = list_json();
+        let ids = |k: &str| -> Vec<String> {
+            v[k].as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            ids("features"),
+            REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>()
+        );
+        assert_eq!(ids("tests"), TESTS.iter().map(|f| f.id).collect::<Vec<_>>());
+    }
 
     /// L-ISO-020 (the registry half: a test-only feature is in no
     /// production registry, so a strict stack neither lists nor runs one,

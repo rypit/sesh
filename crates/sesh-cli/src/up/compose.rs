@@ -107,6 +107,26 @@ pub(super) const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-serve:3.8.2@sha256:e47
 /// The stub's fake web sites (specs/010 R8), as network aliases of the stub.
 pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.test"];
 
+/// Stub mode's household home, as latitude and longitude: the stub's
+/// fake town (its geocoder answers near here).
+pub const STUB_HOME: (f64, f64) = (59.91, 10.75);
+
+/// The household's home, for a forecast or places with no place given:
+/// the stub's town, unless the operator set one (stub mode and the eval).
+/// Not a relaxation: strict stub mode has it too.
+pub fn stub_home(g: &mut GatewaySettings) {
+    for f in ["weather", "places"] {
+        let section = g
+            .features
+            .entry(f.into())
+            .or_insert_with(|| serde_json::json!({}));
+        if section.get("latitude").is_none() && section.get("longitude").is_none() {
+            section["latitude"] = serde_json::json!(STUB_HOME.0);
+            section["longitude"] = serde_json::json!(STUB_HOME.1);
+        }
+    }
+}
+
 /// Where the stub serves the fake upstreams (stub mode only).
 pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
 
@@ -175,7 +195,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in agents
         .agents
         .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+        .filter(|a| a.features.iter().any(|c| c == "browser"))
     {
         let n = &a.name;
         services.push_str(&browser_compose_service(n));
@@ -321,6 +341,7 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
         for c in FAKED_SERVICES {
             g.outside.insert(c.to_string(), STUB_UPSTREAM.into());
         }
+        stub_home(&mut g);
         if !strict() {
             relax(&mut g);
         }
@@ -338,9 +359,16 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
             g.search.query_prefix = query.into();
             g.search.passage_prefix = passage.into();
         } else {
-            // The stub's hashed words score unrelated text near 0, not 0.7.
-            g.memory.min_similarity = 0.2;
+            // The stub's hashed words score unrelated text near 0, not 0.7:
+            // the core's search, and the memory feature's own setting.
             g.search.min_similarity = 0.2;
+            let memory = g
+                .features
+                .entry("memory".into())
+                .or_insert_with(|| serde_json::json!({}));
+            if memory.get("min_similarity").is_none() {
+                memory["min_similarity"] = serde_json::json!(0.2);
+            }
         }
     }
     g
@@ -391,7 +419,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     gw.browser.agents = agents
         .agents
         .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+        .filter(|a| a.features.iter().any(|c| c == "browser"))
         .map(|a| a.name.clone())
         .collect();
     if agents.agents.iter().any(|a| a.runtime.is_some()) {
@@ -456,7 +484,6 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
                 token.trim(),
                 &get(secrets::ROUTER_KEY),
                 &get(secrets::API_KEY),
-                a.connectors.iter().any(|c| c == "memory"),
                 context,
             ),
             true,

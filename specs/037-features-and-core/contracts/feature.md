@@ -112,7 +112,9 @@ service sends is made plain with `crate::core::text::strip_tags` (and
 `cut`). A service's admin password that `sesh up` generates is a
 `Credential { whose: Whose::Install, kind: CredentialKind::Key }` read
 with `cx.secrets.get`; `sesh up` gives it as
-`SESH_CREDENTIAL_<FEATURE>__<NAME>`. `docs` is the first to provide
+`SESH_CREDENTIAL_<FEATURE>__<NAME>`, and its `rotate` sets a new value
+in the service through your seam (`sesh secret rotate`; `news` and
+`docs`). `docs` is the first to provide
 files from its service (a `FileSource` that reads a document's original
 as the reference's owner, checking the owner again), to take a
 reference (`cx.files.resolve`, its type and size checked, then

@@ -84,7 +84,7 @@ pub(crate) fn search_stack() {
             "agent",
             "add",
             a,
-            "--connectors",
+            "--features",
             "memory,library",
             "--owner",
             owner,

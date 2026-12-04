@@ -3,20 +3,20 @@
 //! Exit codes: 0 success; 1 a check or operation failed; 2 usage error
 //! (from clap); 3 a prerequisite is missing.
 
+mod admin;
 mod agent;
 mod audit;
 mod backup;
 mod commands;
 mod config;
-mod credential;
 mod doctor;
 mod eval;
+mod gateway_image;
 mod host;
 mod inference_stack;
 mod infisical;
 mod init;
 mod minimum_versions;
-mod policy;
 mod runtime;
 // The network layout (specs/008), shared with the stack tests.
 use sesh_core::layout;
@@ -108,11 +108,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Ask for a credential through a one-time form, or list credentials.
-    Credential {
-        #[command(subcommand)]
-        command: CredentialCommand,
-    },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
     Audit {
@@ -124,9 +119,11 @@ enum Command {
         /// One agent (or `unknown`: failed logins).
         #[arg(long)]
         agent: Option<String>,
+        /// One feature (or the core's `rules`, `run`).
         #[arg(long)]
-        connector: Option<String>,
-        /// allowed, refused, failed or attempted.
+        feature: Option<String>,
+        /// allowed, attempted, failed, refused, asked, approved, denied or
+        /// delivered.
         #[arg(long)]
         outcome: Option<String>,
         /// From: 2026-11-30, 2026-11-30T08:00:00Z, or 30m, 24h, 7d ago.
@@ -145,11 +142,6 @@ enum Command {
     Secret {
         #[command(subcommand)]
         command: SecretCommand,
-    },
-    /// List, make or revoke a person's standing rules (always allow, always deny).
-    Policy {
-        #[command(subcommand)]
-        command: PolicyCommand,
     },
     /// Manage users (each has their own approval topic and agents).
     User {
@@ -229,42 +221,6 @@ enum SecretCommand {
     },
 }
 
-/// A rule's action, owner, agent and scope (specs/015 contracts/admin-api.md).
-#[derive(clap::Args)]
-struct RuleArgs {
-    /// The action, such as feeds.add, browser.submit or browser.login.
-    action: String,
-    #[arg(long)]
-    owner: String,
-    /// One agent of the owner's; all their agents when left out.
-    #[arg(long)]
-    agent: Option<String>,
-    /// A host, or *.host (feeds.add, browser.submit, browser.login).
-    #[arg(long)]
-    site: Vec<String>,
-    #[arg(long, hide = true)]
-    note: Vec<String>,
-    /// Expire after this many days, like 30d.
-    #[arg(long)]
-    expires: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum PolicyCommand {
-    /// List the active rules, of one owner or everyone's (--all adds revoked and expired).
-    List {
-        owner: Option<String>,
-        #[arg(long)]
-        all: bool,
-    },
-    /// Always allow a scope without asking.
-    Allow(RuleArgs),
-    /// Always refuse a scope without asking.
-    Deny(RuleArgs),
-    /// Revoke a rule: the next matching call asks again.
-    Revoke { id: String },
-}
-
 #[derive(Subcommand)]
 enum UserCommand {
     /// Add a user and their approval topic.
@@ -314,14 +270,6 @@ enum UserCommand {
 }
 
 #[derive(Subcommand)]
-enum CredentialCommand {
-    /// Print a one-time link where the person pastes a credential (never shown here).
-    Request { connector: String, name: String },
-    /// List the credentials connectors need, and whether each is set.
-    List,
-}
-
-#[derive(Subcommand)]
 enum EvalCommand {
     /// List saved runs, newest first.
     List {
@@ -344,7 +292,7 @@ enum AgentCommand {
         name: String,
         /// Connectors the agent may use, comma-separated (search, geo, docs, feeds, browser, memory, library, files, schedule, task).
         #[arg(long, value_delimiter = ',', required = true)]
-        connectors: Vec<String>,
+        features: Vec<String>,
         /// Whose agent this is: a user (`sesh user add`). Required.
         #[arg(long)]
         owner: Option<String>,
@@ -378,7 +326,7 @@ enum AgentCommand {
     },
     /// Remove an agent; its token stops working at once.
     Remove { name: String },
-    /// List agents: id, owner, connectors, runtime and the name each is shown under.
+    /// List agents: id, owner, features, runtime and the name each is shown under.
     List,
 }
 
@@ -494,23 +442,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             return eval_command(&dir, command, opts);
         }
-        Command::Credential { command } => {
-            let http = UreqHttp::new(Duration::from_secs(15));
-            let lines = match command {
-                CredentialCommand::Request { connector, name } => {
-                    credential::request(&dir, &http, &connector, &name)?
-                }
-                CredentialCommand::List => credential::list(&dir, &http)?,
-            };
-            for line in lines {
-                println!("{line}");
-            }
-        }
         Command::Audit {
             command,
             owner,
             agent,
-            connector,
+            feature,
             outcome,
             since,
             until,
@@ -525,7 +461,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 let f = audit::Filter {
                     owner,
                     agent,
-                    connector,
+                    feature,
                     outcome,
                     since,
                     until,
@@ -576,20 +512,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{line}");
             }
         }
-        Command::Policy { command } => {
-            let http = UreqHttp::new(Duration::from_secs(15));
-            let lines = match command {
-                PolicyCommand::List { owner, all } => {
-                    policy::list(&dir, &http, owner.as_deref(), all)?
-                }
-                PolicyCommand::Allow(a) => vec![make_rule(&dir, &http, "allow", &a)?],
-                PolicyCommand::Deny(a) => vec![make_rule(&dir, &http, "deny", &a)?],
-                PolicyCommand::Revoke { id } => vec![policy::revoke(&dir, &http, &id)?],
-            };
-            for line in lines {
-                println!("{line}");
-            }
-        }
         Command::User { command } => {
             let lines = match command {
                 UserCommand::Add { name, email } => user::add(&dir, &name, email.as_deref())?,
@@ -625,7 +547,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Agent { command } => match command {
             AgentCommand::Add {
                 name,
-                connectors,
+                features,
                 owner,
                 runtime,
                 display_name,
@@ -635,7 +557,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 agent::add_with(
                     &dir,
                     &name,
-                    &connectors,
+                    &features,
+                    &gateway_image::features(&compose_for(&dir)?)?,
                     owner.as_deref().unwrap_or(""),
                     runtime.as_deref(),
                     &agent::Identity::from_options(display_name, false, persona, false),
@@ -734,7 +657,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .collect();
             let browsers: Vec<String> = all
                 .iter()
-                .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+                .filter(|a| a.features.iter().any(|c| c == "browser"))
                 .map(|a| a.name.clone())
                 .collect();
             let runtime_owners: Vec<String> = all
@@ -841,27 +764,6 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-fn make_rule(
-    dir: &Path,
-    http: &dyn host::http::Http,
-    effect: &str,
-    a: &RuleArgs,
-) -> Result<String> {
-    policy::make(
-        dir,
-        http,
-        effect,
-        &a.action,
-        &a.owner,
-        a.agent.as_deref(),
-        &policy::ScopeArgs {
-            site: &a.site,
-            note: &a.note,
-        },
-        a.expires.as_deref(),
-    )
 }
 
 #[cfg(test)]

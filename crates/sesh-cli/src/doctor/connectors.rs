@@ -1,5 +1,6 @@
 //! Checks through the gateway: model aliases, the gateway itself, and
-//! each connector's status from the admin API.
+//! the core's reports on its admin API (its supervisor, its model channel,
+//! its secret store, its version). None names a feature.
 
 use super::*;
 
@@ -187,10 +188,7 @@ fn admin_status(
             "run `sesh init`",
         ));
     };
-    match http.get(
-        &format!("{}{path}", crate::credential::admin_url()),
-        Some(token),
-    ) {
+    match http.get(&format!("{}{path}", crate::admin::admin_url()), Some(token)) {
         Ok(r) if r.status == 200 => Ok(r.body),
         Ok(r) => Err(Check::warn(
             id,
@@ -205,68 +203,64 @@ fn admin_status(
     }
 }
 
-/// Warns for each credential a connector needs that isn't set (specs/004 FR-012).
-pub(super) fn credentials_check(secrets: &Secrets, http: &dyn Http) -> Check {
-    let body = match admin_status("credentials", secrets, http, "/credentials") {
+/// The gateway's supervisor (specs/037 contract §10): each of its jobs
+/// runs, and no feature's deferred work is stuck. It names no feature: the
+/// report does. A job stopped fails; one restarting, or work stuck, warns.
+pub(super) fn supervisor_check(secrets: &Secrets, http: &dyn Http) -> Check {
+    const ID: &str = "supervisor";
+    let body = match admin_status(ID, secrets, http, "/supervisor") {
         Ok(b) => b,
         Err(c) => return c,
     };
-    let missing: Vec<String> = body
+    let jobs = body["jobs"].as_array().cloned().unwrap_or_default();
+    let not = |state: &str| -> Vec<String> {
+        jobs.iter()
+            .filter(|j| j["state"] == state)
+            .map(|j| {
+                let name = j["name"].as_str().unwrap_or("?");
+                match j["last_end"].as_str() {
+                    Some(e) if !e.is_empty() => format!("{name} ({e})"),
+                    _ => name.to_string(),
+                }
+            })
+            .collect()
+    };
+    let (stopped, restarting) = (not("stopped"), not("restarting"));
+    let stuck: Vec<String> = body["stuck"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| c["state"] != "set")
-        .map(|c| {
+        .map(|s| {
             format!(
-                "{}/{} {}",
-                c["connector"].as_str().unwrap_or("?"),
-                c["name"].as_str().unwrap_or("?"),
-                c["state"].as_str().unwrap_or("?")
+                "{}'s {}: {}",
+                s["feature"].as_str().unwrap_or("?"),
+                s["kind"].as_str().unwrap_or("?"),
+                s["items"].as_u64().unwrap_or(0)
             )
         })
         .collect();
-    if missing.is_empty() {
-        Check::pass("credentials", "every credential connectors need is set")
-    } else {
-        Check::warn(
-            "credentials",
-            format!("not set: {}", missing.join(", ")),
-            "sesh credential request <connector> <NAME>",
-        )
-    }
-}
-
-/// Memory (specs/011, specs/027): the store answers. Facts are found by
-/// their words at once and by meaning once embedded; `sesh library status`
-/// says which models serve that.
-pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
-    let body = match admin_status("memory", secrets, http, "/memory/status") {
-        Ok(b) => b,
-        Err(c) => return c,
-    };
-    if body["state"] != "ok" {
-        return Check::warn(
-            "memory",
-            "the memory store is unavailable",
-            "check `docker compose logs gateway postgres`, then `sesh up`",
+    if !stopped.is_empty() {
+        return Check::fail(
+            ID,
+            format!("the gateway's jobs stopped: {}", stopped.join(", ")),
+            "check `docker compose -p sesh logs gateway`, then `sesh up`",
         );
     }
-    let missing = body["missing"].as_u64().unwrap_or(0);
-    if body["embed"] != true {
+    if !restarting.is_empty() || !stuck.is_empty() {
+        let mut parts = vec![];
+        if !restarting.is_empty() {
+            parts.push(format!("restarting: {}", restarting.join(", ")));
+        }
+        if !stuck.is_empty() {
+            parts.push(format!("work stuck: {}", stuck.join(", ")));
+        }
         return Check::warn(
-            "memory",
-            "no embedding model is set; recall matches words only",
-            "name one as sesh-embed under [aliases] in sesh.toml, with its vector size as dimensions under [gateway.search], then `sesh up`",
+            ID,
+            parts.join("; "),
+            "check `docker compose -p sesh logs gateway` and the `model-channel` check",
         );
     }
-    if missing > 0 {
-        return Check::warn(
-            "memory",
-            format!("{missing} facts wait for their vector"),
-            "they are filled in within a minute; if not, see the `model-channel` check",
-        );
-    }
-    Check::pass("memory", "facts are found by words and by meaning")
+    Check::pass(ID, format!("{} jobs run; no work is stuck", jobs.len()))
 }
 
 /// specs/026 FR-014: the gateway's model channel. Each self-check runs

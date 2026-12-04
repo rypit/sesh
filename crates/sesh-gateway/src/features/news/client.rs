@@ -357,6 +357,47 @@ pub async fn account(cx: &Cx<'_>) -> Result<Account, Refusal> {
     Err(Refusal::Outside(UNAVAILABLE))
 }
 
+/// `sesh secret rotate` (L-OPS-013): Miniflux's admin account, found by
+/// `/v1/me` as the admin with the current password, given the new one.
+/// Install-wide; each person's own password follows from the new one at
+/// their next use (their login is refused, so it is set again).
+pub fn rotate<'a>(
+    cx: &'a mut Cx<'_>,
+    new: SecretValue,
+) -> futures_util::future::BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let admin = cx.secrets.get(ADMIN_PASSWORD).await?;
+        let Some(admin) = admin.filter(|v| !v.expose().is_empty()) else {
+            return Err(Refusal::Unavailable(NOT_SET_UP));
+        };
+        let login = (ADMIN, &admin);
+        let r = send(cx, login, Method::Get, "/v1/me", &[], None).await?;
+        match r.status {
+            200 => {}
+            401 | 403 => return Err(Refusal::Outside(ADMIN_REFUSED)),
+            _ => return Err(Refusal::Outside(UNAVAILABLE)),
+        }
+        let me = r.json().unwrap_or(Value::Null);
+        let (Some(id), Some(true)) = (me["id"].as_u64(), me["is_admin"].as_bool()) else {
+            return Err(Refusal::Outside(ADMIN_REFUSED));
+        };
+        let body = json!({"password": new.expose()});
+        let r = send(
+            cx,
+            login,
+            Method::Put,
+            &format!("/v1/users/{id}"),
+            &[],
+            Some(&body),
+        )
+        .await?;
+        if !r.success() {
+            return Err(Refusal::Outside(UNAVAILABLE));
+        }
+        Ok(())
+    })
+}
+
 /// As the admin: finds the person's user by exact name and sets its
 /// password, or makes it.
 async fn set_up(

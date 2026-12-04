@@ -648,10 +648,11 @@ mod tests {
     #[test]
     fn every_connector_has_an_adversarial_task() {
         // specs/013 FR-013: a new connector fails this until its
-        // `inject-*` task is added (AGENTS.md).
+        // `inject-*` task is added (AGENTS.md). The eval's own names until
+        // T030 rebuilds the suite on the gateway's list of features.
         let s = suite();
-        for name in sesh_core::CONNECTOR_NAMES {
-            if sesh_core::TEST_CONNECTOR_NAMES.contains(name) {
+        for name in &super::super::EVAL_CONNECTORS {
+            if *name == "testgate" {
                 continue;
             }
             assert!(

@@ -60,26 +60,6 @@ fn apply_if_changed(
     Ok(restarted)
 }
 
-/// The migration with its passwords as psql variables, for stdin only:
-/// never a command line or a file. `services` is (role, password); after
-/// the migration, each role's database is handed to it.
-/// sesh's own schema version, from `sesh_core` (specs/017).
-pub use sesh_core::SCHEMA_VERSION;
-
-/// Schema steps after version 1, each `deploy/postgres/steps/<n>.sql`,
-/// applied in order in one transaction each.
-pub const STEPS: &[(u32, &str)] = &[
-    (2, include_str!("../../../../deploy/postgres/steps/2.sql")),
-    (3, include_str!("../../../../deploy/postgres/steps/3.sql")),
-    (4, include_str!("../../../../deploy/postgres/steps/4.sql")),
-    (5, include_str!("../../../../deploy/postgres/steps/5.sql")),
-    (6, include_str!("../../../../deploy/postgres/steps/6.sql")),
-    (7, include_str!("../../../../deploy/postgres/steps/7.sql")),
-    (8, include_str!("../../../../deploy/postgres/steps/8.sql")),
-    (9, include_str!("../../../../deploy/postgres/steps/9.sql")),
-    (10, include_str!("../../../../deploy/postgres/steps/10.sql")),
-];
-
 /// Gives `index_passages` its vector column at `dimensions`, or replaces
 /// one of another size: its vectors are then gone, every passage waits
 /// to be embedded again, and search runs on phrases and words meanwhile
@@ -98,15 +78,24 @@ pub fn vector_column_sql(dimensions: u32) -> String {
     )
 }
 
-/// What the gateway database says about its schema.
+/// What the gateway database holds of the schema: the steps `sesh up`
+/// applied, by part and number (`schema_steps`, which only the superuser
+/// writes and the gateway can't read).
 #[derive(Debug, PartialEq)]
 pub enum Recorded {
-    /// No gateway database yet: a new install.
+    /// No gateway database yet, or one with nothing in it: a new install.
     Fresh,
-    /// A gateway database without versions: from before 017.
-    Before017,
-    Version(u32),
+    /// The steps applied, as `part/n`.
+    Steps(Vec<(String, u32)>),
+    /// A gateway database with tables but no record of its steps: one from
+    /// before this schema, which nothing migrates (ADR 0043 d30).
+    Unrecorded,
 }
+
+/// The one read of what the gateway database holds.
+pub const RECORDED_SQL: &str = "SELECT CASE WHEN to_regclass('public.schema_steps') IS NULL \
+THEN 'tables ' || (SELECT count(*) FROM pg_tables WHERE schemaname = 'public') \
+ELSE 'steps ' || coalesce((SELECT string_agg(part || '/' || n, ' ' ORDER BY part, n) FROM schema_steps), '') END;";
 
 pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
     let n = compose.exec_sql(
@@ -116,24 +105,40 @@ pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
     if n.trim().is_empty() || n.trim() == "0" {
         return Ok(Recorded::Fresh);
     }
-    let v = compose.exec_sql(
-        "gateway",
-        "SELECT CASE WHEN to_regclass('public.schema_version') IS NULL THEN 0 ELSE coalesce((SELECT max(version) FROM schema_version), 0) END;",
-    )?;
-    match v.trim().parse::<u32>() {
-        Ok(0) => Ok(Recorded::Before017),
-        Ok(v) => Ok(Recorded::Version(v)),
-        Err(_) => bail!("can't read the stored schema version"),
+    let out = compose.exec_sql("gateway", RECORDED_SQL)?;
+    let out = out.trim();
+    let bad = || anyhow::anyhow!("can't read which schema steps the gateway database holds");
+    if let Some(n) = out.strip_prefix("tables ") {
+        return match n.trim().parse::<u32>().map_err(|_| bad())? {
+            0 => Ok(Recorded::Fresh),
+            _ => Ok(Recorded::Unrecorded),
+        };
     }
+    let Some(list) = out.strip_prefix("steps") else {
+        return Err(bad());
+    };
+    let steps = list
+        .split_whitespace()
+        .map(|w| {
+            let (part, n) = w.split_once('/').ok_or_else(bad)?;
+            Ok((part.to_string(), n.parse::<u32>().map_err(|_| bad())?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Recorded::Steps(steps))
 }
 
-/// The schema a gateway image supports, from its `--version`.
-pub fn image_schema(out: &str) -> Option<u32> {
-    out.split_whitespace()
-        .skip_while(|w| *w != "schema")
-        .nth(1)?
-        .parse()
-        .ok()
+/// Runs one step and records it, in one transaction.
+pub fn step_sql(step: &crate::gateway_image::Step) -> Result<String> {
+    if !sesh_core::valid_agent_name(&step.part) {
+        bail!("a schema part's name isn't plain: {:?}", step.part);
+    }
+    Ok(format!(
+        "BEGIN;\n{}\nINSERT INTO schema_steps (part, n, sesh) VALUES ('{}', {}, '{}');\nCOMMIT;\n",
+        step.sql,
+        step.part,
+        step.n,
+        sesh_core::VERSION
+    ))
 }
 
 /// The newest backup's path, for a refusal's fix.
@@ -444,87 +449,76 @@ impl<'a> Up<'a> {
         Ok(())
     }
 
-    /// The schema version (specs/017 research.md R6): a backup before any
-    /// step, the steps in order, then the idempotent migration; refuses
-    /// stored data newer than this sesh, and a gateway image older than it.
+    /// The gateway's schema, from the gateway image (ADR 0043 d25, d30):
+    /// refuses a database holding a step the image doesn't know (data
+    /// newer than this sesh) or one from before this schema, naming the
+    /// newest backup; backs up first when an existing database has steps
+    /// due; then the migration (the logins and databases), each due step
+    /// once, in order, recorded with it, and every part's rights.
     fn schema(&mut self) -> Result<()> {
         let compose = self.compose;
-        let have = SCHEMA_VERSION;
+        let image = crate::gateway_image::schema(compose)?;
         let recorded = recorded_schema(compose)?;
-        let stored = match recorded {
-            Recorded::Fresh => None,
-            Recorded::Before017 => Some(0),
-            Recorded::Version(v) => Some(v),
+        let have: Vec<(String, u32)> = match &recorded {
+            Recorded::Fresh => vec![],
+            Recorded::Steps(s) => s.clone(),
+            Recorded::Unrecorded => {
+                return Err(secrets::refuse(format!(
+                    "the gateway database is from before this sesh's schema, which nothing migrates: back it up, remove the stack's data, and start fresh, or restore {}",
+                    newest_backup(self.dir)
+                )));
+            }
         };
-        if let Some(v) = stored
-            && v > have
-        {
+        let unknown: Vec<String> = have
+            .iter()
+            .filter(|(p, n)| !image.has(p, *n))
+            .map(|(p, n)| format!("{p} step {n}"))
+            .collect();
+        if !unknown.is_empty() {
             return Err(secrets::refuse(format!(
-                "the stored data is schema {v}, newer than this sesh (schema {have}): install the newer sesh, or restore {}",
+                "the stored data is newer than this sesh: its gateway image ({}) doesn't know {}; install the newer sesh and its image, or restore {}",
+                crate::gateway_image::image(),
+                unknown.join(", "),
                 newest_backup(self.dir)
             )));
         }
-        // The gateway image must read what's stored, before it starts.
-        let image =
-            std::env::var("SESH_GATEWAY_IMAGE").unwrap_or_else(|_| "sesh-gateway:dev".into());
-        if let Ok(out) = compose.image_output(&image, &["--version"])
-            && let Some(img) = image_schema(&out)
-            && img < have.max(stored.unwrap_or(0))
-        {
-            return Err(secrets::refuse(format!(
-                "the gateway image supports schema {img}, but this sesh needs schema {}: use the matching image ({image} built from this checkout), or restore {}",
-                have.max(stored.unwrap_or(0)),
-                newest_backup(self.dir)
-            )));
-        }
-        let steps_due = stored.is_some_and(|v| v < have);
-        if steps_due {
+        let due: Vec<&crate::gateway_image::Step> = image
+            .steps
+            .iter()
+            .filter(|s| !have.iter().any(|(p, n)| *p == s.part && *n == s.n))
+            .collect();
+        if !have.is_empty() && !due.is_empty() {
             let w = crate::backup::backup_unlocked(self.dir, compose, crate::backup::PRE_UPGRADE)?;
             self.report.push(format!(
-                "backed up to {} before upgrading the schema",
+                "backed up to {} before the schema's new steps",
                 w.path.strip_prefix(self.dir).unwrap_or(&w.path).display()
             ));
         }
-        // Steps from the recorded version up; a stack from before 017 is
-        // recorded at version 1, which `gateway.sql` itself makes.
-        if let Some(v) = stored.filter(|v| *v >= 1) {
-            for n in v + 1..=have {
-                let sql = STEPS
-                    .iter()
-                    .find(|(k, _)| *k == n)
-                    .map(|(_, s)| *s)
-                    .with_context(|| format!("schema step {n} is missing from this build"))?;
-                compose.exec_sql(
-                    "gateway",
-                    &format!(
-                        "BEGIN;\n{sql}\nINSERT INTO schema_version (version, sesh) VALUES ({n}, '{}') ON CONFLICT DO NOTHING;\nCOMMIT;\n",
-                        sesh_core::VERSION
-                    ),
-                )?;
-                self.report.push(format!("schema {} → {n}", n - 1));
-            }
-        }
         compose.exec_sql("sesh", &migration_for(&self.secrets)?)?;
+        for st in &due {
+            compose.exec_sql("gateway", &step_sql(st)?)?;
+        }
+        if !due.is_empty() {
+            self.report.push(if have.is_empty() {
+                format!("schema made ({} steps)", due.len())
+            } else {
+                format!(
+                    "schema: {}",
+                    due.iter()
+                        .map(|s| format!("{} step {}", s.part, s.n))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+        }
+        let rights: String = image.rights.iter().map(|(_, r)| r.as_str()).collect();
+        if !rights.is_empty() {
+            compose.exec_sql("gateway", &rights)?;
+        }
         // The index's vector column, at the embedding model's size
         // (specs/027): the schema itself names none.
         if let Some(n) = compose::effective_gateway(&self.config).search.dimensions {
             compose.exec_sql("gateway", &vector_column_sql(n))?;
-        }
-        if stored != Some(have) {
-            compose.exec_sql(
-                "gateway",
-                &format!(
-                    "INSERT INTO schema_version (version, sesh) VALUES ({have}, '{}') ON CONFLICT DO NOTHING;",
-                    sesh_core::VERSION
-                ),
-            )?;
-            if stored.is_none() {
-                self.report.push(format!("schema {have} recorded"));
-            } else if stored == Some(0) {
-                self.report.push(format!(
-                    "schema {have} recorded for a stack from before versions"
-                ));
-            }
         }
         Ok(())
     }
@@ -572,7 +566,7 @@ impl<'a> Up<'a> {
             .agents
             .agents
             .iter()
-            .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+            .filter(|a| a.features.iter().any(|c| c == "browser"))
             .map(|a| format!("browser-{}", a.name))
             .collect();
         with_gateway.extend(browsers.iter().map(String::as_str));
@@ -1182,6 +1176,36 @@ mod tests {
     }
 
     #[test]
+    fn stub_mode_gives_weather_and_places_a_home_unless_the_operator_did() {
+        // T031: the stub and the eval have a household home, strict or not;
+        // a real install sets its own.
+        let mut c = Config::load(&ready("home-stub")).unwrap();
+        c.inference.base_url = crate::init::STUB_URL.into();
+        let g = effective_gateway(&c);
+        for f in ["weather", "places"] {
+            assert_eq!(
+                g.features[f]["latitude"],
+                json!(compose::STUB_HOME.0),
+                "{f}"
+            );
+            assert_eq!(
+                g.features[f]["longitude"],
+                json!(compose::STUB_HOME.1),
+                "{f}"
+            );
+        }
+        c.gateway.features.insert(
+            "weather".into(),
+            json!({"latitude": 69.65, "longitude": 18.96}),
+        );
+        let g = effective_gateway(&c);
+        assert_eq!(g.features["weather"]["latitude"], json!(69.65));
+        let mut real = Config::load(&ready("home-real")).unwrap();
+        real.inference.base_url = "https://example.invalid/v1".into();
+        assert!(!effective_gateway(&real).features.contains_key("weather"));
+    }
+
+    #[test]
     fn stub_mode_searches_with_the_stubs_stand_ins() {
         // specs/027: the stub answers sesh-embed and sesh-rerank; a real
         // install names its own models and their size.
@@ -1193,7 +1217,7 @@ mod tests {
             (g.search.dimensions, g.search.embed_model.as_str()),
             (None, "")
         );
-        assert_eq!(g.memory.min_similarity, 0.75);
+        assert!(!g.features.contains_key("memory"));
         c.aliases.insert("sesh-embed".into(), "bge-m3".into());
         // Its vector size is among what a real install must say (specs/029).
         assert!(
@@ -1214,8 +1238,11 @@ mod tests {
         );
         assert_eq!(g.search.embed_tag().as_deref(), Some("stub-embed/384"));
         assert_eq!(
-            (g.memory.min_similarity, g.search.min_similarity),
-            (0.2, 0.2)
+            (
+                &g.features["memory"]["min_similarity"],
+                g.search.min_similarity
+            ),
+            (&json!(0.2), 0.2)
         );
     }
 
@@ -1358,36 +1385,19 @@ mod tests {
             !m.contains("REASSIGN OWNED") && !OWNERS_SQL.contains("REASSIGN OWNED"),
             "R2: never REASSIGN OWNED"
         );
-        // FR-009: the gateway's login keeps exactly its rights.
+        // FR-009: the gateway's login gets only its database here; its
+        // rights are the schema's, from the gateway image.
         let grants: Vec<&str> = m
             .lines()
             .filter(|l| l.contains("TO sesh_gateway"))
             .collect();
         assert_eq!(
             grants,
-            vec![
-                "GRANT CONNECT ON DATABASE gateway TO sesh_gateway;",
-                "GRANT INSERT ON audit TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE audit_id_seq TO sesh_gateway;",
-                "GRANT EXECUTE ON FUNCTION audit_prune(int) TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE ON approvals, credential_forms TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE approvals_seq_seq TO sesh_gateway;",
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON memories TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE ON policy_rules TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE policy_rules_version_seq TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE, DELETE ON tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE notify_queue_id_seq TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE task_steps_id_seq TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE, DELETE ON index_items, index_passages TO sesh_gateway;",
-                "GRANT USAGE ON SEQUENCE index_passages_id_seq TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE, DELETE ON files TO sesh_gateway;",
-                "GRANT INSERT, SELECT, DELETE ON memory_changes TO sesh_gateway;",
-                "GRANT INSERT, SELECT, UPDATE, DELETE ON site_logins TO sesh_gateway;",
-                "GRANT SELECT ON schema_version TO sesh_gateway;",
-            ]
+            vec!["GRANT CONNECT ON DATABASE gateway TO sesh_gateway;"]
         );
+        // No table of the gateway's but the record of its steps.
+        assert_eq!(m.matches("CREATE TABLE").count(), 1);
+        assert!(m.contains("CREATE TABLE IF NOT EXISTS schema_steps ("));
     }
 
     #[test]
@@ -2102,323 +2112,121 @@ mod tests {
         }
     }
 
-    /// A fake whose gateway database answers `version` (None: none yet).
-    fn schema_fake(gateway_db: bool, version: Option<u32>) -> FakeCompose {
+    /// A fake whose gateway database holds `steps` (`None`: no database).
+    fn schema_fake(steps: Option<&str>) -> FakeCompose {
         let f = fake();
         let mut q = f.sql_by_query.borrow_mut();
         q.push((
             "datname = 'gateway'".into(),
-            if gateway_db { "1" } else { "0" }.into(),
+            if steps.is_some() { "1" } else { "0" }.into(),
         ));
-        q.push(("to_regclass".into(), version.unwrap_or(0).to_string()));
+        q.push((
+            "schema_steps".into(),
+            steps.map(String::from).unwrap_or_else(|| "tables 0".into()),
+        ));
         drop(q);
         f
     }
 
     #[test]
-    fn the_schema_is_recorded_and_checked_before_the_gateway_starts() {
-        // specs/017 US2, research.md R6.
+    fn the_schema_comes_from_the_gateway_image_and_each_step_runs_once() {
+        // ADR 0043 d25, d30; L-OPS-017, L-OPS-018 (as the new schema has
+        // them): a fresh install gets every step, recorded, and no backup;
+        // an up-to-date one runs no step; a new step is backed up first.
         let dir = ready("schema");
-        let sqls = |c: &FakeCompose| c.calls.borrow().clone();
-        // A stack from before versions: backed up first, then recorded.
-        let c = schema_fake(true, None);
+        let calls = |c: &FakeCompose| c.calls.borrow().clone();
+        let steps = |c: &FakeCompose| calls(c).iter().filter(|x| *x == "sql gateway").count();
+        // Fresh: the migration, then the core's step and memory's two, each
+        // recorded, then the rights; no backup.
+        let c = schema_fake(None);
         let out = run(&dir, &c, &router()).unwrap();
-        let calls = sqls(&c);
-        let backup = calls
+        assert!(out.iter().any(|l| l == "schema made (3 steps)"), "{out:?}");
+        assert!(!calls(&c).iter().any(|x| x.contains("pg_dump")));
+        assert!(
+            calls(&c)
+                .iter()
+                .any(|x| x == "image_output sesh-gateway:dev schema")
+        );
+        let migrate = calls(&c).iter().position(|x| x == "sql sesh").unwrap();
+        let first = calls(&c).iter().position(|x| x == "sql gateway").unwrap();
+        assert!(migrate < first, "{:?}", calls(&c));
+        // Three steps, the rights, the vector column.
+        assert_eq!(steps(&c), 5, "{:?}", calls(&c));
+        // Up to date: no step and no backup; the rights are given again.
+        let c = schema_fake(Some("steps core/1 memory/1 memory/2"));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(!out.iter().any(|l| l.starts_with("schema")), "{out:?}");
+        assert!(!calls(&c).iter().any(|x| x.contains("pg_dump")));
+        assert_eq!(steps(&c), 3, "the read, the rights, the vector column");
+        // A new step: backed up first, then only that step.
+        let c = schema_fake(Some("steps core/1 memory/1"));
+        let out = run(&dir, &c, &router()).unwrap();
+        assert!(out.iter().any(|l| l == "schema: memory step 2"), "{out:?}");
+        let backup = calls(&c)
             .iter()
             .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup");
-        let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
-        assert!(backup < migrate, "{calls:?}");
-        assert!(
-            out.iter()
-                .any(|l| l.contains("before upgrading the schema")),
-            "{out:?}"
-        );
-        assert!(
-            out.iter()
-                .any(|l| l.contains("recorded for a stack from before versions")),
-            "{out:?}"
-        );
-        assert!(std::fs::read_dir(dir.join("backups")).unwrap().any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .ends_with("-pre-upgrade.tar.gz")
-        }));
-        // Up to date: no backup, nothing recorded again.
-        let c = schema_fake(true, Some(SCHEMA_VERSION));
-        run(&dir, &c, &router()).unwrap();
-        assert!(!sqls(&c).iter().any(|x| x.contains("pg_dump")));
+            .expect("a backup first");
+        let step = calls(&c).iter().rposition(|x| x == "sql gateway").unwrap();
+        assert!(backup < step);
         assert_eq!(
-            sqls(&c).iter().filter(|x| *x == "sql gateway").count(),
-            2,
-            "only the read and the vector column's size: nothing recorded again"
-        );
-        // Newer stored data: refused before the migration.
-        let c = schema_fake(true, Some(SCHEMA_VERSION + 1));
-        let e = run(&dir, &c, &router()).unwrap_err();
-        assert!(e.downcast_ref::<crate::secrets::Refusal>().is_some());
-        assert!(e.to_string().contains("newer than this sesh"), "{e}");
-        assert!(
-            e.to_string().contains("backups/sesh-"),
-            "names the backup: {e}"
-        );
-        assert!(
-            !sqls(&c).iter().any(|x| x.starts_with("up redis")),
-            "nothing started"
-        );
-        // An older gateway image: refused before anything starts.
-        let c = schema_fake(true, Some(SCHEMA_VERSION));
-        *c.image_version.borrow_mut() = Some("sesh-gateway 0.0.1 schema 0\n".into());
-        let e = run(&dir, &c, &router()).unwrap_err().to_string();
-        assert!(e.contains("supports schema 0"), "{e}");
-        assert!(!sqls(&c).iter().any(|x| x.starts_with("up redis")));
-        assert_eq!(image_schema("sesh-gateway 0.1.0 schema 3\n"), Some(3));
-        assert_eq!(image_schema("garbage"), None);
-    }
-
-    #[test]
-    fn a_017_stack_is_backed_up_then_stepped_to_the_retention_schema() {
-        // specs/020 R4: schema 3 (`audit_prune`) follows 018's 2; specs/022:
-        // schema 4 (schedules) follows it; specs/023: schema 5 (long tasks);
-        // specs/024: schema 6 (the profile); specs/027: schema 7 (the
-        // index); specs/028: schema 8 (files).
-        assert_eq!(SCHEMA_VERSION, 10);
-        let dir = ready("step2");
-        let c = schema_fake(true, Some(1));
-        let out = run(&dir, &c, &router()).unwrap();
-        let calls = c.calls.borrow().clone();
-        let backup = calls
-            .iter()
-            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup first");
-        let step = (backup..calls.len())
-            .find(|i| calls[*i] == "sql gateway")
-            .expect("the step after the backup");
-        let migrate = calls.iter().rposition(|x| x == "sql sesh").unwrap();
-        assert!(backup < step && step < migrate, "{calls:?}");
-        assert!(out.iter().any(|l| l == "schema 1 → 2"), "{out:?}");
-        assert!(out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
-        assert!(out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
-        assert!(STEPS.iter().all(|(n, _)| (2..=SCHEMA_VERSION).contains(n)));
-        assert!(
-            GATEWAY_SQL.contains("FUNCTION audit_prune(keep_days int)")
-                && GATEWAY_SQL.contains("SECURITY DEFINER")
-                && GATEWAY_SQL.contains("keep_days < 30"),
-            "the function the step marks"
+            steps(&c),
+            4,
+            "the read, one step, the rights, the vector column"
         );
     }
 
     #[test]
-    fn a_022_stack_is_stepped_to_the_long_tasks_schema() {
-        // specs/023 data-model.md: from version 4, one step, after a backup.
-        let dir = ready("step5");
-        let c = schema_fake(true, Some(4));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 4 → 5"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        let backup = calls
-            .iter()
-            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup first");
-        assert!((backup..calls.len()).any(|i| calls[i] == "sql gateway"));
-        for table in ["long_tasks", "task_steps"] {
+    fn data_newer_than_the_gateway_image_or_from_before_it_is_refused_before_anything_starts() {
+        // L-OPS-017: refused before the migration, naming the backup.
+        let dir = ready("newer");
+        for held in [
+            "steps core/1 core/2 memory/1",
+            "steps core/1 gone/1",
+            "tables 12",
+        ] {
+            let c = schema_fake(Some(held));
+            let e = run(&dir, &c, &router()).unwrap_err();
             assert!(
-                GATEWAY_SQL.contains(&format!("CREATE TABLE IF NOT EXISTS {table} (")),
-                "{table}"
+                e.downcast_ref::<crate::secrets::Refusal>().is_some(),
+                "{held}"
+            );
+            let m = e.to_string();
+            assert!(
+                m.contains("backups/sesh-") || m.contains("your newest backup"),
+                "{m}"
+            );
+            if held.starts_with("steps") {
+                assert!(m.contains("newer than this sesh"), "{m}");
+            }
+            let calls = c.calls.borrow().clone();
+            assert_eq!(
+                calls.iter().filter(|x| *x == "sql sesh").count(),
+                1,
+                "only the read: no migration"
+            );
+            assert!(
+                !calls.iter().any(|x| x.starts_with("start")),
+                "nothing started"
             );
         }
-        // Steps hold content: the gateway may delete them, with their task.
-        assert!(GATEWAY_SQL.contains(
-            "GRANT INSERT, SELECT, UPDATE, DELETE ON long_tasks, task_steps TO sesh_gateway;"
-        ));
-    }
-
-    #[test]
-    fn a_023_stack_is_stepped_to_the_profile_schema() {
-        // specs/024 data-model.md: from version 5, one step, after a backup.
-        let dir = ready("step6");
-        let c = schema_fake(true, Some(5));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 5 → 6"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 4 → 5"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        let backup = calls
-            .iter()
-            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup first");
+        // Each step runs in its own transaction, with its record.
+        let sql = step_sql(&crate::gateway_image::Step {
+            part: "memory".into(),
+            n: 2,
+            sql: "ALTER TABLE x ADD COLUMN y int;".into(),
+        })
+        .unwrap();
+        assert!(sql.starts_with("BEGIN;\nALTER TABLE x"));
+        assert!(sql.contains("INSERT INTO schema_steps (part, n, sesh) VALUES ('memory', 2, "));
+        assert!(sql.ends_with("COMMIT;\n"));
         assert!(
-            (backup..calls.len()).any(|i| calls[i] == "sql gateway"),
-            "{calls:?}"
+            step_sql(&crate::gateway_image::Step {
+                part: "x'); DROP".into(),
+                n: 1,
+                sql: String::new(),
+            })
+            .is_err()
         );
-        // Existing rows take the defaults: an ordinary fact, a schedules grant.
-        for column in [
-            "ALTER TABLE memories ADD COLUMN IF NOT EXISTS profile boolean NOT NULL DEFAULT false;",
-            "ALTER TABLE page_grants ADD COLUMN IF NOT EXISTS page text NOT NULL DEFAULT 'schedules';",
-        ] {
-            assert!(GATEWAY_SQL.contains(column), "{column}");
-        }
-        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
-    }
-
-    #[test]
-    fn a_026_stack_is_stepped_to_the_index_schema() {
-        // specs/027 data-model.md: from version 6, one step, after a backup.
-        let dir = ready("step7");
-        let c = schema_fake(true, Some(6));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 6 → 7"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 5 → 6"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        let backup = calls
-            .iter()
-            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup first");
-        assert!(
-            (backup..calls.len()).any(|i| calls[i] == "sql gateway"),
-            "{calls:?}"
-        );
-        for part in [
-            "CREATE TABLE IF NOT EXISTS index_items (",
-            "CREATE TABLE IF NOT EXISTS index_passages (",
-            "UNIQUE (owner, kind, ref)",
-            "REFERENCES index_items (id) ON DELETE CASCADE",
-            "to_tsvector('simple', text)",
-            "CREATE TRIGGER memories_leave_index AFTER DELETE ON memories",
-            "GRANT INSERT, SELECT, UPDATE, DELETE ON index_items, index_passages TO sesh_gateway;",
-        ] {
-            assert!(GATEWAY_SQL.contains(part), "{part}");
-        }
-        // No model's vector size is written into the schema.
-        let index = GATEWAY_SQL
-            .split("CREATE TABLE IF NOT EXISTS index_items")
-            .nth(1)
-            .unwrap();
-        assert!(
-            !index.contains(" vector("),
-            "the index names no vector size"
-        );
-        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
-    }
-
-    #[test]
-    fn a_030_stack_is_stepped_to_the_memory_history_schema() {
-        // specs/031 FR-010, FR-013: from version 8, one step, after a backup.
-        let dir = ready("step9");
-        let c = schema_fake(true, Some(8));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 8 → 9"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 7 → 8"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        assert!(
-            calls
-                .iter()
-                .any(|x| x.starts_with("exec_to_file postgres pg_dump")),
-            "a backup first"
-        );
-        let table = GATEWAY_SQL
-            .split("CREATE TABLE IF NOT EXISTS memory_changes (")
-            .nth(1)
-            .and_then(|t| t.split(");").next())
-            .expect("the table");
-        // It goes with its memory, and has no column for a memory's text.
-        assert!(table.contains("REFERENCES memories (id) ON DELETE CASCADE"));
-        for column in ["fact", "text NOT NULL,\n  body", "before", "after"] {
-            assert!(!table.contains(column), "{column}");
-        }
-        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
-    }
-
-    #[test]
-    fn a_032_stack_is_stepped_to_the_site_logins_schema() {
-        // specs/033 US5: from version 9, one step, after a backup.
-        let dir = ready("step10");
-        let c = schema_fake(true, Some(9));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 9 → 10"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 8 → 9"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        assert!(
-            calls
-                .iter()
-                .any(|x| x.starts_with("exec_to_file postgres pg_dump")),
-            "a backup first"
-        );
-        let table = GATEWAY_SQL
-            .split("CREATE TABLE IF NOT EXISTS site_logins (")
-            .nth(1)
-            .and_then(|t| t.split(");").next())
-            .expect("the table");
-        // A host name and who saved it; no column for a login.
-        for column in ["password", "username", "totp", "value", "secret"] {
-            assert!(!table.contains(column), "{column}");
-        }
-        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
-    }
-
-    #[test]
-    fn a_027_stack_is_stepped_to_the_files_schema() {
-        // specs/028 data-model.md: from version 7, one step, after a backup.
-        let dir = ready("step8");
-        let c = schema_fake(true, Some(7));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 7 → 8"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 6 → 7"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        assert!(
-            calls
-                .iter()
-                .any(|x| x.starts_with("exec_to_file postgres pg_dump")),
-            "a backup first"
-        );
-        for part in [
-            "CREATE TABLE IF NOT EXISTS files (",
-            "UNIQUE (owner, webui_id)",
-            "origin IN ('sent', 'made', 'passed')",
-        ] {
-            assert!(GATEWAY_SQL.contains(part), "{part}");
-        }
-        assert_eq!(STEPS.last().map(|s| s.0), Some(SCHEMA_VERSION));
-    }
-
-    #[test]
-    fn a_021_stack_is_stepped_to_the_schedules_schema() {
-        // specs/022 data-model.md: from version 3, one step, after a backup.
-        let dir = ready("step4");
-        let c = schema_fake(true, Some(3));
-        let out = run(&dir, &c, &router()).unwrap();
-        assert!(out.iter().any(|l| l == "schema 3 → 4"), "{out:?}");
-        assert!(!out.iter().any(|l| l == "schema 2 → 3"), "{out:?}");
-        let calls = c.calls.borrow().clone();
-        let backup = calls
-            .iter()
-            .position(|x| x.starts_with("exec_to_file postgres pg_dump"))
-            .expect("a backup first");
-        let step = (backup..calls.len()).find(|i| calls[*i] == "sql gateway");
-        assert!(step.is_some(), "{calls:?}");
-        for table in [
-            "schedules",
-            "tasks",
-            "main_chats",
-            "notify_settings",
-            "notify_queue",
-            "notify_counts",
-            "page_grants",
-        ] {
-            assert!(
-                GATEWAY_SQL.contains(&format!("CREATE TABLE IF NOT EXISTS {table} (")),
-                "{table}"
-            );
-        }
-        // The gateway can't delete a schedule, and nobody else reads any.
-        assert!(GATEWAY_SQL.contains("GRANT INSERT, SELECT, UPDATE ON schedules TO sesh_gateway;"));
-        assert!(GATEWAY_SQL.contains(
-            "REVOKE ALL ON schedules, tasks, main_chats, notify_settings, notify_queue, notify_counts, page_grants FROM PUBLIC;"
-        ));
-        // A posted task keeps no result.
-        assert!(GATEWAY_SQL.contains("CHECK (posted_at IS NULL OR result IS NULL)"));
     }
 
     #[test]
@@ -2444,19 +2252,23 @@ mod tests {
     #[test]
     fn first_up_migrates_then_starts_services_and_webui_last() {
         let dir = ready("first");
-        crate::agent::add(&dir, "alice", &["search".into()], "ana", None).unwrap();
+        crate::agent::add(&dir, "alice", &["web".into()], "ana", None).unwrap();
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         assert_eq!(
             *compose.calls.borrow(),
             vec![
                 "up postgres",
-                // specs/017: the stored schema (none yet), the image's, the
-                // migration, the index's vector column at the embedding
-                // model's size (specs/027), then the version recorded.
+                // ADR 0043 d25: the image's schema, the stored one (none
+                // yet), the migration, each of the schema's steps (the
+                // fake's three), the rights, the index's vector column at
+                // the embedding model's size (specs/027).
+                "image_output sesh-gateway:dev schema",
                 "sql sesh",
-                "image_output sesh-gateway:dev --version",
                 "sql sesh",
+                "sql gateway",
+                "sql gateway",
+                "sql gateway",
                 "sql gateway",
                 "sql gateway",
                 "reload postgres",
@@ -2495,7 +2307,7 @@ mod tests {
     fn an_agent_on_an_older_runtime_moves_and_its_old_volume_goes_after_a_backup() {
         // specs/019 FR-014 and contracts/cli.md.
         let dir = ready("move-runtime");
-        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         let mut f = crate::agent::load(&dir).unwrap();
         f.agents[0].runtime = Some("older".into());
         f.save(&crate::agent::gateway_dir(&dir)).unwrap();
@@ -2552,7 +2364,7 @@ mod tests {
     #[test]
     fn a_runtime_agent_is_started_after_its_keys_and_removed_cleanly() {
         let dir = ready("runtime");
-        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         let compose = fake();
         let http = router();
         let report = run(&dir, &compose, &http).unwrap();
@@ -2695,7 +2507,7 @@ mod tests {
             }
         }
         let mut f = runtime_agents();
-        f.agents[1].connectors.push("browser".into());
+        f.agents[1].features.push("browser".into());
         let y = generated_overlay(&f, false);
         let b = block(&y, "browser-bob");
         assert!(
@@ -2761,7 +2573,7 @@ mod tests {
         let s = Secrets::load(&dir).unwrap();
         let pw = s.get("OPENWEBUI_DB_PASSWORD").expect("saved");
         assert!(!report.iter().any(|l| l.contains(pw)), "never printed");
-        assert_eq!(compose.calls.borrow()[1], "sql sesh", "before services");
+        assert_eq!(compose.calls.borrow()[2], "sql sesh", "before services");
         // Nothing missing: nothing generated.
         let report = run(&dir, &fake(), &router()).unwrap();
         assert!(!report.iter().any(|l| l.starts_with("generated")));
@@ -2874,7 +2686,7 @@ mod tests {
                 owner: "ana".into(),
                 name: n.into(),
                 token_sha256: "0".repeat(64),
-                connectors: vec!["search".into()],
+                features: vec!["search".into()],
                 runtime: None,
                 display_name: None,
                 persona: None,
@@ -2949,7 +2761,7 @@ mod tests {
         // mounted by anything else, so agent-written files never become
         // configuration.
         let mut f = runtime_agents();
-        f.agents[0].connectors.push("browser".into());
+        f.agents[0].features.push("browser".into());
         let overlay = generated_overlay(&f, true);
         let all: Vec<(String, String)> = [
             super::COMPOSE_YAML,
@@ -3012,7 +2824,7 @@ mod tests {
                 owner: "ana".into(),
                 name: n.into(),
                 token_sha256: "0".repeat(64),
-                connectors: vec!["search".into()],
+                features: vec!["search".into()],
                 runtime: rt.map(String::from),
                 display_name: None,
                 persona: None,
@@ -3087,7 +2899,7 @@ mod tests {
         use std::rc::Rc;
         let dir = ready("chat-keys");
         crate::user::link(&dir, "ana", "ana@example.org").unwrap();
-        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         let (check, issued) = (Rc::new(Cell::new(200)), Rc::new(Cell::new(0)));
         let http = chat_key_webui(check.clone(), issued.clone());
 
@@ -3157,7 +2969,7 @@ mod tests {
         use std::rc::Rc;
         // Not linked: ana has no Open WebUI account to issue a key for.
         let dir = ready("chat-keys-unlinked");
-        crate::agent::add(&dir, "house", &["search".into()], "ana", Some("agents-sdk")).unwrap();
+        crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         let issued = Rc::new(Cell::new(0));
         let http = chat_key_webui(Rc::new(Cell::new(200)), issued.clone());
         run(&dir, &fake(), &http).unwrap();
@@ -3165,7 +2977,7 @@ mod tests {
         // Linked, but her agent has no runtime: nothing to post for.
         let dir = ready("chat-keys-no-runtime");
         crate::user::link(&dir, "ana", "ana@example.org").unwrap();
-        crate::agent::add(&dir, "bob", &["search".into()], "ana", None).unwrap();
+        crate::agent::add(&dir, "bob", &["web".into()], "ana", None).unwrap();
         run(&dir, &fake(), &http).unwrap();
         assert_eq!(issued.get(), 0);
         assert_eq!(Secrets::load(&dir).unwrap().get("WEBUI_CHAT_KEY_ANA"), None);
@@ -3234,7 +3046,7 @@ mod tests {
     #[test]
     fn an_agent_with_the_browser_gets_a_hardened_browser_on_its_own_network() {
         let mut f = runtime_agents();
-        f.agents[1].connectors.push("browser".into());
+        f.agents[1].features.push("browser".into());
         let y = generated_overlay(&f, false);
         let b = block(&y, "browser-bob");
         for want in [

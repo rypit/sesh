@@ -948,7 +948,7 @@ async fn before_a_stored_call_runs_it_is_checked_again() {
             .iter_mut()
             .find(|x| x.name == "a1")
             .unwrap()
-            .connectors = vec![]
+            .features = vec![]
     });
     assert_eq!(
         w.kernel

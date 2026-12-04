@@ -2,8 +2,11 @@
 //! kernel with its real seams, registers [`features::REGISTRY`] and serves
 //! every port under one supervisor (`core::ports::serve`).
 //!
-//! `sesh-gateway schema` prints every schema step as JSON for `sesh up`;
-//! `sesh-gateway --version` names the version and the schema it serves.
+//! `sesh-gateway schema` prints every schema step, and the rights each
+//! part gives the gateway's role, as JSON for `sesh up`;
+//! `sesh-gateway features` prints the features it serves (and the
+//! test-only ones) for the CLI and the eval; `sesh-gateway --version`
+//! names the version and the schema it serves.
 //!
 //! Configuration from the environment (`sesh up` writes it):
 //!
@@ -207,7 +210,15 @@ async fn main() -> anyhow::Result<()> {
     // `sesh up` asks the image for every schema step before any
     // configuration is read (ADR 0043 d25).
     if std::env::args().nth(1).as_deref() == Some("schema") {
-        println!("{}", schema_json(&tables::SCHEMA, registry()));
+        let all = schema_json(&tables::SCHEMA, registry(), sesh_core::GATEWAY_DB_ROLE)
+            .map_err(anyhow::Error::msg)?;
+        println!("{all}");
+        return Ok(());
+    }
+    // The features this gateway serves, and the test-only ones, for the
+    // CLI and the eval: no other list names them (d10, d25).
+    if std::env::args().nth(1).as_deref() == Some("features") {
+        println!("{}", features::list_json());
         return Ok(());
     }
     tracing_subscriber::fmt().with_target(false).init();

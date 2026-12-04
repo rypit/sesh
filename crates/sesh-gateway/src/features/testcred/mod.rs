@@ -72,6 +72,7 @@ pub static TESTCRED: Feature = Feature {
         name: "TOKEN",
         whose: Whose::Install,
         kind: CredentialKind::Key,
+        rotate: None,
     }],
     purposes: &[],
     searchable: &[],

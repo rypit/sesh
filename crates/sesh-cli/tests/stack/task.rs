@@ -86,7 +86,7 @@ pub(crate) fn task_stack() {
             "agent",
             "add",
             agent,
-            "--connectors",
+            "--features",
             connectors,
             "--runtime",
             "agents-sdk",

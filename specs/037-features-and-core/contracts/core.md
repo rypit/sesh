@@ -112,8 +112,14 @@ every one on a closed port until the test puts its fake there) or
 `Public` (any host whose every address is public). `Credential { name, whose, kind }`: a person's
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
 card sets one), one value (`Key`) or a site's login per host
-(`SiteLogin`). No feature may be called `core` (the core's own cards and
-deferred work use that name). `Hooks` is §12's closed list.
+(`SiteLogin`), and for an install's key that is a service's own admin
+password, `rotate` (`Option<Rotate>`): how its new value is set in the
+service, through the feature's seam, with the current one; the core runs
+it for the install (owner `sesh`, no person's rows) on
+`POST /admin/credentials/<feature>/<name>` (`sesh secret rotate`),
+audited before and after with the name, never the value, and only for a
+value of the generated shape. No feature may be called `core` or
+`rules` (the core's own cards, deferred work and commands use them). `Hooks` is §12's closed list.
 
 `Words` is fixed text (`&'static str`, or a fixed template with typed
 slots), as in ADR 0041. Every word a person or an agent reads that a
@@ -445,10 +451,18 @@ call (`cx::not_holding`). Make the call first, then write.
   narrow on purpose), so `sesh up` still applies it, as the database's
   superuser: it asks the gateway image for the steps
   (`sesh-gateway schema`, printed from the declarations as JSON:
-  `{"core": {…}, "features": [{"id", "steps": [{"n", "sql"}], "owner_tables",
-  "grants": [{"on", "rights"}]}]}`) and adds the
-  row-level-security statements and the grants itself. The CLI holds no
-  feature's SQL.
+  `{"core": {"id": "core", …}, "features": [{"id", "steps": [{"n", "sql"}], "owner_tables",
+  "grants": [{"on", "rights"}], "rights"}]}`, where `rights` is the
+  row-level-security statements and the grants to the gateway's role,
+  `declare::rights_sql`, which the test databases apply too). `sesh up`
+  records each step it applies in `schema_steps` (part, number), applies
+  only the steps not recorded, once each, backing up first when an
+  existing database has any due, gives every part's rights each time,
+  and refuses a database holding a step the image doesn't know (data
+  newer than this sesh) or one from before this schema. The CLI holds
+  no feature's SQL, table or name: `sesh-gateway features` prints the
+  features served and the test-only ones, which `sesh agent add
+  --features` checks against.
 - **No in-memory twins.** Every store is written once. The eval
   gateway, which has none today, gets a Postgres.
 
@@ -877,18 +891,29 @@ The vector column names no size.
   with `{owner, args}` (run as `Operator` for that owner),
   `POST /admin/cards/<feature>/<card>` (a card's page for an owner,
   §8), `GET /admin/supervisor`
-  (the supervisor's report), `GET /admin/model/check` and
-  `GET /admin/secret-store`. Each needs the admin token
+  (the supervisor's report), `GET /admin/model/check`,
+  `GET /admin/secret-store`, `GET /admin/version` (the version and
+  schema served) and `POST /admin/credentials/<feature>/<name>` (§2's
+  `rotate`). Each needs the admin token
   (`Kernel::admin`); an agent's token is refused and audited.
+- The core's own commands are listed and run in the same shape:
+  `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
+  --action browser.submit --site shop.example`), a person's standing
+  rules made and revoked as the operator's, by the kernel's own rule
+  calls, which audit each.
 - `sesh <feature> <action> <owner> [--argument value]...` is one
   generic client (`sesh-cli/src/commands.rs`, clap's external
   subcommand): it asks for that list, checks the arguments (no
   undeclared one, each of its type, every required one), calls the
   action, and prints the result as `lines` or `json`. The CLI has no
   module, name or route for any one feature.
-- The CLI's own commands (`init`, `up`, `doctor`, `backup`, `secret`,
-  `user`, `agent`, `eval`) are not features and stay as they are;
-  `sesh card` is generic, like the client.
+- The CLI's own commands (`init`, `up`, `down`, `doctor`, `backup`,
+  `restore`, `audit`, `secret`, `user`, `agent`, `eval`) are not
+  features and stay; `sesh card` is generic, like the client. `sesh
+  policy`, `sesh credential` and every per-feature command are gone.
+  `sesh doctor`'s gateway checks read the core's reports only
+  (`supervisor`, `model-channel`, `secret-store`, `versions`); none names
+  a feature.
 
 ## 12. Hooks
 

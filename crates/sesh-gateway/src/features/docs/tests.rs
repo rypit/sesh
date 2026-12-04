@@ -129,6 +129,13 @@ impl Paperless {
                     .collect();
                 (200, json!({"results": r}))
             }
+            ("PATCH", ["api", "users", id]) => {
+                let id: u64 = id.parse().unwrap_or(0);
+                for u in self.users.iter_mut().filter(|u| u.0 == id) {
+                    u.2 = body.clone();
+                }
+                (200, json!({"id": id}))
+            }
             ("POST", ["api", "users"]) => {
                 let id = 100 + self.users.len() as u64;
                 self.users
@@ -728,4 +735,55 @@ async fn without_its_service_or_its_password_nothing_is_done() {
             "The document service refused the gateway's admin account; nothing was done."
         )
     );
+}
+
+#[tokio::test]
+async fn the_operator_rotates_paperlesss_admin_password_through_this_seam_only() {
+    // L-OPS-013 (Paperless's half: the admin found by its exact name, only
+    // a password of the generated shape, audited without its value)
+    use crate::core::seams::secrets::SecretValue;
+    use crate::core::testing::world::ADMIN;
+    let s = served().await;
+    let new = "N3w-generated_password-0123456789";
+    let r =
+        s.w.kernel
+            .rotate_credential(
+                ADMIN,
+                "docs",
+                "ADMIN_PASSWORD",
+                SecretValue::new("x".into()),
+            )
+            .await;
+    assert_eq!(r.unwrap_err().status, 400);
+    s.w.kernel
+        .rotate_credential(
+            ADMIN,
+            "docs",
+            "ADMIN_PASSWORD",
+            SecretValue::new(new.into()),
+        )
+        .await
+        .unwrap();
+    let changed: Vec<(String, String)> = s
+        .svc
+        .seen()
+        .into_iter()
+        .filter(|a| a.method != "GET")
+        .map(|a| (a.method, a.path))
+        .collect();
+    assert_eq!(
+        changed,
+        [("PATCH".to_string(), "/api/users/99/".to_string())]
+    );
+    assert_eq!(s.paperless.lock().unwrap().users[0].2["password"], new);
+    let rows = s.w.db.audit_rows().await;
+    assert!(rows.iter().all(|r| !r.to_string().contains(new)));
+    // No other credential, and no feature's that declares none, is rotated.
+    for (f, n) in [("docs", "TOKEN"), ("news", "ADMIN_PASSWORD"), ("nope", "X")] {
+        let r =
+            s.w.kernel
+                .rotate_credential(ADMIN, f, n, SecretValue::new(new.into()))
+                .await;
+        assert_eq!(r.unwrap_err().status, 404, "{f}.{n}");
+    }
 }

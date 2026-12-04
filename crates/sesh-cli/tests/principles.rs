@@ -706,3 +706,83 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
         ]
     );
 }
+
+/// Where the CLI and the shared types may name a feature, as a string, and
+/// why: everything else learns the features from the gateway image
+/// (`sesh-gateway features`, ADR 0043 d10, d25), so adding one touches no
+/// list here.
+const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
+    // An agent granted the browser gets its session container (the
+    // browser's image, network and profile volume), and stub mode relaxes
+    // one of its settings.
+    (
+        "browser",
+        &["up/compose.rs", "up/mod.rs", "main.rs", "agent.rs"],
+    ),
+    // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`).
+    ("news", &["up/compose.rs"]),
+    // Stub mode's threshold for its stand-in models' scores.
+    ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
+    // Stub mode's household home.
+    ("weather", &["up/compose.rs"]),
+    ("places", &["up/compose.rs"]),
+    // Other things by the same word: Open WebUI's own switches, the
+    // backup's and `sesh up`'s `files`, the `docs` network.
+    ("files", &["webui.rs", "backup.rs", "up/mod.rs"]),
+    ("docs", &["layout.rs"]),
+];
+
+/// Each feature id the CLI's or the shared types' code names as a string
+/// where `CLI_NAMES_A_FEATURE` doesn't allow it. The eval (rebuilt on the
+/// gateway's list in T030) and the test fakes are left out.
+fn cli_feature_names(ids: &[String], srcs: &[(&str, Sources)]) -> Vec<String> {
+    let mut out = vec![];
+    for (krate, files) in srcs {
+        for (file, code) in files {
+            if file.starts_with("eval/") || file == "host/fake.rs" {
+                continue;
+            }
+            let code = without_comments(code);
+            for id in ids {
+                if !code.contains(&format!("\"{id}\"")) {
+                    continue;
+                }
+                let allowed = CLI_NAMES_A_FEATURE
+                    .iter()
+                    .any(|(n, fs)| n == id && fs.contains(&file.as_str()));
+                if !allowed {
+                    out.push(format!("{krate} names the feature {id} in {file}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_cli_learns_the_features_from_the_gateway() {
+    // L-OPS-032, ADR 0043 d10, d25 (T031, T032): no list of features in
+    // the CLI or the shared types.
+    let ids = feature_ids(&sources("sesh-gateway"));
+    let srcs = [
+        ("sesh-cli", sources("sesh-cli")),
+        ("sesh-core", sources("sesh-core")),
+    ];
+    let found = cli_feature_names(&ids, &srcs);
+    assert!(found.is_empty(), "{found:#?}");
+    // It fails on one planted.
+    let planted = [(
+        "sesh-cli",
+        vec![(
+            "agent.rs".to_string(),
+            "const KNOWN: [&str; 2] = [\"memory\", \"news\"];".to_string(),
+        )],
+    )];
+    assert_eq!(
+        cli_feature_names(&ids, &planted),
+        vec![
+            "sesh-cli names the feature memory in agent.rs",
+            "sesh-cli names the feature news in agent.rs",
+        ]
+    );
+}

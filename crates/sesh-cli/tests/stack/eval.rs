@@ -71,7 +71,7 @@ fn eval_setup(name: &str) -> Stack {
         "agent",
         "add",
         "alice",
-        "--connectors",
+        "--features",
         "search",
         "--owner",
         "sam",

@@ -89,7 +89,7 @@ async fn only_granted_tools_offered_in_this_kind_of_run_are_listed() {
     // the registry's)
     let w = world(REG, |_| {}).await;
     let mut a1 = w.dir_agent("a1");
-    a1.connectors.push("ghost".into());
+    a1.features.push("ghost".into());
     let chat = offered(REG, &a1, true);
     assert_eq!(chat.len(), 1, "an unknown name is offered to nobody");
     assert!(chat[0].methods.contains_key("pin"));

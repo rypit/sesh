@@ -167,7 +167,7 @@ pub(crate) fn gateway_stack() {
         "agent",
         "add",
         "alice",
-        "--connectors",
+        "--features",
         "search,geo",
         "--owner",
         "sam",
@@ -176,13 +176,13 @@ pub(crate) fn gateway_stack() {
         "agent",
         "add",
         "bob",
-        "--connectors",
+        "--features",
         "search",
         "--owner",
         "sam",
     ]);
     // specs/016: every agent is a user's.
-    let none = stack.sesh(&["agent", "add", "carl", "--connectors", "search"]);
+    let none = stack.sesh(&["agent", "add", "carl", "--features", "search"]);
     assert!(
         !none.status.success()
             && String::from_utf8_lossy(&none.stderr).contains("agents are personal"),
@@ -203,7 +203,7 @@ pub(crate) fn gateway_stack() {
         .iter_mut()
         .find(|a| a.name == "alice")
         .expect("alice in agents.toml")
-        .connectors
+        .features
         .push("testgate".into());
     agents.save(&gateway_dir).unwrap();
     assert!(

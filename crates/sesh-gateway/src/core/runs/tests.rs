@@ -771,7 +771,7 @@ async fn a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat() {
     // a2 may run probe's runs for this test.
     w.dir.change(|a, _| {
         for x in a.agents.iter_mut().filter(|x| x.name == "a2") {
-            x.connectors = vec!["probe".into()];
+            x.features = vec!["probe".into()];
         }
     });
     s.chats.delete("c-old");

@@ -737,3 +737,48 @@ async fn without_its_service_or_its_password_nothing_is_done() {
         )
     );
 }
+
+#[tokio::test]
+async fn the_operator_rotates_minifluxs_admin_password_through_this_seam_only() {
+    // L-OPS-013 (Miniflux's half: the admin found by `/v1/me`, only a
+    // password of the generated shape, audited without its value)
+    use crate::core::seams::secrets::SecretValue;
+    use crate::core::testing::world::ADMIN;
+    let s = served().await;
+    let new = "N3w-generated_password-0123456789";
+    let pw = |v: &str| SecretValue::new(v.into());
+    // Not the operator, or not the generated shape: nothing is changed.
+    let r =
+        s.w.kernel
+            .rotate_credential("tok-a1", "news", "ADMIN_PASSWORD", pw(new))
+            .await;
+    assert_eq!(r.unwrap_err().status, 403);
+    let r =
+        s.w.kernel
+            .rotate_credential(ADMIN, "news", "ADMIN_PASSWORD", pw("short'; --"))
+            .await;
+    assert_eq!(r.unwrap_err().status, 400);
+    assert!(s.changes().is_empty());
+    s.w.kernel
+        .rotate_credential(ADMIN, "news", "ADMIN_PASSWORD", pw(new))
+        .await
+        .unwrap();
+    assert_eq!(
+        s.changes(),
+        [("PUT".to_string(), "/v1/users/1".to_string())]
+    );
+    assert_eq!(s.mini.lock().unwrap().users[0].2, new);
+    // The audit log has the feature and the name, never the value.
+    let rows = s.w.db.audit_rows().await;
+    let mine: Vec<&Value> = rows.iter().filter(|r| r["action"] == "rotate").collect();
+    assert_eq!(mine.len(), 2);
+    assert_eq!(mine[1]["outcome"], "allowed");
+    assert!(rows.iter().all(|r| !r.to_string().contains(new)));
+    // The admin's current password refused: said, and nothing more.
+    s.w.store.set("NEWS__ADMIN_PASSWORD", "wrong");
+    let r =
+        s.w.kernel
+            .rotate_credential(ADMIN, "news", "ADMIN_PASSWORD", pw(new))
+            .await;
+    assert_eq!(r.unwrap_err().status, 502);
+}

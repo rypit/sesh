@@ -152,8 +152,7 @@ pub fn run_with(
     checks.extend(alias_checks(config, secrets, http));
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
-    checks.push(credentials_check(secrets, http));
-    checks.push(memory_check(secrets, http));
+    checks.push(supervisor_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
     checks.push(versions_check(secrets, http));
@@ -268,7 +267,7 @@ pub fn render_text(checks: &[Check]) -> String {
 fn audit_check(compose: &dyn Compose, a: &sesh_core::AuditSettings) -> Check {
     let (n, m) = (a.alert_refusals, a.alert_window_minutes);
     let sql = format!(
-        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND agent NOT IN ('unknown', 'operator', 'gateway') AND at > now() - interval '{m} minutes' GROUP BY agent HAVING count(*) >= {n};"
+        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND actor = 'agent' AND agent IS NOT NULL AND at > now() - interval '{m} minutes' GROUP BY agent HAVING count(*) >= {n};"
     );
     match compose.exec_sql("gateway", &sql) {
         Ok(out) if out.trim().is_empty() => Check::pass(
@@ -300,7 +299,7 @@ pub const UNFINISHED_MINUTES: u32 = 10;
 fn unfinished_check(compose: &dyn Compose) -> Check {
     const ID: &str = "audit-unfinished";
     let sql = format!(
-        "SELECT a.agent || ' ' || coalesce(a.connector, '?') || '.' || coalesce(a.method, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
+        "SELECT coalesce(a.agent, a.actor) || ' ' || coalesce(a.feature, '?') || '.' || coalesce(a.action, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
          FROM audit a WHERE a.outcome = 'attempted' AND a.at < now() - interval '{UNFINISHED_MINUTES} minutes' \
          AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.call_id = a.call_id AND o.outcome <> 'attempted') \
          ORDER BY a.at DESC LIMIT 20;"
@@ -937,38 +936,30 @@ mod tests {
     }
 
     #[test]
-    fn memory_warns_when_embeddings_are_down_or_missing() {
+    fn the_supervisor_check_reads_the_cores_report_and_names_no_feature_itself() {
+        // L-OPS-047 (the doctor's gateway checks on the new admin routes)
         let mut s = Secrets::default();
         s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
         let reply = |body: Value| {
             FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/memory/status"));
+                assert!(url.ends_with("/admin/supervisor"));
                 (200, body.clone())
             })
         };
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": true, "missing": 0})),
-        );
-        assert_eq!(c.status, Status::Pass);
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": false, "missing": 2})),
-        );
+        let ok = json!({"jobs": [{"name": "deferred", "state": "running", "restarts": 0, "last_end": null}], "stuck": []});
+        assert_eq!(supervisor_check(&s, &reply(ok)).status, Status::Pass);
+        let stuck = json!({"jobs": [{"name": "deferred", "state": "running"}], "stuck": [{"feature": "library", "kind": "embed", "items": 3}]});
+        let c = supervisor_check(&s, &reply(stuck));
         assert_eq!(c.status, Status::Warn);
-        assert!(
-            c.detail.contains("recall matches words only"),
-            "{}",
-            c.detail
+        assert!(c.detail.contains("library's embed: 3"), "{}", c.detail);
+        let stopped = json!({"jobs": [{"name": "scheduler", "state": "stopped", "last_end": "panicked"}], "stuck": []});
+        let c = supervisor_check(&s, &reply(stopped));
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("scheduler (panicked)"));
+        assert_eq!(
+            supervisor_check(&Secrets::default(), &reply(json!({}))).status,
+            Status::Warn
         );
-        assert!(c.fix.as_deref().unwrap_or("").contains("sesh-embed"));
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": true, "missing": 3})),
-        );
-        assert!(c.detail.contains("3 facts wait"));
-        let c = memory_check(&s, &reply(json!({"state": "unavailable", "embed": true})));
-        assert_eq!(c.status, Status::Warn);
     }
 
     #[test]

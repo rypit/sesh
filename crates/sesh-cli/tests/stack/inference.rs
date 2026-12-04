@@ -56,7 +56,7 @@ pub(crate) fn inference_stack() {
         "agent",
         "add",
         STACK_AGENT,
-        "--connectors",
+        "--features",
         "search",
         "--runtime",
         "agents-sdk",

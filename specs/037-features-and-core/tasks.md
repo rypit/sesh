@@ -103,9 +103,9 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
   named for the feature (d26).
 - [ ] T030 The eval suite: tasks named for features, the list of
   features from the gateway; the eval stack gets a Postgres.
-- [ ] T031 The CLI: per-feature modules, doctor checks and connector
+- [x] T031 The CLI: per-feature modules, doctor checks and connector
   names deleted; `sesh up` applies the schema from the gateway.
-- [ ] T032 `crates/sesh-cli/tests/principles.rs`: the layer test for
+- [x] T032 `crates/sesh-cli/tests/principles.rs`: the layer test for
   the end state (no core file names a feature; no feature names
   another outside its declared interface), and the component map on
   the new paths.

@@ -102,7 +102,7 @@ pub(crate) fn files_stack() {
             "agent",
             "add",
             a,
-            "--connectors",
+            "--features",
             "files,library",
             "--runtime",
             "agents-sdk",

@@ -234,7 +234,7 @@ impl Scheduler {
         k.directory.agent(&agent.0).is_some_and(|a| {
             a.owner == owner.0
                 && k.directory.user(&a.owner).is_some()
-                && feature.is_none_or(|f| a.connectors.iter().any(|c| c == f))
+                && feature.is_none_or(|f| a.features.iter().any(|c| c == f))
         })
     }
 

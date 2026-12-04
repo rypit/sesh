@@ -6,7 +6,7 @@
 //! form the action declares. It holds no name, route or code of any one
 //! feature: the gateway is the only list.
 
-use crate::credential::{admin_get, admin_post};
+use crate::admin::{admin_get, admin_post};
 use crate::host::http::Http;
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};

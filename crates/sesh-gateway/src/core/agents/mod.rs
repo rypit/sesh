@@ -97,7 +97,7 @@ impl Surface {
 pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<ConnectorDescriptor> {
     registry
         .iter()
-        .filter(|f| agent.connectors.iter().any(|c| c == f.id))
+        .filter(|f| agent.features.iter().any(|c| c == f.id))
         .filter_map(|f| {
             let methods: std::collections::BTreeMap<String, MethodDescriptor> = f
                 .actions

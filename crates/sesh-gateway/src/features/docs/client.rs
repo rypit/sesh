@@ -134,6 +134,30 @@ fn results(v: &Value) -> impl Iterator<Item = &Value> {
     v["results"].as_array().into_iter().flatten()
 }
 
+/// `sesh secret rotate` (L-OPS-013): Paperless's admin account, found
+/// by its exact name as the admin with the current password, given the
+/// new one. Install-wide.
+pub fn rotate<'a>(
+    cx: &'a mut Cx<'_>,
+    new: SecretValue,
+) -> futures_util::future::BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        let a = admin(cx).await?;
+        let Some(id) = find_user(cx, &a, ADMIN).await? else {
+            return Err(Refusal::Outside(ADMIN_REFUSED));
+        };
+        write(
+            cx,
+            &a,
+            Method::Patch,
+            &format!("/api/users/{id}/"),
+            &json!({"password": new.expose()}),
+        )
+        .await
+        .map(|_| ())
+    })
+}
+
 /// A Paperless user's id, by exact name (a filter Paperless ignored would
 /// otherwise hand back the first user).
 async fn find_user(cx: &Cx<'_>, a: &Admin, name: &str) -> Result<Option<u64>, Refusal> {

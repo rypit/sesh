@@ -7,6 +7,13 @@ use anyhow::Result;
 use serde_json::Value;
 use std::cell::RefCell;
 
+/// What a fake gateway image's `features` prints.
+pub const FAKE_FEATURES: &str = r#"{"features": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal"], "tests": ["testgate", "testcred"]}"#;
+
+/// What a fake gateway image's `schema` prints: the core's one step and
+/// one feature's two.
+pub const FAKE_SCHEMA: &str = r#"{"core": {"id": "core", "steps": [{"n": 1, "sql": "CREATE TABLE audit (id int);"}], "rights": "GRANT INSERT ON TABLE audit TO sesh_gateway;"}, "features": [{"id": "memory", "steps": [{"n": 1, "sql": "CREATE TABLE memories (id int);"}, {"n": 2, "sql": "ALTER TABLE memories ADD COLUMN at bigint;"}], "rights": "GRANT SELECT ON TABLE memories TO sesh_gateway;"}]}"#;
+
 #[derive(Default)]
 pub struct FakeCompose {
     pub services: RefCell<Vec<ServiceState>>,
@@ -29,6 +36,8 @@ pub struct FakeCompose {
     pub volumes: RefCell<Vec<String>>,
     /// What the gateway image's `--version` prints; this build's by default.
     pub image_version: RefCell<Option<String>>,
+    /// What the gateway image's `schema` prints; [`FAKE_SCHEMA`] by default.
+    pub image_schema: RefCell<Option<String>>,
     /// What Postgres says its `server_version` is; 16.11 by default,
     /// `Some("")` for an answer that names none.
     pub postgres_version: RefCell<Option<String>>,
@@ -217,6 +226,17 @@ impl Compose for FakeCompose {
         self.calls
             .borrow_mut()
             .push(format!("image_output {image} {}", args.join(" ")));
+        match args.first().copied() {
+            Some("features") => return Ok(FAKE_FEATURES.into()),
+            Some("schema") => {
+                return Ok(self
+                    .image_schema
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| FAKE_SCHEMA.into()));
+            }
+            _ => {}
+        }
         Ok(self.image_version.borrow().clone().unwrap_or_else(|| {
             format!(
                 "sesh-gateway {} schema {}\n",

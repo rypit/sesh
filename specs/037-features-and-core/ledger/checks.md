@@ -774,3 +774,57 @@ Not ported, and why:
   set `testcred`'s `TOKEN` through that form, for T033.
 - `/admin/version` (the doctor's `versions` check, L-OPS-047): T031;
   the gateway image answers `sesh-gateway --version`.
+
+## The CLI on the declarations (T031, T032)
+
+`gateway_image.rs`, `agent.rs`, `audit.rs`, `secret_cmd.rs`, `up/` and
+`doctor/` are in `crates/sesh-cli/src/`; `principles.rs` is
+`crates/sesh-cli/tests/principles.rs`.
+
+| Ledger id | Test |
+| --- | --- |
+| L-OPS-017 | `up/mod.rs::tests::data_newer_than_the_gateway_image_or_from_before_it_is_refused_before_anything_starts` (a step the image doesn't know, or a database from before this schema: refused before the migration, naming the backup; the image's own `--version` is no longer read: its schema is the list of steps it prints) |
+| L-OPS-018 | `up/mod.rs::tests::the_schema_comes_from_the_gateway_image_and_each_step_runs_once` (a fresh install gets every step, recorded, no backup; up to date, none; a new step, backed up first, then that step alone); `gateway_image.rs::tests::the_list_and_the_schema_are_read_as_the_gateway_prints_them`; `declare.rs::tests::the_schema_json_lists_each_features_steps_and_tables` (the rights the gateway prints, which every test database applies) |
+| L-OPS-032 | `agent.rs::tests::validates_names_and_features_from_the_gateways_list`; `principles.rs::the_cli_learns_the_features_from_the_gateway`; `features/mod.rs::tests::the_list_the_cli_reads_is_the_registrys` (an agent is granted only what `sesh-gateway features` lists; a test-only feature only in stub mode) |
+| L-OPS-013 | `news/tests.rs::the_operator_rotates_minifluxs_admin_password_through_this_seam_only`; `docs/tests.rs::the_operator_rotates_paperlesss_admin_password_through_this_seam_only`; `secret_cmd.rs::tests::an_admin_password_goes_to_the_gateway_in_the_body` (install-wide: `POST /admin/credentials/<feature>/ADMIN_PASSWORD`, `Credential::rotate`; only the generated shape; audited with the name, never the value) |
+| L-OPS-047 | `doctor/mod.rs::tests::the_supervisor_check_reads_the_cores_report_and_names_no_feature_itself`; `commands.rs::tests::the_operator_makes_lists_and_revokes_a_persons_rules_by_the_same_client` (`/admin/version` for `versions`); the doctor's `versions`, `model-channel` and `secret-store` tests as they were |
+| L-APR-046, L-APR-049 | `commands.rs::tests::the_operator_makes_lists_and_revokes_a_persons_rules_by_the_same_client` (the operator's surface: the core's `rules` commands through the generic client; open question 12) |
+
+Retired with T031, and why:
+
+- `sesh policy` (the core's `sesh rules list|allow|deny|revoke <owner>`
+  replaces it), `sesh credential request|list` (L-SEC-016: no card or
+  form sets an install's key, L-SEC-042; an install's key is given by
+  `sesh up` and rotated by `sesh secret rotate`; a person's login is
+  typed on the credential card), and the doctor's `credentials` and
+  `memory` checks (the supervisor's report says what deferred work is
+  stuck, by feature; the model channel's check says whether embedding
+  answers). L-SEC-016 and L-OPS-047's `credentials` and `memory` parts
+  are `gone`.
+- `up::STEPS` and `deploy/postgres/steps/`: history (d30). The schema
+  version is 1, one fresh definition; `schema_version` is replaced by
+  `schema_steps`. `gateway.sql` makes the logins, the databases and
+  `schema_steps` only.
+- `sesh_core::CONNECTOR_NAMES`, `TEST_CONNECTOR_NAMES`, the CLI's
+  `KNOWN_CONNECTORS`, and the agents file's `connectors` (now
+  `features`; `sesh agent add --features`). `GatewaySettings` loses
+  `memory` (memory's own settings), `reply_limits`, `mail_results_max`
+  and `upload_max_bytes`; stub mode sets memory's `min_similarity` as
+  the feature's setting. The runtime's `SESH_MEMORY` is gone.
+- `sesh audit` reads the core's columns (`--feature` for
+  `--connector`; `--agent person|operator|core` reads the actor;
+  `--owner` the owner column).
+
+Stale for later tasks (compiling, not rebuilt here):
+
+- T029: the stub's fakes and scripts (`sesh-stub-llm`): its scripted
+  chat still names `search.web`, `geo.forecast`, `feeds`, `task`.
+- T030: the eval (`crates/sesh-cli/src/eval/`): `EVAL_CONNECTORS` still
+  says `search`, `geo`, `feeds`, `task`, and
+  `every_connector_has_an_adversarial_task` reads it, not the gateway's
+  list; its `inject-*` tasks are on the old tools; the eval gateway has
+  no Postgres. The eval has stub mode's home (`up::compose::stub_home`).
+- T033: the stack tests (`crates/sesh-cli/tests/stack/`) still run
+  `sesh policy`, `sesh credential`, `sesh feed`, `sesh search`, `sesh
+  memory` and read `schema_version`; their agents-file text and
+  `--features` were renamed only.

@@ -959,7 +959,7 @@ pub(crate) mod tests {
             agents: vec![sesh_core::Agent {
                 name: "ana-bot".into(),
                 token_sha256: "0".repeat(64),
-                connectors: vec![],
+                features: vec![],
                 owner: "ana".into(),
                 runtime: Some(crate::runtime::NAME.into()),
                 display_name: None,
@@ -992,7 +992,7 @@ pub(crate) mod tests {
         let agent = |name: &str, owner: &str, rt: bool| sesh_core::Agent {
             name: name.into(),
             token_sha256: "0".repeat(64),
-            connectors: vec![],
+            features: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
             display_name: None,

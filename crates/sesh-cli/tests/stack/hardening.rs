@@ -52,7 +52,7 @@ pub(crate) fn hardening_stack() {
         "agent",
         "add",
         BOT,
-        "--connectors",
+        "--features",
         "search,testgate",
         "--owner",
         "sam",

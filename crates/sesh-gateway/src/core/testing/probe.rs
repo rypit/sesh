@@ -448,11 +448,13 @@ pub(crate) static PROBE: Feature = Feature {
             name: "TOKEN",
             whose: Whose::Install,
             kind: CredentialKind::Key,
+            rotate: None,
         },
         Credential {
             name: "LOGIN",
             whose: Whose::Person,
             kind: CredentialKind::SiteLogin,
+            rotate: None,
         },
     ],
     purposes: &[&SUMMARISE],

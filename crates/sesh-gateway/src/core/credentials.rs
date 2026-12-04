@@ -264,16 +264,19 @@ mod tests {
             name: "TOKEN",
             whose: Whose::Install,
             kind: CredentialKind::Key,
+            rotate: None,
         };
         let mine = Credential {
             name: "TOKEN",
             whose: Whose::Person,
             kind: CredentialKind::Key,
+            rotate: None,
         };
         let login = Credential {
             name: "LOGIN",
             whose: Whose::Person,
             kind: CredentialKind::SiteLogin,
+            rotate: None,
         };
         assert_eq!(store_key("probe", &token, "ana", None), "PROBE__TOKEN");
         let a = store_key("probe", &mine, "ana", None);

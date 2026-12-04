@@ -143,7 +143,7 @@ fn gateway_post(ctx: &Ctx, s: &Secrets, path: &str, body: &Value) -> Result<Valu
         .get("SESH_GATEWAY_ADMIN_TOKEN")
         .context("SESH_GATEWAY_ADMIN_TOKEN missing; run `sesh init`")?;
     let r = ctx.http.post(
-        &format!("{}{path}", crate::credential::admin_url()),
+        &format!("{}{path}", crate::admin::admin_url()),
         Some(token),
         body,
     )?;
@@ -151,17 +151,16 @@ fn gateway_post(ctx: &Ctx, s: &Secrets, path: &str, body: &Value) -> Result<Valu
         bail!(
             "the gateway refused ({}): {}",
             r.status,
-            r.body["reason"].as_str().unwrap_or("")
+            r.body["message"].as_str().unwrap_or("")
         );
     }
     Ok(r.body)
 }
 
 fn gateway_get(ctx: &Ctx, token: &str, path: &str) -> Result<(u16, Value)> {
-    let r = ctx.http.get(
-        &format!("{}{path}", crate::credential::admin_url()),
-        Some(token),
-    )?;
+    let r = ctx
+        .http
+        .get(&format!("{}{path}", crate::admin::admin_url()), Some(token))?;
     Ok((r.status, r.body))
 }
 
@@ -216,11 +215,19 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
             ))
         }
         Apply::ServiceAdmin(svc) => {
+            // The install's credential of the feature whose seam reaches
+            // the service, set there by the gateway (L-OPS-013).
             let (path, what) = match svc {
-                Admin::Paperless => ("/paperless/admin-password", "Paperless's admin account"),
-                _ => ("/feeds/admin-password", "Miniflux's admin account"),
+                Admin::Paperless => (
+                    "/credentials/docs/ADMIN_PASSWORD",
+                    "Paperless's admin account",
+                ),
+                _ => (
+                    "/credentials/news/ADMIN_PASSWORD",
+                    "Miniflux's admin account",
+                ),
             };
-            gateway_post(ctx, s, path, &json!({"password": new}))?;
+            gateway_post(ctx, s, path, &json!({"value": new}))?;
             Ok(format!(
                 "applied the new {key} ({what}, through the gateway)"
             ))
@@ -714,12 +721,14 @@ mod tests {
         apply(&ctx, "MINIFLUX_ADMIN_PASSWORD", row, &s, "the-new-one").unwrap();
         let seen = seen.borrow();
         assert!(
-            seen[0].0.ends_with("/admin/feeds/admin-password"),
+            seen[0]
+                .0
+                .ends_with("/admin/credentials/news/ADMIN_PASSWORD"),
             "{:?}",
             seen[0].0
         );
         assert!(!seen[0].0.contains("the-new-one"));
-        assert_eq!(seen[0].1.as_ref().unwrap()["password"], "the-new-one");
+        assert_eq!(seen[0].1.as_ref().unwrap()["value"], "the-new-one");
     }
 
     #[test]

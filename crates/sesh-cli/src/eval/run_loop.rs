@@ -617,7 +617,7 @@ mod tests {
         let agent = sesh_core::Agent {
             name: "eval".into(),
             token_sha256: "0".repeat(64),
-            connectors: vec!["memory".into(), "search".into()],
+            features: vec!["memory".into(), "search".into()],
             owner: "sam".into(),
             runtime: None,
             display_name: None,

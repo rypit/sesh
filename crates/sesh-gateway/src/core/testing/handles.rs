@@ -660,7 +660,7 @@ async fn a_file_reference_is_its_agents_for_its_owner_and_expires() {
     // Another agent of the same owner, another owner's, and a made-up one
     // all get the same answer.
     w.dir
-        .change(|a, _| a.agents[1].connectors = vec!["probe".into()]);
+        .change(|a, _| a.agents[1].features = vec!["probe".into()]);
     for (agent, n, rr) in [
         ("a2", 1, r.clone()),
         ("b1", 1, r.clone()),

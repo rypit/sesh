@@ -22,7 +22,7 @@ pub(crate) fn ops_stack() {
         "agent",
         "add",
         OPS_AGENT,
-        "--connectors",
+        "--features",
         "memory,docs,feeds,testcred",
         "--runtime",
         "agents-sdk",

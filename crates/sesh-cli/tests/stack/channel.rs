@@ -31,7 +31,7 @@ pub(crate) fn channel_stack() {
         "agent",
         "add",
         "alice",
-        "--connectors",
+        "--features",
         "search",
         "--owner",
         "sam",

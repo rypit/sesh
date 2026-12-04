@@ -180,17 +180,13 @@ pub(crate) fn every_rotatable_secret_is_rotated_by_a_stack_test() {
     };
     sesh(&["init", "--stub"]);
     sesh(&["user", "add", "guarduser"]);
-    sesh(&[
-        "agent",
-        "add",
-        "guardbot",
-        "--connectors",
-        "search",
-        "--runtime",
-        "agents-sdk",
-        "--owner",
-        "guarduser",
-    ]);
+    // `sesh agent add` asks the gateway image which features there are,
+    // which needs Docker: the runtime agent's key is named here instead,
+    // as `agent add` would write it (no value is a secret: a temp dir).
+    let env = dir.join("secrets.env");
+    let mut text = std::fs::read_to_string(&env).unwrap();
+    text.push_str("AGENT_GUARDBOT_API_KEY=placeholder\n");
+    std::fs::write(&env, text).unwrap();
     // The keys `sesh up` makes (router keys, a runtime's keys) aren't
     // written until it runs: name them as they would be.
     let mut names: Vec<String> = vec![

@@ -20,7 +20,7 @@ pub(crate) fn production_stack() {
             "agent",
             "add",
             "tester",
-            "--connectors",
+            "--features",
             "testgate",
             "--owner",
             "sam",
@@ -36,7 +36,7 @@ pub(crate) fn production_stack() {
             "agent",
             "add",
             "house",
-            "--connectors",
+            "--features",
             "search,browser",
             "--owner",
             "sam",
@@ -51,7 +51,7 @@ pub(crate) fn production_stack() {
         .iter_mut()
         .find(|a| a.name == "house")
         .unwrap()
-        .connectors
+        .features
         .push("testgate".into());
     agents.save(&gateway_dir).unwrap();
     let up = stack.sesh_env(&[STRICT], &["up"]);

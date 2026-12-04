@@ -836,7 +836,7 @@ impl Kernel {
                 match self.directory.user(&a.owner) {
                     Some(u) => Ok(Derived {
                         owner: Owner(u.name),
-                        granted: Some(a.connectors),
+                        granted: Some(a.features),
                     }),
                     None => Err(stop_same(403, "this agent's owner was removed")),
                 }
@@ -2003,6 +2003,31 @@ impl Kernel {
         Ok((d.owner, made_by))
     }
 
+    /// The install's own work for feature `f`, which is no person's: a
+    /// `Cx` as the core for the install (owner `sesh`, which owns no rows),
+    /// in a transaction rolled back afterwards; its outside services and
+    /// its install credentials only.
+    pub(in crate::core) async fn install_rotate(
+        &self,
+        f: &'static Feature,
+        rotate: super::declare::Rotate,
+        value: super::seams::secrets::SecretValue,
+    ) -> Result<(), Refusal> {
+        let owner = Owner(INSTALL.into());
+        let actor = Actor::Core {
+            owner: owner.clone(),
+        };
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::owner(INSTALL)?).await?;
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(self, f, &owner, &actor, tx.rows(), self.now(), added);
+            rotate(&mut cx, value).await
+        };
+        let _ = tx.rollback().await;
+        r
+    }
+
     // -- Housekeeping -------------------------------------------------------
 
     /// Expires asks past their time and erases outcomes nobody collected.
@@ -2053,6 +2078,10 @@ pub(crate) const CHECKED: &str = "refused before anyone was asked: ";
 
 /// A handler's or a check's refusal, as the caller and the audit log
 /// have it.
+/// The owner the install's own work runs as: no person's (the model
+/// channel's self-checks say the same).
+pub(in crate::core) const INSTALL: &str = "sesh";
+
 fn failure(why: Refusal) -> Failure {
     match why {
         Refusal::Invalid(w) => Failure {

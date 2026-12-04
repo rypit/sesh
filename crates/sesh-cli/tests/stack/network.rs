@@ -334,7 +334,7 @@ pub(crate) fn network_stack() {
         "agent",
         "add",
         NET_AGENT,
-        "--connectors",
+        "--features",
         "search,testcred",
         "--owner",
         "sam",

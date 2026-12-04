@@ -2265,7 +2265,7 @@ mod tests {
         let agent = sesh_core::Agent {
             name: "ana-main".into(),
             token_sha256: "0".repeat(64),
-            connectors: vec!["search".into()],
+            features: vec!["search".into()],
             owner: "ana".into(),
             runtime: None,
             display_name: None,

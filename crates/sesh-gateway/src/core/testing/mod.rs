@@ -127,12 +127,12 @@ pub(crate) async fn with_schemas(schemas: &[&Schema]) -> TestDb {
                 .await
                 .unwrap_or_else(|e| panic!("applying step {}: {e:?}", step.n));
         }
-        for table in schema.owner_tables {
-            put_under_owner(&db, table).await;
-        }
-        for g in schema.grants {
-            grant(&db, g.on, g.rights).await;
-        }
+        // The rights exactly as `sesh-gateway schema` prints them.
+        let rights = crate::core::declare::rights_sql(schema, ROLE)
+            .unwrap_or_else(|e| panic!("the schema's rights: {e}"));
+        db.batch_execute(&rights)
+            .await
+            .unwrap_or_else(|e| panic!("applying the schema's rights: {e:?}"));
     }
     TestDb {
         pool: Pool::new(url.clone(), 4),

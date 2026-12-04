@@ -40,7 +40,7 @@ pub(crate) fn feeds_stack() {
             "agent",
             "add",
             agent,
-            "--connectors",
+            "--features",
             "feeds",
             "--owner",
             owner,

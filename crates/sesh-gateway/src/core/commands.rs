@@ -17,6 +17,15 @@
 //! - `GET /admin/model/check`: the model channel's self-checks.
 //! - `GET /admin/secret-store`: whether the gateway can sign in to the
 //!   secret store, with a reason when it can't (never a value).
+//! - `GET /admin/version`: the gateway's version and the schema it serves.
+//! - `POST /admin/credentials/<feature>/<name>` with `{value}`: an
+//!   install's credential given a new value in the service it is for,
+//!   through the feature's own seam (`Credential::rotate`), install-wide:
+//!   `sesh secret rotate` then gives the gateway the new value. Audited
+//!   before and after with the feature and the name, never the value.
+//! - The core's own commands, served beside the features' by the same
+//!   client: `rules` (`sesh rules list|allow|deny|revoke <owner>`), a
+//!   person's standing rules, made and revoked as the operator's.
 //!
 //! Every route needs the admin token; an agent's token in its place is
 //! refused and audited against that agent.
@@ -47,6 +56,8 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/supervisor", get(report))
         .route("/admin/model/check", get(model_check))
         .route("/admin/secret-store", get(secret_store))
+        .route("/admin/version", get(version))
+        .route("/admin/credentials/{feature}/{name}", post(rotate))
         .with_state(Arc::new(admin))
 }
 
@@ -124,8 +135,234 @@ impl Kernel {
                 })
             })
             .collect();
-        json!({"features": features})
+        let mut all = features;
+        all.push(rules_commands());
+        json!({"features": all})
     }
+}
+
+/// The core's own commands' id: no feature may take it.
+pub const RULES: &str = "rules";
+
+/// The core's standing-rule commands, in a feature's commands' shape.
+fn rules_commands() -> Value {
+    let id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}}, "additionalProperties": false});
+    let make = json!({
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+            "action": {"type": "string", "minLength": 3, "maxLength": 128},
+            "agent": {"type": "string", "minLength": 1, "maxLength": 64},
+            "site": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1, "maxLength": 253}},
+            "days": {"type": "integer", "minimum": 1, "maximum": 3650},
+        },
+        "additionalProperties": false,
+    });
+    json!({
+        "id": RULES,
+        "about": "The person's standing rules: always allow or always deny one action without asking, for one of their agents or all of them.",
+        "actions": [
+            {"id": "list", "about": "The person's rules; with all, also those revoked or expired.",
+             "input": {"type": "object", "properties": {"all": {"type": "boolean"}}, "additionalProperties": false},
+             "change": false, "print": "json"},
+            {"id": "allow", "about": "Always allow an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given.",
+             "input": make, "change": true, "print": "json"},
+            {"id": "deny", "about": "Always refuse an action (feature.action) without asking, for the sites given if it is scoped by site; for days if given.",
+             "input": make, "change": true, "print": "json"},
+            {"id": "revoke", "about": "Revokes a rule by its id: the next call it matched asks again.",
+             "input": id, "change": true, "print": "json"},
+        ],
+        "cards": [],
+    })
+}
+
+fn rule_json(r: &super::policy::Rule) -> Value {
+    json!({
+        "id": r.id,
+        "agent": r.agent,
+        "action": r.action,
+        "scope": r.scope,
+        "effect": r.effect.as_str(),
+        "expires_at": r.expires_at,
+        "made_by": r.created_by,
+        "revoked_at": r.revoked_at,
+        "last_matched_at": r.last_matched_at,
+    })
+}
+
+impl Kernel {
+    /// One of the core's `rules` commands, as the operator for the owner
+    /// `who` names: the kernel's own rule calls, which audit each.
+    pub async fn rules_command(
+        &self,
+        who: &super::kernel::Authorised,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, Refused> {
+        let bad = |m: &str| Refused {
+            status: 400,
+            message: m.into(),
+        };
+        let obj = args.as_object().cloned().unwrap_or_default();
+        let allowed: &[&str] = match action {
+            "list" => &["all"],
+            "allow" | "deny" => &["action", "agent", "site", "days"],
+            "revoke" => &["id"],
+            _ => {
+                return Err(Refused {
+                    status: 404,
+                    message: "no such action".into(),
+                });
+            }
+        };
+        if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+            return Err(bad(&format!("{k} is not an argument of rules.{action}")));
+        }
+        match action {
+            "list" => {
+                let all = obj.get("all").and_then(Value::as_bool).unwrap_or(false);
+                let rules = self.rules(who, all).await?;
+                Ok(json!(rules.iter().map(rule_json).collect::<Vec<_>>()))
+            }
+            "revoke" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                if self.revoke_rule(who, id).await? {
+                    Ok(json!({"revoked": id}))
+                } else {
+                    Err(Refused {
+                        status: 404,
+                        message: "no such rule".into(),
+                    })
+                }
+            }
+            effect => {
+                let Some(name) = obj.get("action").and_then(Value::as_str) else {
+                    return Err(bad("action is required: feature.action"));
+                };
+                let sites: Vec<String> = match obj.get("site") {
+                    None => vec![],
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .map(|v| v.as_str().map(String::from))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| bad("site is a list of host names"))?,
+                    Some(Value::String(s)) => vec![s.clone()],
+                    Some(_) => return Err(bad("site is a list of host names")),
+                };
+                let expires_at = match obj.get("days") {
+                    None => None,
+                    Some(d) => match d.as_i64() {
+                        Some(n @ 1..=3650) => Some(self.now() + n * 86_400),
+                        _ => return Err(bad("days is 1 to 3650")),
+                    },
+                };
+                let scope = if sites.is_empty() {
+                    json!({})
+                } else {
+                    json!({"site": sites})
+                };
+                let rule = self
+                    .make_rule(
+                        who,
+                        super::kernel::RuleRequest {
+                            agent: obj.get("agent").and_then(Value::as_str).map(String::from),
+                            action: name.to_string(),
+                            scope,
+                            effect: effect.to_string(),
+                            expires_at,
+                        },
+                    )
+                    .await?;
+                Ok(rule_json(&rule))
+            }
+        }
+    }
+
+    /// Gives the install's credential `name` of `feature` a new value in
+    /// the service it is for, through the feature's own seam
+    /// (`Credential::rotate`): only the operator, only a credential that
+    /// declares how, only a value of the generated shape; audited before
+    /// and after with the feature and the name, never the value.
+    pub async fn rotate_credential(
+        &self,
+        token: &str,
+        feature: &str,
+        name: &str,
+        value: super::seams::secrets::SecretValue,
+    ) -> Result<(), Refused> {
+        self.admin(token).await?;
+        let none = || Refused {
+            status: 404,
+            message: "no credential of the install's that can be rotated here".into(),
+        };
+        let f = self
+            .registry
+            .iter()
+            .copied()
+            .find(|f| f.id == feature)
+            .ok_or_else(none)?;
+        let c = f
+            .credentials
+            .iter()
+            .find(|c| c.name == name && c.whose == super::declare::Whose::Install)
+            .ok_or_else(none)?;
+        let rotate = c.rotate.ok_or_else(none)?;
+        if !generated_shape(value.expose()) {
+            return Err(Refused {
+                status: 400,
+                message: "the value must be 24 to 128 of A-Z, a-z, 0-9, - and _".into(),
+            });
+        }
+        let entry = |outcome, reason: &str| {
+            let mut e = Entry::new(Who::Operator, outcome);
+            e.feature = Some(f.id.into());
+            e.action = Some("rotate".into());
+            e.args = json!({"name": name});
+            e.reason = Some(reason.into());
+            e
+        };
+        if self
+            .audit
+            .write(&entry(Logged::Attempted, "attempt"))
+            .await
+            .is_err()
+        {
+            return Err(Refused {
+                status: 503,
+                message: "the audit log is unavailable; nothing was changed".into(),
+            });
+        }
+        let r = self.install_rotate(f, rotate, value).await;
+        let said = |why: &super::cx::Refusal| match why {
+            super::cx::Refusal::Invalid(w)
+            | super::cx::Refusal::Conflict(w)
+            | super::cx::Refusal::Unavailable(w)
+            | super::cx::Refusal::Outside(w) => w.text(),
+            super::cx::Refusal::NotFound => "not found".to_string(),
+            super::cx::Refusal::Data(_) => "the database failed".to_string(),
+        };
+        let reason = match &r {
+            Ok(()) => "rotated".to_string(),
+            Err(why) => format!("not rotated: {}", said(why)),
+        };
+        let outcome = if r.is_ok() {
+            Logged::Allowed
+        } else {
+            Logged::Failed
+        };
+        let _ = self.audit.write(&entry(outcome, &reason)).await;
+        r.map_err(|why| Refused {
+            status: 502,
+            message: format!("{}; nothing was changed", said(&why)),
+        })
+    }
+}
+
+/// A generated value's shape: 24 to 128 of `A-Za-z0-9-_`.
+fn generated_shape(v: &str) -> bool {
+    (24..=128).contains(&v.len())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A person's own page of one card, for the operator to hand them.
@@ -250,6 +487,12 @@ async fn run(
         None | Some(Value::Null) => json!({}),
         Some(v) => v.clone(),
     };
+    if feature == RULES {
+        return match a.kernel.rules_command(&who, &action, &args).await {
+            Ok(result) => Json(json!({"result": result, "told": []})).into_response(),
+            Err(r) => refused(r),
+        };
+    }
     match a.kernel.act(&who, &feature, &action, args).await {
         Ok(o) => {
             // An action that asks the person for a login gives the
@@ -320,6 +563,35 @@ async fn secret_store(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
     match a.kernel.seams.secrets.check().await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(why) => Json(json!({"ok": false, "reason": why})).into_response(),
+    }
+}
+
+/// `GET /admin/version`: the gateway's version and the schema it serves.
+async fn version(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    Json(json!({"version": sesh_core::VERSION, "schema": sesh_core::SCHEMA_VERSION}))
+        .into_response()
+}
+
+/// `POST /admin/credentials/<feature>/<name>` with `{value}`.
+async fn rotate(
+    State(a): State<Arc<Admin>>,
+    Path((feature, name)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    let value = super::seams::secrets::SecretValue::new(
+        b["value"].as_str().unwrap_or_default().to_string(),
+    );
+    match a
+        .kernel
+        .rotate_credential(bearer(&h), &feature, &name, value)
+        .await
+    {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(r) => refused(r),
     }
 }
 
@@ -507,5 +779,97 @@ mod tests {
                 .all(|c| c["configured"] == false)
         );
         sup.stop();
+    }
+
+    #[tokio::test]
+    async fn the_operator_makes_lists_and_revokes_a_persons_rules_by_the_same_client() {
+        // L-APR-046, L-APR-049 (the operator's surface: open question 12),
+        // L-OPS-047 (`/admin/version`)
+        let w = world(REG, |_| {}).await;
+        let base = serve(&w, None).await;
+        let (_, b) = get(&format!("{base}/admin/commands"), ADMIN).await;
+        let rules = b["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == RULES)
+            .unwrap()
+            .clone();
+        let ids: Vec<&str> = rules["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["list", "allow", "deny", "revoke"]);
+        let run = |a: &str| format!("{base}/admin/commands/rules/{a}");
+        let (s, b) = post(
+            &run("allow"),
+            ADMIN,
+            json!({"owner": "ana", "args": {"action": "probe.send", "site": ["*.shop.example"], "days": 30}}),
+        )
+        .await;
+        assert_eq!(s, 200, "{b}");
+        let id = b["result"]["id"].as_str().unwrap().to_string();
+        assert_eq!(b["result"]["made_by"], "operator");
+        assert!(b["result"]["expires_at"].as_i64().is_some());
+        // An unknown action, an unknown argument, an agent's token: no rule.
+        for (args, want) in [
+            (json!({"action": "probe.nope"}), 400),
+            (json!({"action": "probe.send", "owner": "ben"}), 400),
+        ] {
+            let (s, _) = post(&run("deny"), ADMIN, json!({"owner": "ana", "args": args})).await;
+            assert_eq!(s, want);
+        }
+        let (s, _) = post(&run("list"), "tok-a1", json!({"owner": "ana"})).await;
+        assert_eq!(s, 403);
+        // Ben's are his own.
+        let (_, b) = post(&run("list"), ADMIN, json!({"owner": "ben"})).await;
+        assert_eq!(b["result"], json!([]));
+        let (s, _) = post(
+            &run("revoke"),
+            ADMIN,
+            json!({"owner": "ben", "args": {"id": id}}),
+        )
+        .await;
+        assert_eq!(s, 404);
+        let (_, b) = post(&run("list"), ADMIN, json!({"owner": "ana"})).await;
+        assert_eq!(b["result"][0]["id"], json!(id));
+        let (s, _) = post(
+            &run("revoke"),
+            ADMIN,
+            json!({"owner": "ana", "args": {"id": id}}),
+        )
+        .await;
+        assert_eq!(s, 200);
+        let (_, b) = post(&run("list"), ADMIN, json!({"owner": "ana"})).await;
+        assert_eq!(b["result"], json!([]));
+        let (_, b) = post(
+            &run("list"),
+            ADMIN,
+            json!({"owner": "ana", "args": {"all": true}}),
+        )
+        .await;
+        assert!(b["result"][0]["revoked_at"].as_i64().is_some());
+        // Each audited as the operator's, under the core's `rules`.
+        let rows = w.db.audit_rows().await;
+        assert!(rows.iter().any(|r| r["actor"] == "operator"
+            && r["feature"] == "rules"
+            && r["action"] == "make"
+            && r["outcome"] == "allowed"));
+        // The version the gateway serves.
+        assert_eq!(get(&format!("{base}/admin/version"), "").await.0, 401);
+        let (_, b) = get(&format!("{base}/admin/version"), ADMIN).await;
+        assert_eq!(b["schema"], json!(sesh_core::SCHEMA_VERSION));
+        // No feature may take the core's commands' id.
+        assert!(crate::features::REGISTRY.iter().all(|f| f.id != RULES));
+        // A credential no rotation is declared for is none to rotate here.
+        let (s, _) = post(
+            &format!("{base}/admin/credentials/probe/TOKEN"),
+            ADMIN,
+            json!({"value": "N3w-generated_password-0123456789"}),
+        )
+        .await;
+        assert_eq!(s, 404);
     }
 }

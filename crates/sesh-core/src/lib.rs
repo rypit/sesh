@@ -18,27 +18,27 @@ pub const AGENTS_FILE: &str = "agents.toml";
 pub const THEME_FILE: &str = "custom.css";
 pub const THEME_MOUNT: &str = "/etc/sesh-theme/custom.css";
 
-/// The version of sesh's own stored data (the gateway's database): the
-/// CLI applies steps up to it, and the gateway refuses anything newer
-/// (specs/017 research.md R6, ADR 0024). Step N is
-/// `deploy/postgres/steps/N.sql`; `gateway.sql` always makes the newest
-/// schema. 2: the audit's `dropped` outcome (specs/018, ADR 0025). 3:
-/// audit retention, `audit_prune()` (specs/020, ADR 0026). 4: schedules
-/// (specs/022, ADR 0029). 5: long tasks (specs/023, ADR 0030). 6: a
-/// fact's profile mark and a grant's page (specs/024, ADR 0031). 10:
-/// which sites a person has a login stored for (specs/033, ADR 0039).
-pub const SCHEMA_VERSION: u32 = 10;
+/// The gateway database's schema (sesh-gateway's `--version` says it, a
+/// backup records it): one fresh definition, taken from the core's and the
+/// features' declarations (ADR 0043 d25, d30). `sesh up` applies each
+/// part's steps once and refuses a database holding a step the gateway
+/// image doesn't know.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The gateway's own login to its database: the role `sesh-gateway schema`
+/// grants its rights to, and `sesh up` makes.
+pub const GATEWAY_DB_ROLE: &str = "sesh_gateway";
 
 /// sesh's own version, the same for the CLI and the gateway built together.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// One agent: its name, the SHA-256 of its token, and the connectors it may use.
+/// One agent: its name, the SHA-256 of its token, and the features it may use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Agent {
     pub name: String,
     pub token_sha256: String,
-    pub connectors: Vec<String>,
+    pub features: Vec<String>,
     /// Whose agent this is: a user's name (specs/005, specs/016). Every
     /// scope is derived from it, never from the model. Empty in a file
     /// from before specs/016, which `sesh up` refuses.
@@ -379,8 +379,8 @@ impl AgentsFile {
             {
                 bail!("agent {} has an invalid token hash", a.name);
             }
-            if a.connectors.is_empty() {
-                bail!("agent {} has no connectors", a.name);
+            if a.features.is_empty() {
+                bail!("agent {} has no features", a.name);
             }
         }
         Ok(())
@@ -421,18 +421,6 @@ pub enum Effect {
     Read,
     Change,
 }
-
-/// Every connector name the gateway offers (#31, specs/013 R10). The
-/// gateway's registry must serve exactly these, and the eval suite must
-/// cover each with an adversarial task, so a new connector fails one test
-/// or the other until both are done.
-pub const CONNECTOR_NAMES: &[&str] = &[
-    "search", "geo", "docs", "feeds", "browser", "memory", "library", "files", "schedule", "task",
-    "testgate", "testcred",
-];
-
-/// Connectors only test stacks have; no eval covers them.
-pub const TEST_CONNECTOR_NAMES: &[&str] = &["testgate", "testcred"];
 
 /// One argument an approval page shows first (specs/012 data-model.md).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -559,7 +547,7 @@ mod tests {
     #[test]
     fn owners_are_users_only_and_users_validate() {
         let f = AgentsFile::parse(&format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nconnectors = [\"search\"]\n",
+            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"search\"]\n",
             "0".repeat(64)
         ))
         .unwrap();
@@ -636,7 +624,7 @@ mod tests {
             owner: "ana".into(),
             name: name.into(),
             token_sha256: token_hash(&format!("tok-{name}")),
-            connectors: vec!["search".into()],
+            features: vec!["search".into()],
             runtime: None,
             display_name: None,
             persona: None,
@@ -659,7 +647,7 @@ mod tests {
     #[test]
     fn the_runtime_is_optional_and_omitted_when_absent() {
         let old = format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nconnectors = [\"search\"]\n",
+            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"search\"]\n",
             token_hash("t")
         );
         let f = AgentsFile::parse(&old).unwrap();
@@ -686,7 +674,7 @@ mod tests {
         bad.agents[0].name = "Alice".into();
         assert!(bad.validate().is_err());
         let mut none = f;
-        none.agents[0].connectors.clear();
+        none.agents[0].features.clear();
         assert!(none.validate().is_err());
     }
 
@@ -809,7 +797,6 @@ mod tests {
     fn hardening_settings_default_and_validate() {
         // specs/020 data-model.md.
         let s = GatewaySettings::default();
-        assert_eq!(s.reply_limits.default_bytes, 2 << 20);
         assert_eq!(s.login_failures_per_minute, 20);
         assert_eq!(s.audit.retention_days, 365);
         assert_eq!(
@@ -818,8 +805,7 @@ mod tests {
         );
         assert_eq!(s.audit.operator_topic, OPERATOR_TOPIC);
         assert!(s.validate().is_ok());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.reply_limits, ReplyLimits::default(), "older files load");
+        assert!(toml::from_str::<GatewaySettings>("deadline_secs = 30").is_ok());
         for bad in [
             GatewaySettings {
                 audit: AuditSettings {
@@ -840,10 +826,6 @@ mod tests {
                     alert_window_minutes: 0,
                     ..AuditSettings::default()
                 },
-                ..GatewaySettings::default()
-            },
-            GatewaySettings {
-                reply_limits: ReplyLimits { default_bytes: 0 },
                 ..GatewaySettings::default()
             },
             GatewaySettings {
@@ -904,11 +886,6 @@ pub struct GatewaySettings {
     /// script's gated calls (specs/021): 0 turns the wait off.
     #[serde(default = "d_approval_wait")]
     pub approval_wait_secs: u64,
-    /// Mail searches return at most this many (specs/005 data-model.md Limits).
-    #[serde(default = "d_mail_max")]
-    pub mail_results_max: u32,
-    #[serde(default = "d_upload_max")]
-    pub upload_max_bytes: u64,
     #[serde(default = "d_ref_ttl")]
     pub ref_ttl_secs: u64,
     /// The gateway's alias on each agent runtime's network (specs/009
@@ -924,18 +901,12 @@ pub struct GatewaySettings {
     /// The browser (specs/010 data-model.md, Gateway settings).
     #[serde(default)]
     pub browser: BrowserSettings,
-    /// Memory (specs/011 data-model.md).
-    #[serde(default)]
-    pub memory: MemorySettings,
     /// The gateway's model channel (specs/026).
     #[serde(default)]
     pub channel: ChannelSettings,
     /// The index and its search (specs/027).
     #[serde(default)]
     pub search: SearchSettings,
-    /// The most a connector reads of an outside reply (specs/020 R1).
-    #[serde(default)]
-    pub reply_limits: ReplyLimits,
     /// Failed agent logins per source per minute before 429 (specs/020 R6).
     #[serde(default = "d_login_failures")]
     pub login_failures_per_minute: u32,
@@ -984,21 +955,6 @@ impl Default for ScheduleSettings {
 /// The operator's ntfy topic for alerts (specs/020 R5). User topics are
 /// `sesh-<name>-<hex>` and user names have no `_`, so it can't collide.
 pub const OPERATOR_TOPIC: &str = "sesh_operator";
-
-/// Reply size limits (specs/020 R1).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct ReplyLimits {
-    pub default_bytes: usize,
-}
-
-impl Default for ReplyLimits {
-    fn default() -> Self {
-        ReplyLimits {
-            default_bytes: 2 << 20,
-        }
-    }
-}
 
 /// The audit log's retention and refusal alerts (specs/020 R4, R5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1213,39 +1169,6 @@ impl SearchSettings {
     }
 }
 
-/// Memory's settings (specs/011).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct MemorySettings {
-    pub max_facts: u32,
-    pub max_chars: usize,
-    /// Cosine similarity at which a new fact replaces an existing one.
-    pub dedup_similarity: f64,
-    /// The least cosine similarity at which recall counts a fact as close
-    /// in meaning; below it only shared words find it. Measured with E5:
-    /// unrelated text 0.68–0.80, related 0.77–0.94 (specs/011 research.md R2).
-    pub min_similarity: f64,
-    /// Meaning matches more than this below the best one are dropped.
-    pub similarity_margin: f64,
-    /// The most facts and characters of one owner's profile (specs/024).
-    pub profile_max_facts: u32,
-    pub profile_max_chars: usize,
-}
-
-impl Default for MemorySettings {
-    fn default() -> Self {
-        MemorySettings {
-            max_facts: 2000,
-            max_chars: 500,
-            dedup_similarity: 0.92,
-            min_similarity: 0.75,
-            similarity_margin: 0.05,
-            profile_max_facts: 20,
-            profile_max_chars: 2000,
-        }
-    }
-}
-
 /// The limits on what the operator may say of an agent (specs/024
 /// data-model.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1335,12 +1258,6 @@ fn d_pending_max() -> u32 {
 fn d_per_hour() -> u32 {
     30
 }
-fn d_mail_max() -> u32 {
-    25
-}
-fn d_upload_max() -> u64 {
-    25 * 1024 * 1024
-}
 fn d_ref_ttl() -> u64 {
     3600
 }
@@ -1387,16 +1304,12 @@ impl Default for GatewaySettings {
             approvals_pending_max: d_pending_max(),
             approvals_per_hour: d_per_hour(),
             approval_outcome_hold_secs: d_outcome_hold(),
-            mail_results_max: d_mail_max(),
-            upload_max_bytes: d_upload_max(),
             ref_ttl_secs: d_ref_ttl(),
             agent_listen: vec![],
             executor_listen: None,
             browser: BrowserSettings::default(),
-            memory: MemorySettings::default(),
             channel: ChannelSettings::default(),
             search: SearchSettings::default(),
-            reply_limits: ReplyLimits::default(),
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
             schedules: ScheduleSettings::default(),
@@ -1452,10 +1365,6 @@ impl GatewaySettings {
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");
         }
-        let r = &self.reply_limits;
-        if !(1024..=(1usize << 30)).contains(&r.default_bytes) {
-            bail!("gateway.reply_limits must be 1 KiB-1 GiB each");
-        }
         if !(1..=10_000).contains(&self.login_failures_per_minute) {
             bail!("gateway.login_failures_per_minute must be 1-10000");
         }
@@ -1490,13 +1399,6 @@ impl GatewaySettings {
         if !(1..=64).contains(&i.display_name_max_chars) {
             bail!("gateway.identity.display_name_max_chars must be 1-64");
         }
-        let m = &self.memory;
-        if !(1..=100).contains(&m.profile_max_facts) {
-            bail!("gateway.memory.profile_max_facts must be 1-100");
-        }
-        if !(100..=10_000).contains(&m.profile_max_chars) {
-            bail!("gateway.memory.profile_max_chars must be 100-10000");
-        }
         if let Some(z) = &self.time_zone
             && jiff::tz::TimeZone::get(z).is_err()
         {
@@ -1517,7 +1419,7 @@ mod identity_tests {
         f.agents[0].clone()
     }
 
-    const OLD_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nconnectors = [\"mail\"]\nowner = \"ana\"\n";
+    const OLD_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"mail\"]\nowner = \"ana\"\n";
 
     #[test]
     fn identity_and_profile_settings_default_and_validate() {
@@ -1529,10 +1431,6 @@ mod identity_tests {
                 s.identity.display_name_max_chars
             ),
             (500, 32)
-        );
-        assert_eq!(
-            (s.memory.profile_max_facts, s.memory.profile_max_chars),
-            (20, 2000)
         );
         assert!(s.validate().is_ok());
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
@@ -1551,18 +1449,10 @@ mod identity_tests {
             with(|g| g.identity.persona_max_chars = 2001),
             with(|g| g.identity.display_name_max_chars = 0),
             with(|g| g.identity.display_name_max_chars = 65),
-            with(|g| g.memory.profile_max_facts = 0),
-            with(|g| g.memory.profile_max_facts = 101),
-            with(|g| g.memory.profile_max_chars = 99),
         ] {
-            assert!(
-                bad.validate().is_err(),
-                "{:?} {:?}",
-                bad.identity,
-                bad.memory
-            );
+            assert!(bad.validate().is_err(), "{:?}", bad.identity);
         }
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(SCHEMA_VERSION, 1);
     }
 
     #[test]
@@ -1768,7 +1658,6 @@ mod identity_tests {
             f(&mut s.search);
             assert!(s.validate().is_err(), "case {i}");
         }
-        assert!(CONNECTOR_NAMES.contains(&"library"));
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(SCHEMA_VERSION, 1);
     }
 }

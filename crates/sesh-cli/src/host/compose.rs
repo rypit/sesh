@@ -106,6 +106,10 @@ pub trait Compose {
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
 }
 
+/// How long an image's one-shot answer (`--version`, `schema`,
+/// `features`) may take, a first pull included.
+const IMAGE_ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
 pub struct DockerCompose {
     pub project: String,
@@ -252,9 +256,38 @@ impl Compose for DockerCompose {
     }
 
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
-        let mut a = vec!["run", "--rm", "--network", "none", image];
+        // Named, so an image that doesn't answer (one older than this
+        // sesh, which serves instead) is stopped, not left running.
+        let name = format!(
+            "sesh-ask-{}-{}",
+            std::process::id(),
+            crate::secrets::now_secs()
+        );
+        let mut a = vec!["run", "--rm", "--name", &name, "--network", "none", image];
         a.extend_from_slice(args);
-        let out = self.docker(&a)?;
+        let mut child = Command::new("docker")
+            .args(&a)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("can't run `docker`; is Docker installed and running?")?;
+        let deadline = std::time::Instant::now() + IMAGE_ANSWER;
+        loop {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = self.docker(&["rm", "-f", &name]);
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "{image} didn't answer `{}`: is it older than this sesh? build it with `make images IMAGES=gateway`",
+                    args.join(" ")
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let out = child.wait_with_output()?;
         if !out.status.success() {
             bail!("can't run {image}");
         }

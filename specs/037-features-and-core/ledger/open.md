@@ -731,3 +731,28 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   `features::registry(true)` when `SESH_GATEWAY_TEST_CONNECTORS=1`
   (stub mode's relaxations and the eval). No production registry holds
   one.
+
+## Decided with the CLI (T031, T032)
+
+- **12**: `sesh audit` stays the CLI's own (it reads the database as
+  its admin). Standing rules are the core's commands, `rules` (`list`,
+  `allow`, `deny`, `revoke`), listed in `/admin/commands` beside the
+  features' and run by the same generic client (`sesh rules allow
+  <owner> --action …`); `sesh policy` is gone. The core's own reports
+  (`/admin/version`, `/admin/supervisor`, `/admin/model/check`,
+  `/admin/secret-store`) stay routes the doctor reads, not commands.
+- **OPS 6** (the schema's steps): no step moves older data (d30). `sesh
+  up` takes the steps from `sesh-gateway schema`, records each in
+  `schema_steps` by part and number, and applies only those not
+  recorded; `SCHEMA_VERSION` is 1. A new step of a feature is applied
+  by the next `sesh up`, after a backup.
+- **An install's admin password** (L-OPS-013): rotated install-wide
+  through the feature's own seam (`Credential::rotate`, the core's
+  `POST /admin/credentials/<feature>/<name>`), the `Cx` the install's
+  (owner `sesh`, which owns no rows).
+- **What the CLI still names**: the browser's session container (an
+  agent granted `browser` gets its image, network and profile), stub
+  mode's relaxations of `browser` and `news` settings, and its home for
+  `weather` and `places`; `principles.rs` lists each
+  (`CLI_NAMES_A_FEATURE`).
+

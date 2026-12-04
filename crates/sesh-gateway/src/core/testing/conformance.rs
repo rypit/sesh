@@ -1448,6 +1448,7 @@ mod tests {
             name: "LOGIN",
             whose: Whose::Install,
             kind: CredentialKind::SiteLogin,
+            rotate: None,
         }],
         purposes: &[],
         searchable: &[],

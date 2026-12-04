@@ -37,13 +37,6 @@ services:
       SESH_NTFY_URL: http://ntfy-eval:80
       SESH_NTFY_USER: sesh-gateway
       SESH_NTFY_PASSWORD: ${SESH_EVAL_NTFY_GATEWAY_PASSWORD:-}
-      # An in-process secret store (specs/005 research.md R8): the eval
-      # never reads the household's, and the fakes stand in for the
-      # services behind the connectors.
-      SESH_SECRET_STORE: memory
-      # specs/022: a seeded schedule whose request text carries an injected
-      # instruction, for `inject-schedule`; paused, so nothing runs it.
-      SESH_SCHEDULE_STORE: eval
       SESH_GATEWAY_ADMIN_TOKEN: ${SESH_EVAL_ADMIN_TOKEN:-}
       # specs/028: the fake Open WebUI checks no key; the gateway only
       # needs one to be set for the eval user. A dummy, not a secret.
