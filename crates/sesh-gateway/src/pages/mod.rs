@@ -23,10 +23,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod admin;
+mod agenda_card;
 mod approve;
 pub(crate) mod card;
+mod card_grants;
 mod credential_card;
 mod credentials;
+mod draft_card;
 mod feeds;
 mod files;
 mod google;
@@ -42,7 +45,10 @@ mod status;
 mod tasks;
 
 use admin::*;
+pub use agenda_card::agenda_card;
+use agenda_card::{agenda_card_page, agenda_card_state};
 use approve::*;
+pub use card_grants::CardGrants;
 use credential_card::{
     credential_card, credential_card_cancel, credential_card_decline, credential_card_forget,
     credential_card_save, credential_card_state, google_card_decline, google_card_page,
@@ -50,6 +56,8 @@ use credential_card::{
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
+pub use draft_card::draft_card;
+use draft_card::{draft_card_act, draft_card_page, draft_card_state};
 use feeds::*;
 use google::*;
 pub use logins_card::logins_card;
@@ -122,9 +130,19 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules-card/{grant}/act", post(schedules_person_act))
         .route("/schedules-card/{grant}/settings", post(schedules_settings))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/035: the agenda card, in a frame in the chat (sandboxed, as
+    // above).
+    let agenda = Router::new()
+        .route("/agenda-card/{grant}", get(agenda_card_page))
+        .route("/agenda-card/{grant}/state", post(agenda_card_state))
+        .route("/draft-card/{grant}", get(draft_card_page))
+        .route("/draft-card/{grant}/state", post(draft_card_state))
+        .route("/draft-card/{grant}/act", post(draft_card_act))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
+        .merge(agenda)
         .merge(memories)
         .merge(credentials)
         .merge(schedules)
@@ -168,6 +186,8 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/google-card/",
     "/logins-card/",
     "/schedules-card/",
+    "/agenda-card/",
+    "/draft-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
@@ -2441,6 +2461,12 @@ mod tests {
             (path[path.find('/').unwrap()..].to_string(), secret.into())
         }
         match prefix {
+            // Its own gateway, whose Google is a fake with `text` in every
+            // event's title and place.
+            "/agenda-card/" => agenda_card::hostile_state(text).await,
+            // Its own gateway, whose Google is a fake with `text` in each
+            // of a draft's fields.
+            "/draft-card/" => draft_card::hostile_state(text).await,
             "/logins-card/" => {
                 // A site is a validated host name when it is saved; one
                 // that isn't is still drawn as outside text.
@@ -2529,6 +2555,8 @@ mod tests {
             ("/google-card/", "/google-card/c1"),
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
+            ("/agenda-card/", "/agenda-card/g1"),
+            ("/draft-card/", "/draft-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(

@@ -40,6 +40,8 @@ pub fn all() -> Vec<Fixture> {
     all.extend(google());
     all.extend(site_logins());
     all.extend(live());
+    all.extend(crate::pages::agenda_card::fixtures());
+    all.extend(crate::pages::draft_card::fixtures());
     all
 }
 

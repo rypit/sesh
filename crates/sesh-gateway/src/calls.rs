@@ -776,6 +776,7 @@ pub mod tests {
             runs: Default::default(),
             pages: Default::default(),
             theme_file: Default::default(),
+            card_grants: Default::default(),
         }
     }
 
