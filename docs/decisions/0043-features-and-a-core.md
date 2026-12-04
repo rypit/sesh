@@ -1,0 +1,202 @@
+# 0043. The gateway is features and a core
+
+- **Status**: Proposed
+- **Date**: 2026-12-04
+- **Feature**: specs/037-features-and-core
+- **Supersedes / Amends**: ADR 0019 (decisions 1 to 3: the `Connector` trait as the one shape), ADR 0041 (decision 2: a card's handlers and audit rows stay as they are)
+
+## Context
+
+The gateway grew one spec at a time. ADR 0019 gave every connector one
+shape, but only for an agent's tool call. Everything else a part of
+sesh does reaches the rest by a private route:
+
+- `calls.rs` runs every agent call through one path (resolve, gate,
+  attempt row, execute, record). It also calls one feature by name:
+  `task::already_made` before a call and `task::record_step` after it.
+- The relay knows features by name: it builds the files block
+  (`files_block`), counts memory changes on `Gateway.remembered` and
+  adds the note (`memory_embed`), attaches handed-over files
+  (`files_event`), and listens on the browser's own channel
+  (`browser.in_use`) to add the live window. `relay/turns.rs` holds
+  per-feature state: the tasks started, the memory card asked for, the
+  credential cards.
+- The runtime fetches memory itself before a turn
+  (`runtime/src/recall.js` calls `memory.profile` and `memory.recall`).
+- `main.rs` starts each background job by name (memory's backfill, the
+  index's sweeper and worker, the files reader, the approvals sweep,
+  the scheduler, retention), with no supervisor.
+- `connectors/mod.rs` holds the reach to four outside services
+  (SearXNG, Kiwix, Open-Meteo, Nominatim) for two connectors, `search`
+  and `geo`, named for nothing a person would say.
+- The `Gateway` struct has a field for each feature's store.
+- Only an agent's call is audited by the call path. A card's handler
+  and an operator's admin route audit by hand: handlers in fourteen
+  files under `pages/` call a local `audit` helper about 36 times, and
+  ten more modules build an audit `Entry` themselves (counted
+  2026-12-04). Hand-written auditing has already failed once: spec
+  035's inventory found a card's decline (the Google card's, since
+  removed) acting before its audit row and ignoring the result.
+
+The same thing is written three times where it has three surfaces:
+forgetting a memory is `memory.forget` for the agent, a handler in
+`pages/my_memories.rs` for the person and one in `pages/memory.rs` for
+`sesh memory forget`, each with its own audit line.
+
+The words drifted too. "Feature" means a numbered spec in `AGENTS.md`
+and the constitution, and a part of the product everywhere else.
+
+This decision touches every component boundary inside the gateway. It
+changes no principle and nothing outside the gateway's own code.
+
+## Decision
+
+The vocabulary is in `specs/037-features-and-core/vocabulary.md`; the
+terms below are used as defined there.
+
+1. **Two parts.** The gateway's code has two top-level parts: **the
+   core** and **features**. The core names no feature. A feature
+   reaches another only through that feature's declared interface.
+2. **A feature is one folder with one declaration,** named for what it
+   does, not for the service behind it. Its tools carry its name. There
+   is no kind of feature: what one is follows from what it declares
+   (its tables, the outside services it reaches, its credentials). No
+   feature is privileged: memory is a feature that happens to live in
+   sesh's codebase, and an agent reaches it through the same wiring as
+   any other. The test: a feature is removed by deleting its folder and
+   one registry line.
+3. **Three surfaces, one per audience.** **Tools** for the agent:
+   exactly what the Code Mode MCP exposes to scripts. **Cards** for the
+   person: a person's full page is the same card in a larger shell, not
+   a separate thing. **Commands** for the operator: the `sesh` CLI; the
+   admin route is only how a command reaches the gateway. Any feature
+   may have any surface.
+4. **Actions are declared once.** Each read or change a feature offers
+   is one action with one handler, reachable from any surface and
+   always run by the kernel.
+5. **The kernel is its own unit,** not a set of policies a feature
+   applies to itself. It runs every action from every surface: it
+   authorises the actor, derives the owner, gates, audits before a
+   change, executes and records. What differs by actor:
+   - an agent's change may need the person's approval;
+   - the person's tap on a card is the person acting, so it passes no
+     approval gate, and never skips the audit;
+   - the operator needs the admin token.
+
+   The kernel owns the privileged things (the database, the audit log,
+   the secret store, outbound requests, the approval channel, the model
+   channel) and hands a feature only narrowed handles.
+6. **Hooks are a closed list the kernel owns.** A feature may attach to
+   these moments and no others, each with a fixed contract:
+   - **before a turn**: returns bounded text, marked untrusted under
+     the gateway's header;
+   - **before a call**: returns only "carry on" or "already done",
+     never changed arguments;
+   - **after a call**: effects only;
+   - **session start**: effects only;
+   - **after a turn**: effects only;
+   - **housekeeping**, on a timer.
+
+   Hooks replace the private routes listed in the context.
+7. **The scheduler is part of the core,** a peer of the chat relay: the
+   two places agent work begins (a person's message; the clock or a due
+   task). The `schedule` and `task` features are ordinary features that
+   hand work to it. Recording the steps of a piece of work is the
+   scheduler's job.
+8. **The core** is the kernel, the scheduler, the chat relay, the
+   gateway's ports and the shared seams.
+9. **A seam is a rule, not a folder.** A feature's own seam lives in
+   its folder. A seam the core or several features use (Postgres,
+   Infisical, ntfy, the model router, Open WebUI, the executor) lives
+   in the core. Constitution VIII is unchanged: one module per adopted
+   component.
+10. **A call produces two things.** A **result** for the agent: data,
+    plus the gateway's own fixed words about what sesh did on the side.
+    **Effects** for the person, which the agent causes but never
+    authors, sees or addresses. An effect either **informs** (show a
+    card, add a note, attach a file, notify) and never blocks, or
+    **asks** (approve a change, provide a login, make a choice) and
+    makes the work wait until the person answers or the ask expires.
+    ADR 0041's decision 1 stands: a show method's result carries the
+    summary; the card itself is the effect.
+11. **A session** is something a feature opens that outlives a call and
+    carries its own surface. The browser is the first.
+12. **A notice** is news the agent is given in its next result, in the
+    gateway's words: an ask's outcome, or the person acting in a
+    session. When the person takes over the browser, the agent is told
+    that they did, never what they did. A change the person makes on a
+    card is not a notice; the agent sees the new state when it next
+    reads.
+13. **Search and geo become four features,** each with its own seam and
+    tools named after it: web search, Wikipedia (Kiwix), weather and
+    places. Proposed names, still open: `web`, `wiki`, `weather`,
+    `places`.
+14. **Mail and calendar, when they return** (ADR 0042), are features of
+    this shape.
+15. **"Feature NNN" becomes "spec NNN"** in `AGENTS.md` and the
+    constitution's workflow: a feature is the code unit, a spec is a
+    numbered change. This is a wording change to make, not one made
+    here.
+
+### Proposed, not decided
+
+Each has a default the household has not yet agreed.
+
+1. **Data layer.** The kernel opens one transaction per action and
+   hands the feature an owner-scoped handle. Each store is written once
+   against Postgres, and the in-memory twins (the `Postgres | Memory`
+   enums) go. No ORM: keep `tokio-postgres`, with a pool and typed
+   rows. (Today `db.rs` holds one connection behind a lock.)
+2. **Deferred work** (embed a passage, read a file). A feature declares
+   it; the kernel runs and supervises it. One supervisor for every
+   background job, reporting to `sesh doctor`.
+3. **An unanswered ask in a chat.** The call holds briefly, then tells
+   the agent the person is being asked; the ask stays open.
+4. **An informing effect when nobody is present** (a show method in a
+   scheduled run; today such methods refuse). It rides on the message
+   sesh posts, or is dropped, and the agent is told which.
+5. **Landing.** A layer test in `crates/sesh-cli/tests/principles.rs`
+   lists today's violations and only lets the list shrink. One feature
+   moves per pull request, memory first as the proof of the shape. The
+   gateway is split into crates only after its modules are acyclic.
+
+## Alternatives
+
+- **Keep ADR 0019's trait and add surfaces to it.** The trait describes
+  a tool call. Cards and commands would stay hand-written beside it,
+  and the private routes would remain.
+- **Policies a feature applies to itself** (a helper for auditing, a
+  helper for the owner). This is today's card and admin code. A
+  forgotten call weakens the gateway without failing a test.
+- **Keep privileged built-ins** (memory, files, schedules) in the core.
+  Each would keep its private route, and every new one would argue for
+  the same.
+- **One crate per feature now.** The modules are cyclic today; the
+  split would freeze the wrong edges.
+- **Keep `search` and `geo`.** They are named for a grouping, and one
+  module holds four services' reach.
+
+## Consequences
+
+- A new feature is a folder, a declaration and a registry line. A new
+  surface for an existing action is a line in the declaration, not a
+  second handler.
+- Every change, from any surface, has its audit row written by the same
+  code. The checks that today hold for agent calls
+  (`every_method_declares_its_effect`, `every_change_has_a_policy_row`)
+  can hold for cards and commands.
+- The relay, the call path and `main.rs` stop naming features. The
+  runtime stops calling memory by name before a turn; the gateway adds
+  what the before-a-turn hooks return.
+- Tool names change for search and geo. Agents' connector lists,
+  `sesh_core::CONNECTOR_NAMES` and the eval suite follow; each new
+  feature needs its own adversarial task.
+- The principles test gains a layer check. The component map's entry
+  for SearXNG, Kiwix, Open-Meteo and Nominatim becomes four.
+- The work is long and lands in small steps. Until it is done, both
+  shapes exist, and the layer test's list says how far it has come.
+- The trust boundary doesn't move. Features run in the trusted plane,
+  in Rust, as today; the narrowed handles limit mistakes, not an
+  attacker.
+- Follow-ups, each out of scope here: the CI and test-tier changes; the
+  architecture diagram's redraw; renaming the other crates.
