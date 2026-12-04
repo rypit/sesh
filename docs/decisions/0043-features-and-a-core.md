@@ -265,6 +265,15 @@ terms below are used as defined there.
     return, if at all, with a mail feature. The living documents no
     longer mention Google; earlier specs and ADRs stay as history.
 
+30. **It is built as if fresh.** Only fresh installs exist, so there
+    is no data to carry and nothing to stay compatible with. No
+    migration, no renaming schema step, no alias for an old card
+    address, tool, command, table or settings name, and no tolerance
+    for an older `agents.toml` or `sesh.toml`. The gateway's schema is
+    one fresh definition taken from the features' declarations. The
+    living documents describe what sesh is, not how it got here;
+    earlier specs and ADRs stay as history and are not kept in step.
+
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.
 
