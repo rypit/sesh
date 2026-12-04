@@ -98,11 +98,28 @@ terms below are used as defined there.
    - **housekeeping**, on a timer.
 
    Hooks replace the private routes listed in the context.
-7. **The scheduler is part of the core,** a peer of the chat relay: the
-   two places agent work begins (a person's message; the clock or a due
-   task). The `schedule` and `task` features are ordinary features that
-   hand work to it. Recording the steps of a piece of work is the
-   scheduler's job.
+7. **A run is the one unit of agent work.** A run is one request to
+   the agent from start to finish: who it is for, what started it, what
+   it called and how it ended. Three things start a run:
+   - a **chat**, when the person sends a message (the chat relay);
+   - a **schedule**, when the clock says so;
+   - a **goal**, an errand that takes several runs: it holds what
+     remains and starts the next run until it is done.
+
+   The core owns runs: starting them, one background run at a time and
+   never during a chat's run, their record, their end states, waiting
+   on a person, and posting a result. A run's record is the core's:
+   each call with its outcome, kept for the owner's activity and never
+   for the audit log. The check that a goal already made a change reads
+   that record, in the core. The **scheduler** is the part of the core
+   that starts the runs no message starts; it is a peer of the chat
+   relay. `schedule` and `goal` are ordinary features: their tools,
+   cards and commands, and the tables of schedules and goals.
+
+   Today's words map onto these: a chat turn, a scheduled run, a check
+   of a watched page and a long task's piece are each a run; a step is
+   an entry in a run's record; the `tasks` table holds runs and
+   `long_tasks` holds goals. The `task` tools become `goal`.
 8. **The core** is the kernel, the scheduler, the chat relay, the
    gateway's ports and the shared seams.
 9. **A seam is a rule, not a folder.** A feature's own seam lives in

@@ -70,15 +70,34 @@ no approval gate, always the audit) or the operator (the admin token).
 *Today*: `CallCx.agent` and `CallCx.scope` for an agent;
 `pages::admin_ok` for the operator.
 
-**Scheduler.** The part of the core where agent work begins without a
-message: the clock, or a due task. A peer of the chat relay. It records
-the steps of the work it runs. Not the `schedule` or `task` feature,
-which hand work to it.
-*Today*: `schedule::scheduler`, started in `gw/main.rs`, and
-`Gateway.runs`.
+**Run.** The one unit of agent work: one request to the agent from
+start to finish. It has who it is for, what started it, a record of
+what it called, and one end state. The core owns runs.
+*Today*: three things under three names. A chat turn (`relay::turns`,
+in memory only), a scheduled run or check (a row of the `tasks` table)
+and a long task's piece (`Gateway.runs`, in memory).
 
-**Chat relay.** The part of the core where agent work begins with a
-person's message.
+**Run record.** What a run called, entry by entry, with each outcome.
+For the owner's activity, never for the audit log.
+*Today*: `task_steps`, written by `task::record_step` from `calls.rs`,
+for background work only; a chat turn leaves none.
+
+**What starts a run.** Exactly three things.
+
+- A **chat**: the person sends a message. *Today*: `gw/relay.rs`.
+- A **schedule**: the clock says so. *Today*: the `schedule` connector
+  and `gw/schedule/`.
+- A **goal**: an errand that takes several runs; it holds what remains
+  and starts the next run until it is done. *Today*: a long task
+  (`long_tasks`, the `task` connector, `gw/task/`), worked in "pieces".
+
+**Scheduler.** The part of the core that starts the runs no message
+starts (a schedule's, a goal's): one at a time, never during a chat's
+run. A peer of the chat relay.
+*Today*: `schedule::scheduler`, started in `gw/main.rs`.
+
+**Chat relay.** The part of the core that starts a run from a person's
+message.
 *Today*: `gw/relay.rs` and `relay::turns::Turns`.
 
 **Port.** An address the gateway listens on. Plumbing inside the core;
@@ -129,3 +148,8 @@ constitution's workflow say "feature NNN" for this today; they will say
 **Connector.** ADR 0019's word for what is now a feature's tools. It
 stays in the code (`Connector`, `CONNECTOR_NAMES`) until the spec's
 tasks move it.
+
+**Task, piece, step, check.** Today's words for a goal, a goal's run,
+an entry in a run's record, and a schedule's run that reads a watched
+page. "Task" also names the `tasks` table, which holds runs. They stay
+in the code until the spec's tasks move them.
