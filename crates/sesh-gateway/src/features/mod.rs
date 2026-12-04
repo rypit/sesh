@@ -10,7 +10,17 @@
 use crate::core::declare::Feature;
 
 pub mod memory;
+pub mod places;
+pub mod weather;
+pub mod web;
+pub mod wiki;
 
 /// Every feature the gateway serves, in the order they are listed to
 /// agents, people and the operator.
-pub static REGISTRY: &[&Feature] = &[&memory::MEMORY];
+pub static REGISTRY: &[&Feature] = &[
+    &memory::MEMORY,
+    &web::WEB,
+    &wiki::WIKI,
+    &weather::WEATHER,
+    &places::PLACES,
+];

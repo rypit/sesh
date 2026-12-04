@@ -19,7 +19,7 @@ That is the only list that names it. The id is what it does (`memory`,
 | `store.rs` | its SQL, through `cx.rows` | 301 |
 | `cards.rs` | each card's drawing and fixtures | 374 |
 | `schema.sql` | its tables, fresh | 34 |
-| `client.rs` | its seam to an outside service, if any | none |
+| `client.rs` | its seam to an outside service, if any | none (`web`'s: 59) |
 | `tests.rs` | its feature tier | 934 |
 
 ## 2. The schema
@@ -83,6 +83,27 @@ transaction.
   `declare::check_settings` refuses it at start).
 - A show action returns `crate::core::shown::summary(lists, fixed)` and
   `Effect::Show(CardRef::of("list"))`; the core says where the card went.
+
+## 4a. An outside service
+
+Declare it in `client.rs`, the one module that reaches it (constitution
+VIII), and name the const in the declaration:
+`pub const SEARXNG: Outside = Outside { component: "searxng", hosts:
+Hosts::At("http://searxng:8080"), reply_max: 2 << 20, secs: 15 }`. The
+address is the default; the operator (or a test stack, pointing it at
+the fakes) moves it with `[outside] searxng = "…"`. Reach it only with
+`cx.outside.call(SEARXNG.component, "/search", &[("q", query)],
+Req::default())`: the core builds the address and encodes the query.
+Check `r.success()` and read `r.json()` or `r.text()`; refuse with
+`Refusal::Outside(Words)` in your own fixed words, or `NotFound`. Give
+the agent only the fields you map (`web`: title, address, snippet), and
+never put what the service said into a `Words`. A setting without a
+meaningful default (the household's home) is read with
+`cx.settings.given`. Tests: `FakeService::start(answer)` and
+`s.outside.insert(component, svc.url)` in the world's `tune`; add the
+component to the map in `crates/sesh-cli/tests/principles.rs` with a
+marker only your `client.rs` holds (its default address or its API's
+path).
 
 ## 5. Cards
 

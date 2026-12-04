@@ -110,11 +110,30 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/seams/secrets.rs"],
         cli: &["infisical.rs"],
     },
+    // ADR 0043 d14: four features, each with its own seam to its own
+    // service. Each marker is the service's default address or its API.
     Component {
-        name: "SearXNG, Kiwix, Open-Meteo and Nominatim",
-        markers: &["u.searxng", "u.kiwix", "u.open_meteo", "u.nominatim"],
-        // Four features, each with its own seam, when ported (T026).
-        gateway: &[],
+        name: "SearXNG",
+        markers: &["http://searxng:8080"],
+        gateway: &["features/web/client.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "Kiwix",
+        markers: &["http://kiwix:8080", "/content/"],
+        gateway: &["features/wiki/client.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "Open-Meteo",
+        markers: &["api.open-meteo.com", "/v1/forecast"],
+        gateway: &["features/weather/client.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "Nominatim",
+        markers: &["nominatim.openstreetmap.org", "jsonv2"],
+        gateway: &["features/places/client.rs"],
         cli: &[],
     },
     // specs/036 (ADR 0042): Google is removed for now. Its markers stay
