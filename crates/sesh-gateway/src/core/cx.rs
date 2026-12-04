@@ -1,9 +1,9 @@
 //! What a handler holds and what it returns (specs/037 contract §4, §7).
 //!
-//! Phase 1 holds only the owner, the actor and the rows; the other
+//! A handler holds the owner, the actor, the rows and `later`; the other
 //! handles in contract §4 (settings, outside, secrets, model, index,
-//! files, effects, later) arrive with the phases that build them. The
-//! payloads of [`Effect`] are placeholders until `core/effects` (T011).
+//! files) arrive with the phases that build them. A handler returns its
+//! effects in its [`Outcome`]; the core delivers them (`core/effects`).
 
 use super::data::{self, Rows};
 use super::declare::Words;
@@ -23,7 +23,7 @@ impl Owner {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AgentId(pub String);
 
-/// A run's id (contract §6). Placeholder until `core/runs` (T010).
+/// A run's id (contract §6): a row of the core's `runs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RunId(pub i64);
 
@@ -54,21 +54,39 @@ pub struct Cx<'a> {
     pub actor: &'a Actor,
     /// The action's one transaction, bound to `owner` (contract §5).
     pub rows: Rows<'a>,
+    /// Deferred work, added in the same transaction (contract §10).
+    pub later: Later<'a>,
 }
 
+pub use super::deferred::Later;
+
 /// What an action returns: the agent's result and the person's effects.
-#[derive(Debug)]
+/// A handler fills `result` and `effects`; the core adds `told` and
+/// `notices`, in its own words, when it delivers them to an agent's run.
+#[derive(Debug, Clone)]
 pub struct Outcome {
     pub result: Value,
     pub effects: Vec<Effect>,
+    /// What the core did with the effects: shown, asked, dropped.
+    pub told: Vec<Words>,
+    /// News since the agent's last result: an ask's outcome, a session
+    /// the person took over and gave back. Never what the person did.
+    pub notices: Vec<Words>,
 }
 
 impl Outcome {
     /// A result with no effects.
     pub fn result(result: Value) -> Outcome {
+        Outcome::with(result, Vec::new())
+    }
+
+    /// A result with effects.
+    pub fn with(result: Value, effects: Vec<Effect>) -> Outcome {
         Outcome {
             result,
-            effects: Vec::new(),
+            effects,
+            told: Vec::new(),
+            notices: Vec::new(),
         }
     }
 }
@@ -90,13 +108,14 @@ impl From<data::Error> for Refusal {
     }
 }
 
-/// A card of the calling feature, for this owner. Placeholder (T011, T013).
+/// A card of the calling feature, for this owner: one it declares. The
+/// core fills in the feature; the card's grant and address are T013's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardRef {
     pub card: &'static str,
 }
 
-/// A small card under the reply. Placeholder (T011).
+/// A small card under the reply, of the calling feature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteRef {
     pub note: &'static str,
@@ -106,13 +125,14 @@ pub struct NoteRef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRef(pub String);
 
-/// A notification in the core's words. Placeholder (T011).
+/// A notification: a feature's fixed words, sent to the owner's topic
+/// with nothing of the call.
 #[derive(Clone, Debug)]
 pub struct Notice {
     pub words: Words,
 }
 
-/// A session a feature opened (the browser's). Placeholder (T023).
+/// A session a feature opened (the browser's): its id, never a secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionRef(pub String);
 

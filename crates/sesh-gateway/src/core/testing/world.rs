@@ -1,17 +1,23 @@
 //! A kernel on a fresh database, for the kernel and conformance tests: two
-//! people (`ana`, `ben`), their agents, an approval channel that records
-//! what it is given, and a clock the test sets.
+//! people (`ana`, `ben`), their agents, a notification channel that
+//! records what it is given (the approval channel sends through it), and
+//! a clock the test sets.
 //!
 //! - `a1` is ana's, granted every feature, shown as "Robin".
 //! - `a2` is ana's, granted nothing.
 //! - `b1` is ben's, granted every feature.
+//!
+//! Each agent has chat runs in progress numbered 1 to 9 ([`World::agent`]
+//! names one): `a1`'s are runs 1 to 9, `a2`'s 101 to 109, `b1`'s 201 to
+//! 209. Runs the core starts are numbered from 1000.
 
 use super::{TestDb, with_schemas};
 use crate::core::audit::Audit;
 use crate::core::cx::RunId;
 use crate::core::declare::Feature;
 use crate::core::directory::Fixed;
-use crate::core::kernel::{AskChannel, AskNote, Authorised, ChannelDown, Clock, Kernel, Settings};
+use crate::core::effects::{Notification, Notifier, NotifyAsks, NotifyDown};
+use crate::core::kernel::{Authorised, Clock, Kernel, Settings};
 use crate::core::tables;
 use futures_util::future::BoxFuture;
 use sesh_core::{Agent, AgentsFile, User, UsersFile, token_hash};
@@ -21,17 +27,29 @@ use std::sync::{Arc, Mutex};
 pub(crate) const ADMIN: &str = "test-admin-token";
 pub(crate) const START: i64 = 1_800_000_000;
 
-/// The approval channel: keeps each ask's id and secret; can be down.
+/// The notification channel (ntfy, faked): keeps every notification;
+/// can be down. The approval channel sends each ask through it.
 #[derive(Default)]
 pub(crate) struct Recorder {
-    asks: Mutex<Vec<(String, String)>>,
+    sent: Mutex<Vec<Notification>>,
     pub down: AtomicBool,
 }
 
 impl Recorder {
     /// Every ask it was given: (id, secret).
     pub fn all(&self) -> Vec<(String, String)> {
-        self.asks.lock().unwrap().clone()
+        self.sent()
+            .into_iter()
+            .filter_map(|n| match n {
+                Notification::Ask { ask, secret, .. } => Some((ask, secret.expose().to_string())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every notification sent, in order.
+    pub fn sent(&self) -> Vec<Notification> {
+        self.sent.lock().unwrap().clone()
     }
 
     /// The last ask's id and secret.
@@ -49,16 +67,13 @@ impl Recorder {
     }
 }
 
-impl AskChannel for Recorder {
-    fn ask<'a>(&'a self, note: &'a AskNote) -> BoxFuture<'a, Result<(), ChannelDown>> {
+impl Notifier for Recorder {
+    fn send<'a>(&'a self, n: &'a Notification) -> BoxFuture<'a, Result<(), NotifyDown>> {
         Box::pin(async move {
             if self.down.load(Ordering::SeqCst) {
-                return Err(ChannelDown);
+                return Err(NotifyDown);
             }
-            self.asks
-                .lock()
-                .unwrap()
-                .push((note.id.clone(), note.secret.expose().to_string()));
+            self.sent.lock().unwrap().push(n.clone());
             Ok(())
         })
     }
@@ -70,6 +85,15 @@ pub(crate) struct World {
     pub dir: Arc<Fixed>,
     pub channel: Arc<Recorder>,
     pub clock: Clock,
+}
+
+/// The id of agent `name`'s chat run `n`.
+pub(crate) fn chat_run(name: &str, n: i64) -> i64 {
+    match name {
+        "a2" => 100 + n,
+        "b1" => 200 + n,
+        _ => n,
+    }
 }
 
 fn agent(name: &str, owner: &str, features: &[&str]) -> Agent {
@@ -132,10 +156,22 @@ pub(crate) async fn world(
         Audit::new(db.audit.clone()),
         dir.clone(),
         registry,
+        Arc::new(NotifyAsks::new(channel.clone())),
         channel.clone(),
         settings,
         clock.clone(),
     ));
+    // Each agent's chat runs, in progress.
+    db.admin(&format!(
+        "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, \
+           queued_at, started_at) OVERRIDING SYSTEM VALUE \
+         SELECT base + n, owner, agent, 'chat', 'chat', 'chat-' || agent || '-' || n, \
+           'chat-' || agent || '-' || n, 'running', {START}, {START} \
+         FROM (VALUES (0, 'ana', 'a1'), (100, 'ana', 'a2'), (200, 'ben', 'b1')) AS a(base, owner, agent), \
+           generate_series(1, 9) AS n;
+         SELECT setval(pg_get_serial_sequence('runs', 'id'), 999);"
+    ))
+    .await;
     World {
         db,
         kernel,
@@ -146,10 +182,17 @@ pub(crate) async fn world(
 }
 
 impl World {
-    /// Agent `name` (`a1`, `a2`, `b1`), in `run`.
-    pub fn agent(&self, name: &str, run: i64) -> Authorised {
+    /// Agent `name` (`a1`, `a2`, `b1`), in its chat run `n` (1 to 9).
+    pub fn agent(&self, name: &str, n: i64) -> Authorised {
         self.kernel
-            .agent(&format!("tok-{name}"), RunId(run))
+            .agent(&format!("tok-{name}"), RunId(chat_run(name, n)))
+            .expect("a known agent")
+    }
+
+    /// Agent `name` in run `run`, which the core started.
+    pub fn agent_in(&self, name: &str, run: RunId) -> Authorised {
+        self.kernel
+            .agent(&format!("tok-{name}"), run)
             .expect("a known agent")
     }
 

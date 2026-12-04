@@ -9,6 +9,10 @@
 //! expired ask keeps nothing of its call; a done one keeps its outcome
 //! until it is delivered, once, or its hold ends. The kernel is the only
 //! caller: no feature reaches this module.
+//!
+//! An ask's entry in the run that asked (`run_entries`, outcome `asked`)
+//! follows it: denied or expired here, and the stored call's outcome when
+//! it ran.
 
 use super::data::{self, Error, FromRow, Row, Rows};
 use serde_json::Value;
@@ -211,7 +215,7 @@ pub(in crate::core) async fn close(
     now: i64,
 ) -> Result<bool, Error> {
     debug_assert!(matches!(to, "denied" | "expired"));
-    Ok(rows
+    let moved = rows
         .execute(
             &format!(
                 "UPDATE asks SET state = $2, reason = COALESCE($3, reason), decided_at = $4, {ERASE} \
@@ -220,7 +224,15 @@ pub(in crate::core) async fn close(
             &[&id, &to, &reason, &now],
         )
         .await?
-        == 1)
+        == 1;
+    if moved {
+        rows.execute(
+            "UPDATE run_entries SET outcome = $2 WHERE ask = $1 AND outcome = 'asked'",
+            &[&id, &to],
+        )
+        .await?;
+    }
+    Ok(moved)
 }
 
 /// The run finished: `running → done`, with its outcome, held for the
@@ -271,6 +283,12 @@ pub(in crate::core) async fn sweep(all: &Rows<'_>, now: i64) -> Result<(), Error
     )
     .await?;
     all.execute(
+        "UPDATE run_entries SET outcome = 'expired' WHERE outcome = 'asked' \
+         AND ask IN (SELECT id FROM asks WHERE state = 'expired')",
+        &[],
+    )
+    .await?;
+    all.execute(
         &format!(
             "UPDATE asks SET {ERASE} WHERE state = 'done' AND delivered_at IS NULL \
              AND hold_until <= $1 AND (args IS NOT NULL OR result IS NOT NULL)"
@@ -285,9 +303,64 @@ pub(in crate::core) async fn sweep(all: &Rows<'_>, now: i64) -> Result<(), Error
 /// again; its outcome is unknown. How many there were.
 pub(in crate::core) async fn recover(all: &Rows<'_>, now: i64) -> Result<u64, Error> {
     debug_assert!(all.owner().is_none());
+    let n = all
+        .execute(
+            "UPDATE asks SET state = 'done', outcome = 'unknown', hold_until = $1 WHERE state = 'running'",
+            &[&now],
+        )
+        .await?;
     all.execute(
-        "UPDATE asks SET state = 'done', outcome = 'unknown', hold_until = $1 WHERE state = 'running'",
-        &[&now],
+        "UPDATE run_entries SET outcome = 'unknown' WHERE outcome = 'asked' \
+         AND ask IN (SELECT id FROM asks WHERE state = 'done' AND outcome = 'unknown')",
+        &[],
     )
-    .await
+    .await?;
+    Ok(n)
+}
+
+/// A settled ask, as its notice says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::core) struct Settled {
+    pub feature: String,
+    pub action: String,
+    /// done, denied or expired.
+    pub state: String,
+    /// What the stored call came to, once it ran.
+    pub outcome: Option<String>,
+}
+
+/// An agent's settled asks nobody has heard of yet, now delivered as
+/// notices, oldest first, erasing what is left of each call. Each is
+/// delivered once, as an identical call's collection would be.
+pub(in crate::core) async fn take_settled(
+    rows: &Rows<'_>,
+    agent: &str,
+    now: i64,
+) -> Result<Vec<Settled>, Error> {
+    let found = rows
+        .query(
+            &format!(
+                "UPDATE asks SET delivered_at = $2, {ERASE} WHERE agent = $1 AND delivered_at IS NULL \
+                 AND state IN ('done', 'denied', 'expired') \
+                 RETURNING seq, feature, action, state, outcome"
+            ),
+            &[&agent, &now],
+        )
+        .await?;
+    let mut out: Vec<(i64, Settled)> = found
+        .iter()
+        .map(|r| {
+            Ok((
+                data::col(r, "seq")?,
+                Settled {
+                    feature: data::col(r, "feature")?,
+                    action: data::col(r, "action")?,
+                    state: data::col(r, "state")?,
+                    outcome: data::col(r, "outcome")?,
+                },
+            ))
+        })
+        .collect::<Result<_, Error>>()?;
+    out.sort_by_key(|(seq, _)| *seq);
+    Ok(out.into_iter().map(|(_, v)| v).collect())
 }

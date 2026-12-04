@@ -3,8 +3,8 @@
 //! core does for a feature it learns from here; no other table lists
 //! features.
 //!
-//! [`CardDecl`], [`Hooks`], [`Deferred`], [`Kind`] and [`FileSource`] are
-//! stubs that later phases fill in (T013, T012, T014, T015).
+//! [`CardDecl`], [`Kind`] and [`FileSource`] are stubs that later phases
+//! fill in (T013, T015); [`Hooks`] holds only housekeeping until T012.
 
 use super::cx::{Cx, Outcome, Refusal};
 use super::policy::ScopeField;
@@ -39,6 +39,9 @@ pub struct Feature {
     pub files: Option<&'static dyn FileSource>,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
+    /// What it makes due for the scheduler: a schedule's or a goal's runs
+    /// (contract §6).
+    pub runs: Option<&'static dyn RunSource>,
     /// Only test stacks have it.
     pub test_only: bool,
 }
@@ -223,21 +226,45 @@ pub struct CardDecl {
     pub label: Words,
 }
 
-/// The hooks a feature attaches to (contract §12). Stub until T012.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Hooks {}
-
-impl Hooks {
-    pub const NONE: Hooks = Hooks {};
+/// The hooks a feature attaches to (contract §12). Only housekeeping so
+/// far; the turn and call hooks come with the relay (T012).
+#[derive(Clone, Copy, Default)]
+pub struct Hooks {
+    pub housekeeping: Option<Housekeeping>,
 }
 
-/// A kind of deferred work (contract §10). Stub until T014.
-#[derive(Clone, Copy, Debug)]
+impl Hooks {
+    pub const NONE: Hooks = Hooks { housekeeping: None };
+}
+
+/// A feature's housekeeping: called on a timer, once per owner, as
+/// `Actor::Core` in a transaction bound to that owner.
+#[derive(Clone, Copy)]
+pub struct Housekeeping {
+    /// How often, in seconds.
+    pub every_secs: u64,
+    pub run: HookFn,
+}
+
+/// A hook's handler: `async fn(&mut Cx) -> Result<(), Refusal>`.
+pub type HookFn = for<'a, 'c> fn(&'a mut Cx<'c>) -> BoxFuture<'a, Result<(), Refusal>>;
+
+/// A kind of deferred work (contract §10): an action adds an item with
+/// `cx.later.add(kind, id)`; the core runs `handler` after the action has
+/// committed, once per item, as `Actor::Core` for the item's owner.
+#[derive(Clone, Copy)]
 pub struct Deferred {
     pub kind: &'static str,
     /// At most this many run at once.
     pub at_most: u32,
+    pub handler: DeferredFn,
 }
+
+/// A deferred item's handler: `async fn(&mut Cx, id) -> Result<(), Refusal>`.
+/// It holds the item's id only; what the id names it reads from its rows.
+pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Result<(), Refusal>>;
+
+pub use super::runs::source::RunSource;
 
 /// A kind of thing a feature puts in the index. Stub until T015.
 #[derive(Clone, Copy, Debug)]
@@ -344,6 +371,7 @@ mod tests {
         searchable: &[],
         files: None,
         deferred: &[],
+        runs: None,
         test_only: true,
     };
 
@@ -382,7 +410,7 @@ mod tests {
         assert_eq!(all["features"], json!([]));
         assert_eq!(
             all["core"]["owner_tables"],
-            json!(["asks", "standing_rules"])
+            json!(["asks", "standing_rules", "runs", "run_entries", "deferred"])
         );
     }
 }

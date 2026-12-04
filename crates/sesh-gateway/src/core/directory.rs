@@ -16,6 +16,8 @@ pub trait Directory: Send + Sync {
     fn agent(&self, id: &str) -> Option<Agent>;
     /// The person with this name.
     fn user(&self, name: &str) -> Option<User>;
+    /// Every person's name: whom the core's work for each owner is for.
+    fn owners(&self) -> Vec<String>;
 }
 
 /// A directory held in memory, which a test may change between calls.
@@ -59,5 +61,9 @@ impl Directory for Fixed {
             return None;
         }
         self.read(|_, u| u.get(name).cloned())
+    }
+
+    fn owners(&self) -> Vec<String> {
+        self.read(|_, u| u.users.iter().map(|u| u.name.clone()).collect())
     }
 }

@@ -1,0 +1,724 @@
+//! Runs (specs/037 contract §6; ADR 0043 d7, d19, d20): the one unit of
+//! agent work. A run is one request to an agent, from start to end: whose
+//! it is, what started it, what it called, how it ended.
+//!
+//! - The core starts every run: the relay a chat's (T012, through
+//!   [`Kernel::start_chat`]), the scheduler the others ([`scheduler`]).
+//!   An agent's call is accepted only in a run of that agent that is in
+//!   progress.
+//! - **The record** is the core's: the kernel writes one entry per call
+//!   of an agent in a run, never in the audit log, a log or a
+//!   notification. A chat's run is recorded without summaries.
+//! - A run's end and its status line come from the record alone
+//!   ([`status`]), never from the agent's reply.
+//! - Posting a background run's result is the core's ([`post`]).
+
+pub mod post;
+pub mod scheduler;
+pub mod source;
+pub mod status;
+#[cfg(test)]
+mod tests;
+
+use super::cx::{AgentId, Owner, RunId};
+use super::data::{self, Error, FromRow, Row, Rows};
+use serde_json::Value;
+
+pub use source::{Background, Due, Ended, Posting, RunSource, Why};
+pub use status::Status;
+
+/// What started a run (contract §6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartedBy {
+    /// The person's message; `None` for a temporary chat, which is a run
+    /// but not a chat to post to.
+    Chat {
+        chat: Option<String>,
+    },
+    Schedule {
+        id: String,
+    },
+    Goal {
+        id: String,
+    },
+    /// A person's yes to an ask a run ended waiting on (d19).
+    Answer {
+        ask: String,
+    },
+}
+
+/// What a run is about: the chat, the schedule or the goal. An answer's
+/// run has the source of the run it follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Chat,
+    Schedule,
+    Goal,
+}
+
+impl SourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SourceKind::Chat => "chat",
+            SourceKind::Schedule => "schedule",
+            SourceKind::Goal => "goal",
+        }
+    }
+
+    fn parse(s: &str) -> SourceKind {
+        match s {
+            "schedule" => SourceKind::Schedule,
+            "goal" => SourceKind::Goal,
+            _ => SourceKind::Chat,
+        }
+    }
+
+    pub fn background(self) -> Option<Background> {
+        match self {
+            SourceKind::Chat => None,
+            SourceKind::Schedule => Some(Background::Schedule),
+            SourceKind::Goal => Some(Background::Goal),
+        }
+    }
+}
+
+/// How a run ended: one of a closed set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Finished,
+    /// On this ask.
+    Waiting(String),
+    /// Past its time limit: cut short, not a failure.
+    Limit,
+    Failed,
+    Cancelled,
+}
+
+impl End {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            End::Finished => "finished",
+            End::Waiting(_) => "waiting",
+            End::Limit => "limit",
+            End::Failed => "failed",
+            End::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunState {
+    /// A follow-up run, waiting for its agent's slot.
+    Queued,
+    Running,
+    Ended(End),
+}
+
+/// One run, as stored.
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub id: RunId,
+    pub owner: Owner,
+    pub agent: AgentId,
+    pub started_by: StartedBy,
+    pub source_kind: SourceKind,
+    /// The chat's, the schedule's or the goal's id ('' for a temporary
+    /// chat).
+    pub source: String,
+    /// The feature whose source made it due.
+    pub feature: Option<String>,
+    /// Where its result goes, or the chat it is in.
+    pub chat: Option<String>,
+    pub follows: Option<RunId>,
+    pub state: RunState,
+    pub why: Option<Why>,
+    pub queued_at: i64,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub post: bool,
+    pub posted_at: Option<i64>,
+}
+
+impl Run {
+    /// A chat's run: the person is in the chat.
+    pub fn is_chat(&self) -> bool {
+        matches!(self.started_by, StartedBy::Chat { .. })
+    }
+
+    pub fn running(&self) -> bool {
+        self.state == RunState::Running
+    }
+}
+
+pub(in crate::core) const RUN_COLS: &str = "id, owner, agent, started_by, source_kind, source, \
+     feature, chat, ask, follows, state, end_state, waiting_on, why, queued_at, started_at, \
+     ended_at, post, posted_at";
+
+impl FromRow for Run {
+    fn from_row(r: &Row) -> Result<Self, Error> {
+        let started_by: String = data::col(r, "started_by")?;
+        let source: String = data::col(r, "source")?;
+        let chat: Option<String> = data::col(r, "chat")?;
+        let ask: Option<String> = data::col(r, "ask")?;
+        let state: String = data::col(r, "state")?;
+        let end_state: Option<String> = data::col(r, "end_state")?;
+        let waiting_on: Option<String> = data::col(r, "waiting_on")?;
+        let why: Option<String> = data::col(r, "why")?;
+        Ok(Run {
+            id: RunId(data::col(r, "id")?),
+            owner: Owner(data::col(r, "owner")?),
+            agent: AgentId(data::col(r, "agent")?),
+            started_by: match started_by.as_str() {
+                "schedule" => StartedBy::Schedule { id: source.clone() },
+                "goal" => StartedBy::Goal { id: source.clone() },
+                "answer" => StartedBy::Answer {
+                    ask: ask.unwrap_or_default(),
+                },
+                _ => StartedBy::Chat { chat: chat.clone() },
+            },
+            source_kind: SourceKind::parse(&data::col::<String>(r, "source_kind")?),
+            source,
+            feature: data::col(r, "feature")?,
+            chat,
+            follows: data::col::<Option<i64>>(r, "follows")?.map(RunId),
+            state: match (state.as_str(), end_state.as_deref()) {
+                ("queued", _) => RunState::Queued,
+                ("running", _) => RunState::Running,
+                (_, Some("waiting")) => {
+                    RunState::Ended(End::Waiting(waiting_on.unwrap_or_default()))
+                }
+                (_, Some("limit")) => RunState::Ended(End::Limit),
+                (_, Some("failed")) => RunState::Ended(End::Failed),
+                (_, Some("cancelled")) => RunState::Ended(End::Cancelled),
+                _ => RunState::Ended(End::Finished),
+            },
+            why: why.as_deref().and_then(Why::parse),
+            queued_at: data::col(r, "queued_at")?,
+            started_at: data::col(r, "started_at")?,
+            ended_at: data::col(r, "ended_at")?,
+            post: data::col(r, "post")?,
+            posted_at: data::col(r, "posted_at")?,
+        })
+    }
+}
+
+/// A new run's row.
+pub(in crate::core) struct NewRun<'a> {
+    pub owner: &'a str,
+    pub agent: &'a str,
+    pub started_by: &'a str,
+    pub source_kind: SourceKind,
+    pub source: &'a str,
+    pub feature: Option<&'a str>,
+    pub chat: Option<&'a str>,
+    pub ask: Option<&'a str>,
+    pub follows: Option<i64>,
+    /// `queued` or `running`.
+    pub state: &'a str,
+    pub now: i64,
+}
+
+pub(in crate::core) async fn insert(rows: &Rows<'_>, n: &NewRun<'_>) -> Result<RunId, Error> {
+    let started = (n.state == "running").then_some(n.now);
+    let r = rows
+        .query_one(
+            "INSERT INTO runs (owner, agent, started_by, source_kind, source, feature, chat, ask, \
+             follows, state, queued_at, started_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+            &[
+                &n.owner,
+                &n.agent,
+                &n.started_by,
+                &n.source_kind.as_str(),
+                &n.source,
+                &n.feature,
+                &n.chat,
+                &n.ask,
+                &n.follows,
+                &n.state,
+                &n.now,
+                &started,
+            ],
+        )
+        .await?;
+    Ok(RunId(data::col(&r, "id")?))
+}
+
+pub(in crate::core) async fn get(rows: &Rows<'_>, run: RunId) -> Result<Option<Run>, Error> {
+    rows.opt(
+        &format!("SELECT {RUN_COLS} FROM runs WHERE id = $1"),
+        &[&run.0],
+    )
+    .await
+}
+
+/// Whether `agent` has a run in progress.
+pub(in crate::core) async fn busy(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' LIMIT 1",
+            &[&agent],
+        )
+        .await?
+        .is_some())
+}
+
+/// Ends a run in progress (or queued): a compare-and-set, so a run that
+/// was cancelled meanwhile keeps its end. True if it moved.
+pub(in crate::core) async fn end(
+    rows: &Rows<'_>,
+    run: RunId,
+    end: &End,
+    why: Option<Why>,
+    now: i64,
+) -> Result<bool, Error> {
+    let waiting = match end {
+        End::Waiting(a) => Some(a.as_str()),
+        _ => None,
+    };
+    Ok(rows
+        .execute(
+            "UPDATE runs SET state = 'ended', end_state = $2, waiting_on = $3, why = $4, \
+             ended_at = $5 WHERE id = $1 AND state IN ('queued', 'running')",
+            &[&run.0, &end.as_str(), &waiting, &why.map(Why::as_str), &now],
+        )
+        .await?
+        == 1)
+}
+
+// ---------------------------------------------------------------------------
+// The record
+
+/// One entry of a run's record: one call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub run: RunId,
+    pub at: i64,
+    pub feature: String,
+    pub action: String,
+    /// `read` or `change`.
+    pub does: String,
+    /// done, refused, failed, asked, repeated, denied, expired, unknown.
+    pub outcome: String,
+    pub confirms: bool,
+    /// A change's digest: its action and canonical arguments.
+    pub digest: Option<String>,
+    /// For the owner's activity, bounded; none in a chat's run.
+    pub summary: Option<String>,
+    /// The ask an `asked` entry waits on: its id only.
+    pub ask: Option<String>,
+}
+
+impl FromRow for Entry {
+    fn from_row(r: &Row) -> Result<Self, Error> {
+        Ok(Entry {
+            run: RunId(data::col(r, "run")?),
+            at: data::col(r, "at")?,
+            feature: data::col(r, "feature")?,
+            action: data::col(r, "action")?,
+            does: data::col(r, "does")?,
+            outcome: data::col(r, "outcome")?,
+            confirms: data::col(r, "confirms")?,
+            digest: data::col(r, "digest")?,
+            summary: data::col(r, "summary")?,
+            ask: data::col(r, "ask")?,
+        })
+    }
+}
+
+/// The most characters an entry's summary keeps.
+pub const SUMMARY_MAX: usize = 500;
+
+/// A summary as an entry keeps it: at most [`SUMMARY_MAX`] characters.
+pub fn bounded(text: &str) -> String {
+    text.chars().take(SUMMARY_MAX).collect()
+}
+
+/// A change's digest: its action and canonical arguments. The same call
+/// from another run, or by another agent of the owner, has the same one.
+pub fn digest(feature: &str, action: &str, args: &Value) -> String {
+    super::asks::sha256_hex(&format!(
+        "{feature}.{action}\n{}",
+        super::asks::canonical(args)
+    ))
+}
+
+const ENTRY_COLS: &str = "run, at, feature, action, does, outcome, confirms, digest, summary, ask";
+
+pub(in crate::core) async fn add_entry(
+    rows: &Rows<'_>,
+    owner: &str,
+    e: &Entry,
+) -> Result<(), Error> {
+    rows.execute(
+        "INSERT INTO run_entries (owner, run, at, feature, action, does, outcome, confirms, \
+         digest, summary, ask) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        &[
+            &owner,
+            &e.run.0,
+            &e.at,
+            &e.feature,
+            &e.action,
+            &e.does,
+            &e.outcome,
+            &e.confirms,
+            &e.digest,
+            &e.summary.as_deref().map(bounded),
+            &e.ask,
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+/// An ask's entry gets its outcome: what the stored call came to, or
+/// that the person said no or never answered.
+pub(in crate::core) async fn settle_ask(
+    rows: &Rows<'_>,
+    ask: &str,
+    outcome: &str,
+    confirms: bool,
+    summary: Option<&str>,
+) -> Result<(), Error> {
+    rows.execute(
+        "UPDATE run_entries SET outcome = $2, confirms = $3, summary = $4 \
+         WHERE ask = $1 AND outcome = 'asked'",
+        &[&ask, &outcome, &confirms, &summary.map(bounded)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The entries of one run, in order.
+pub(in crate::core) async fn entries(rows: &Rows<'_>, run: RunId) -> Result<Vec<Entry>, Error> {
+    rows.all(
+        &format!("SELECT {ENTRY_COLS} FROM run_entries WHERE run = $1 ORDER BY id"),
+        &[&run.0],
+    )
+    .await
+}
+
+/// The entries of every run about one schedule or goal, up to `before`
+/// (not included), in order.
+pub(in crate::core) async fn entries_of(
+    rows: &Rows<'_>,
+    kind: SourceKind,
+    source: &str,
+    before: Option<RunId>,
+) -> Result<Vec<Entry>, Error> {
+    rows.all(
+        &format!(
+            "SELECT {ENTRY_COLS} FROM run_entries WHERE run IN \
+             (SELECT id FROM runs WHERE source_kind = $1 AND source = $2 \
+              AND ($3::bigint IS NULL OR id < $3)) ORDER BY id"
+        ),
+        &[&kind.as_str(), &source, &before.map(|r| r.0)],
+    )
+    .await
+}
+
+/// Whether an earlier run of the same goal made this change and it went
+/// through (contract §6, L-RUN-027).
+pub(in crate::core) async fn already_made(
+    rows: &Rows<'_>,
+    goal: &str,
+    digest: &str,
+    run: RunId,
+) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 FROM run_entries e JOIN runs r ON r.id = e.run \
+             WHERE r.source_kind = 'goal' AND r.source = $1 AND e.digest = $2 \
+               AND e.outcome = 'done' AND e.run <> $3 LIMIT 1",
+            &[&goal, &digest, &run.0],
+        )
+        .await?
+        .is_some())
+}
+
+/// The newest ask of `run` still waiting for the person.
+pub(in crate::core) async fn pending_ask(
+    rows: &Rows<'_>,
+    run: RunId,
+) -> Result<Option<String>, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT id FROM asks WHERE run = $1 AND state = 'pending' ORDER BY seq DESC LIMIT 1",
+            &[&run.0],
+        )
+        .await?
+        .map(|r| r.get::<_, String>("id")))
+}
+
+// ---------------------------------------------------------------------------
+// Runs, in the kernel
+
+use super::asks::Ask;
+use super::data::Scope;
+use super::declare::Words;
+use super::kernel::{Kernel, Refused};
+
+/// A run just started, and what the agent is to be told first.
+#[derive(Debug)]
+pub struct Started {
+    pub run: RunId,
+    pub owner: Owner,
+    /// News since the agent last heard: for the run's request.
+    pub notices: Vec<Words>,
+}
+
+impl Kernel {
+    /// Starts a chat's run for `agent`, in `chat` (`None` for a temporary
+    /// chat): the relay's, once it has checked the person is the agent's
+    /// owner. Refused for an agent that is gone or whose owner is.
+    pub async fn start_chat(
+        &self,
+        agent: &AgentId,
+        chat: Option<&str>,
+    ) -> Result<Started, Refused> {
+        let refused = |m: &str| Refused {
+            status: 403,
+            message: m.to_string(),
+        };
+        let a = self
+            .directory
+            .agent(&agent.0)
+            .ok_or_else(|| refused("agent no longer exists"))?;
+        let u = self
+            .directory
+            .user(&a.owner)
+            .ok_or_else(|| refused("this agent's owner was removed"))?;
+        let owner = Owner(u.name);
+        let now = self.now();
+        let (o, ag, c) = (owner.0.clone(), agent.0.clone(), chat.map(str::to_string));
+        let run = self
+            .in_tx(&owner, |rows| {
+                Box::pin(async move {
+                    insert(
+                        &rows,
+                        &NewRun {
+                            owner: &o,
+                            agent: &ag,
+                            started_by: "chat",
+                            source_kind: SourceKind::Chat,
+                            source: c.as_deref().unwrap_or(""),
+                            feature: None,
+                            chat: c.as_deref(),
+                            ask: None,
+                            follows: None,
+                            state: "running",
+                            now,
+                        },
+                    )
+                    .await
+                })
+            })
+            .await
+            .map_err(|_| Refused {
+                status: 503,
+                message: "the database is unavailable; nothing was done".into(),
+            })?;
+        let notices = self.notices(&owner, agent).await;
+        Ok(Started {
+            run,
+            owner,
+            notices,
+        })
+    }
+
+    /// Ends a chat's run when its reply has ended: waiting if one of its
+    /// asks is still unanswered, failed if the reply failed. Its
+    /// deliveries stay for the relay; nothing is posted.
+    pub async fn end_chat(&self, owner: &Owner, run: RunId, failed: bool) -> Result<End, Error> {
+        let now = self.now();
+        self.in_tx(owner, |rows| {
+            Box::pin(async move {
+                let end = match (failed, pending_ask(&rows, run).await?) {
+                    (true, _) => End::Failed,
+                    (false, Some(ask)) => End::Waiting(ask),
+                    (false, None) => End::Finished,
+                };
+                end_run(&rows, run, &end, None, now).await?;
+                Ok(end)
+            })
+        })
+        .await
+    }
+
+    /// Cancels one of `owner`'s runs, queued or in progress: it changes
+    /// nothing afterwards (the kernel refuses its calls), its unanswered
+    /// asks are withdrawn, and no run follows it. False if there was
+    /// nothing to cancel.
+    pub async fn cancel_run(&self, owner: &Owner, run: RunId) -> Result<bool, Error> {
+        let now = self.now();
+        let moved = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    if !end_run(&rows, run, &End::Cancelled, None, now).await? {
+                        return Ok(false);
+                    }
+                    let pending = rows
+                        .query(
+                            "SELECT id FROM asks WHERE run = $1 AND state = 'pending'",
+                            &[&run.0],
+                        )
+                        .await?;
+                    for p in pending {
+                        let id: String = data::col(&p, "id")?;
+                        super::asks::close(
+                            &rows,
+                            &id,
+                            "denied",
+                            Some("its run was cancelled"),
+                            now,
+                        )
+                        .await?;
+                    }
+                    rows.execute(
+                        "UPDATE runs SET effects = '[]'::jsonb WHERE id = $1",
+                        &[&run.0],
+                    )
+                    .await?;
+                    Ok(true)
+                })
+            })
+            .await?;
+        Ok(moved)
+    }
+
+    /// One of `owner`'s runs.
+    pub async fn run_by_id(&self, owner: &Owner, run: RunId) -> Result<Option<Run>, Error> {
+        self.in_tx(owner, |rows| Box::pin(async move { get(&rows, run).await }))
+            .await
+    }
+
+    /// A run's record, for the owner's activity.
+    pub async fn record(&self, owner: &Owner, run: RunId) -> Result<Vec<Entry>, Error> {
+        self.in_tx(owner, |rows| {
+            Box::pin(async move { entries(&rows, run).await })
+        })
+        .await
+    }
+
+    /// A run's status, from its record alone.
+    pub async fn status(&self, owner: &Owner, run: RunId) -> Result<Status, Error> {
+        Ok(Status::of(&self.record(owner, run).await?))
+    }
+
+    /// When the person says yes to an ask a run ended waiting on, one
+    /// follow-up run is queued, begun by what began the first (d19): a
+    /// chat's posts in that chat, a goal's is its next run, a schedule's
+    /// finishes that run's work unless a later run of the same schedule
+    /// has started since. A run still in progress sees the answer itself.
+    pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {
+        let now = self.now();
+        let (first, ask_id) = (RunId(ask.run), ask.id.clone());
+        let _ = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    let Some(f) = get(&rows, first).await? else {
+                        return Ok(());
+                    };
+                    if !matches!(f.state, RunState::Ended(End::Waiting(_))) {
+                        return Ok(());
+                    }
+                    if f.source_kind == SourceKind::Schedule && later_run(&rows, &f, None).await? {
+                        return Ok(());
+                    }
+                    let r = insert(
+                        &rows,
+                        &NewRun {
+                            owner: f.owner.as_str(),
+                            agent: &f.agent.0,
+                            started_by: "answer",
+                            source_kind: f.source_kind,
+                            source: &f.source,
+                            feature: f.feature.as_deref(),
+                            chat: f.chat.as_deref(),
+                            ask: Some(&ask_id),
+                            follows: Some(f.id.0),
+                            state: "queued",
+                            now,
+                        },
+                    )
+                    .await;
+                    match r {
+                        // One follow-up a run: a second answer adds none.
+                        Err(e) if e.is_unique_violation() => Ok(()),
+                        Err(e) => Err(e),
+                        Ok(_) => Ok(()),
+                    }
+                })
+            })
+            .await;
+    }
+
+    /// At start: every run a restart cut off ends failed, as interrupted,
+    /// and is never run again (with `background_only`, only those the
+    /// scheduler started). The runs cut off, for their sources.
+    pub(in crate::core) async fn recover_runs(
+        &self,
+        background_only: bool,
+    ) -> Result<Vec<Run>, Error> {
+        let now = self.now();
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        let cut: Vec<Run> = tx
+            .rows()
+            .all(
+                &format!(
+                    "UPDATE runs SET state = 'ended', end_state = 'failed', why = 'interrupted', \
+                     ended_at = $1 WHERE state = 'running' AND (NOT $2 OR started_by <> 'chat') \
+                     RETURNING {RUN_COLS}"
+                ),
+                &[&now, &background_only],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(cut)
+    }
+
+    /// Housekeeping: deletes ended runs older than the setting, with their
+    /// records; never one in progress or queued, nor one whose result is
+    /// still waiting to be posted. How many.
+    pub async fn prune_runs(&self) -> Result<u64, Error> {
+        let before = self.now() - self.settings.runs_keep_days * 86_400;
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        let n = tx
+            .rows()
+            .execute(
+                "DELETE FROM runs WHERE state = 'ended' AND ended_at < $1 \
+                 AND (NOT post OR posted_at IS NOT NULL)",
+                &[&before],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(n)
+    }
+}
+
+/// `end` under another name, for the kernel's methods above.
+use self::end as end_run;
+
+/// Whether a later run about the same schedule as `first` has started
+/// (other than `except`).
+pub(in crate::core) async fn later_run(
+    rows: &Rows<'_>,
+    first: &Run,
+    except: Option<RunId>,
+) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 FROM runs WHERE source_kind = $1 AND source = $2 AND id > $3 \
+             AND ($4::bigint IS NULL OR id <> $4) AND state <> 'queued' LIMIT 1",
+            &[
+                &first.source_kind.as_str(),
+                &first.source,
+                &first.id.0,
+                &except.map(|r| r.0),
+            ],
+        )
+        .await?
+        .is_some())
+}

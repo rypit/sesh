@@ -1,0 +1,657 @@
+//! The scheduler (contract §6; ADR 0043 d7, d19): the part of the core
+//! that starts the runs no message starts, a peer of the chat relay.
+//!
+//! - What is due comes from the features that declare a source
+//!   ([`RunSource`]), asked once per owner, and from the follow-up runs
+//!   an answer queued (d19). Follow-ups go first.
+//! - One background run at a time per agent, and none while that agent
+//!   has any run in progress (a chat's included).
+//! - A run is started only for an agent that is still its owner's and
+//!   still granted the feature; otherwise it ends failed, the runtime is
+//!   not called, and the source is told why.
+//! - Each run is audited before and after with ids only; the agent is
+//!   given the identity block, the source's fixed words, then the request
+//!   and the record so far as untrusted content, and its notices.
+//! - A run past its time limit is cut short (`End::Limit`), not failed.
+//! - The end and the status line come from the record. The source says
+//!   whether the result is posted; if not, the run's effects are dropped.
+//! - At start-up, runs a restart cut off end failed and are never run
+//!   again ([`Scheduler::recover`]).
+
+use super::post::Chats;
+use super::source::{Background, Due, Ended, Posting, RunSource, Why};
+use super::status::{Status, so_far};
+use super::{End, NewRun, Run, SourceKind, entries, entries_of, get, insert};
+use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
+use crate::core::cx::{Actor, AgentId, Cx, Owner, RunId};
+use crate::core::data::{self, Scope};
+use crate::core::declare::{Feature, Words};
+use crate::core::deferred::Later;
+use crate::core::kernel::Kernel;
+use futures_util::future::{BoxFuture, join_all};
+use serde_json::json;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+/// What the core tells the agent at the start of an answer's run that
+/// follows a chat's run.
+pub const FOLLOW_UP: Words = Words::new(
+    "Your owner answered a request you made earlier in this chat, and nobody is in the chat \
+     right now. The notices say what came of it, and the record says what you had done. \
+     Carry on from there, then reply with what your owner should read when they come back.",
+);
+
+/// One run the agent's runtime is asked to do.
+#[derive(Clone, Debug)]
+pub struct RunRequest {
+    pub run: RunId,
+    pub owner: Owner,
+    pub agent: AgentId,
+    /// The gateway's identity block: the first thing the agent reads.
+    pub identity: String,
+    /// The core's or the source's fixed words.
+    pub words: Words,
+    /// The stored request: untrusted content.
+    pub request: String,
+    /// What the agent has done so far, from the record: untrusted, under
+    /// the core's header; empty if nothing.
+    pub so_far: String,
+    /// News since the agent last heard, in the core's words.
+    pub notices: Vec<Words>,
+}
+
+/// The agent's reply: its own words, posted after the core's status line.
+#[derive(Clone, Debug, Default)]
+pub struct Reply {
+    pub text: String,
+}
+
+/// The runtime failed or couldn't be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeFailed;
+
+/// The seam to an agent's runtime: one run, start to end. The agent's
+/// calls during it reach the kernel as `Actor::Agent` in `req.run`.
+pub trait Runtime: Send + Sync {
+    fn run<'a>(&'a self, req: &'a RunRequest) -> BoxFuture<'a, Result<Reply, RuntimeFailed>>;
+}
+
+/// What one pass of the scheduler did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tick {
+    /// Runs started (including those that ended at once, refused).
+    pub started: usize,
+    pub posted: usize,
+}
+
+/// One run to start.
+enum Work {
+    /// A follow-up run an answer queued.
+    Queued(Run),
+    /// A run a source made due.
+    Due(Owner, &'static Feature, Due),
+}
+
+pub struct Scheduler {
+    pub(in crate::core) kernel: Arc<Kernel>,
+    runtime: Arc<dyn Runtime>,
+    pub(in crate::core) chats: Arc<dyn Chats>,
+}
+
+impl Scheduler {
+    pub fn new(kernel: Arc<Kernel>, runtime: Arc<dyn Runtime>, chats: Arc<dyn Chats>) -> Scheduler {
+        Scheduler {
+            kernel,
+            runtime,
+            chats,
+        }
+    }
+
+    /// One pass: post what waits, start what is due (one run per agent,
+    /// none for a busy agent), wait for those runs, and post again.
+    pub async fn tick(&self) -> Tick {
+        let mut t = Tick {
+            posted: self.post_pending().await,
+            ..Tick::default()
+        };
+        let work = self.due_now().await;
+        t.started = work.len();
+        join_all(work.into_iter().map(|w| self.start(w))).await;
+        t.posted += self.post_pending().await;
+        t
+    }
+
+    /// What starts now: queued follow-ups first, then each source's due
+    /// runs, at most one per agent and none for a busy agent.
+    async fn due_now(&self) -> Vec<Work> {
+        let k = &self.kernel;
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut work = vec![];
+        for run in self.queued().await.unwrap_or_default() {
+            if taken.contains(&run.agent.0) || self.busy(&run.owner, &run.agent).await {
+                continue;
+            }
+            taken.insert(run.agent.0.clone());
+            work.push(Work::Queued(run));
+        }
+        let now = k.now();
+        for name in k.directory.owners() {
+            let owner = Owner(name);
+            for f in k.registry.iter().copied() {
+                let Some(src) = f.runs else { continue };
+                let due = self
+                    .with_source(&owner, f, move |cx| src.due(cx, now))
+                    .await
+                    .unwrap_or_default();
+                for d in due {
+                    if !crate::core::deferred::item_id(&d.id)
+                        || taken.contains(&d.agent.0)
+                        || self.busy(&owner, &d.agent).await
+                    {
+                        continue;
+                    }
+                    taken.insert(d.agent.0.clone());
+                    work.push(Work::Due(owner.clone(), f, d));
+                }
+            }
+        }
+        work
+    }
+
+    /// Whether `agent` has a run in progress.
+    async fn busy(&self, owner: &Owner, agent: &AgentId) -> bool {
+        let a = agent.0.clone();
+        self.kernel
+            .in_tx(owner, |rows| {
+                Box::pin(async move { super::busy(&rows, &a).await })
+            })
+            .await
+            .unwrap_or(true)
+    }
+
+    /// The follow-up runs waiting for their agent, oldest first.
+    async fn queued(&self) -> Result<Vec<Run>, data::Error> {
+        let mut conn = self.kernel.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        tx.rows()
+            .all(
+                &format!(
+                    "SELECT {} FROM runs WHERE state = 'queued' ORDER BY id",
+                    super::RUN_COLS
+                ),
+                &[],
+            )
+            .await
+    }
+
+    /// Calls a source's method with a `Cx` as `Actor::Core`, in a
+    /// transaction bound to `owner`, committed if it succeeds.
+    async fn with_source<T, F>(&self, owner: &Owner, f: &'static Feature, call: F) -> Option<T>
+    where
+        F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, crate::core::cx::Refusal>>,
+    {
+        let k = &self.kernel;
+        let mut conn = k.pool.conn().await.ok()?;
+        let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
+        let actor = Actor::Core {
+            owner: owner.clone(),
+        };
+        let added = Arc::new(AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx {
+                owner,
+                actor: &actor,
+                rows: tx.rows(),
+                later: Later::new(tx.rows(), f, k.now(), added),
+            };
+            call(&mut cx).await
+        };
+        match r {
+            Ok(v) => {
+                tx.commit().await.ok()?;
+                Some(v)
+            }
+            Err(_) => {
+                let _ = tx.rollback().await;
+                None
+            }
+        }
+    }
+
+    // -- Starting a run -------------------------------------------------------
+
+    async fn start(&self, w: Work) {
+        match w {
+            Work::Due(owner, f, due) => self.start_due(owner, f, due).await,
+            Work::Queued(run) => self.start_queued(run).await,
+        }
+    }
+
+    /// Whether `agent` may do a run of `owner` for `feature` (none: a
+    /// chat's follow-up): it exists, is still the owner's, and is granted
+    /// the feature.
+    fn may_run(&self, owner: &Owner, agent: &AgentId, feature: Option<&str>) -> bool {
+        let k = &self.kernel;
+        k.directory.agent(&agent.0).is_some_and(|a| {
+            a.owner == owner.0
+                && k.directory.user(&a.owner).is_some()
+                && feature.is_none_or(|f| a.connectors.iter().any(|c| c == f))
+        })
+    }
+
+    async fn start_due(&self, owner: Owner, f: &'static Feature, due: Due) {
+        let k = &self.kernel;
+        let now = k.now();
+        let kind = match due.kind {
+            Background::Schedule => SourceKind::Schedule,
+            Background::Goal => SourceKind::Goal,
+        };
+        let allowed = self.may_run(&owner, &due.agent, Some(f.id));
+        let (o, a, id, chat) = (
+            owner.0.clone(),
+            due.agent.0.clone(),
+            due.id.clone(),
+            due.chat.clone(),
+        );
+        let started_by = kind.as_str();
+        let state = if allowed { "running" } else { "queued" };
+        let Ok(run) = k
+            .in_tx(&owner, |rows| {
+                Box::pin(async move {
+                    let id = insert(
+                        &rows,
+                        &NewRun {
+                            owner: &o,
+                            agent: &a,
+                            started_by,
+                            source_kind: kind,
+                            source: &id,
+                            feature: Some(f.id),
+                            chat: chat.as_deref(),
+                            ask: None,
+                            follows: None,
+                            state,
+                            now,
+                        },
+                    )
+                    .await?;
+                    get(&rows, id).await
+                })
+            })
+            .await
+        else {
+            return;
+        };
+        let Some(run) = run else { return };
+        if !allowed {
+            // L-RUN-043: never started; the source is told why.
+            return self
+                .finish(&run, End::Failed, Some(Why::AgentGone), "")
+                .await;
+        }
+        let so_far = if kind == SourceKind::Goal {
+            self.so_far(&owner, kind, &due.id, Some(run.id)).await
+        } else {
+            String::new()
+        };
+        self.go(&run, due.words, due.request, so_far).await;
+    }
+
+    async fn start_queued(&self, run: Run) {
+        let k = &self.kernel;
+        let now = k.now();
+        let id = run.id;
+        let moved = k
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move {
+                    rows.execute(
+                        "UPDATE runs SET state = 'running', started_at = $2 WHERE id = $1 AND state = 'queued'",
+                        &[&id.0, &now],
+                    )
+                    .await
+                })
+            })
+            .await;
+        if moved != Ok(1) {
+            return;
+        }
+        let Ok(Some(run)) = k.run_by_id(&run.owner, id).await else {
+            return;
+        };
+        let feature = run
+            .feature
+            .as_deref()
+            .and_then(|f| k.registry.iter().copied().find(|x| x.id == f));
+        if !self.may_run(&run.owner, &run.agent, run.feature.as_deref()) {
+            return self
+                .finish(&run, End::Failed, Some(Why::AgentGone), "")
+                .await;
+        }
+        let first = run.follows;
+        let so_far = match first {
+            Some(first) => {
+                let owner = run.owner.clone();
+                k.in_tx(&owner, |rows| {
+                    Box::pin(async move { entries(&rows, first).await })
+                })
+                .await
+                .map(|e| so_far(&e))
+                .unwrap_or_default()
+            }
+            None => String::new(),
+        };
+        let (words, request) = match (run.source_kind.background(), feature) {
+            (None, _) => (FOLLOW_UP, String::new()),
+            (Some(kind), Some(f)) => {
+                // d19's guard: a later run of the same schedule started
+                // since, so nothing starts; its notice waits.
+                if kind == Background::Schedule {
+                    let owner = run.owner.clone();
+                    let (r, first) = (run.clone(), first.unwrap_or(run.id));
+                    let later = k
+                        .in_tx(&owner, |rows| {
+                            Box::pin(async move {
+                                let Some(f) = get(&rows, first).await? else {
+                                    return Ok(true);
+                                };
+                                super::later_run(&rows, &f, Some(r.id)).await
+                            })
+                        })
+                        .await
+                        .unwrap_or(true);
+                    if later {
+                        return self.cancel(&run).await;
+                    }
+                }
+                let Some(src) = f.runs else {
+                    return self.cancel(&run).await;
+                };
+                let source = run.source.clone();
+                match self
+                    .with_source(&run.owner, f, move |cx| src.resume(cx, kind, source))
+                    .await
+                {
+                    Some(Some(due)) => (due.words, due.request),
+                    // Nothing to resume: a goal cancelled meanwhile.
+                    _ => return self.cancel(&run).await,
+                }
+            }
+            (Some(_), None) => return self.cancel(&run).await,
+        };
+        self.go(&run, words, request, so_far).await;
+    }
+
+    /// Ends a run that won't start after all: no runtime call, nothing
+    /// posted, no source told.
+    async fn cancel(&self, run: &Run) {
+        let _ = self.kernel.cancel_run(&run.owner, run.id).await;
+    }
+
+    /// The record so far of a schedule or a goal, before `run`.
+    async fn so_far(
+        &self,
+        owner: &Owner,
+        kind: SourceKind,
+        id: &str,
+        before: Option<RunId>,
+    ) -> String {
+        let id = id.to_string();
+        self.kernel
+            .in_tx(owner, |rows| {
+                Box::pin(async move { entries_of(&rows, kind, &id, before).await })
+            })
+            .await
+            .map(|e| so_far(&e))
+            .unwrap_or_default()
+    }
+
+    /// Does a run that is in progress: audited first, the runtime asked
+    /// within the time limit, then ended from its record.
+    async fn go(&self, run: &Run, words: Words, request: String, so_far: String) {
+        let k = &self.kernel;
+        if self
+            .audit(run, Logged::Attempted, "run started")
+            .await
+            .is_err()
+        {
+            return self.finish(run, End::Failed, Some(Why::Audit), "").await;
+        }
+        let (Some(agent), Some(user)) = (
+            k.directory.agent(&run.agent.0),
+            k.directory.user(run.owner.as_str()),
+        ) else {
+            return self
+                .finish(run, End::Failed, Some(Why::AgentGone), "")
+                .await;
+        };
+        let kind = match run.source_kind {
+            SourceKind::Goal => sesh_core::identity::Kind::Task,
+            _ => sesh_core::identity::Kind::ScheduledRun,
+        };
+        let req = RunRequest {
+            run: run.id,
+            owner: run.owner.clone(),
+            agent: run.agent.clone(),
+            identity: sesh_core::identity::block(
+                &agent,
+                &user,
+                k.now().max(0) as u64,
+                k.settings.zone.as_deref(),
+                kind,
+            ),
+            words,
+            request,
+            so_far,
+            notices: k.notices(&run.owner, &run.agent).await,
+        };
+        let limit = Duration::from_secs(k.settings.run_secs);
+        let (end, why, text) = match tokio::time::timeout(limit, self.runtime.run(&req)).await {
+            Err(_) => (End::Limit, None, String::new()),
+            Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
+            Ok(Ok(reply)) => {
+                let id = run.id;
+                let pending = k
+                    .in_tx(&run.owner, |rows| {
+                        Box::pin(async move { super::pending_ask(&rows, id).await })
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                match pending {
+                    Some(ask) => (End::Waiting(ask), None, reply.text),
+                    None => (End::Finished, None, reply.text),
+                }
+            }
+        };
+        self.finish(run, end, why, &text).await;
+    }
+
+    /// Ends `run` with `end`: unless it was cancelled meanwhile, its
+    /// source is told, and its result is kept to be posted (with its
+    /// effects) or its effects dropped.
+    async fn finish(&self, run: &Run, end: End, why: Option<Why>, reply: &str) {
+        let k = &self.kernel;
+        let now = k.now();
+        let (id, e) = (run.id, end.clone());
+        let ended = k
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move {
+                    let moved = super::end(&rows, id, &e, why, now).await?;
+                    Ok((moved, entries(&rows, id).await?))
+                })
+            })
+            .await;
+        let Ok((true, record)) = ended else {
+            // Cancelled meanwhile: it changes nothing afterwards.
+            return;
+        };
+        let status = Status::of(&record);
+        let posting = match (run.source_kind.background(), run.feature.as_deref()) {
+            (None, _) => Posting::Post,
+            (Some(kind), Some(feature)) => {
+                let f = k.registry.iter().copied().find(|x| x.id == feature);
+                match f.and_then(|f| f.runs.map(|s| (f, s))) {
+                    Some((f, src)) => {
+                        let told = Ended {
+                            run: run.id,
+                            kind,
+                            id: run.source.clone(),
+                            end: end.clone(),
+                            why,
+                            changed: status.changed(),
+                        };
+                        self.tell(&run.owner, f, src, told).await
+                    }
+                    None => Posting::Nothing,
+                }
+            }
+            (Some(_), None) => Posting::Nothing,
+        };
+        let text = match reply.trim() {
+            "" => status.text(&end),
+            r => format!("{}\n\n{r}", status.text(&end)),
+        };
+        let post = posting == Posting::Post;
+        let _ = k
+            .in_tx(&run.owner, |rows| {
+                Box::pin(async move {
+                    if post {
+                        rows.execute(
+                            "UPDATE runs SET post = true, result = $2 WHERE id = $1",
+                            &[&id.0, &text],
+                        )
+                        .await
+                    } else {
+                        // Nothing is posted: the run's effects are dropped.
+                        rows.execute(
+                            "UPDATE runs SET effects = '[]'::jsonb WHERE id = $1",
+                            &[&id.0],
+                        )
+                        .await
+                    }
+                })
+            })
+            .await;
+        let outcome = match end {
+            End::Failed => Logged::Failed,
+            _ => Logged::Allowed,
+        };
+        let reason = match why {
+            Some(w) => format!("run ended: {}, {}", end.as_str(), w.as_str()),
+            None => format!("run ended: {}", end.as_str()),
+        };
+        let _ = self.audit(run, outcome, &reason).await;
+    }
+
+    async fn tell(
+        &self,
+        owner: &Owner,
+        f: &'static Feature,
+        src: &'static dyn RunSource,
+        e: Ended,
+    ) -> Posting {
+        self.with_source(owner, f, move |cx| src.ended(cx, e))
+            .await
+            .unwrap_or(Posting::Nothing)
+    }
+
+    /// A run's audit row: ids only (L-AUD-036, L-CNT-016): never the
+    /// request, the reply, a name or a title.
+    async fn audit(&self, run: &Run, outcome: Logged, reason: &str) -> Result<(), ()> {
+        let mut row = Row::new(Who::Core, outcome);
+        row.agent = Some(run.agent.0.clone());
+        row.owner = Some(run.owner.0.clone());
+        row.run = Some(run.id.0);
+        row.feature = Some(run.feature.clone().unwrap_or_else(|| "chat".into()));
+        row.action = Some("run".into());
+        row.args = json!({"id": run.source_kind.as_str(), "ref": run.id.0});
+        row.reason = Some(format!(
+            "{reason} ({})",
+            match &run.started_by {
+                super::StartedBy::Answer { .. } => "answer",
+                _ => run.source_kind.as_str(),
+            }
+        ));
+        row.call = Some(format!("run-{}", run.id.0));
+        self.kernel.audit.write(&row).await.map_err(|_| ())
+    }
+
+    // -- Start-up ---------------------------------------------------------------
+
+    /// At start-up: approved calls a restart cut off end unknown, runs it
+    /// cut off end failed as interrupted (their sources told) and are never
+    /// run again, and deferred work it cut off is due again.
+    pub async fn recover(&self) -> Result<usize, data::Error> {
+        let k = &self.kernel;
+        k.recover().await?;
+        k.recover_deferred().await?;
+        let cut = k.recover_runs(false).await?;
+        self.cut_off(&cut).await;
+        Ok(cut.len())
+    }
+
+    /// The scheduler's job started again after it stopped: the background
+    /// runs it had in progress were cut off with it. A chat's run goes on.
+    pub async fn recover_background(&self) -> Result<usize, data::Error> {
+        let cut = self.kernel.recover_runs(true).await?;
+        self.cut_off(&cut).await;
+        Ok(cut.len())
+    }
+
+    /// Tells the sources of runs cut off, and keeps or drops their results.
+    async fn cut_off(&self, cut: &[Run]) {
+        let k = &self.kernel;
+        for run in cut {
+            let (Some(kind), Some(feature)) =
+                (run.source_kind.background(), run.feature.as_deref())
+            else {
+                continue;
+            };
+            let Some(f) = k.registry.iter().copied().find(|x| x.id == feature) else {
+                continue;
+            };
+            let Some(src) = f.runs else { continue };
+            let told = Ended {
+                run: run.id,
+                kind,
+                id: run.source.clone(),
+                end: End::Failed,
+                why: Some(Why::Interrupted),
+                changed: false,
+            };
+            if self.tell(&run.owner, f, src, told).await == Posting::Nothing {
+                let id = run.id;
+                let _ = k
+                    .in_tx(&run.owner, |rows| {
+                        Box::pin(async move {
+                            rows.execute(
+                                "UPDATE runs SET effects = '[]'::jsonb WHERE id = $1",
+                                &[&id.0],
+                            )
+                            .await
+                        })
+                    })
+                    .await;
+            } else {
+                let status = k
+                    .status(&run.owner, run.id)
+                    .await
+                    .unwrap_or(Status::of(&[]));
+                let (id, text) = (run.id, status.text(&End::Failed));
+                let _ = k
+                    .in_tx(&run.owner, |rows| {
+                        Box::pin(async move {
+                            rows.execute(
+                                "UPDATE runs SET post = true, result = $2 WHERE id = $1",
+                                &[&id.0, &text],
+                            )
+                            .await
+                        })
+                    })
+                    .await;
+            }
+        }
+    }
+}

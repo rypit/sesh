@@ -344,8 +344,10 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
 /// Where `identity::block` may be called (the relay and the eval), and
 /// where an agent's display name may be read (specs/024 contracts,
 /// "Where the display name is shown").
-const BLOCK_CALLERS: &[(&str, &[&str])] =
-    &[("sesh-gateway", &["relay.rs"]), ("sesh-cli", &["eval/"])];
+const BLOCK_CALLERS: &[(&str, &[&str])] = &[
+    ("sesh-gateway", &["relay.rs", "core/runs/scheduler.rs"]),
+    ("sesh-cli", &["eval/"]),
+];
 const SHOWN_READERS: &[(&str, &[&str])] = &[
     ("sesh-core", &["lib.rs", "identity.rs"]),
     (

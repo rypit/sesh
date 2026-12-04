@@ -12,10 +12,13 @@ pub mod audit;
 pub mod cx;
 pub mod data;
 pub mod declare;
+pub mod deferred;
 pub mod directory;
+pub mod effects;
 pub mod input;
 pub mod kernel;
 pub mod policy;
+pub mod runs;
 pub mod tables;
 #[cfg(test)]
 pub(crate) mod testing;

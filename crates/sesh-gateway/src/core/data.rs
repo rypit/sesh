@@ -381,6 +381,7 @@ impl<'c> Tx<'c> {
 
 /// Statements within one transaction bound to its owner. There is no way
 /// to reach the client or the transaction from here.
+#[derive(Clone, Copy)]
 pub struct Rows<'a> {
     tx: &'a Transaction<'a>,
     owner: Option<&'a str>,

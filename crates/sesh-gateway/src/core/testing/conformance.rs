@@ -15,7 +15,9 @@
 //!   owner policy, and the gateway's role holds exactly the rights it
 //!   declares;
 //! - every word it supplies is `Words` (the type makes it so) and none is
-//!   empty; they are printed, feature by feature, for review.
+//!   empty; they are printed, feature by feature, for review;
+//! - no read is offered in a chat's run only: a read never refuses for
+//!   where it is made (d20).
 //!
 //! The walk returns the problems it found; the tests below run it on the
 //! test feature, on `REGISTRY`, and on a feature built to fail.
@@ -23,7 +25,7 @@
 use super::ROLE;
 use super::world::{World, world};
 use crate::core::cx::Outcome;
-use crate::core::declare::{Action, Ask, Does, Feature, Schema, Words};
+use crate::core::declare::{Action, Ask, Does, Feature, Schema, ToolIn, Words};
 use crate::core::input;
 use crate::core::kernel::{Answer, Authorised, Refused};
 use crate::core::tables;
@@ -277,6 +279,9 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             if surfaces(a).is_empty() {
                 eprintln!("{name}: offered on no surface");
             }
+            if matches!(a.does, Does::Read) && a.surfaces.tool == Some(ToolIn::ChatRun) {
+                problems.push(format!("{name}: a read is offered in a chat's run only"));
+            }
             inputs.insert(a.id, schema);
         }
 
@@ -477,8 +482,8 @@ mod tests {
 
     /// A feature that breaks the rules: a table with an owner column it
     /// leaves out of the policy (so one owner's read shows another's rows),
-    /// an argument named `owner`, an argument
-    /// whose words the audit log keeps verbatim, and an empty word.
+    /// an argument named `owner`, an argument whose words the audit log
+    /// keeps verbatim, an empty word, and a read for a chat's run only.
     static BROKEN: Feature = Feature {
         id: "broken",
         about: Words::new("Breaks the rules."),
@@ -489,7 +494,7 @@ mod tests {
                 input: Input::NONE,
                 does: Does::Read,
                 surfaces: Surfaces {
-                    tool: Some(ToolIn::AnyRun),
+                    tool: Some(ToolIn::ChatRun),
                     command: None,
                 },
                 run: look,
@@ -533,6 +538,7 @@ mod tests {
         searchable: &[],
         files: None,
         deferred: &[],
+        runs: None,
         test_only: true,
     };
 
@@ -546,6 +552,7 @@ mod tests {
             "broken.keep: it declares an argument `owner`",
             "broken.keep: an argument's value is in the audit log",
             "broken.look on tool: ben's read shows ana's data",
+            "broken.look: a read is offered in a chat's run only",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

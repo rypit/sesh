@@ -8,6 +8,11 @@
 //! - `asks` and `standing_rules` are under the owner policy. The gateway
 //!   may never delete either; a rule's only changes are its revocation
 //!   and when it last matched (column grants).
+//! - `runs` and `run_entries` (contract §6) hold each run and its record,
+//!   under the owner policy; a posted run keeps no result text (a check
+//!   constraint), and only housekeeping deletes ended runs.
+//! - `deferred` (contract §10) holds a feature's deferred work by kind and
+//!   id, never content, under the owner policy.
 
 use super::declare::{Rights, Schema, SchemaStep};
 
@@ -17,7 +22,7 @@ pub const NOT_OWNER_SCOPED: &[&str] = &["audit"];
 
 pub static SCHEMA: Schema = Schema {
     steps: &[SchemaStep { n: 1, sql: SQL }],
-    owner_tables: &["asks", "standing_rules"],
+    owner_tables: &["asks", "standing_rules", "runs", "run_entries", "deferred"],
     grants: &[
         Rights {
             on: "TABLE audit",
@@ -35,6 +40,9 @@ pub static SCHEMA: Schema = Schema {
             on: "TABLE standing_rules",
             rights: "SELECT, INSERT, UPDATE (revoked_at, last_matched_at)",
         },
+        Rights::all("TABLE runs"),
+        Rights::all("TABLE run_entries"),
+        Rights::all("TABLE deferred"),
     ],
 };
 
@@ -115,4 +123,71 @@ CREATE TABLE standing_rules (
   last_matched_at bigint
 );
 REVOKE ALL ON standing_rules FROM PUBLIC;
+
+CREATE TABLE runs (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner       text NOT NULL,
+  agent       text NOT NULL,
+  started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'goal', 'answer')),
+  source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'goal')),
+  source      text NOT NULL,
+  feature     text,
+  chat        text,
+  ask         text,
+  follows     bigint,
+  state       text NOT NULL CHECK (state IN ('queued', 'running', 'ended')),
+  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'failed', 'cancelled')),
+  waiting_on  text,
+  why         text,
+  queued_at   bigint NOT NULL,
+  started_at  bigint,
+  ended_at    bigint,
+  post        boolean NOT NULL DEFAULT false,
+  result      text,
+  posted_at   bigint,
+  posted_chat text,
+  effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  CHECK ((state = 'ended') = (end_state IS NOT NULL)),
+  CHECK (posted_at IS NULL OR result IS NULL),
+  CHECK (started_by = 'answer' OR (ask IS NULL AND follows IS NULL)),
+  CHECK (started_by = 'answer' OR started_by = source_kind)
+);
+CREATE INDEX runs_agent_state ON runs (agent, state);
+CREATE INDEX runs_source ON runs (source_kind, source, id);
+CREATE UNIQUE INDEX runs_one_follow_up ON runs (follows) WHERE follows IS NOT NULL;
+REVOKE ALL ON runs FROM PUBLIC;
+
+CREATE TABLE run_entries (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  run      bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  at       bigint NOT NULL,
+  feature  text NOT NULL,
+  action   text NOT NULL,
+  does     text NOT NULL CHECK (does IN ('read', 'change')),
+  outcome  text NOT NULL CHECK (outcome IN
+    ('done', 'refused', 'failed', 'asked', 'repeated', 'denied', 'expired', 'unknown')),
+  confirms boolean NOT NULL DEFAULT false,
+  digest   text,
+  summary  text CHECK (summary IS NULL OR char_length(summary) <= 500),
+  ask      text
+);
+CREATE INDEX run_entries_run ON run_entries (run, id);
+CREATE INDEX run_entries_ask ON run_entries (ask) WHERE ask IS NOT NULL;
+REVOKE ALL ON run_entries FROM PUBLIC;
+
+CREATE TABLE deferred (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  feature  text NOT NULL,
+  kind     text NOT NULL,
+  item     text NOT NULL CHECK (item ~ '^[A-Za-z0-9_.:-]{1,128}$'),
+  added_at bigint NOT NULL,
+  tries    int NOT NULL DEFAULT 0,
+  next_at  bigint NOT NULL,
+  state    text NOT NULL CHECK (state IN ('waiting', 'running', 'stuck')),
+  UNIQUE (owner, feature, kind, item)
+);
+CREATE INDEX deferred_due ON deferred (feature, kind, state, next_at);
+REVOKE ALL ON deferred FROM PUBLIC;
 "#;

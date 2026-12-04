@@ -27,15 +27,25 @@
 //! answer is the person's, audited as theirs, and a yes runs the stored
 //! call through steps 2 to 8 as the agent that asked. Standing rules are
 //! made only by a person or the operator ([`Kernel::make_rule`]).
+//!
+//! An agent acts only in a run of its own that is in progress (contract
+//! §6). Its calls are recorded in the run's record, in the action's own
+//! transaction when the action went through; a change marked for a
+//! chat's run only is refused in any other; a goal's run is answered
+//! "already done" for a change an earlier run of the goal made; and the
+//! outcome's effects are delivered to the run, with the core's words and
+//! the agent's notices added (`core/effects`).
 
 use super::asks::{self, Ask};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
-use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
+use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Later, Outcome, Owner, Refusal, RunId};
 use super::data::{self, Pool, Scope};
-use super::declare::{Action, Ask as AskRule, Change, Does, Feature};
+use super::declare::{Action, Ask as AskRule, Change, Does, Feature, ToolIn};
 use super::directory::Directory;
+use super::effects::{Notifier, Sessions};
 use super::input;
 use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
+use super::runs::{self, Run, SourceKind};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -64,6 +74,18 @@ pub struct Settings {
     pub outcome_hold_secs: i64,
     /// The operator's token; none refuses every operator.
     pub admin_token: Option<String>,
+    /// Informing cards one run's reply or posted result may carry.
+    pub per_reply: usize,
+    /// How long a background run may take before it is cut short.
+    pub run_secs: u64,
+    /// The household's time zone (an IANA name), for the identity block.
+    pub zone: Option<String>,
+    /// How often a deferred item is tried before it is marked stuck.
+    pub deferred_tries: i32,
+    /// The first retry's wait; each next one waits twice as long.
+    pub deferred_backoff_secs: i64,
+    /// How long ended runs and their records are kept once posted.
+    pub runs_keep_days: i64,
 }
 
 impl Default for Settings {
@@ -75,6 +97,12 @@ impl Default for Settings {
             hold: Duration::from_secs(60),
             outcome_hold_secs: 3600,
             admin_token: None,
+            per_reply: 6,
+            run_secs: 300,
+            zone: None,
+            deferred_tries: 5,
+            deferred_backoff_secs: 30,
+            runs_keep_days: 30,
         }
     }
 }
@@ -113,6 +141,7 @@ impl Clock {
 
 /// An ask's secret. It goes to the approval channel and nowhere else; its
 /// debug form shows nothing of it.
+#[derive(Clone)]
 pub struct Secret(String);
 
 impl Secret {
@@ -221,15 +250,80 @@ pub struct RuleRequest {
 // The kernel
 
 pub struct Kernel {
-    pool: Pool,
-    audit: Audit,
-    directory: Arc<dyn Directory>,
-    registry: &'static [&'static Feature],
+    pub(in crate::core) pool: Pool,
+    pub(in crate::core) audit: Audit,
+    pub(in crate::core) directory: Arc<dyn Directory>,
+    pub(in crate::core) registry: &'static [&'static Feature],
     channel: Arc<dyn AskChannel>,
-    settings: Settings,
-    clock: Clock,
+    pub(in crate::core) notifier: Arc<dyn Notifier>,
+    pub(in crate::core) settings: Settings,
+    pub(in crate::core) clock: Clock,
     /// Woken whenever an ask is decided or its call has run.
     decided: Notify,
+    /// Woken when an action added deferred work.
+    pub(in crate::core) deferred_added: Notify,
+    /// Sessions given back, for the agents' next notices.
+    pub(in crate::core) sessions: Sessions,
+}
+
+/// What the kernel keeps of an agent's call for the run's record.
+pub(in crate::core) struct Rec {
+    pub run: Run,
+    pub feature: &'static str,
+    pub action: &'static str,
+    pub change: bool,
+    pub confirms: bool,
+    pub digest: Option<String>,
+    /// The ask whose stored call this is.
+    pub ask: Option<String>,
+    /// Its entry is written.
+    pub written: bool,
+}
+
+impl Rec {
+    /// The entry for this call with `outcome`; a summary only outside a
+    /// chat's run.
+    fn entry(
+        &self,
+        outcome: &str,
+        confirms: bool,
+        summary: Option<String>,
+        at: i64,
+    ) -> runs::Entry {
+        runs::Entry {
+            run: self.run.id,
+            at,
+            feature: self.feature.into(),
+            action: self.action.into(),
+            does: if self.change { "change" } else { "read" }.into(),
+            outcome: outcome.into(),
+            confirms,
+            digest: self.digest.clone(),
+            summary: summary.filter(|_| !self.run.is_chat()),
+            ask: self.ask.clone(),
+        }
+    }
+
+    /// Writes its entry in `rows`: a new one, or the ask's own settled.
+    async fn write(
+        &mut self,
+        rows: &data::Rows<'_>,
+        outcome: &str,
+        confirms: bool,
+        summary: Option<String>,
+        at: i64,
+    ) -> Result<(), data::Error> {
+        let summary = summary.filter(|_| !self.run.is_chat());
+        match &self.ask {
+            Some(ask) => runs::settle_ask(rows, ask, outcome, confirms, summary.as_deref()).await?,
+            None => {
+                let e = self.entry(outcome, confirms, summary, at);
+                runs::add_entry(rows, self.run.owner.as_str(), &e).await?
+            }
+        }
+        self.written = true;
+        Ok(())
+    }
 }
 
 /// Why a step stopped. `Audit` still needs its refusal row; `Recorded`
@@ -295,12 +389,14 @@ fn db(_: data::Error) -> Stop {
 }
 
 impl Kernel {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: Pool,
         audit: Audit,
         directory: Arc<dyn Directory>,
         registry: &'static [&'static Feature],
         channel: Arc<dyn AskChannel>,
+        notifier: Arc<dyn Notifier>,
         settings: Settings,
         clock: Clock,
     ) -> Kernel {
@@ -310,13 +406,16 @@ impl Kernel {
             directory,
             registry,
             channel,
+            notifier,
             settings,
             clock,
             decided: Notify::new(),
+            deferred_added: Notify::new(),
+            sessions: Sessions::default(),
         }
     }
 
-    fn now(&self) -> i64 {
+    pub(in crate::core) fn now(&self) -> i64 {
         self.clock.now()
     }
 
@@ -388,8 +487,27 @@ impl Kernel {
         if let Actor::Agent { run, .. } = actor {
             entry.run = Some(run.0);
         }
-        let r = self.path(actor, feature, action, args, &mut entry).await;
-        self.finish(r, entry).await
+        let mut rec = None;
+        let r = self
+            .path(actor, feature, action, args, &mut entry, &mut rec)
+            .await;
+        let r = self.finish(r, entry).await;
+        let Some(mut rec) = rec else { return r };
+        match r {
+            Ok(mut o) => {
+                self.deliver(&rec.run, rec.feature, &mut o).await;
+                o.notices = self.notices(&rec.run.owner, &rec.run.agent).await;
+                Ok(o)
+            }
+            Err(e) => {
+                if !rec.written {
+                    // A refusal is an entry too: the core's words only.
+                    let summary = Some(e.message.clone());
+                    let _ = self.write_rec(&mut rec, "refused", false, summary).await;
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Writes a stop's refusal row, if it needs one.
@@ -420,25 +538,128 @@ impl Kernel {
         action: &str,
         args: Value,
         entry: &mut Entry,
+        rec: &mut Option<Rec>,
     ) -> Result<Outcome, Stop> {
         let d = self.derive(actor)?;
         entry.owner = Some(d.owner.0.clone());
+        let run = match actor {
+            Actor::Agent { agent, run } => Some(self.run_of(&d.owner, agent, *run, false).await?),
+            _ => None,
+        };
         let (f, a) = self.find(actor, &d, feature, action)?;
         entry.feature = Some(f.id.into());
         entry.action = Some(a.id.into());
+        if let Some(run) = run {
+            let (change, confirms) = match &a.does {
+                Does::Change(c) => (true, c.confirms),
+                Does::Read => (false, false),
+            };
+            *rec = Some(Rec {
+                run,
+                feature: f.id,
+                action: a.id,
+                change,
+                confirms,
+                digest: change.then(|| runs::digest(f.id, a.id, &args)),
+                ask: None,
+                written: false,
+            });
+        }
         check_args(a, &args)?;
+        if let Some(r) = rec.as_mut() {
+            // A change offered in a chat's run only is refused in any
+            // other; a read never is (d20).
+            if r.change && a.surfaces.tool == Some(ToolIn::ChatRun) && !r.run.is_chat() {
+                return Err(stop(
+                    403,
+                    format!("{}.{} works only in a chat with your owner", f.id, a.id),
+                    "only in a chat's run",
+                ));
+            }
+            if let Some(o) = self.repeated(f, a, r, entry).await? {
+                return Ok(o);
+            }
+        }
         let mut note = None;
         if let (Actor::Agent { agent, run }, Does::Change(change)) = (actor, &a.does) {
             match self
-                .gate(agent, *run, &d.owner, f, a, change, &args, entry)
+                .gate(agent, *run, &d.owner, f, a, change, &args, entry, rec)
                 .await?
             {
                 Pass::Run(n) => note = n,
                 Pass::Answer(o) => return Ok(o),
             }
         }
-        self.run(actor, &d.owner, f, a, args, None, note, entry)
+        self.run(actor, &d.owner, f, a, args, None, note, entry, rec.as_mut())
             .await
+    }
+
+    /// The run an agent's call is in: the agent's own, of its owner, and
+    /// in progress (unless it is an ask's stored call, which runs in the
+    /// run that asked, whatever has become of it).
+    async fn run_of(
+        &self,
+        owner: &Owner,
+        agent: &AgentId,
+        run: RunId,
+        stored: bool,
+    ) -> Result<Run, Stop> {
+        let found = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { runs::get(&rows, run).await })
+            })
+            .await
+            .map_err(db)?;
+        match found {
+            Some(r) if r.agent == *agent && (stored || r.running()) => Ok(r),
+            _ => Err(stop_same(403, "no run in progress for this agent")),
+        }
+    }
+
+    /// A change an earlier run of the same goal already made: answered
+    /// as already done, with one audit row, never run again (L-RUN-027).
+    async fn repeated(
+        &self,
+        f: &'static Feature,
+        a: &'static Action,
+        rec: &mut Rec,
+        entry: &mut Entry,
+    ) -> Result<Option<Outcome>, Stop> {
+        let Does::Change(change) = &a.does else {
+            return Ok(None);
+        };
+        if change.repeat_safe || rec.run.source_kind != SourceKind::Goal {
+            return Ok(None);
+        }
+        let (goal, digest, run) = (
+            rec.run.source.clone(),
+            rec.digest.clone().unwrap_or_default(),
+            rec.run.id,
+        );
+        let owner = rec.run.owner.clone();
+        let made = self
+            .in_tx(&owner, |rows| {
+                Box::pin(async move { runs::already_made(&rows, &goal, &digest, run).await })
+            })
+            .await
+            .map_err(db)?;
+        if !made {
+            return Ok(None);
+        }
+        let mut row = entry.clone();
+        row.outcome = Logged::Allowed;
+        row.reason = Some("already made in an earlier run of this goal; not run again".into());
+        if self.audit.write(&row).await.is_err() {
+            return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+        }
+        let _ = self.write_rec(rec, "repeated", false, None).await;
+        Ok(Some(Outcome::result(json!({
+            "already_done": true,
+            "note": format!(
+                "An earlier run of this goal already made this change ({}.{}); it was not made again.",
+                f.id, a.id
+            ),
+        }))))
     }
 
     // -- 2. Derive the owner --------------------------------------------------
@@ -517,6 +738,7 @@ impl Kernel {
         change: &Change,
         args: &Value,
         entry: &mut Entry,
+        rec: &mut Option<Rec>,
     ) -> Result<Pass, Stop> {
         let asks_now = match &change.ask {
             AskRule::Never => false,
@@ -543,6 +765,7 @@ impl Kernel {
                 "pending" if earlier.expires_at > now => {
                     tx.commit().await.map_err(unavailable)?;
                     drop(conn);
+                    mark_written(rec);
                     return self.hold(owner, &name, &id, true, entry).await;
                 }
                 "pending" => {
@@ -560,6 +783,7 @@ impl Kernel {
                 "running" => {
                     tx.commit().await.map_err(unavailable)?;
                     drop(conn);
+                    mark_written(rec);
                     return self.hold(owner, &name, &id, true, entry).await;
                 }
                 "done"
@@ -571,10 +795,12 @@ impl Kernel {
                         .map_err(unavailable)?;
                     tx.commit().await.map_err(unavailable)?;
                     if won {
+                        mark_written(rec);
                         return self.collected(&earlier, &name, entry).await;
                     }
                     // Another call collected it: this one is a new call.
-                    return Box::pin(self.gate(agent, run, owner, f, a, change, args, entry)).await;
+                    return Box::pin(self.gate(agent, run, owner, f, a, change, args, entry, rec))
+                        .await;
                 }
                 "denied"
                     if earlier.decided_at.unwrap_or(earlier.created_at)
@@ -707,6 +933,21 @@ impl Kernel {
                 "approval channel unavailable",
             ));
         }
+        // The run's record: an entry waiting on the ask, its id only.
+        if let Some(r) = rec.as_mut() {
+            r.ask = Some(id.clone());
+            let at = self.now();
+            let mut e = r.entry("asked", false, None, at);
+            e.ask = Some(id.clone());
+            let o = owner.0.clone();
+            let _ = self
+                .in_tx(owner, |rows| {
+                    Box::pin(async move { runs::add_entry(&rows, &o, &e).await })
+                })
+                .await;
+            r.ask = None;
+            r.written = true;
+        }
         self.hold(owner, &name, &id, false, entry).await
     }
 
@@ -795,10 +1036,10 @@ impl Kernel {
         } else {
             "The person has been asked. Don't make the call again, and don't describe what they are shown."
         };
-        Ok(Pass::Answer(Outcome {
-            result: json!({"asked": true, "ask": id, "note": note}),
-            effects: vec![Effect::Ask(AskRef { id: id.to_string() })],
-        }))
+        Ok(Pass::Answer(Outcome::with(
+            json!({"asked": true, "ask": id, "note": note}),
+            vec![Effect::Ask(AskRef { id: id.to_string() })],
+        )))
     }
 
     /// An approved call's outcome, collected once: audited as delivered,
@@ -846,6 +1087,7 @@ impl Kernel {
         call: Option<String>,
         note: Option<String>,
         entry: &mut Entry,
+        rec: Option<&mut Rec>,
     ) -> Result<Outcome, Stop> {
         let name = format!("{}.{}", f.id, a.id);
         let change = matches!(a.does, Does::Change(_));
@@ -863,7 +1105,7 @@ impl Kernel {
             }
             entry.call = Some(id);
         }
-        let ran = self.handler(actor, owner, a, args).await;
+        let ran = self.handler(actor, owner, f, a, args, rec).await;
         let with_note = |why: String| match &note {
             Some(n) => format!("{n}; {why}"),
             None => why,
@@ -905,13 +1147,17 @@ impl Kernel {
     }
 
     /// The handler, in one transaction bound to the owner: committed if it
-    /// returns its outcome, rolled back if it refuses.
+    /// returns its outcome, rolled back if it refuses. An agent's call in
+    /// a run has its entry written in the same transaction when it went
+    /// through, and in one of its own when it didn't.
     async fn handler(
         &self,
         actor: &Actor,
         owner: &Owner,
+        f: &'static Feature,
         a: &'static Action,
         args: Value,
+        rec: Option<&mut Rec>,
     ) -> Result<Outcome, Failure> {
         let down = || Failure {
             logged: Logged::Failed,
@@ -921,25 +1167,58 @@ impl Kernel {
         let mut conn = self.pool.conn().await.map_err(|_| down())?;
         let scope = Scope::owner(owner.as_str()).map_err(|_| down())?;
         let tx = conn.begin(scope).await.map_err(|_| down())?;
+        let now = self.now();
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let r = {
             let mut cx = Cx {
                 owner,
                 actor,
                 rows: tx.rows(),
+                later: Later::new(tx.rows(), f, now, added.clone()),
             };
             (a.run)(&mut cx, args).await
         };
+        let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
+            (Ok(o), Some(rec)) => {
+                let summary = Some(runs::bounded(&o.result.to_string()));
+                let confirms = rec.confirms;
+                match rec.write(&tx.rows(), "done", confirms, summary, now).await {
+                    Ok(()) => Ok(o),
+                    Err(e) => Err((Refusal::Data(e), None)),
+                }
+            }
+            (Ok(o), None) => Ok(o),
+            (Err(why), rec) => Err((why, rec)),
+        };
         match r {
             Ok(o) => match tx.commit().await {
-                Ok(()) => Ok(o),
+                Ok(()) => {
+                    if added.load(Ordering::SeqCst) {
+                        self.deferred_added.notify_waiters();
+                    }
+                    Ok(o)
+                }
                 Err(e) => Err(Failure {
                     logged: Logged::Failed,
                     reason: e.to_string(),
                     refused: refused(500, "the database failed; nothing was changed"),
                 }),
             },
-            Err(why) => {
+            Err((why, rec)) => {
                 let _ = tx.rollback().await;
+                drop(conn);
+                if let Some(rec) = rec {
+                    let outcome = match &why {
+                        Refusal::Data(_) => "failed",
+                        _ => "refused",
+                    };
+                    let summary = match &why {
+                        Refusal::Invalid(w) => Some(w.text()),
+                        Refusal::NotFound => Some("not found".to_string()),
+                        Refusal::Data(_) => None,
+                    };
+                    let _ = self.write_rec(rec, outcome, false, summary).await;
+                }
                 Err(match why {
                     Refusal::Invalid(w) => Failure {
                         logged: Logged::Refused,
@@ -962,7 +1241,7 @@ impl Kernel {
     }
 
     /// `f` in a transaction bound to `owner`, committed if it succeeds.
-    async fn in_tx<T: Send>(
+    pub(in crate::core) async fn in_tx<T: Send>(
         &self,
         owner: &Owner,
         f: impl for<'r> FnOnce(data::Rows<'r>) -> BoxFuture<'r, Result<T, data::Error>> + Send,
@@ -1103,6 +1382,7 @@ impl Kernel {
         tx.commit().await.map_err(db)?;
         drop(conn);
         if !yes {
+            // A declined ask starts nothing; its notice waits (d19).
             self.decided.notify_waiters();
             return Ok(Answered::Denied);
         }
@@ -1119,6 +1399,8 @@ impl Kernel {
             })
             .await;
         self.decided.notify_waiters();
+        // A run that ended waiting gets its follow-up (d19).
+        self.follow_up(&owner, &ask).await;
         Ok(Answered::Ran(kind))
     }
 
@@ -1138,6 +1420,28 @@ impl Kernel {
         entry.action = Some(ask.action.clone());
         entry.args = summarize(&args);
         entry.call = Some(ask.id.clone());
+        // The ask's entry in the run that asked, whatever that run's state.
+        let mut rec = match self
+            .run_of(
+                &Owner(ask.owner.clone()),
+                &AgentId(ask.agent.clone()),
+                RunId(ask.run),
+                true,
+            )
+            .await
+        {
+            Ok(run) => Some(Rec {
+                run,
+                feature: "",
+                action: "",
+                change: true,
+                confirms: false,
+                digest: None,
+                ask: Some(ask.id.clone()),
+                written: false,
+            }),
+            Err(_) => None,
+        };
         let checked = async {
             let d = self.derive(&actor)?;
             // The agent's owner now must be the ask's: an ask never runs
@@ -1146,24 +1450,33 @@ impl Kernel {
                 return Err(stop_same(403, "the agent's owner changed"));
             }
             let (f, a) = self.find(&actor, &d, &ask.feature, &ask.action)?;
-            if !matches!(a.does, Does::Change(_)) {
+            let Does::Change(change) = &a.does else {
                 return Err(stop_same(404, "no such action"));
-            }
+            };
             check_args(a, &args)?;
-            Ok((d.owner, f, a))
+            Ok((d.owner, f, a, change.confirms))
         }
         .await;
-        let (owner, f, a) = match checked {
+        let (owner, f, a, confirms) = match checked {
             Ok(c) => c,
             Err(Stop::Audit { reason, .. }) => {
                 entry.reason = Some(format!("approved {}, not run: {reason}", ask.id));
                 let _ = self.audit.write(&entry).await;
+                self.settle_stored(rec, "refused").await;
                 return ("refused", None);
             }
-            Err(Stop::Recorded(_)) => return ("refused", None),
+            Err(Stop::Recorded(_)) => {
+                self.settle_stored(rec, "refused").await;
+                return ("refused", None);
+            }
         };
+        if let Some(r) = rec.as_mut() {
+            r.feature = f.id;
+            r.action = a.id;
+            r.confirms = confirms;
+        }
         let note = Some(format!("approved {}", ask.id));
-        match self
+        let ran = self
             .run(
                 &actor,
                 &owner,
@@ -1173,15 +1486,49 @@ impl Kernel {
                 Some(ask.id.clone()),
                 note,
                 &mut entry,
+                rec.as_mut(),
             )
-            .await
-        {
-            Ok(o) => ("done", Some(o.result)),
+            .await;
+        let written = rec.as_ref().is_none_or(|r| r.written);
+        let kind = match ran {
+            Ok(mut o) => {
+                // Its effects go to the run that asked if it is still in
+                // progress; otherwise nobody is there.
+                if let Some(r) = &rec {
+                    self.deliver(&r.run, r.feature, &mut o).await;
+                }
+                return ("done", Some(o.result));
+            }
             // It acted but couldn't be recorded: never reported as done.
-            Err(_) if entry.outcome == Logged::Allowed => ("unknown", None),
-            Err(_) if entry.outcome == Logged::Failed => ("failed", None),
-            Err(_) => ("refused", None),
+            Err(_) if entry.outcome == Logged::Allowed => "unknown",
+            Err(_) if entry.outcome == Logged::Failed => "failed",
+            Err(_) => "refused",
+        };
+        if !written {
+            self.settle_stored(rec, kind).await;
         }
+        (kind, None)
+    }
+
+    /// An ask's entry gets the outcome of a stored call that didn't run.
+    async fn settle_stored(&self, rec: Option<Rec>, outcome: &'static str) {
+        let Some(mut rec) = rec else { return };
+        let _ = self.write_rec(&mut rec, outcome, false, None).await;
+    }
+
+    /// Writes a call's entry in a transaction of its own.
+    async fn write_rec(
+        &self,
+        rec: &mut Rec,
+        outcome: &str,
+        confirms: bool,
+        summary: Option<String>,
+    ) -> Result<(), data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::owner(rec.run.owner.as_str())?).await?;
+        rec.write(&tx.rows(), outcome, confirms, summary, self.now())
+            .await?;
+        tx.commit().await
     }
 
     /// Saves the standing rule a person chose while answering, audited
@@ -1398,6 +1745,13 @@ impl Kernel {
         let n = asks::recover(&tx.rows(), self.now()).await?;
         tx.commit().await?;
         Ok(n)
+    }
+}
+
+/// A held call answers for an entry made elsewhere (the ask's own).
+fn mark_written(rec: &mut Option<Rec>) {
+    if let Some(r) = rec.as_mut() {
+        r.written = true;
     }
 }
 
