@@ -704,8 +704,12 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
 | L-AUD-028 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner`; `browser/tests.rs::a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it` |
 | L-AUD-031 | `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` |
 | L-RUN-056 | `sessions/tests.rs::a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_that`; `browser/tests.rs::the_agent_drives_its_browser_and_the_person_sees_it_live` |
+| L-ISO-020 | `crates/sesh-gateway/src/features/mod.rs::tests::test_features_are_only_in_a_test_stacks_registry` (T027) |
+| L-OPS-035 | `crates/sesh-gateway/src/features/mod.rs::tests::test_features_are_only_in_a_test_stacks_registry` (the gateway's half, T027) |
+| L-SEC-003 | `crates/sesh-gateway/src/features/testcred/tests.rs::the_credential_goes_to_its_own_upstream_and_only_whether_it_worked_comes_back` (T027) |
+| L-SEC-057 | `crates/sesh-gateway/src/features/testcred/tests.rs::the_credential_goes_to_its_own_upstream_and_only_whether_it_worked_comes_back` (the gateway's half; the stub keeps its own test, T029) |
 
-## Left by T023 (browser)
+## Left by T023 (browser) and T027 (the test features)
 
 - L-EGR-017, L-EGR-023, L-ISO-047, L-ISO-048, L-UNT-001: the browser's
   container and networks (the rendered Compose, a CLI test, and the
@@ -730,3 +734,7 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
 - The card gallery's screenshots: `browser/logins` (two states) are new
   and `core/login-stored` gains its "Forget it": `make screenshots`
   (a person commits the pictures).
+- T027: the stub's `/testcred` and the eval's approval tasks use the
+  ported `testgate` and `testcred` as they were (`testgate.act` with a
+  `note`); the eval's gateway now names the test upstream as
+  `[outside] test-upstream` (`Upstreams` is gone from `sesh-core`).

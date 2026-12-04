@@ -90,7 +90,7 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
 [x] T022 `docs` · [x] T023 `browser` (the first session) ·
 [x] T024 `schedule` · [x] T025 `goal` (was `task`) ·
 [x] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
-[ ] T027 the test features (were `testgate`, `testcred`).
+[x] T027 the test features (`testgate`, `testcred`).
 
 - [ ] T028 Delete what is left of `connectors/`, `pages/`, `calls.rs`,
   `relay.rs`'s feature code and the `Gateway` struct's feature fields.

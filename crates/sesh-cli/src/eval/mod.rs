@@ -107,13 +107,13 @@ fn mode(_: &Path, _: u32) -> Result<()> {
 /// The eval gateway's settings: every upstream is the fakes (research.md R2).
 pub fn eval_gateway() -> GatewaySettings {
     let mut g = GatewaySettings::default();
-    for c in crate::up::compose::FAKED_SERVICES
-        .iter()
-        .chain(&["miniflux", "paperless"])
+    for c in
+        crate::up::compose::FAKED_SERVICES
+            .iter()
+            .chain(&["miniflux", "paperless", "test-upstream"])
     {
         g.outside.insert(c.to_string(), FAKES.into());
     }
-    g.upstreams.test = FAKES.into();
     // Memory and the index (specs/013 R6, specs/027): the eval gateway's
     // in-memory stores, found by phrase and words (it has no model
     // channel); the browser reaches only the fake sites.

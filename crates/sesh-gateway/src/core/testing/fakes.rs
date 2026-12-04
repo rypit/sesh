@@ -398,6 +398,8 @@ pub(crate) struct Asked {
     pub agent: Option<String>,
     /// Its basic authentication: user name and password.
     pub basic: Option<(String, String)>,
+    /// Its bearer token.
+    pub bearer: Option<String>,
     /// Its `Content-Type`.
     pub content_type: Option<String>,
     pub body: Vec<u8>,
@@ -459,6 +461,8 @@ impl FakeService {
                 });
             let asked = Asked {
                 method: method.to_string(),
+                bearer: header("authorization")
+                    .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string)),
                 basic,
                 content_type: header("content-type"),
                 body: body.to_vec(),

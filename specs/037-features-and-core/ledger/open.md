@@ -668,7 +668,7 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   `goal`; the identity block's background kind says "a run toward a
   goal".
 
-## Decided while porting browser (T023)
+## Decided while porting browser (T023) and the test features (T027)
 
 - **28**: real Chromium runs in the stack tier: the gateway's own
   `crates/sesh-gateway/tests/browser_chrome.rs`, run with the
@@ -712,3 +712,11 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
 - **The live view** is the core's own card with its stream; control,
   its notice and its audit are the core's (`core/sessions.rs`); input
   is audited as counts by kind when control returns.
+- **T027**: the stack tier and the eval need features built into the
+  gateway binary, which the core's `probe` (test builds only) is not:
+  `testgate` (an action that always asks, scoped by its note) and
+  `testcred` (a read with the install's `TOKEN`, sent to the test
+  upstream) are kept as they were, in `features::TESTS`, served only by
+  `features::registry(true)` when `SESH_GATEWAY_TEST_CONNECTORS=1`
+  (stub mode's relaxations and the eval). No production registry holds
+  one.

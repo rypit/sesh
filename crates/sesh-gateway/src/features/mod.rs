@@ -6,6 +6,11 @@
 //! does. It names no other feature except through what that one declares
 //! as its interface, and it is removed by deleting its folder and its line
 //! here.
+//!
+//! [`TESTS`] are the features only a test stack has (`test_only`): the
+//! stub's and the eval's gateway adds them when it is told to
+//! (`SESH_GATEWAY_TEST_CONNECTORS=1`, which only stub mode's relaxations
+//! and the eval set); [`registry`] says which a gateway serves.
 
 use crate::core::declare::Feature;
 
@@ -18,6 +23,8 @@ pub mod memory;
 pub mod news;
 pub mod places;
 pub mod schedule;
+pub mod testcred;
+pub mod testgate;
 pub mod weather;
 pub mod web;
 pub mod wiki;
@@ -39,9 +46,46 @@ pub static REGISTRY: &[&Feature] = &[
     &goal::GOAL,
 ];
 
+/// The features only a test stack has: an action that always asks, and a
+/// read that uses the install's test credential.
+pub static TESTS: &[&Feature] = &[&testgate::TESTGATE, &testcred::TESTCRED];
+
+/// The features a gateway serves: [`REGISTRY`], and with `tests` (a test
+/// stack's gateway) [`TESTS`] after them.
+pub fn registry(tests: bool) -> &'static [&'static Feature] {
+    if !tests {
+        return REGISTRY;
+    }
+    static WITH: std::sync::OnceLock<Vec<&'static Feature>> = std::sync::OnceLock::new();
+    WITH.get_or_init(|| REGISTRY.iter().chain(TESTS).copied().collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::REGISTRY;
+    use super::{REGISTRY, TESTS, registry};
+
+    /// L-ISO-020 (the registry half: a test-only feature is in no
+    /// production registry, so a strict stack neither lists nor runs one,
+    /// even granted by hand), L-OPS-035 (the gateway's half)
+    #[test]
+    fn test_features_are_only_in_a_test_stacks_registry() {
+        assert!(REGISTRY.iter().all(|f| !f.test_only));
+        assert!(!TESTS.is_empty() && TESTS.iter().all(|f| f.test_only));
+        assert!(std::ptr::eq(registry(false), REGISTRY));
+        let with: Vec<&str> = registry(true).iter().map(|f| f.id).collect();
+        let want: Vec<&str> = REGISTRY.iter().chain(TESTS).map(|f| f.id).collect();
+        assert_eq!(with, want);
+        for t in TESTS {
+            assert!(!REGISTRY.iter().any(|f| f.id == t.id), "{}", t.id);
+        }
+    }
+
+    /// The test features conform as every feature does.
+    #[tokio::test]
+    async fn the_test_features_conform() {
+        let problems = crate::core::testing::conformance::check(TESTS).await;
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 
     use crate::core::declare::{Ask, Does};
 

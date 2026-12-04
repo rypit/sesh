@@ -867,8 +867,6 @@ pub struct GatewaySettings {
     pub max_calls: u32,
     #[serde(default = "d_result")]
     pub max_result_bytes: usize,
-    #[serde(default)]
-    pub upstreams: Upstreams,
     /// Where each outside service a gateway feature declares at one
     /// address is, by component (`searxng = "http://stub-llm:8000"`): one
     /// not named is at its declared address. The gateway refuses an
@@ -1313,14 +1311,6 @@ impl Default for BrowserSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Upstreams {
-    /// The test connectors' upstream (stub mode only).
-    #[serde(default = "d_test")]
-    pub test: String,
-}
-
 fn d_deadline() -> u64 {
     30
 }
@@ -1329,9 +1319,6 @@ fn d_calls() -> u32 {
 }
 fn d_result() -> usize {
     65536
-}
-fn d_test() -> String {
-    "http://stub-llm:8000".into()
 }
 fn d_approvals_base() -> String {
     "http://127.0.0.1:7002".into()
@@ -1362,12 +1349,6 @@ fn d_upload_max() -> u64 {
 }
 fn d_ref_ttl() -> u64 {
     3600
-}
-
-impl Default for Upstreams {
-    fn default() -> Self {
-        Upstreams { test: d_test() }
-    }
 }
 
 /// A web origin and nothing else: it goes into a response header.
@@ -1402,7 +1383,6 @@ impl Default for GatewaySettings {
             deadline_secs: d_deadline(),
             max_calls: d_calls(),
             max_result_bytes: d_result(),
-            upstreams: Upstreams::default(),
             outside: BTreeMap::new(),
             features: BTreeMap::new(),
             approvals_base_url: d_approvals_base(),

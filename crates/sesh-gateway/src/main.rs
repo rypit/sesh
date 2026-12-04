@@ -37,6 +37,9 @@
 //! - `SESH_WEBUI_JWT_SECRET`: what Open WebUI signs its user header with
 //!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
+//! - `SESH_GATEWAY_TEST_CONNECTORS=1`: a test stack's gateway, which
+//!   serves the test-only features too (`features::TESTS`); only stub
+//!   mode's relaxations and the eval set it
 //! - `SESH_THEME_FILE`: the operator's stylesheet
 //! - `gateway.toml`'s `[browser]`: the agents with a session container
 //!   (the egress port listens on the gateway's alias on each one's
@@ -77,6 +80,12 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
+/// The features this gateway serves: a test stack's has the test-only
+/// ones too.
+fn registry() -> &'static [&'static sesh_gateway::core::declare::Feature] {
+    features::registry(env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1"))
+}
+
 /// The settings file: the gateway's settings, with each feature's own
 /// section and the outside services' addresses checked against the
 /// declarations.
@@ -86,8 +95,8 @@ fn settings() -> anyhow::Result<GatewaySettings> {
     };
     let s: GatewaySettings = toml::from_str(&std::fs::read_to_string(&path)?)?;
     s.validate()?;
-    check_settings(features::REGISTRY, &s.features).map_err(anyhow::Error::msg)?;
-    check_addresses(features::REGISTRY, &s.outside).map_err(anyhow::Error::msg)?;
+    check_settings(registry(), &s.features).map_err(anyhow::Error::msg)?;
+    check_addresses(registry(), &s.outside).map_err(anyhow::Error::msg)?;
     Ok(s)
 }
 
@@ -197,7 +206,7 @@ async fn main() -> anyhow::Result<()> {
     // `sesh up` asks the image for every schema step before any
     // configuration is read (ADR 0043 d25).
     if std::env::args().nth(1).as_deref() == Some("schema") {
-        println!("{}", schema_json(&tables::SCHEMA, features::REGISTRY));
+        println!("{}", schema_json(&tables::SCHEMA, registry()));
         return Ok(());
     }
     tracing_subscriber::fmt().with_target(false).init();
@@ -241,7 +250,7 @@ async fn main() -> anyhow::Result<()> {
             pool,
             Audit::new(Pool::new(url, 4)),
             directory,
-            features::REGISTRY,
+            registry(),
             Arc::new(NotifyAsks::new(notifier.clone())),
             notifier.clone(),
             settings,
