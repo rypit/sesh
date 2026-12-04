@@ -101,10 +101,10 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 **Independent Test**: quickstart.md "In Open WebUI": dark Open WebUI on a light system gives dark cards, live; an operator theme reaches cards.
 
-- [ ] T026 [P] [US4] `crates/sesh-cli/src/webui.rs`: `THEME_VARS` (research R6's names); `webui/switches.txt` notes them; `sesh doctor`'s `webui-features` fetches Open WebUI's page and its stylesheets and fails if a name is missing, and checks `custom.css` holds the colour-scheme rule (FR-016). Tests with a fake page.
-- [ ] T027 [US4] `deploy/webui/custom.css` (the default: the colour-scheme rule and a commented note on the variables); `sesh init` copies it to the data directory once and never overwrites; `crates/sesh-cli/src/up/compose.rs` and `deploy/compose.yaml` mount it read-only at `/app/build/static/custom.css` (Open WebUI) and into the gateway. Tests: init never overwrites; the Compose files mount read-only; `make check`'s Compose validation.
-- [ ] T028 [US4] `GET /theme.css` on the approvals listener in `gw/pages/mod.rs` (contracts/card-page.md): the mounted bytes, `text/css`, `no-cache`, empty when none; the shell links it; policy `style-src 'self' 'unsafe-inline'`. Tests: served, nothing writes it, no other path under it, `frame-ancestors` unchanged.
-- [ ] T029 [US4] `hardening_stack` in `crates/sesh-cli/tests/stack/hardening.rs`: Open WebUI serves `/static/custom.css` with the rule; the gateway serves the same bytes at `/theme.css`.
+- [x] T026 [P] [US4] `crates/sesh-cli/src/webui.rs`: `THEME_VARS` (research R6's names); `webui/switches.txt` notes them; `sesh doctor`'s `webui-features` fetches Open WebUI's page and its stylesheets and fails if a name is missing, and checks `custom.css` holds the colour-scheme rule (FR-016). Tests with a fake page.
+- [x] T027 [US4] `deploy/webui/custom.css` (the default: the colour-scheme rule and a commented note on the variables); `sesh init` copies it to the data directory once and never overwrites; `crates/sesh-cli/src/up/compose.rs` and `deploy/compose.yaml` mount it read-only at `/app/build/static/custom.css` (Open WebUI) and into the gateway. Tests: init never overwrites; the Compose files mount read-only; `make check`'s Compose validation.
+- [x] T028 [US4] `GET /theme.css` on the approvals listener in `gw/pages/mod.rs` (contracts/card-page.md): the mounted bytes, `text/css`, `no-cache`, empty when none; the shell links it; policy `style-src 'self' 'unsafe-inline'`. Tests: served, nothing writes it, no other path under it, `frame-ancestors` unchanged.
+- [x] T029 [US4] `hardening_stack` in `crates/sesh-cli/tests/stack/hardening.rs`: Open WebUI serves `/static/custom.css` with the rule; the gateway serves the same bytes at `/theme.css`.
 
 ---
 

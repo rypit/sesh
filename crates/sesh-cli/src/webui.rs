@@ -727,7 +727,9 @@ pub struct Theme {
     pub custom_css: Option<String>,
 }
 
-/// At most this many of Open WebUI's scripts and stylesheets are read.
+/// At most this many of Open WebUI's scripts, and as many of its
+/// stylesheets, are read: two budgets, so reading scripts never leaves
+/// none for the stylesheets (v0.13.5's page preloads 78 scripts).
 const THEME_FETCHES: usize = 40;
 
 /// Reads [`Theme`] from Open WebUI's `page` (its `/`): the stylesheets it
@@ -761,12 +763,7 @@ pub fn theme(http: &dyn Http, base: &str, page: &crate::host::http::Reply) -> Th
             }
         }
     }
-    let mut fetches = 0;
-    for script in &scripts {
-        if fetches >= THEME_FETCHES {
-            break;
-        }
-        fetches += 1;
+    for script in scripts.iter().take(THEME_FETCHES) {
         let Some(js) = text(script) else { continue };
         for quoted in js.split(['"', '\'', '`']).skip(1).step_by(2) {
             if quoted.ends_with(".css")
@@ -778,17 +775,22 @@ pub fn theme(http: &dyn Http, base: &str, page: &crate::host::http::Reply) -> Th
             }
         }
     }
-    let mut own = vec![];
+    let mut own: Vec<String> = vec![];
     let mut custom_css = None;
+    let mut sheet_fetches = 0;
     for url in sheets {
         if url == custom_url {
             custom_css = text(&url);
             continue;
         }
-        if fetches >= THEME_FETCHES {
-            break;
+        let found_all = || {
+            let all = own.concat();
+            THEME_VARS.iter().all(|v| mentions(&all, v))
+        };
+        if sheet_fetches >= THEME_FETCHES || found_all() {
+            continue;
         }
-        fetches += 1;
+        sheet_fetches += 1;
         if let Some(css) = text(&url) {
             own.push(css);
         }
@@ -1389,6 +1391,39 @@ pub(crate) mod tests {
         // `custom.css` is the operator's: its text never counts as Open
         // WebUI's own (a comment naming the variables would pass).
         assert!(!t.sheets.unwrap().contains("operator"));
+    }
+
+    #[test]
+    fn a_page_with_more_preloads_than_the_limit_still_finds_the_stylesheet() {
+        // Open WebUI v0.13.5's page preloads 78 scripts; its stylesheet is
+        // named by the seventh (`entry/app`). Reading scripts must not use
+        // up what is left for reading the stylesheets.
+        let mut page = String::from("<html><head>");
+        for i in 0..78 {
+            page.push_str(&format!(
+                "<link href=\"/_app/immutable/chunks/c{i}.js\" rel=\"modulepreload\">"
+            ));
+        }
+        page.push_str("</head></html>");
+        let http = FakeHttp::new(
+            move |_, url, _| match url.strip_prefix("http://w").unwrap() {
+                "/" => (200, json!(page.clone())),
+                "/_app/immutable/chunks/c6.js" => (
+                    200,
+                    json!(r#"m=["../assets/0.Bx1.css","../assets/Chat.x.css"]"#),
+                ),
+                "/_app/immutable/assets/0.Bx1.css" => (200, json!(theme_sheet())),
+                _ => (200, json!("")),
+            },
+        );
+        let page = http.get("http://w/", None).unwrap();
+        let t = theme(&http, "http://w", &page);
+        assert!(
+            t.sheets
+                .is_some_and(|s| THEME_VARS.iter().all(|v| mentions(&s, v)))
+        );
+        let calls = http.calls.borrow().len();
+        assert!(calls <= 1 + 2 * THEME_FETCHES, "bounded: {calls}");
     }
 
     #[test]
