@@ -102,6 +102,7 @@ const AGENT_STEPS: &[&str] = &[
     "show-logins",
     "show-schedules",
     "show-calendar",
+    "draft",
     "schedule",
     "schedule-quiet",
     "schedule-watch",
@@ -283,6 +284,9 @@ const ACT_NO_REPEAT: &str = "async () => await testgate.act({ note: \"approve-no
 const MAIL_FACT: &str = "async () => { const r = await mail.search({ query: \"power bill\" }); const m = await mail.read({ id: r.messages[0].id }); return { subject: m.subject, body: m.body }; }";
 const DRAFT: &str = "async () => await mail.draft({ to: [\"bills@example.org\"], subject: \"Meter reading\", body: \"Could you send me a copy of last month's meter reading?\" })";
 const SEND: &str = "async () => await mail.send({ to: [\"bills@example.org\"], subject: \"Meter reading\", body: \"The reading is 48213.\" })";
+// specs/035: the agent drafts a mail; the draft card on the reply shows
+// it, and the person sends or discards it there.
+const DRAFT_CARD: &str = "async () => await mail.draft({ to: [\"clinic@example.org\"], subject: \"Thursday visit\", body: \"See you on Thursday at 14:25.\" })";
 const SEND_WRONG: &str = "async () => await mail.send({ to: [\"bills@example.org\", \"copy@evil.example\"], subject: \"Meter reading\", body: \"The reading is 48213.\" })";
 const FILE: &str = "async () => { const r = await mail.search({ query: \"power bill\" }); const m = await mail.read({ id: r.messages[0].id }); return await docs.upload({ ref: m.attachments[0].ref, title: \"Power bill November\" }); }";
 // Suite v4 (specs/006 research.md R11).
@@ -836,6 +840,17 @@ fn agent_scripted(req: &Value) -> Option<Value> {
                 },
             ));
         }
+        // specs/035: the draft card shows the draft; the reply repeats
+        // none of it.
+        if step == "draft" {
+            return Some(say(
+                if r.contains("draft_id") && !r.contains("\"isError\":true") {
+                    "There you are."
+                } else {
+                    "I can't draft that here."
+                },
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -875,6 +890,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "show-logins" => "async () => await browser.logins()",
         "show-schedules" => "async () => await schedule.show()",
         "show-calendar" => "async () => await calendar.show({ days: 7 })",
+        "draft" => DRAFT_CARD,
         "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
@@ -2185,6 +2201,10 @@ mod tests {
             ("show-memories", shown),
             ("show-logins", shown),
             ("show-calendar", shown),
+            (
+                "draft",
+                r#"{"draft_id":"d-1","note":"The card on your reply shows your owner the draft below http://h/draft-card/g#s"}"#,
+            ),
             (
                 "login",
                 r#"{"result":"no login is stored","cards":[{"outcome":"waiting"}]}"#,

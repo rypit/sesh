@@ -1065,6 +1065,52 @@ pub(crate) fn google_docs_stack() {
         "no event in the audit log"
     );
 
+    // specs/035 US3 (FR-019a): mail.draft in a chat with ana puts the
+    // draft card on the reply; its Send is ana's yes to exactly that
+    // draft, written first as an approved mail.send, and works once.
+    let before = sent();
+    let drafted = relay_stream(
+        &stack,
+        "anachat",
+        &ana_id,
+        "[agent:draft] tell the clinic I'll come by",
+    );
+    let drafts = super::memory::embeds_in(&drafted, "/draft-card/");
+    assert_eq!(drafts.len(), 1, "one draft card: {drafted}");
+    assert!(
+        !drafted.contains("14:25"),
+        "the reply repeats nothing of the draft: {drafted}"
+    );
+    let (s, v) = card("draft-card", &drafts[0], "state", json!({}));
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        v["html"].as_str().unwrap().contains("clinic@example.org"),
+        "the card reads ana's draft: {v}"
+    );
+    let digest = v["digest"].as_str().unwrap().to_string();
+    assert_eq!(sent(), before, "nothing is sent by drafting");
+    let send = json!({"action": "send", "digest": digest});
+    let (s, v) = card("draft-card", &drafts[0], "act", send.clone());
+    assert_eq!((s, v["message"].as_str()), (200, Some("Sent.")), "{v}");
+    assert_eq!(sent(), before + 1, "one message sent");
+    let (s, _) = card("draft-card", &drafts[0], "act", send);
+    assert_eq!(s, 409, "Send works once");
+    assert_eq!(sent(), before + 1);
+    let (page, _) = drafts[0].split_once('#').unwrap();
+    let grant = page.rsplit('/').next().unwrap();
+    assert_eq!(
+        stack.audit_count(&format!(
+            "agent = 'anachat' AND connector = 'mail' AND method = 'send' AND outcome = 'allowed' AND reason = 'approval {grant} approved'"
+        )),
+        1,
+        "the approved mail.send row, once"
+    );
+    assert_eq!(
+        stack.audit_count("audit::text LIKE '%14:25%' OR audit::text LIKE '%Thursday visit%'"),
+        0,
+        "no subject or body in the audit log"
+    );
+
     stack.sesh_ok(&["google", "disconnect", "ana"]);
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
     assert!(out.contains("Google isn't connected"), "FR-007: {out}");
