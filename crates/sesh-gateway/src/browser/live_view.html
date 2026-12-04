@@ -21,7 +21,7 @@
   <div id="box"><img id="frame" alt="The agent's browser, live"></div>
   <div class="row"><button id="open">Open</button><span class="exp">Open it to watch closely or take over.</span></div>
 </div>
-<script>
+<script nonce="{nonce}">
 (() => {
   const secret = location.hash.slice(1);
   const img = document.getElementById('frame'), state = document.getElementById('state'), dot = document.getElementById('dot');
