@@ -571,3 +571,65 @@ pub static CORE_PURPOSES: &[&Purpose] = &[
     &EMBED,
     &RERANK,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel() -> Channel {
+        Channel::new(
+            &sesh_core::ChannelSettings {
+                router_url: "http://127.0.0.1:9".into(),
+                aliases: vec!["sesh-vision".into(), "sesh-embed".into()],
+                context: [
+                    ("sesh-vision".to_string(), 60),
+                    ("sesh-embed".to_string(), 10),
+                ]
+                .into(),
+                ..Default::default()
+            },
+            Some("sk-gateway".into()),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_text_that_cant_fit_its_model_is_refused_before_it_is_sent() {
+        // L-MDL-012, L-MDL-013 (the seam's half)
+        let ch = channel();
+        let long = "x".repeat(200);
+        let r = ch
+            .send(
+                &CHECK_TEXT,
+                "ana",
+                &Content::Text {
+                    text: &long,
+                    images: &[],
+                },
+                async {},
+            )
+            .await;
+        assert_eq!(r, Err(Failure::TooLong));
+        // A text to embed is cut at a character boundary to what the model
+        // takes: the audit row counts what was sent.
+        let texts = ["é".repeat(100)];
+        let (bytes, _) = sizes(
+            &CHECK_EMBED,
+            "ana",
+            &Content::Texts(&texts),
+            ch.limit("sesh-embed"),
+        );
+        assert!(bytes <= 27 && bytes > 0, "{bytes}");
+        // A call for nobody, or for more than one, is refused.
+        let r = ch
+            .send(&CHECK_EMBED, "ana,ben", &Content::Texts(&texts), async {})
+            .await;
+        assert_eq!(r, Err(Failure::Refused("a call is for one person")));
+        // Unconfigured: no call is made.
+        let none = Channel::none();
+        assert!(!none.serves("sesh-embed"));
+        let r = none
+            .send(&CHECK_EMBED, "ana", &Content::Texts(&texts), async {})
+            .await;
+        assert_eq!(r, Err(Failure::NotConfigured));
+    }
+}

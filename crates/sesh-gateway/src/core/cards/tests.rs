@@ -292,7 +292,16 @@ async fn a_cards_state_needs_its_grant_and_shows_only_its_owners_things() {
     w.clock.set(START + 3600);
     let (s, b) = post(&state, json!({"secret": link.secret})).await;
     assert_eq!((s, b), (403, json!({"message": BAD_GRANT})));
-    assert_eq!(w.kernel.grants_sweep().await.unwrap(), 2);
+    // The gateway can't delete a grant; the prune removes those long
+    // expired, by the database's clock.
+    assert!(
+        w.db.admin_try(&format!("SET ROLE {ROLE}; DELETE FROM card_grants"))
+            .await
+            .is_err()
+    );
+    w.db.admin("RESET ROLE; UPDATE card_grants SET expires_at = 0 WHERE owner = 'ben'")
+        .await;
+    assert_eq!(w.kernel.grants_sweep().await.unwrap(), 1);
     // A draw is audited as the person's read, with no content.
     let rows = w.db.audit_rows().await;
     let drawn: Vec<&Value> = rows

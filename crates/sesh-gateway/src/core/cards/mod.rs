@@ -505,19 +505,13 @@ impl Kernel {
         .await
     }
 
-    /// Deletes grants past their time, across owners: housekeeping.
-    pub async fn grants_sweep(&self) -> Result<u64, data::Error> {
-        let mut conn = self.pool.conn().await?;
-        let tx = conn.begin(Scope::all_owners()).await?;
-        let n = tx
-            .rows()
-            .execute(
-                "DELETE FROM card_grants WHERE expires_at <= $1",
-                &[&self.now()],
-            )
-            .await?;
-        tx.commit().await?;
-        Ok(n)
+    /// Removes grants expired a day ago, across owners: housekeeping,
+    /// through the one function that may (the gateway can't delete one).
+    pub async fn grants_sweep(&self) -> Result<i64, data::Error> {
+        let mut c = self.pool.conn().await?;
+        Ok(c.query_one_core("SELECT card_grants_prune() AS n", &[])
+            .await?
+            .get("n"))
     }
 }
 

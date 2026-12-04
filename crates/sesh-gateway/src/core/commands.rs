@@ -10,6 +10,8 @@
 //!   against the users file): audited before a change and after.
 //! - `GET /admin/supervisor`: the supervisor's report, for `sesh doctor`.
 //! - `GET /admin/model/check`: the model channel's self-checks.
+//! - `GET /admin/secret-store`: whether the gateway can sign in to the
+//!   secret store, with a reason when it can't (never a value).
 //!
 //! Every route needs the admin token; an agent's token in its place is
 //! refused and audited against that agent.
@@ -38,6 +40,7 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/commands/{feature}/{action}", post(run))
         .route("/admin/supervisor", get(report))
         .route("/admin/model/check", get(model_check))
+        .route("/admin/secret-store", get(secret_store))
         .with_state(Arc::new(admin))
 }
 
@@ -173,6 +176,17 @@ async fn report(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
         })).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+/// `GET /admin/secret-store`: whether the gateway can sign in (L-OPS-014).
+async fn secret_store(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
+    if let Err(r) = a.kernel.admin(bearer(&h)).await {
+        return refused(r);
+    }
+    match a.kernel.seams.secrets.check().await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(why) => Json(json!({"ok": false, "reason": why})).into_response(),
+    }
 }
 
 /// `GET /admin/model/check`: the channel's self-checks (L-OPS-015).
@@ -323,7 +337,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_supervisors_report_and_the_model_check_are_admin_routes() {
-        // L-OPS-015 (the route), the supervisor's report for `sesh doctor`
+        // L-OPS-014, L-OPS-015 (the routes), the supervisor's report for
+        // `sesh doctor`
         let w = world(REG, |_| {}).await;
         let sup = Arc::new(Supervisor::new(w.kernel.clone(), Duration::from_millis(10)));
         sup.every("tick", Duration::from_secs(3600), || Box::pin(async {}));
@@ -336,6 +351,17 @@ mod tests {
             json!([{"name": "tick", "state": "running", "restarts": 0, "last_end": null}])
         );
         assert_eq!(b["stuck"], json!([]));
+        // The secret store: whether the gateway can sign in.
+        let (_, b) = get(&format!("{base}/admin/secret-store"), ADMIN).await;
+        assert_eq!(b, json!({"ok": true}));
+        w.store
+            .down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let (_, b) = get(&format!("{base}/admin/secret-store"), ADMIN).await;
+        assert_eq!(
+            b,
+            json!({"ok": false, "reason": "credential store unavailable"})
+        );
         let (s, b) = get(&format!("{base}/admin/model/check"), ADMIN).await;
         assert_eq!(s, 200);
         assert_eq!(b["checks"].as_array().unwrap().len(), 3);

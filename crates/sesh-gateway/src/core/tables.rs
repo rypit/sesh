@@ -14,7 +14,9 @@
 //! - `deferred` (contract §10) holds a feature's deferred work by kind and
 //!   id, never content, under the owner policy.
 //! - `card_grants` (contract §8) holds the grants that open cards: whose,
-//!   which card, what it is about, and the hash of its secret only.
+//!   which card, what it is about, and the hash of its secret only. The
+//!   gateway can't delete one; `card_grants_prune()` removes those
+//!   expired a day ago.
 //! - `file_refs` (contract §9) holds file references: whose, which agent's,
 //!   which feature's key, and the file's name, type and size; never bytes.
 //! - `index_items` and `index_passages` hold the index. The vector column
@@ -62,7 +64,11 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE deferred"),
         Rights {
             on: "TABLE card_grants",
-            rights: "SELECT, INSERT, UPDATE (used_at), DELETE",
+            rights: "SELECT, INSERT, UPDATE (used_at)",
+        },
+        Rights {
+            on: "FUNCTION card_grants_prune()",
+            rights: "EXECUTE",
         },
         Rights {
             on: "TABLE file_refs",
@@ -233,6 +239,21 @@ CREATE TABLE card_grants (
 );
 CREATE INDEX card_grants_expires ON card_grants (expires_at);
 REVOKE ALL ON card_grants FROM PUBLIC;
+
+-- The gateway may not delete a grant (L-AUD-014: forms keep no DELETE);
+-- this removes those expired a day ago, by the database's clock.
+CREATE FUNCTION card_grants_prune() RETURNS bigint
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  n bigint;
+BEGIN
+  DELETE FROM public.card_grants
+    WHERE expires_at < extract(epoch FROM now())::bigint - 86400;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$$;
+REVOKE ALL ON FUNCTION card_grants_prune() FROM PUBLIC;
 
 CREATE TABLE file_refs (
   id         text PRIMARY KEY,

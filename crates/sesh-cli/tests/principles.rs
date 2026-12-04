@@ -27,6 +27,11 @@ fn sources(krate: &str) -> Sources {
                 let text = std::fs::read_to_string(&p).unwrap();
                 let code = text.split("#[cfg(test)]").next().unwrap().to_string();
                 let name = p.strip_prefix(root).unwrap().display().to_string();
+                // A file of tests alone (`tests.rs`, the core's test
+                // harness) is test code throughout.
+                if name.ends_with("tests.rs") || name.starts_with("core/testing/") {
+                    continue;
+                }
                 out.push((name, code));
             }
         }
@@ -93,7 +98,8 @@ const COMPONENTS: &[Component] = &[
             "/api/v1/identities",
             "/api/v2/organizations",
         ],
-        gateway: &["secrets.rs"],
+        // The core's seam (specs/037), beside the old one until it goes.
+        gateway: &["secrets.rs", "core/seams/secrets.rs"],
         cli: &["infisical.rs"],
     },
     Component {
@@ -120,7 +126,8 @@ const COMPONENTS: &[Component] = &[
             "/v1/rerank",
             "X-Sesh-Purpose",
         ],
-        gateway: &["model.rs", "main.rs"],
+        // The core's seam (specs/037), beside the old one until it goes.
+        gateway: &["model.rs", "main.rs", "core/seams/model.rs"],
         cli: &[],
     },
     Component {
@@ -213,6 +220,11 @@ const CLIENT_MODULES: &[&str] = &[
     "webui_chats.rs",
     "model.rs",
     "main.rs",
+    // The core's seams, and a feature's way out to the services it
+    // declares (specs/037: `cx.outside`).
+    "core/seams/secrets.rs",
+    "core/seams/model.rs",
+    "core/outside.rs",
 ];
 
 fn stray_clients(srcs: &Sources) -> Vec<String> {
