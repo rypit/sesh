@@ -3,8 +3,7 @@
 //! core does for a feature it learns from here; no other table lists
 //! features.
 //!
-//! [`CardDecl`], [`Kind`] and [`FileSource`] are stubs that later phases
-//! fill in (T013, T015); [`Hooks`] holds only housekeeping until T012.
+//! [`Hooks`] holds only housekeeping until the relay's hooks (T012).
 
 use super::cx::{Cx, Outcome, Refusal};
 use super::policy::ScopeField;
@@ -14,9 +13,14 @@ use sesh_core::FieldKind;
 
 /// Fixed text: a `&'static str`, or a fixed template with typed slots
 /// (ADR 0041). Every word a person or an agent reads that a feature
-/// supplies is `Words`. (It lives in the card model until that moves
-/// into the core.)
-pub use crate::pages::card::words::Words;
+/// supplies is `Words`.
+pub use crate::core::cards::model::words::Words;
+
+pub use super::cards::model::icon::Icon;
+pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Texts};
+pub use super::files::FileSource;
+pub use super::index::Kind;
+pub use super::seams::model::Purpose;
 
 /// One feature: one folder, one declaration.
 pub struct Feature {
@@ -29,12 +33,17 @@ pub struct Feature {
     pub hooks: Hooks,
     /// Its tables: numbered SQL steps and the owner-scoped tables.
     pub schema: Schema,
-    /// Each outside service it reaches, through its own seam.
+    /// Each outside service it reaches, through its own seam: the only
+    /// hosts `cx.outside` reaches for it.
     pub outside: &'static [Outside],
-    /// The credentials it needs, by name (`[A-Z][A-Z0-9_]*`).
-    pub credentials: &'static [&'static str],
-    /// What it puts in the index.
+    /// The credentials it needs: the only ones `cx.secrets` reads for it.
+    pub credentials: &'static [Credential],
+    /// Its purposes on the model channel: the only ones `cx.model` runs.
+    pub purposes: &'static [&'static Purpose],
+    /// The kinds it puts in the index: the only ones `cx.index` writes.
     pub searchable: &'static [Kind],
+    /// Which kinds `cx.index.search` reads for it.
+    pub searches: Searches,
     /// The files it can provide (contract §9).
     pub files: Option<&'static dyn FileSource>,
     /// Its kinds of deferred work (contract §10).
@@ -214,16 +223,62 @@ pub struct SchemaStep {
 }
 
 /// An outside service a feature reaches, through the one module that is
-/// its seam (constitution VIII): `"miniflux"`.
+/// its seam (constitution VIII): `"miniflux"`. The handle reaches only
+/// its hosts, and reads its replies under `reply_max`.
 #[derive(Clone, Copy, Debug)]
 pub struct Outside {
     pub component: &'static str,
+    pub hosts: Hosts,
+    /// The most of one reply read; a larger one is refused, never cut.
+    pub reply_max: usize,
+    /// A request's whole time.
+    pub secs: u64,
 }
 
-/// A card a feature declares (contract §8). Stub until T013.
-pub struct CardDecl {
-    pub id: &'static str,
-    pub label: Words,
+/// Which hosts an outside service is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hosts {
+    /// Exactly these host names (an adopted service on its network).
+    Named(&'static [&'static str]),
+    /// Any host on the public internet: every address it resolves to
+    /// must be public (`outside::public`); none on the home network.
+    Public,
+}
+
+/// A credential a feature declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Credential {
+    /// `TOKEN`: `[A-Z][A-Z0-9_]*`.
+    pub name: &'static str,
+    pub whose: Whose,
+    pub kind: CredentialKind,
+}
+
+/// Whose a credential is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// Each person's own: a card may ask the person for it.
+    Person,
+    /// The install's, which the operator sets: no card sets one (L-SEC-042).
+    Install,
+}
+
+/// What a credential holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialKind {
+    /// One value: a key or a token.
+    Key,
+    /// A site's login (user name, password, a code's seed), one per host.
+    SiteLogin,
+}
+
+/// Which kinds of the index a feature's search reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Searches {
+    /// Only the kinds it declares.
+    Own,
+    /// Every registered kind (a `library`-style feature).
+    Every,
 }
 
 /// The hooks a feature attaches to (contract §12). Only housekeeping so
@@ -265,15 +320,6 @@ pub struct Deferred {
 pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Result<(), Refusal>>;
 
 pub use super::runs::source::RunSource;
-
-/// A kind of thing a feature puts in the index. Stub until T015.
-#[derive(Clone, Copy, Debug)]
-pub struct Kind {
-    pub id: &'static str,
-}
-
-/// The files a feature can provide (contract §9). Stub until T015.
-pub trait FileSource: Sync {}
 
 /// What `sesh-gateway schema` prints: the core's own schema, then every
 /// feature's, in `registry` order: steps, owner-scoped tables, grants.
@@ -368,7 +414,9 @@ mod tests {
         },
         outside: &[],
         credentials: &[],
+        purposes: &[],
         searchable: &[],
+        searches: Searches::Own,
         files: None,
         deferred: &[],
         runs: None,
@@ -410,7 +458,17 @@ mod tests {
         assert_eq!(all["features"], json!([]));
         assert_eq!(
             all["core"]["owner_tables"],
-            json!(["asks", "standing_rules", "runs", "run_entries", "deferred"])
+            json!([
+                "asks",
+                "standing_rules",
+                "runs",
+                "run_entries",
+                "deferred",
+                "card_grants",
+                "file_refs",
+                "index_items",
+                "index_passages"
+            ])
         );
     }
 }

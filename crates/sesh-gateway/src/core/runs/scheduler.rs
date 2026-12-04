@@ -26,7 +26,6 @@ use crate::core::audit::{Entry as Row, Outcome as Logged, Who};
 use crate::core::cx::{Actor, AgentId, Cx, Owner, RunId};
 use crate::core::data::{self, Scope};
 use crate::core::declare::{Feature, Words};
-use crate::core::deferred::Later;
 use crate::core::kernel::Kernel;
 use futures_util::future::{BoxFuture, join_all};
 use serde_json::json;
@@ -200,12 +199,7 @@ impl Scheduler {
         };
         let added = Arc::new(AtomicBool::new(false));
         let r = {
-            let mut cx = Cx {
-                owner,
-                actor: &actor,
-                rows: tx.rows(),
-                later: Later::new(tx.rows(), f, k.now(), added),
-            };
+            let mut cx = Cx::new(k, f, owner, &actor, tx.rows(), k.now(), added);
             call(&mut cx).await
         };
         match r {

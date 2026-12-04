@@ -17,8 +17,10 @@ use crate::core::cx::RunId;
 use crate::core::declare::Feature;
 use crate::core::directory::Fixed;
 use crate::core::effects::{Notification, Notifier, NotifyAsks, NotifyDown};
-use crate::core::kernel::{Authorised, Clock, Kernel, Settings};
+use crate::core::kernel::{Authorised, Clock, Kernel, Seams, Settings};
+use crate::core::seams::model::Channel;
 use crate::core::tables;
+use crate::core::testing::fakes::{FakeRouter, FakeStore};
 use futures_util::future::BoxFuture;
 use sesh_core::{Agent, AgentsFile, User, UsersFile, token_hash};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,6 +87,11 @@ pub(crate) struct World {
     pub dir: Arc<Fixed>,
     pub channel: Arc<Recorder>,
     pub clock: Clock,
+    /// The secret store, faked.
+    pub store: Arc<FakeStore>,
+    /// The model router, faked: it serves the aliases the world was
+    /// given, with the gateway's key.
+    pub router: Arc<FakeRouter>,
 }
 
 /// The id of agent `name`'s chat run `n`.
@@ -127,6 +134,15 @@ pub(crate) async fn world(
     registry: &'static [&'static Feature],
     tune: impl FnOnce(&mut Settings),
 ) -> World {
+    world_serving(registry, tune, &[]).await
+}
+
+/// As [`world`], with a model router that serves `aliases`.
+pub(crate) async fn world_serving(
+    registry: &'static [&'static Feature],
+    tune: impl FnOnce(&mut Settings),
+    aliases: &[&str],
+) -> World {
     let mut schemas = vec![&tables::SCHEMA];
     schemas.extend(registry.iter().map(|f| &f.schema));
     let db = with_schemas(&schemas).await;
@@ -151,16 +167,32 @@ pub(crate) async fn world(
         ..Settings::default()
     };
     tune(&mut settings);
-    let kernel = Arc::new(Kernel::new(
-        db.pool.clone(),
-        Audit::new(db.audit.clone()),
-        dir.clone(),
-        registry,
-        Arc::new(NotifyAsks::new(channel.clone())),
-        channel.clone(),
-        settings,
-        clock.clone(),
-    ));
+    let store = Arc::new(FakeStore::default());
+    let (url, router) = FakeRouter::start().await;
+    let model = Channel::new(
+        &sesh_core::ChannelSettings {
+            router_url: url,
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            ..Default::default()
+        },
+        Some("sk-gateway".into()),
+    );
+    let kernel = Arc::new(
+        Kernel::new(
+            db.pool.clone(),
+            Audit::new(db.audit.clone()),
+            dir.clone(),
+            registry,
+            Arc::new(NotifyAsks::new(channel.clone())),
+            channel.clone(),
+            settings,
+            clock.clone(),
+        )
+        .with_seams(Seams {
+            secrets: store.clone(),
+            model: Arc::new(model),
+        }),
+    );
     // Each agent's chat runs, in progress.
     db.admin(&format!(
         "INSERT INTO runs (id, owner, agent, started_by, source_kind, source, chat, state, \
@@ -178,6 +210,8 @@ pub(crate) async fn world(
         dir,
         channel,
         clock,
+        store,
+        router,
     }
 }
 

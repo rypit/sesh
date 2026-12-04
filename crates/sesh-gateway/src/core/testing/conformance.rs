@@ -17,17 +17,37 @@
 //! - every word it supplies is `Words` (the type makes it so) and none is
 //!   empty; they are printed, feature by feature, for review;
 //! - no read is offered in a chat's run only: a read never refuses for
-//!   where it is made (d20).
+//!   where it is made (d20);
+//! - its cards (T013): each button names an action of its own feature,
+//!   one that can't be undone is drawn with the two-tap confirm, every
+//!   drawn button is a declared one, every card has fixtures, and every
+//!   fixture and every card drawn from the person's rows passes the card
+//!   check with hostile text in every outside place; an ask's card for
+//!   every action that asks draws safely too;
+//! - its credentials, kinds and purposes are well named and unique, and no
+//!   install's credential is one a card could set; no secret value
+//!   planted in the store reaches a result, the audit log or a
+//!   notification;
+//! - nothing it does names a planted value in a notification;
+//! - every command is offered on the admin surface (`Kernel::commands`)
+//!   and audited as the operator's.
 //!
 //! The walk returns the problems it found; the tests below run it on the
 //! test feature, on `REGISTRY`, and on a feature built to fail.
 
 use super::ROLE;
 use super::world::{World, world};
+use crate::core::cards::model::{Style, hostile_texts, render};
+use crate::core::cards::{CORE, Texts};
+use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
+use crate::core::cx::{AgentId, Owner};
 use crate::core::declare::{Action, Ask, Does, Feature, Schema, ToolIn, Words};
+use crate::core::declare::{CredentialKind, Whose};
+use crate::core::effects::DeliveryKind;
 use crate::core::input;
 use crate::core::kernel::{Answer, Authorised, Refused};
+use crate::core::seams::model::CORE_PURPOSES;
 use crate::core::tables;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -60,8 +80,21 @@ async fn actor(w: &World, surface: &str, owner: &str) -> Authorised {
 }
 
 /// Arguments for `schema` with every string set to `mark` (a URL's path
-/// holds it), every number its minimum, every flag false.
+/// holds it), every number its minimum, every flag false. A field the
+/// audit log keeps as it is (an id, a site: `audit::VERBATIM`) gets a
+/// plain value instead: what such a field holds is the walk's other check
+/// (no argument holding words has such a name, L-CNT-004).
 fn sample(schema: &Value, field: &str, mark: &str) -> Value {
+    if schema.get("type").and_then(Value::as_str) == Some("string")
+        && crate::core::audit::VERBATIM.contains(&field)
+        && schema.get("enum").is_none()
+    {
+        return json!(if field == "site" {
+            "probe.example"
+        } else {
+            "x1"
+        });
+    }
     if let Some(first) = schema
         .get("enum")
         .and_then(Value::as_array)
@@ -181,17 +214,48 @@ fn declared(rights: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Calls `f.a` as `who`; an agent's call that asks is answered yes.
+/// One walk's record: what every call returned, for the scans for
+/// planted values, and the problems found inside `call`.
+#[derive(Default)]
+struct Walk {
+    seen: std::sync::Mutex<Vec<String>>,
+    found: std::sync::Mutex<Vec<String>>,
+}
+
+/// Calls `f.a` as `who`; an agent's call that asks has its card drawn and
+/// checked, then is answered yes.
 async fn call(
     w: &World,
+    walk: &Walk,
     who: &Authorised,
     f: &Feature,
     a: &Action,
     args: Value,
 ) -> Result<Outcome, Refused> {
-    let o = w.kernel.act(who, f.id, a.id, args).await?;
+    let o = w.kernel.act(who, f.id, a.id, args).await;
+    walk.seen
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(match &o {
+            Ok(o) => format!("{} {:?} {:?} {:?}", o.result, o.effects, o.told, o.notices),
+            Err(e) => e.message.clone(),
+        });
+    let o = o?;
     if o.result["asked"] == true {
         let id = o.result["ask"].as_str().unwrap_or_default().to_string();
+        let owner = Owner(
+            w.db.admin_rows(&format!("SELECT owner FROM asks WHERE id = '{id}'"))
+                .await
+                .first()
+                .map(|r| r.get::<_, String>(0))
+                .unwrap_or_default(),
+        );
+        if let Err(p) = draws_safely(w, &owner, CORE, "ask", Some(&id)).await {
+            walk.found
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(format!("{}.{}: its ask's card: {p}", f.id, a.id));
+        }
         let secret = w.channel.secret(&id);
         w.kernel
             .answer(&id, &secret, Answer::Yes)
@@ -204,10 +268,178 @@ async fn call(
     Ok(o)
 }
 
+/// Draws `owner`'s card `feature/card` through a grant, and checks it:
+/// the card check passes, and every button it shows is one it declares.
+async fn draws_safely(
+    w: &World,
+    owner: &Owner,
+    feature: &str,
+    card: &str,
+    about: Option<&str>,
+) -> Result<(), String> {
+    let link = w
+        .kernel
+        .grant_card(owner, feature, card, about, None, 600, false)
+        .await
+        .map_err(|e| format!("no grant: {e}"))?;
+    let grant = link.path.rsplit('/').next().unwrap_or_default().to_string();
+    let o = w
+        .kernel
+        .open_card(feature, card, &grant, &link.secret)
+        .await
+        .map_err(|e| format!("not opened: {}", e.message))?;
+    let c = match w.kernel.draw_card(&o).await {
+        Ok(c) => c,
+        // A card about one thing that isn't there draws nothing.
+        Err(e) if e.status == 404 => return Ok(()),
+        Err(e) => return Err(format!("not drawn: {}", e.message)),
+    };
+    render::check(&render::card(&c))?;
+    if let Some((_, decl)) = w.kernel.card_decl(feature, card) {
+        buttons_declared(decl, &c)?;
+    }
+    Ok(())
+}
+
+/// Every button a drawn card shows is a declared one, and one that can't
+/// be undone asks twice.
+fn buttons_declared(
+    decl: &crate::core::cards::CardDecl,
+    c: &crate::core::cards::model::Card,
+) -> Result<(), String> {
+    for a in c.actions() {
+        let Some(b) = decl.buttons.iter().find(|b| b.verb == a.verb) else {
+            return Err(format!("draws a button `{}` it doesn't declare", a.verb));
+        };
+        if b.confirm && !matches!(a.style, Style::Danger { .. }) {
+            return Err(format!(
+                "draws `{}`, which can't be undone, without the two-tap confirm",
+                a.verb
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a feature's declaration must say of its cards, credentials, kinds
+/// and purposes, whatever it does.
+fn declarations(registry: &[&Feature]) -> Vec<String> {
+    let mut problems = vec![];
+    let mut kinds = std::collections::BTreeSet::new();
+    let mut purposes = std::collections::BTreeSet::new();
+    for f in registry {
+        if f.id == CORE {
+            problems.push(format!("{}: a feature may not be called `core`", f.id));
+        }
+        let mut cards = std::collections::BTreeSet::new();
+        for c in f.cards {
+            if !cards.insert(c.id) || c.id.is_empty() || c.id.contains('/') {
+                problems.push(format!("{}: card `{}` is named twice or badly", f.id, c.id));
+            }
+            if c.lifetime.0 <= 0 {
+                problems.push(format!("{}: card {} has no lifetime", f.id, c.id));
+            }
+            let mut verbs = std::collections::BTreeSet::new();
+            for b in c.buttons {
+                if !verbs.insert(b.verb) {
+                    problems.push(format!("{}: card {}: button {} twice", f.id, c.id, b.verb));
+                }
+                if !f.actions.iter().any(|a| a.id == b.action) {
+                    problems.push(format!(
+                        "{}: card {}: button {} names an action it doesn't declare",
+                        f.id, c.id, b.verb
+                    ));
+                }
+            }
+            let plain = (c.fixtures)(&Texts::Plain);
+            if plain.is_empty() {
+                problems.push(format!("{}: card {} has no fixtures", f.id, c.id));
+            }
+            for fx in plain {
+                let html = render::card(&fx.card);
+                if let Err(e) = render::check(&html).and_then(|_| buttons_declared(c, &fx.card)) {
+                    problems.push(format!("{}: card {}'s fixture: {e}", f.id, c.id));
+                }
+            }
+            for h in hostile_texts() {
+                for fx in (c.fixtures)(&Texts::Hostile(&h)) {
+                    let html = render::card(&fx.card);
+                    let unsafe_ = render::check(&html).err().or_else(|| {
+                        (h.contains('<') && html.contains(h.as_str()))
+                            .then(|| "outside text drawn as markup".to_string())
+                    });
+                    if let Some(e) = unsafe_ {
+                        problems.push(format!("{}: card {} with hostile text: {e}", f.id, c.id));
+                    }
+                }
+            }
+        }
+        for c in f.credentials {
+            if !valid_name(c.name) {
+                problems.push(format!("{}: credential {} is badly named", f.id, c.name));
+            }
+            if c.whose == Whose::Install && c.kind == CredentialKind::SiteLogin {
+                problems.push(format!(
+                    "{}: credential {} is the install's but a site login, which a card sets",
+                    f.id, c.name
+                ));
+            }
+        }
+        for k in f.searchable {
+            let ok = !k.id.is_empty() && k.id.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+            if !ok || !kinds.insert(k.id) {
+                problems.push(format!(
+                    "{}: index kind {} is badly named or taken",
+                    f.id, k.id
+                ));
+            }
+        }
+        for p in f.purposes {
+            if !purposes.insert(p.name)
+                || CORE_PURPOSES.iter().any(|c| c.name == p.name)
+                || !p.alias.starts_with("sesh-")
+                || p.max_content_bytes == 0
+                || p.secs == 0
+            {
+                problems.push(format!(
+                    "{}: purpose {} is badly made or taken",
+                    f.id, p.name
+                ));
+            }
+        }
+    }
+    problems
+}
+
+/// Every value the walk plants in the secret store, for each feature's
+/// credentials, for both people.
+fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
+    let mut planted = vec![];
+    for f in registry {
+        for c in f.credentials {
+            for owner in ["ana", "ben"] {
+                let mark = format!("secretmark{}", sesh_core::util::random_hex(6).unwrap());
+                let host = (c.kind == CredentialKind::SiteLogin).then_some("probe.example");
+                let value = match c.kind {
+                    CredentialKind::Key => mark.clone(),
+                    CredentialKind::SiteLogin => {
+                        json!({"username": mark, "password": mark}).to_string()
+                    }
+                };
+                w.store.set(&store_key(f.id, c, owner, host), &value);
+                planted.push(mark);
+            }
+        }
+    }
+    planted
+}
+
 /// The walk: every problem found in `registry`'s features.
 pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> {
-    let mut problems = vec![];
+    let mut problems = declarations(registry);
     let w = world(registry, |_| {}).await;
+    let secrets = plant_secrets(&w, registry);
+    let walk = Walk::default();
 
     // The tables, the core's and each feature's.
     let schemas: Vec<(&str, &Schema)> = std::iter::once(("core", &tables::SCHEMA))
@@ -273,6 +505,24 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                     }
                 }
             }
+            // An argument the audit log keeps as it is must be an id's
+            // size: words can't hide under such a name (L-CNT-004).
+            if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+                for (k, p) in props {
+                    let short = p.get("enum").is_some()
+                        || p.get("maxLength")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|m| m <= 200);
+                    if crate::core::audit::VERBATIM.contains(&k.as_str())
+                        && p.get("type").and_then(Value::as_str) == Some("string")
+                        && !short
+                    {
+                        problems.push(format!(
+                            "{name}: `{k}` is kept in the audit log as it is, but may hold words"
+                        ));
+                    }
+                }
+            }
             if input::validate(&schema, &json!({"owner": "ben"})).is_ok() {
                 problems.push(format!("{name}: an `owner` argument is accepted"));
             }
@@ -303,7 +553,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                     continue;
                 }
                 let who = actor(&w, s, "ana").await;
-                if let Err(e) = call(&w, &who, f, a, args).await {
+                if let Err(e) = call(&w, &walk, &who, f, a, args).await {
                     eprintln!(
                         "{}.{} as ana on {s}: {} {}",
                         f.id, a.id, e.status, e.message
@@ -328,7 +578,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                 let who = actor(&w, s, "ben").await;
                 let read = matches!(a.does, Does::Read);
                 let args = sample(schema, "", if read { &ben_mark } else { &ana_mark });
-                if let Ok(o) = call(&w, &who, f, a, args).await
+                if let Ok(o) = call(&w, &walk, &who, f, a, args).await
                     && read
                     && format!("{} {:?}", o.result, o.effects).contains(&ana_mark)
                 {
@@ -371,7 +621,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             for s in surfaces(a) {
                 let who = actor(&w, s, "ana").await;
                 let args = sample(schema, "", &format!("{ana_mark}x"));
-                if call(&w, &who, f, a, args).await.is_ok() {
+                if call(&w, &walk, &who, f, a, args).await.is_ok() {
                     problems.push(format!(
                         "{}.{} on {s}: it succeeded with the audit log refusing writes",
                         f.id, a.id
@@ -412,7 +662,8 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                             && r["outcome"] == outcome
                     })
                 };
-                if !(of("attempted") && of("allowed")) {
+                let done = of("allowed") || of("refused") || of("failed");
+                if !(of("attempted") && done) {
                     problems.push(format!(
                         "{}.{} on {s}: no intent and outcome rows",
                         f.id, a.id
@@ -431,6 +682,97 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                 ));
             }
         }
+        // Every read offered as a command is audited as the operator's.
+        for a in f.actions.iter().filter(|a| a.surfaces.command.is_some()) {
+            if !rows
+                .iter()
+                .any(|r| r["feature"] == f.id && r["action"] == a.id && r["actor"] == "operator")
+            {
+                problems.push(format!("{}.{}: no row of the operator's", f.id, a.id));
+            }
+        }
+        // The admin surface offers exactly its commands.
+        let offered = w.kernel.commands();
+        let listed: Vec<String> = offered["features"]
+            .as_array()
+            .and_then(|fs| fs.iter().find(|x| x["id"] == f.id))
+            .and_then(|x| x["actions"].as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["id"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let want: Vec<String> = f
+            .actions
+            .iter()
+            .filter(|a| a.surfaces.command.is_some())
+            .map(|a| a.id.to_string())
+            .collect();
+        if listed != want {
+            problems.push(format!(
+                "{}: commands offered {listed:?}, declared {want:?}",
+                f.id
+            ));
+        }
+
+        // Hostile text in every argument ana's agent sends, then every
+        // card drawn from her rows: nothing outside becomes markup.
+        for h in hostile_texts().into_iter().take(3) {
+            for a in f.actions.iter().filter(|a| a.surfaces.tool.is_some()) {
+                let Some(schema) = inputs.get(a.id) else {
+                    continue;
+                };
+                let args = sample(schema, "", &h);
+                let _ = call(&w, &walk, &w.agent("a1", 1), f, a, args).await;
+            }
+        }
+        for c in f.cards {
+            if let Err(e) = draws_safely(&w, &Owner("ana".into()), f.id, c.id, None).await {
+                problems.push(format!(
+                    "{}: card {} drawn with hostile text: {e}",
+                    f.id, c.id
+                ));
+            }
+        }
+        // A delivered card's address is a card's.
+        for d in w
+            .kernel
+            .deliveries(&Owner("ana".into()), crate::core::cx::RunId(1))
+            .await
+        {
+            if matches!(d.kind, DeliveryKind::Show | DeliveryKind::Note)
+                && d.feature == f.id
+                && w.kernel
+                    .card_address(&Owner("ana".into()), Some(&AgentId("a1".into())), &d)
+                    .await
+                    .is_none()
+            {
+                problems.push(format!(
+                    "{}: a delivered card {} has no address",
+                    f.id, d.key
+                ));
+            }
+        }
+    }
+    problems.extend(std::mem::take(
+        &mut *walk.found.lock().unwrap_or_else(|p| p.into_inner()),
+    ));
+    // No planted secret anywhere but the store; no planted value in a
+    // notification.
+    let mut everywhere = std::mem::take(&mut *walk.seen.lock().unwrap_or_else(|p| p.into_inner()));
+    everywhere.push(json!(w.db.audit_rows().await).to_string());
+    let notes = format!("{:?}", w.channel.sent());
+    everywhere.push(notes.clone());
+    for m in &secrets {
+        if everywhere.iter().any(|t| t.contains(m.as_str())) {
+            problems.push(format!(
+                "a secret value reached a result, the audit log or a notification ({m})"
+            ));
+        }
+    }
+    if notes.contains("plantana") || notes.contains("plantben") {
+        problems.push("an argument's value is in a notification".into());
     }
     problems
 }
@@ -464,7 +806,7 @@ mod tests {
                     "INSERT INTO loose_notes (owner, name) VALUES ($1, $2)",
                     &[
                         &cx.owner.as_str(),
-                        &args["name"].as_str().unwrap_or_default(),
+                        &args["note"].as_str().unwrap_or_default(),
                     ],
                 )
                 .await?;
@@ -480,10 +822,40 @@ mod tests {
         })
     }
 
+    fn bad_draw<'a>(
+        _: &'a mut Cx<'_>,
+        _: Option<String>,
+    ) -> BoxFuture<'a, Result<crate::core::cards::model::Card, Refusal>> {
+        use crate::core::cards::model::{Action as Act, Block, Card, Style, Target};
+        Box::pin(async move {
+            let b = |verb| Act {
+                verb,
+                label: Words::new("Press"),
+                style: Style::Main,
+                target: Target::Post {
+                    path: "act",
+                    collect: &[],
+                },
+            };
+            Ok(
+                Card::new(crate::core::declare::Icon::Key, "Bad").with(Block::Buttons {
+                    actions: vec![b("wipe"), b("extra")],
+                    expires: None,
+                }),
+            )
+        })
+    }
+
+    fn no_fixtures(_: &crate::core::cards::Texts) -> Vec<crate::core::cards::Fixture> {
+        vec![]
+    }
+
     /// A feature that breaks the rules: a table with an owner column it
     /// leaves out of the policy (so one owner's read shows another's rows),
     /// an argument named `owner`, an argument whose words the audit log
-    /// keeps verbatim, an empty word, and a read for a chat's run only.
+    /// keeps verbatim, an empty word, a read for a chat's run only, a card
+    /// whose buttons name no action of its own or skip the confirm, with
+    /// no fixtures, and an install's credential a card would set.
     static BROKEN: Feature = Feature {
         id: "broken",
         about: Words::new("Breaks the rules."),
@@ -503,7 +875,7 @@ mod tests {
                 id: "keep",
                 about: Words::new(""),
                 input: Input(
-                    r#"{"type":"object","properties":{"name":{"type":"string"},"owner":{"type":"string"}}}"#,
+                    r#"{"type":"object","properties":{"name":{"type":"string"},"note":{"type":"string","maxLength":100},"owner":{"type":"string"}}}"#,
                 ),
                 does: Does::Change(Change {
                     scope: &[],
@@ -520,7 +892,26 @@ mod tests {
                 run: keep,
             },
         ],
-        cards: &[],
+        cards: &[crate::core::cards::CardDecl {
+            id: "bad",
+            icon: crate::core::declare::Icon::Key,
+            label: Words::new("Bad"),
+            lifetime: crate::core::cards::Lifetime(60),
+            draw: bad_draw,
+            buttons: &[
+                crate::core::cards::Button {
+                    verb: "wipe",
+                    action: "look",
+                    confirm: true,
+                },
+                crate::core::cards::Button {
+                    verb: "ghost",
+                    action: "nope",
+                    confirm: false,
+                },
+            ],
+            fixtures: no_fixtures,
+        }],
         hooks: Hooks::NONE,
         schema: Schema {
             steps: &[SchemaStep {
@@ -534,8 +925,14 @@ mod tests {
             }],
         },
         outside: &[],
-        credentials: &[],
+        credentials: &[crate::core::declare::Credential {
+            name: "LOGIN",
+            whose: Whose::Install,
+            kind: CredentialKind::SiteLogin,
+        }],
+        purposes: &[],
         searchable: &[],
+        searches: crate::core::declare::Searches::Own,
         files: None,
         deferred: &[],
         runs: None,
@@ -550,9 +947,13 @@ mod tests {
             "table loose_notes is not under the owner policy",
             "broken.keep: about is empty",
             "broken.keep: it declares an argument `owner`",
-            "broken.keep: an argument's value is in the audit log",
+            "broken.keep: `name` is kept in the audit log as it is, but may hold words",
             "broken.look on tool: ben's read shows ana's data",
             "broken.look: a read is offered in a chat's run only",
+            "broken: card bad: button ghost names an action it doesn't declare",
+            "broken: card bad has no fixtures",
+            "broken: card bad drawn with hostile text: draws `wipe`, which can't be undone, without the two-tap confirm",
+            "broken: credential LOGIN is the install's but a site login, which a card sets",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

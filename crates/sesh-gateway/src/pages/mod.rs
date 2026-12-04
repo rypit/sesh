@@ -3847,7 +3847,12 @@ See what I remember</button>"
         let (mut found, mut seen) = (vec![], vec![]);
         for (name, code) in crate::limits::tests::sources() {
             let what = writes_markup(&code);
-            if name.starts_with("pages/card/") || what.is_empty() {
+            // The model is the core's; the old kinds' fixtures' gallery
+            // page is beside the old cards until they are ported.
+            if name.starts_with("core/cards/model/")
+                || name.starts_with("pages/card/")
+                || what.is_empty()
+            {
                 continue;
             }
             if NOT_CARDS.iter().any(|(n, _)| *n == name) {
@@ -3864,9 +3869,9 @@ See what I remember</button>"
         // the fixtures hold hostile text only.
         let code = |f: &'static str| f.split("#[cfg(test)]\nmod tests").next().unwrap();
         let tags: Vec<usize> = [
-            include_str!("card/mod.rs"),
-            include_str!("card/render.rs"),
-            include_str!("card/words.rs"),
+            include_str!("../core/cards/model/mod.rs"),
+            include_str!("../core/cards/model/render.rs"),
+            include_str!("../core/cards/model/words.rs"),
         ]
         .map(|f| code(f).matches("<script ").count() + code(f).matches("<script>").count())
         .into();

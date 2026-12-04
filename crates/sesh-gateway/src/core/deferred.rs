@@ -119,10 +119,13 @@ impl Kernel {
     /// Runs every deferred item that is due, kind by kind, at most
     /// `at_most` of a kind at once, until none is due.
     pub async fn run_deferred(&self) -> Ran {
+        // The features' kinds, and the core's own (the index's embedding).
         let kinds: Vec<(&'static Feature, &'static Kind)> = self
             .registry
             .iter()
-            .flat_map(|f| f.deferred.iter().map(move |k| (*f, k)))
+            .copied()
+            .chain(std::iter::once(&super::index::WORK))
+            .flat_map(|f| f.deferred.iter().map(move |k| (f, k)))
             .collect();
         let each = kinds.into_iter().map(|(f, k)| self.run_kind(f, k));
         join_all(each)
@@ -210,12 +213,15 @@ impl Kernel {
             };
             let added = Arc::new(AtomicBool::new(false));
             let r = {
-                let mut cx = Cx {
-                    owner: &owner,
-                    actor: &actor,
-                    rows: tx.rows(),
-                    later: Later::new(tx.rows(), f, self.now(), added.clone()),
-                };
+                let mut cx = Cx::new(
+                    self,
+                    f,
+                    &owner,
+                    &actor,
+                    tx.rows(),
+                    self.now(),
+                    added.clone(),
+                );
                 (k.handler)(&mut cx, c.item.clone()).await
             };
             if r.is_err() {
@@ -335,12 +341,15 @@ impl Kernel {
                 };
                 let added = Arc::new(AtomicBool::new(false));
                 let r = {
-                    let mut cx = Cx {
-                        owner: &owner,
-                        actor: &actor,
-                        rows: tx.rows(),
-                        later: Later::new(tx.rows(), f, self.now(), added.clone()),
-                    };
+                    let mut cx = Cx::new(
+                        self,
+                        f,
+                        &owner,
+                        &actor,
+                        tx.rows(),
+                        self.now(),
+                        added.clone(),
+                    );
                     (h.run)(&mut cx).await
                 };
                 if r.is_err() {
@@ -541,6 +550,9 @@ pub struct Periods {
     pub asks: Duration,
     /// Pruning ended runs.
     pub runs: Duration,
+    /// The index's housekeeping: expired items, and embedding work for
+    /// passages that wait.
+    pub index: Duration,
     /// The audit log's retention.
     pub retention: Duration,
     /// How long audit rows are kept (never under 30 days).
@@ -554,6 +566,7 @@ impl Default for Periods {
             deferred: Duration::from_secs(30),
             asks: Duration::from_secs(60),
             runs: Duration::from_secs(3600),
+            index: Duration::from_secs(300),
             retention: Duration::from_secs(86_400),
             audit_keep_days: 365,
         }
@@ -579,8 +592,9 @@ impl Kernel {
 
 /// Starts every background job of the core under `sup`: the scheduler
 /// (after recovering what a restart cut off), the deferred runner, each
-/// feature's housekeeping timer, the asks' sweep, the runs' pruning and
-/// the audit log's retention.
+/// feature's housekeeping timer, the asks' sweep, the index's
+/// housekeeping, the expired grants' and file references' sweep, the
+/// runs' pruning and the audit log's retention.
 pub async fn start_core_jobs(
     sup: &Supervisor,
     sched: Arc<super::runs::scheduler::Scheduler>,
@@ -648,6 +662,25 @@ pub async fn start_core_jobs(
             let k = k.clone();
             Box::pin(async move {
                 let _ = k.sweep().await;
+            })
+        });
+    }
+    {
+        let k = k.clone();
+        sup.every("index", p.index, move || {
+            let k = k.clone();
+            Box::pin(async move {
+                let _ = k.index_tick().await;
+            })
+        });
+    }
+    {
+        let k = k.clone();
+        sup.every("grants", p.asks, move || {
+            let k = k.clone();
+            Box::pin(async move {
+                let _ = k.grants_sweep().await;
+                let _ = k.files_sweep().await;
             })
         });
     }
@@ -976,6 +1009,8 @@ mod tests {
                 "deferred",
                 "housekeeping:probe",
                 "asks",
+                "index",
+                "grants",
                 "runs",
                 "retention"
             ]

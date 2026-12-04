@@ -246,6 +246,9 @@ impl AskChannel for NotifyAsks {
 #[derive(Default)]
 pub struct Sessions {
     returned: Mutex<HashMap<String, Vec<&'static str>>>,
+    /// The core's other notices for an agent: a credential card provided
+    /// or declined.
+    said: Mutex<HashMap<String, Vec<Words>>>,
 }
 
 impl Sessions {
@@ -258,19 +261,30 @@ impl Sessions {
         }
     }
 
+    /// A notice of the core's for `agent`'s next result.
+    pub fn say(&self, agent: &str, w: Words) {
+        let mut m = self.said.lock().unwrap_or_else(|p| p.into_inner());
+        m.entry(agent.to_string()).or_default().push(w);
+    }
+
     /// The notices for `agent`, once.
     pub fn take(&self, agent: &AgentId) -> Vec<Words> {
         let mut m = self.returned.lock().unwrap_or_else(|p| p.into_inner());
-        m.remove(&agent.0)
+        let mut out: Vec<Words> = m
+            .remove(&agent.0)
             .unwrap_or_default()
             .into_iter()
             .map(|f| {
                 Words::fill(
                     words::TOOK_OVER,
-                    vec![crate::pages::card::words::Slot::Words(Words::new(f))],
+                    vec![crate::core::cards::model::words::Slot::Words(Words::new(f))],
                 )
             })
-            .collect()
+            .collect();
+        drop(m);
+        let mut said = self.said.lock().unwrap_or_else(|p| p.into_inner());
+        out.extend(said.remove(&agent.0).unwrap_or_default());
+        out
     }
 }
 
@@ -281,7 +295,7 @@ use super::cx::{Effect, Outcome};
 use super::data::Scope;
 use super::kernel::Kernel;
 use super::runs::Run;
-use crate::pages::card::words::Slot;
+use crate::core::cards::model::words::Slot;
 
 /// What became of one delivery.
 enum Added {
@@ -309,7 +323,18 @@ impl Kernel {
         };
         for e in std::mem::take(&mut o.effects) {
             let (kind, key, limited) = match &e {
-                Effect::Show(c) => (DeliveryKind::Show, c.card.to_string(), true),
+                Effect::Show(c) => {
+                    // What it is about is an id, or it is about nothing.
+                    let about = c
+                        .about
+                        .as_deref()
+                        .filter(|a| super::deferred::item_id(a) && !a.contains('/'));
+                    let key = match about {
+                        Some(a) => format!("{}/{a}", c.card),
+                        None => c.card.to_string(),
+                    };
+                    (DeliveryKind::Show, key, true)
+                }
                 Effect::Note(n) => (DeliveryKind::Note, n.note.to_string(), true),
                 Effect::Attach(f) => (DeliveryKind::Attach, f.0.clone(), true),
                 Effect::OpenSession(s) => (DeliveryKind::Session, s.0.clone(), true),
@@ -329,8 +354,8 @@ impl Kernel {
                     continue;
                 }
             };
-            if matches!(kind, DeliveryKind::Show | DeliveryKind::Note)
-                && !cards.contains(&key.as_str())
+            let card_of = key.split('/').next().unwrap_or_default();
+            if matches!(kind, DeliveryKind::Show | DeliveryKind::Note) && !cards.contains(&card_of)
             {
                 o.told.push(words::NOT_DECLARED);
                 continue;

@@ -135,3 +135,181 @@ impl Chats for FakeChats {
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+// The secret store and the model router
+
+use crate::core::seams::secrets::{SecretStore, SecretValue, StoreDown};
+use serde_json::{Value, json};
+
+/// The secret store (Infisical, faked): values in memory; can be down.
+#[derive(Default)]
+pub(crate) struct FakeStore {
+    values: Mutex<HashMap<String, String>>,
+    pub down: AtomicBool,
+}
+
+impl FakeStore {
+    /// Every key and value, sorted: what a test reads back.
+    pub fn all(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self
+            .values
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Sets a value, as the operator would.
+    pub fn set(&self, key: &str, value: &str) {
+        self.values
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), value.to_string());
+    }
+}
+
+impl SecretStore for FakeStore {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>> {
+        Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(StoreDown);
+            }
+            Ok(self
+                .values
+                .lock()
+                .unwrap()
+                .get(key)
+                .map(|v| SecretValue::new(v.clone())))
+        })
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(StoreDown);
+            }
+            self.set(key, value.expose());
+            Ok(())
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(StoreDown);
+            }
+            self.values.lock().unwrap().remove(key);
+            Ok(())
+        })
+    }
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                Err("credential store unavailable".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+/// The alias router (LiteLLM, faked): it records what it was sent and
+/// answers chat, embeddings and rerank. Its vectors mean something: one
+/// axis for boats, one for engines, so a question in other words finds
+/// its passage.
+#[derive(Default)]
+pub(crate) struct FakeRouter {
+    pub seen: Mutex<Vec<(String, axum::http::HeaderMap, Value)>>,
+    pub chat: Mutex<Value>,
+    pub status: Mutex<u16>,
+    pub delay_ms: Mutex<u64>,
+    in_flight: std::sync::atomic::AtomicUsize,
+    pub most: std::sync::atomic::AtomicUsize,
+}
+
+/// A fake model's vector for `t`.
+pub(crate) fn fake_vector(t: &str) -> Vec<f64> {
+    let t = t.to_lowercase();
+    let has = |ws: &[&str]| f64::from(u8::from(ws.iter().any(|w| t.contains(w))));
+    vec![
+        has(&["ferry", "boat", "harbour", "quay"]),
+        has(&["oil", "engine", "dipstick", "motor"]),
+        0.05,
+    ]
+}
+
+pub(crate) fn says(text: &str) -> Value {
+    json!({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})
+}
+
+async fn route(
+    axum::extract::State(r): axum::extract::State<std::sync::Arc<FakeRouter>>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> (axum::http::StatusCode, axum::Json<Value>) {
+    let n = r.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+    r.most.fetch_max(n, Ordering::SeqCst);
+    let delay = *r.delay_ms.lock().unwrap();
+    if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    }
+    r.seen
+        .lock()
+        .unwrap()
+        .push((uri.path().to_string(), headers, body.clone()));
+    r.in_flight.fetch_sub(1, Ordering::SeqCst);
+    let status = axum::http::StatusCode::from_u16(*r.status.lock().unwrap()).unwrap();
+    let reply = match uri.path() {
+        "/v1/embeddings" => {
+            let input: Vec<String> = body["input"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({"data": input.iter().map(|t| json!({"embedding": fake_vector(t)})).collect::<Vec<_>>()})
+        }
+        "/v1/rerank" => {
+            // The longest passage first: something a fake can tell.
+            let docs: Vec<String> = body["documents"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({"results": docs.iter().enumerate().map(|(i, d)| json!({
+                "index": i, "relevance_score": d.len() as f64 / 1000.0})).collect::<Vec<_>>()})
+        }
+        _ => r.chat.lock().unwrap().clone(),
+    };
+    (status, axum::Json(reply))
+}
+
+impl FakeRouter {
+    /// A router on a local port: its address, and what it records.
+    pub async fn start() -> (String, std::sync::Arc<FakeRouter>) {
+        let r = std::sync::Arc::new(FakeRouter::default());
+        *r.status.lock().unwrap() = 200;
+        *r.chat.lock().unwrap() = says("red");
+        let app = axum::Router::new()
+            .route("/v1/chat/completions", axum::routing::post(route))
+            .route("/v1/embeddings", axum::routing::post(route))
+            .route("/v1/rerank", axum::routing::post(route))
+            .with_state(r.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        (url, r)
+    }
+}

@@ -160,19 +160,35 @@ impl Time {
     }
 }
 
-/// A host name that passed `browser::sites::valid_site`: lower-case
-/// letters, digits, hyphens and dots, nothing else.
+/// A host name that passed [`valid_host`]: lower-case letters, digits,
+/// hyphens and dots, nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host(String);
 
 impl Host {
     pub fn new(s: &str) -> Option<Self> {
-        crate::browser::sites::valid_site(s).then(|| Host(s.to_string()))
+        valid_host(s).then(|| Host(s.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `s` is a host name as sesh keeps one: dotted labels of
+/// lower-case letters, digits and inner hyphens, at most 253 characters.
+pub fn valid_host(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 253
+        && s.contains('.')
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
 }
 
 /// What fills a template's `{}`.

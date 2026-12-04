@@ -187,7 +187,7 @@ pub(super) fn note_card(name: &str, (added, updated, forgotten): (u64, u64, u64)
                 style: Style::Small,
                 target: Target::Replace {
                     path: "",
-                    kind: CardKind::Memory,
+                    to: CardKind::Memory.prefix(),
                 },
             }],
             expires: None,

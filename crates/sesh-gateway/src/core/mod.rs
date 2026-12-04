@@ -9,16 +9,24 @@
 
 pub mod asks;
 pub mod audit;
+pub mod cards;
+pub mod channel;
+pub mod commands;
+pub mod credentials;
 pub mod cx;
 pub mod data;
 pub mod declare;
 pub mod deferred;
 pub mod directory;
 pub mod effects;
+pub mod files;
+pub mod index;
 pub mod input;
 pub mod kernel;
+pub mod outside;
 pub mod policy;
 pub mod runs;
+pub mod seams;
 pub mod tables;
 #[cfg(test)]
 pub(crate) mod testing;

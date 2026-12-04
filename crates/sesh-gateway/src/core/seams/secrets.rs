@@ -1,0 +1,365 @@
+//! Seam: the core's only way to the secret store (Infisical; specs/004
+//! research.md R5; ADR 0043 d9; constitution III). Values pass through
+//! here to a feature's own outside service and nowhere else: never
+//! logged, returned or audited. A value is a [`SecretValue`], which has
+//! no `Display` and whose debug form shows nothing of it.
+
+use crate::core::outside::read_json;
+use futures_util::future::BoxFuture;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+/// The most of a store's reply read (specs/020 R1).
+const REPLY_MAX: usize = 2 << 20;
+
+/// A secret's value. Only [`SecretValue::expose`] reads it, to send it
+/// on to the one service it is for.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    pub fn new(v: String) -> SecretValue {
+        SecretValue(v)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretValue(…)")
+    }
+}
+
+/// The store could not be reached, or refused the gateway. Its words are
+/// fixed: no key, no value, no address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreDown;
+
+/// The secret store, as the core uses it.
+pub trait SecretStore: Send + Sync {
+    /// A value; `None` when it isn't set (or no store is configured).
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>>;
+    /// Creates or replaces a value.
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), StoreDown>>;
+    /// Deletes a value; one that isn't set is not an error.
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreDown>>;
+    /// Whether the gateway can sign in (`sesh doctor`'s check): a reason
+    /// when it can't, never a value.
+    fn check(&self) -> BoxFuture<'_, Result<(), String>>;
+}
+
+/// No store configured: every credential reads as missing, and nothing
+/// can be stored.
+pub struct NoStore;
+
+impl SecretStore for NoStore {
+    fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn put<'a>(&'a self, _: &'a str, _: &'a SecretValue) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async { Err(StoreDown) })
+    }
+    fn delete<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Err("no secret store is configured".into()) })
+    }
+}
+
+/// Infisical, through the gateway's own machine identity (universal
+/// auth), its v4 secrets API.
+pub struct Infisical {
+    url: String,
+    client_id: String,
+    client_secret: SecretValue,
+    project_id: String,
+    environment: String,
+    http: reqwest::Client,
+    token: tokio::sync::Mutex<Option<(SecretValue, Instant)>>,
+}
+
+impl Infisical {
+    pub fn new(url: &str, client_id: &str, client_secret: SecretValue, project_id: &str) -> Self {
+        Infisical {
+            url: url.trim_end_matches('/').to_string(),
+            client_id: client_id.into(),
+            client_secret,
+            project_id: project_id.into(),
+            environment: "prod".into(),
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_default(),
+            token: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// One more try after a transport error: a pooled connection to a
+    /// store that was just recreated (a rotation) fails once.
+    async fn send(&self, rb: reqwest::RequestBuilder) -> Result<reqwest::Response, StoreDown> {
+        let again = rb.try_clone();
+        match rb.send().await {
+            Ok(r) => Ok(r),
+            Err(e) if !e.is_timeout() => match again {
+                Some(rb) => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    rb.send().await.map_err(|_| StoreDown)
+                }
+                None => Err(StoreDown),
+            },
+            Err(_) => Err(StoreDown),
+        }
+    }
+
+    /// A universal-auth access token, cached until shortly before expiry.
+    async fn access_token(&self, fresh: bool) -> Result<SecretValue, StoreDown> {
+        let mut t = self.token.lock().await;
+        if !fresh
+            && let Some((tok, until)) = t.as_ref()
+            && Instant::now() < *until
+        {
+            return Ok(tok.clone());
+        }
+        let r = self
+            .send(
+                self.http
+                    .post(format!("{}/api/v1/auth/universal-auth/login", self.url))
+                    .json(&json!({"clientId": self.client_id,
+                        "clientSecret": self.client_secret.expose()})),
+            )
+            .await?;
+        if !r.status().is_success() {
+            return Err(StoreDown);
+        }
+        let body = read_json(r, REPLY_MAX).await.map_err(|_| StoreDown)?;
+        let tok = body["accessToken"].as_str().ok_or(StoreDown)?.to_string();
+        let secs = body["expiresIn"]
+            .as_u64()
+            .unwrap_or(600)
+            .saturating_sub(60)
+            .max(30);
+        let tok = SecretValue(tok);
+        *t = Some((tok.clone(), Instant::now() + Duration::from_secs(secs)));
+        Ok(tok)
+    }
+
+    fn at(&self, key: &str) -> String {
+        format!("{}/api/v4/secrets/{key}", self.url)
+    }
+}
+
+impl SecretStore for Infisical {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>> {
+        Box::pin(async move {
+            for fresh in [false, true] {
+                let tok = self.access_token(fresh).await?;
+                let r = self
+                    .send(
+                        self.http
+                            .get(self.at(key))
+                            .bearer_auth(tok.expose())
+                            .query(&[
+                                ("projectId", self.project_id.as_str()),
+                                ("environment", self.environment.as_str()),
+                                ("secretPath", "/"),
+                                ("viewSecretValue", "true"),
+                                ("expandSecretReferences", "false"),
+                            ]),
+                    )
+                    .await?;
+                match r.status().as_u16() {
+                    200 => {
+                        let body = read_json(r, REPLY_MAX).await.map_err(|_| StoreDown)?;
+                        return Ok(body["secret"]["secretValue"]
+                            .as_str()
+                            .map(|v| SecretValue(v.to_string())));
+                    }
+                    404 => return Ok(None),
+                    401 if !fresh => continue,
+                    _ => return Err(StoreDown),
+                }
+            }
+            Err(StoreDown)
+        })
+    }
+
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            let tok = self.access_token(false).await?;
+            let body = json!({"projectId": self.project_id, "environment": self.environment,
+                "secretPath": "/", "secretValue": value.expose(), "type": "shared"});
+            let r = self
+                .send(
+                    self.http
+                        .patch(self.at(key))
+                        .bearer_auth(tok.expose())
+                        .json(&body),
+                )
+                .await?;
+            if r.status().is_success() {
+                return Ok(());
+            }
+            let r = self
+                .send(
+                    self.http
+                        .post(self.at(key))
+                        .bearer_auth(tok.expose())
+                        .json(&body),
+                )
+                .await?;
+            if r.status().is_success() {
+                Ok(())
+            } else {
+                Err(StoreDown)
+            }
+        })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            let tok = self.access_token(false).await?;
+            let r = self
+                .send(
+                    self.http
+                        .delete(self.at(key))
+                        .bearer_auth(tok.expose())
+                        .json(
+                            &json!({"projectId": self.project_id, "environment": self.environment,
+                        "secretPath": "/", "type": "shared"}),
+                        ),
+                )
+                .await?;
+            if r.status().is_success() || r.status().as_u16() == 404 {
+                Ok(())
+            } else {
+                Err(StoreDown)
+            }
+        })
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            self.access_token(true)
+                .await
+                .map_err(|_| "the secret store refused the gateway's login".to_string())?;
+            self.get("SESH_STORE_CHECK")
+                .await
+                .map(|_| ())
+                .map_err(|_| "credential store unavailable".to_string())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! L-SEC-002: the seam reads, creates and replaces; a refused login
+    //! or an unreachable store is an error; no store reads as nothing.
+    use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    /// A one-endpoint fake of Infisical's login and v4 secrets API.
+    async fn fake_infisical() -> String {
+        use axum::{
+            Json, Router,
+            extract::Path,
+            http::StatusCode,
+            routing::{get, post},
+        };
+        let store = std::sync::Arc::new(Mutex::new(BTreeMap::<String, String>::new()));
+        let (s1, s2, s3, s4) = (store.clone(), store.clone(), store.clone(), store.clone());
+        let app = Router::new()
+            .route(
+                "/api/v1/auth/universal-auth/login",
+                post(|Json(b): Json<Value>| async move {
+                    if b["clientSecret"] == "good" {
+                        (
+                            StatusCode::OK,
+                            Json(json!({"accessToken": "at", "expiresIn": 600})),
+                        )
+                    } else {
+                        (StatusCode::UNAUTHORIZED, Json(json!({})))
+                    }
+                }),
+            )
+            .route(
+                "/api/v4/secrets/{key}",
+                get(move |Path(k): Path<String>| async move {
+                    match s1.lock().unwrap().get(&k) {
+                        Some(v) => (StatusCode::OK, Json(json!({"secret": {"secretValue": v}}))),
+                        None => (StatusCode::NOT_FOUND, Json(json!({}))),
+                    }
+                })
+                .patch(
+                    move |Path(k): Path<String>, Json(b): Json<Value>| async move {
+                        let mut m = s2.lock().unwrap();
+                        match m.get_mut(&k) {
+                            Some(v) => {
+                                *v = b["secretValue"].as_str().unwrap().into();
+                                StatusCode::OK
+                            }
+                            None => StatusCode::NOT_FOUND,
+                        }
+                    },
+                )
+                .post(
+                    move |Path(k): Path<String>, Json(b): Json<Value>| async move {
+                        s3.lock()
+                            .unwrap()
+                            .insert(k, b["secretValue"].as_str().unwrap().into());
+                        StatusCode::OK
+                    },
+                )
+                .delete(move |Path(k): Path<String>| async move {
+                    s4.lock().unwrap().remove(&k);
+                    StatusCode::OK
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    fn v(s: &str) -> SecretValue {
+        SecretValue::new(s.into())
+    }
+
+    #[tokio::test]
+    async fn infisical_creates_replaces_reads_and_deletes() {
+        let url = fake_infisical().await;
+        let s = Infisical::new(&url, "id", v("good"), "p1");
+        assert_eq!(s.get("PROBE__TOKEN").await.unwrap(), None);
+        s.put("PROBE__TOKEN", &v("first")).await.unwrap();
+        s.put("PROBE__TOKEN", &v("second")).await.unwrap();
+        assert_eq!(s.get("PROBE__TOKEN").await.unwrap(), Some(v("second")));
+        s.check().await.unwrap();
+        s.delete("PROBE__TOKEN").await.unwrap();
+        assert_eq!(s.get("PROBE__TOKEN").await.unwrap(), None);
+        // A refused login and an unreachable store are errors.
+        let bad = Infisical::new(&url, "id", v("bad"), "p1");
+        assert_eq!(bad.get("PROBE__TOKEN").await, Err(StoreDown));
+        assert!(bad.check().await.is_err());
+        let down = Infisical::new("http://127.0.0.1:9", "id", v("good"), "p1");
+        assert_eq!(down.get("X").await, Err(StoreDown));
+        // No store: nothing is set, nothing can be stored.
+        assert_eq!(NoStore.get("X").await, Ok(None));
+        assert_eq!(NoStore.put("X", &v("y")).await, Err(StoreDown));
+        // A value's debug form shows nothing of it.
+        assert_eq!(format!("{:?}", v("hunter2")), "SecretValue(…)");
+    }
+}

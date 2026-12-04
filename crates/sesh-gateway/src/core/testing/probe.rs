@@ -16,19 +16,40 @@
 //!   and on request a note, a file, a session and a notification.
 //! - `pin`: a change offered in a chat's run only.
 //!
+//! - `forget` and `seen`: changes by an item's id, the `items` card's
+//!   buttons (`forget` can't be undone: the card asks twice).
+//! - `fetch`: a read that reaches its outside service with its key
+//!   credential (`fetch` with `public` tries a home-network address).
+//! - `login_at`: a read that needs a site's login, and asks for one.
+//! - `summarise`: a read on the model channel, its one purpose (`rogue`
+//!   tries one it doesn't declare).
+//! - `note`, `unnote` and `find`: the index, kinds `note` and `scrap`.
+//! - `share` and `open`: a file reference to an item, and its bytes.
+//!
 //! Each is a tool and a command. It also has a deferred kind (`mark`), a
-//! housekeeping hook (one row in `probe_ticks` per owner per call) and a
-//! source of runs (`probe_due`: rows a test writes as the admin).
+//! housekeeping hook (one row in `probe_ticks` per owner per call), a
+//! source of runs (`probe_due`: rows a test writes as the admin), two
+//! cards (`items`, and `other` about one item), two credentials, an
+//! outside service, a model purpose, two searchable kinds and a file
+//! source.
 
+use crate::core::cards::model::words::{Host, Line, Outside, Words as W};
+use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Target};
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, NoteRef, Notice, Outcome, Refusal, SessionRef,
 };
 use crate::core::declare::{
-    Action, Ask, CardDecl, Change, Deferred, Does, Feature, Hooks, Housekeeping, Input, KeyField,
-    Print, Prompt, Rights, Schema, SchemaStep, Surfaces, ToolIn, Words,
+    Action, Ask, Button, CardDecl, Change, Credential, CredentialKind, Deferred, Does, Feature,
+    FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon, Input, KeyField, Kind as IndexKind,
+    Lifetime, Outside as Service, Print, Prompt, Purpose, Rights, Schema, SchemaStep, Searches,
+    Surfaces, Texts, ToolIn, Whose, Words,
 };
+use crate::core::files::NewFile;
+use crate::core::index::{Options, Put};
+use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
+use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sesh_core::FieldKind;
@@ -216,15 +237,197 @@ pub(crate) static PROBE: Feature = Feature {
             },
             run: add,
         },
+        Action {
+            id: "forget",
+            about: Words::new("Forgets one item, by its id."),
+            input: Input(
+                r#"{"type":"object","required":["id"],"properties":{
+                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
+            ),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Always(Prompt {
+                    question: Words::new("Forget this item?"),
+                    yes: Words::new("Forget it"),
+                    no: Words::new("Keep it"),
+                    fields: &[KeyField {
+                        arg: "id",
+                        label: Words::new("Item"),
+                        kind: FieldKind::Other,
+                    }],
+                }),
+                standing: false,
+                repeat_safe: false,
+                confirms: true,
+                done: Words::new("forgotten"),
+            }),
+            surfaces: BOTH,
+            run: forget,
+        },
+        Action {
+            id: "seen",
+            about: Words::new("Marks one item as seen, by its id."),
+            input: Input(
+                r#"{"type":"object","required":["id"],"properties":{
+                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
+            ),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: true,
+                confirms: true,
+                done: Words::new("marked"),
+            }),
+            surfaces: BOTH,
+            run: seen,
+        },
+        Action {
+            id: "fetch",
+            about: Words::new("Fetches a page from the probe's service."),
+            input: Input(
+                r#"{"type":"object","required":["path"],"properties":{
+                    "path":{"type":"string","minLength":1,"maxLength":100},
+                    "public":{"type":"boolean"}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: fetch,
+        },
+        Action {
+            id: "login_at",
+            about: Words::new("Says whether a site's login is stored, and asks for one."),
+            input: Input(
+                r#"{"type":"object","required":["site"],"properties":{
+                    "site":{"type":"string","minLength":1,"maxLength":200}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: login_at,
+        },
+        Action {
+            id: "summarise",
+            about: Words::new("Summarises a text on the model channel."),
+            input: Input(
+                r#"{"type":"object","required":["text"],"properties":{
+                    "text":{"type":"string","minLength":1,"maxLength":200},
+                    "rogue":{"type":"boolean"}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: summarise,
+        },
+        Action {
+            id: "note",
+            about: Words::new("Keeps a note in the index."),
+            input: Input(
+                r#"{"type":"object","required":["ref","body"],"properties":{
+                    "ref":{"type":"string","minLength":1,"maxLength":200},
+                    "title":{"type":"string","maxLength":200},
+                    "body":{"type":"string","minLength":1,"maxLength":20000},
+                    "kind":{"type":"string","enum":["note","scrap"]},
+                    "ttl":{"type":"integer","minimum":1,"maximum":100000}}}"#,
+            ),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: true,
+                confirms: true,
+                done: Words::new("kept"),
+            }),
+            surfaces: BOTH,
+            run: note,
+        },
+        Action {
+            id: "unnote",
+            about: Words::new("Removes a note from the index."),
+            input: Input(
+                r#"{"type":"object","required":["ref"],"properties":{
+                    "ref":{"type":"string","minLength":1,"maxLength":200},
+                    "kind":{"type":"string","enum":["note","scrap"]}}}"#,
+            ),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Never,
+                standing: false,
+                repeat_safe: true,
+                confirms: true,
+                done: Words::new("removed"),
+            }),
+            surfaces: BOTH,
+            run: unnote,
+        },
+        Action {
+            id: "find",
+            about: Words::new("Searches the notes."),
+            input: Input(
+                r#"{"type":"object","required":["q"],"properties":{
+                    "q":{"type":"string","minLength":1,"maxLength":500},
+                    "kind":{"type":"string","maxLength":20},
+                    "rerank":{"type":"boolean"},
+                    "limit":{"type":"integer","minimum":1,"maximum":20}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: find,
+        },
+        Action {
+            id: "share",
+            about: Words::new("Gives the agent a reference to an item's text."),
+            input: Input(
+                r#"{"type":"object","required":["id"],"properties":{
+                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: share,
+        },
+        Action {
+            id: "open",
+            about: Words::new("Reads the file a reference names."),
+            input: Input(
+                r#"{"type":"object","required":["ref"],"properties":{
+                    "ref":{"type":"string","minLength":1,"maxLength":64}}}"#,
+            ),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: open,
+        },
     ],
     cards: &[
         CardDecl {
             id: "items",
+            icon: Icon::EditNote,
             label: Words::new("Items"),
+            lifetime: Lifetime(3600),
+            draw: draw_items,
+            buttons: &[
+                Button {
+                    verb: "forget",
+                    action: "forget",
+                    confirm: true,
+                },
+                Button {
+                    verb: "seen",
+                    action: "seen",
+                    confirm: false,
+                },
+            ],
+            fixtures: items_fixtures,
         },
         CardDecl {
             id: "other",
-            label: Words::new("Other items"),
+            icon: Icon::CheckCircle,
+            label: Words::new("One item"),
+            lifetime: Lifetime(600),
+            draw: draw_one,
+            buttons: &[Button {
+                verb: "seen",
+                action: "seen",
+                confirm: false,
+            }],
+            fixtures: one_fixtures,
         },
     ],
     hooks: Hooks {
@@ -273,10 +476,47 @@ pub(crate) static PROBE: Feature = Feature {
             Rights::all("TABLE probe_due"),
         ],
     },
-    outside: &[],
-    credentials: &[],
-    searchable: &[],
-    files: None,
+    outside: &[
+        Service {
+            component: "probe-service",
+            hosts: Hosts::Named(&["127.0.0.1"]),
+            reply_max: 4096,
+            secs: 5,
+        },
+        Service {
+            component: "probe-web",
+            hosts: Hosts::Public,
+            reply_max: 4096,
+            secs: 5,
+        },
+    ],
+    credentials: &[
+        Credential {
+            name: "TOKEN",
+            whose: Whose::Install,
+            kind: CredentialKind::Key,
+        },
+        Credential {
+            name: "LOGIN",
+            whose: Whose::Person,
+            kind: CredentialKind::SiteLogin,
+        },
+    ],
+    purposes: &[&SUMMARISE],
+    searchable: &[
+        IndexKind {
+            id: "note",
+            ttl: None,
+            read: Some(|r, from| format!("probe.read({{ref: \"{r}\", from: {from}}})")),
+        },
+        IndexKind {
+            id: "scrap",
+            ttl: Some(60),
+            read: None,
+        },
+    ],
+    searches: Searches::Own,
+    files: Some(&FILES),
     deferred: &[Deferred {
         kind: "mark",
         at_most: 2,
@@ -393,7 +633,7 @@ fn show<'a>(_: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Ref
             Some("other") => "other",
             Some(_) => "nope",
         };
-        let mut effects = vec![Effect::Show(CardRef { card })];
+        let mut effects = vec![Effect::Show(CardRef::of(card))];
         if args["note"].as_bool() == Some(true) {
             effects.push(Effect::Note(NoteRef { note: "items" }));
         }
@@ -563,4 +803,368 @@ impl RunSource for Runs {
             })
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cards, credentials, the outside service, the model, the index, files
+
+/// The probe's one purpose on the model channel.
+pub(crate) static SUMMARISE: Purpose = Purpose {
+    name: "probe-summarise",
+    version: 1,
+    kind: ModelKind::Text,
+    instructions: "Say in one line what the content is about.",
+    images: false,
+    max_content_bytes: 64,
+    max_images: 0,
+    max_image_bytes: 0,
+    max_reply_bytes: 200,
+    secs: 5,
+    background: false,
+    alias: "sesh-vision",
+};
+
+thread_local! {
+    /// Where `fetch` reaches the probe's service: the fake of the test on
+    /// this thread, if it set one (a test's runtime is one thread).
+    pub(crate) static SERVICE_BASE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn item_id(args: &Value) -> i64 {
+    args["id"]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(-1)
+}
+
+fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let n = cx
+            .rows
+            .execute("DELETE FROM probe_items WHERE id = $1", &[&item_id(&args)])
+            .await?;
+        Ok(Outcome::result(json!({"forgotten": n})))
+    })
+}
+
+fn seen<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let n = cx
+            .rows
+            .execute(
+                "UPDATE probe_items SET seen = true WHERE id = $1",
+                &[&item_id(&args)],
+            )
+            .await?;
+        if n == 0 {
+            return Err(Refusal::NotFound);
+        }
+        Ok(Outcome::result(json!({"marked": n})))
+    })
+}
+
+fn fetch<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let path = args["path"].as_str().unwrap_or_default().to_string();
+        let base = SERVICE_BASE.with(|b| b.borrow().clone());
+        let url = if args["public"].as_bool() == Some(true) {
+            let port = base
+                .as_deref()
+                .and_then(|b| b.rsplit(':').next())
+                .unwrap_or("9")
+                .to_string();
+            format!("http://localhost:{port}/{path}")
+        } else {
+            match base {
+                Some(b) => format!("{b}/{path}"),
+                None => return Ok(Outcome::result(json!({"set_up": false}))),
+            }
+        };
+        let Some(token) = cx.secrets.get("TOKEN").await? else {
+            return Ok(Outcome::result(json!({"set_up": false})));
+        };
+        let r = cx
+            .outside
+            .get(
+                &url,
+                Req {
+                    bearer: Some(&token),
+                    ..Req::default()
+                },
+            )
+            .await?;
+        Ok(Outcome::result(
+            json!({"status": r.status, "length": r.body.len()}),
+        ))
+    })
+}
+
+fn login_at<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let Some(host) = Host::new(args["site"].as_str().unwrap_or_default()) else {
+            return Err(Refusal::Invalid(Words::new("That isn't a site's name.")));
+        };
+        match cx.secrets.login("LOGIN", &host).await? {
+            Some(_) => Ok(Outcome::result(json!({"login": true}))),
+            None => Ok(Outcome::with(
+                json!({"login": false}),
+                vec![Effect::NeedCredential(host)],
+            )),
+        }
+    })
+}
+
+fn summarise<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let text = text(&args);
+        let purpose = if args["rogue"].as_bool() == Some(true) {
+            &RERANK
+        } else {
+            &SUMMARISE
+        };
+        let r = cx
+            .model
+            .call(
+                purpose,
+                Content::Text {
+                    text: &text,
+                    images: &[],
+                },
+            )
+            .await;
+        Ok(Outcome::result(match r {
+            Ok(Reply::Text { text, .. }) => json!({"summary": text.as_data()}),
+            Ok(_) => json!({"summary": null}),
+            Err(f) => json!({"failed": f.reason()}),
+        }))
+    })
+}
+
+fn note<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        cx.index
+            .put(Put {
+                kind: args["kind"].as_str().unwrap_or("note"),
+                r#ref: args["ref"].as_str().unwrap_or_default(),
+                title: args["title"].as_str().unwrap_or_default(),
+                fields: json!({}),
+                body: args["body"].as_str().unwrap_or_default(),
+                ttl: args["ttl"].as_u64(),
+            })
+            .await?;
+        Ok(Outcome::result(json!({"kept": true})))
+    })
+}
+
+fn unnote<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let gone = cx
+            .index
+            .remove(
+                args["kind"].as_str().unwrap_or("note"),
+                args["ref"].as_str().unwrap_or_default(),
+            )
+            .await?;
+        Ok(Outcome::result(json!({"removed": gone})))
+    })
+}
+
+fn find<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let o = Options {
+            kind: args["kind"].as_str(),
+            limit: args["limit"].as_u64().unwrap_or(0) as usize,
+            rerank: args["rerank"].as_bool().unwrap_or(false),
+            ..Options::default()
+        };
+        let f = cx
+            .index
+            .search(args["q"].as_str().unwrap_or_default(), &o)
+            .await?;
+        let hits: Vec<Value> = f
+            .hits
+            .iter()
+            .map(|h| {
+                json!({"kind": h.kind, "ref": h.r#ref, "title": h.title.as_data(),
+                    "passage": h.passage.as_data(), "matched": h.matched.names(),
+                    "part": h.part, "read": h.read})
+            })
+            .collect();
+        Ok(Outcome::result(json!({"hits": hits, "more": f.more,
+            "meaning": f.meaning, "reranked": f.reranked})))
+    })
+}
+
+fn share<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let id = item_id(&args);
+        let r = cx
+            .rows
+            .query_opt("SELECT text FROM probe_items WHERE id = $1", &[&id])
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        let text: String = r.get("text");
+        let f = cx
+            .files
+            .issue(NewFile {
+                key: &id.to_string(),
+                name: "item.txt",
+                mime: "text/plain",
+                size: text.len() as i64,
+            })
+            .await?;
+        Ok(Outcome::with(json!({"ref": f.0}), vec![Effect::Attach(f)]))
+    })
+}
+
+fn open<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let r = args["ref"].as_str().unwrap_or_default();
+        let info = cx.files.resolve(r).await?;
+        let bytes = cx.files.bytes(r).await?;
+        Ok(Outcome::result(json!({
+            "name": info.name, "mime": info.mime, "size": info.size,
+            "text": String::from_utf8_lossy(&bytes),
+        })))
+    })
+}
+
+/// The probe's files: an item's text, by its id, read as the owner.
+pub(crate) struct ProbeFiles;
+
+pub(crate) static FILES: ProbeFiles = ProbeFiles;
+
+impl FileSource for ProbeFiles {
+    fn bytes<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<u8>, Refusal>> {
+        Box::pin(async move {
+            let id: i64 = key.parse().map_err(|_| Refusal::NotFound)?;
+            let r = cx
+                .rows
+                .query_opt("SELECT text FROM probe_items WHERE id = $1", &[&id])
+                .await?
+                .ok_or(Refusal::NotFound)?;
+            Ok(r.get::<_, String>("text").into_bytes())
+        })
+    }
+}
+
+/// The items card: each item, seen or not, with a way to mark it seen and
+/// to forget it (twice asked: it can't be undone).
+fn items_card(items: &[(i64, String, bool)]) -> Card {
+    let card = Card::new(Icon::EditNote, "Items");
+    if items.is_empty() {
+        return card.with(Block::Note(Line::from("No items yet.")));
+    }
+    let rows = items
+        .iter()
+        .map(|(id, text, seen)| Row {
+            title: Line::from(Outside::new(text, 200)),
+            sub: Some(Line::from(if *seen { "Seen" } else { "Not seen yet" })),
+            actions: vec![
+                card::Action {
+                    verb: "seen",
+                    label: W::new("Seen"),
+                    style: Style::Small,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
+                },
+                card::Action {
+                    verb: "forget",
+                    label: W::new("Forget"),
+                    style: Style::Danger {
+                        ask: W::new("Forget this item? It can't be undone."),
+                        go: W::new("Forget it"),
+                        keep: W::new("Keep"),
+                    },
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
+                },
+            ],
+            id: RowId::new(&id.to_string()),
+        })
+        .collect();
+    card.with(Block::Heading(Line::from("Your items")))
+        .with(Block::List { rows, more: 0 })
+}
+
+fn draw_items<'a>(cx: &'a mut Cx<'_>, _: Option<String>) -> BoxFuture<'a, Result<Card, Refusal>> {
+    Box::pin(async move {
+        let rows = cx
+            .rows
+            .query("SELECT id, text, seen FROM probe_items ORDER BY id", &[])
+            .await?;
+        let items: Vec<(i64, String, bool)> = rows
+            .iter()
+            .map(|r| (r.get("id"), r.get("text"), r.get("seen")))
+            .collect();
+        Ok(items_card(&items))
+    })
+}
+
+fn items_fixtures(t: &Texts) -> Vec<Fixture> {
+    vec![
+        Fixture {
+            state: Some("empty"),
+            card: items_card(&[]),
+        },
+        Fixture {
+            state: None,
+            card: items_card(&[
+                (1, t.t("Buy milk"), false),
+                (2, t.t("Call the dentist"), true),
+            ]),
+        },
+    ]
+}
+
+/// The card about one item.
+fn one_card(id: i64, text: &str) -> Card {
+    Card::new(Icon::CheckCircle, "One item")
+        .with(Block::Heading(Line::from(Outside::new(text, 200))))
+        .with(Block::Group {
+            id: RowId::new(&id.to_string()),
+            blocks: vec![Block::Buttons {
+                actions: vec![card::Action {
+                    verb: "seen",
+                    label: W::new("Seen"),
+                    style: Style::Main,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
+                }],
+                expires: None,
+            }],
+            edit: vec![],
+        })
+}
+
+fn draw_one<'a>(cx: &'a mut Cx<'_>, about: Option<String>) -> BoxFuture<'a, Result<Card, Refusal>> {
+    Box::pin(async move {
+        let id: i64 = about
+            .and_then(|a| a.parse().ok())
+            .ok_or(Refusal::NotFound)?;
+        let r = cx
+            .rows
+            .query_opt("SELECT text FROM probe_items WHERE id = $1", &[&id])
+            .await?
+            .ok_or(Refusal::NotFound)?;
+        Ok(one_card(id, &r.get::<_, String>("text")))
+    })
+}
+
+fn one_fixtures(t: &Texts) -> Vec<Fixture> {
+    vec![Fixture {
+        state: None,
+        card: one_card(1, &t.t("Buy milk")),
+    }]
 }

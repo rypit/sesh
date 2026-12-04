@@ -97,7 +97,7 @@ fn site_row(l: &SiteLogin) -> Row {
                 style: Style::Small,
                 target: Target::Replace {
                     path: "act",
-                    kind: CardKind::SiteLogin,
+                    to: CardKind::SiteLogin.prefix(),
                 },
             },
             Action {

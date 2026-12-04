@@ -1,13 +1,20 @@
 //! What a handler holds and what it returns (specs/037 contract §4, §7).
 //!
-//! A handler holds the owner, the actor, the rows and `later`; the other
-//! handles in contract §4 (settings, outside, secrets, model, index,
-//! files) arrive with the phases that build them. A handler returns its
-//! effects in its [`Outcome`]; the core delivers them (`core/effects`).
+//! A handler holds the owner, the actor, the rows, `later`, and one handle
+//! for each thing the core owns that a feature declares into: the
+//! outside services, the secret store, the model channel, the index and
+//! file references. Each handle is narrowed to what the feature declared:
+//! an undeclared host, credential, purpose or kind is refused, and a
+//! feature that declared none gets a handle that refuses everything. A
+//! handler returns its effects in its [`Outcome`]; the core delivers them
+//! (`core/effects`).
 
 use super::data::{self, Rows};
-use super::declare::Words;
+use super::declare::{Feature, Words};
+use super::kernel::Kernel;
 use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// One person: every row, call and card is someone's (ADR 0022).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,8 +34,7 @@ pub struct AgentId(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RunId(pub i64);
 
-/// A grant that opened a card or a page. Placeholder until `core/cards`
-/// (T013); it never holds the grant's secret part.
+/// The grant that opened a card: its id, never its secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant(pub String);
 
@@ -56,9 +62,50 @@ pub struct Cx<'a> {
     pub rows: Rows<'a>,
     /// Deferred work, added in the same transaction (contract §10).
     pub later: Later<'a>,
+    /// Its declared outside services' hosts, replies read under a limit.
+    pub outside: Http<'a>,
+    /// Its declared credentials, for this owner.
+    pub secrets: Secrets<'a>,
+    /// Its declared purposes on the model channel, for this owner.
+    pub model: Model<'a>,
+    /// The index: its declared kinds, this owner's items.
+    pub index: Index<'a>,
+    /// File references: issued for its own files, resolved for the agent.
+    pub files: Files<'a>,
 }
 
+pub use super::channel::Model;
+pub use super::credentials::Secrets;
 pub use super::deferred::Later;
+pub use super::files::Files;
+pub use super::index::Index;
+pub use super::outside::Http;
+
+impl<'a> Cx<'a> {
+    /// What the core hands `f`'s handler, hook or deferred work: every
+    /// handle bound to `owner` and narrowed to `f`'s declaration.
+    pub(in crate::core) fn new(
+        k: &'a Kernel,
+        f: &'static Feature,
+        owner: &'a Owner,
+        actor: &'a Actor,
+        rows: Rows<'a>,
+        now: i64,
+        added: Arc<AtomicBool>,
+    ) -> Cx<'a> {
+        Cx {
+            owner,
+            actor,
+            rows,
+            later: Later::new(rows, f, now, added.clone()),
+            outside: Http::new(f),
+            secrets: Secrets::new(k, f, owner),
+            model: Model::new(k, f, owner),
+            index: Index::new(k, f, rows, now, added.clone()),
+            files: Files::new(k, f, owner, actor, rows, now, added),
+        }
+    }
+}
 
 /// What an action returns: the agent's result and the person's effects.
 /// A handler fills `result` and `effects`; the core adds `told` and
@@ -100,6 +147,12 @@ pub enum Refusal {
     NotFound,
     /// The database failed; its message is never kept (`data::Error`).
     Data(data::Error),
+    /// A service the core owns (the secret store, the model channel) is
+    /// unavailable: nothing was done.
+    Unavailable(Words),
+    /// An outside service refused, failed or answered too much: nothing of
+    /// its reply is used (L-UNT-042).
+    Outside(Words),
 }
 
 impl From<data::Error> for Refusal {
@@ -108,11 +161,21 @@ impl From<data::Error> for Refusal {
     }
 }
 
-/// A card of the calling feature, for this owner: one it declares. The
-/// core fills in the feature; the card's grant and address are T013's.
+/// A card of the calling feature, for this owner: one it declares, and
+/// the one thing it is about, if any (an id: letters, digits and
+/// `_.:-`). The core fills in the feature, issues its grant and makes
+/// its address; a handler never sees either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardRef {
     pub card: &'static str,
+    pub about: Option<String>,
+}
+
+impl CardRef {
+    /// The card `card`, about nothing in particular.
+    pub fn of(card: &'static str) -> CardRef {
+        CardRef { card, about: None }
+    }
 }
 
 /// A small card under the reply, of the calling feature.
@@ -121,7 +184,7 @@ pub struct NoteRef {
     pub note: &'static str,
 }
 
-/// A file reference's id (contract §9). Placeholder (T015).
+/// A file reference's id (contract §9), as `cx.files.issue` made it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRef(pub String);
 
@@ -137,7 +200,7 @@ pub struct Notice {
 pub struct SessionRef(pub String);
 
 /// A validated host name, as a card shows it.
-pub use crate::pages::card::words::Host;
+pub use crate::core::cards::model::words::Host;
 
 /// What sesh does toward the person (contract §7). The agent causes it
 /// but never authors, sees or addresses it.

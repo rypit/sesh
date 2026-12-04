@@ -6,8 +6,8 @@
 //! event attribute or a style attribute, and no outside text reaches an
 //! attribute.
 
-use super::model::*;
 use super::words::{Outside, Slot, Time, TimeStyle, Words, escape_value};
+use super::*;
 use sesh_core::FieldKind;
 
 /// The whole card: `#card`, its label, its blocks and the line that
@@ -295,8 +295,8 @@ fn action(a: &Action) -> String {
             }
             path
         }
-        Target::Replace { path, kind } => {
-            attrs.push_str(&format!(" data-replace={}", escape_value(kind.prefix())));
+        Target::Replace { path, to } => {
+            attrs.push_str(&format!(" data-replace={}", escape_value(to)));
             path
         }
         Target::Toggle => {
@@ -810,7 +810,7 @@ data-keep=\"Keep\">Forget</button>"
                 style: Style::Small,
                 target: Target::Replace {
                     path: "act",
-                    kind: CardKind::SiteLogin,
+                    to: "/credential-card/",
                 },
             }),
             "<button type=button data-act=replace data-replace=/credential-card/ data-path=act \
@@ -824,7 +824,7 @@ class=sm>Replace</button>"
                 style: Style::Main,
                 target: Target::Replace {
                     path: "",
-                    kind: CardKind::Memory,
+                    to: "/memory-card/",
                 },
             }),
             "<button type=button data-act=show data-replace=/memory-card/>Show</button>"
@@ -859,18 +859,18 @@ class=sm>Replace</button>"
             assert!(RowId::new(bad).is_none(), "{bad}");
         }
         assert_eq!(
-            card(&Card::new(CardKind::Memory, "Memory").touch()),
+            card(&Card::new(Icon::Psychology, "Memory").touch()),
             "<div id=card class=touch><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>\
 Memory</p><p id=result role=status></p></div>"
         );
         assert_eq!(
-            card(&Card::new(CardKind::Approval, "Approval").poll(3)),
+            card(&Card::new(Icon::VerifiedUser, "Approval").poll(3)),
             "<div id=card data-poll=3><p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>\
 Approval</p><p id=result role=status></p></div>"
         );
         assert_eq!(
             card(
-                &Card::new(CardKind::Memory, "Memory")
+                &Card::new(Icon::Psychology, "Memory")
                     .with(Block::Heading(Line::from("Your memories")))
             ),
             "<div id=card><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>\
@@ -880,29 +880,13 @@ Approval</p><p id=result role=status></p></div>"
 
     #[test]
     fn a_card_shows_its_icon_before_its_label_and_nothing_else() {
-        // An approval's icon is its connector's; the kind's otherwise.
-        for (c, name) in [
-            ("browser", "language"),
-            ("feeds", "rss_feed"),
-            ("<b>x", "verified_user"),
-        ] {
-            let html = card(&Card::approval(c, "Approval Required"));
+        for i in Icon::ALL {
+            let html = card(&Card::new(i, "Label"));
             assert!(
-                html.starts_with(&format!(
-                    "<div id=card><p class=who><span class=\"ico ico-{name}\" aria-hidden=true></span>Approval Required</p>"
-                )),
+                html.starts_with(&format!("<div id=card><p class=who>{}Label</p>", i.html())),
                 "{html}"
             );
             assert_eq!(html.matches("<span").count(), 1, "{html}");
-            check(&html).unwrap();
-            assert!(!html.contains("<b>x"));
-        }
-        for k in CardKind::ALL {
-            let html = card(&Card::new(k, "Label"));
-            assert!(
-                html.contains(&format!("<p class=who>{}Label</p>", k.icon().html())),
-                "{html}"
-            );
             check(&html).unwrap();
         }
         // A warning inside a card shows its own icon.
@@ -920,11 +904,8 @@ Approval</p><p id=result role=status></p></div>"
     fn no_card_draws_a_link_a_script_an_event_or_a_style_from_outside_text() {
         // Every block, every place outside text may go, filled with text
         // that tries to be markup, a link, a script, an event or a style.
-        for (f, h) in super::super::fixtures::hostile()
-            .iter()
-            .zip(super::super::fixtures::hostile_texts())
-        {
-            let html = card(&f.content);
+        for h in super::super::hostile_texts() {
+            let html = card(&super::super::hostile_card(&h));
             check(&html).unwrap_or_else(|e| panic!("{h:?}: {e}\n{html}"));
             if h.contains('<') {
                 assert!(!html.contains(&h), "{h} drawn as markup");

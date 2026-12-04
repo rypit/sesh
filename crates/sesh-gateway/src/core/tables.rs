@@ -13,6 +13,13 @@
 //!   constraint), and only housekeeping deletes ended runs.
 //! - `deferred` (contract §10) holds a feature's deferred work by kind and
 //!   id, never content, under the owner policy.
+//! - `card_grants` (contract §8) holds the grants that open cards: whose,
+//!   which card, what it is about, and the hash of its secret only.
+//! - `file_refs` (contract §9) holds file references: whose, which agent's,
+//!   which feature's key, and the file's name, type and size; never bytes.
+//! - `index_items` and `index_passages` hold the index. The vector column
+//!   names no size (`sesh up` may size it from the setting); a passage
+//!   records which model its vector came from.
 
 use super::declare::{Rights, Schema, SchemaStep};
 
@@ -22,7 +29,17 @@ pub const NOT_OWNER_SCOPED: &[&str] = &["audit"];
 
 pub static SCHEMA: Schema = Schema {
     steps: &[SchemaStep { n: 1, sql: SQL }],
-    owner_tables: &["asks", "standing_rules", "runs", "run_entries", "deferred"],
+    owner_tables: &[
+        "asks",
+        "standing_rules",
+        "runs",
+        "run_entries",
+        "deferred",
+        "card_grants",
+        "file_refs",
+        "index_items",
+        "index_passages",
+    ],
     grants: &[
         Rights {
             on: "TABLE audit",
@@ -43,6 +60,16 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE runs"),
         Rights::all("TABLE run_entries"),
         Rights::all("TABLE deferred"),
+        Rights {
+            on: "TABLE card_grants",
+            rights: "SELECT, INSERT, UPDATE (used_at), DELETE",
+        },
+        Rights {
+            on: "TABLE file_refs",
+            rights: "SELECT, INSERT, DELETE",
+        },
+        Rights::all("TABLE index_items"),
+        Rights::all("TABLE index_passages"),
     ],
 };
 
@@ -190,4 +217,68 @@ CREATE TABLE deferred (
 );
 CREATE INDEX deferred_due ON deferred (feature, kind, state, next_at);
 REVOKE ALL ON deferred FROM PUBLIC;
+
+CREATE TABLE card_grants (
+  id            text PRIMARY KEY,
+  owner         text NOT NULL,
+  feature       text NOT NULL,
+  card          text NOT NULL,
+  about         text CHECK (about IS NULL OR about ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
+  agent         text,
+  secret_sha256 text NOT NULL,
+  created_at    bigint NOT NULL,
+  expires_at    bigint NOT NULL,
+  one_use       boolean NOT NULL DEFAULT false,
+  used_at       bigint
+);
+CREATE INDEX card_grants_expires ON card_grants (expires_at);
+REVOKE ALL ON card_grants FROM PUBLIC;
+
+CREATE TABLE file_refs (
+  id         text PRIMARY KEY,
+  owner      text NOT NULL,
+  agent      text NOT NULL,
+  feature    text NOT NULL,
+  key        text NOT NULL,
+  name       text NOT NULL,
+  mime       text NOT NULL,
+  size       bigint NOT NULL CHECK (size >= 0),
+  created_at bigint NOT NULL,
+  expires_at bigint NOT NULL
+);
+CREATE INDEX file_refs_expires ON file_refs (expires_at);
+REVOKE ALL ON file_refs FROM PUBLIC;
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE index_items (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner       text NOT NULL,
+  kind        text NOT NULL,
+  ref         text NOT NULL CHECK (char_length(ref) BETWEEN 1 AND 200),
+  title       text NOT NULL DEFAULT '' CHECK (char_length(title) <= 500),
+  fields      jsonb NOT NULL DEFAULT '{}',
+  cut         boolean NOT NULL DEFAULT false,
+  expires_at  bigint,
+  updated_at  bigint NOT NULL,
+  UNIQUE (owner, kind, ref)
+);
+CREATE INDEX index_items_expires ON index_items (expires_at) WHERE expires_at IS NOT NULL;
+CREATE TABLE index_passages (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  item         bigint NOT NULL REFERENCES index_items (id) ON DELETE CASCADE,
+  owner        text NOT NULL,
+  kind         text NOT NULL,
+  seq          int NOT NULL,
+  starts       int NOT NULL,
+  ends         int NOT NULL,
+  text         text NOT NULL,
+  tsv          tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED,
+  embedding    vector,
+  embed_model  text,
+  stale        boolean NOT NULL DEFAULT false,
+  UNIQUE (item, seq)
+);
+CREATE INDEX index_passages_tsv ON index_passages USING gin (tsv);
+CREATE INDEX index_passages_owner_kind ON index_passages (owner, kind);
+REVOKE ALL ON index_items, index_passages FROM PUBLIC;
 "#;

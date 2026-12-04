@@ -38,7 +38,7 @@
 
 use super::asks::{self, Ask};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
-use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Later, Outcome, Owner, Refusal, RunId};
+use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
 use super::data::{self, Pool, Scope};
 use super::declare::{Action, Ask as AskRule, Change, Does, Feature, ToolIn};
 use super::directory::Directory;
@@ -46,6 +46,8 @@ use super::effects::{Notifier, Sessions};
 use super::input;
 use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
 use super::runs::{self, Run, SourceKind};
+use super::seams::model::Channel;
+use super::seams::secrets::{NoStore, SecretStore};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -86,6 +88,12 @@ pub struct Settings {
     pub deferred_backoff_secs: i64,
     /// How long ended runs and their records are kept once posted.
     pub runs_keep_days: i64,
+    /// The index's settings (`[gateway.search]`).
+    pub search: sesh_core::SearchSettings,
+    /// How long a file reference lives.
+    pub ref_ttl_secs: i64,
+    /// How long a credential card's one-time form lasts.
+    pub login_card_secs: i64,
 }
 
 impl Default for Settings {
@@ -103,6 +111,9 @@ impl Default for Settings {
             deferred_tries: 5,
             deferred_backoff_secs: 30,
             runs_keep_days: 30,
+            search: sesh_core::SearchSettings::default(),
+            ref_ttl_secs: 3600,
+            login_card_secs: 900,
         }
     }
 }
@@ -176,6 +187,24 @@ pub struct ChannelDown;
 /// a later phase). The only holder of an ask's secret.
 pub trait AskChannel: Send + Sync {
     fn ask<'a>(&'a self, note: &'a AskNote) -> BoxFuture<'a, Result<(), ChannelDown>>;
+}
+
+/// The outside services the core reaches through its seams (ADR 0043 d9).
+pub struct Seams {
+    /// The secret store (Infisical).
+    pub secrets: Arc<dyn SecretStore>,
+    /// The model channel (the alias router).
+    pub model: Arc<Channel>,
+}
+
+impl Default for Seams {
+    /// Nothing configured: no credential is set, no purpose is served.
+    fn default() -> Seams {
+        Seams {
+            secrets: Arc::new(NoStore),
+            model: Arc::new(Channel::none()),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +293,8 @@ pub struct Kernel {
     pub(in crate::core) deferred_added: Notify,
     /// Sessions given back, for the agents' next notices.
     pub(in crate::core) sessions: Sessions,
+    /// The outside services the core reaches.
+    pub(in crate::core) seams: Seams,
 }
 
 /// What the kernel keeps of an agent's call for the run's record.
@@ -412,7 +443,14 @@ impl Kernel {
             decided: Notify::new(),
             deferred_added: Notify::new(),
             sessions: Sessions::default(),
+            seams: Seams::default(),
         }
+    }
+
+    /// The kernel with these seams in place of the unconfigured ones.
+    pub fn with_seams(mut self, seams: Seams) -> Kernel {
+        self.seams = seams;
+        self
     }
 
     pub(in crate::core) fn now(&self) -> i64 {
@@ -1170,12 +1208,7 @@ impl Kernel {
         let now = self.now();
         let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let r = {
-            let mut cx = Cx {
-                owner,
-                actor,
-                rows: tx.rows(),
-                later: Later::new(tx.rows(), f, now, added.clone()),
-            };
+            let mut cx = Cx::new(self, f, owner, actor, tx.rows(), now, added.clone());
             (a.run)(&mut cx, args).await
         };
         let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
@@ -1213,7 +1246,9 @@ impl Kernel {
                         _ => "refused",
                     };
                     let summary = match &why {
-                        Refusal::Invalid(w) => Some(w.text()),
+                        Refusal::Invalid(w) | Refusal::Unavailable(w) | Refusal::Outside(w) => {
+                            Some(w.text())
+                        }
                         Refusal::NotFound => Some("not found".to_string()),
                         Refusal::Data(_) => None,
                     };
@@ -1234,6 +1269,16 @@ impl Kernel {
                         logged: Logged::Failed,
                         reason: e.to_string(),
                         refused: refused(500, "the database failed; nothing was changed"),
+                    },
+                    Refusal::Unavailable(w) => Failure {
+                        logged: Logged::Failed,
+                        reason: w.text(),
+                        refused: refused(503, w.text()),
+                    },
+                    Refusal::Outside(w) => Failure {
+                        logged: Logged::Refused,
+                        reason: w.text(),
+                        refused: refused(502, w.text()),
                     },
                 })
             }
@@ -1264,16 +1309,36 @@ impl Kernel {
         secret: &str,
         answer: Answer,
     ) -> Result<Answered, Refused> {
+        self.answer_with(id, Proof::Secret(secret), answer).await
+    }
+
+    /// The person answers ask `id` on its card: the grant the core checked
+    /// is bound to that ask and its owner.
+    pub(in crate::core) async fn answer_on_card(
+        &self,
+        id: &str,
+        owner: &Owner,
+        answer: Answer,
+    ) -> Result<Answered, Refused> {
+        self.answer_with(id, Proof::Card(owner), answer).await
+    }
+
+    async fn answer_with(
+        &self,
+        id: &str,
+        proof: Proof<'_>,
+        answer: Answer,
+    ) -> Result<Answered, Refused> {
         let mut entry = Entry::new(Who::Person, Logged::Refused);
         entry.call = Some(id.to_string()).filter(|i| i.len() <= 64);
-        let r = self.answer_path(id, secret, answer, &mut entry).await;
+        let r = self.answer_path(id, proof, answer, &mut entry).await;
         self.finish(r, entry).await
     }
 
     async fn answer_path(
         &self,
         id: &str,
-        secret: &str,
+        proof: Proof<'_>,
         answer: Answer,
         entry: &mut Entry,
     ) -> Result<Answered, Stop> {
@@ -1295,7 +1360,11 @@ impl Kernel {
         entry.run = Some(ask.run);
         entry.feature = Some(ask.feature.clone());
         entry.action = Some(ask.action.clone());
-        if !asks::ct_eq(&asks::sha256_hex(secret), &ask.secret_sha256) {
+        let proved = match proof {
+            Proof::Secret(secret) => asks::ct_eq(&asks::sha256_hex(secret), &ask.secret_sha256),
+            Proof::Card(owner) => owner.as_str() == ask.owner,
+        };
+        if !proved {
             return Err(stop(403, "forbidden", "wrong ask secret"));
         }
         let owner = Owner(ask.owner.clone());
@@ -1746,6 +1815,13 @@ impl Kernel {
         tx.commit().await?;
         Ok(n)
     }
+}
+
+/// What proves the person may answer an ask: its secret (the
+/// notification's link), or a card's grant bound to the ask's owner.
+enum Proof<'p> {
+    Secret(&'p str),
+    Card(&'p Owner),
 }
 
 /// A held call answers for an entry made elsewhere (the ask's own).

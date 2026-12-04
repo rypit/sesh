@@ -1,0 +1,525 @@
+//! Cards (specs/037 contract §8; ADR 0043 d3, d5, d8, d10, d20, d30;
+//! ADR 0040, ADR 0041): the person's surface.
+//!
+//! - A feature declares its cards ([`CardDecl`]): an id, an icon, a label,
+//!   the lifetime of its grant, a `draw` from a `Cx` to a [`Card`], the
+//!   buttons it shows, each naming an action of the same feature, and its
+//!   fixtures. It writes no route, handler, HTML, style or script.
+//! - The core serves every card, once for all ([`routes`]): the shell at
+//!   `/c/<feature>/<card>/<grant>`, its `/state` (`draw`, run as a read by
+//!   the person and audited, never with content in the audit log) and its
+//!   `/act` (the named button's action, run by the kernel as
+//!   `Actor::Person`: audited before it acts, refused if the audit fails,
+//!   never gated). A button names only its own feature's action. The
+//!   danger style's two taps are the card's, never a gate.
+//! - A card is opened by a grant the core issues ([`Kernel::card_address`])
+//!   bound to one owner and one card, and to the one thing it is about if
+//!   it is about one; its secret travels in the address's fragment and is
+//!   stored hashed; it expires with the card's lifetime. Every bad grant
+//!   gets one answer.
+//! - The core's own cards: an ask's ([`ask`]), the person's answer to an
+//!   agent's change, and the credential card ([`login`]), where a site's
+//!   login is typed. They are served at `/c/core/ask/…` and
+//!   `/c/core/login/…`; no feature may be called `core`.
+
+pub mod ask;
+pub mod login;
+pub mod model;
+pub mod routes;
+
+use super::audit::{Entry, Outcome as Logged, Who};
+use super::cx::{Actor, AgentId, Cx, Grant, Owner, Refusal};
+use super::data::{self, Scope};
+use super::declare::{Feature, Words};
+use super::effects::{Delivery, DeliveryKind};
+use super::kernel::{Kernel, Refused};
+use futures_util::future::BoxFuture;
+use model::Card;
+use model::icon::Icon;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// The id that names the core's own cards in an address. No feature may
+/// take it.
+pub const CORE: &str = "core";
+/// The core's own cards.
+pub const ASK: &str = "ask";
+pub const LOGIN: &str = "login";
+
+/// A card a feature declares.
+pub struct CardDecl {
+    /// `"list"`: the address is `/c/<feature>/<id>/<grant>`.
+    pub id: &'static str,
+    pub icon: Icon,
+    pub label: Words,
+    /// How long its grant lasts.
+    pub lifetime: Lifetime,
+    /// The card now, for the person the grant is bound to; `about` is the
+    /// one thing it is about, if any. Run as a read: nothing it writes is
+    /// kept.
+    pub draw: DrawFn,
+    /// The buttons it may show: what each sends and the action it runs.
+    pub buttons: &'static [Button],
+    /// The card in each state its screenshots show, with the outside text
+    /// `Texts` gives: plain words for screenshots, hostile text for the
+    /// check that every card draws safely.
+    pub fixtures: fn(&Texts) -> Vec<Fixture>,
+}
+
+/// A card's `draw`.
+pub type DrawFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Option<String>) -> BoxFuture<'a, Result<Card, Refusal>>;
+
+/// A grant's lifetime, in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lifetime(pub i64);
+
+/// One button a card may show: the `verb` its button sends, the id of the
+/// action of the same feature it runs, and whether that can't be undone
+/// (then the card must draw it with `Style::Danger`'s two taps).
+#[derive(Clone, Copy, Debug)]
+pub struct Button {
+    pub verb: &'static str,
+    pub action: &'static str,
+    pub confirm: bool,
+}
+
+/// One state of a card, for its screenshot.
+pub struct Fixture {
+    pub state: Option<&'static str>,
+    pub card: Card,
+}
+
+/// The outside text a fixture shows: its own plain words, or one hostile
+/// text in every outside place.
+pub enum Texts<'h> {
+    Plain,
+    Hostile(&'h str),
+}
+
+impl Texts<'_> {
+    /// The text for one outside place: `plain`, unless hostile.
+    pub fn t(&self, plain: &'static str) -> String {
+        match self {
+            Texts::Plain => plain.to_string(),
+            Texts::Hostile(h) => h.to_string(),
+        }
+    }
+}
+
+/// A card's address, as the relay or a post gives it to the person:
+/// `path` on the approvals listener, `secret` for its fragment only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardLink {
+    pub path: String,
+    pub secret: String,
+}
+
+impl CardLink {
+    /// The whole address on `base`: the secret in the fragment, never in
+    /// the request.
+    pub fn address(&self, base: &str) -> String {
+        format!(
+            "{}{}#{}",
+            base.trim_end_matches('/'),
+            self.path,
+            self.secret
+        )
+    }
+}
+
+impl std::fmt::Debug for CardLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CardLink({} #…)", self.path)
+    }
+}
+
+/// The one answer every bad grant gets: wrong, expired, another card's or
+/// another person's (L-CRD-017, L-ISO-055).
+pub const BAD_GRANT: &str =
+    "This card has expired or isn't yours. Ask your agent to show it again.";
+/// A one-time card already answered.
+pub const USED: &str = "This card was already answered.";
+
+/// A grant the core checked: whose, which card, about what.
+#[derive(Clone, Debug)]
+pub(in crate::core) struct Opened {
+    /// The grant's id; none when an ask's own secret opened its card.
+    pub grant: Option<String>,
+    pub owner: Owner,
+    pub feature: String,
+    pub card: String,
+    pub about: Option<String>,
+    pub agent: Option<String>,
+    pub used: bool,
+    /// The ask's own secret, when that is what opened its card.
+    pub ask_secret: Option<String>,
+}
+
+fn bad() -> Refused {
+    Refused {
+        status: 403,
+        message: BAD_GRANT.into(),
+    }
+}
+
+/// Whether a grant's id could be one (the core makes 32 hex characters).
+fn plain_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+impl Kernel {
+    /// The card `card` of `feature`, if it declares it.
+    pub(in crate::core) fn card_decl(
+        &self,
+        feature: &str,
+        card: &str,
+    ) -> Option<(&'static Feature, &'static CardDecl)> {
+        let f = self.registry.iter().copied().find(|f| f.id == feature)?;
+        let c = f.cards.iter().find(|c| c.id == card)?;
+        Some((f, c))
+    }
+
+    /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
+    /// or one of the core's.
+    pub(in crate::core) fn is_card(&self, feature: &str, card: &str) -> bool {
+        (feature == CORE && matches!(card, ASK | LOGIN)) || self.card_decl(feature, card).is_some()
+    }
+
+    /// Issues a grant for one card of one owner: its id and its secret,
+    /// of which only the hash is kept.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::core) async fn grant_card(
+        &self,
+        owner: &Owner,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+        agent: Option<&AgentId>,
+        lifetime: i64,
+        one_use: bool,
+    ) -> Result<CardLink, data::Error> {
+        let id = sesh_core::util::random_hex(16).unwrap_or_default();
+        let secret = super::asks::new_secret();
+        let now = self.now();
+        let sha = super::asks::sha256_hex(&secret);
+        let (f, c) = (feature.to_string(), card.to_string());
+        let about = about.map(str::to_string);
+        let agent = agent.map(|a| a.0.clone());
+        let o = owner.0.clone();
+        let rid = id.clone();
+        self.in_tx(owner, |rows| {
+            Box::pin(async move {
+                rows.execute(
+                    "INSERT INTO card_grants (id, owner, feature, card, about, agent, secret_sha256, \
+                     created_at, expires_at, one_use) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                    &[&rid, &o, &f, &c, &about, &agent, &sha, &now, &(now + lifetime), &one_use],
+                )
+                .await
+            })
+        })
+        .await?;
+        Ok(CardLink {
+            path: format!("/c/{feature}/{card}/{id}"),
+            secret,
+        })
+    }
+
+    /// The address of a delivered effect that is a card, with a grant
+    /// issued for it now (contract §7, §8): a feature's card, an ask's
+    /// card, or a credential card. A file or a session is not a card
+    /// here: `None`. `agent` is the run's, for a credential card's notice.
+    pub async fn card_address(
+        &self,
+        owner: &Owner,
+        agent: Option<&AgentId>,
+        d: &Delivery,
+    ) -> Option<CardLink> {
+        match d.kind {
+            DeliveryKind::Show | DeliveryKind::Note => {
+                let (card, about) = match d.key.split_once('/') {
+                    Some((c, a)) => (c, Some(a)),
+                    None => (d.key.as_str(), None),
+                };
+                let (_, c) = self.card_decl(&d.feature, card)?;
+                self.grant_card(owner, &d.feature, c.id, about, agent, c.lifetime.0, false)
+                    .await
+                    .ok()
+            }
+            DeliveryKind::Ask => {
+                let id = d.key.clone();
+                let ask = self
+                    .in_tx(owner, |rows| {
+                        Box::pin(async move { super::asks::get(&rows, &id).await })
+                    })
+                    .await
+                    .ok()
+                    .flatten()?;
+                let left = (ask.expires_at - self.now()).max(60);
+                self.grant_card(owner, CORE, ASK, Some(&ask.id), agent, left, false)
+                    .await
+                    .ok()
+            }
+            DeliveryKind::Login => {
+                let f = self.registry.iter().find(|f| f.id == d.feature)?;
+                login::credential_of(f)?;
+                let host = super::cards::model::words::Host::new(&d.key)?;
+                let about = format!("{}/{}", f.id, host.as_str());
+                self.grant_card(
+                    owner,
+                    CORE,
+                    LOGIN,
+                    Some(&about),
+                    agent,
+                    self.settings.login_card_secs,
+                    true,
+                )
+                .await
+                .ok()
+            }
+            DeliveryKind::Attach | DeliveryKind::Session => None,
+        }
+    }
+
+    /// Checks a grant for `/c/<feature>/<card>/<id>` with `secret`: the
+    /// core's read across owners, then the hash compared in constant time.
+    /// An ask's card also opens with the ask's own secret (the link the
+    /// person was notified with).
+    pub(in crate::core) async fn open_card(
+        &self,
+        feature: &str,
+        card: &str,
+        id: &str,
+        secret: &str,
+    ) -> Result<Opened, Refused> {
+        if !plain_id(id) || secret.is_empty() || !self.is_card(feature, card) {
+            return Err(bad());
+        }
+        let read_id = id.to_string();
+        let found = async {
+            let mut conn = self.pool.conn().await?;
+            let tx = conn.begin(Scope::all_owners()).await?;
+            let g = tx
+                .rows()
+                .query_opt(
+                    "SELECT owner, feature, card, about, agent, secret_sha256, expires_at, \
+                     used_at FROM card_grants WHERE id = $1",
+                    &[&read_id],
+                )
+                .await?;
+            let a = if g.is_none() && feature == CORE && card == ASK {
+                super::asks::get(&tx.rows(), &read_id).await?
+            } else {
+                None
+            };
+            Ok::<_, data::Error>((g, a))
+        }
+        .await
+        .map_err(|_| Refused {
+            status: 503,
+            message: "Cards are unavailable.".into(),
+        })?;
+        let now = self.now();
+        let sha = super::asks::sha256_hex(secret);
+        let opened = match found {
+            (Some(g), _) => {
+                let ok = super::asks::ct_eq(&sha, &g.get::<_, String>("secret_sha256"))
+                    && g.get::<_, String>("feature") == feature
+                    && g.get::<_, String>("card") == card
+                    && g.get::<_, i64>("expires_at") > now;
+                if !ok {
+                    return Err(bad());
+                }
+                Opened {
+                    grant: Some(id.to_string()),
+                    owner: Owner(g.get("owner")),
+                    feature: feature.into(),
+                    card: card.into(),
+                    about: g.get("about"),
+                    agent: g.get("agent"),
+                    used: g.get::<_, Option<i64>>("used_at").is_some(),
+                    ask_secret: None,
+                }
+            }
+            (None, Some(ask)) => {
+                if !super::asks::ct_eq(&sha, &ask.secret_sha256) {
+                    return Err(bad());
+                }
+                Opened {
+                    grant: None,
+                    owner: Owner(ask.owner.clone()),
+                    feature: CORE.into(),
+                    card: ASK.into(),
+                    about: Some(ask.id.clone()),
+                    agent: Some(ask.agent.clone()),
+                    used: false,
+                    ask_secret: Some(secret.to_string()),
+                }
+            }
+            _ => return Err(bad()),
+        };
+        // The person must still be one.
+        if self.directory.user(opened.owner.as_str()).is_none() {
+            return Err(bad());
+        }
+        Ok(opened)
+    }
+
+    /// The person acting through an opened card.
+    fn person_of(o: &Opened) -> Actor {
+        Actor::Person {
+            owner: o.owner.clone(),
+            via: Grant(o.grant.clone().unwrap_or_default()),
+        }
+    }
+
+    /// A card drawn for the person who opened it: a read, audited with no
+    /// content (the card's id, never what it shows).
+    pub(in crate::core) async fn draw_card(&self, o: &Opened) -> Result<Card, Refused> {
+        let mut e = Entry::new(Who::Person, Logged::Allowed);
+        e.owner = Some(o.owner.0.clone());
+        e.feature = Some(o.feature.clone());
+        e.action = Some(o.card.clone());
+        e.reason = Some("card drawn".into());
+        let card = match (o.feature.as_str(), o.card.as_str()) {
+            (CORE, ASK) => self.ask_card(o).await,
+            (CORE, LOGIN) => self.login_card(o).await,
+            _ => self.feature_card(o).await,
+        };
+        let card = match card {
+            Ok(c) => c,
+            Err(why) => {
+                e.outcome = Logged::Failed;
+                e.reason = Some("card not drawn".into());
+                let _ = self.audit.write(&e).await;
+                return Err(why);
+            }
+        };
+        if self.audit.write(&e).await.is_err() {
+            return Err(Refused {
+                status: 503,
+                message: "The audit log is unavailable; nothing was shown.".into(),
+            });
+        }
+        Ok(card)
+    }
+
+    async fn feature_card(&self, o: &Opened) -> Result<Card, Refused> {
+        let (f, c) = self.card_decl(&o.feature, &o.card).ok_or_else(bad)?;
+        let unavailable = || Refused {
+            status: 503,
+            message: "This card is unavailable.".into(),
+        };
+        let mut conn = self.pool.conn().await.map_err(|_| unavailable())?;
+        let scope = Scope::owner(o.owner.as_str()).map_err(|_| bad())?;
+        let tx = conn.begin(scope).await.map_err(|_| unavailable())?;
+        let actor = Self::person_of(o);
+        let added = Arc::new(AtomicBool::new(false));
+        let r = {
+            let mut cx = Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added);
+            (c.draw)(&mut cx, o.about.clone()).await
+        };
+        // A draw is a read: nothing it wrote is kept.
+        let _ = tx.rollback().await;
+        r.map_err(|why| match why {
+            Refusal::NotFound => Refused {
+                status: 404,
+                message: "That is no longer there.".into(),
+            },
+            _ => unavailable(),
+        })
+    }
+
+    /// The person presses `verb` on an opened card: the card's declared
+    /// button, its action run by the kernel as the person (audited before
+    /// it acts; no gate). The arguments are the ones the action declares,
+    /// taken from what the card sent; what the card is about is the
+    /// grant's, never the card's.
+    pub(in crate::core) async fn act_on_card(
+        &self,
+        o: &Opened,
+        verb: &str,
+        sent: &Value,
+    ) -> Result<String, Refused> {
+        match (o.feature.as_str(), o.card.as_str()) {
+            (CORE, ASK) => return self.ask_act(o, verb, sent).await,
+            (CORE, LOGIN) => return self.login_act(o, verb, sent).await,
+            _ => {}
+        }
+        let (f, c) = self.card_decl(&o.feature, &o.card).ok_or_else(bad)?;
+        let Some(b) = c.buttons.iter().find(|b| b.verb == verb) else {
+            return Err(Refused {
+                status: 400,
+                message: "This card has no such button.".into(),
+            });
+        };
+        let a = f
+            .actions
+            .iter()
+            .find(|a| a.id == b.action)
+            .ok_or_else(|| Refused {
+                status: 400,
+                message: "This card has no such button.".into(),
+            })?;
+        let schema = a.input.parse().unwrap_or(Value::Null);
+        let declared = schema["properties"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let mut args = serde_json::Map::new();
+        if let Some(sent) = sent.as_object() {
+            for (k, v) in sent {
+                if declared.contains_key(k) && !matches!(k.as_str(), "about" | "secret" | "action")
+                {
+                    args.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if declared.contains_key("about")
+            && let Some(about) = &o.about
+        {
+            args.insert("about".into(), json!(about));
+        }
+        let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone().unwrap_or_default()));
+        self.act(&who, f.id, a.id, Value::Object(args)).await?;
+        Ok("Done.".into())
+    }
+
+    /// Marks a one-time card answered: only one answer wins.
+    pub(in crate::core) async fn use_grant(&self, o: &Opened) -> Result<bool, data::Error> {
+        let Some(id) = o.grant.clone() else {
+            return Ok(true);
+        };
+        let now = self.now();
+        self.in_tx(&o.owner, |rows| {
+            Box::pin(async move {
+                rows.execute(
+                    "UPDATE card_grants SET used_at = $2 WHERE id = $1 AND used_at IS NULL",
+                    &[&id, &now],
+                )
+                .await
+                .map(|n| n == 1)
+            })
+        })
+        .await
+    }
+
+    /// Deletes grants past their time, across owners: housekeeping.
+    pub async fn grants_sweep(&self) -> Result<u64, data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        let n = tx
+            .rows()
+            .execute(
+                "DELETE FROM card_grants WHERE expires_at <= $1",
+                &[&self.now()],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests;

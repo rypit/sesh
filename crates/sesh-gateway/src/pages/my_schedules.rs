@@ -158,7 +158,7 @@ pub(super) fn action((verb, label): (&'static str, &'static str)) -> Action {
     let target = if verb == "login_form" {
         Target::Replace {
             path: "",
-            kind: CardKind::TaskLogin,
+            to: CardKind::TaskLogin.prefix(),
         }
     } else {
         Target::Post {

@@ -118,13 +118,16 @@ pub(crate) mod tests {
     #[test]
     fn every_reply_is_read_under_a_limit() {
         // specs/020 FR-005. The chat relay streams a runtime's reply to Open
-        // WebUI; what it may pass is the Open WebUI work's (PR #64).
-        const EXEMPT: &[&str] = &["limits.rs", "relay.rs"];
+        // WebUI; what it may pass is the Open WebUI work's (PR #64). The
+        // core's own reader is `core/outside.rs` (specs/037).
+        const EXEMPT: &[&str] = &["limits.rs", "relay.rs", "core/outside.rs"];
         assert!(!reads("r.json().await").is_empty(), "the scan finds a read");
         assert!(reads("s.bytes().map(f)").is_empty(), "not a str's bytes");
         let mut found = vec![];
         for (name, code) in sources() {
-            if !EXEMPT.contains(&name.as_str()) && !reads(&code).is_empty() {
+            // A file of tests alone is test code throughout.
+            let tests = name.ends_with("/tests.rs") || name.starts_with("core/testing/");
+            if !tests && !EXEMPT.contains(&name.as_str()) && !reads(&code).is_empty() {
                 found.push(name);
             }
         }

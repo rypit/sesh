@@ -91,18 +91,6 @@ impl Icon {
         }
     }
 
-    /// An approval card's icon, by the connector that asks (FR-031):
-    /// the connector's own name as the gateway stored it, matched against
-    /// fixed names; anything else is the approval's own.
-    pub fn of_connector(connector: &str) -> Icon {
-        match connector {
-            "browser" => Icon::Language,
-            "schedule" => Icon::EventRepeat,
-            "feeds" => Icon::RssFeed,
-            _ => Icon::VerifiedUser,
-        }
-    }
-
     /// The icon as the card draws it: a fixed class, hidden from screen
     /// readers, no text.
     pub fn html(self) -> String {
@@ -115,16 +103,15 @@ impl Icon {
 
 /// The font the icons are drawn from, compiled in and served at
 /// `/card-icons.woff2` (contracts/card-page.md).
-pub const FONT: &[u8] = include_bytes!("../../../assets/card-icons.woff2");
+pub const FONT: &[u8] = include_bytes!("../../../../assets/card-icons.woff2");
 
 #[cfg(test)]
 mod tests {
     use super::super::STYLE;
-    use super::super::model::CardKind;
     use super::*;
     use sha2::{Digest, Sha256};
 
-    const SOURCE: &str = include_str!("../../../assets/card-icons.SOURCE");
+    const SOURCE: &str = include_str!("../../../../assets/card-icons.SOURCE");
 
     /// `card-icons.SOURCE`'s list of the codepoints the font keeps.
     fn kept() -> Vec<(String, u32)> {
@@ -213,42 +200,5 @@ mod tests {
             Icon::Mail.html(),
             "<span class=\"ico ico-mail\" aria-hidden=true></span>"
         );
-    }
-
-    #[test]
-    fn each_kind_of_card_has_its_icon() {
-        let want = [
-            (CardKind::Approval, Icon::VerifiedUser),
-            (CardKind::Note, Icon::Psychology),
-            (CardKind::Memory, Icon::Psychology),
-            (CardKind::Schedules, Icon::EventRepeat),
-            (CardKind::Logins, Icon::Key),
-            (CardKind::SiteLogin, Icon::Password),
-            (CardKind::TaskLogin, Icon::LockOpen),
-            (CardKind::Live, Icon::Language),
-        ];
-        assert_eq!(want.len(), CardKind::ALL.len());
-        for (k, i) in want {
-            assert_eq!(k.icon(), i, "{k:?}");
-        }
-    }
-
-    #[test]
-    fn an_approval_shows_the_icon_of_the_connector_that_asks() {
-        for (c, i) in [
-            ("browser", Icon::Language),
-            ("schedule", Icon::EventRepeat),
-            ("feeds", Icon::RssFeed),
-            ("docs", Icon::VerifiedUser),
-            ("testgate", Icon::VerifiedUser),
-            // Only the exact name: nothing else picks an icon.
-            ("mail", Icon::VerifiedUser),
-            ("Feeds", Icon::VerifiedUser),
-            ("feeds ", Icon::VerifiedUser),
-            ("<b>feeds", Icon::VerifiedUser),
-            ("", Icon::VerifiedUser),
-        ] {
-            assert_eq!(Icon::of_connector(c), i, "{c:?}");
-        }
     }
 }
