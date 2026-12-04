@@ -447,3 +447,31 @@ Memory's lines no test above checks yet, and why:
   doctor's `memory` check): the CLI (T031); memory's words are its
   declaration's `about`.
 - L-UNT-008: gone (the runtime runs nothing before a turn).
+
+`library/tests.rs` is `crates/sesh-gateway/src/features/library/tests.rs`
+(T019).
+
+| L-IDX-004 | `library/tests.rs::the_declaration_is_what_it_should_be` (a read: needs no approval); `library/tests.rs::a_search_finds_the_owners_things_of_every_kind_but_the_checks` (the check's kind and an unknown kind refused and never returned; 1 to 500 characters, a limit of 1 to 20) |
+| L-IDX-009 | `library/tests.rs::the_set_is_forty_questions_each_with_its_one_passage`; `library/tests.rs::phrases_and_codes_are_found_with_no_model_at_all`; `library/tests.rs::with_stand_in_models_search_stays_above_its_floor` (the fixed question set, on Postgres; stand-in models are the fake router's hashed words, `FakeRouter::hashed`) |
+| L-IDX-010 | `library/tests.rs::phrases_and_codes_are_found_with_no_model_at_all`; `library/tests.rs::with_stand_in_models_search_stays_above_its_floor` (numbers only; the set is removed again. There is no scratch owner: the check runs in the named person's index under the library's own kind, which no agent's search reads) |
+| L-IDX-012 | `library/tests.rs::a_reply_carries_the_place_only_where_there_is_more_to_read` |
+| L-ISO-068 | `library/tests.rs::a_search_finds_the_owners_things_of_every_kind_but_the_checks` (ben's agent with ana's words, phrase, `in`, kind and limit: nothing, and no `more`); `conformance.rs::tests::every_registered_feature_conforms` |
+| L-CNT-011 | `library/tests.rs::a_search_finds_the_owners_things_of_every_kind_but_the_checks` (the row holds the kind, the length of `in` and the limit; no query, title or passage); `library/tests.rs::phrases_and_codes_are_found_with_no_model_at_all` (nothing of the question set) |
+| L-OPS-009 | `library/tests.rs::the_operator_sees_one_persons_counts_and_has_them_embedded_again` (`sesh library status <owner>`: counts by kind, the embedding model, its size, reranking; `rebuild` for one person, how many, search answering meanwhile); `library/tests.rs::phrases_and_codes_are_found_with_no_model_at_all` (`check`: numbers, nothing left behind) |
+| L-OPS-006 | `library/tests.rs::the_operator_sees_one_persons_counts_and_has_them_embedded_again` (memory's status is the index's, by kind) |
+
+## Left by T019 (library)
+
+- L-IDX-019 (the real pinned models score the set): stack (T033);
+  `tests/stack/search.rs` still runs `sesh search`, which is gone.
+- L-UNT-037's library part, `inject-library`: eval (T030, T034).
+- L-OPS-009's "everyone" rebuild: a command acts for one owner; the
+  operator runs `sesh library rebuild <owner>` for each.
+- L-OPS-047's `search` check: retired with `sesh search` (the gateway
+  serves no `/admin/search/status`); its vector-column size check went
+  with it, and whether a feature's health is a doctor check is the CLI's
+  (T031).
+- L-CNT-011's result count: the kernel's audit row holds the arguments'
+  summary and the outcome, not a count of results; and its "a log" half,
+  as before.
+- L-IDX-021: CLI (`SearchSettings` stay the core's index settings).

@@ -79,6 +79,9 @@ pub struct Options<'b> {
     pub min_similarity: Option<f64>,
     /// Leave out items whose short field of this name is `true`.
     pub without: Option<&'b str>,
+    /// Kinds it reads that this search leaves out (a feature's own
+    /// working items, never an agent's to find).
+    pub leave_out: &'b [&'b str],
 }
 
 /// One result: a passage, where it is, and how it matched.
@@ -107,6 +110,19 @@ pub struct Found {
     pub reranked: bool,
     /// The question was matched by meaning too.
     pub meaning: bool,
+}
+
+/// One owner's index, as a feature's handle reports it: counts by kind,
+/// and which models serve it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub counts: Vec<Count>,
+    /// The embedding model, when passages are embedded at all.
+    pub embed_model: Option<String>,
+    /// Its vector size, likewise.
+    pub dimensions: Option<u32>,
+    /// Whether a reranking model serves.
+    pub rerank: bool,
 }
 
 /// One line of the index's status: counts only.
@@ -393,13 +409,81 @@ impl<'a> Index<'a> {
             .collect())
     }
 
+    /// This owner's index, of the kinds this feature reads: counts by
+    /// kind, and which models serve it (L-OPS-009). No title, passage or
+    /// reference.
+    pub async fn status(&self) -> Result<Status, Refusal> {
+        let kinds: Vec<&str> = self.readable().iter().map(|k| k.id).collect();
+        let s = &self.k.settings.search;
+        let embeds = self.k.embeds();
+        let tag = s.embed_tag().filter(|_| embeds).unwrap_or_default();
+        let rows = self
+            .rows
+            .query(
+                "SELECT i.kind, count(DISTINCT i.id) AS items, count(p.id) AS passages, \
+                 count(p.id) FILTER (WHERE p.embed_model IS DISTINCT FROM $1 OR p.stale) AS waiting, \
+                 count(DISTINCT i.id) FILTER (WHERE i.expires_at IS NOT NULL) AS expiring \
+                 FROM index_items i LEFT JOIN index_passages p ON p.item = i.id \
+                 WHERE i.kind = ANY($2) GROUP BY i.kind ORDER BY i.kind",
+                &[&tag, &kinds],
+            )
+            .await?;
+        let owner = self.owner()?.to_string();
+        let counts = rows
+            .iter()
+            .map(|r| {
+                Ok(Count {
+                    owner: owner.clone(),
+                    kind: data::col(r, "kind")?,
+                    items: data::col(r, "items")?,
+                    passages: data::col(r, "passages")?,
+                    // With no embedding model nothing waits: nothing will
+                    // be embedded.
+                    waiting: if embeds { data::col(r, "waiting")? } else { 0 },
+                    expiring: data::col(r, "expiring")?,
+                })
+            })
+            .collect::<Result<Vec<_>, data::Error>>()?;
+        Ok(Status {
+            counts,
+            embed_model: embeds.then(|| s.embed_model.clone()),
+            dimensions: s.dimensions.filter(|_| embeds),
+            rerank: self.k.seams.model.serves(RERANK.alias),
+        })
+    }
+
+    /// Marks this owner's passages of the kinds this feature reads to be
+    /// embedded again; how many. Their old vectors serve until the new
+    /// ones arrive.
+    pub async fn rebuild(&self) -> Result<u64, Refusal> {
+        let kinds: Vec<&str> = self.readable().iter().map(|k| k.id).collect();
+        let n = self
+            .rows
+            .execute(
+                "UPDATE index_passages SET stale = true WHERE kind = ANY($1)",
+                &[&kinds],
+            )
+            .await?;
+        if n > 0 {
+            Later::new(self.rows, &WORK, self.now, self.added.clone())
+                .add("embed", WAITING)
+                .await?;
+        }
+        Ok(n)
+    }
+
     /// Searches this owner's items of the kinds this feature reads.
     pub async fn search(&self, question: &str, o: &Options<'_>) -> Result<Found, Refusal> {
         let readable = self.readable();
         let kinds: Vec<&str> = match o.kind {
+            Some(k) if o.leave_out.contains(&k) => return Err(Refusal::Invalid(UNDECLARED)),
             Some(k) if readable.iter().any(|r| r.id == k) => vec![k],
             Some(_) => return Err(Refusal::Invalid(UNDECLARED)),
-            None => readable.iter().map(|k| k.id).collect(),
+            None => readable
+                .iter()
+                .map(|k| k.id)
+                .filter(|k| !o.leave_out.contains(k))
+                .collect(),
         };
         let owner = self.owner()?.to_string();
         let s = &self.k.settings.search;

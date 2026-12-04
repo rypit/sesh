@@ -86,7 +86,7 @@ description: "Task list for spec 037: features and a core"
 ## Phase 5: The other features
 
 One at a time, each with its feature-tier tests and its old code
-deleted: [ ] T019 `library` · [ ] T020 `files` · [x] T021 `news` (was `feeds`) ·
+deleted: [x] T019 `library` · [ ] T020 `files` · [x] T021 `news` (was `feeds`) ·
 [x] T022 `docs` · [ ] T023 `browser` (the first session) ·
 [ ] T024 `schedule` · [ ] T025 `goal` (was `task`) ·
 [x] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·

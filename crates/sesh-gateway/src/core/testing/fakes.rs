@@ -238,6 +238,39 @@ pub(crate) struct FakeRouter {
     pub delay_ms: Mutex<u64>,
     in_flight: std::sync::atomic::AtomicUsize,
     pub most: std::sync::atomic::AtomicUsize,
+    /// Stand-in models in place of the boat-and-engine ones: each word
+    /// hashed into one of [`HASHED`] dimensions, and reranking by how
+    /// many words a passage shares with the question.
+    pub hashed: std::sync::atomic::AtomicBool,
+}
+
+/// The stand-in models' vector size.
+pub(crate) const HASHED: usize = 384;
+
+/// A stand-in model's vector for `t`: each word of two or more letters
+/// hashed into one of [`HASHED`] dimensions, normalised.
+pub(crate) fn hashed_vector(t: &str) -> Vec<f64> {
+    let mut v = vec![0.0f64; HASHED];
+    for w in crate::core::index::query::tokens(t)
+        .iter()
+        .filter(|w| w.chars().count() > 1)
+    {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in w.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        v[(h % HASHED as u64) as usize] += 1.0;
+    }
+    let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if n > 0.0 {
+        v.iter_mut().for_each(|x| *x /= n);
+    }
+    v
+}
+
+fn cosine(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// A fake model's vector for `t`.
@@ -273,7 +306,25 @@ async fn route(
         .push((uri.path().to_string(), headers, body.clone()));
     r.in_flight.fetch_sub(1, Ordering::SeqCst);
     let status = axum::http::StatusCode::from_u16(*r.status.lock().unwrap()).unwrap();
+    let hashed = r.hashed.load(Ordering::SeqCst);
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let reply = match uri.path() {
+        "/v1/embeddings" if hashed => {
+            json!({"data": strings(&body["input"]).iter().map(|t| json!({"embedding": hashed_vector(t)})).collect::<Vec<_>>()})
+        }
+        "/v1/rerank" if hashed => {
+            let q = hashed_vector(body["query"].as_str().unwrap_or(""));
+            json!({"results": strings(&body["documents"]).iter().enumerate().map(|(i, d)| json!({
+                "index": i, "relevance_score": cosine(&q, &hashed_vector(d))})).collect::<Vec<_>>()})
+        }
         "/v1/embeddings" => {
             let input: Vec<String> = body["input"]
                 .as_array()

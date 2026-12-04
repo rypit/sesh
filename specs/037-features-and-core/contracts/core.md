@@ -677,7 +677,11 @@ take only its own kinds, in the action's transaction; `held(kind)`
 lists this owner's references of a kind with when each was put (to
 bring the index in step); `search(question, Options)` reads its own
 kinds or, with `Searches::Every`, every registered one, this owner's
-only. `Options::min_similarity` and `margin` are a feature's own
+only, leaving out the kinds `Options::leave_out` names (`library`'s
+own working kind, which no agent's search reads). `status()` is this
+owner's counts by kind of the kinds it reads and which models serve
+them; `rebuild()` marks those passages to be embedded again (the
+operator's `sesh library status|rebuild <owner>`). `Options::min_similarity` and `margin` are a feature's own
 thresholds; none takes the setting's. The gateway parses the question
 (`query::parse`). Words and phrases match at once; vectors are the
 core's deferred work (kind `embed` of the core's own pseudo-feature,

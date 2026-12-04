@@ -10,6 +10,7 @@
 use crate::core::declare::Feature;
 
 pub mod docs;
+pub mod library;
 pub mod memory;
 pub mod news;
 pub mod places;
@@ -21,6 +22,7 @@ pub mod wiki;
 /// agents, people and the operator.
 pub static REGISTRY: &[&Feature] = &[
     &memory::MEMORY,
+    &library::LIBRARY,
     &web::WEB,
     &wiki::WIKI,
     &weather::WEATHER,

@@ -82,7 +82,9 @@ transaction.
 
 - `searchable: &[Kind { id, ttl, read }]`; then `cx.index.put/remove/
   remove_all/search/held` for those kinds only. Vectors are the core's
-  deferred work. `Options { min_similarity, margin, without, … }`.
+  deferred work. `Options { min_similarity, margin, without, leave_out,
+  … }`. `library` searches every kind (`Searches::Every`) and is the
+  operator's view of the index (`cx.index.status()`, `rebuild()`).
 - `settings: &[Setting { key, about, default, min, max }]`; read with
   `cx.settings.get(key)` (out of bounds reads as the default;
   `declare::check_settings` refuses it at start).
