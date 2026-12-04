@@ -7,6 +7,7 @@
 //! stays in that feature's folder (`features/<id>/`). The shape to build
 //! is `specs/037-features-and-core/contracts/core.md`.
 
+pub mod agents;
 pub mod asks;
 pub mod audit;
 pub mod cards;
@@ -20,11 +21,15 @@ pub mod deferred;
 pub mod directory;
 pub mod effects;
 pub mod files;
+pub mod hooks;
 pub mod index;
 pub mod input;
 pub mod kernel;
+pub mod notify;
 pub mod outside;
 pub mod policy;
+pub mod ports;
+pub mod relay;
 pub mod runs;
 pub mod seams;
 pub mod tables;

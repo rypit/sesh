@@ -3828,6 +3828,10 @@ See what I remember</button>"
             ("pages/approve.rs", "the one-time credential form's page"),
             ("pages/status.rs", "the status page, which runs no script"),
             (
+                "core/agents/status.rs",
+                "an ask's status page in the core, which runs no script",
+            ),
+            (
                 "browser/live.rs",
                 "the live view's stream (FR-008's one exception) and the window it opens",
             ),

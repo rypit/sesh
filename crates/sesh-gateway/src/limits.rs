@@ -120,7 +120,13 @@ pub(crate) mod tests {
         // specs/020 FR-005. The chat relay streams a runtime's reply to Open
         // WebUI; what it may pass is the Open WebUI work's (PR #64). The
         // core's own reader is `core/outside.rs` (specs/037).
-        const EXEMPT: &[&str] = &["limits.rs", "relay.rs", "core/outside.rs"];
+        // The core's relay streams the same way (`core/relay/mod.rs`).
+        const EXEMPT: &[&str] = &[
+            "limits.rs",
+            "relay.rs",
+            "core/outside.rs",
+            "core/relay/mod.rs",
+        ];
         assert!(!reads("r.json().await").is_empty(), "the scan finds a read");
         assert!(reads("s.bytes().map(f)").is_empty(), "not a str's bytes");
         let mut found = vec![];

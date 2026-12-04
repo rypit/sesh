@@ -138,8 +138,13 @@ const COMPONENTS: &[Component] = &[
     },
     Component {
         name: "ntfy",
-        markers: &["Notifier::Ntfy", "auth-default-access"],
-        gateway: &["notify.rs"],
+        // A publish body's action, and the server's configuration.
+        markers: &[
+            "Notifier::Ntfy",
+            "auth-default-access",
+            "\"action\": \"view\"",
+        ],
+        gateway: &["notify.rs", "core/seams/ntfy.rs"],
         cli: &["ntfy.rs"],
     },
     Component {
@@ -160,7 +165,8 @@ const COMPONENTS: &[Component] = &[
             // specs/028 (ADR 0036): a person's files, as that person.
             "/api/v1/files",
         ],
-        gateway: &["webui_chats.rs"],
+        // specs/037: the core's seam, and its test fake beside it.
+        gateway: &["webui_chats.rs", "core/seams/webui.rs", "core/seams/webui/"],
         cli: &["webui.rs"],
     },
     // specs/019: the agent runtime is configured only by `runtime.rs`
@@ -224,6 +230,10 @@ const CLIENT_MODULES: &[&str] = &[
     // declares (specs/037: `cx.outside`).
     "core/seams/secrets.rs",
     "core/seams/model.rs",
+    "core/seams/ntfy.rs",
+    "core/seams/webui.rs",
+    "core/seams/runtime.rs",
+    "core/seams/executor.rs",
     "core/outside.rs",
 ];
 
@@ -357,7 +367,10 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
 /// where an agent's display name may be read (specs/024 contracts,
 /// "Where the display name is shown").
 const BLOCK_CALLERS: &[(&str, &[&str])] = &[
-    ("sesh-gateway", &["relay.rs", "core/runs/scheduler.rs"]),
+    (
+        "sesh-gateway",
+        &["relay.rs", "core/runs/scheduler.rs", "core/relay/mod.rs"],
+    ),
     ("sesh-cli", &["eval/"]),
 ];
 const SHOWN_READERS: &[(&str, &[&str])] = &[
@@ -370,6 +383,9 @@ const SHOWN_READERS: &[(&str, &[&str])] = &[
             "pages/schedules_card.rs",
             "schedule/run.rs",
             "browser/live.rs",
+            "core/runs/post.rs",
+            "core/notify.rs",
+            "core/agents/status.rs",
         ],
     ),
     ("sesh-cli", &["webui.rs", "agent.rs"]),
@@ -448,14 +464,17 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
 }
 
 #[test]
-fn the_memory_heading_is_one_text_everywhere() {
-    // specs/024 R4: the runtime writes it, the stub and the eval read it.
+fn the_context_heading_is_one_text_everywhere() {
+    // specs/037: the gateway writes the turn's context under it, and the
+    // runtime finds the block by it.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let recall = std::fs::read_to_string(root.join("runtime/src/recall.js")).unwrap();
+    let context = std::fs::read_to_string(root.join("runtime/src/context.js")).unwrap();
     assert!(
-        recall.contains(&format!("\"{}\"", sesh_core::MEMORY_HEADER)),
-        "runtime/src/recall.js's HEADER is not sesh_core::MEMORY_HEADER"
+        context.contains(&format!("\"{}\"", sesh_core::CONTEXT_HEADER)),
+        "runtime/src/context.js's HEADER is not sesh_core::CONTEXT_HEADER"
     );
+    // The memory heading the stub and the eval still read (until memory is
+    // a feature, T017).
     let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
     let prefix = stub
         .split("const MEMORY_HEADER: &str = \"")
