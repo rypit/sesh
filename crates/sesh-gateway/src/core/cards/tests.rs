@@ -745,3 +745,44 @@ async fn declining_a_login_card_is_audited_first_and_stores_nothing() {
     };
     assert!(w.kernel.card_address(&ana(), None, &token).await.is_none());
 }
+
+#[test]
+fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
+    // L-CRD-048 (a gallery page needs no script, link or network): the
+    // screenshots' pages, every declared card's fixtures and the core's
+    // own, with plain and hostile text.
+    let all = gallery(crate::features::REGISTRY);
+    for want in [
+        "core/ask",
+        "core/ask-done",
+        "core/login",
+        "core/login-stored",
+        "core/login-used",
+    ] {
+        assert!(all.iter().any(|(s, _)| s == want), "{want}");
+    }
+    for f in crate::features::REGISTRY {
+        for c in f.cards {
+            assert!(
+                all.iter()
+                    .any(|(s, _)| s.starts_with(&format!("{}/{}", f.id, c.id)))
+            );
+        }
+    }
+    for (stem, card) in &all {
+        model::render::check(&model::render::card(card)).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let page = gallery_page(stem, card, b"font");
+        assert!(
+            !page.contains("<script") && !page.contains("<link"),
+            "{stem}"
+        );
+        assert!(!page.contains("url(/"), "{stem}: an address in its page");
+    }
+    for h in model::hostile_texts() {
+        for (c, fx) in core_fixtures(&Texts::Hostile(&h)) {
+            let html = model::render::card(&fx.card);
+            model::render::check(&html).unwrap_or_else(|e| panic!("core/{c}: {e}"));
+            assert!(!(h.contains('<') && html.contains(h.as_str())), "core/{c}");
+        }
+    }
+}

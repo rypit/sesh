@@ -568,5 +568,141 @@ impl Kernel {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The gallery: every card in every state its screenshots show
+
+/// A sample change that asks, for the ask card's fixtures: its words are
+/// the screenshots' only.
+static SAMPLE_CHANGE: super::declare::Change = super::declare::Change {
+    scope: &[super::policy::ScopeField {
+        name: "site",
+        kind: super::policy::Kind::Host,
+        source: super::policy::Source::UrlHost("url"),
+    }],
+    ask: super::declare::Ask::Never,
+    standing: true,
+    repeat_safe: false,
+    confirms: true,
+    done: Words::new("sent"),
+};
+
+static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {
+    question: Words::new("Send this list to the shop?"),
+    yes: Words::new("Send"),
+    no: Words::new("Don't send"),
+    fields: &[
+        super::declare::KeyField {
+            arg: "url",
+            label: Words::new("To"),
+            kind: sesh_core::FieldKind::Other,
+        },
+        super::declare::KeyField {
+            arg: "text",
+            label: Words::new("List"),
+            kind: sesh_core::FieldKind::Text,
+        },
+    ],
+};
+
+/// The core's own cards (an ask's and the credential card), each by its
+/// id, in each state their screenshots show, with `t`'s outside text.
+pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
+    let host = model::words::Host::new("shop.example").expect("a host name");
+    let ask = |state| ask::AskView {
+        prompt: &SAMPLE_PROMPT,
+        change: &SAMPLE_CHANGE,
+        icon: Icon::VerifiedUser,
+        who: ask::Who::Agent {
+            shown: t.t("Robin"),
+            id: "robin".into(),
+        },
+        args: json!({"url": t.t("https://shop.example/basket"), "text": t.t("Milk, bread, apples")}),
+        expires_at: 1_768_471_200,
+        state,
+    };
+    vec![
+        (
+            ASK,
+            Fixture {
+                state: None,
+                card: ask::draw(&ask(ask::Settled::Pending)),
+            },
+        ),
+        (
+            ASK,
+            Fixture {
+                state: Some("done"),
+                card: ask::draw(&ask(ask::Settled::Done)),
+            },
+        ),
+        (
+            LOGIN,
+            Fixture {
+                state: None,
+                card: login::draw(host.clone(), login::Stands::Missing),
+            },
+        ),
+        (
+            LOGIN,
+            Fixture {
+                state: Some("stored"),
+                card: login::draw(host.clone(), login::Stands::Stored),
+            },
+        ),
+        (
+            LOGIN,
+            Fixture {
+                state: Some("used"),
+                card: login::draw(host, login::Stands::Used),
+            },
+        ),
+    ]
+}
+
+/// Every fixture of every card `registry` declares, then the core's own,
+/// with plain text: `<feature>/<card>[-<state>]` and the card (`core/…`
+/// for the core's).
+pub fn gallery(registry: &[&Feature]) -> Vec<(String, Card)> {
+    let stem = |f: &str, c: &str, s: Option<&str>| match s {
+        Some(s) => format!("{f}/{c}-{s}"),
+        None => format!("{f}/{c}"),
+    };
+    let mut out = vec![];
+    for f in registry {
+        for c in f.cards {
+            for fx in (c.fixtures)(&Texts::Plain) {
+                out.push((stem(f.id, c.id, fx.state), fx.card));
+            }
+        }
+    }
+    for (c, fx) in core_fixtures(&Texts::Plain) {
+        out.push((stem(CORE, c, fx.state), fx.card));
+    }
+    out
+}
+
+/// One card as one self-contained page, for its screenshot: the shared
+/// style with the icon font embedded in place of its address, the card's
+/// text in `font` (a TrueType font, embedded as the theme's
+/// `--app-font-family`), and no script, link or address: it needs no
+/// network.
+pub fn gallery_page(stem: &str, card: &Card, font: &[u8]) -> String {
+    use base64::Engine;
+    const FAMILY: &str = "sesh-gallery";
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let icons = format!("url(data:font/woff2;base64,{})", b64(model::icon::FONT));
+    let style = model::STYLE.replace("url(/card-icons.woff2)", &icons);
+    format!(
+        "<!doctype html><html lang=en-GB><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{style}</style>\
+<style>@font-face{{font-family:{FAMILY};src:url(data:font/ttf;base64,{}) format(\"truetype\")}}\
+:root{{--app-font-family:{FAMILY}}}</style>{}",
+        model::words::escape(stem, sesh_core::FieldKind::Text),
+        b64(font),
+        model::render::card(card),
+    )
+}
+
 #[cfg(test)]
 mod tests;

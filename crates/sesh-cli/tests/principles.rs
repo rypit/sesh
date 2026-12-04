@@ -1,13 +1,18 @@
-//! Executable checks for two of the constitution's principles (specs/020
-//! research.md R7, R8; ADR 0026). They read the gateway's and the CLI's
-//! sources (the part before each file's tests), so they run in `make
-//! check` with no Docker.
+//! Executable checks for the constitution's principles and for the
+//! gateway's two parts (specs/020 research.md R7, R8; ADR 0026; specs/037,
+//! ADR 0043 d1, d9, d17). They read the gateway's and the CLI's sources
+//! (the part before each file's tests), so they run in `make check` with
+//! no Docker.
 //!
-//! - VIII: each adopted component is reached through exactly one module.
+//! - VIII: each adopted component is reached through exactly one module:
+//!   the core's seam (`core/seams/`), or a feature's own (in its folder).
 //! - VI: agent-written content never becomes configuration: settings,
 //!   agents and users are loaded only by their loaders, from files sesh
-//!   writes; standing rules are written only by the person's approval page
-//!   and the operator's admin API.
+//!   writes; standing rules are written only by the core's rules store.
+//! - The layers (ADR 0043 d1, d17): no file under `core/` names a
+//!   feature; no feature names another; nothing outside `core/data`
+//!   connects to Postgres; nothing outside `core/audit` writes the audit
+//!   log.
 //!
 //! Each check is a function over (file, code) pairs, so the tests below
 //! also show it failing on a planted violation.
@@ -71,7 +76,9 @@ const COMPONENTS: &[Component] = &[
             "/v1/entries",
             "/v1/categories",
         ],
-        gateway: &["connectors/feeds.rs"],
+        // Until `news` is ported (T021) nothing in the gateway reaches it;
+        // then its own seam, `features/news/client.rs`.
+        gateway: &[],
         cli: &[],
     },
     Component {
@@ -84,7 +91,8 @@ const COMPONENTS: &[Component] = &[
             "/api/users/",
             "/api/groups",
         ],
-        gateway: &["connectors/docs.rs"],
+        // Until `docs` is ported (T022): then `features/docs/client.rs`.
+        gateway: &[],
         cli: &[],
     },
     Component {
@@ -98,14 +106,15 @@ const COMPONENTS: &[Component] = &[
             "/api/v1/identities",
             "/api/v2/organizations",
         ],
-        // The core's seam (specs/037), beside the old one until it goes.
-        gateway: &["secrets.rs", "core/seams/secrets.rs"],
+        // The core's seam (ADR 0043 d9).
+        gateway: &["core/seams/secrets.rs"],
         cli: &["infisical.rs"],
     },
     Component {
         name: "SearXNG, Kiwix, Open-Meteo and Nominatim",
         markers: &["u.searxng", "u.kiwix", "u.open_meteo", "u.nominatim"],
-        gateway: &["connectors/mod.rs"],
+        // Four features, each with its own seam, when ported (T026).
+        gateway: &[],
         cli: &[],
     },
     // specs/036 (ADR 0042): Google is removed for now. Its markers stay
@@ -126,14 +135,15 @@ const COMPONENTS: &[Component] = &[
             "/v1/rerank",
             "X-Sesh-Purpose",
         ],
-        // The core's seam (specs/037), beside the old one until it goes.
-        gateway: &["model.rs", "main.rs", "core/seams/model.rs"],
+        // The core's seam; `main.rs` hands it the gateway's key.
+        gateway: &["main.rs", "core/seams/model.rs"],
         cli: &[],
     },
     Component {
         name: "the browser (CDP)",
         markers: &["/json/version", "Page.navigate", "Runtime.evaluate"],
-        gateway: &["browser/"],
+        // The browser feature's own seam, when ported (T023).
+        gateway: &[],
         cli: &[],
     },
     Component {
@@ -144,7 +154,7 @@ const COMPONENTS: &[Component] = &[
             "auth-default-access",
             "\"action\": \"view\"",
         ],
-        gateway: &["notify.rs", "core/seams/ntfy.rs"],
+        gateway: &["core/seams/ntfy.rs"],
         cli: &["ntfy.rs"],
     },
     Component {
@@ -165,8 +175,8 @@ const COMPONENTS: &[Component] = &[
             // specs/028 (ADR 0036): a person's files, as that person.
             "/api/v1/files",
         ],
-        // specs/037: the core's seam, and its test fake beside it.
-        gateway: &["webui_chats.rs", "core/seams/webui.rs", "core/seams/webui/"],
+        // The core's seam, and its test fake beside it.
+        gateway: &["core/seams/webui.rs", "core/seams/webui/"],
         cli: &["webui.rs"],
     },
     // specs/019: the agent runtime is configured only by `runtime.rs`
@@ -216,18 +226,9 @@ fn stray_reaches(krate: &str, srcs: &Sources) -> Vec<String> {
 /// The gateway's modules that may build an HTTP client: one per
 /// component (and the executor, sesh's own).
 const CLIENT_MODULES: &[&str] = &[
-    "connectors/mod.rs",
-    "connectors/feeds.rs",
-    "connectors/docs.rs",
-    "secrets.rs",
-    "notify.rs",
-    "browser/cdp.rs",
-    "relay.rs",
-    "webui_chats.rs",
-    "model.rs",
-    "main.rs",
     // The core's seams, and a feature's way out to the services it
-    // declares (specs/037: `cx.outside`).
+    // declares (specs/037: `cx.outside`). A feature's own seam is its
+    // `client.rs`, built on `cx.outside`, never a client of its own.
     "core/seams/secrets.rs",
     "core/seams/model.rs",
     "core/seams/ntfy.rs",
@@ -249,7 +250,8 @@ fn stray_clients(srcs: &Sources) -> Vec<String> {
 
 #[test]
 fn each_adopted_component_is_reached_through_one_module() {
-    // Principle VIII (specs/020 FR-023).
+    // L-ISO-080, L-EGR-039: principle VIII (specs/020 FR-023), on the
+    // core's seams (ADR 0043 d9).
     let gw = sources("sesh-gateway");
     let cli = sources("sesh-cli");
     let mut found = stray_reaches("sesh-gateway", &gw);
@@ -276,21 +278,34 @@ fn each_adopted_component_is_reached_through_one_module() {
 #[test]
 fn a_second_module_reaching_a_component_fails() {
     let planted: Sources = vec![
-        ("connectors/feeds.rs".into(), "c.get(\"/v1/feeds\")".into()),
         (
-            "pages/feeds.rs".into(),
+            "core/seams/ntfy.rs".into(),
+            "b[\"actions\"] = json!([{\"action\": \"view\"}])".into(),
+        ),
+        (
+            "features/news/actions.rs".into(),
             "http.get(format!(\"{base}/v1/feeds\"))".into(),
         ),
-        ("pages/new.rs".into(), "reqwest::Client::new()".into()),
+        (
+            "core/relay/mod.rs".into(),
+            "post(\"/api/v1/chats/new\")".into(),
+        ),
+        (
+            "features/news/client.rs".into(),
+            "reqwest::Client::new()".into(),
+        ),
     ];
     let found = stray_reaches("sesh-gateway", &planted);
     assert_eq!(
         found,
-        vec!["Miniflux: /v1/feeds in sesh-gateway/src/pages/feeds.rs"]
+        vec![
+            "Miniflux: /v1/feeds in sesh-gateway/src/features/news/actions.rs",
+            "Open WebUI: /api/v1/chats in sesh-gateway/src/core/relay/mod.rs",
+        ]
     );
     assert_eq!(
         stray_clients(&planted),
-        vec!["an HTTP client in sesh-gateway/src/pages/new.rs"]
+        vec!["an HTTP client in sesh-gateway/src/features/news/client.rs"]
     );
 }
 
@@ -303,14 +318,17 @@ fn stray_trust(srcs: &Sources) -> Vec<String> {
         ("toml::from_str", &["main.rs"]),
         ("GatewaySettings>(", &[]),
         ("from_value::<GatewaySettings", &[]),
-        // Agents and users: only from the files `sesh` writes.
-        ("AgentsFile::load", &["lib.rs"]),
-        ("UsersFile::load", &["lib.rs"]),
-        // Standing rules: only the person's page and the operator's API.
-        ("rules.insert(", &["pages/approve.rs", "pages/policy.rs"]),
-        ("rules.revoke(", &["pages/approve.rs", "pages/policy.rs"]),
-        ("INSERT INTO policy_rules", &["policy.rs"]),
-        ("UPDATE policy_rules", &["policy.rs"]),
+        // Agents and users: only from the files `sesh` writes, by the
+        // core's directory.
+        ("AgentsFile::load", &[]),
+        ("UsersFile::load", &[]),
+        ("AgentsFile::parse", &["core/directory.rs"]),
+        ("UsersFile::parse", &["core/directory.rs"]),
+        // Standing rules: only the core's store, reached by the kernel
+        // for a person's answer or the operator's command.
+        ("INSERT INTO standing_rules", &["core/policy.rs"]),
+        ("UPDATE standing_rules", &["core/policy.rs"]),
+        ("DELETE FROM standing_rules", &[]),
     ];
     let mut out = vec![];
     for (file, code) in srcs {
@@ -325,26 +343,26 @@ fn stray_trust(srcs: &Sources) -> Vec<String> {
 
 #[test]
 fn configuration_and_rules_come_only_from_their_owners() {
-    // Principle VI (specs/020 FR-021): memory, documents, feeds and model
-    // output reach the gateway through connectors, which never load
+    // L-UNT-003: principle VI (specs/020 FR-021): memory, documents, feeds and model
+    // output reach the gateway through features, which never load
     // settings or write rules.
     let found = stray_trust(&sources("sesh-gateway"));
     assert!(found.is_empty(), "principle VI: {found:#?}");
     let planted: Sources = vec![
         (
-            "connectors/memory.rs".into(),
+            "features/memory/actions.rs".into(),
             "let s: GatewaySettings = toml::from_str(&fact)?;".into(),
         ),
         (
-            "connectors/docs.rs".into(),
-            "gw.rules.insert(&rule).await".into(),
+            "features/docs/store.rs".into(),
+            "rows.execute(\"INSERT INTO standing_rules (id) VALUES ($1)\", &[&id])".into(),
         ),
     ];
     assert_eq!(
         stray_trust(&planted),
         vec![
-            "toml::from_str in sesh-gateway/src/connectors/memory.rs",
-            "rules.insert( in sesh-gateway/src/connectors/docs.rs",
+            "toml::from_str in sesh-gateway/src/features/memory/actions.rs",
+            "INSERT INTO standing_rules in sesh-gateway/src/features/docs/store.rs",
         ]
     );
 }
@@ -369,7 +387,7 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
 const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     (
         "sesh-gateway",
-        &["relay.rs", "core/runs/scheduler.rs", "core/relay/mod.rs"],
+        &["core/runs/scheduler.rs", "core/relay/mod.rs"],
     ),
     ("sesh-cli", &["eval/"]),
 ];
@@ -378,10 +396,6 @@ const SHOWN_READERS: &[(&str, &[&str])] = &[
     (
         "sesh-gateway",
         &[
-            "approvals/mod.rs",
-            "pages/schedules_card.rs",
-            "schedule/run.rs",
-            "browser/live.rs",
             "core/runs/post.rs",
             "core/notify.rs",
             "core/agents/status.rs",
@@ -413,7 +427,7 @@ fn stray_uses(what: &[&str], map: &[(&str, &[&str])], srcs: &[(&str, Sources)]) 
 
 #[test]
 fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
-    // Principle VI (specs/024 FR-003, FR-008, ADR 0031).
+    // L-UNT-009: principle VI (specs/024 FR-003, FR-008, ADR 0031).
     let core = sources("sesh-core");
     let identity = core
         .iter()
@@ -440,26 +454,26 @@ fn the_identity_block_comes_only_from_its_inputs_and_its_callers() {
         "sesh-gateway",
         vec![
             (
-                "connectors/memory.rs".to_string(),
+                "features/memory/actions.rs".to_string(),
                 "let b = sesh_core::identity::block(&a, &u, now, None, Kind::Chat);".to_string(),
             ),
             (
-                "auth.rs".to_string(),
+                "core/agents/auth.rs".to_string(),
                 "agents.iter().find(|a| a.shown() == name)".to_string(),
             ),
             (
-                "relay.rs".to_string(),
+                "core/relay/mod.rs".to_string(),
                 "identity::block(a, u, t, z, k)".to_string(),
             ),
         ],
     )];
     assert_eq!(
         stray_uses(&calls, BLOCK_CALLERS, &planted),
-        vec!["identity::block( in sesh-gateway/src/connectors/memory.rs"]
+        vec!["identity::block( in sesh-gateway/src/features/memory/actions.rs"]
     );
     assert_eq!(
         stray_uses(&[".shown()"], SHOWN_READERS, &planted),
-        vec![".shown() in sesh-gateway/src/auth.rs"]
+        vec![".shown() in sesh-gateway/src/core/agents/auth.rs"]
     );
 }
 
@@ -484,5 +498,152 @@ fn the_context_heading_is_one_text_everywhere() {
     assert!(
         prefix.len() > 20 && sesh_core::MEMORY_HEADER.starts_with(prefix),
         "the stub looks for {prefix:?}"
+    );
+}
+
+/// `code` without its comments: a line's `//` onwards (outside a string)
+/// is dropped, so a document may name what the code may not.
+fn without_comments(code: &str) -> String {
+    let mut out = String::new();
+    for line in code.lines() {
+        let mut in_str = false;
+        let mut prev = ' ';
+        let mut cut = line.len();
+        for (i, c) in line.char_indices() {
+            if c == '"' && prev != '\\' {
+                in_str = !in_str;
+            }
+            if !in_str && c == '/' && prev == '/' {
+                cut = i - 1;
+                break;
+            }
+            prev = c;
+        }
+        out.push_str(&line[..cut]);
+        out.push('\n');
+    }
+    out
+}
+
+/// The gateway's features, by their folders under `features/`.
+fn feature_ids(srcs: &Sources) -> Vec<String> {
+    let mut ids: Vec<String> = srcs
+        .iter()
+        .filter_map(|(f, _)| f.strip_prefix("features/")?.split_once('/'))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Every break of the gateway's layers (ADR 0043 d1, d17):
+///
+/// - a file under `core/` that names a feature: the `features` module, a
+///   feature's folder, or a feature's id as a module or a string;
+/// - a file under `features/<a>/` that names `features/<b>/`;
+/// - a file outside `core/data.rs` that connects to Postgres;
+/// - a file outside `core/audit.rs` that writes the audit log.
+fn layer_breaks(srcs: &Sources) -> Vec<String> {
+    let ids = feature_ids(srcs);
+    let mut out = vec![];
+    for (file, code) in srcs {
+        let code = without_comments(code);
+        if file.starts_with("core/") {
+            let mut names: Vec<String> = vec!["features::".into(), "features/".into()];
+            for id in &ids {
+                names.push(format!("{id}::"));
+                names.push(format!("\"{id}\""));
+            }
+            for n in &names {
+                if code.contains(n.as_str()) {
+                    out.push(format!("core names a feature ({n}) in {file}"));
+                }
+            }
+        }
+        if let Some((mine, _)) = file
+            .strip_prefix("features/")
+            .and_then(|r| r.split_once('/'))
+        {
+            for other in ids.iter().filter(|id| *id != mine) {
+                for n in [
+                    format!("features::{other}"),
+                    format!("super::super::{other}"),
+                    format!("features/{other}/"),
+                ] {
+                    if code.contains(&n) {
+                        out.push(format!("features/{mine} names features/{other} in {file}"));
+                    }
+                }
+            }
+        }
+        for m in ["tokio_postgres::connect", "tokio_postgres::Config", "NoTls"] {
+            if code.contains(m) && file != "core/data.rs" {
+                out.push(format!("a connection to Postgres ({m}) in {file}"));
+            }
+        }
+        for m in [
+            "INSERT INTO audit ",
+            "INSERT INTO audit(",
+            "UPDATE audit ",
+            "DELETE FROM audit",
+        ] {
+            if code.contains(m) && file != "core/audit.rs" {
+                out.push(format!("a write to the audit log ({}) in {file}", m.trim()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_core_names_no_feature_and_a_feature_names_no_other() {
+    // L-OTH-004 (the core names no feature; a feature reaches no other),
+    // L-ISO-005 (the cli half: only the core connects to Postgres and
+    // writes the audit log); ADR 0043 d1, d2, d17.
+    let gw = sources("sesh-gateway");
+    assert!(
+        !feature_ids(&gw).is_empty(),
+        "no feature under sesh-gateway/src/features/"
+    );
+    let found = layer_breaks(&gw);
+    assert!(found.is_empty(), "the gateway's layers: {found:#?}");
+
+    // Each fails on a planted violation.
+    let planted: Sources = vec![
+        ("features/memory/mod.rs".into(), "pub static MEMORY".into()),
+        ("features/news/mod.rs".into(), "pub static NEWS".into()),
+        (
+            "core/hooks.rs".into(),
+            "// memory:: in a comment is fine\nlet m = &crate::features::memory::MEMORY;".into(),
+        ),
+        (
+            "core/index/mod.rs".into(),
+            "if f.id == \"memory\" { return; }".into(),
+        ),
+        (
+            "features/news/actions.rs".into(),
+            "use crate::features::memory::store;".into(),
+        ),
+        (
+            "features/memory/store.rs".into(),
+            "let (c, conn) = tokio_postgres::connect(url, NoTls).await?;".into(),
+        ),
+        (
+            "core/kernel/mod.rs".into(),
+            "rows.execute(\"INSERT INTO audit (actor) VALUES ('x')\", &[])".into(),
+        ),
+    ];
+    assert_eq!(
+        layer_breaks(&planted),
+        vec![
+            "core names a feature (features::) in core/hooks.rs",
+            "core names a feature (memory::) in core/hooks.rs",
+            "core names a feature (\"memory\") in core/index/mod.rs",
+            "features/news names features/memory in features/news/actions.rs",
+            "a connection to Postgres (tokio_postgres::connect) in features/memory/store.rs",
+            "a connection to Postgres (NoTls) in features/memory/store.rs",
+            "a write to the audit log (INSERT INTO audit) in core/kernel/mod.rs",
+        ]
     );
 }

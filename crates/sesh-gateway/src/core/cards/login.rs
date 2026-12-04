@@ -51,6 +51,86 @@ fn seed(s: &str) -> Option<String> {
     .then_some(t)
 }
 
+/// Where a credential card stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::core) enum Stands {
+    /// No login is stored for the site.
+    Missing,
+    /// One is: typing another replaces it.
+    Stored,
+    /// The card was answered.
+    Used,
+}
+
+/// The credential card for `host`, drawn from where it stands alone (and
+/// so from a fixture). Every word is the core's but the host.
+pub(in crate::core) fn draw(host: Host, stands: Stands) -> Card {
+    let card = Card::new(Icon::Password, LABEL);
+    if stands == Stands::Used {
+        return card
+            .with(Block::Heading(Line::from(Words::fill(
+                "Your login for {}",
+                vec![Slot::Host(host)],
+            ))))
+            .with(Block::Note(Line::from(USED)));
+    }
+    let heading = if stands == Stands::Stored {
+        "Replace your login for {}"
+    } else {
+        "Your agent needs a login for {}"
+    };
+    card.with(Block::Heading(Line::from(Words::fill(
+        heading,
+        vec![Slot::Host(host)],
+    ))))
+    .with(Block::Note(Line::from(
+        "It goes to sesh's secret store. Your agent can use it on this site only, and never sees it.",
+    )))
+    .with(Block::Form(vec![
+        Field {
+            id: "username",
+            label: Words::new("User name"),
+            input: Input::Text {
+                value: None,
+                max: 200,
+            },
+        },
+        Field {
+            id: "password",
+            label: Words::new("Password"),
+            input: Input::Password { max: 500 },
+        },
+        Field {
+            id: "totp",
+            label: Words::new("Code key, if the site uses one"),
+            input: Input::Password { max: 200 },
+        },
+    ]))
+    .with(Block::Buttons {
+        actions: vec![
+            Action {
+                verb: "save",
+                label: Words::new("Save"),
+                style: Style::Main,
+                target: Target::Post {
+                    path: "act",
+                    collect: &["username", "password", "totp"],
+                },
+            },
+            Action {
+                verb: "decline",
+                label: Words::new("Not now"),
+                style: Style::Alt,
+                target: Target::Post {
+                    path: "act",
+                    collect: &[],
+                },
+            },
+        ],
+        expires: None,
+    })
+}
+
 impl Kernel {
     /// The feature and host a credential card is for.
     fn login_of(
@@ -72,14 +152,8 @@ impl Kernel {
 
     pub(in crate::core) async fn login_card(&self, o: &Opened) -> Result<Card, Refused> {
         let (f, c, host) = self.login_of(o)?;
-        let card = Card::new(Icon::Password, LABEL);
         if o.used {
-            return Ok(card
-                .with(Block::Heading(Line::from(Words::fill(
-                    "Your login for {}",
-                    vec![Slot::Host(host)],
-                ))))
-                .with(Block::Note(Line::from(USED))));
+            return Ok(draw(host, Stands::Used));
         }
         let key = store_key(f.id, c, o.owner.as_str(), Some(host.as_str()));
         // Whether this replaces a login is the store's answer, never the
@@ -94,62 +168,14 @@ impl Kernel {
                 message: STORE_DOWN.text(),
             })?
             .is_some();
-        let heading = if stored {
-            "Replace your login for {}"
-        } else {
-            "Your agent needs a login for {}"
-        };
-        Ok(card
-            .with(Block::Heading(Line::from(Words::fill(
-                heading,
-                vec![Slot::Host(host)],
-            ))))
-            .with(Block::Note(Line::from(
-                "It goes to sesh's secret store. Your agent can use it on this site only, and never sees it.",
-            )))
-            .with(Block::Form(vec![
-                Field {
-                    id: "username",
-                    label: Words::new("User name"),
-                    input: Input::Text {
-                        value: None,
-                        max: 200,
-                    },
-                },
-                Field {
-                    id: "password",
-                    label: Words::new("Password"),
-                    input: Input::Password { max: 500 },
-                },
-                Field {
-                    id: "totp",
-                    label: Words::new("Code key, if the site uses one"),
-                    input: Input::Password { max: 200 },
-                },
-            ]))
-            .with(Block::Buttons {
-                actions: vec![
-                    Action {
-                        verb: "save",
-                        label: Words::new("Save"),
-                        style: Style::Main,
-                        target: Target::Post {
-                            path: "act",
-                            collect: &["username", "password", "totp"],
-                        },
-                    },
-                    Action {
-                        verb: "decline",
-                        label: Words::new("Not now"),
-                        style: Style::Alt,
-                        target: Target::Post {
-                            path: "act",
-                            collect: &[],
-                        },
-                    },
-                ],
-                expires: None,
-            }))
+        Ok(draw(
+            host,
+            if stored {
+                Stands::Stored
+            } else {
+                Stands::Missing
+            },
+        ))
     }
 
     pub(in crate::core) async fn login_act(

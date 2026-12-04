@@ -79,6 +79,171 @@ fn scope_line(head: &'static str, s: &policy::Scope) -> Line {
     l
 }
 
+/// Where an ask stands, as its card says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::core) enum Settled {
+    Pending,
+    Done,
+    Approved,
+    Declined,
+    Expired,
+}
+
+/// Who asks, as the agents file has them now.
+pub(in crate::core) enum Who {
+    Agent {
+        shown: String,
+        id: String,
+    },
+    /// No longer in the agents file.
+    Gone(String),
+}
+
+/// Everything an ask's card is drawn from.
+pub(in crate::core) struct AskView<'a> {
+    pub prompt: &'a Prompt,
+    pub change: &'a crate::core::declare::Change,
+    pub icon: Icon,
+    pub who: Who,
+    pub args: Value,
+    pub expires_at: i64,
+    pub state: Settled,
+}
+
+/// An ask's card, drawn from the ask alone (and so from a fixture).
+pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
+    let (prompt, change) = (v.prompt, v.change);
+    let card = Card::new(v.icon, LABEL);
+    let said = match v.state {
+        Settled::Pending => None,
+        Settled::Done => Some("You approved this, and it was done."),
+        Settled::Approved => Some("You approved this."),
+        Settled::Declined => Some("You declined this."),
+        Settled::Expired => Some("This request expired unanswered."),
+    };
+    if let Some(said) = said {
+        return card
+            .with(Block::Heading(Line::from(prompt.question.clone())))
+            .with(Block::Note(Line::from(said)));
+    }
+    let who = match &v.who {
+        Who::Agent { shown, id } => Line::from(Outside::new(shown, 100))
+            .then(" (")
+            .then(Outside::new(id, 100))
+            .then(")"),
+        Who::Gone(id) => Line::from("Agent ").then(Outside::new(id, 100)),
+    };
+    let args = &v.args;
+    let obj = args.as_object().cloned().unwrap_or_default();
+    let mut summary = vec![];
+    let mut full = vec![];
+    let mut hidden = false;
+    for k in prompt.fields {
+        if let Some(v) = obj.get(k.arg) {
+            let value = value_lines(v, k.kind);
+            hidden |= value.iter().any(marked);
+            let row = || CallRow {
+                label: Outside::new(&k.label.text(), 200),
+                extra: false,
+                kind: k.kind,
+                value: value_lines(v, k.kind),
+            };
+            summary.push(row());
+            full.push(row());
+        }
+    }
+    let mut unplaced = false;
+    for (name, v) in &obj {
+        if prompt.fields.iter().any(|k| k.arg == name) {
+            continue;
+        }
+        unplaced = true;
+        let value = value_lines(v, FieldKind::Other);
+        hidden |= value.iter().any(marked);
+        full.push(CallRow {
+            // The agent's name for it: outside text, never a label.
+            label: Outside::new(name, 200),
+            extra: true,
+            kind: FieldKind::Other,
+            value,
+        });
+    }
+    let mut card = card
+        .with(Block::Note(who.then(" asks:")))
+        .with(Block::Heading(Line::from(prompt.question.clone())));
+    if !summary.is_empty() {
+        card = card.with(Block::Call {
+            rows: summary,
+            full: false,
+        });
+    }
+    if hidden {
+        card = card.with(Block::Warn(Words::new(
+            "Some of this holds hidden or look-alike characters, marked in place. Read it closely.",
+        )));
+    }
+    if unplaced {
+        card = card.with(Block::Warn(Words::new(
+            "This request holds more than the summary shows. Read all of it before you answer.",
+        )));
+    }
+    card = card.with(Block::Details {
+        key: "call",
+        summary: Words::new("Exactly what will be done"),
+        open: hidden || unplaced,
+        blocks: vec![Block::Call {
+            rows: full,
+            full: true,
+        }],
+    });
+    card = card.with(Block::Buttons {
+        actions: vec![
+            button("yes", prompt.yes.clone(), Style::Main, &[]),
+            button("no", prompt.no.clone(), Style::Alt, &[]),
+        ],
+        expires: Some(Time::new(v.expires_at, TimeStyle::DateTime)),
+    });
+    let call = policy::scope_of(change.scope, args);
+    if let Some(offer) = policy::offer(change.scope, change.standing, &call) {
+        let mut options = vec![("narrow", scope_line("Only ", &offer.narrow), true)];
+        if offer.wide != offer.narrow {
+            options.push(("wide", scope_line("Also ", &offer.wide), false));
+        }
+        card = card
+            .with(Block::Subheading(Words::new("Or decide for calls like it")))
+            .with(Block::Pick(vec![
+                Pick {
+                    name: "scope",
+                    label: Line::from("For"),
+                    input: PickInput::One(options),
+                },
+                Pick {
+                    name: "mine",
+                    label: Line::from("Only for this agent"),
+                    input: PickInput::Tick { checked: true },
+                },
+            ]))
+            .with(Block::Buttons {
+                actions: vec![
+                    button(
+                        "always_allow",
+                        Words::new("Always allow"),
+                        Style::Small,
+                        &["scope", "mine"],
+                    ),
+                    button(
+                        "always_deny",
+                        Words::new("Always deny"),
+                        Style::Small,
+                        &["scope", "mine"],
+                    ),
+                ],
+                expires: None,
+            });
+    }
+    card
+}
+
 impl Kernel {
     fn prompt_of(
         &self,
@@ -120,139 +285,33 @@ impl Kernel {
             })?
             .ok_or_else(bad)?;
         let (prompt, change, icon) = self.prompt_of(&ask.feature, &ask.action).ok_or_else(bad)?;
-        let card = Card::new(icon, LABEL);
-        let now = self.now();
-        let pending = ask.state == "pending" && ask.expires_at > now;
-        if !pending {
-            let said = match (ask.state.as_str(), ask.outcome.as_deref()) {
-                ("done", Some("done")) => "You approved this, and it was done.",
-                ("done", _) | ("running", _) => "You approved this.",
-                ("denied", _) => "You declined this.",
-                _ => "This request expired unanswered.",
-            };
-            return Ok(card
-                .with(Block::Heading(Line::from(prompt.question.clone())))
-                .with(Block::Note(Line::from(said))));
-        }
-        let who = match self.directory.agent(&ask.agent) {
-            Some(a) => {
-                let shown = a.display_name.clone().unwrap_or_else(|| "sesh".into());
-                Line::from(Outside::new(&shown, 100))
-                    .then(" (")
-                    .then(Outside::new(&a.name, 100))
-                    .then(")")
+        let pending = ask.state == "pending" && ask.expires_at > self.now();
+        let state = if pending {
+            Settled::Pending
+        } else {
+            match (ask.state.as_str(), ask.outcome.as_deref()) {
+                ("done", Some("done")) => Settled::Done,
+                ("done", _) | ("running", _) => Settled::Approved,
+                ("denied", _) => Settled::Declined,
+                _ => Settled::Expired,
             }
-            None => Line::from("Agent ").then(Outside::new(&ask.agent, 100)),
         };
-        let args = ask.args.clone().unwrap_or(Value::Null);
-        let obj = args.as_object().cloned().unwrap_or_default();
-        let mut summary = vec![];
-        let mut full = vec![];
-        let mut hidden = false;
-        for k in prompt.fields {
-            if let Some(v) = obj.get(k.arg) {
-                let value = value_lines(v, k.kind);
-                hidden |= value.iter().any(marked);
-                let row = || CallRow {
-                    label: Outside::new(&k.label.text(), 200),
-                    extra: false,
-                    kind: k.kind,
-                    value: value_lines(v, k.kind),
-                };
-                summary.push(row());
-                full.push(row());
-            }
-        }
-        let mut unplaced = false;
-        for (name, v) in &obj {
-            if prompt.fields.iter().any(|k| k.arg == name) {
-                continue;
-            }
-            unplaced = true;
-            let value = value_lines(v, FieldKind::Other);
-            hidden |= value.iter().any(marked);
-            full.push(CallRow {
-                // The agent's name for it: outside text, never a label.
-                label: Outside::new(name, 200),
-                extra: true,
-                kind: FieldKind::Other,
-                value,
-            });
-        }
-        let mut card = card
-            .with(Block::Note(who.then(" asks:")))
-            .with(Block::Heading(Line::from(prompt.question.clone())));
-        if !summary.is_empty() {
-            card = card.with(Block::Call {
-                rows: summary,
-                full: false,
-            });
-        }
-        if hidden {
-            card = card.with(Block::Warn(Words::new(
-                "Some of this holds hidden or look-alike characters, marked in place. Read it closely.",
-            )));
-        }
-        if unplaced {
-            card = card.with(Block::Warn(Words::new(
-                "This request holds more than the summary shows. Read all of it before you answer.",
-            )));
-        }
-        card = card.with(Block::Details {
-            key: "call",
-            summary: Words::new("Exactly what will be done"),
-            open: hidden || unplaced,
-            blocks: vec![Block::Call {
-                rows: full,
-                full: true,
-            }],
-        });
-        card = card.with(Block::Buttons {
-            actions: vec![
-                button("yes", prompt.yes.clone(), Style::Main, &[]),
-                button("no", prompt.no.clone(), Style::Alt, &[]),
-            ],
-            expires: Some(Time::new(ask.expires_at, TimeStyle::DateTime)),
-        });
-        let call = policy::scope_of(change.scope, &args);
-        if let Some(offer) = policy::offer(change.scope, change.standing, &call) {
-            let mut options = vec![("narrow", scope_line("Only ", &offer.narrow), true)];
-            if offer.wide != offer.narrow {
-                options.push(("wide", scope_line("Also ", &offer.wide), false));
-            }
-            card = card
-                .with(Block::Subheading(Words::new("Or decide for calls like it")))
-                .with(Block::Pick(vec![
-                    Pick {
-                        name: "scope",
-                        label: Line::from("For"),
-                        input: PickInput::One(options),
-                    },
-                    Pick {
-                        name: "mine",
-                        label: Line::from("Only for this agent"),
-                        input: PickInput::Tick { checked: true },
-                    },
-                ]))
-                .with(Block::Buttons {
-                    actions: vec![
-                        button(
-                            "always_allow",
-                            Words::new("Always allow"),
-                            Style::Small,
-                            &["scope", "mine"],
-                        ),
-                        button(
-                            "always_deny",
-                            Words::new("Always deny"),
-                            Style::Small,
-                            &["scope", "mine"],
-                        ),
-                    ],
-                    expires: None,
-                });
-        }
-        Ok(card)
+        let who = match self.directory.agent(&ask.agent) {
+            Some(a) => Who::Agent {
+                shown: a.display_name.clone().unwrap_or_else(|| "sesh".into()),
+                id: a.name,
+            },
+            None => Who::Gone(ask.agent.clone()),
+        };
+        Ok(draw(&AskView {
+            prompt,
+            change,
+            icon,
+            who,
+            args: ask.args.clone().unwrap_or(Value::Null),
+            expires_at: ask.expires_at,
+            state,
+        }))
     }
 
     /// The person's answer on an ask's card.
