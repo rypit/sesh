@@ -576,7 +576,7 @@ fn shell(kind: CardKind, label: words::Words, stream: &str, full: bool) -> Respo
     };
     let policy = format!(
         "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
-connect-src 'self'{connect};{images} base-uri 'none'; form-action 'none'"
+connect-src 'self'{connect}; font-src 'self';{images} base-uri 'none'; form-action 'none'"
     );
     (
         [
@@ -637,6 +637,8 @@ mod tests {
         for d in [
             "default-src 'none'",
             "connect-src 'self'",
+            // The icon font, from the cards' own origin (FR-032).
+            "font-src 'self'",
             "base-uri 'none'",
             "form-action 'none'",
         ] {

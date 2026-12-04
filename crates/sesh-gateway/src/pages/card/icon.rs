@@ -110,7 +110,6 @@ impl Icon {
 
 /// The font the icons are drawn from, compiled in and served at
 /// `/card-icons.woff2` (contracts/card-page.md).
-#[allow(dead_code)] // served from T052 on
 pub const FONT: &[u8] = include_bytes!("../../../assets/card-icons.woff2");
 
 #[cfg(test)]
