@@ -7,12 +7,301 @@
 //! Buttons: a plain `button` is the main action, `.alt` is secondary,
 //! `.sm` is small, and `.danger`, then `.sure-go` on the second tap, mark
 //! a thing that can't be undone (a frame can't ask with a dialog).
+//!
+//! specs/035 (ADR 0041): every card becomes a `Card` of `Block`s, drawn
+//! by `render` through `words`' one escape. The constants and functions
+//! below the model are today's, kept until the last card moves onto it.
 
 use super::*;
 
 // The model is used by the cards as they move onto it (specs/035 Phase 7).
 #[allow(dead_code)]
+pub(crate) mod render;
+#[allow(dead_code)]
 pub(crate) mod words;
+
+#[allow(unused_imports)]
+pub(crate) use model::*;
+
+/// A card as data (specs/035 data-model.md): its label, its blocks and
+/// whether it reloads itself. `render::card` draws it, through the one
+/// escape; every word on it is a `Words` but the `Outside` text in its
+/// marked places.
+#[allow(dead_code)]
+mod model {
+    use super::words::{Line, Outside, Time, Words};
+
+    pub struct Card {
+        /// The small grey label above the title: "Memory", "Calendar".
+        pub label: Words,
+        pub blocks: Vec<Block>,
+        /// Reload the card every so many seconds while it is open.
+        pub poll: Option<u16>,
+    }
+
+    impl Card {
+        pub fn new(label: impl Into<Words>) -> Self {
+            Card {
+                label: label.into(),
+                blocks: Vec::new(),
+                poll: None,
+            }
+        }
+
+        pub fn with(mut self, b: Block) -> Self {
+            self.blocks.push(b);
+            self
+        }
+
+        pub fn poll(mut self, secs: u16) -> Self {
+            self.poll = Some(secs);
+            self
+        }
+    }
+
+    /// What a card is made of. Closed: a new kind of thing on a card is
+    /// a new block here, drawn and tested in `render`.
+    pub enum Block {
+        Heading(Line),
+        Subheading(Words),
+        Note(Line),
+        Warn(Words),
+        /// Outside text, whole and pre-wrapped (a memory, a request).
+        Quote(Outside),
+        Fields(Vec<(Words, Value)>),
+        List {
+            rows: Vec<Row>,
+            /// How many more there are than the card shows.
+            more: u32,
+        },
+        Steps(Vec<Line>),
+        Details {
+            /// Keeps it open across redraws (`data-k`).
+            key: &'static str,
+            summary: Words,
+            open: bool,
+            blocks: Vec<Block>,
+        },
+        Form(Vec<Field>),
+        Buttons {
+            actions: Vec<Action>,
+            expires: Option<Time>,
+        },
+        /// The gateway's own text in a box: the operator's command.
+        Code(Words),
+        Time(Time),
+        /// A day's heading, in the person's locale.
+        Day(Time),
+        /// The live view's image stream (the live view only).
+        Live,
+    }
+
+    pub enum Value {
+        Outside(Outside),
+        Words(Words),
+        Time(Time),
+    }
+
+    pub struct Row {
+        pub title: Line,
+        pub sub: Option<Line>,
+        pub actions: Vec<Action>,
+        /// What the row's buttons send back as `id`.
+        pub id: Option<RowId>,
+    }
+
+    /// A row's id as the handler gave it (a fact's id, a schedule's id, a
+    /// site): letters, digits and `-_.:` only, so it is safe in an
+    /// attribute as it is.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct RowId(String);
+
+    impl RowId {
+        pub fn new(s: &str) -> Option<Self> {
+            (!s.is_empty()
+                && s.len() <= 200
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')))
+            .then(|| RowId(s.to_string()))
+        }
+
+        pub fn as_str(&self) -> &str {
+            &self.0
+        }
+    }
+
+    pub struct Field {
+        /// The control's id and name, which an action collects.
+        pub id: &'static str,
+        pub label: Words,
+        pub input: Input,
+    }
+
+    pub enum Input {
+        Text {
+            value: Option<Outside>,
+            max: u32,
+        },
+        Password {
+            max: u32,
+        },
+        /// `HH:MM`, or empty.
+        Time {
+            value: Option<(u8, u8)>,
+        },
+        Number {
+            value: i64,
+            min: i64,
+            max: i64,
+        },
+        Checkbox {
+            checked: bool,
+        },
+        /// One of `group`; its value is the field's id.
+        Radio {
+            group: &'static str,
+            checked: bool,
+        },
+        TextArea {
+            value: Option<Outside>,
+            max: u32,
+        },
+    }
+
+    pub struct Action {
+        /// The handler's `action` value, unchanged from today's cards.
+        pub verb: &'static str,
+        pub label: Words,
+        pub style: Style,
+        pub target: Target,
+    }
+
+    pub enum Style {
+        Main,
+        Alt,
+        Small,
+        /// The one two-tap confirm: the first tap asks `ask` in place,
+        /// with `go` and `keep`.
+        Danger {
+            ask: Words,
+            go: Words,
+            keep: Words,
+        },
+    }
+
+    pub enum Target {
+        /// Post to the card's own handler, `path` after the card's
+        /// address (empty: the address itself), with these fields.
+        Post {
+            path: &'static str,
+            collect: &'static [&'static str],
+        },
+        /// Post to `path` as above; the answer's `replace` address, which
+        /// must be a card of `kind`, becomes the frame's. An empty `path`
+        /// posts nothing: the frame goes to `kind` with the same grant.
+        Replace { path: &'static str, kind: CardKind },
+    }
+
+    /// Every kind of card (data-model.md `CardKind`): its framed
+    /// prefixes, its grant and how long the grant lasts.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum CardKind {
+        Approval,
+        Note,
+        Memory,
+        Schedules,
+        Logins,
+        SiteLogin,
+        TaskLogin,
+        Google,
+        Live,
+        Agenda,
+        Draft,
+    }
+
+    impl CardKind {
+        pub const ALL: [CardKind; 11] = [
+            CardKind::Approval,
+            CardKind::Note,
+            CardKind::Memory,
+            CardKind::Schedules,
+            CardKind::Logins,
+            CardKind::SiteLogin,
+            CardKind::TaskLogin,
+            CardKind::Google,
+            CardKind::Live,
+            CardKind::Agenda,
+            CardKind::Draft,
+        ];
+
+        /// Its addresses' prefixes; the first is where a new one goes.
+        /// The schedules card's second is the address older messages hold.
+        pub fn prefixes(self) -> &'static [&'static str] {
+            match self {
+                CardKind::Approval => &["/card/"],
+                CardKind::Note => &["/note/"],
+                CardKind::Memory => &["/memory-card/"],
+                CardKind::Schedules => &["/schedules-card/", "/frame/"],
+                CardKind::Logins => &["/logins-card/"],
+                CardKind::SiteLogin => &["/credential-card/"],
+                CardKind::TaskLogin => &["/task-login/"],
+                CardKind::Google => &["/google-card/"],
+                CardKind::Live => &["/live/"],
+                CardKind::Agenda => &["/agenda-card/"],
+                CardKind::Draft => &["/draft-card/"],
+            }
+        }
+
+        pub fn prefix(self) -> &'static str {
+            self.prefixes()[0]
+        }
+
+        /// What opens it.
+        pub fn grant(self) -> &'static str {
+            match self {
+                CardKind::Approval => "approval card",
+                CardKind::Note => "none (counts in the query)",
+                CardKind::Memory => "page grant, Memories",
+                CardKind::Schedules | CardKind::TaskLogin => "page grant, Schedules",
+                CardKind::Logins => "page grant, Logins",
+                CardKind::SiteLogin => "one-time form",
+                CardKind::Google => "consent link",
+                CardKind::Live => "live grant",
+                CardKind::Agenda => "page grant, Agenda",
+                CardKind::Draft => "draft grant: owner, agent, draft id",
+            }
+        }
+
+        /// How long its grant lasts, in seconds, where the card says:
+        /// `None` for one that lasts until decided, the session, or the
+        /// consent link's own time.
+        pub fn lifetime(self) -> Option<u64> {
+            match self {
+                CardKind::Memory => Some(crate::pages::my_memories::CARD_SECS),
+                CardKind::Logins => Some(crate::pages::logins_card::LOGINS_SECS),
+                CardKind::Schedules | CardKind::TaskLogin => {
+                    Some(crate::schedule::store::GRANT_SECS)
+                }
+                CardKind::SiteLogin => Some(crate::pages::credential_card::CARD_SECS),
+                CardKind::Agenda | CardKind::Draft => Some(3600),
+                CardKind::Approval | CardKind::Note | CardKind::Google | CardKind::Live => None,
+            }
+        }
+    }
+
+    /// A card's address: the approvals listener, the kind's prefix, the
+    /// rest of its path (the grant, and for some a segment or a query),
+    /// and the secret in the fragment, never in the request.
+    pub fn address(base: &str, kind: CardKind, rest: &str, secret: &str) -> String {
+        let base = base.trim_end_matches('/');
+        let prefix = kind.prefix();
+        if secret.is_empty() {
+            format!("{base}{prefix}{rest}")
+        } else {
+            format!("{base}{prefix}{rest}#{secret}")
+        }
+    }
+}
 
 /// The fragments, as literals, so `STYLE` is one constant and the frame
 /// rule is written once.
@@ -92,4 +381,45 @@ pub(super) fn page(title: &str, style: &str, body: &str, script: &str) -> Respon
 <div id=card><div id=body>{body}</div><p id=result></p></div><script nonce={nonce}>{BASE_JS}\n{script}</script>"
     );
     (super::my_schedules::headers(&nonce, true), Html(html)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_of_card_is_framed_at_its_prefixes_and_addressed_one_way() {
+        // The two new kinds are framed when their cards are built
+        // (specs/035 T020, T024).
+        let not_yet = [CardKind::Agenda, CardKind::Draft];
+        for k in CardKind::ALL {
+            for p in k.prefixes() {
+                let framed = FRAMED_CARDS.contains(p) || FRAMED_TREES.contains(p);
+                assert_eq!(framed, !not_yet.contains(&k), "{k:?} {p}");
+            }
+            assert!(!k.grant().is_empty());
+        }
+        for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
+            assert!(
+                CardKind::ALL.iter().any(|k| k.prefixes().contains(p)),
+                "{p} has no kind"
+            );
+        }
+        assert_eq!(CardKind::Memory.lifetime(), Some(3600));
+        assert_eq!(CardKind::Schedules.lifetime(), Some(30 * 86_400));
+        assert_eq!(CardKind::SiteLogin.lifetime(), Some(900));
+        assert_eq!(CardKind::Approval.lifetime(), None);
+        assert_eq!(
+            address("https://sesh.example/", CardKind::Memory, "g1", "s3"),
+            "https://sesh.example/memory-card/g1#s3"
+        );
+        assert_eq!(
+            address("https://sesh.example", CardKind::Schedules, "g1?s=x", "s3"),
+            "https://sesh.example/schedules-card/g1?s=x#s3"
+        );
+        assert_eq!(
+            address("https://sesh.example", CardKind::Note, "g1?added=1", ""),
+            "https://sesh.example/note/g1?added=1"
+        );
+    }
 }
