@@ -12,6 +12,9 @@
 //! outside it. The page's own labels and wording never come from here.
 
 use super::fields::Shown;
+use crate::pages::card::words::escape;
+#[cfg(test)]
+use crate::pages::card::words::hidden;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
@@ -144,7 +147,7 @@ pub fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String,
         if DETAIL_ONLY.contains(&f.label.as_str()) || used.contains(&f.label.as_str()) {
             continue;
         }
-        let label = text_html(&f.label, FieldKind::Other);
+        let label = escape(&f.label, FieldKind::Other);
         if f.kind == FieldKind::Text {
             quotes.push_str(&format!(
                 "<p class=lbl>{label}</p><div class=q dir=auto>{value}</div>"
@@ -185,81 +188,17 @@ fn headline(connector: &str, method: &str, fields: &[Shown]) -> (String, Vec<&'s
     }
 }
 
-/// Characters shown as a marker wherever they appear: C0 and C1 controls
-/// and DEL, bidirectional controls, and invisible or format characters.
-fn hidden(c: char) -> bool {
-    let u = c as u32;
-    u < 0x20
-        || (0x7f..=0x9f).contains(&u)
-        || matches!(
-            u,
-            0x00AD
-                | 0x034F
-                | 0x061C
-                | 0x115F
-                | 0x1160
-                | 0x180E
-                | 0x200B..=0x200F
-                | 0x202A..=0x202E
-                | 0x2060..=0x2064
-                | 0x2066..=0x206F
-                | 0x3164
-                | 0xFEFF
-                | 0xFFA0
-                | 0xFFF9..=0xFFFB
-                | 0xE0000..=0xE007F
-        )
-}
-
-fn marker(c: char) -> String {
-    format!("<span class=mk>⟦U+{:04X}⟧</span>", c as u32)
-}
-
-fn entity(c: char) -> Option<&'static str> {
-    Some(match c {
-        '&' => "&amp;",
-        '<' => "&lt;",
-        '>' => "&gt;",
-        '"' => "&quot;",
-        '\'' => "&#39;",
-        _ => return None,
-    })
-}
-
-/// One string, escaped and marked for a field of `kind`.
-pub fn text_html(s: &str, kind: FieldKind) -> String {
-    let mut out = String::with_capacity(s.len() + s.len() / 8);
-    let address = matches!(kind, FieldKind::Address | FieldKind::Addresses);
-    for c in s.chars() {
-        if let Some(e) = entity(c) {
-            out.push_str(e);
-        } else if (c == '\n' || c == '\t') && kind == FieldKind::Text {
-            out.push(c);
-        } else if hidden(c) {
-            out.push_str(&marker(c));
-        } else if address && !c.is_ascii() {
-            out.push_str(&format!(
-                "<mark class=na>{c}<sup>U+{:04X}</sup></mark>",
-                c as u32
-            ));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// A field's value: a string as text, a list of strings one per line,
 /// anything else as its JSON text.
 pub fn value_html(v: &Value, kind: FieldKind) -> String {
     match v {
-        Value::String(s) => text_html(s, kind),
+        Value::String(s) => escape(s, kind),
         Value::Array(a) if a.iter().all(Value::is_string) => a
             .iter()
-            .map(|x| text_html(x.as_str().unwrap_or(""), kind))
+            .map(|x| escape(x.as_str().unwrap_or(""), kind))
             .collect::<Vec<_>>()
             .join("<br>"),
-        other => text_html(
+        other => escape(
             &serde_json::to_string_pretty(other).unwrap_or_default(),
             FieldKind::Text,
         ),
@@ -273,10 +212,10 @@ pub fn fields_html(fields: &[Shown]) -> String {
         let label = if f.extra {
             format!(
                 "<code>{}</code> <span class=extra>(another argument)</span>",
-                text_html(&f.label, FieldKind::Other)
+                escape(&f.label, FieldKind::Other)
             )
         } else {
-            text_html(&f.label, FieldKind::Other)
+            escape(&f.label, FieldKind::Other)
         };
         out.push_str(&format!(
             "<dt>{label}</dt><dd><div class=\"value k-{}\" dir=auto>{}</div></dd>",
@@ -297,8 +236,8 @@ pub fn choices_html(choices: &[super::fields::Choice]) -> String {
     }
     let mut out = String::from("<fieldset id=choices>");
     for c in choices {
-        let key = text_html(&c.key, FieldKind::Other);
-        let label = text_html(&c.label, FieldKind::Other);
+        let key = escape(&c.key, FieldKind::Other);
+        let label = escape(&c.label, FieldKind::Other);
         match &c.kind {
             ChoiceKind::Flag { value, suggested } => out.push_str(&format!(
                 "<p><label><input type=checkbox data-choice=\"{key}\"{}> {label}</label>{}</p>",
@@ -314,9 +253,9 @@ pub fn choices_html(choices: &[super::fields::Choice]) -> String {
                 for (v, l) in options {
                     out.push_str(&format!(
                         "<label><input type=radio name=\"c-{key}\" data-choice=\"{key}\" value=\"{}\"{}> {}</label><br>",
-                        text_html(v, FieldKind::Other),
+                        escape(v, FieldKind::Other),
                         if v == value { " checked" } else { "" },
-                        text_html(l, FieldKind::Other)
+                        escape(l, FieldKind::Other)
                     ));
                 }
                 out.push_str("</p>");
@@ -586,7 +525,7 @@ mod tests {
         let all = corpus();
         assert!(all.len() >= 20, "SC-002 wants at least 20");
         for (what, v, kind) in &all {
-            let h = text_html(v, *kind);
+            let h = escape(v, *kind);
             let bare = strip_own_markup(&h);
             assert!(
                 !bare.contains('<') && !bare.contains('>'),
@@ -613,21 +552,21 @@ mod tests {
 
     #[test]
     fn line_breaks_stay_only_in_free_text() {
-        assert_eq!(text_html("a\nb\tc", FieldKind::Text), "a\nb\tc");
-        let one_line = text_html("a\nb", FieldKind::Other);
+        assert_eq!(escape("a\nb\tc", FieldKind::Text), "a\nb\tc");
+        let one_line = escape("a\nb", FieldKind::Other);
         assert!(!one_line.contains('\n') && one_line.contains("⟦U+000A⟧"));
-        assert!(text_html("a\rb", FieldKind::Text).contains("⟦U+000D⟧"));
+        assert!(escape("a\rb", FieldKind::Text).contains("⟦U+000D⟧"));
     }
 
     #[test]
     fn addresses_flag_every_non_ascii_character() {
-        let h = text_html("p\u{0430}ypal@example.org", FieldKind::Address);
+        let h = escape("p\u{0430}ypal@example.org", FieldKind::Address);
         assert!(
             h.contains("<mark class=na>\u{0430}<sup>U+0430</sup></mark>"),
             "{h}"
         );
         assert_eq!(
-            text_html("café", FieldKind::Text),
+            escape("café", FieldKind::Text),
             "café",
             "free text isn't flagged"
         );
@@ -636,11 +575,7 @@ mod tests {
     #[test]
     fn a_long_body_is_shown_whole() {
         let body = "word ".repeat(2_000);
-        assert_eq!(
-            text_html(&body, FieldKind::Text),
-            body,
-            "FR-003: nothing cut"
-        );
+        assert_eq!(escape(&body, FieldKind::Text), body, "FR-003: nothing cut");
     }
 
     #[test]

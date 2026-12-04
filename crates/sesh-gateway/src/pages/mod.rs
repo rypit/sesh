@@ -15,7 +15,9 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use card::words::escape;
 use serde_json::{Value, json};
+use sesh_core::FieldKind;
 use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -318,14 +320,6 @@ async fn admin_version(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Re
         .into_response()
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 async fn audit(
     gw: &Gateway,
     agent: &str,
@@ -385,7 +379,7 @@ fn page(title: &str, body: &str) -> Html<String> {
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:640px}}pre{{white-space:pre-wrap;background:#f0efec;padding:12px;border-radius:8px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}pre{{background:#222}}}}</style>\
 <h1>{t}</h1>{body}<p id=result></p>{PAGE_JS}",
-        t = escape(title)
+        t = escape(title, FieldKind::Text)
     ))
 }
 
@@ -432,7 +426,7 @@ fn strict_page(title: &str, body: &str) -> Response {
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}{buttons}</style>\
 {body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
-        t = escape(title),
+        t = escape(title, FieldKind::Text),
         css = crate::approvals::render::CSS,
         buttons = crate::approvals::render::PAGE_BUTTONS,
     );

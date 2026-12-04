@@ -91,7 +91,7 @@ async fn list(gw: &Gateway, owner: &str) -> Result<String, Response> {
     );
     let mut rows = String::new();
     for l in &sites {
-        let site = escape(&l.site);
+        let site = escape(&l.site, FieldKind::Text);
         let by = if l.saved_by == "person" {
             " by you"
         } else {

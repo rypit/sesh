@@ -101,7 +101,7 @@ pub(super) async fn google_callback(
             StatusCode::BAD_REQUEST,
             page(
                 "Google wasn't connected",
-                &format!("<p>{}</p>", escape(why)),
+                &format!("<p>{}</p>", escape(why, FieldKind::Text)),
             ),
         )
             .into_response();
@@ -136,7 +136,7 @@ pub(super) async fn google_callback(
                 "Google is connected",
                 &format!(
                     "<p>sesh can now use Google for <b>{}</b>. You can close this page.</p>",
-                    escape(&owner)
+                    escape(&owner, FieldKind::Text)
                 ),
             )
             .into_response()
@@ -153,7 +153,10 @@ pub(super) async fn google_callback(
             .await;
             (
                 StatusCode::FORBIDDEN,
-                page("Google wasn't connected", &format!("<p>{}</p>", escape(&m))),
+                page(
+                    "Google wasn't connected",
+                    &format!("<p>{}</p>", escape(&m, FieldKind::Text)),
+                ),
             )
                 .into_response()
         }
