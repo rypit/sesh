@@ -122,8 +122,8 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - [x] T035 [US5] Memory card and page (`gw/pages/my_memories.rs`) on the model (inline edit as a `Form` TextArea behind a `Replace`-free toggle in `CARD_JS`); fixtures `memory-card`, `-profile`, `-empty`; exception removed.
 - [x] T036 [US5] Approval card (`gw/pages/approve.rs`, `approvals/render.rs`) on the model; the full page shares the blocks and keeps its layout; fixtures `approval-propose`, `-submit`, `-create`, `-send`, `-add` under their connectors; exception removed.
 - [x] T037 [US5] Live view (`gw/browser/live_view.js` (was `live_view.html`), `live.rs`): the shared style and `CARD_JS`'s height telling, its stream script kept; fixture `live`, `live-waiting` (a still image); exception removed.
-- [ ] T038 [US5] Remove what's left: the per-card scripts, `BASE_JS`, the four two-tap confirms, the seven address builders (now `card::address`), the copied `owner_of`; a test in `gw/pages/mod.rs` that no source file under `pages/` but `card/` writes `<script` or calls an escape (SC-006).
-- [ ] T039 [US5] `.claude/skills/create-card/SKILL.md` (frontmatter like the speckit skills, `user-invocable: true`): the steps of spec FR-024, each naming its file and check; verified by walking it for the agenda and draft cards and fixing what was missing.
+- [x] T038 [US5] Remove what's left: the per-card scripts, `BASE_JS`, the four two-tap confirms, the seven address builders (now `card::address`), the copied `owner_of`; a test in `gw/pages/mod.rs` that no source file under `pages/` but `card/` writes `<script` or calls an escape (SC-006).
+- [x] T039 [US5] `.claude/skills/create-card/SKILL.md` (frontmatter like the speckit skills, `user-invocable: true`): the steps of spec FR-024, each naming its file and check; verified by walking it for the agenda and draft cards and fixing what was missing.
 
 ---
 
@@ -137,16 +137,16 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - [x] T041 [US6] `scripts/card-gallery/` (`package.json`, `package-lock.json` pinning Playwright, `shoot.mjs`): one Chromium; widths 720 and 358, scale 2; `colorScheme` light and dark; locale `en-GB`, `timezoneId` `UTC`, `page.clock` at `NOW`, reduced motion; screenshot `#card`; write the file names of contracts/screenshots.md and delete any other file in `docs/screenshots/cards/`. `scripts/npm-check.py` checks this package (licences, Node major, advisories; FR-030).
 - [x] T042 [US6] `Makefile`: `screenshots` (build the example, run `shoot.mjs` in the Playwright image pinned by digest, matching the lockfile's version) and `screenshots-check` (the same, then `git diff --exit-code docs/screenshots/cards`; also runs twice and compares bytes, FR-028).
 - [x] T043 [US6] `.github/workflows/ci.yml`: job `card-screenshots` (contracts/screenshots.md triggers and paths, `contents: read`, cargo and image caches, `make screenshots-check`, upload `card-screenshots` on failure).
-- [ ] T044 [US6] Generate and commit `docs/screenshots/cards/` with `make screenshots`.
+- [x] T044 [US6] Generate and commit `docs/screenshots/cards/` with `make screenshots`.
 
 ---
 
 ## Phase 8b: Icons (US4, US5) — FR-031–FR-033
 
-- [ ] T050 `scripts/subset-icons.py` (fontTools, run by hand, not in CI): from the pinned upstream Material Symbols Outlined variable font, instance FILL 0 / wght 400 / GRAD 0 / opsz 20, keep only data-model.md `Icon`'s codepoints, write `crates/sesh-gateway/assets/card-icons.woff2`, `card-icons.LICENSE` (Apache-2.0) and `card-icons.SOURCE` (upstream path, commit, SHA-256, codepoints). Commit the three files (research R12).
-- [ ] T051 Tests first in `gw/pages/card/`: `Icon` (data-model.md `Icon`, `Card.icon`) and `CardKind::icon()` per FR-031 (the approval card's icon from its connector); the renderer writes `<span class="ico ico-…" aria-hidden=true></span>` before the label and nothing else; every variant's codepoint is in `card-icons.SOURCE`'s list; the style maps every variant and declares the `@font-face`; no icon from an argument or outside text.
-- [ ] T052 `GET /card-icons.woff2` in `gw/pages/mod.rs` (contracts/card-page.md) and `font-src 'self'` in the shell's policy; tests: bytes, type, cache, no other path; frame rule unchanged.
-- [ ] T053 The gallery (`card-gallery.rs`, `fixtures::page`) embeds the icon font as a `data:` URL; regenerate the screenshots (T044).
+- [x] T050 `scripts/subset-icons.py` (fontTools, run by hand, not in CI): from the pinned upstream Material Symbols Outlined variable font, instance FILL 0 / wght 400 / GRAD 0 / opsz 20, keep only data-model.md `Icon`'s codepoints, write `crates/sesh-gateway/assets/card-icons.woff2`, `card-icons.LICENSE` (Apache-2.0) and `card-icons.SOURCE` (upstream path, commit, SHA-256, codepoints). Commit the three files (research R12).
+- [x] T051 Tests first in `gw/pages/card/`: `Icon` (data-model.md `Icon`, `Card.icon`) and `CardKind::icon()` per FR-031 (the approval card's icon from its connector); the renderer writes `<span class="ico ico-…" aria-hidden=true></span>` before the label and nothing else; every variant's codepoint is in `card-icons.SOURCE`'s list; the style maps every variant and declares the `@font-face`; no icon from an argument or outside text.
+- [x] T052 `GET /card-icons.woff2` in `gw/pages/mod.rs` (contracts/card-page.md) and `font-src 'self'` in the shell's policy; tests: bytes, type, cache, no other path; frame rule unchanged.
+- [x] T053 The gallery (`card-gallery.rs`, `fixtures::page`) embeds the icon font as a `data:` URL; regenerate the screenshots (T044).
 
 ## Phase 9: Polish & cross-cutting — plan part F
 
