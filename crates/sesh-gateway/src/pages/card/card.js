@@ -50,6 +50,7 @@ const styles = {
   date: {day: "numeric", month: "long", year: "numeric"},
   datetime: {dateStyle: "medium", timeStyle: "short"},
   day: {weekday: "long", day: "numeric", month: "long"},
+  time: {timeStyle: "short"},
 };
 function times(card) {
   const rel = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});

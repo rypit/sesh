@@ -101,8 +101,8 @@ replacing seven).
 | TaskLogin | `/task-login/` | schedules grant | 30 d |
 | Google | `/google-card/` | consent link | its own |
 | Live | `/live/` | live grant | the session |
-| **Agenda** (new) | `/agenda-card/` | page grant, Agenda | 1 h |
-| **Draft** (new) | `/draft-card/` | draft grant: owner, agent, draft id | 1 h, Send/Discard once |
+| **Agenda** (new) | `/agenda-card/` | card grant, Agenda (in memory, `pages::CardGrants`; a restart ends it) | 1 h |
+| **Draft** (new) | `/draft-card/` | draft grant: owner, agent, draft id (in memory, `pages::CardGrants`) | 1 h, Send/Discard once |
 
 ## Summary (what the agent gets)
 
@@ -116,7 +116,7 @@ characters in all.
 | `memory.show` | `[{id, text, profile: bool}]`, count |
 | `schedule.show` | `schedules: [{id, name, state, next_run}]`, `tasks: [{id, title, state}]` |
 | `browser.logins` | `sites: [host]` (validated host names only) |
-| `calendar.show` | `days: [{date, events: [{id, start, end, title, place}]}]` |
+| `calendar.show` | `from`, `days`, `events: [{id, date, start, end, title, place}]` (one flat list, so the row bound counts events) |
 | `mail.draft` | `{draft_id, to, cc, subject, body}` (as today, plus the card) |
 
 ## State transitions

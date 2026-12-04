@@ -111,6 +111,8 @@ pub enum TimeStyle {
     Relative,
     /// A day's heading on the agenda: weekday, day and month.
     Day,
+    /// A time of day alone: an event's start on the agenda.
+    Clock,
 }
 
 impl TimeStyle {
@@ -120,6 +122,7 @@ impl TimeStyle {
             TimeStyle::DateTime => "datetime",
             TimeStyle::Relative => "relative",
             TimeStyle::Day => "day",
+            TimeStyle::Clock => "time",
         }
     }
 }
@@ -145,6 +148,7 @@ impl Time {
         let shown = match self.style {
             TimeStyle::Date => z.strftime("%-d %B %Y").to_string(),
             TimeStyle::Day => z.strftime("%A %-d %B").to_string(),
+            TimeStyle::Clock => z.strftime("%H:%M UTC").to_string(),
             TimeStyle::DateTime | TimeStyle::Relative => {
                 z.strftime("%-d %B %Y, %H:%M UTC").to_string()
             }

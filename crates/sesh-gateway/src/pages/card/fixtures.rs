@@ -42,6 +42,8 @@ pub fn all() -> Vec<Fixture> {
     all.extend(google());
     all.extend(site_logins());
     all.extend(live());
+    all.extend(crate::pages::agenda_card::fixtures());
+    all.extend(crate::pages::draft_card::fixtures());
     all
 }
 
@@ -477,7 +479,13 @@ fn memory() -> Vec<Fixture> {
 /// one. It becomes `CardKind::ALL` once every card is on the model
 /// (specs/035 T040, T044).
 #[cfg(test)]
-const WITH_FIXTURES: &[CardKind] = &[CardKind::Note, CardKind::Memory, CardKind::Schedules];
+const WITH_FIXTURES: &[CardKind] = &[
+    CardKind::Note,
+    CardKind::Memory,
+    CardKind::Schedules,
+    CardKind::Agenda,
+    CardKind::Draft,
+];
 
 /// The font family a gallery page names: the repository's DejaVu Sans.
 const GALLERY_FONT: &str = "sesh-gallery";

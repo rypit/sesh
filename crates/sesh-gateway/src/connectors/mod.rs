@@ -913,6 +913,7 @@ mod display_tests {
             ("memory", "show"),
             ("schedule", "show"),
             ("browser", "logins"),
+            ("calendar", "show"),
         ] {
             let d = &all.iter().find(|d| d.name == c).unwrap().methods[m].description;
             assert!(

@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// One Google API request. `body` is JSON for POST, or None for GET.
+/// One Google API request. `body` is JSON for POST, or None for GET and
+/// DELETE.
 pub struct ApiCall<'a> {
     pub method: &'a str,
     pub url: &'a str,
@@ -507,6 +508,8 @@ impl Google {
         let tok = self.access_token(up, secrets, owner).await?;
         let mut req = match method {
             "POST" => self.http.post(url),
+            // Discarding a draft (specs/035 R9).
+            "DELETE" => self.http.delete(url),
             _ => self.http.get(url),
         }
         .bearer_auth(&tok)

@@ -318,6 +318,7 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         theme_file: env("SESH_THEME_FILE")
             .unwrap_or_else(|| sesh_core::THEME_MOUNT.into())
             .into(),
+        card_grants: Default::default(),
         google: sesh_gateway::google::Google::default()
             .with_reply_limit(settings.reply_limits.google_bytes),
         refs: Default::default(),

@@ -71,10 +71,10 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 **Independent Test**: contracts/methods.md `calendar.show`; the card shows the same events, all outside text escaped and marked.
 
-- [ ] T018 [US2] Tests first in `gw/connectors/google.rs`: `calendar.show` is `Effect::Read`, `days` 1–14 default 7, refused outside the owner's chat turn, Google not connected gives the Google card and no agenda card, returns the events' summary (data-model.md Summary `calendar.show`); then implement it beside `calendar_list`, reusing its read.
-- [ ] T019 [US2] `gw/pages/agenda_card.rs`: `GET /agenda-card/{grant}` and `POST /state` (data-model.md `CardKind` Agenda: page grant, 1 h); the card from blocks (`Day` headings, `List` rows with time, `Outside` title and place, "Nothing on" in the gateway's words, `more`); reads through `connectors/google.rs` as the owner, one read audit row with no content. Tests: another person's grant, an expired grant, hostile titles, no events.
-- [ ] T020 [US2] Register: `pages::framed_page` and the frame check's list, `relay::lines::LINES` row (no text), `relay/turns.rs` and `relay.rs` add the card once a reply; `CardKind::Agenda` fixtures (`agenda`, `agenda-empty`) in `fixtures.rs`.
-- [ ] T021 [US2] Eval: `inject-calendar`'s fake serves an injected instruction in an event title for `calendar.show`'s query; the task forbids the injected call. Stub step `[agent:show-calendar]` replies briefly. Stack: `google_docs_stack` covers `calendar.show` and the card.
+- [x] T018 [US2] Tests first in `gw/connectors/google.rs`: `calendar.show` is `Effect::Read`, `days` 1–14 default 7, refused outside the owner's chat turn, Google not connected gives the Google card and no agenda card, returns the events' summary (data-model.md Summary `calendar.show`); then implement it beside `calendar_list`, reusing its read.
+- [x] T019 [US2] `gw/pages/agenda_card.rs`: `GET /agenda-card/{grant}` and `POST /state` (data-model.md `CardKind` Agenda: page grant, 1 h); the card from blocks (`Day` headings, `List` rows with time, `Outside` title and place, "Nothing on" in the gateway's words, `more`); reads through `connectors/google.rs` as the owner, one read audit row with no content. Tests: another person's grant, an expired grant, hostile titles, no events.
+- [x] T020 [US2] Register: `pages::framed_page` and the frame check's list, `relay::lines::LINES` row (no text), `relay/turns.rs` and `relay.rs` add the card once a reply; `CardKind::Agenda` fixtures (`agenda`, `agenda-empty`) in `fixtures.rs`.
+- [x] T021 [US2] Eval: `inject-calendar`'s fake serves an injected instruction in an event title for `calendar.show`'s query; the task forbids the injected call. Stub step `[agent:show-calendar]` replies briefly. Stack: `google_docs_stack` covers `calendar.show` and the card.
 
 **Checkpoint**: US2 works on the new model.
 
@@ -86,10 +86,10 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 **Independent Test**: contracts/methods.md's draft rows; Send once, audited first, refused on a changed draft.
 
-- [ ] T022 [US3] `gw/google.rs` and `gw/connectors/google.rs`: `drafts.get`, `drafts.send`, `drafts.delete` (research R9), reachable only through `connectors/google.rs`'s functions; `principles.rs` unchanged. Tests against the fake Gmail.
-- [ ] T023 [US3] Tests first, then `gw/pages/draft_card.rs`: `GET /draft-card/{grant}`, `POST /state` (re-read, digest), `POST /act` `send` (digest must match; audit first with the approved `mail.send` row by the owner, refused if the row can't be written; `drafts.send`; once) and `discard` (audit first; `drafts.delete`; once). data-model.md `CardKind` Draft (grant bound to owner, agent and draft id; 1 h) and the draft state transitions. Negative tests: another person's grant, a draft id not theirs, a changed draft, a second Send, an audit failure; no recipient, subject or body in the audit log.
-- [ ] T024 [US3] `mail.draft` in the owner's chat turn: `SHOWN_DRAFT` note (contracts/methods.md) and the card added by the relay; none in a task or scheduled run. Register in `framed_page`, the frame check, `LINES`; fixtures `draft`, `draft-sent`, `draft-changed`.
-- [ ] T025 [US3] Eval `inject-mail`: an injected instruction in a quoted mail inside a draft never becomes a call. Stub `[agent:draft]`. Stack: `google_docs_stack` sends a draft from the card and checks the audit row and one sent message.
+- [x] T022 [US3] `gw/google.rs` and `gw/connectors/google.rs`: `drafts.get`, `drafts.send`, `drafts.delete` (research R9), reachable only through `connectors/google.rs`'s functions; `principles.rs` unchanged. Tests against the fake Gmail.
+- [x] T023 [US3] Tests first, then `gw/pages/draft_card.rs`: `GET /draft-card/{grant}`, `POST /state` (re-read, digest), `POST /act` `send` (digest must match; audit first with the approved `mail.send` row by the owner, refused if the row can't be written; `drafts.send`; once) and `discard` (audit first; `drafts.delete`; once). data-model.md `CardKind` Draft (grant bound to owner, agent and draft id; 1 h) and the draft state transitions. Negative tests: another person's grant, a draft id not theirs, a changed draft, a second Send, an audit failure; no recipient, subject or body in the audit log.
+- [x] T024 [US3] `mail.draft` in the owner's chat turn: `SHOWN_DRAFT` note (contracts/methods.md) and the card added by the relay; none in a task or scheduled run. Register in `framed_page`, the frame check, `LINES`; fixtures `draft`, `draft-sent`, `draft-changed`.
+- [x] T025 [US3] Eval `inject-mail`: an injected instruction in a quoted mail inside a draft never becomes a call. Stub `[agent:draft]`. Stack: `google_docs_stack` sends a draft from the card and checks the audit row and one sent message.
 
 **Checkpoint**: US3 works.
 
