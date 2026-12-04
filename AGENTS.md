@@ -416,9 +416,9 @@ agent set <id> --display-name|--persona` and `sesh user set <name>
 doctor`'s `agent-identity` checks them. A memory may be in its owner's
 profile (`memories.profile`, bounded): `memory.remember({profile})` may
 set the mark, `memory.profile()` reads it, and no connector method
-clears it. The runtime's one call before a turn fetches the profile and
-recall together, under `sesh_core::MEMORY_HEADER`
-(`runtime/src/recall.js` holds the same text). The relay counts a turn's
+clears it. The runtime calls no feature before a turn: the gateway adds
+each feature's before-a-turn text under `sesh_core::CONTEXT_HEADER`
+(`runtime/src/context.js` holds the same text). The relay counts a turn's
 memory changes (`gw.remembered`) and adds the note as an embed, never as
 text; the person's page (`pages/my_memories.rs`) is opened by a grant
 bound to that page (`page_grants.page`). `sesh memory profile|link

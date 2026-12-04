@@ -4,7 +4,7 @@ import {
   CUT_LINE,
   NO_ROOM,
   cutTo,
-  fitMemory,
+  fitContext,
   limitFrom,
   newest,
   plan,
@@ -76,17 +76,15 @@ test("a message that can't fit is too long, and one that just fits is sent alone
   assert.ok(p.toolRoom >= 0);
 });
 
-test("memory gives way in order: recalled facts, then the profile (FR-005)", () => {
-  const format = (p, r) => [...p, ...r].map((f) => `- ${f}`).join("\n");
-  const profile = ["lives in Tromsø", "is vegetarian"];
-  const recalled = ["r1 ".repeat(40), "r2 ".repeat(40), "r3 ".repeat(40)];
-  assert.equal(fitMemory(profile, recalled, 1000, format), format(profile, recalled));
-  const some = fitMemory(profile, recalled, 100, format);
-  assert.ok(some.includes("vegetarian") && some.includes("r1") && !some.includes("r3"), some);
-  const onlyProfile = fitMemory(profile, recalled, 20, format);
-  assert.equal(onlyProfile, format(profile, []));
-  assert.equal(fitMemory(profile, recalled, 8, format), format(["lives in Tromsø"], []));
-  assert.equal(fitMemory(profile, recalled, 1, format), "");
+test("the context block keeps its heading and gives way from its end (FR-005)", () => {
+  const block = ["HEADER:", "[memory]", "- lives in Tromsø", "x ".repeat(200), "[library]", "- y"].join("\n");
+  assert.equal(fitContext(block, 10000), block);
+  const some = fitContext(block, 20);
+  assert.ok(some.startsWith("HEADER:\n[memory]\n- lives in Tromsø"), some);
+  assert.ok(!some.includes("[library]"), "whole lines, from the end");
+  assert.equal(fitContext(block, 3), "HEADER:");
+  assert.equal(fitContext(block, 1), "");
+  assert.equal(fitContext("", 100), "");
 });
 
 test("a tool result takes at most half of what is left, and says when it was cut (FR-004)", () => {

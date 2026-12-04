@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toModelMessages, toPrompt, latestUserText, finishReason, chunk, errorChunk, completion, DONE, failure, budget, HISTORY_MESSAGES, HISTORY_CHARS } from "../src/chat.js";
+import { toModelMessages, toPrompt, finishReason, chunk, errorChunk, completion, DONE, failure, budget, HISTORY_MESSAGES, HISTORY_CHARS } from "../src/chat.js";
 
 test("only system, user and assistant text reaches the model", () => {
   const m = toModelMessages([
@@ -18,7 +18,6 @@ test("only system, user and assistant text reaches the model", () => {
     { role: "assistant", content: "hello" },
   ]);
   assert.deepEqual(toModelMessages("nope"), []);
-  assert.equal(latestUserText([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }]), "c");
 });
 
 test("chunks, replies and errors are the plain shapes the relay passes on", () => {
@@ -36,7 +35,7 @@ test("chunks, replies and errors are the plain shapes the relay passes on", () =
   assert.ok(failure(new Error("x".repeat(1000))).length <= 300);
 });
 
-test("system text goes to the instructions, the conversation's first, then the recall block", () => {
+test("system text goes to the instructions, the conversation's first, then the gateway's context block", () => {
   const p = toPrompt(
     [
       { role: "system", content: "be brief" },

@@ -22,7 +22,10 @@ gw/
     directory.rs     who the people and agents are
     tables.rs        the core's own schema
     runs/            runs, their record, the scheduler, posting (§6)
-    relay/           the chat listener: starts a chat's run
+    agents/          the agent's surface: the MCP tools, the executor's /call, capabilities, the token check (§14)
+    relay/           the chat listener: starts a chat's run (§14)
+    hooks.rs         the hooks' call sites and contracts (§12)
+    notify.rs        notifications' words, quiet hours and limits (§7)
     effects.rs       effects and notices (§7)
     cards/           the card model (model/), grants, the card routes, the core's own cards (§8)
     index/           the index and its deferred embedding (§9a)
@@ -32,8 +35,9 @@ gw/
     channel.rs       cx.model: declared purposes on the model channel, one audit row a call
     deferred.rs      deferred work and the supervisor (§10)
     commands.rs      the operator's generic surface (§11)
-    seams/           secrets (Infisical), model (the router); db is data.rs, notify effects.rs
-    ports.rs         the listeners
+    seams/           secrets (Infisical), model (the router), ntfy, webui (Open WebUI as the owner),
+                     runtime (the agents' runtimes), executor, keys; db is data.rs
+    ports.rs         the listeners (§14)
     testing/         the Postgres harness, the test feature, the conformance walk (§13)
   features/
     mod.rs           REGISTRY: the one list of features
@@ -85,8 +89,7 @@ every address is public). `Credential { name, whose, kind }`: a person's
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
 card sets one), one value (`Key`) or a site's login per host
 (`SiteLogin`). No feature may be called `core` (the core's own cards and
-deferred work use that name). `Hooks` holds only `housekeeping` until
-the relay's hooks (T012).
+deferred work use that name). `Hooks` is §12's closed list.
 
 `Words` is fixed text (`&'static str`, or a fixed template with typed
 slots), as in ADR 0041. Every word a person or an agent reads that a
@@ -162,7 +165,9 @@ Refused>` is the only way an action runs. An `Authorised` wraps an
 (through the `Directory` the kernel is given, the agents and users
 files), `Kernel::operator(admin_token, owner)` (an agent's token in its
 place is refused and audited against that agent), and, inside the core
-only, `Kernel::person` (once a grant is checked) and `Kernel::core`.
+only, `Kernel::person` (once a grant is checked), `Kernel::core` and
+`Kernel::agent_in(agent, run)` (once `/call` checked an execution's
+capability, §14).
 `Refused { status, message }` is the kernel's answer to a surface. In
 order:
 
@@ -177,9 +182,10 @@ order:
    in progress (§6): any other run id is refused. A change offered as a
    tool in a chat's run only (`ToolIn::ChatRun`) is refused in any other
    run; a read never is (d20), and the conformance walk refuses a read
-   declared `ChatRun`. In a goal's run, a change an earlier run of the
-   goal made is answered "already done" here, before the gate, with one
-   audit row and no attempt (§6).
+   declared `ChatRun`. The granted features' before-a-call hooks (§12)
+   may answer a call "already done" here, with one audit row, an entry
+   `repeated` and no attempt. In a goal's run, a change an earlier run
+   of the goal made is answered "already done" the same way (§6).
 4. **Gate**, only when the actor is an agent and the action is a
    change (d5) that asks for these arguments: an earlier identical ask
    (still waiting, running, or its outcome collected once), then the
@@ -188,7 +194,9 @@ order:
    new ask is audited first, stored with the exact call and the hash of
    its secret, and handed to the approval channel (`AskChannel`, the
    only holder of the secret; delivering it as a card and a
-   notification is §7's). The call then holds up to `Settings::hold`:
+   notification is §7's). The ask's card is put on the run at once, so
+   a chat's reply shows it while the call holds. The call then holds up
+   to `Settings::hold`:
    answered in that time it returns the outcome; not, its result says
    the person is being asked and carries `Effect::Ask`. A call's
    identity is the agent, the action and the canonical arguments, not
@@ -350,8 +358,9 @@ pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::r
 pub struct Due { kind: Background, id, agent, words: Words, request: String, chat: Option<String> }
 
 pub trait Runtime { fn run(&self, &RunRequest) -> Result<Reply, RuntimeFailed>; } // the agent's runtime
-pub struct RunRequest { run, owner, agent, identity, words, request, so_far, notices }
+pub struct RunRequest { run, owner, agent, identity, words, request, so_far, notices, context }
 pub trait Chats { fn post(&self, &Post) -> Result<Posted, PostFailed>; }          // Open WebUI
+pub struct Post { owner, agent, chat: Option<String>, text, effects, embeds, title }
 pub enum PostFailed { Gone, KeyRefused, Down }
 ```
 
@@ -360,6 +369,13 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   for the other three. An agent's call is accepted only in a run of
   that agent in progress; `Kernel::cancel_run` ends one, withdraws its
   unanswered asks and drops its effects.
+- **One run of an agent at a time.** `start_chat` refuses (409) while
+  the agent has a background run in progress (the relay waits for it,
+  up to `run_secs`), the scheduler starts none beside any run (both
+  check under an advisory lock on the agent), and the relay forwards one
+  chat of an agent at a time. So a call belongs to the agent's one run
+  in progress (`Kernel::run_in_progress`), and no audit row is
+  ambiguous between a chat and a background run.
 - **The scheduler** asks each feature's `RunSource` once per owner, as
   `Actor::Core`, and starts the follow-up runs answers queued first. One
   background run at a time per agent, never while that agent has any run
@@ -397,8 +413,13 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   its row until posted, oldest first; a person whose chat can't be
   reached keeps theirs, in order, with no notification meanwhile; a
   chat that is gone or not the owner's gives way to the main chat.
-  Posted, the text is erased (a check constraint) and the owner is
-  notified who posted where.
+  The main chat is the core's (`main_chats`, one a person and agent):
+  a post with no chat makes one (`Post.chat = None`: made in the
+  owner's account and pinned) and the core keeps its id; one Open WebUI
+  says is gone is made again. The run's cards ride as `Post.embeds`,
+  addresses with a grant issued then (`Settings::cards_base`), never in
+  the text. Posted, the text is erased (a check constraint) and the
+  owner is notified who posted where.
 - `Kernel::prune_runs` deletes ended runs past `runs_keep_days` with
   their records, never one in progress, queued, or waiting to post.
 - Tables: `runs` and `run_entries` are the core's; `goals` and
@@ -450,12 +471,24 @@ pub enum Effect {
   one, already shown, not shown past the limit, dropped: nobody is
   there, notified, asked for a login for a validated host). A feature
   supplies none of those words. An ask's words are the hold's note.
-- Notifications go through `Notifier`, the seam to ntfy, and are a
-  closed set: `Notification::Ask` (who asks, the action, the ask's id
-  and its secret for the link's fragment), `Posted` (who posted, in
-  which chat) and `Said` (a feature's `Notify`, its fixed `Words`).
-  Nothing an agent wrote, no request, result, name, title or site can
-  be in one.
+- Notifications go through `Notifier` and are a closed set:
+  `Notification::Ask` (who asks, the action, the ask's id and its
+  secret for the link's fragment), `Posted` (who posted, in which chat)
+  and `Said` (a feature's `Notify`, its fixed `Words`). Nothing an agent
+  wrote, no request, result, name, title or site can be in one. The
+  core's `notify::Limited` writes every word (the agent by its display
+  name with its id; an ask's link is its card's address,
+  `/c/core/ask/<id>#<secret>`; a post's is the chat's) and applies each
+  person's settings (`notify_prefs`): quiet hours (local time, maybe
+  past midnight) hold everything but an ask, and one notification says
+  how many waited when they end (`Limited::release`, a supervised job);
+  the results switch and the daily limit silence `Posted` only. An ask
+  rings through quiet hours (held, it would expire unanswered). Only the
+  person or the operator reads or sets the settings
+  (`Kernel::notify_settings`, `set_notify_settings`, audited with no
+  value); the card that sets them is the schedule feature's (T024). The
+  seam to ntfy (`seams/ntfy.rs`, `Publish`) sends one message with at
+  most one `view` action.
 - **An ask** is delivered as a card and a notification
   (`effects::NotifyAsks` is the `AskChannel`). The call holds
   briefly; unanswered, the result says the person is being asked and
@@ -610,19 +643,46 @@ The vector column names no size.
 
 ```rust
 pub struct Hooks {
-    pub before_turn: Option<BeforeTurn>,   // -> bounded untrusted text
-    pub before_call: Option<BeforeCall>,   // -> Carry on | Already done
-    pub after_call: Option<AfterCall>,     // -> effects
-    pub session_start: Option<SessionStart>, // -> effects
-    pub after_turn: Option<AfterTurn>,     // -> effects
-    pub housekeeping: Option<Housekeeping>, // every N seconds, per owner
+    pub before_turn: Option<BeforeTurn>,       // BeforeTurn { max_chars, run: fn(&mut Cx, Turn) -> Option<String> }
+    pub before_call: Option<BeforeCallFn>,     // fn(&mut Cx, Call) -> Carry (On | AlreadyDone)
+    pub after_call: Option<AfterCallFn>,       // fn(&mut Cx, Call, outcome word) -> Vec<Effect>
+    pub session_start: Option<SessionStartFn>, // fn(&mut Cx, SessionRef) -> Vec<Effect>
+    pub after_turn: Option<AfterTurnFn>,       // fn(&mut Cx, TurnEnded) -> Vec<Effect>
+    pub housekeeping: Option<Housekeeping>,    // every N seconds, per owner
 }
+pub struct Turn { run, kind: TurnKind /* Chat | Background */, message }   // the person's latest, bounded
+pub struct Call { run, kind, feature, action, change, digest }            // never the arguments
+pub struct TurnEnded { run, kind, mine: Vec<(action, outcome)> }          // its own entries of the record
 ```
 
-The core calls each with a `Cx` as `Actor::Core`. `before_turn`
-replaces the runtime's own call to memory: the runtime asks the
-gateway for "this turn's context" and gets what every feature's hook
-returned, each block bounded and under the core's untrusted header.
+The core calls each (`core/hooks.rs`) with a `Cx` of its feature as
+`Actor::Core`, in a transaction bound to the run's owner (committed if
+the hook succeeds), and only for the features the run's agent is
+granted. The contracts are the core's, whatever a hook returns:
+
+- **before a turn**: called by the relay for a chat's run (with the
+  person's latest message, at most `MESSAGE_MAX` characters) and by the
+  scheduler for a background run. Each text is cut to the hook's
+  `max_chars` and to `TURN_MAX`, loses control characters and any
+  imitation of the header, goes under `[<feature>]`, and all of it
+  under `sesh_core::CONTEXT_HEADER` within `TURN_TOTAL`. The relay adds
+  it after the identity block; the runtime calls no feature itself and
+  only finds the block by its heading (`runtime/src/context.js`) to fit
+  it into a quarter of the window.
+- **before a call**: every agent call, after its arguments are checked
+  and before the gate (§4 step 3). The first `AlreadyDone` wins; a hook
+  that fails carries on.
+- **after a call**: every agent call, with its outcome's word (`done`,
+  `asked`, `repeated`, `refused`, `failed`).
+- **session start**: when a run first delivers an `OpenSession` of the
+  hook's feature.
+- **after a turn**: the relay, before the reply's end; the scheduler,
+  when the runtime has answered and before the run ends.
+- The effects of the last three are delivered to the run like a call's,
+  and only informing ones (`Show`, `Note`, `Attach`, `Notify`) of the
+  hooking feature: an ask, a login, a session or a card it doesn't
+  declare is dropped. The conformance walk calls every feature's hooks
+  with hostile text and fails on anything past these contracts.
 
 ## 13. Tests
 
@@ -659,3 +719,56 @@ owner-scoped tables under the policy and granted to
 
 `make check` runs the first three tiers. The ledger
 (`../ledger.md`) names the tier for every guarantee.
+
+## 14. The agent's surface, the relay and the ports
+
+- **The MCP tools** (`core/agents/mcp.rs`) on the agent port, behind
+  the agent's token (`agents/auth.rs`: by hash through the directory,
+  401, 429 past 20 failures a minute from one source, a valid token
+  always served, a window's first failure audited alone and the rest as
+  one count). `execute`, `search` and `describe` list only the actions
+  of granted, registered features that are offered as tools in the
+  run's kind (`agents::offered`: a `ChatRun` change only in a chat's
+  run). `execute` runs in the agent's run in progress (none: nothing
+  runs); its execution gets a capability (`agents/caps.rs`: 43
+  characters, bound to the agent, the execution and the run, at most
+  `max_calls` calls, revoked at the end). The executor's deadline is
+  the script's plus the kernel's hold. The reply is the script's outcome
+  under the untrusted header, with `told` (the core's words about the
+  calls' effects) and `notices`. A client that takes URL elicitation is
+  pointed at each new ask's status page (`/status/<ask>` on the
+  people's port: who waits for whom for which action, nothing else; GET
+  only, no frame); its answer decides nothing. A cancelled request stops
+  at once.
+- **The executor's `/call`** (`agents/call.rs`): the capability, only
+  from an address the agent's executor's host resolves to, then
+  `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
+  expired, revoked or used-up capability, an agent's token, or another
+  peer is refused and audited (no address, no capability). The script
+  gets `{ok, result}` only. The executor's wire format keeps its
+  `connector`/`method` fields.
+- **The chat relay** (`core/relay/`): §6's chat run, the owner check
+  (Open WebUI's HS256 user header and the owner's linked account),
+  what reaches the runtime and the person (the plain reply; the run's
+  deliveries as cards, every `embeds` event carrying all of the reply's
+  cards so far; no text of the gateway's), and what was dropped audited
+  by kind and count. A refused chat is one audit row and reaches
+  nothing.
+- **The seams**: `seams/executor.rs` (send a script, read its result
+  under a limit), `seams/runtime.rs` (forward a chat; a background run
+  with the runtime's own key, its reply read under a limit and reduced
+  like a chat's), `seams/webui.rs` (`Chats`), `seams/ntfy.rs`,
+  `seams/keys.rs` (each runtime's key and each person's chat key, by
+  name from the environment).
+- **The ports** (`core/ports.rs`): `serve(Gateway, Listeners, Periods)`
+  serves the agent port (MCP, `/health`), the executor port (`/call`),
+  the people's port (the card routes, the theme, the icon font,
+  `/status/<ask>`, `/health`; no `/admin` route; an agent's token is
+  refused and audited on every route), the chat port (the relay) and
+  the admin port (`commands::router`), and starts every job under one
+  supervisor (`start_core_jobs`, the failed-login windows, the quiet
+  hours' release). `ports::plan` says where each binds
+  (`sesh_core::layout`): loopback and the default route's address, a
+  configured list winning, and each network's exact alias address; an
+  alias without one stops the gateway. The browser's egress proxy
+  (`:7004`) comes with the browser feature (T023).

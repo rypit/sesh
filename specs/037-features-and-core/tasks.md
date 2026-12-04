@@ -52,7 +52,7 @@ description: "Task list for spec 037: features and a core"
   (contract §4) with `Actor::Agent`, `Person`, `Operator`, `Core`.
 - [x] T007 Gates and asks on the kernel: standing rules, the approval
   store, the hold, the stored call run on the answer.
-- [ ] T008 The agent's surface: the MCP tools and the executor's
+- [x] T008 The agent's surface: the MCP tools and the executor's
   `/call` on the kernel, listing tools from `REGISTRY`.
 - [x] T009 The conformance test (contract §13), walking `REGISTRY`.
 
@@ -62,7 +62,7 @@ description: "Task list for spec 037: features and a core"
   the scheduler, posting; its tables defined fresh (d30).
 - [x] T011 `core/effects` (contract §7): delivery in a chat's run and
   on a post; the core's words in a result; notices.
-- [ ] T012 `core/relay`: a chat starts a run; hooks' before-turn text;
+- [x] T012 `core/relay`: a chat starts a run; hooks' before-turn text;
   the runtime asks for "this turn's context" (`runtime/src/recall.js`
   loses its memory call).
 - [x] T013 `core/cards` (contract §8): the generic routes, grants,
