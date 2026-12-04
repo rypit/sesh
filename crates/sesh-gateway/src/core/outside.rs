@@ -137,7 +137,7 @@ pub struct Req<'b> {
 /// A feature's HTTP client: only its declared hosts.
 pub struct Http<'a> {
     feature: &'static Feature,
-    _owner: std::marker::PhantomData<&'a ()>,
+    rows: super::data::Rows<'a>,
 }
 
 const REFUSED_HOST: Words =
@@ -149,11 +149,8 @@ const UNREACHABLE: &str = "{} could not be reached.";
 const BROKEN: &str = "{} sent a reply that could not be read.";
 
 impl<'a> Http<'a> {
-    pub(in crate::core) fn new(feature: &'static Feature) -> Http<'a> {
-        Http {
-            feature,
-            _owner: std::marker::PhantomData,
-        }
+    pub(in crate::core) fn new(feature: &'static Feature, rows: super::data::Rows<'a>) -> Http<'a> {
+        Http { feature, rows }
     }
 
     /// The declared service whose hosts admit `url`'s host.
@@ -183,6 +180,7 @@ impl<'a> Http<'a> {
         let Some(svc) = self.service(&u) else {
             return Err(Refusal::Outside(REFUSED_HOST));
         };
+        super::cx::not_holding(&self.rows, "an outside call");
         let name = || Slot::Words(Words::new(svc.component));
         let mut builder = reqwest::Client::builder()
             .no_proxy()

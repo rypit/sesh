@@ -32,6 +32,7 @@ pub mod ports;
 pub mod relay;
 pub mod runs;
 pub mod seams;
+pub mod shown;
 pub mod tables;
 #[cfg(test)]
 pub(crate) mod testing;

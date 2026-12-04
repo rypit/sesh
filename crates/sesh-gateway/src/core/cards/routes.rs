@@ -226,7 +226,13 @@ async fn card_act(
     };
     let verb = b["action"].as_str().unwrap_or("");
     let message = match k.act_on_card(&o, verb, &b).await {
-        Ok(m) => m,
+        Ok(super::Acted::Said(m)) => m,
+        // Another card in this one's place: its address, the secret in
+        // the fragment only.
+        Ok(super::Acted::Open(link)) => {
+            return Json(json!({"replace": {"address": format!("{}#{}", link.path, link.secret)}}))
+                .into_response();
+        }
         Err(r) => return refused(r),
     };
     // Drawn again with the grant as it is now (a one-time card is used).

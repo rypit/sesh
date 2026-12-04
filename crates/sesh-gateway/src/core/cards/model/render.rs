@@ -303,6 +303,12 @@ fn action(a: &Action) -> String {
             attrs.push_str(" data-toggle");
             &""
         }
+        // The core answers with the other card's address, a grant issued
+        // then; the script goes there only if it is a card's.
+        Target::Open => {
+            attrs.push_str(" data-replace=/c/");
+            &"act"
+        }
     };
     if !path.is_empty() {
         attrs.push_str(&format!(" data-path={}", escape_value(path)));

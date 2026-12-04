@@ -9,7 +9,7 @@
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::Owner;
-use super::data::Scope;
+use super::data::{Rows, Scope};
 use super::declare::Feature;
 use super::kernel::Kernel;
 use super::seams::model::{self, CORE_PURPOSES, Content, Failure, Image, Kind, Purpose, Reply};
@@ -21,11 +21,17 @@ pub struct Model<'a> {
     k: &'a Kernel,
     f: &'static Feature,
     owner: &'a Owner,
+    rows: Rows<'a>,
 }
 
 impl<'a> Model<'a> {
-    pub(in crate::core) fn new(k: &'a Kernel, f: &'static Feature, owner: &'a Owner) -> Self {
-        Model { k, f, owner }
+    pub(in crate::core) fn new(
+        k: &'a Kernel,
+        f: &'static Feature,
+        owner: &'a Owner,
+        rows: Rows<'a>,
+    ) -> Self {
+        Model { k, f, owner, rows }
     }
 
     /// Runs `purpose` on this owner's `content`. Refused before anything
@@ -38,6 +44,7 @@ impl<'a> Model<'a> {
         if !self.f.purposes.iter().any(|p| std::ptr::eq(*p, purpose)) {
             return Err(Failure::Refused("not a purpose this feature declares"));
         }
+        super::cx::not_holding(&self.rows, "a model call");
         self.k
             .model_call(purpose, self.owner.as_str(), content)
             .await

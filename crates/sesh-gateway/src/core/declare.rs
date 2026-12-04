@@ -15,7 +15,7 @@ use sesh_core::FieldKind;
 pub use crate::core::cards::model::words::Words;
 
 pub use super::cards::model::icon::Icon;
-pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Texts};
+pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Opens, Texts};
 pub use super::files::FileSource;
 pub use super::index::Kind;
 pub use super::seams::model::Purpose;
@@ -49,8 +49,52 @@ pub struct Feature {
     /// What it makes due for the scheduler: a schedule's or a goal's runs
     /// (contract §6).
     pub runs: Option<&'static dyn RunSource>,
+    /// Its own settings, which the operator may set within their bounds
+    /// (`[gateway.features.<id>]`); `cx.settings` reads them.
+    pub settings: &'static [Setting],
     /// Only test stacks have it.
     pub test_only: bool,
+}
+
+/// One of a feature's settings: a number, its default and its bounds.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    pub key: &'static str,
+    pub about: Words,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// The operator's sections, checked against the registry's declarations:
+/// every key declared, every value a number within its bounds.
+pub fn check_settings(
+    registry: &[&Feature],
+    set: &std::collections::BTreeMap<String, Value>,
+) -> Result<(), String> {
+    for (id, section) in set {
+        let Some(f) = registry.iter().find(|f| f.id == id) else {
+            return Err(format!("settings for {id}, which is no feature"));
+        };
+        let Some(o) = section.as_object() else {
+            return Err(format!("{id}'s settings are not a table"));
+        };
+        for (k, v) in o {
+            let Some(d) = f.settings.iter().find(|d| d.key == k) else {
+                return Err(format!("{id} has no setting {k}"));
+            };
+            match v.as_f64() {
+                Some(x) if (d.min..=d.max).contains(&x) => {}
+                _ => {
+                    return Err(format!(
+                        "{id}.{k} must be a number from {} to {}",
+                        d.min, d.max
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One read or change a feature offers, declared once, reachable from
@@ -530,6 +574,7 @@ mod tests {
         files: None,
         deferred: &[],
         runs: None,
+        settings: &[],
         test_only: true,
     };
 
@@ -565,7 +610,19 @@ mod tests {
             }]})
         );
         let all = schema_json(&crate::core::tables::SCHEMA, crate::features::REGISTRY);
-        assert_eq!(all["features"], json!([]));
+        let ids: Vec<&str> = all["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["id"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            crate::features::REGISTRY
+                .iter()
+                .map(|f| f.id)
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             all["core"]["owner_tables"],
             json!([

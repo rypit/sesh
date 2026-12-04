@@ -297,6 +297,19 @@ use super::kernel::Kernel;
 use super::runs::Run;
 use crate::core::cards::model::words::Slot;
 
+/// A card's delivery key: its id, and `/<about>` when it is about one
+/// thing (an id, or nothing).
+fn card_key(c: &super::cx::CardRef) -> String {
+    let about = c
+        .about
+        .as_deref()
+        .filter(|a| super::deferred::item_id(a) && !a.contains('/'));
+    match about {
+        Some(a) => format!("{}/{a}", c.card),
+        None => c.card.to_string(),
+    }
+}
+
 /// What became of one delivery.
 pub(in crate::core) enum Added {
     New,
@@ -324,19 +337,8 @@ impl Kernel {
         let mut opened: Vec<super::cx::SessionRef> = vec![];
         for e in std::mem::take(&mut o.effects) {
             let (kind, key, limited) = match &e {
-                Effect::Show(c) => {
-                    // What it is about is an id, or it is about nothing.
-                    let about = c
-                        .about
-                        .as_deref()
-                        .filter(|a| super::deferred::item_id(a) && !a.contains('/'));
-                    let key = match about {
-                        Some(a) => format!("{}/{a}", c.card),
-                        None => c.card.to_string(),
-                    };
-                    (DeliveryKind::Show, key, true)
-                }
-                Effect::Note(n) => (DeliveryKind::Note, n.note.to_string(), true),
+                Effect::Show(c) => (DeliveryKind::Show, card_key(c), true),
+                Effect::Note(c) => (DeliveryKind::Note, card_key(c), true),
                 Effect::Attach(f) => (DeliveryKind::Attach, f.0.clone(), true),
                 Effect::OpenSession(s) => (DeliveryKind::Session, s.0.clone(), true),
                 Effect::NeedCredential(h) => (DeliveryKind::Login, h.as_str().to_string(), false),

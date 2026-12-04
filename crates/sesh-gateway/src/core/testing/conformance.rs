@@ -308,6 +308,20 @@ fn buttons_declared(
     c: &crate::core::cards::model::Card,
 ) -> Result<(), String> {
     for a in c.actions() {
+        // A toggle posts nothing: it shows the group's other face.
+        if matches!(a.target, crate::core::cards::model::Target::Toggle) {
+            continue;
+        }
+        let opens = decl.opens.iter().any(|o| o.verb == a.verb);
+        if opens != matches!(a.target, crate::core::cards::model::Target::Open) {
+            return Err(format!(
+                "draws `{}` as opening a card, or not, unlike its declaration",
+                a.verb
+            ));
+        }
+        if opens {
+            continue;
+        }
         let Some(b) = decl.buttons.iter().find(|b| b.verb == a.verb) else {
             return Err(format!("draws a button `{}` it doesn't declare", a.verb));
         };
@@ -348,6 +362,17 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     problems.push(format!(
                         "{}: card {}: button {} names an action it doesn't declare",
                         f.id, c.id, b.verb
+                    ));
+                }
+            }
+            for o in c.opens {
+                if !verbs.insert(o.verb) {
+                    problems.push(format!("{}: card {}: button {} twice", f.id, c.id, o.verb));
+                }
+                if !f.cards.iter().any(|x| x.id == o.card) {
+                    problems.push(format!(
+                        "{}: card {}: button {} opens a card it doesn't declare",
+                        f.id, c.id, o.verb
                     ));
                 }
             }
@@ -569,8 +594,14 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         }
 
         // Ben makes ana's exact calls: none reaches her rows, and his
-        // reads show nothing of hers.
-        for a in f.actions {
+        // reads show nothing of hers. His reads come first: a change of
+        // his made with her words would show them in his own reads.
+        let reads_first = f
+            .actions
+            .iter()
+            .filter(|a| matches!(a.does, Does::Read))
+            .chain(f.actions.iter().filter(|a| !matches!(a.does, Does::Read)));
+        for a in reads_first {
             let Some(schema) = inputs.get(a.id) else {
                 continue;
             };
@@ -1041,6 +1072,7 @@ mod tests {
                     confirm: false,
                 },
             ],
+            opens: &[],
             fixtures: no_fixtures,
         }],
         // Hooks that try more than their contracts allow: the core holds
@@ -1077,6 +1109,7 @@ mod tests {
         files: None,
         deferred: &[],
         runs: None,
+        settings: &[],
         test_only: true,
     };
 

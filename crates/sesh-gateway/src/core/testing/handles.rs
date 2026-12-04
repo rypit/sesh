@@ -95,6 +95,7 @@ static KIT: Feature = Feature {
     files: None,
     deferred: &[],
     runs: None,
+    settings: &[],
     test_only: true,
 };
 
@@ -440,6 +441,23 @@ async fn a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools(
     assert_eq!(o.result["failed"], "not configured");
     assert!(w.router.seen.lock().unwrap().is_empty());
     let _ = Failure::Busy;
+}
+
+#[tokio::test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "while the handler held rows it had changed")]
+async fn a_debug_build_refuses_a_model_call_while_a_handler_holds_rows_it_changed() {
+    // contract §4: no model or outside call while holding changed rows
+    let w = world_serving(REG, |_| {}, &["sesh-vision"]).await;
+    let _ = w
+        .kernel
+        .act(
+            &w.agent("a1", 1),
+            "probe",
+            "summarise",
+            json!({"text": "the ferry", "write_first": true}),
+        )
+        .await;
 }
 
 #[tokio::test]

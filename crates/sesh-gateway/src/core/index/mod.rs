@@ -75,6 +75,8 @@ pub struct Options<'b> {
     pub rerank: bool,
     /// Meaning matches further than this below the best are dropped.
     pub margin: Option<f64>,
+    /// The least similarity a meaning match needs; none takes the setting.
+    pub min_similarity: Option<f64>,
     /// Leave out items whose short field of this name is `true`.
     pub without: Option<&'b str>,
 }
@@ -156,6 +158,7 @@ pub(in crate::core) static WORK: Feature = Feature {
         handler: embed,
     }],
     runs: None,
+    settings: &[],
     test_only: false,
 };
 
@@ -370,6 +373,24 @@ impl<'a> Index<'a> {
             .await?)
     }
 
+    /// This owner's items of one of its kinds: each one's reference and
+    /// when it was last put, to bring the index in step with what the
+    /// feature holds.
+    pub async fn held(&self, kind: &str) -> Result<Vec<(String, i64)>, Refusal> {
+        self.own(kind)?;
+        let rows = self
+            .rows
+            .query(
+                "SELECT ref, updated_at FROM index_items WHERE kind = $1 ORDER BY ref",
+                &[&kind],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<_, String>("ref"), r.get::<_, i64>("updated_at")))
+            .collect())
+    }
+
     /// Searches this owner's items of the kinds this feature reads.
     pub async fn search(&self, question: &str, o: &Options<'_>) -> Result<Found, Refusal> {
         let readable = self.readable();
@@ -386,6 +407,9 @@ impl<'a> Index<'a> {
             o.limit.clamp(1, sesh_core::SEARCH_RESULTS_MAX as usize)
         };
         let q = query::parse(question);
+        if !q.words.is_empty() {
+            super::cx::not_holding(&self.rows, "a search by meaning");
+        }
         let qvec = if q.words.is_empty() {
             None
         } else {
@@ -507,7 +531,9 @@ impl<'a> Index<'a> {
         if let (Some(v), Some(tag)) = (qvec, self.k.settings.search.embed_tag()) {
             // Only vectors of the model in use are compared.
             let lit = literal(v);
-            let min = self.k.settings.search.min_similarity;
+            let min = o
+                .min_similarity
+                .unwrap_or(self.k.settings.search.min_similarity);
             let mut params = scope.to_vec();
             params.extend_from_slice(&[&lit, &min, &n, &tag]);
             let sql = format!(

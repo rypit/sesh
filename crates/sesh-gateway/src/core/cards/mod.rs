@@ -61,6 +61,9 @@ pub struct CardDecl {
     pub draw: DrawFn,
     /// The buttons it may show: what each sends and the action it runs.
     pub buttons: &'static [Button],
+    /// The buttons that put another of the feature's cards in its place
+    /// (`Target::Open`): the verb, and the card.
+    pub opens: &'static [Opens],
     /// The card in each state its screenshots show, with the outside text
     /// `Texts` gives: plain words for screenshots, hostile text for the
     /// check that every card draws safely.
@@ -83,6 +86,22 @@ pub struct Button {
     pub verb: &'static str,
     pub action: &'static str,
     pub confirm: bool,
+}
+
+/// A button that opens another card of the same feature, for the same
+/// person, in this one's place.
+#[derive(Clone, Copy, Debug)]
+pub struct Opens {
+    pub verb: &'static str,
+    pub card: &'static str,
+}
+
+/// What came of a button pressed: the words for the person, or the card
+/// that takes this one's place.
+#[derive(Debug)]
+pub enum Acted {
+    Said(String),
+    Open(CardLink),
 }
 
 /// One state of a card, for its screenshot.
@@ -417,7 +436,8 @@ impl Kernel {
         let actor = Self::person_of(o);
         let added = Arc::new(AtomicBool::new(false));
         let r = {
-            let mut cx = Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added);
+            let mut cx = Cx::new(self, f, &o.owner, &actor, tx.rows(), self.now(), added)
+                .for_agent(o.agent.as_deref());
             (c.draw)(&mut cx, o.about.clone()).await
         };
         // A draw is a read: nothing it wrote is kept.
@@ -441,13 +461,42 @@ impl Kernel {
         o: &Opened,
         verb: &str,
         sent: &Value,
-    ) -> Result<String, Refused> {
+    ) -> Result<Acted, Refused> {
         match (o.feature.as_str(), o.card.as_str()) {
-            (CORE, ASK) => return self.ask_act(o, verb, sent).await,
-            (CORE, LOGIN) => return self.login_act(o, verb, sent).await,
+            (CORE, ASK) => return self.ask_act(o, verb, sent).await.map(Acted::Said),
+            (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             _ => {}
         }
         let (f, c) = self.card_decl(&o.feature, &o.card).ok_or_else(bad)?;
+        if let Some(to) = c.opens.iter().find(|x| x.verb == verb) {
+            // Another of its cards, for the same person: a grant issued
+            // now, audited as the person's.
+            let (_, other) = self.card_decl(f.id, to.card).ok_or_else(bad)?;
+            let mut e = Entry::new(Who::Person, Logged::Allowed);
+            e.owner = Some(o.owner.0.clone());
+            e.feature = Some(f.id.into());
+            e.action = Some(other.id.into());
+            e.reason = Some("card opened from another".into());
+            let unavailable = || Refused {
+                status: 503,
+                message: "This card is unavailable.".into(),
+            };
+            self.audit.write(&e).await.map_err(|_| unavailable())?;
+            let agent = o.agent.clone().map(AgentId);
+            let link = self
+                .grant_card(
+                    &o.owner,
+                    f.id,
+                    other.id,
+                    None,
+                    agent.as_ref(),
+                    other.lifetime.0,
+                    false,
+                )
+                .await
+                .map_err(|_| unavailable())?;
+            return Ok(Acted::Open(link));
+        }
         let Some(b) = c.buttons.iter().find(|b| b.verb == verb) else {
             return Err(Refused {
                 status: 400,
@@ -482,8 +531,12 @@ impl Kernel {
             args.insert("about".into(), json!(about));
         }
         let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone().unwrap_or_default()));
-        self.act(&who, f.id, a.id, Value::Object(args)).await?;
-        Ok("Done.".into())
+        let done = self.act(&who, f.id, a.id, Value::Object(args)).await?;
+        Ok(Acted::Said(
+            done.said
+                .map(|w| w.text())
+                .unwrap_or_else(|| "Done.".into()),
+        ))
     }
 
     /// Marks a one-time card answered: only one answer wins.

@@ -254,7 +254,11 @@ impl Conn {
                 None
             }
         };
-        Ok(Tx { tx, owner })
+        Ok(Tx {
+            tx,
+            owner,
+            changed: std::sync::atomic::AtomicBool::new(false),
+        })
     }
 
     /// One statement outside any owner's transaction, on a table the core
@@ -356,6 +360,9 @@ impl Scope {
 pub struct Tx<'c> {
     tx: Transaction<'c>,
     owner: Option<String>,
+    /// A statement that writes has run in it (contract §4: no model or
+    /// outside call while a handler holds rows it has changed).
+    changed: std::sync::atomic::AtomicBool,
 }
 
 impl<'c> Tx<'c> {
@@ -364,6 +371,7 @@ impl<'c> Tx<'c> {
         Rows {
             tx: &self.tx,
             owner: self.owner.as_deref(),
+            changed: &self.changed,
         }
     }
 
@@ -385,6 +393,17 @@ impl<'c> Tx<'c> {
 pub struct Rows<'a> {
     tx: &'a Transaction<'a>,
     owner: Option<&'a str>,
+    changed: &'a std::sync::atomic::AtomicBool,
+}
+
+/// Whether `sql` may write: anything but a plain `SELECT`.
+fn writes(sql: &str) -> bool {
+    let first: String = sql
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    !first.eq_ignore_ascii_case("select")
 }
 
 impl Rows<'_> {
@@ -393,20 +412,36 @@ impl Rows<'_> {
         self.owner
     }
 
+    /// Whether a statement that may write has run in this transaction.
+    pub fn changed(&self) -> bool {
+        self.changed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn mark(&self, sql: &str) {
+        if writes(sql) {
+            self.changed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     pub async fn query(&self, sql: &str, params: &Params<'_>) -> Result<Vec<Row>, Error> {
+        self.mark(sql);
         self.tx.query(sql, params).await.map_err(Error::from_pg)
     }
 
     pub async fn query_opt(&self, sql: &str, params: &Params<'_>) -> Result<Option<Row>, Error> {
+        self.mark(sql);
         self.tx.query_opt(sql, params).await.map_err(Error::from_pg)
     }
 
     pub async fn query_one(&self, sql: &str, params: &Params<'_>) -> Result<Row, Error> {
+        self.mark(sql);
         self.tx.query_one(sql, params).await.map_err(Error::from_pg)
     }
 
     /// The number of rows changed.
     pub async fn execute(&self, sql: &str, params: &Params<'_>) -> Result<u64, Error> {
+        self.mark(sql);
         self.tx.execute(sql, params).await.map_err(Error::from_pg)
     }
 

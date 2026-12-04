@@ -94,10 +94,11 @@ impl Kernel {
 
     /// Calls a hook of `f` with a `Cx` as `Actor::Core` for `owner`, in a
     /// transaction committed if it succeeds; `None` if it failed.
-    async fn with_hook<T, F>(&self, owner: &Owner, f: &'static Feature, call: F) -> Option<T>
+    async fn with_hook<T, F>(&self, run: &Run, f: &'static Feature, call: F) -> Option<T>
     where
         F: for<'a, 'c> FnOnce(&'a mut Cx<'c>) -> BoxFuture<'a, Result<T, Refusal>>,
     {
+        let owner = &run.owner;
         let mut conn = self.pool.conn().await.ok()?;
         let tx = conn.begin(Scope::owner(owner.as_str()).ok()?).await.ok()?;
         let actor = Actor::Core {
@@ -105,7 +106,8 @@ impl Kernel {
         };
         let added = Arc::new(AtomicBool::new(false));
         let r = {
-            let mut cx = Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added.clone());
+            let mut cx =
+                Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added.clone()).in_run(run);
             call(&mut cx).await
         };
         match r {
@@ -156,9 +158,7 @@ impl Kernel {
                 kind: run.turn_kind(),
                 message: message.clone(),
             };
-            let Some(Some(text)) = self
-                .with_hook(&run.owner, f, move |cx| (h.run)(cx, turn))
-                .await
+            let Some(Some(text)) = self.with_hook(&run, f, move |cx| (h.run)(cx, turn)).await
             else {
                 continue;
             };
@@ -185,7 +185,7 @@ impl Kernel {
                 continue;
             };
             let c = call.clone();
-            if self.with_hook(&run.owner, f, move |cx| h(cx, c)).await == Some(Carry::AlreadyDone) {
+            if self.with_hook(run, f, move |cx| h(cx, c)).await == Some(Carry::AlreadyDone) {
                 return Carry::AlreadyDone;
             }
         }
@@ -199,10 +199,7 @@ impl Kernel {
                 continue;
             };
             let c = call.clone();
-            if let Some(effects) = self
-                .with_hook(&run.owner, f, move |cx| h(cx, c, outcome))
-                .await
-            {
+            if let Some(effects) = self.with_hook(run, f, move |cx| h(cx, c, outcome)).await {
                 self.hook_effects(run, f, effects).await;
             }
         }
@@ -220,7 +217,7 @@ impl Kernel {
         let Some(h) = f.hooks.session_start else {
             return;
         };
-        if let Some(effects) = self.with_hook(&run.owner, f, move |cx| h(cx, s)).await {
+        if let Some(effects) = self.with_hook(run, f, move |cx| h(cx, s)).await {
             self.hook_effects(run, f, effects).await;
         }
     }
@@ -252,7 +249,7 @@ impl Kernel {
                     .map(|e| (e.action.clone(), e.outcome.clone()))
                     .collect(),
             };
-            if let Some(effects) = self.with_hook(&run.owner, f, move |cx| h(cx, ended)).await {
+            if let Some(effects) = self.with_hook(&run, f, move |cx| h(cx, ended)).await {
                 self.hook_effects(&run, f, effects).await;
             }
         }
@@ -262,7 +259,7 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::cx::{AskRef, CardRef, NoteRef, RunId};
+    use crate::core::cx::{AskRef, CardRef, RunId};
     use crate::core::effects::DeliveryKind;
     use crate::core::testing::probe::PROBE;
     use crate::core::testing::world::world;
@@ -382,7 +379,7 @@ mod tests {
         // L-UNT-044 (the effects' half)
         let kept = informing(vec![
             Effect::Show(CardRef::of("x")),
-            Effect::Note(NoteRef { note: "y" }),
+            Effect::Note(CardRef::of("y")),
             Effect::Ask(AskRef { id: "z".into() }),
             Effect::OpenSession(SessionRef("s".into())),
         ]);

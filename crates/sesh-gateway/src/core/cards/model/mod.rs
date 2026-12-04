@@ -326,6 +326,10 @@ pub enum Target {
     /// Post nothing: show the other face of the button's `Group` (a
     /// memory's editor, and back), in place.
     Toggle,
+    /// Put another card of the same feature in this one's place: the
+    /// card's declaration names which (`CardDecl::opens`), and the core
+    /// issues its grant for the same person.
+    Open,
 }
 
 /// A card's shell (contracts/card-page.md): the shared style, the card

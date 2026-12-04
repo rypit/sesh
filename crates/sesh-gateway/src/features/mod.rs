@@ -9,6 +9,8 @@
 
 use crate::core::declare::Feature;
 
+pub mod memory;
+
 /// Every feature the gateway serves, in the order they are listed to
 /// agents, people and the operator.
-pub static REGISTRY: &[&Feature] = &[];
+pub static REGISTRY: &[&Feature] = &[&memory::MEMORY];

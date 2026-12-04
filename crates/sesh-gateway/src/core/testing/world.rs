@@ -255,3 +255,122 @@ impl World {
         )
     }
 }
+
+/// A card opened through a grant, as a feature's tests drive it: the
+/// person's side of the card routes, without the routes' HTTP.
+#[derive(Clone, Debug)]
+pub(crate) struct TestCard {
+    pub feature: String,
+    pub card: String,
+    grant: String,
+    secret: String,
+}
+
+/// What pressing a card's button came to.
+#[derive(Debug)]
+pub(crate) enum Pressed {
+    /// The words for the person.
+    Said(String),
+    /// Another card in this one's place.
+    Opened(TestCard),
+}
+
+impl TestCard {
+    fn of(link: &crate::core::cards::CardLink) -> Option<TestCard> {
+        let mut parts = link.path.strip_prefix("/c/")?.split('/');
+        Some(TestCard {
+            feature: parts.next()?.to_string(),
+            card: parts.next()?.to_string(),
+            grant: parts.next()?.to_string(),
+            secret: link.secret.clone(),
+        })
+    }
+}
+
+impl World {
+    /// `owner`'s card `feature/card`, about `about`, put up for `agent`:
+    /// a grant issued as the core issues one for a delivered card.
+    pub async fn card(
+        &self,
+        owner: &str,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+        agent: Option<&str>,
+    ) -> TestCard {
+        let lifetime = self
+            .kernel
+            .card_decl(feature, card)
+            .map(|(_, c)| c.lifetime.0)
+            .unwrap_or(600);
+        let link = self
+            .kernel
+            .grant_card(
+                &crate::core::cx::Owner(owner.into()),
+                feature,
+                card,
+                about,
+                agent.map(|a| crate::core::cx::AgentId(a.into())).as_ref(),
+                lifetime,
+                false,
+            )
+            .await
+            .expect("a grant");
+        TestCard::of(&link).expect("a card's address")
+    }
+
+    /// The card a run's delivery puts up, as the relay would address it.
+    pub async fn delivered(
+        &self,
+        owner: &str,
+        agent: &str,
+        d: &crate::core::effects::Delivery,
+    ) -> Option<TestCard> {
+        let link = self
+            .kernel
+            .card_address(
+                &crate::core::cx::Owner(owner.into()),
+                Some(&crate::core::cx::AgentId(agent.into())),
+                d,
+            )
+            .await?;
+        TestCard::of(&link)
+    }
+
+    /// The card drawn now, as its `/state` would answer: its markup.
+    pub async fn draw(&self, c: &TestCard) -> Result<String, crate::core::kernel::Refused> {
+        let o = self
+            .kernel
+            .open_card(&c.feature, &c.card, &c.grant, &c.secret)
+            .await?;
+        let card = self.kernel.draw_card(&o).await?;
+        Ok(crate::core::cards::model::render::card(&card))
+    }
+
+    /// Presses `verb` on the card, sending `sent` as its `/act` would.
+    pub async fn press(
+        &self,
+        c: &TestCard,
+        verb: &str,
+        sent: serde_json::Value,
+    ) -> Result<Pressed, crate::core::kernel::Refused> {
+        let o = self
+            .kernel
+            .open_card(&c.feature, &c.card, &c.grant, &c.secret)
+            .await?;
+        Ok(match self.kernel.act_on_card(&o, verb, &sent).await? {
+            crate::core::cards::Acted::Said(m) => Pressed::Said(m),
+            crate::core::cards::Acted::Open(link) => {
+                Pressed::Opened(TestCard::of(&link).expect("a card's address"))
+            }
+        })
+    }
+
+    /// The same card with a wrong secret: what anyone without the grant has.
+    pub fn forged(&self, c: &TestCard) -> TestCard {
+        TestCard {
+            secret: "not-the-secret".into(),
+            ..c.clone()
+        }
+    }
+}

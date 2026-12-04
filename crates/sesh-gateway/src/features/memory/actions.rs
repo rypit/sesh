@@ -1,0 +1,480 @@
+//! Memory's actions: one handler each, whichever surface reached it (the
+//! agent's tool, the person's card, the operator's command). The kernel
+//! has authorised the actor, derived the owner, audited a change first
+//! and opened the owner's transaction; a handler writes a fact, its
+//! history and its index entry together, or nothing.
+//!
+//! A model call (the search that finds a restated fact) is made before
+//! anything is written, never while the handler holds rows it changed.
+
+use super::cards;
+use super::store::{self, Fact, Marked};
+use super::{KIND, Limits, limits};
+use crate::core::cards::model::words::Slot;
+use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
+use crate::core::declare::Words;
+use crate::core::index::{Options, Put};
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+
+/// The handler type, as the declaration holds it.
+type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
+
+fn str_arg<'v>(args: &'v Value, key: &str) -> &'v str {
+    args[key].as_str().unwrap_or_default()
+}
+
+fn too_long(l: &Limits) -> Refusal {
+    Refusal::Invalid(Words::fill(
+        "A memory is 1 to {} characters; nothing was saved.",
+        vec![Slot::Num(l.max_chars as i64)],
+    ))
+}
+
+fn full(l: &Limits) -> Words {
+    Words::fill(
+        "The profile is full: it holds at most {} facts and {} characters. Take one out first.",
+        vec![Slot::Num(l.profile_facts), Slot::Num(l.profile_chars)],
+    )
+}
+
+/// The fact as recall and the profile give it: its text alone, never who
+/// changed it or where.
+fn fact_json(f: &Fact) -> Value {
+    json!({"id": f.id.to_string(), "fact": f.text, "updated": f.updated, "profile": f.profile})
+}
+
+/// Puts fact `f` in the index as it now is: the fact is the passage, its
+/// profile mark a short field. Its vector is the core's deferred work.
+async fn index(cx: &Cx<'_>, f: &Fact) -> Result<(), Refusal> {
+    cx.index
+        .put(Put {
+            kind: KIND,
+            r#ref: &f.id.to_string(),
+            title: "",
+            fields: json!({"profile": f.profile}),
+            body: &f.text,
+            ttl: None,
+        })
+        .await
+}
+
+/// Puts fact `id` in the index as the store now has it.
+async fn reindex_one(cx: &Cx<'_>, id: i64) -> Result<(), Refusal> {
+    match store::get(&cx.rows, id).await? {
+        Some(f) => index(cx, &f).await,
+        None => cx.index.remove(KIND, &id.to_string()).await.map(|_| ()),
+    }
+}
+
+/// A question's words, with nothing a phrase: quotes are only characters.
+fn words_only(q: &str) -> String {
+    q.replace(['"', '“', '”', '„', '«', '»'], " ")
+}
+
+/// The words of a text, for comparing two facts.
+fn words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 1)
+        .map(String::from)
+        .collect()
+}
+
+/// Whether `a` and `b` share at least half the words of the shorter one.
+/// Closeness in meaning alone never merges two facts: a model scores
+/// related but distinct sentences highly, and a false merge loses one.
+pub fn restates(a: &str, b: &str) -> bool {
+    let (wa, wb) = (words(a), words(b));
+    let shorter = wa.len().min(wb.len());
+    if shorter == 0 {
+        return false;
+    }
+    let shared = wa.iter().filter(|w| wb.contains(w)).count().min(shorter);
+    shared * 2 >= shorter
+}
+
+/// The owner's fact that `text` restates: the same text, or one close in
+/// meaning that shares most of its words. A search, so a model call:
+/// made before anything is written.
+async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Refusal> {
+    if let Some(id) = store::same_text(&cx.rows, text).await? {
+        return Ok(Some(id));
+    }
+    let found = cx
+        .index
+        .search(
+            &words_only(text),
+            &Options {
+                kind: Some(KIND),
+                limit: 5,
+                min_similarity: Some(l.dedup),
+                ..Options::default()
+            },
+        )
+        .await?;
+    Ok(found
+        .hits
+        .iter()
+        .find(|h| h.matched.meaning && restates(text, h.passage.as_data()))
+        .and_then(|h| h.r#ref.parse().ok()))
+}
+
+/// `memory.remember`: saves one fact, or restates the one it repeats.
+/// The profile mark: asked for, it is set if the profile has room; an
+/// update keeps the one the fact has. Nothing here takes a mark away,
+/// unless a longer restatement no longer fits the profile.
+pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let text = str_arg(&args, "fact").trim().to_string();
+        if text.is_empty() || text.chars().count() > l.max_chars {
+            return Err(too_long(&l));
+        }
+        let want = args["profile"].as_bool().unwrap_or(false);
+        // The only model call, before any write.
+        let old = restated(cx, &l, &text).await?;
+        let (id, status) = match old {
+            Some(id) => {
+                store::set_text(&cx.rows, id, &text, cx.now).await?;
+                (id, "updated")
+            }
+            None => {
+                if store::count(&cx.rows).await? >= l.max_facts {
+                    return Err(Refusal::Conflict(Words::fill(
+                        "There are {} memories already; forget some first.",
+                        vec![Slot::Num(l.max_facts)],
+                    )));
+                }
+                (store::insert(&cx.rows, &text, cx.now).await?, "added")
+            }
+        };
+        store::record(cx, id, status).await?;
+        let mut out = json!({"id": id.to_string(), "status": status});
+        let marked = store::get(&cx.rows, id).await?.is_some_and(|f| f.profile);
+        let fits = store::profile_size(&cx.rows).await?.1 <= l.profile_chars;
+        if marked && !fits {
+            store::set_profile(&cx.rows, id, false, l.profile_facts, l.profile_chars).await?;
+            store::record(cx, id, "profile_off").await?;
+            out["profile"] = json!(false);
+            out["profile_full"] = json!(true);
+        } else if marked {
+            out["profile"] = json!(true);
+        } else if want {
+            let m =
+                store::set_profile(&cx.rows, id, true, l.profile_facts, l.profile_chars).await?;
+            if m == (Marked::Done { changed: true }) {
+                store::record(cx, id, "profile_on").await?;
+            }
+            out["profile"] = json!(matches!(m, Marked::Done { .. }));
+            if m == Marked::Full {
+                out["profile_full"] = json!(true);
+            }
+        } else {
+            out["profile"] = json!(false);
+        }
+        reindex_one(cx, id).await?;
+        Ok(Outcome::result(out))
+    })
+}
+
+/// `memory.recall`: the facts most related to a question, by words and
+/// meaning, without the reranker. The facts come from memory's own table:
+/// one forgotten is never recalled, whatever the index still holds.
+pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let found = find(
+            cx,
+            &l,
+            str_arg(&args, "query"),
+            args["limit"].as_u64().unwrap_or(5) as usize,
+            args["beyond_profile"].as_bool().unwrap_or(false),
+        )
+        .await?;
+        Ok(Outcome::result(json!(
+            found.iter().map(fact_json).collect::<Vec<_>>()
+        )))
+    })
+}
+
+/// The facts recall finds for `query`.
+pub async fn find(
+    cx: &Cx<'_>,
+    l: &Limits,
+    query: &str,
+    limit: usize,
+    beyond_profile: bool,
+) -> Result<Vec<Fact>, Refusal> {
+    let found = cx
+        .index
+        .search(
+            &words_only(query),
+            &Options {
+                kind: Some(KIND),
+                limit: limit.clamp(1, 20),
+                margin: Some(l.margin),
+                min_similarity: Some(l.min_similarity),
+                without: beyond_profile.then_some("profile"),
+                ..Options::default()
+            },
+        )
+        .await?;
+    let ids: Vec<i64> = found
+        .hits
+        .iter()
+        .filter_map(|h| h.r#ref.parse().ok())
+        .collect();
+    store::by_ids(&cx.rows, &ids).await
+}
+
+/// `memory.profile`: the facts given on every turn, oldest first.
+pub fn profile<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+    Box::pin(async move {
+        let p = store::profile(&cx.rows).await?;
+        Ok(Outcome::result(json!(
+            p.iter()
+                .map(|f| json!({"id": f.id.to_string(), "fact": f.text, "updated": f.updated}))
+                .collect::<Vec<_>>()
+        )))
+    })
+}
+
+/// `memory.show`: the person's list card, and what it shows (the profile,
+/// then everything else; each fact's id, text and mark). A read, never
+/// refused for where it is made: the core says where the card went.
+pub fn show<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let facts = store::newest(&cx.rows, l.max_facts).await?;
+        let rows = [true, false]
+            .iter()
+            .flat_map(|p| facts.iter().filter(move |f| f.profile == *p))
+            .map(|f| json!({"id": f.id.to_string(), "text": f.text, "profile": f.profile}))
+            .collect();
+        Ok(Outcome::with(
+            crate::core::shown::summary(vec![("memories", rows)], &[("count", json!(facts.len()))]),
+            vec![Effect::Show(CardRef::of(super::LIST))],
+        ))
+    })
+}
+
+/// `memory.list`: the operator's list, newest first.
+pub fn list<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let facts = store::newest(&cx.rows, l.max_facts).await?;
+        Ok(Outcome::result(json!(
+            facts.iter().map(fact_json).collect::<Vec<_>>()
+        )))
+    })
+}
+
+/// `memory.forget`: one fact, with its history and its index entry.
+pub fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move {
+        let id = store::id_of(str_arg(&args, "id"))?;
+        if !store::delete(&cx.rows, id).await? {
+            return Err(Refusal::NotFound);
+        }
+        cx.index.remove(KIND, &id.to_string()).await?;
+        Ok(Outcome::result(json!({"forgotten": true})).saying(Words::new("Forgotten.")))
+    })
+}
+
+/// `memory.forget_all`: every fact of the owner's (the operator's).
+pub fn forget_all<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+    Box::pin(async move {
+        let n = store::delete_all(&cx.rows).await?;
+        cx.index.remove_all(Some(KIND)).await?;
+        Ok(Outcome::result(json!({"forgotten": n})))
+    })
+}
+
+/// `memory.edit`: the person's (or the operator's) own words for a fact.
+/// The limits and the duplicate rule hold: a text another fact already
+/// says makes the two one (the other is kept, and takes this one's place
+/// in the profile if there is room). The history says who.
+pub fn edit<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let id = store::id_of(str_arg(&args, "id"))?;
+        let text = str_arg(&args, "text").trim().to_string();
+        if text.is_empty() || text.chars().count() > l.max_chars {
+            return Err(too_long(&l));
+        }
+        let old = store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)?;
+        if let Some(other) = store::same_text(&cx.rows, &text).await?
+            && other != id
+        {
+            store::delete(&cx.rows, id).await?;
+            cx.index.remove(KIND, &id.to_string()).await?;
+            if old.profile
+                && store::set_profile(&cx.rows, other, true, l.profile_facts, l.profile_chars)
+                    .await?
+                    == (Marked::Done { changed: true })
+            {
+                store::record(cx, other, "profile_on").await?;
+                reindex_one(cx, other).await?;
+            }
+            return Ok(
+                Outcome::result(json!({"merged": other.to_string()})).saying(Words::new(
+                    "Another memory already said that, so the two are one now: the other was kept.",
+                )),
+            );
+        }
+        if old.text == text {
+            return Ok(Outcome::result(json!({"edited": false})));
+        }
+        store::set_text(&cx.rows, id, &text, cx.now).await?;
+        store::record(cx, id, "edited").await?;
+        let left = old.profile && store::profile_size(&cx.rows).await?.1 > l.profile_chars;
+        if left {
+            store::set_profile(&cx.rows, id, false, l.profile_facts, l.profile_chars).await?;
+            store::record(cx, id, "profile_off").await?;
+        }
+        reindex_one(cx, id).await?;
+        let o = Outcome::result(json!({"edited": true, "left_profile": left}));
+        Ok(if left {
+            o.saying(Words::new(
+                "Saved. It no longer fits your profile, so it was taken out of it.",
+            ))
+        } else {
+            o.saying(Words::new("Saved."))
+        })
+    })
+}
+
+/// `memory.mark` and `memory.unmark`: the profile mark, set within the
+/// bound or cleared. Never an agent's tool: an agent sets a mark only
+/// through `remember`, and never clears one.
+async fn set_mark(cx: &Cx<'_>, args: &Value, on: bool) -> Result<Outcome, Refusal> {
+    let l = limits(cx);
+    let id = store::id_of(str_arg(args, "id"))?;
+    match store::set_profile(&cx.rows, id, on, l.profile_facts, l.profile_chars).await? {
+        Marked::NoSuchFact => Err(Refusal::NotFound),
+        Marked::Full => Err(Refusal::Conflict(full(&l))),
+        Marked::Done { changed } => {
+            if changed {
+                store::record(cx, id, if on { "profile_on" } else { "profile_off" }).await?;
+                reindex_one(cx, id).await?;
+            }
+            Ok(Outcome::result(json!({"profile": on})))
+        }
+    }
+}
+
+pub fn mark<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move { set_mark(cx, &args, true).await })
+}
+
+pub fn unmark<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+    Box::pin(async move { set_mark(cx, &args, false).await })
+}
+
+/// `memory.reindex`: brings the index in step with the facts: missing or
+/// stale items put again, orphans removed. How many it changed.
+pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let facts = store::newest(&cx.rows, l.max_facts.max(1) * 2).await?;
+        let held = cx.index.held(KIND).await?;
+        let mut changed = 0;
+        for f in &facts {
+            let r = f.id.to_string();
+            let fresh = held.iter().any(|(h, at)| *h == r && *at >= f.updated_at);
+            if !fresh {
+                index(cx, f).await?;
+                changed += 1;
+            }
+        }
+        for (r, _) in &held {
+            if !facts.iter().any(|f| f.id.to_string() == *r) {
+                cx.index.remove(KIND, r).await?;
+                changed += 1;
+            }
+        }
+        Ok(Outcome::result(json!({"changed": changed})))
+    })
+}
+
+// -- Hooks ---------------------------------------------------------------------
+
+/// Too slight a message to recall anything for.
+fn trivial(text: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    t.chars().count() < 3
+        || matches!(
+            t.as_str(),
+            "ok" | "okay"
+                | "thanks"
+                | "thank you"
+                | "yes"
+                | "yep"
+                | "nope"
+                | "hey"
+                | "hello"
+                | "bye"
+        )
+}
+
+/// The most of the profile, and of what recall adds, before a turn.
+const RECALLED: usize = 5;
+
+/// Before a turn: the owner's profile, then what recall finds for the
+/// person's message beyond it; each fact once, its text alone. The core
+/// cuts it to the hook's bound (so recall goes first) and puts it under
+/// its untrusted header.
+pub fn before_turn<'a>(
+    cx: &'a mut Cx<'_>,
+    t: crate::core::declare::Turn,
+) -> BoxFuture<'a, Result<Option<String>, Refusal>> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let mut facts = store::profile(&cx.rows).await?;
+        if !trivial(&t.message) {
+            for f in find(cx, &l, &t.message, RECALLED, true).await? {
+                if !facts.iter().any(|p| p.id == f.id) {
+                    facts.push(f);
+                }
+            }
+        }
+        if facts.is_empty() {
+            return Ok(None);
+        }
+        let lines: Vec<String> = facts
+            .iter()
+            .map(|f| {
+                let text = f.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                format!("- {text} (updated {})", f.updated)
+            })
+            .collect();
+        Ok(Some(lines.join("\n")))
+    })
+}
+
+/// After a turn in which memories changed: the note, with the counts
+/// (facts added, others updated, facts forgotten) and nothing of a fact.
+pub fn after_turn<'a>(
+    cx: &'a mut Cx<'_>,
+    t: crate::core::declare::TurnEnded,
+) -> BoxFuture<'a, Result<Vec<Effect>, Refusal>> {
+    Box::pin(async move {
+        let forgotten = t
+            .mine
+            .iter()
+            .filter(|(a, o)| a == "forget" && o == "done")
+            .count() as i64;
+        let (added, updated) = store::made_in(&cx.rows, t.run.0).await?;
+        if (added, updated, forgotten) == (0, 0, 0) {
+            return Ok(vec![]);
+        }
+        Ok(vec![Effect::Note(CardRef::about(
+            super::NOTE,
+            cards::counts_about((added, updated, forgotten)),
+        ))])
+    })
+}

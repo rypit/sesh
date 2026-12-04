@@ -22,7 +22,8 @@
 //!   credential (`fetch` with `public` tries a home-network address).
 //! - `login_at`: a read that needs a site's login, and asks for one.
 //! - `summarise`: a read on the model channel, its one purpose (`rogue`
-//!   tries one it doesn't declare).
+//!   tries one it doesn't declare; `write_first` writes a row first, which
+//!   a debug build refuses).
 //! - `note`, `unnote` and `find`: the index, kinds `note` and `scrap`.
 //! - `share` and `open`: a file reference to an item, and its bytes.
 //!
@@ -36,7 +37,7 @@
 use crate::core::cards::model::words::{Host, Line, Outside, Words as W};
 use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Target};
 use crate::core::cx::{
-    AgentId, CardRef, Cx, Effect, FileRef, NoteRef, Notice, Outcome, Refusal, SessionRef,
+    AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
@@ -311,7 +312,8 @@ pub(crate) static PROBE: Feature = Feature {
             input: Input(
                 r#"{"type":"object","required":["text"],"properties":{
                     "text":{"type":"string","minLength":1,"maxLength":200},
-                    "rogue":{"type":"boolean"}}}"#,
+                    "rogue":{"type":"boolean"},
+                    "write_first":{"type":"boolean"}}}"#,
             ),
             does: Does::Read,
             surfaces: BOTH,
@@ -414,6 +416,7 @@ pub(crate) static PROBE: Feature = Feature {
                     confirm: false,
                 },
             ],
+            opens: &[],
             fixtures: items_fixtures,
         },
         CardDecl {
@@ -427,6 +430,7 @@ pub(crate) static PROBE: Feature = Feature {
                 action: "seen",
                 confirm: false,
             }],
+            opens: &[],
             fixtures: one_fixtures,
         },
     ],
@@ -531,6 +535,7 @@ pub(crate) static PROBE: Feature = Feature {
         handler: mark,
     }],
     runs: Some(&SOURCE),
+    settings: &[],
     test_only: true,
 };
 
@@ -595,7 +600,7 @@ fn after_call<'a>(
         if c.action != "pin" || outcome != "done" {
             return Ok(vec![]);
         }
-        let mut out = vec![Effect::Note(NoteRef { note: "items" })];
+        let mut out = vec![Effect::Note(CardRef::of("items"))];
         let rogue = cx
             .rows
             .query_opt(
@@ -628,7 +633,7 @@ fn after_turn<'a>(_: &'a mut Cx<'_>, t: TurnEnded) -> BoxFuture<'a, Result<Vec<E
     Box::pin(async move {
         let pinned = t.mine.iter().any(|(a, o)| a == "pin" && o == "done");
         Ok(if pinned {
-            vec![Effect::Note(NoteRef { note: "other" })]
+            vec![Effect::Note(CardRef::of("other"))]
         } else {
             vec![]
         })
@@ -746,7 +751,7 @@ fn show<'a>(_: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Ref
         };
         let mut effects = vec![Effect::Show(CardRef::of(card))];
         if args["note"].as_bool() == Some(true) {
-            effects.push(Effect::Note(NoteRef { note: "items" }));
+            effects.push(Effect::Note(CardRef::of("items")));
         }
         if let Some(f) = args["file"].as_str() {
             effects.push(Effect::Attach(FileRef(f.to_string())));
@@ -1029,6 +1034,16 @@ fn login_at<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome
 fn summarise<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let text = text(&args);
+        if args["write_first"].as_bool() == Some(true) {
+            // Breaks the rule the debug build checks: a model call while
+            // holding rows it changed.
+            cx.rows
+                .execute(
+                    "INSERT INTO probe_ticks (owner) VALUES ($1)",
+                    &[&cx.owner.as_str()],
+                )
+                .await?;
+        }
         let purpose = if args["rogue"].as_bool() == Some(true) {
             &RERANK
         } else {

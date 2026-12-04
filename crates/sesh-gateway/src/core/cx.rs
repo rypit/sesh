@@ -58,6 +58,17 @@ pub enum Actor {
 pub struct Cx<'a> {
     pub owner: &'a Owner,
     pub actor: &'a Actor,
+    /// The kernel's clock when the action began, in seconds.
+    pub now: i64,
+    /// The run an agent's call or a hook is in: its id and what started
+    /// it. `None` for a person, the operator, or the core's own work.
+    pub run: Option<RunOf>,
+    /// The agent this is for: the calling agent, a hook's run's agent, or
+    /// the agent a card was put up for. Its id, and the name the person
+    /// knows it by (`Agent::shown`).
+    pub agent: Option<AgentOf>,
+    /// The feature's own section of the gateway's settings.
+    pub settings: Section<'a>,
     /// The action's one transaction, bound to `owner` (contract §5).
     pub rows: Rows<'a>,
     /// Deferred work, added in the same transaction (contract §10).
@@ -72,6 +83,65 @@ pub struct Cx<'a> {
     pub index: Index<'a>,
     /// File references: issued for its own files, resolved for the agent.
     pub files: Files<'a>,
+    k: &'a Kernel,
+}
+
+/// The run a call or a hook is in, as a handler may know it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunOf {
+    pub id: RunId,
+    /// A chat's, a schedule's or a goal's (an answer's run has its first
+    /// run's kind).
+    pub kind: super::runs::SourceKind,
+}
+
+/// An agent of the owner: its id and its display name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentOf {
+    pub id: AgentId,
+    pub shown: String,
+}
+
+/// A feature's own section of the settings (contract §4: "its own
+/// section only"): the values the operator set for the settings it
+/// declares (`Feature::settings`), each within its declared bounds.
+#[derive(Clone, Copy)]
+pub struct Section<'a> {
+    declared: &'static [super::declare::Setting],
+    set: Option<&'a Value>,
+}
+
+impl Section<'_> {
+    /// Setting `key`: the operator's value if it is within the declared
+    /// bounds, else the declared default. A key the feature doesn't
+    /// declare is a bug: it reads as 0 (and fails a debug build).
+    pub fn get(&self, key: &str) -> f64 {
+        let Some(d) = self.declared.iter().find(|d| d.key == key) else {
+            debug_assert!(false, "setting {key} is not declared");
+            return 0.0;
+        };
+        self.set
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_f64)
+            .filter(|v| (d.min..=d.max).contains(v))
+            .unwrap_or(d.default)
+    }
+
+    /// Setting `key` as a count.
+    pub fn count(&self, key: &str) -> usize {
+        self.get(key).max(0.0) as usize
+    }
+}
+
+/// Debug builds: a handler makes no model or outside call while it holds
+/// rows it has changed (contract §4). Such a call would hold the owner's
+/// transaction, and its locks, open on someone else's time.
+pub(in crate::core) fn not_holding(rows: &Rows<'_>, what: &str) {
+    debug_assert!(
+        !rows.changed(),
+        "{what} was made while the handler held rows it had changed: make it first"
+    );
+    let _ = (rows, what);
 }
 
 pub use super::channel::Model;
@@ -93,17 +163,66 @@ impl<'a> Cx<'a> {
         now: i64,
         added: Arc<AtomicBool>,
     ) -> Cx<'a> {
+        let agent = match actor {
+            Actor::Agent { agent, .. } => k.agent_of(owner, &agent.0),
+            _ => None,
+        };
         Cx {
             owner,
             actor,
+            now,
+            run: None,
+            agent,
+            settings: Section {
+                declared: f.settings,
+                set: k.settings.features.get(f.id),
+            },
             rows,
             later: Later::new(rows, f, now, added.clone()),
-            outside: Http::new(f),
+            outside: Http::new(f, rows),
             secrets: Secrets::new(k, f, owner),
-            model: Model::new(k, f, owner),
+            model: Model::new(k, f, owner, rows),
             index: Index::new(k, f, rows, now, added.clone()),
             files: Files::new(k, f, owner, actor, rows, now, added),
+            k,
         }
+    }
+
+    /// This `Cx`, in `run`.
+    pub(in crate::core) fn in_run(mut self, run: &super::runs::Run) -> Self {
+        self.run = Some(RunOf {
+            id: run.id,
+            kind: run.source_kind,
+        });
+        if self.agent.is_none() {
+            self.agent = self.k.agent_of(self.owner, &run.agent.0);
+        }
+        self
+    }
+
+    /// This `Cx`, for agent `id` (a card put up for it).
+    pub(in crate::core) fn for_agent(mut self, id: Option<&str>) -> Self {
+        if let Some(id) = id {
+            self.agent = self.k.agent_of(self.owner, id);
+        }
+        self
+    }
+
+    /// The name the person knows their agent `id` by; `None` if it is not
+    /// one of this owner's agents (any more).
+    pub fn agent_shown(&self, id: &str) -> Option<String> {
+        self.k.agent_of(self.owner, id).map(|a| a.shown)
+    }
+}
+
+impl Kernel {
+    /// Agent `id`, if it is `owner`'s.
+    pub(in crate::core) fn agent_of(&self, owner: &Owner, id: &str) -> Option<AgentOf> {
+        let a = self.directory.agent(id)?;
+        (a.owner == owner.0).then(|| AgentOf {
+            id: AgentId(a.name.clone()),
+            shown: a.shown().to_string(),
+        })
     }
 }
 
@@ -114,6 +233,9 @@ impl<'a> Cx<'a> {
 pub struct Outcome {
     pub result: Value,
     pub effects: Vec<Effect>,
+    /// What a card says to the person who pressed its button, in the
+    /// feature's fixed words; none says "Done."
+    pub said: Option<Words>,
     /// What the core did with the effects: shown, asked, dropped.
     pub told: Vec<Words>,
     /// News since the agent's last result: an ask's outcome, a session
@@ -132,9 +254,16 @@ impl Outcome {
         Outcome {
             result,
             effects,
+            said: None,
             told: Vec::new(),
             notices: Vec::new(),
         }
+    }
+
+    /// This outcome, with words for the person on a card.
+    pub fn saying(mut self, said: Words) -> Outcome {
+        self.said = Some(said);
+        self
     }
 }
 
@@ -145,6 +274,9 @@ pub enum Refusal {
     Invalid(Words),
     /// The thing named isn't this owner's, or isn't there.
     NotFound,
+    /// It can't be done as things stand (a bound is reached); nothing was
+    /// done.
+    Conflict(Words),
     /// The database failed; its message is never kept (`data::Error`).
     Data(data::Error),
     /// A service the core owns (the secret store, the model channel) is
@@ -176,12 +308,14 @@ impl CardRef {
     pub fn of(card: &'static str) -> CardRef {
         CardRef { card, about: None }
     }
-}
 
-/// A small card under the reply, of the calling feature.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoteRef {
-    pub note: &'static str,
+    /// The card `card`, about `about`.
+    pub fn about(card: &'static str, about: impl Into<String>) -> CardRef {
+        CardRef {
+            card,
+            about: Some(about.into()),
+        }
+    }
 }
 
 /// A file reference's id (contract §9), as `cx.files.issue` made it.
@@ -208,7 +342,8 @@ pub use crate::core::cards::model::words::Host;
 pub enum Effect {
     // Informing: never blocks, never a reason to refuse (d20).
     Show(CardRef),
-    Note(NoteRef),
+    /// A small card under the reply.
+    Note(CardRef),
     Attach(FileRef),
     Notify(Notice),
     OpenSession(SessionRef),

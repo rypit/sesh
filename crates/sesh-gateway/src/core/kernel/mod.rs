@@ -98,6 +98,9 @@ pub struct Settings {
     /// approvals base URL): where a card's address and a notification's
     /// link point. Empty: nothing is addressed.
     pub cards_base: String,
+    /// Each feature's own section, by the feature's id: what `cx.settings`
+    /// reads (contract §4). A feature reads its own and no other.
+    pub features: std::collections::BTreeMap<String, Value>,
 }
 
 impl Default for Settings {
@@ -119,6 +122,7 @@ impl Default for Settings {
             ref_ttl_secs: 3600,
             login_card_secs: 900,
             cards_base: String::new(),
+            features: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1275,6 +1279,9 @@ impl Kernel {
         let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let r = {
             let mut cx = Cx::new(self, f, owner, actor, tx.rows(), now, added.clone());
+            if let Some(rec) = &rec {
+                cx = cx.in_run(&rec.run);
+            }
             (a.run)(&mut cx, args).await
         };
         let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
@@ -1312,9 +1319,10 @@ impl Kernel {
                         _ => "refused",
                     };
                     let summary = match &why {
-                        Refusal::Invalid(w) | Refusal::Unavailable(w) | Refusal::Outside(w) => {
-                            Some(w.text())
-                        }
+                        Refusal::Invalid(w)
+                        | Refusal::Unavailable(w)
+                        | Refusal::Outside(w)
+                        | Refusal::Conflict(w) => Some(w.text()),
                         Refusal::NotFound => Some("not found".to_string()),
                         Refusal::Data(_) => None,
                     };
@@ -1330,6 +1338,11 @@ impl Kernel {
                         logged: Logged::Refused,
                         reason: "not found".into(),
                         refused: refused(404, "not found"),
+                    },
+                    Refusal::Conflict(w) => Failure {
+                        logged: Logged::Refused,
+                        reason: w.text(),
+                        refused: refused(409, w.text()),
                     },
                     Refusal::Data(e) => Failure {
                         logged: Logged::Failed,

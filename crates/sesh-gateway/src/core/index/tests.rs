@@ -51,6 +51,7 @@ static LIB: Feature = Feature {
     files: None,
     deferred: &[],
     runs: None,
+    settings: &[],
     test_only: true,
 };
 
