@@ -534,8 +534,12 @@ mod tests {
         // first picture comes.
         for rule in [
             ".live{",
-            ".live img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain}",
+            ".live img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;border-radius:11px}",
             ".live img[src]{aspect-ratio:auto}",
+            // No broken-image border on the empty picture, and the fill
+            // stays inside the frame's rounded border.
+            ".live img:not([src]){visibility:hidden}",
+            "background-clip:padding-box}",
         ] {
             assert!(STYLE.contains(rule), "{rule}");
         }
@@ -757,8 +761,9 @@ mod tests {
         for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
             assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
         }
-        // 6 KiB, and about 900 bytes for the icons (specs/035 FR-031).
-        assert!(STYLE.len() < 7 * 1024, "{} bytes", STYLE.len());
+        // 6 KiB, about 900 bytes for the icons (specs/035 FR-031) and
+        // about 250 for the live view's picture frame.
+        assert!(STYLE.len() < 7 * 1024 + 512, "{} bytes", STYLE.len());
         assert!(STYLE.contains("color-scheme:light dark"));
         assert!(STYLE.contains("html,body{background:var(--bg)"));
         assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
