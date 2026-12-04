@@ -10,13 +10,14 @@ Sync Impact Report
   message. VII. Local-first. Google's APIs are no longer a named
   exception: sesh reaches no Google service (specs/036, ADR 0042).
 - Modified: Additional Constraints, pinned minimum versions: the list
-  and `sesh doctor`'s check are to be built (specs/037); until then
-  the constraint has no check.
+  is `MINIMUM_VERSIONS` and the check is `sesh doctor`'s
+  `minimum-versions` (specs/037), tested by `minimum_versions`'s and
+  `doctor::minimum`'s unit tests.
 - Added or removed sections: none. Templates: no change.
 - Checks: the credential card's tests (the value is stored once and
   echoed nowhere); the component map's rule that nothing reaches an
   undeclared outside service.
-- Follow-up: `sesh doctor`'s minimum-versions check (specs/037).
+- Follow-up: none.
 
 Previous amendment
 - Version: 2.1.0 → 2.2.0 (MINOR: a technology constraint is replaced,

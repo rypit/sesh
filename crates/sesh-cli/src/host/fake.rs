@@ -29,6 +29,9 @@ pub struct FakeCompose {
     pub volumes: RefCell<Vec<String>>,
     /// What the gateway image's `--version` prints; this build's by default.
     pub image_version: RefCell<Option<String>>,
+    /// What Postgres says its `server_version` is; 16.11 by default,
+    /// `Some("")` for an answer that names none.
+    pub postgres_version: RefCell<Option<String>>,
 }
 
 impl FakeCompose {
@@ -47,6 +50,10 @@ impl FakeCompose {
                             target_port: port,
                         }]
                     })
+                    .unwrap_or_default(),
+                // What deploy/compose.yaml pins (specs/037 d28).
+                image: crate::minimum_versions::compose_images(crate::up::COMPOSE_YAML, name)
+                    .pop()
                     .unwrap_or_default(),
             })
             .collect();
@@ -87,6 +94,13 @@ impl Compose for FakeCompose {
         if sql.trim() == "SELECT pg_reload_conf();" {
             self.calls.borrow_mut().push("reload postgres".into());
             return Ok("t\n".into());
+        }
+        if sql.trim() == crate::minimum_versions::SERVER_VERSION_SQL {
+            return Ok(self
+                .postgres_version
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| "16.11 (Debian 16.11-1.pgdg120+1)\n".into()));
         }
         self.calls.borrow_mut().push(format!("sql {database}"));
         if let Some((_, out)) = self

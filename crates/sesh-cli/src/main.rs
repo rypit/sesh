@@ -17,6 +17,7 @@ mod inference_stack;
 mod infisical;
 mod init;
 mod memory;
+mod minimum_versions;
 mod policy;
 mod runtime;
 mod schedule;

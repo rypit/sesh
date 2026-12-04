@@ -125,7 +125,7 @@ deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `news` (was `feeds`)
 - [ ] T036 `spec.md`, `plan.md`, `AGENTS.md`, the `create-card` skill
   (now "create a feature"), `docs/architecture/solutions-architecture.md`
   and the diagram, redrawn as a trust-zone view and a gateway view.
-- [ ] T038 `sesh doctor`'s minimum-versions check (d28): the list of
+- [x] T038 `sesh doctor`'s minimum-versions check (d28): the list of
   pinned minimums and a refusal below them.
 - [ ] T039 Nothing of Google is left (d29): no recipient scope, no
   address-list field kind, no `mail.send` sample; `AGENTS.md`,

@@ -255,6 +255,17 @@ impl Stages {
     }
 }
 
+/// specs/037 d28: every image the Compose files pin for a component in
+/// `MINIMUM_VERSIONS` is at or above its minimum.
+pub fn require_minimum_versions(files: &[PathBuf]) -> Result<()> {
+    let texts = files
+        .iter()
+        .map(std::fs::read_to_string)
+        .collect::<std::io::Result<Vec<String>>>()?;
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    crate::minimum_versions::require_pins(&texts)
+}
+
 /// specs/029 FR-004: an install without its whole inference
 /// configuration doesn't start. Checked before anything is started,
 /// stopped or written; the message holds the lines to add.
@@ -352,7 +363,9 @@ impl<'a> Up<'a> {
         let stack = crate::inference_stack::selected(&self.config)?;
         let litellm = render::litellm_config_with(&self.config, &stack);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
-        write_compose_files(dir, &self.config)?;
+        // The constitution's pinned minimum versions (specs/037 d28): the
+        // Compose files just written, before anything starts.
+        require_minimum_versions(&write_compose_files(dir, &self.config)?)?;
         // The approval channels (specs/004 R3, specs/005 R2, specs/016):
         // each user's own topic, read only by them.
         let users = crate::user::load(dir)?;
@@ -1832,6 +1845,28 @@ mod tests {
     }
 
     #[test]
+    fn up_refuses_compose_files_below_the_minimum_versions() {
+        // specs/037 d28: checked from the files, before anything starts.
+        let dir = ready("minimums");
+        let files = write_compose_files(&dir, &Config::load(&dir).unwrap()).unwrap();
+        require_minimum_versions(&files).unwrap();
+        let low = dir.join("compose/low.yaml");
+        std::fs::write(
+            &low,
+            "services:\n  litellm:\n    image: ghcr.io/berriai/litellm:v1.99.0\n",
+        )
+        .unwrap();
+        let mut with_low = files.clone();
+        with_low.push(low);
+        let e = require_minimum_versions(&with_low).unwrap_err().to_string();
+        assert!(
+            e.contains("LiteLLM v1.99.0 is below sesh's minimum 1.111.0")
+                && e.contains("nothing was started"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn up_refuses_a_lost_key_before_touching_the_stack() {
         // specs/014 FR-007, SC-002.
         let dir = ready("guard");
@@ -2740,6 +2775,7 @@ mod tests {
                 state: "running".into(),
                 health: "healthy".into(),
                 published: vec![],
+                image: String::new(),
             });
         run(&dir, &compose, &router()).unwrap();
         let calls = compose.calls.borrow().clone();

@@ -21,6 +21,9 @@ pub struct ServiceState {
     /// e.g. "healthy", "starting", "unhealthy", or "" when there is no check.
     pub health: String,
     pub published: Vec<Published>,
+    /// The image the container runs, as Compose reports it (e.g.
+    /// `ntfy:v2.38.2`): the doctor's `minimum-versions` (specs/037).
+    pub image: String,
 }
 
 /// What `remove_network_if_unused` did.
@@ -539,6 +542,7 @@ fn service_state(v: &Value) -> ServiceState {
         state: s("State"),
         health: s("Health"),
         published,
+        image: s("Image"),
     }
 }
 
@@ -562,12 +566,13 @@ mod tests {
 
     #[test]
     fn parses_lines_and_arrays() {
-        let line = r#"{"Service":"open-webui","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":8080,"PublishedPort":3000,"Protocol":"tcp"}]}
+        let line = r#"{"Service":"open-webui","Image":"ghcr.io/open-webui/open-webui:v0.13.5","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":8080,"PublishedPort":3000,"Protocol":"tcp"}]}
 {"Service":"postgres","State":"running","Health":"healthy","Publishers":[{"URL":"","TargetPort":5432,"PublishedPort":0,"Protocol":"tcp"}]}"#;
         let a = parse_ps(line).unwrap();
         assert_eq!(a.len(), 2);
         assert_eq!(a[0].published[0].address, "127.0.0.1");
         assert_eq!(a[0].published[0].host_port, 3000);
+        assert_eq!(a[0].image, "ghcr.io/open-webui/open-webui:v0.13.5");
         assert!(a[1].published.is_empty());
         let arr = format!("[{}]", line.replace('\n', ","));
         assert_eq!(parse_ps(&arr).unwrap(), a);

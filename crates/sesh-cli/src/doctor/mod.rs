@@ -16,6 +16,7 @@ mod connectors;
 mod identity;
 mod isolation;
 mod links;
+mod minimum;
 mod network;
 mod webui;
 
@@ -24,6 +25,7 @@ use connectors::*;
 use identity::*;
 use isolation::*;
 use links::*;
+use minimum::minimum_versions_check;
 use network::*;
 use webui::*;
 
@@ -140,7 +142,13 @@ pub fn run_with(
         runtime_owners,
         records,
     } = agents;
-    let mut checks = vec![inference_setup_check(config)];
+    // The constitution's pinned minimum versions (specs/037 d28): first,
+    // and below a minimum the doctor refuses to run anything else.
+    let (minimum, below) = minimum_versions_check(compose);
+    if below {
+        return vec![minimum];
+    }
+    let mut checks = vec![minimum, inference_setup_check(config)];
     checks.extend(alias_checks(config, secrets, http));
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
@@ -587,6 +595,52 @@ mod tests {
             &FakeTailscale(Some(true)),
         );
         assert_eq!(status(&served, "tailscale-serve"), Status::Pass);
+    }
+
+    #[test]
+    fn below_a_minimum_version_the_doctor_runs_nothing_else() {
+        // The constitution: `sesh doctor` refuses to run below the
+        // pinned minimums (specs/037 d28).
+        let (c, s) = setup(false);
+        let ok = run(
+            &c,
+            &s,
+            &[],
+            &healthy_stack(),
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(ok[0].id, "minimum-versions");
+        assert_eq!(ok[0].status, Status::Pass, "{}", ok[0].detail);
+        let stack = healthy_stack();
+        *stack.postgres_version.borrow_mut() = Some("15.2\n".into());
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(checks.len(), 1, "{}", render_text(&checks));
+        assert!(failed(&checks));
+        assert!(
+            render_text(&checks).starts_with("FAIL  minimum-versions  Postgres 15.2 is below"),
+            "{}",
+            render_text(&checks)
+        );
+        // A version that can't be read fails, and the rest still run.
+        *stack.postgres_version.borrow_mut() = Some(String::new());
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(status(&checks, "minimum-versions"), Status::Fail);
+        assert_eq!(status(&checks, "services-healthy"), Status::Pass);
     }
 
     #[test]

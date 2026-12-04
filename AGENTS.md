@@ -82,6 +82,18 @@ data.
 
 Every secret sesh writes has a row in `SECRETS` (`crates/sesh-cli/src/secrets.rs`; feature 014, ADR 0021): its class, readers and how a new value is applied. The table's tests fail on a missing row. `sesh secret list` shows them, never a value; `sesh secret rotate <NAME>` rotates one; `sesh up` never regenerates a key the stack already uses (it stops, naming the backup in `backups/secrets/`).
 
+Every security-relevant component has a row in `MINIMUM_VERSIONS`
+(`crates/sesh-cli/src/minimum_versions.rs`; specs/037, ADR 0043 d28):
+the lowest version sesh accepts, the version pinned today, and why it
+matters. `sesh doctor`'s `minimum-versions` runs first and reads what
+runs (Postgres's `server_version`, `chromium --version` and `workerd
+--version` in each agent's containers, the pinned image tag for the
+rest); below a minimum it fails and runs no other check, and a version
+it can't read fails too. `sesh up` refuses Compose files whose pinned
+images are below the table before anything starts. Raising a pin
+raises its row; the tests read the pins from `deploy/compose.yaml` and
+the npm lockfiles and fail on one below its minimum.
+
 The design source is `docs/architecture/solutions-architecture.md`
 (ADR 0001); change it in the same pull request as the code it describes.
 If a change adds, removes or renames a component, or changes what talks

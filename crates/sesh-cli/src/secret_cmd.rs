@@ -586,6 +586,7 @@ mod tests {
                 state: "running".into(),
                 health: "healthy".into(),
                 published: vec![],
+                image: String::new(),
             })
             .collect();
         f
