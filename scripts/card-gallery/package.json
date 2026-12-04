@@ -1,0 +1,13 @@
+{
+  "name": "sesh-card-gallery",
+  "private": true,
+  "description": "Screenshots of every sesh card from its fixtures, in Chromium in the pinned Playwright image (specs/035, make screenshots).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.65.1"
+  },
+  "engines": {
+    "node": ">=26 <27"
+  }
+}

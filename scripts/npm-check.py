@@ -2,7 +2,8 @@
 """The npm dependencies of sesh's two untrusted JavaScript packages, the
 executor (ADR 0004) and the agent runtime (specs/019, ADR 0027), checked
 like cargo-deny checks the Rust ones (issue #38). Both run untrusted
-code, so their supply chain matters.
+code, so their supply chain matters. The card screenshots' tool
+(scripts/card-gallery, specs/035 FR-030) is checked the same way.
 
 - licences: every package in each package-lock.json has a licence on
   deny.toml's allow-list (read from the lockfile, offline);
@@ -28,7 +29,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGES = [ROOT / "executor", ROOT / "runtime"]
+PACKAGES = [ROOT / "executor", ROOT / "runtime", ROOT / "scripts" / "card-gallery"]
 RUNTIME_SRC = ROOT / "runtime" / "src"
 # What the runtime's own code may import (specs/019 research.md R5).
 RUNTIME_IMPORTS = {
