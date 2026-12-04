@@ -850,7 +850,7 @@ pub(crate) fn google_docs_stack() {
     // characters open the details with a notice above the buttons.
     assert!(html.contains("<h1>Send this email?</h1>"), "the question");
     assert!(
-        html.contains("<p class=warn>Look at this one closely")
+        html.contains("<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Look at this one closely")
             && html.contains("<details data-k=exact open>"),
         "FR-007: a second look"
     );
