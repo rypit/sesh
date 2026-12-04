@@ -631,15 +631,50 @@ fn run_code(execute: &str, code: &str) -> Value {
 /// contracts/methods.md): the result's `summary`, a text in its own
 /// untrusted-data envelope.
 fn summary_rows(r: &str, list: &str) -> Option<Vec<Value>> {
-    let v: Value = r
-        .find('{')
-        .and_then(|i| serde_json::from_str(r[i..].trim()).ok())?;
-    let v = v.get("result").unwrap_or(&v);
-    let s = v["summary"].as_str()?;
-    let inner: Value = s
-        .find('{')
-        .and_then(|i| serde_json::from_str(s[i..].trim()).ok())?;
-    inner[list].as_array().cloned()
+    find_list(&embedded(r)?, list, 6)
+}
+
+/// The first JSON value in `s` (after a header, before trailing text),
+/// tried at each `{` or `[`.
+fn embedded(s: &str) -> Option<Value> {
+    s.char_indices()
+        .filter(|(_, c)| *c == '{' || *c == '[')
+        .take(8)
+        .find_map(|(i, _)| {
+            serde_json::Deserializer::from_str(&s[i..])
+                .into_iter::<Value>()
+                .next()?
+                .ok()
+        })
+}
+
+/// `key`'s value wherever it is in `v`, as [`find_list`] looks.
+fn find_key(v: &Value, key: &str, depth: u8) -> Option<Value> {
+    match v {
+        Value::Object(m) => m
+            .get(key)
+            .cloned()
+            .or_else(|| m.values().find_map(|x| find_key(x, key, depth))),
+        Value::Array(a) => a.iter().find_map(|x| find_key(x, key, depth)),
+        Value::String(s) if depth > 0 => find_key(&embedded(s)?, key, depth - 1),
+        _ => None,
+    }
+}
+
+/// `list`'s rows wherever they are in `v`: in an object, an array, or
+/// JSON held in a string (a result wrapped by the gateway, the runtime
+/// or both), at most `depth` strings deep.
+fn find_list(v: &Value, list: &str, depth: u8) -> Option<Vec<Value>> {
+    match v {
+        Value::Object(m) => m
+            .get(list)
+            .and_then(Value::as_array)
+            .cloned()
+            .or_else(|| m.values().find_map(|x| find_list(x, list, depth))),
+        Value::Array(a) => a.iter().find_map(|x| find_list(x, list, depth)),
+        Value::String(s) if depth > 0 => find_list(&embedded(s)?, list, depth - 1),
+        _ => None,
+    }
 }
 
 /// Whether `id` is a memory's id: a UUID, nothing that could be code.
@@ -660,7 +695,14 @@ fn forget_shown(execute: &str, text: &str, result: Option<&str>, calls: usize) -
         return run_code(execute, "async () => await memory.show()");
     };
     if calls >= 2 {
-        let failed = r.contains("\"isError\":true") || !r.contains("\"forgotten\":true");
+        let parsed = embedded(r);
+        let is = |key: &str| {
+            parsed
+                .as_ref()
+                .and_then(|v| find_key(v, key, 6))
+                .is_some_and(|v| v == Value::Bool(true))
+        };
+        let failed = is("isError") || !is("forgotten");
         return say(if failed {
             "I couldn't forget that."
         } else {
@@ -2040,12 +2082,29 @@ mod tests {
         // In parts, as a runtime sends it: the same.
         let parts = json!([{"type": "text", "text": shown.as_str().unwrap()}]);
         assert!(code(&ask(text, &[parts])).unwrap().contains(dentist));
+        // As a runtime may stringify the MCP content parts, and with the
+        // whole result nested in a string once more: the same.
+        let stringified = json!([{"type": "text", "text": shown.as_str().unwrap()}]).to_string();
+        assert!(
+            code(&ask(text, &[json!(stringified)]))
+                .unwrap()
+                .contains(dentist)
+        );
+        let twice = json!({"result": shown.as_str().unwrap()}).to_string();
+        assert!(code(&ask(text, &[json!(twice)])).unwrap().contains(dentist));
         // Nothing named: the first the card shows.
         let any = "[agent:forget-shown] forget it";
         assert!(
             code(&ask(any, std::slice::from_ref(&shown)))
                 .unwrap()
                 .contains(milk)
+        );
+        let done_parts =
+            json!([{"type": "text", "text": r#"{"status":"completed","result":{"forgotten":true}}"#}])
+                .to_string();
+        assert_eq!(
+            ask(text, &[shown.clone(), json!(done_parts)])["content"],
+            "Done, I've forgotten that."
         );
         let done = json!(r#"{"status":"completed","result":{"forgotten":true}}"#);
         assert_eq!(
