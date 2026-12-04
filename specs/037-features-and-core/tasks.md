@@ -92,12 +92,10 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
 [x] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
 [x] T027 the test features (`testgate`, `testcred`).
 
-- [ ] T028 Delete what is left of `connectors/`, `pages/`, `calls.rs`,
-  `relay.rs`'s feature code and the `Gateway` struct's feature fields.
-  The old modules no longer build: they live in `reference/old-gateway/`
-  (with the old `lib.rs`, `main.rs`, card gallery and browser test), as
-  a reference while porting. Delete each feature's part there as it is
-  ported, and the folder with the last one.
+- [x] T028 Delete what is left of `connectors/`, `pages/`, `calls.rs`,
+  `relay.rs`'s feature code and the `Gateway` struct's feature fields;
+  what nothing new replaces is ported or recorded in
+  `ledger/checks.md`.
 
 ## Phase 6: Outside the gateway
 

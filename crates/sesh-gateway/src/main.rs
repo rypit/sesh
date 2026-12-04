@@ -52,6 +52,7 @@
 
 use sesh_core::GatewaySettings;
 use sesh_gateway::core::agents::{self, Surface};
+use sesh_gateway::core::alerts::Alerts;
 use sesh_gateway::core::audit::Audit;
 use sesh_gateway::core::data::Pool;
 use sesh_gateway::core::declare::{check_addresses, check_settings, schema_json};
@@ -232,7 +233,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let notifier = Arc::new(Limited::new(
         pool.clone(),
-        publish,
+        publish.clone(),
         directory.clone(),
         clock.clone(),
         s.time_zone.clone(),
@@ -245,10 +246,17 @@ async fn main() -> anyhow::Result<()> {
     // Open WebUI as each person: their chats, where results are posted,
     // and their own files.
     let webui = Arc::new(Webui::new(&s.schedules.webui_url, keys.clone()));
+    // The operator's refusal alert, on their own topic.
+    let alerts = Arc::new(Alerts::new(
+        s.audit.alert_refusals,
+        s.audit.alert_window_minutes,
+        &s.audit.operator_topic,
+        publish.clone(),
+    ));
     let kernel = Arc::new(
         Kernel::new(
             pool,
-            Audit::new(Pool::new(url, 4)),
+            Audit::new(Pool::new(url, 4)).with_alerts(alerts),
             directory,
             registry(),
             Arc::new(NotifyAsks::new(notifier.clone())),

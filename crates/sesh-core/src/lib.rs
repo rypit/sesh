@@ -1264,20 +1264,18 @@ impl Default for IdentitySettings {
     }
 }
 
-/// The browser's settings (specs/010).
+/// The gateway's sessions and its chat port (specs/010, specs/037): a
+/// session's container (the browser's) and its live view. The browser
+/// feature's own settings (how much a read returns, how long a page may
+/// take) are its declared `[features.browser]` settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct BrowserSettings {
-    /// Agents with a browser: each gets an egress proxy listener on the
+    /// Agents with a browser: each gets an egress port listener on the
     /// gateway's alias on its `browser-<agent>` network.
     pub agents: Vec<String>,
-    /// The browser's host (`{agent}` is replaced) and CDP port.
-    pub host: String,
-    pub cdp_port: u16,
     /// The gateway's alias on an agent's browser network.
     pub gateway_alias: String,
-    pub read_max_bytes: usize,
-    pub read_timeout_secs: u64,
     /// How long the agent's calls wait while a person is in control.
     pub wait_secs: u64,
     pub takeover_max_secs: u64,
@@ -1296,11 +1294,7 @@ impl Default for BrowserSettings {
     fn default() -> Self {
         BrowserSettings {
             agents: vec![],
-            host: "browser-{agent}".into(),
-            cdp_port: 9222,
             gateway_alias: "gateway-browser-{agent}".into(),
-            read_max_bytes: 51_200,
-            read_timeout_secs: 20,
             wait_secs: 60,
             takeover_max_secs: 900,
             live_ttl_secs: 1800,

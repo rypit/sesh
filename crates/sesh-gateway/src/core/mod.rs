@@ -8,6 +8,7 @@
 //! is `specs/037-features-and-core/contracts/core.md`.
 
 pub mod agents;
+pub mod alerts;
 pub mod asks;
 pub mod audit;
 pub mod cards;

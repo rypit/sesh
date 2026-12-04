@@ -121,6 +121,8 @@ pub struct Unavailable;
 #[derive(Clone)]
 pub struct Audit {
     pool: Pool,
+    /// The operator's refusal alert, which counts as rows are written.
+    alerts: Option<std::sync::Arc<super::alerts::Alerts>>,
 }
 
 const INSERT: &str = "INSERT INTO audit (actor, agent, owner, run, feature, action, args_summary, outcome, reason, call_id) \
@@ -129,7 +131,14 @@ const INSERT: &str = "INSERT INTO audit (actor, agent, owner, run, feature, acti
 impl Audit {
     /// A writer on `pool`, which no action's transaction uses.
     pub fn new(pool: Pool) -> Audit {
-        Audit { pool }
+        Audit { pool, alerts: None }
+    }
+
+    /// This writer, counting each refusal of a real agent toward the
+    /// operator's alert (`core/alerts.rs`).
+    pub fn with_alerts(mut self, a: std::sync::Arc<super::alerts::Alerts>) -> Audit {
+        self.alerts = Some(a);
+        self
     }
 
     /// Writes one row; a closed connection is tried once more.
@@ -158,7 +167,14 @@ impl Audit {
             }
             .await;
             match r {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    if let (Some(a), Outcome::Refused, Who::Agent(name)) =
+                        (&self.alerts, e.outcome, &e.who)
+                    {
+                        a.refused(name);
+                    }
+                    return Ok(());
+                }
                 Err(err) if attempt == 0 && err.kind() == super::data::ErrorKind::Connect => {
                     continue;
                 }

@@ -338,7 +338,7 @@ Lines of these areas no test above checks yet, and why:
   feature (T024); an ask rings through quiet hours meanwhile.
 - L-APR-039 (an approval card's own lifetime once found expired) and
   L-APR-038's Open WebUI account binding: not built.
-- L-AUD-034 (the operator's alert on refusals): not ported.
+- L-AUD-034 (the operator's alert on refusals): ported with T028.
 - L-EGR-007, L-EGR-008's and L-EGR-009's network halves: stack (T033).
 
 | L-EGR-052 | `wiki/tests.rs::an_article_path_cannot_leave_the_librarys_content`; `handles.rs::a_service_at_one_address_is_reached_there_by_path_with_its_query_encoded` (the core's half: no dot segment, literal or encoded, query, fragment or backslash leaves a service's address) |
@@ -374,8 +374,7 @@ Lines of these areas no test above checks yet, and why:
 ## Left by T022 (docs)
 
 - L-OPS-013's Paperless half: as news' (an install-wide command is not
-  built). `reference/old-gateway/src/pages/admin.rs` keeps the old
-  route as its reference.
+  built).
 - L-OPS-047's `paperless` check: retired; T031.
 - L-IDX-023, L-OPS-021, L-OPS-042, L-UNT-002, and Paperless's own
   per-user scoping (open question 7): stack (T033). `docs_stack`
@@ -738,3 +737,38 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
   ported `testgate` and `testcred` as they were (`testgate.act` with a
   `note`); the eval's gateway now names the test upstream as
   `[outside] test-upstream` (`Upstreams` is gone from `sesh-core`).
+
+## The old gateway, deleted (T028)
+
+What the gateway was before specs/037 is gone from the repository. Each
+part of it is replaced by the core or a feature (the kernel and runs for
+the call path, `calls.rs` and the old `relay.rs`; the card model, the
+core's cards and the card routes for `pages/` and `approvals/`; the
+index, file references, the seams, the ports and the supervisor for
+`index/`, `refs.rs`, `secrets.rs`, `model.rs`, `webui_chats.rs`,
+`executor.rs`, `listen.rs` and `main.rs`'s jobs; each feature's folder
+for its connector), except these, each checked against the ledger:
+
+| Ledger id | Test |
+| --- | --- |
+| L-AUD-034 | `crates/sesh-gateway/src/core/alerts.rs::tests::one_push_per_agent_per_window_at_the_threshold`; `alerts.rs::tests::only_a_real_agents_refusals_count_and_the_operator_alone_is_told` (ported: the core's audit writer counts each refusal of a real agent and pushes once a window to the operator's own topic) |
+| L-CNT-008 | `crates/sesh-gateway/src/core/alerts.rs::tests::the_push_names_the_agent_and_the_count_only` |
+
+Not ported, and why:
+
+- `sesh policy`'s routes (`/admin/policy`, `/admin/policy/revoke`): the
+  rules are the kernel's (`Kernel::make_rule`, `revoke_rule`, `rules`;
+  L-APR-046, L-APR-049 are checked there); the operator's surface for
+  them is the CLI's, rebuilt with T031 (open question 12: declared as
+  the core's commands). Until then `sesh policy` gets 404.
+- The operator's one-time form for an install's key (`/admin/forms`,
+  `/form/<id>`) and the list of declared credentials
+  (`/admin/credentials`): a person's login is typed on the core's
+  credential card (L-SEC-014), and no card sets an install's key
+  (L-SEC-042). An install's key is given by `sesh up`
+  (`SESH_CREDENTIAL_<FEATURE>__<NAME>`) or stored by the operator in the
+  secret store. L-SEC-016 (`sesh credential request` and `list`) and
+  L-OPS-047's `credentials` check wait for T031; the stack's steps that
+  set `testcred`'s `TOKEN` through that form, for T033.
+- `/admin/version` (the doctor's `versions` check, L-OPS-047): T031;
+  the gateway image answers `sesh-gateway --version`.
