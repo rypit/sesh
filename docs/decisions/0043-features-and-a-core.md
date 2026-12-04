@@ -174,8 +174,11 @@ terms below are used as defined there.
     reads.
 14. **Search and geo become four features,** each with its own seam and
     tools named after it: web search, Wikipedia (Kiwix), weather and
-    places. Proposed names, still open: `web`, `wiki`, `weather`,
-    `places`.
+    places. Their names are `web`, `wiki`, `weather` and `places`.
+    They are four independent features that happen to share a pattern
+    (a feature that reaches one outside service). Nothing groups them:
+    no shared name, no "search" interface over them, no common module
+    beyond what the core gives every feature.
 15. **Mail and calendar, when they return** (ADR 0042), are features of
     this shape.
 16. **"Feature NNN" becomes "spec NNN"** in `AGENTS.md` and the
@@ -250,6 +253,17 @@ terms below are used as defined there.
 26. **Everything of a feature carries its name.** Its fake, its eval
     task and its command are named for the feature: `sesh feeds`, not
     `sesh feed`; `sesh library`, not `sesh search`.
+
+27. **Feeds are `news`.** The feature, its tools and its command are
+    named `news` (`news.latest`, `sesh news`), not `feeds`.
+28. **`sesh doctor` checks pinned minimum versions** of the
+    security-relevant components and refuses below them, as the
+    constitution has promised without a check.
+29. **Nothing of Google is carried into the new code.** The recipient
+    scope of standing rules, the address-list fields and the samples
+    that say `mail.send` existed for mail; they are not rebuilt. They
+    return, if at all, with a mail feature. The living documents no
+    longer mention Google; earlier specs and ADRs stay as history.
 
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.

@@ -1,5 +1,24 @@
 <!--
 Sync Impact Report
+- Version: 2.2.0 → 2.3.0 (MINOR: a principle's exception is removed and
+  another principle's wording is made exact; nothing is weakened).
+- Modified: III. Agents never see secrets. "Never through an agent or a
+  chat" becomes "never through an agent or a model": since ADR 0039 a
+  person may type a site login into a card the gateway shows in the
+  chat. The card is the gateway's own page, the face of a one-time
+  form; the value passes through no agent, no model and no chat
+  message. VII. Local-first. Google's APIs are no longer a named
+  exception: sesh reaches no Google service (specs/036, ADR 0042).
+- Modified: Additional Constraints, pinned minimum versions: the list
+  and `sesh doctor`'s check are to be built (specs/037); until then
+  the constraint has no check.
+- Added or removed sections: none. Templates: no change.
+- Checks: the credential card's tests (the value is stored once and
+  echoed nowhere); the component map's rule that nothing reaches an
+  undeclared outside service.
+- Follow-up: `sesh doctor`'s minimum-versions check (specs/037).
+
+Previous amendment
 - Version: 2.1.0 → 2.2.0 (MINOR: a technology constraint is replaced,
   following an accepted ADR; no principle changes).
 - Modified: Technology constraints, Languages. The agent runtime is the
@@ -112,7 +131,7 @@ Credentials (OAuth tokens, API keys, site logins) live in the secret
 store and are used by the gateway alone, in memory, never logged or
 returned. Logins are filled into the browser by the gateway, never typed
 by the model. New credentials reach the secret store through a one-time
-form the person fills, never through an agent or a chat.
+form the person fills, never through an agent or a model.
 
 *Rationale*: a secret the agent can read is a secret it can leak.
 
@@ -152,8 +171,8 @@ waiting; promoting them must be a human decision.
 ### VII. Local-first
 
 All inference and household data stay on the home server. Exceptions are
-named and minimal: Google APIs via OAuth, search engines and feed
-publishers, reached only through the search and feed services, and
+named and minimal: search engines and feed publishers, reached only
+through the search and feed services, weather and map services, and
 content-free push wake-ups. No outbound telemetry
 from sesh's own code.
 
@@ -253,4 +272,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.2.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-30
+**Version**: 2.3.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-04

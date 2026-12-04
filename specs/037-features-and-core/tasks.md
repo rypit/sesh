@@ -86,7 +86,7 @@ description: "Task list for spec 037: features and a core"
 ## Phase 5: The other features
 
 One at a time, each with its feature-tier tests and its old code
-deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `feeds` ·
+deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `news` (was `feeds`) ·
 [ ] T022 `docs` · [ ] T023 `browser` (the first session) ·
 [ ] T024 `schedule` · [ ] T025 `goal` (was `task`) ·
 [ ] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
@@ -124,5 +124,14 @@ deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `feeds` ·
 - [ ] T036 `spec.md`, `plan.md`, `AGENTS.md`, the `create-card` skill
   (now "create a feature"), `docs/architecture/solutions-architecture.md`
   and the diagram, redrawn as a trust-zone view and a gateway view.
+- [ ] T038 `sesh doctor`'s minimum-versions check (d28): the list of
+  pinned minimums and a refusal below them.
+- [ ] T039 Nothing of Google is left (d29): no recipient scope, no
+  address-list field kind, no `mail.send` sample; `AGENTS.md`,
+  `README.md` and the architecture document don't mention Google.
+  Open WebUI's own switches and the icon font's source keep their
+  upstream names.
+- [ ] T040 Follow-up, not in this change: an eval task that files a
+  document by reference.
 - [ ] T037 The ledger: every line names its test. `make check`, the
   stack tier and the eval pass. Open the pull request.
