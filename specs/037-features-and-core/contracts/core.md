@@ -334,7 +334,12 @@ pub enum Effect {
 - **An ask** is delivered as a card and a notification. The call holds
   briefly; unanswered, the result says the person is being asked and
   the run ends `Waiting`. Answered later with yes, the core runs the
-  stored call and starts a run `StartedBy::Answer` to carry on (d19).
+  stored call and starts one follow-up run `StartedBy::Answer`, begun
+  by what began the first and told what that run did from its record:
+  a chat's posts in that chat; a goal's is its next run; a schedule's
+  finishes that run's work, unless a later run of the same schedule
+  has started since, in which case nothing starts and the next run is
+  told the outcome. A declined or expired ask starts nothing (d19).
 - **A notice** is a line the core adds to an agent's next result: an
   ask's outcome, or that the person took over a session and gave it
   back. Never what they did.
