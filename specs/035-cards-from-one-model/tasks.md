@@ -59,7 +59,7 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - [x] T014 [P] [US1] Tests first, then `gw/browser/mod.rs` `logins`: `sites` as validated host names only (data-model.md Summary `browser.logins`); a test that no login, username or password shape ever appears.
 - [x] T015 [US1] Tool descriptions of the three methods in their connectors end "…and the card speaks for itself."; `every_method_declares_its_effect` unchanged (still reads).
 - [x] T016 [US1] The stub in `crates/sesh-stub-llm/src/main.rs`: `[agent:show-memories]` and the others still reply "There you are."; a new step `[agent:forget-shown]` forgets an item by the id from the previous show's summary with no lookup call (SC-001); `no_step_ever_pastes_a_tool_result` covers the summaries.
-- [ ] T017 [US1] (written and compiled; runs in CI) `crates/sesh-cli/tests/stack/memory.rs` and `schedule.rs`: the show call's result carries the summary; `[agent:forget-shown]` forgets the right memory in one call. Run `memory_stack`, `schedule_stack`, `browser_stack` one at a time.
+- [x] T017 [US1] `crates/sesh-cli/tests/stack/memory.rs` and `schedule.rs`: the show call's result carries the summary; `[agent:forget-shown]` forgets the right memory in one call. Run `memory_stack`, `schedule_stack`, `browser_stack` one at a time.
 
 **Checkpoint**: US1 works on today's cards.
 
