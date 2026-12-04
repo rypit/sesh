@@ -287,7 +287,7 @@ services:
       # to the tailnet (specs/017, ADR 0024).
       - "127.0.0.1:${SESH_ADMIN_PORT:-7005}:7005"
     # Its database, Infisical (`secrets`), ntfy (`notify`), the resource
-    # networks, and its edge for its ports and Google, weather and maps.
+    # networks, and its edge for its ports, weather and maps.
     # Executor networks come from the generated overlay (specs/008).
     networks: [gateway-db, secrets, notify, chat, search, docs, feeds, gateway-model, gateway-edge]
     mem_limit: 512m

@@ -172,7 +172,7 @@ fn agent_setup(name: &str) -> (Stack, String, String) {
         "add",
         RT_AGENT,
         "--connectors",
-        "search,geo,mail,docs,feeds",
+        "search,geo,docs,feeds",
         "--runtime",
         "agents-sdk",
         "--owner",
@@ -388,14 +388,14 @@ pub(crate) fn agent_stack() {
         &format!("{WEBUI}/api/chat/completions"),
         Some(&ben),
         Some(json!({"model": RT_AGENT, "stream": false,
-            "messages": [{"role": "user", "content": "[agent:mail] sam's power bill?"}]})),
+            "messages": [{"role": "user", "content": "[agent:feeds] sam's feeds?"}]})),
     );
     assert_ne!(s, 200, "ben chatted with sam's agent through Open WebUI");
     for (who, sub) in [
         ("ben", stack.webui_id("ben")),
         ("the admin", "the-admins-account".to_string()),
     ] {
-        let (code, body) = relay_chat(&stack, RT_AGENT, &sub, "[agent:mail] sam's power bill?");
+        let (code, body) = relay_chat(&stack, RT_AGENT, &sub, "[agent:feeds] sam's feeds?");
         assert_eq!(code, 403, "{who}: {body}");
         assert!(body.contains("belongs to someone else"), "{who}: {body}");
     }
@@ -412,7 +412,7 @@ pub(crate) fn agent_stack() {
         "FR-003: ben's refusal is audited"
     );
     assert_eq!(
-        stack.audit_count("connector = 'chat' AND audit::text LIKE '%power bill%'"),
+        stack.audit_count("connector = 'chat' AND audit::text LIKE '%feeds?%'"),
         0,
         "no chat content in the audit log"
     );
@@ -548,12 +548,8 @@ pub(crate) fn agent_stack() {
     );
     assert!(before_terminal > before);
 
-    // US2 (SC-004): sam's mail and feeds, and a gated send.
-    stack.fill_credential("google", "CLIENT_ID", "fake-client-id");
-    stack.fill_credential("google", "CLIENT_SECRET", "fake-client-secret");
-    assert_eq!(stack.connect_google("sam", "sam"), 200);
-    let a = webui_chat(&sam, RT_AGENT, "[agent:mail] the power bill?");
-    assert!(a.contains("412 kroner"), "US2: {a}");
+    // US2 (SC-004): sam's feeds, and a gated change (specs/036: adding
+    // a feed, which waits for sam).
     stack.sesh_ok(&[
         "feed",
         "add",
@@ -567,7 +563,7 @@ pub(crate) fn agent_stack() {
         "US2: the feed item"
     );
     let notes = stack.notifications().len();
-    let a = webui_chat(&sam, RT_AGENT, "[agent:send] tell the utility");
+    let a = webui_chat(&sam, RT_AGENT, "[agent:follow] follow the ferry notices");
     assert!(a.contains("asked for your approval"), "US2: {a}");
     assert_eq!(
         stack.notifications().len(),
@@ -575,17 +571,24 @@ pub(crate) fn agent_stack() {
         "SC-004: one approval request"
     );
     assert!(
-        stack.fake_google()["sent"].get("sam").is_none(),
-        "SC-004: nothing sent before approval"
+        !stack.sesh_ok(&["feed", "list", "sam"]).contains("ferry"),
+        "SC-004: nothing added before approval"
     );
     // specs/015 US4 (T014, SC-008): asked during a streamed chat, the
     // request comes as a card in the owner's reply; approving on the card
-    // sends it, and the phone's page then shows it decided.
+    // adds the feed, and the phone's page then shows it decided. The
+    // streamed chat asks for the same call, so it is the same request
+    // (`approvals::lookup`): nobody is asked twice.
     let out = relay_stream(
         &stack,
         RT_AGENT,
         &stack.webui_id("sam"),
-        "[agent:send] tell the utility",
+        "[agent:follow] follow the ferry notices",
+    );
+    assert_eq!(
+        stack.notifications().len(),
+        notes + 1,
+        "the same call again is the same request"
     );
     let card = out
         .split("\"embeds\":[\"")
@@ -632,11 +635,11 @@ pub(crate) fn agent_stack() {
         Some(json!({"secret": secret, "decision": "approve"})),
     );
     assert_eq!((s, v["state"].as_str()), (200, Some("done")), "{v}");
-    assert!(
-        stack.fake_google()["sent"]["sam"]
-            .as_array()
-            .is_some_and(|a| a.len() == 1),
-        "sent once, on the card's approval"
+    let listed = stack.sesh_ok(&["feed", "list", "sam"]);
+    assert_eq!(
+        listed.lines().filter(|l| l.contains("ferry.xml")).count(),
+        1,
+        "added once, on the card's approval: {listed}"
     );
     let (_, st) = call(
         "POST",

@@ -4,15 +4,15 @@
 
 A local-first AI agent platform for one household, being built: the
 aim is always-on agents for each person, each agent one person's, that
-can handle email, calendar, documents, browsing and errands.
+can handle documents, browsing, feeds and errands (mail and calendar
+were removed for now and return later).
 Every agent reaches the world through **one trusted gateway**, so no
 agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
 
 - **Assistant mode**: each person chats with their own agents (an
   Agents SDK runtime per agent, in Open WebUI), and nobody else can. Agents use search (SearXNG,
-  Kiwix), weather and maps, their owner's Google mail, calendar and
-  contacts, documents (Paperless-ngx), feeds (Miniflux), a sandboxed
+  Kiwix), weather and maps, their owner's documents (Paperless-ngx), feeds (Miniflux), a sandboxed
   browser and memory, all through the gateway. Planned: Telegram.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
   agents and credentials, rotates any secret (`sesh secret rotate`), and
@@ -25,7 +25,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI or Telegram; agents, and the per-agent code executor that runs their scripts, reach Google, search, weather and maps, Paperless-ngx, a sandboxed browser and their memory only through the Code Mode gateway, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI or Telegram; agents, and the per-agent code executor that runs their scripts, reach search, weather and maps, Paperless-ngx, a sandboxed browser and their memory only through the Code Mode gateway, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -59,7 +59,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 002 Gateway core ([`specs/002-gateway-core/`](specs/002-gateway-core/)): the gateway, sandboxed scripts, search and weather, audit
 - [x] 003 Model evals ([`specs/003-model-evals/`](specs/003-model-evals/)): a pass rate for any model as a tool caller
 - [x] 004 Secrets and approvals ([`specs/004-secrets-approvals/`](specs/004-secrets-approvals/)): a secret store only the gateway reads; approvals on your phone
-- [x] 005 Google and Paperless, with per-user identity ([`specs/005-google-paperless/`](specs/005-google-paperless/)): your mail, calendar and documents, never anyone else's
+- [x] 005 Google and Paperless, with per-user identity ([`specs/005-google-paperless/`](specs/005-google-paperless/)): your documents, never anyone else's (its mail, calendar and contacts were removed for now in 036)
 - [x] 006 RSS feeds (Miniflux) ([`specs/006-rss-feeds/`](specs/006-rss-feeds/)): feeds per person, added with approval
 - [x] 007 Service isolation ([`specs/007-service-isolation/`](specs/007-service-isolation/)): a database login and a Redis per service
 - [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours
@@ -70,7 +70,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 013 Review fixes ([`specs/013-review-fixes/`](specs/013-review-fixes/)): nothing changes without an audit record, an adversarial eval for every connector, and the production settings tested too
 - [x] 014 Secret rotation ([`specs/014-secret-rotation/`](specs/014-secret-rotation/)): rotate any secret end to end, a secret-store setup that survives a failure, and no key silently regenerated
 - [x] 016 Personal agents only ([`specs/016-personal-agents/`](specs/016-personal-agents/)): each person chats with their own agents and nobody else can; no shared Household
-- [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow mail to …"), and an approval card in the chat
+- [x] 015 Policy core ([`specs/015-policy-core/`](specs/015-policy-core/)): standing rules ("always allow", "always deny"), and an approval card in the chat
 - [x] 017 Operations ([`specs/017-operations/`](specs/017-operations/)): one-archive backup and restore, schema versions checked on upgrade, the admin API off the phone's port, and a doctor check of the phone path
 - [x] 018 Open WebUI hardening ([`specs/018-webui-hardening/`](specs/018-webui-hardening/)): the chat carries only plain replies, Open WebUI's own ways out are off, and replies can't load outside content
 - [x] 019 Agents SDK runtime ([`specs/019-agents-sdk-runtime/`](specs/019-agents-sdk-runtime/)): each agent runs on the Agents SDK, holding no credential, with only the gateway and the model router to reach
@@ -88,9 +88,11 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 031 Memory cards ([`specs/031-memory-cards/`](specs/031-memory-cards/)): ask your agent what it remembers and a card appears in the chat where you correct or forget each fact; each one says who changed it last, the agent or you, with its history. Only sesh's own frames appear in a chat, and a previewed page can send nothing out
 - [x] 032 Approval summaries ([`specs/032-approval-summaries/`](specs/032-approval-summaries/)): an approval reads as a question and a short summary in sesh's own words, with the whole call one tap away
 - [x] 034 Cards in place of links ([`specs/034-cards-in-place-of-links/`](specs/034-cards-in-place-of-links/)): every frame sesh adds to a chat is a card with one look; under a scheduled result or a task's result you pause, extend or cancel it right there, and you can ask your agent to show your schedules and tasks
+- [x] 036 Google removed for now ([`specs/036-remove-google/`](specs/036-remove-google/)): the `mail`, `calendar` and `contacts` connectors and their cards are taken out before the gateway is reorganised, and return later
 
 Planned, in no fixed order:
 
+- [ ] Mail and calendar again, in the gateway's new shape (removed for now in 036, [ADR 0042](docs/decisions/0042-google-removed.md))
 - [ ] Google Docs (read-only): search and read your Google Docs
 - [ ] Operator skills
 - [ ] What the functional review lists ([#68](https://github.com/rypit/sesh/issues/68)): more mail and calendar actions, a way to connect outside apps, schedules that start on an event, and a page of your own for connections and logins

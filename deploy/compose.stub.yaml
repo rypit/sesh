@@ -10,7 +10,7 @@ services:
       STUB_SCRIPT: ${STUB_SCRIPT:-}
       # The hash of the credential the test connector should present (specs/004).
       STUB_TESTCRED_SHA256: ${STUB_TESTCRED_SHA256:-}
-    # `stub` for LiteLLM (the model) and the gateway (fake Google, search,
+    # `stub` for LiteLLM (the model) and the gateway (fake search,
     # weather, maps, and the fake web sites the browser reaches through the
     # gateway's egress proxy: specs/010); `feeds-egress` for Miniflux (the
     # fake publisher), so stub mode needs no internet (specs/006, specs/008).

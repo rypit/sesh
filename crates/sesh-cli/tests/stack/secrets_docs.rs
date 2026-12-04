@@ -471,8 +471,7 @@ impl Stack {
             .to_string()
     }
 
-    /// What fake Google recorded (sent mail, drafts, events), read from
-    /// inside the gateway's container: the stub has no host port.
+    /// Fills a credential through its one-time form, as a person would.
     pub(crate) fn fill_credential(&self, connector: &str, name: &str, value: &str) {
         let printed = self.sesh_ok(&["credential", "request", connector, name]);
         let link = printed
@@ -591,7 +590,11 @@ pub(crate) fn docs_stack() {
     );
     let (_, checks) = stack.doctor();
     assert!(
-        !checks.as_array().unwrap().iter().any(|c| c["id"] == "google"),
+        !checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "google"),
         "specs/036: the doctor has no google check: {checks}"
     );
     let (s, _) = call(

@@ -306,7 +306,7 @@ jobs:
           - agent_lifecycle_stack
           - foundation_rotation_stack
           - secrets_stack
-          - google_docs_stack
+          - docs_stack
           - ops_stack
           - schedule_stack
           - task_stack

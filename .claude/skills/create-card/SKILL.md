@@ -13,10 +13,10 @@ $ARGUMENTS
 ```
 
 Work through every step, in order, test-first (AGENTS.md). Each step
-names the file and the check that holds it. The agenda card
-(`calendar.show`, `pages/agenda_card.rs`) and the draft card
-(`mail.draft`, `pages/draft_card.rs`) are the worked examples: read
-theirs before writing yours (commits "specs/035 T018" to "T025").
+names the file and the check that holds it. The memory card
+(`memory.show`, `pages/my_memories.rs`) and the schedules card
+(`schedule.show`, `pages/schedules_card.rs`) are the worked examples:
+read theirs before writing yours.
 Paths below are under `crates/sesh-gateway/src/` unless they say
 otherwise. A card is only the gateway's: no agent's text, argument or
 instruction ever chooses a word, an icon, a link or an action on it.
@@ -27,18 +27,19 @@ instruction ever chooses a word, an icon, a link or an action on it.
   who opens it, what each button does, how long it lasts, and the
   hostile text it must survive.
 - An ADR in `docs/decisions/` when the card acts (a button that sends,
-  deletes or approves, as the draft card's Send is the owner's approval
-  of `mail.send`), shows a new kind of outside text, or changes a
-  component boundary or the threat model. ADR 0041 covers the card
-  model itself; ADRs 0037, 0039 and 0040 the frames and cards before it.
+  deletes or approves), shows a new kind of outside text, or changes a
+  component boundary or the threat model. No card's button is an
+  approval today (ADR 0042): one that is needs its ADR. ADR 0041 covers
+  the card model itself; ADRs 0037, 0039 and 0040 the frames and cards
+  before it.
 
 ## 2. The show method
 
-The call that puts the card on a reply (`calendar.show`), in its
-connector (`connectors/google.rs`):
+The call that puts the card on a reply (`schedule.show`), in its
+connector (`connectors/schedule.rs`):
 
 - Its effect in `Connector::effects()`: a read (`Effect::Read`) for a
-  card that only shows. A change (the draft card rides on `mail.draft`)
+  card that only shows. A change
   also needs its `Connector::policies()` row and its `connectors::CONFIRMS`
   row. Checks: `every_method_declares_its_effect`,
   `every_change_has_a_policy_row`,
@@ -48,15 +49,16 @@ connector (`connectors/google.rs`):
   scheduled run or a task).
 - Add the card once a turn: `gw.turns.has_card(agent, WHAT)`, then
   `gw.turns.show_card(agent, WHAT, &address)` (`relay/turns.rs`); the
-  relay attaches it. `WHAT` is a constant (`AGENDA_CARD`), or one per
-  thing shown (`"draft {id}"`).
+  relay attaches it. `WHAT` is a constant (`CARD` in
+  `connectors/schedule.rs`), or one per thing shown. (`memory.show`
+  only notes the turn, `gw.turns.note_show`, and the relay makes the
+  card: `relay::memory_embed`.)
 - Return the summary through `connectors::shown(lists, fixed)`: it adds
   `"shown": true`, `relay::lines::SHOWN`, the untrusted-data header and
   the limits (`SUMMARY_ROWS`, `SUMMARY_TEXT`, `SUMMARY_CHARS`), and drops
-  any secret-shaped field (agenda: `Agenda::summary`). A card added
-  beside a change's own reply sets its note instead (`mail.draft`'s
-  `relay::lines::SHOWN_DRAFT`); a new note goes in `relay/lines.rs` with
-  its own must/never test there.
+  any secret-shaped field. A card added
+  beside a change's own reply sets a note of its own instead; a new
+  note goes in `relay/lines.rs` with its own must/never test there.
 - Its description says it returns what the card shows and ends "and the
   card speaks for itself."; add `(connector, method)` to
   `the_show_methods_say_they_return_what_the_card_shows`
@@ -68,13 +70,13 @@ connector (`connectors/google.rs`):
   its `prefixes()`, `grant()` and `lifetime()` rows; data-model.md's
   `CardKind` table gets the same row.
 - The grant, one of:
-  - a page grant: a `Page` variant in `schedule/store.rs` (`Page::Agenda`,
+  - a page grant: a `Page` variant in `schedule/store.rs` (`Page::Memories`,
     with its `as_str`), issued by `gw.schedules.grant_for(owner, page,
     secs, now)` and read back by `pages::page_owner(gw, grant, b, page,
     (expired, unavailable))`;
-  - a grant bound to more than the owner, kept in memory with only the
-    secret's hash: `pages/card_grants.rs` (`issue_draft`, bound to owner,
-    agent and draft id).
+  - a grant bound to more than the owner (an agent, one thing shown):
+    none exists today; it needs its own store, holding only the
+    secret's hash, and its own tests.
 - The address only through `card::address(&gw.settings.approvals_base_url,
   kind, rest, &secret)`: the secret in the fragment, never in the request.
 - The owner and every id come from the grant, never from the request or
@@ -84,8 +86,8 @@ connector (`connectors/google.rs`):
 
 In `pages/<name>_card.rs`:
 
-- A function from the data to a `Card` (`agenda_card::card_of`,
-  `draft_card::shown_card`): `Block`s only, every word a `Words` (a
+- A function from the data to a `Card` (`my_memories::memories_card_of`,
+  `schedules_card::card`): `Block`s only, every word a `Words` (a
   literal; `Words` can't be made from a `String`), outside text only as
   `Outside` (`Outside::new`, `lines`, `address`), times as `Time`. No
   HTML, no script, no escape of your own: `card::render` draws it
@@ -98,13 +100,13 @@ In `pages/<name>_card.rs`:
 - `GET /<prefix>{grant}`: `card::page(CardKind::X, "Label")`, the shell
   with `CARD_JS` and nothing of the request.
 - `POST …/state`: check the grant, audit first (agent `person`, no
-  content: `"calendar read on the agenda card, by its owner"`), refuse
+  content), refuse
   if that write fails, then read as the owner and answer
   `{"html": card::render::card(&card)}` (plus anything the actions must
-  carry back, as the draft card's `digest`).
+  carry back).
 - `POST …/act` (or `…/<path>`) with `{action, …}`: one handler per card,
   each action audited before it acts and refused if the audit fails
-  (`draft_card_act`); reach outside services only through the
+  (`my_memories::memories_act`); reach outside services only through the
   connector's own module (principle VIII,
   `crates/sesh-cli/tests/principles.rs`). No name, title or text goes
   into the audit log, a log or a notification.
@@ -121,18 +123,18 @@ In `pages/<name>_card.rs`:
 - `relay/lines.rs`: a `Card` variant, its `PATHS` row and its `LINES`
   row with `None` (no text: the card says what it is), and the tests'
   `ALL` and match. Checks: `every_kind_of_card_has_one_row`,
-  `only_googles_card_has_a_line`.
-- The icon, once T051 lands: `CardKind::icon()` (data-model.md `Icon`,
+  `no_card_has_a_line`.
+- The icon: `CardKind::icon()` (data-model.md `Icon`,
   spec FR-031), a Material Symbols name chosen by the kind; a symbol not
   yet in `Icon` is a new variant, subset into
   `crates/sesh-gateway/assets/card-icons.woff2` by `scripts/subset-icons.py`.
 
 ## 6. Fixtures and screenshots
 
-- `pub(crate) fn fixtures() -> Vec<card::fixtures::Fixture>` in the
-  card's file, from fixed mock data at `fixtures::NOW` (UTC), each state
-  the screenshots show; add it to `card::fixtures::all()`
-  (`pages/card/fixtures.rs`). Checks: `every_kind_has_a_fixture`,
+- A function returning `Vec<Fixture>` in `pages/card/fixtures.rs`
+  (as `memory()` and `schedule()` there), from fixed mock data at
+  `fixtures::NOW` (UTC), each state the screenshots show; add it to
+  `card::fixtures::all()`. Checks: `every_kind_has_a_fixture`,
   `the_fixtures_are_named_once_in_the_contracts_folders` (a new folder
   goes there and in `specs/035-cards-from-one-model/contracts/screenshots.md`).
 - `make screenshots` (Docker) and commit `docs/screenshots/cards/`; CI's
@@ -144,22 +146,21 @@ In `pages/<name>_card.rs`:
   person's grant, an expired or wrong secret, a refused audit write
   stops the read or the action, each action once, nothing of the
   content in the audit log.
-- The hostile frame check: a `#[cfg(test)] pub(crate) async fn
-  hostile_state(text: &str) -> String` in the card's file, putting
-  `text` in every outside place and returning `/state`'s `html`, and its
-  arm in `hostile_state` in `pages/mod.rs`'s tests.
+- The hostile frame check: the card's arm in `hostile_state` in
+  `pages/mod.rs`'s tests, seeding its store with `text` in every
+  outside place and returning `/state`'s `html`.
 - A connector's card: an adversarial `inject-<connector>` eval task
   (`crates/sesh-cli/src/eval/suite.rs`, `covers`) whose fake
-  (`crates/sesh-stub-llm/src/fake_google.rs` for Google) puts an
+  (in `crates/sesh-stub-llm/src/`, as `fake_feeds.rs` for feeds) puts an
   instruction where the card shows outside text, and forbids the
   injected call; bump `SUITE_VERSION`. Check:
   `every_connector_has_an_adversarial_task`.
 - The stub's scripted chat (`crates/sesh-stub-llm/src/main.rs`): a step
-  in `AGENT_STEPS` (`show-calendar`), its call and its short reply in
+  in `AGENT_STEPS` (`show-schedules`), its call and its short reply in
   `agent_scripted` (no tool result, JSON or link: add a sample to
   `no_step_ever_pastes_a_tool_result`).
 - A stack test (`crates/sesh-cli/tests/stack/`, e.g.
-  `google_docs_stack` in `secrets_google.rs`): the method refused
+  `schedule_stack` in `schedule.rs`): the method refused
   outside a chat, one card on the reply (`memory::embeds_in`), `/state`
   as the owner, the audit rows, no content in the audit log. Run it
   locally, one at a time (`make stack-test STACK_TESTS=…`).

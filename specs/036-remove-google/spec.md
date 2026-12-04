@@ -91,6 +91,12 @@ behaviour; the gateway's reorganisation.
 
 - **SC-001**: `make check` passes, with the guard of FR-009 in it.
 - **SC-002**: every stack test passes in CI.
-- **SC-003**: no file outside `specs/`, `docs/decisions/` and
-  `docs/research/` names Gmail, and none names Google except Open
-  WebUI's own switches, the icon font's source and the guard.
+- **SC-003**: outside `specs/`, `docs/decisions/` and
+  `docs/research/`, nothing describes Google, Gmail, mail, calendar or
+  contacts as part of sesh. What still names them: Open WebUI's own
+  switches, the icon font's source, the guard and the tests that say
+  they are gone, the constitution's permitted exception and the
+  documents' notes that they were removed and are planned to return,
+  and sample data in tests of generic machinery, which may still say
+  `mail.send` or a `gmail.com` address (the `recipient` scope in
+  `policy.rs`, the approval page's sample, host matching).

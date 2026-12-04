@@ -62,6 +62,15 @@ the strict stack. Scripted conversations stay on the stub: a test on the
 tiny chat or vision model asserts only that a well-formed reply came.
 `inference_stack` tests it.
 
+Google is removed for now (feature 036, ADR 0042): there is no `mail`,
+`calendar` or `contacts` connector, no `sesh google`, and no card of
+theirs. Nothing in sesh's code may reach Google: its markers stay in the
+component map of `crates/sesh-cli/tests/principles.rs` with no module
+allowed to hold them. A stored Google grant is left unread in the
+secret store. Tests of generic machinery (the `recipient` scope in
+`policy.rs`, the approval page's sample) keep `mail.send` as sample
+data.
+
 Every secret sesh writes has a row in `SECRETS` (`crates/sesh-cli/src/secrets.rs`; feature 014, ADR 0021): its class, readers and how a new value is applied. The table's tests fail on a missing row. `sesh secret list` shows them, never a value; `sesh secret rotate <NAME>` rotates one; `sesh up` never regenerates a key the stack already uses (it stops, naming the backup in `backups/secrets/`).
 
 The design source is `docs/architecture/solutions-architecture.md`
@@ -95,8 +104,7 @@ user's, so `sesh agent add … --owner <name>` is required, and there is no
 Household (feature 016, ADR 0022). `sesh user link <name> --email <e>`
 links a user to their Open WebUI account; `sesh up` finds it, shows each
 agent only to its owner, and the chat relay forwards a chat only from
-the agent's owner. `sesh google connect <name>` prints a one-time Google
-consent link (feature 005). `sesh memory list|forget
+the agent's owner. `sesh memory list|forget
 <owner>` shows or removes what agents remember (feature 011; `profile`
 and `link` are feature 024's). The gateway derives every
 scope from the calling agent's owner, never from arguments.
@@ -244,35 +252,25 @@ a message's latest `embeds` event, so every event the relay sends
 carries all of the reply's cards so far, in order (`relay::Frames`,
 `replace` from the second card); never send a card in an `embeds`
 event of its own beside `Frames`. The card says what it is: the
-gateway writes no text with it (feature 034 FR-019), except Google's
-consent link, which a card can't open. `relay::lines::LINES` gives every
-kind of card its row, all none but Google's; a new kind of card gets a
-row there, and no line may hold an agent's text, another link or
+gateway writes no text with it (feature 034 FR-019).
+`relay::lines::LINES` gives every kind of card its row, all none
+(`no_card_has_a_line`); a new kind of card gets a
+row there, and no line may hold an agent's text, a link or
 "below". What a call that puts up a card tells the agent
-(`lines::SHOWN` from the show methods, `lines::SHOWN_DRAFT`,
+(`lines::SHOWN` from the show methods,
 `task.start`'s note, `approval_pending`'s `waiting`, a credential
 card's `next`) says the card on its reply tells the person: don't
 describe, list, link to or repeat it; a short reply is enough. What a
 card shows the person, the agent is given too (feature 035, ADR 0041):
-a show method (`memory.show`, `schedule.show`, `browser.logins`,
-`calendar.show`) returns `connectors::shown`'s summary of the card's
+a show method (`memory.show`, `schedule.show`, `browser.logins`)
+returns `connectors::shown`'s summary of the card's
 rows (at most `SUMMARY_ROWS` rows, `SUMMARY_TEXT` characters a text and
 `SUMMARY_CHARS` in all, the rest counted in `left_out`), under
 `mcp::UNTRUSTED_HEADER`, with no secret-, login- or address-shaped
 field; `browser.logins` gives host names only. Cards that ask or act
-keep returning their call's result. `calendar.show({days})` (a read,
-1 to 14 days, only in the owner's chat turn) adds the agenda card
-(`pages/agenda_card.rs`, `/agenda-card/{grant}`, a one-hour page grant;
-its days are held in `pages::CardGrants`). `mail.draft` in the owner's
-chat turn adds the draft card (`pages/draft_card.rs`,
-`/draft-card/{grant}`, an hour, its grant bound to owner, agent and
-draft only in `pages::CardGrants`, so a restart ends it). The draft
-card's Send is the person's approval of `mail.send` for that draft: it
-carries the digest of the draft shown, the gateway re-reads the draft
-and refuses if it changed, writes the approved `mail.send` row (by the
-owner, on the card) before acting, and sends the stored draft once; no
-standing rule is offered, and Discard is audited first. No recipient,
-subject or body goes into the audit log. The stub's scripted chat never
+keep returning their call's result. No card's button is an approval
+(the one that was, the draft card's Send, went with mail: feature 036,
+ADR 0042). The stub's scripted chat never
 pastes a tool result, JSON or a link into a reply (`sentence` in
 `crates/sesh-stub-llm`, `no_step_ever_pastes_a_tool_result`).
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
@@ -375,13 +373,7 @@ answered, so the agent carries on by itself. Whoever ends a card calls
 audited first. A website login is typed in the card
 (`pages/credential_card.rs`, `/credential-card/{id}`), the face of a
 one-time form lasting `credential_card::CARD_SECS`, and stored only by
-`approve::fill`, which audits first and never a value. Google's card
-(`/google-card/{id}`) types and opens nothing: a tab opened from a card
-is sandboxed, so the relay writes the gateway's own "Connect Google"
-line with the consent link into the reply (its row in
-`relay::lines::LINES`) and
-removes every consent link from what an agent is sent
-(`relay::strip_consent_links`). `site_logins` (schema 10, only through
+`approve::fill`, which audits first and never a value. `site_logins` (schema 10, only through
 `browser/logins.rs`) says which sites have a stored login, never a
 login; `browser.logins()` returns the sites' host names and has the
 gateway add the person's "Your logins" card (`pages/logins_card.rs`),

@@ -19,8 +19,8 @@ sesh runs in two modes on the same stack:
   admin CLI. No agent can reach this tooling.
 - **Assistant mode:** always-on agents for each household user, each
   agent one person's (ADR 0022). People reach them through Open WebUI or
-  Telegram, for Muse-style tasks: email, calendar, browsing, documents,
-  errands.
+  Telegram, for Muse-style tasks: browsing, documents, feeds, errands
+  (mail and calendar were removed for now and return later, ADR 0042).
 
 **Goals**
 
@@ -61,7 +61,7 @@ implementation choice conflicts with one, the rule wins.
    gateway.
 6. **Local-first.** All inference and data stay on the home server.
    These exceptions are named:
-   - Google APIs, via OAuth;
+   - Google APIs, via OAuth (permitted, and unused since ADR 0042);
    - search engines, behind SearXNG;
    - the content-free iOS wake-up through ntfy.sh.
 7. **Adopt before build.** Use existing open-source components. Build
@@ -103,12 +103,11 @@ sesh has 20 components across six zones. Three are custom builds (marked
 | Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
-| Gmail + Calendar + Contacts | Resources | Each user's Google data | Google APIs, called by the gateway (ADR 0008) | Gateway connectors | One Google Cloud project, app in production; read-only + compose scopes; send behind approval |
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
 | Weather + maps | Resources | Forecasts, geocoding, places | Open-Meteo, OpenStreetMap | Gateway connector | No keys; home location fixed in the gateway |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
-| Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a mail rule imports a Gmail "To file" label; embeddings on CPU |
+| Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
 | Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; each fact is also an item in the index, where recall finds it; near-duplicates update |
 | Index and search | Resources | Finding anything a person has: facts, and files once specs/028 lands | The gateway's `index` module and `library` connector over two tables (Postgres full-text + pgvector) in its own database (ADR 0034) | Gateway module | One owner per row, set by the gateway; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
@@ -131,7 +130,7 @@ and the audit log.
 - Each agent (each one user's) has one gateway token,
   injected into its container or sandbox at start.
 - The gateway maps each token to an allowlist of connectors and to that
-  user's identities: Infisical project, Google tokens, Paperless user,
+  user's identities: Infisical project, Paperless user,
   memory owner.
 - The model never passes a user or scope. The gateway derives it from
   the token.
@@ -172,12 +171,12 @@ and the audit log.
   site need the person's approval; the agent's call returns "pending"
   and the execution carries on.
 - The gateway stores the exact call with the request. The approval page
-  asks a question the gateway writes for that action ("Send this
-  email?") over a summary of the call's real values, with the buttons
+  asks a question the gateway writes for that action ("Follow this
+  feed?") over a summary of the call's real values, with the buttons
   named for the action. Under it, "Exactly what will be done" shows the
   call in full: each value in its own box, under a label the gateway
-  writes, with each method's key fields first (recipients first for
-  mail), and hidden characters made visible. A hidden character, or an
+  writes, with each method's key fields first (the address first for a
+  feed), and hidden characters made visible. A hidden character, or an
   argument the summary has no place for, opens that view and says so
   above the buttons (ADR 0038). The ntfy notification is
   content-free: it names the agent and the method, with a one-time link
@@ -309,9 +308,7 @@ and the audit log.
   stored it.
 - In a chat turn, a call refused for a missing secret gets a card in
   the reply, added by the gateway and never by the agent: a website
-  login is typed in it; for Google the gateway writes a link to its
-  one-time consent page into the reply, beside a card that says how
-  things stand (a tab opened from a card is sandboxed). The script's
+  login is typed in it. The script's
   reply waits for the card, so the agent carries on once the person
   has answered. A key the install shares stays the operator's. A
   person sees which logins sesh keeps for them, by site name only, on
@@ -340,7 +337,7 @@ and the audit log.
   home network is refused even if Miniflux's own block were off
   (ADR 0026).
 - Every outside reply a connector reads is size-limited (2 MiB by
-  default; 16 MiB for Paperless, 8 MiB for Google, the upload limit for
+  default; 16 MiB for Paperless, the upload limit for
   a file), through one module, `limits.rs`. A reply over its limit is
   refused and audited, never cut short (ADR 0026).
 - Every connector comes with an adversarial eval task: its fakes serve
@@ -435,7 +432,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 
 | Agent | Who uses it | Accounts it can use | Memory scope | Channels |
 | --- | --- | --- | --- | --- |
-| `<agent>` (any number per user) | Its owner only | The owner's Google, site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner), Telegram bot (later) |
+| `<agent>` (any number per user) | Its owner only | The owner's site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner), Telegram bot (later) |
 
 **Rules**
 
@@ -781,7 +778,7 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   alias there (`gateway-exec-<agent>`), and still refuses every call that
   isn't from the calling agent's own executor (ADR 0017).
 - The approvals listener (`:7002`) is the phone's port: it serves only
-  approval pages, cards, forms, the Google consent and the live view,
+  approval pages, cards, forms and the live view,
   and two files every card loads from its own origin: the operator's
   stylesheet (`/theme.css`) and the icon font (`/card-icons.woff2`).
   Every page it serves for a frame in the chat is a card built from one
@@ -789,8 +786,8 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   A reply's cards stay on its message one under another: each
   `embeds` event the relay adds carries all of them so far, in order,
   because Open WebUI's page shows only the latest event's list.
-  The card says what it is: the gateway writes no text with it, except
-  Google's consent link, which a card can't open, and the agent is
+  The card says what it is: the gateway writes no text with it, and
+  the agent is
   told the card on its reply tells the person, so a short reply is
   enough (specs/034 FR-019, FR-020).
   The admin API (`/admin/*`) is only on the admin listener (`:7005`),
@@ -830,7 +827,6 @@ Everything else is configuration.
 
 | Connector | Methods | Side effects → approval |
 | --- | --- | --- |
-| `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.show({days})`, `calendar.create`, `contacts.search` | send, create; in the owner's chat turn `mail.draft` adds the draft card, whose Send is the person's approval of that draft (ADR 0041) |
 | `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)`, `show()` | none (the owner's own memory) |
 | `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
 | `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.make({filename, …})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
@@ -847,10 +843,10 @@ Everything else is configuration.
 
 - **People add documents directly**, with no agent involved: the
   Paperless web app, a watched folder, phone scanning apps, and a
-  Paperless mail rule that imports attachments from a Gmail "To file"
-  label.
+  Paperless mail rule that imports attachments from a mailbox the
+  person sets up in Paperless.
 - **Agents file documents** with `docs.upload(ref, {tags, title})`.
-  - `ref` is an ID the gateway already holds: a Gmail attachment, a
+  - `ref` is an ID the gateway already holds: a
     browser download, or a file the user sent in Open WebUI or Telegram.
   - The gateway fetches the bytes itself, so file contents never enter
     model context.
@@ -903,16 +899,12 @@ Everything else is configuration.
   label, button, attribute or link. No template library is adopted:
   the escape has to be sesh's own and the renderer is small (ADR 0041).
   - A method that puts up a card of the person's data (`memory.show`,
-    `schedule.show`, `browser.logins`, `calendar.show`) returns a
+    `schedule.show`, `browser.logins`) returns a
     bounded summary of what the card shows, as untrusted data, with no
     secret or login, and a note: use it, but don't repeat it; a short
     reply is enough. Cards that ask or act return their call's result.
-  - The agenda card (`calendar.show`) shows the person's next days. The
-    draft card (`mail.draft` in the owner's chat turn) shows the draft
-    as read from Gmail; its Send carries a digest of what was shown, and
-    the gateway re-reads the draft, refuses if it changed, writes the
-    row an approved `mail.send` writes before acting, and sends it once.
-    No standing rule is offered; Discard is audited first.
+  - No card's button is an approval: the one that was, the draft
+    card's Send, went with mail (ADR 0042).
   - Cards look like Open WebUI and follow its light or dark setting:
     their style reads Open WebUI's theme variables, and the operator's
     `custom.css` is mounted read-only into Open WebUI and into the
@@ -999,9 +991,8 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   - a Telegram bot binding;
   - a skills repository.
 
-  It finishes by sending the user their Google consent link via ntfy.
 - `sesh user remove <name>` revokes the gateway token, the Infisical
-  identity and the Google grants, then archives that user's memory,
+  identity, then archives that user's memory,
   documents and skills. Their Open WebUI chat key is removed with them;
   their schedules pause when their agents are removed, and their tasks,
   page grants and notification settings stay in the gateway's database
@@ -1060,7 +1051,9 @@ is a feature under `specs/`.
        connector;
      - no secret value appears in model context, logs or audit rows
        (grep tests).
-5. **Google and Paperless** (done, specs/005): the `mail`, `calendar` and `contacts` connectors with an OAuth
+5. **Google and Paperless** (done, specs/005; the Google half, the
+   `mail`, `calendar` and `contacts` connectors, was removed for now in
+   specs/036, ADR 0042): the `mail`, `calendar` and `contacts` connectors with an OAuth
    consent page; Paperless; per-user identity on agent records, so each
    agent reaches only its user's accounts and documents.
    - Accept:
@@ -1107,7 +1100,7 @@ is a feature under `specs/`.
    specs/016 any user's agent (ADR 0022); since specs/019 the runtime is
    the Agents SDK (ADR 0027): `sesh agent add … --runtime agents-sdk`.
    - Accept: chatting in Open WebUI, the agent answers a weather and a
-     search question, and uses mail, documents and feeds via the
+     search question, and uses documents and feeds via the
      gateway; attempts to use terminal or file tools fail.
 10. **Browser** (done in specs/010): a hardened Chromium container per agent, driven by the
    gateway (ADR 0013), a persistent profile per agent, downloads and
@@ -1151,7 +1144,8 @@ is a feature under `specs/`.
      - `sesh user add` provisions a test user end to end, and `sesh user
        remove` revokes every credential.
 13. **Google Docs (read-only):** search and read the owner's Google Docs
-   through their existing Google grant, with a read-only scope.
+   through a Google grant, with a read-only scope. It waits for Google's
+   return (ADR 0042).
    - Accept: an agent reads its owner's documents, never another
      user's; nothing can be written.
    - Later extensions (flagged 2026-11-27, not in scope):
