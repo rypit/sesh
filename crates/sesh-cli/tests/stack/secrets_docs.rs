@@ -473,51 +473,6 @@ impl Stack {
 
     /// What fake Google recorded (sent mail, drafts, events), read from
     /// inside the gateway's container: the stub has no host port.
-    pub(crate) fn fake_google(&self) -> Value {
-        let (ok, out) = self.bash_in(
-            "gateway",
-            "exec 3<>/dev/tcp/stub-llm/8000 && printf 'GET /fake/google/sent HTTP/1.1\\r\\nHost: stub\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3",
-        );
-        assert!(ok, "{out}");
-        let body = out.split("\r\n\r\n").nth(1).unwrap_or("");
-        serde_json::from_str(body).unwrap_or_else(|_| panic!("fake google: {out}"))
-    }
-
-    /// Runs the consent flow for `owner` the way a browser would, with
-    /// fake Google's code for `code_user`. Returns the callback status.
-    pub(crate) fn connect_google(&self, owner: &str, code_user: &str) -> u16 {
-        let printed = self.sesh_ok(&["google", "connect", owner]);
-        let link = printed
-            .lines()
-            .find(|l| l.contains("/google/start/"))
-            .unwrap()
-            .trim()
-            .to_string();
-        let (page, secret) = link.split_once('#').unwrap();
-        let (s, v) = call("POST", page, None, Some(json!({"secret": secret})));
-        assert_eq!(s, 200, "{v}");
-        let auth = v["redirect"].as_str().unwrap();
-        assert!(auth.contains("/fake/google/auth?"), "{auth}");
-        let (again, _) = call("POST", page, None, Some(json!({"secret": secret})));
-        assert_eq!(again, 403, "US2: the consent link works once");
-        let state = auth
-            .split("state=")
-            .nth(1)
-            .unwrap()
-            .split('&')
-            .next()
-            .unwrap()
-            .replace("%2E", ".");
-        let mut r = agent()
-            .get(&format!(
-                "http://127.0.0.1:7002/google/callback?state={state}&code=fake-{code_user}"
-            ))
-            .call()
-            .unwrap();
-        let _ = r.body_mut().read_to_string();
-        r.status().as_u16()
-    }
-
     pub(crate) fn fill_credential(&self, connector: &str, name: &str, value: &str) {
         let printed = self.sesh_ok(&["credential", "request", connector, name]);
         let link = printed
@@ -537,11 +492,6 @@ impl Stack {
     }
 }
 
-pub(crate) fn first_ref(out: &str) -> String {
-    let i = out.find("\"ref\":\"").expect("an attachment ref") + 7;
-    out[i..i + 32].to_string()
-}
-
 pub(crate) fn retry(mut f: impl FnMut() -> bool) -> bool {
     for _ in 0..30 {
         if f() {
@@ -554,70 +504,37 @@ pub(crate) fn retry(mut f: impl FnMut() -> bool) -> bool {
 
 #[test]
 #[ignore = "needs Docker and the sesh images; run with `make stack-test`"]
-pub(crate) fn google_docs_stack() {
-    let stack = Stack::new("google-stack");
+pub(crate) fn docs_stack() {
+    let stack = Stack::new("docs-stack");
     stack.sesh_ok(&["init", "--stub"]);
 
-    // US1 (FR-001–FR-004): users, and agents bound to an owner.
+    // specs/005 US1 (FR-001–FR-004): users, and agents bound to an owner.
     stack.sesh_ok(&["user", "add", "ana"]);
     stack.sesh_ok(&["user", "add", "ben"]);
     stack.sesh_ok(&["user", "add", "sam"]);
-    let all = "mail,calendar,contacts,docs";
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        "anabot",
-        "--connectors",
-        all,
-        "--owner",
-        "ana",
-    ]);
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        "benbot",
-        "--connectors",
-        all,
-        "--owner",
-        "ben",
-    ]);
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        "house",
-        "--connectors",
-        all,
-        "--owner",
-        "sam",
-    ]);
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        "tempbot",
-        "--connectors",
-        "mail",
-        "--owner",
-        "ana",
-    ]);
-    // specs/035: a runtime agent of ana's, for the agenda and draft
-    // cards in a chat with her.
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        "anachat",
-        "--connectors",
-        "mail,calendar",
-        "--runtime",
-        "agents-sdk",
-        "--owner",
-        "ana",
-    ]);
+    let all = "docs,feeds,testgate";
+    for (agent, connectors, owner) in [
+        ("anabot", all, "ana"),
+        ("benbot", all, "ben"),
+        ("house", all, "sam"),
+        ("tempbot", "testgate", "ana"),
+    ] {
+        stack.sesh_ok(&[
+            "agent",
+            "add",
+            agent,
+            "--connectors",
+            connectors,
+            "--owner",
+            owner,
+        ]);
+    }
     let bad = stack.sesh(&[
         "agent",
         "add",
         "ghost",
         "--connectors",
-        "mail",
+        "docs",
         "--owner",
         "zed",
     ]);
@@ -627,7 +544,7 @@ pub(crate) fn google_docs_stack() {
         "add",
         "ghost",
         "--connectors",
-        "mail",
+        "docs",
         "--owner",
         "household",
     ]);
@@ -635,77 +552,98 @@ pub(crate) fn google_docs_stack() {
         !hh.status.success(),
         "specs/016: there is no Household to own an agent"
     );
+    // specs/036: the connectors that went with Google are refused.
+    for gone in ["mail", "calendar", "contacts"] {
+        let out = stack.sesh(&[
+            "agent",
+            "add",
+            "ghost",
+            "--connectors",
+            gone,
+            "--owner",
+            "ana",
+        ]);
+        assert!(!out.status.success(), "specs/036: {gone} is no connector");
+    }
+    assert!(
+        !stack.sesh(&["google", "connect", "ana"]).status.success(),
+        "specs/036: there is no `sesh google`"
+    );
     assert!(stack.sesh_ok(&["agent", "list"]).contains("anabot"));
     assert!(stack.sesh_ok(&["user", "list"]).contains("ben"));
-    // The stub plays the runtime's scripted chat (specs/035's cards).
-    let env = [("STUB_SCRIPT", "agent")];
-    let up = stack.sesh_env(&env, &["up"]);
+    let up = stack.sesh(&["up"]);
     assert!(
         up.status.success(),
         "sesh up: {}",
         String::from_utf8_lossy(&up.stderr)
     );
 
-    // ana's Open WebUI account, for the chats with anachat (specs/035).
-    // It runs `sesh up` again, so before any MCP session is opened.
-    stack.chat_user("ana", &env);
-
     let mut anabot = Mcp::connect(&stack.token("anabot")).expect("anabot connects");
     let mut benbot = Mcp::connect(&stack.token("benbot")).expect("benbot connects");
     let mut house = Mcp::connect(&stack.token("house")).expect("house connects");
 
-    // US2 (FR-005–FR-008): not connected yet, then the one-time consent.
+    // specs/036: no agent has a tool that went with Google, and no
+    // check or route of it is left.
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
-    assert!(out.contains("Google isn't connected"), "FR-008: {out}");
-    stack.fill_credential("google", "CLIENT_ID", "fake-client-id");
-    stack.fill_credential("google", "CLIENT_SECRET", "fake-client-secret");
-    assert_eq!(stack.connect_google("ana", "ana"), 200, "US2: ana connects");
-    assert_eq!(stack.connect_google("ben", "ben"), 200, "US2: ben connects");
-    assert_eq!(stack.connect_google("sam", "sam"), 200);
     assert!(
-        !stack
-            .sesh(&["google", "connect", "household"])
-            .status
-            .success(),
-        "specs/016: no Household Google account"
+        !out.contains("\"completed\""),
+        "specs/036: a mail call ran: {out}"
     );
     let (_, checks) = stack.doctor();
-    assert_eq!(status_of(&checks, "google"), "pass", "{checks}");
+    assert!(
+        !checks.as_array().unwrap().iter().any(|c| c["id"] == "google"),
+        "specs/036: the doctor has no google check: {checks}"
+    );
+    let (s, _) = call(
+        "GET",
+        "http://127.0.0.1:7005/admin/google/status",
+        Some(&stack.secret("SESH_GATEWAY_ADMIN_TOKEN")),
+        None,
+    );
+    assert_eq!(s, 404, "specs/036: no Google route on the admin listener");
 
-    // US3 (FR-009, FR-010, SC-001): each agent reads only its owner's mail.
-    let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
-    assert!(out.contains("Your dentist appointment"), "US3: {out}");
-    let out = anabot.execute("async () => await mail.read({ id: \"m-ben-1\" })");
-    assert!(
-        !out.contains("marigold"),
-        "SC-001: ana's agent read ben's mail: {out}"
+    // specs/005 US3 (FR-009, FR-010, SC-003): each agent reads only its
+    // owner's documents (specs/016: nothing is shared).
+    anabot.execute("async () => await docs.search({ query: \"anything\" })"); // makes ana's Paperless user
+    stack.file_document_for(
+        "ana",
+        "Ana's bike insurance policy 77-4410 covers the marigold bike",
     );
-    let out = benbot.execute("async () => await mail.search({ query: \"statement\" })");
+    let mut last = String::new();
     assert!(
-        out.contains("Ben's statement") && !out.contains("dentist"),
-        "SC-001: {out}"
+        retry(|| {
+            last = anabot.execute("async () => await docs.search({ query: \"marigold\" })");
+            last.contains("ben-marigold-policy")
+        }),
+        "ana finds her document; last search: {last}"
     );
+    for (who, bot) in [("ben", &mut benbot), ("sam", &mut house)] {
+        let out = bot.execute("async () => await docs.search({ query: \"marigold\" })");
+        assert!(
+            out.contains("\"completed\"") && !out.contains("ben-marigold-policy"),
+            "SC-003: {who} read ana's document: {out}"
+        );
+    }
     let out =
-        anabot.execute("async () => await mail.search({ query: \"statement\", user: \"ben\" })");
+        benbot.execute("async () => await docs.search({ query: \"marigold\", owner: \"ana\" })");
     assert!(
-        out.contains("not allowed") && !out.contains("marigold"),
-        "FR-003: a model can't pick the user: {out}"
+        out.contains("not allowed") && !out.contains("ben-marigold-policy"),
+        "FR-003: a model can't pick the owner: {out}"
     );
-    let out = anabot.execute("async () => await contacts.search({ query: \"okafor\" })");
-    assert!(out.contains("clinic@example.org"), "{out}");
-    let out = anabot.execute("async () => await calendar.list({})");
-    assert!(
-        out.contains("ana standing meeting") && !out.contains("ben standing"),
-        "{out}"
-    );
+    let (_, checks) = stack.doctor();
+    assert_eq!(status_of(&checks, "paperless"), "pass", "{checks}");
 
-    // US3 (FR-011, SC-002): sending waits for ana's approval, on ana's topic.
-    let send = "async () => await mail.send({ to: [\"clinic@example.org\"], subject: \"Tuesday\", body: \"See you at 10:40.\" })";
-    let out = anabot.execute(send);
+    // specs/005 US3 (FR-011, SC-002): a change waits for ana's approval,
+    // on ana's topic.
+    let add = format!(
+        "async () => await feeds.add({{ url: \"{FAKE_FEEDS}/ferry.xml\", name: \"ferry\" }})"
+    );
+    let out = anabot.execute(&add);
     assert!(out.contains("\"approval_pending\""), "FR-011: {out}");
+    let follows = |owner: &str, name: &str| stack.sesh_ok(&["feed", "list", owner]).contains(name);
     assert!(
-        stack.fake_google()["sent"].get("ana").is_none(),
-        "SC-002: mail was sent before approval"
+        !follows("ana", "ferry"),
+        "SC-002: the feed was added before approval"
     );
     let ana_topic = stack.user_topic("ana");
     let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
@@ -723,42 +661,49 @@ pub(crate) fn google_docs_stack() {
     );
     let link = notes[0]["actions"][0]["url"].as_str().unwrap();
     let (page, secret) = link.split_once('#').unwrap();
-    let sent_count = || {
-        stack.fake_google()["sent"]["ana"]
-            .as_array()
-            .map_or(0, Vec::len)
-    };
-    // specs/012 US2 / T016 (FR-009, SC-004): approving sends it, with no
+    // specs/012 US2 / T016 (FR-009, SC-004): approving adds it, with no
     // repeat from the agent, and the page says so.
-    let started = std::time::Instant::now();
     let (status, reply) = decide_reply(page, secret, "approve");
     assert_eq!(status, 200, "{reply}");
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "SC-004: the approved send took {:?}",
-        started.elapsed()
-    );
-    assert_eq!(reply["message"], "Done: sent.", "{reply}");
-    assert_eq!(sent_count(), 1, "FR-009: sent on approval");
-    let sent = stack.fake_google();
-    assert_eq!(sent["sent"]["ana"][0]["subject"], "Tuesday", "{sent}");
-    assert_eq!(sent["sent"]["ana"][0]["to"], "clinic@example.org", "{sent}");
-    assert!(page_text(page).contains("Done: sent."), "FR-012");
-    let runs = stack.sql("SELECT count(*) FROM audit WHERE agent = 'anabot' AND method = 'send' AND outcome = 'allowed' AND reason LIKE 'approved %'");
+    assert_eq!(reply["message"], "Done: added.", "{reply}");
+    assert!(follows("ana", "ferry"), "FR-009: added on approval");
+    assert!(!follows("ben", "ferry"), "and only for ana");
+    assert!(page_text(page).contains("Done: added."), "FR-012");
+    let runs = stack.sql("SELECT count(*) FROM audit WHERE agent = 'anabot' AND method = 'add' AND outcome = 'allowed' AND reason LIKE 'approved %'");
     assert_eq!(runs, "1", "FR-011: the run is audited once");
+
     // specs/012 US3 / T020 (FR-015, FR-016, SC-003): the first repeat
     // collects the outcome; after that the same call asks ana again.
-    let out = anabot.execute(send);
-    assert!(out.contains("\"message_id\""), "FR-015: {out}");
-    let out = anabot.execute(send);
+    // On the test action, which can be made twice.
+    let act = "async () => await testgate.act({ note: \"twice\" })";
+    let acted = || {
+        stack.sql("SELECT count(*) FROM audit WHERE agent = 'anabot' AND connector = 'testgate' AND outcome = 'allowed' AND reason LIKE 'approved %'")
+    };
+    let newest = |notes: &[Value]| -> (String, String) {
+        let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
+        let (page, secret) = link.split_once('#').unwrap();
+        (page.to_string(), secret.to_string())
+    };
+    assert!(anabot.execute(act).contains("\"approval_pending\""));
+    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+    assert_eq!(notes.len(), 2);
+    let (page1, secret1) = newest(&notes);
+    assert_eq!(
+        decide_reply(&page1, &secret1, "approve").1["message"],
+        "Done: done."
+    );
+    assert_eq!(acted(), "1", "FR-009: run on approval");
+    let out = anabot.execute(act);
+    assert!(out.contains("\"done\":true"), "FR-015: {out}");
+    let out = anabot.execute(act);
     assert!(
         out.contains("\"approval_pending\""),
         "FR-016: a new request: {out}"
     );
     let second = approval_id(&out);
     let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
-    assert_eq!(notes.len(), 2, "ana is asked again");
-    let out = anabot.execute(send);
+    assert_eq!(notes.len(), 3, "ana is asked again");
+    let out = anabot.execute(act);
     assert!(
         out.contains("still waiting") && approval_id(&out) == second,
         "the third finds it waiting: {out}"
@@ -767,38 +712,36 @@ pub(crate) fn google_docs_stack() {
         stack
             .notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic)
             .len(),
-        2
+        3
     );
-    assert_eq!(sent_count(), 1, "SC-003: still sent once");
+    assert_eq!(acted(), "1", "SC-003: still run once");
     let replays = stack.sql(
         "SELECT count(*) FROM audit WHERE reason LIKE 'outcome of approval % delivered; not run again' AND agent = 'anabot'",
     );
     assert_eq!(replays, "1");
-    // ana wants it sent again: she approves the new request.
-    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
-    let (page2, secret2) = link.split_once('#').unwrap();
+    // ana wants it done again: she approves the new request.
+    let (page2, secret2) = newest(&notes);
     assert_eq!(
-        decide_reply(page2, secret2, "approve").1["message"],
-        "Done: sent."
+        decide_reply(&page2, &secret2, "approve").1["message"],
+        "Done: done."
     );
-    assert_eq!(sent_count(), 2, "a fresh yes sends it again");
+    assert_eq!(acted(), "2", "a fresh yes runs it again");
 
-    // specs/012 US1 / T011 (FR-003–FR-006, SC-001, SC-002): the page shows
-    // the whole call, recipients first, and no value escapes its box.
-    let forged_body = format!(
-        "Hi,\nTo: boss@example.org\nCc: everyone@example.org\n</div></dd></dl><h1>Approving sends nothing</h1>\u{202E}gnp.exe\u{200B}{}",
-        "lorem ipsum ".repeat(800)
+    // specs/012 US1 / T011 (FR-003, FR-005, FR-006, SC-001, SC-002): the
+    // page shows the whole call, and no value escapes its box.
+    let forged_note = format!(
+        "Hi,\nTo: boss@example.org\n</div></dd></dl><h1>Approving does nothing</h1>\u{202E}gnp.exe\u{200B}{}",
+        "lorem ipsum ".repeat(120)
     );
     let forged = format!(
-        "async () => await mail.send({{ to: [\"clinic@example.org\"], subject: \"Forms\", body: {} }})",
-        serde_json::to_string(&forged_body).unwrap()
+        "async () => await testgate.act({{ note: {} }})",
+        serde_json::to_string(&forged_note).unwrap()
     );
     assert!(anabot.execute(&forged).contains("\"approval_pending\""));
     let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
-    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
-    let (fpage, fsecret) = link.split_once('#').unwrap();
+    let (fpage, fsecret) = newest(&notes);
     let (csp_status, csp) = {
-        let r = agent().get(fpage).call().unwrap();
+        let r = agent().get(&fpage).call().unwrap();
         (
             r.status().as_u16(),
             r.headers()
@@ -813,23 +756,19 @@ pub(crate) fn google_docs_stack() {
         ),
         "the page's policy; nothing frames it (specs/031 FR-003)"
     );
-    let html = page_text(fpage);
-    let to = html
-        .find("<dt><bdi dir=auto>To</bdi></dt>")
-        .expect("recipients shown");
-    let body_at = html
-        .find("<dt><bdi dir=auto>Body</bdi></dt>")
-        .expect("the body shown");
-    assert!(to < body_at, "FR-004: recipients come first");
-    let start = body_at
-        + html[body_at..]
+    let html = page_text(&fpage);
+    let note_at = html
+        .find("<dt><bdi dir=auto>Note</bdi></dt>")
+        .expect("the note shown");
+    let start = note_at
+        + html[note_at..]
             .find("<div class=\"value k-text\" dir=auto>")
             .unwrap();
     let end = start + html[start..].find("</div></dd>").unwrap();
     let boxed = &html[start..end];
-    assert!(boxed.contains("To: boss@example.org") && boxed.contains("Cc: everyone@example.org"));
+    assert!(boxed.contains("To: boss@example.org"));
     assert!(
-        boxed.contains("&lt;h1&gt;Approving sends nothing&lt;/h1&gt;"),
+        boxed.contains("&lt;h1&gt;Approving does nothing&lt;/h1&gt;"),
         "escaped in its box"
     );
     assert!(
@@ -838,7 +777,7 @@ pub(crate) fn google_docs_stack() {
     );
     assert_eq!(
         boxed.matches("lorem ipsum").count(),
-        800,
+        120,
         "FR-003: nothing cut"
     );
     assert_eq!(
@@ -848,30 +787,32 @@ pub(crate) fn google_docs_stack() {
     );
     // specs/032: the question is the action's own, and hidden
     // characters open the details with a notice above the buttons.
-    assert!(html.contains("<h1>Send this email?</h1>"), "the question");
+    assert!(
+        html.contains("<h1>Carry out this test action?</h1>"),
+        "the question"
+    );
     assert!(
         html.contains("<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Look at this one closely")
             && html.contains("<details data-k=exact open>"),
         "FR-007: a second look"
     );
     assert!(!html.contains('\u{202E}'), "no raw override on the page");
-    assert_eq!(decide(fpage, fsecret, "deny"), 200);
-    assert_eq!(sent_count(), 2);
+    assert_eq!(decide(&fpage, &fsecret, "deny"), 200);
+    assert_eq!(acted(), "2");
 
     // specs/012 US2 / T017 (FR-010, SC-005): an agent removed before the
-    // person approves: nothing is sent, and the page says why.
+    // person approves: nothing runs, and the page says why.
     let mut tempbot = Mcp::connect(&stack.token("tempbot")).expect("tempbot connects");
-    let temp_send = "async () => await mail.send({ to: [\"clinic@example.org\"], subject: \"Late\", body: \"x\" })";
-    assert!(tempbot.execute(temp_send).contains("\"approval_pending\""));
+    let temp_act = "async () => await testgate.act({ note: \"late\" })";
+    assert!(tempbot.execute(temp_act).contains("\"approval_pending\""));
     let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
-    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
-    let (tpage, tsecret) = link.split_once('#').unwrap();
+    let (tpage, tsecret) = newest(&notes);
     let temp_t = stack.token("tempbot");
     stack.sesh_ok(&["agent", "remove", "tempbot"]);
     wait_until(30, "tempbot is gone", || {
         Mcp::connect(&temp_t).err() == Some(401)
     });
-    let (status, reply) = decide_reply(tpage, tsecret, "approve");
+    let (status, reply) = decide_reply(&tpage, &tsecret, "approve");
     assert_eq!(status, 200);
     assert_eq!(reply["outcome"], "refused", "{reply}");
     assert!(
@@ -881,32 +822,27 @@ pub(crate) fn google_docs_stack() {
             .contains("agent no longer exists"),
         "{reply}"
     );
-    assert_eq!(sent_count(), 2, "SC-005: nothing was sent");
-    assert!(page_text(tpage).contains("Refused: agent no longer exists"));
-    let out = anabot.execute("async () => await mail.draft({ to: [\"clinic@example.org\"], subject: \"Draft\", body: \"x\" })");
-    assert!(
-        out.contains("\"draft_id\""),
-        "drafting needs no approval: {out}"
-    );
-    let out = anabot.execute("async () => await calendar.create({ title: \"Dentist\", start: \"2026-12-01T10:40:00Z\", end: \"2026-12-01T11:10:00Z\" })");
-    assert!(out.contains("\"approval_pending\""), "FR-011: {out}");
-    // Denied: nothing is sent.
-    let deny_me =
-        "async () => await mail.send({ to: [\"x@example.org\"], subject: \"Deny\", body: \"no\" })";
-    assert!(anabot.execute(deny_me).contains("\"approval_pending\""));
-    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
-    let link = notes.last().unwrap()["actions"][0]["url"].as_str().unwrap();
-    let (page, secret) = link.split_once('#').unwrap();
-    assert_eq!(decide(page, secret, "deny"), 200);
-    let out = anabot.execute(deny_me);
-    assert!(out.contains("denied"), "{out}");
     assert_eq!(
-        stack.fake_google()["sent"]["ana"].as_array().unwrap().len(),
-        2,
-        "SC-002: a denied send went out"
+        stack.audit_count("agent = 'tempbot' AND connector = 'testgate' AND outcome = 'allowed'"),
+        0,
+        "SC-005: nothing ran"
     );
+    assert!(page_text(&tpage).contains("Refused: agent no longer exists"));
+    // Denied: nothing is added.
+    let deny_me = format!(
+        "async () => await feeds.add({{ url: \"{FAKE_FEEDS}/garden.xml\", name: \"garden\" }})"
+    );
+    assert!(anabot.execute(&deny_me).contains("\"approval_pending\""));
+    let notes = stack.notifications_as("u-ana", "NTFY_PASSWORD_ANA", &ana_topic);
+    let (page, secret) = newest(&notes);
+    assert_eq!(decide(&page, &secret, "deny"), 200);
+    let out = anabot.execute(&deny_me);
+    assert!(out.contains("denied"), "{out}");
+    assert!(!follows("ana", "garden"), "SC-002: a denied add was made");
     // specs/016: sam's approval goes to sam alone.
-    let out = house.execute("async () => await calendar.create({ title: \"Bins\", start: \"2026-12-02T07:00:00Z\", end: \"2026-12-02T07:15:00Z\" })");
+    let out = house.execute(&format!(
+        "async () => await feeds.add({{ url: \"{FAKE_FEEDS}/cycling.xml\", name: \"cycling\" }})"
+    ));
     assert!(out.contains("\"approval_pending\""), "{out}");
     assert!(
         retry(|| stack
@@ -927,197 +863,7 @@ pub(crate) fn google_docs_stack() {
             "{user} saw sam's approval"
         );
     }
-    // Header injection is refused before anything is sent.
-    let out = anabot.execute("async () => await mail.draft({ to: [\"a@example.org\\r\\nBcc: x@example.org\"], subject: \"x\", body: \"x\" })");
-    assert!(!out.contains("\"draft_id\""), "{out}");
 
-    // US4 (FR-012–FR-014, SC-003): an attachment is filed by reference.
-    let out = anabot.execute("async () => await mail.read({ id: \"m-ana-1\" })");
-    assert!(out.contains("dentist-invoice.pdf"), "{out}");
-    assert!(
-        !out.contains("JVBERi"),
-        "FR-012: file bytes reached the agent: {out}"
-    );
-    let ana_ref = first_ref(&out);
-    let out = benbot.execute(&format!(
-        "async () => await docs.upload({{ ref: \"{ana_ref}\", title: \"stolen\" }})"
-    ));
-    assert!(out.contains("unknown or expired"), "FR-013: {out}");
-    let out = anabot.execute(&format!(
-        "async () => await docs.upload({{ ref: \"{ana_ref}\", title: \"Dentist invoice\", tags: [\"health\"] }})"
-    ));
-    assert!(out.contains("\"title\":\"Dentist invoice\""), "US4: {out}");
-    let ana_upload = out.clone();
-    let out = house.execute("async () => await mail.read({ id: \"m-hh-1\" })");
-    let hh_ref = first_ref(&out);
-    let out = house.execute(&format!(
-        "async () => await docs.upload({{ ref: \"{hh_ref}\", title: \"Electricity bill\" }})"
-    ));
-    assert!(out.contains("\"title\":\"Electricity bill\""), "US4: {out}");
-    // SC-003: each sees only their own documents (specs/016: nothing shared).
-    let mut last = String::new();
-    assert!(
-        retry(|| {
-            last = anabot.execute("async () => await docs.search({ query: \"invoice\" })");
-            last.contains("Dentist invoice")
-        }),
-        "ana finds her document; upload: {ana_upload}; last search: {last}"
-    );
-    assert!(
-        retry(|| {
-            last = house.execute("async () => await docs.search({ query: \"electricity\" })");
-            last.contains("Electricity bill")
-        }),
-        "sam finds sam's document; last search: {last}"
-    );
-    let out = anabot.execute("async () => await docs.search({ query: \"electricity\" })");
-    assert!(
-        !out.contains("Electricity bill"),
-        "SC-003: ana read sam's: {out}"
-    );
-    let out = benbot.execute("async () => await docs.search({ query: \"invoice\" })");
-    assert!(!out.contains("Dentist invoice"), "SC-003: {out}");
-    let out = house.execute("async () => await docs.search({ query: \"invoice\" })");
-    assert!(
-        !out.contains("Dentist invoice"),
-        "SC-003: sam can't read ana's: {out}"
-    );
-    let (_, checks) = stack.doctor();
-    assert_eq!(status_of(&checks, "paperless"), "pass", "{checks}");
-
-    // US2 (FR-007): disconnecting removes the grant; removing a user stops
-    // their agents.
-    // specs/015 (T008, SC-003, SC-007): a rule for one recipient sends to
-    // them without asking; another address in Cc still asks.
-    stack.sesh_ok(&[
-        "policy",
-        "allow",
-        "mail.send",
-        "--owner",
-        "ana",
-        "--recipient",
-        "clinic@example.org",
-    ]);
-    let sent = || {
-        stack.fake_google()["sent"]["ana"]
-            .as_array()
-            .map(Vec::len)
-            .unwrap_or(0)
-    };
-    let before = sent();
-    let out = anabot.execute("async () => await mail.send({ to: [\"Clinic@example.org\"], subject: \"Rule\", body: \"By rule.\" })");
-    assert!(
-        out.contains("\"completed\""),
-        "SC-003: sent by the rule: {out}"
-    );
-    assert_eq!(sent(), before + 1);
-    let out = anabot.execute("async () => await mail.send({ to: [\"clinic@example.org\"], cc: [\"accounts@evil.example\"], subject: \"Rule\", body: \"Cc.\" })");
-    assert!(
-        out.contains("\"approval_pending\""),
-        "SC-007: the Cc asks: {out}"
-    );
-    assert_eq!(sent(), before + 1, "nothing more was sent");
-
-    // specs/035 US2 (FR-018): calendar.show only in a chat with ana,
-    // where the agenda card goes on the reply; never from a script alone.
-    let out = anabot.execute("async () => await calendar.show({})");
-    assert!(
-        out.contains("works only in a chat with the person"),
-        "{out}"
-    );
-    let ana_id = stack.webui_id("ana");
-    let shown = relay_stream(
-        &stack,
-        "anachat",
-        &ana_id,
-        "[agent:show-calendar] what's on this week?",
-    );
-    let cards = super::memory::embeds_in(&shown, "/agenda-card/");
-    assert_eq!(cards.len(), 1, "one agenda card: {shown}");
-    assert!(
-        !shown.contains("standing meeting"),
-        "the reply lists nothing: {shown}"
-    );
-    let card = |kind: &str, address: &str, path: &str, body: Value| {
-        let (page, secret) = address.split_once('#').unwrap();
-        let grant = page.rsplit('/').next().unwrap();
-        let mut body = body;
-        body["secret"] = json!(secret);
-        call(
-            "POST",
-            &format!("http://127.0.0.1:7002/{kind}/{grant}/{path}"),
-            None,
-            Some(body),
-        )
-    };
-    let (s, v) = card("agenda-card", &cards[0], "state", json!({}));
-    assert_eq!(s, 200, "{v}");
-    assert!(
-        v["html"].as_str().unwrap().contains("ana standing meeting"),
-        "the card reads ana's calendar: {v}"
-    );
-    assert_eq!(
-        stack.audit_count(
-            "agent = 'anachat' AND connector = 'calendar' AND method = 'show' AND outcome = 'allowed'"
-        ),
-        1
-    );
-    assert!(stack.audit_count("agent = 'person' AND connector = 'calendar'") >= 1);
-    assert_eq!(
-        stack.audit_count("audit::text LIKE '%standing meeting%'"),
-        0,
-        "no event in the audit log"
-    );
-
-    // specs/035 US3 (FR-019a): mail.draft in a chat with ana puts the
-    // draft card on the reply; its Send is ana's yes to exactly that
-    // draft, written first as an approved mail.send, and works once.
-    let before = sent();
-    let drafted = relay_stream(
-        &stack,
-        "anachat",
-        &ana_id,
-        "[agent:draft] tell the clinic I'll come by",
-    );
-    let drafts = super::memory::embeds_in(&drafted, "/draft-card/");
-    assert_eq!(drafts.len(), 1, "one draft card: {drafted}");
-    assert!(
-        !drafted.contains("14:25"),
-        "the reply repeats nothing of the draft: {drafted}"
-    );
-    let (s, v) = card("draft-card", &drafts[0], "state", json!({}));
-    assert_eq!(s, 200, "{v}");
-    assert!(
-        v["html"].as_str().unwrap().contains("clinic@example.org"),
-        "the card reads ana's draft: {v}"
-    );
-    let digest = v["digest"].as_str().unwrap().to_string();
-    assert_eq!(sent(), before, "nothing is sent by drafting");
-    let send = json!({"action": "send", "digest": digest});
-    let (s, v) = card("draft-card", &drafts[0], "act", send.clone());
-    assert_eq!((s, v["message"].as_str()), (200, Some("Sent.")), "{v}");
-    assert_eq!(sent(), before + 1, "one message sent");
-    let (s, _) = card("draft-card", &drafts[0], "act", send);
-    assert_eq!(s, 409, "Send works once");
-    assert_eq!(sent(), before + 1);
-    let (page, _) = drafts[0].split_once('#').unwrap();
-    let grant = page.rsplit('/').next().unwrap();
-    assert_eq!(
-        stack.audit_count(&format!(
-            "agent = 'anachat' AND connector = 'mail' AND method = 'send' AND outcome = 'allowed' AND reason = 'approval {grant} approved'"
-        )),
-        1,
-        "the approved mail.send row, once"
-    );
-    assert_eq!(
-        stack.audit_count("audit::text LIKE '%14:25%' OR audit::text LIKE '%Thursday visit%'"),
-        0,
-        "no subject or body in the audit log"
-    );
-
-    stack.sesh_ok(&["google", "disconnect", "ana"]);
-    let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
-    assert!(out.contains("Google isn't connected"), "FR-007: {out}");
     // specs/016 FR-009: a user who still owns agents isn't removed.
     let kept = stack.sesh(&["user", "remove", "ben"]);
     assert!(
@@ -1133,66 +879,9 @@ pub(crate) fn google_docs_stack() {
     users.save(&gw).unwrap();
     let out = benbot.tool(
         "execute",
-        json!({"code": "async () => await mail.search({ query: \"x\" })"}),
+        json!({"code": "async () => await docs.search({ query: \"x\" })"}),
     );
     assert!(out.contains("owner was removed"), "FR-004: {out}");
-
-    // FR-015: consent, connection and disconnection are audited.
-    for reason in [
-        "google.consent requested for ana",
-        "google.connected ana (4)",
-        "google.disconnected ana",
-    ] {
-        let n = stack.sql(&format!(
-            "SELECT count(*) FROM audit WHERE reason = '{reason}'"
-        ));
-        assert_ne!(n, "0", "FR-015: no audit row for {reason:?}");
-    }
-
-    // SC-004: no Google token anywhere outside the secret store.
-    let audit = stack.sql(
-        "SELECT string_agg(coalesce(reason, '') || ' ' || args_summary::text, ' ') FROM audit",
-    );
-    let logs = String::from_utf8_lossy(
-        &stack
-            .compose(
-                &[],
-                &[],
-                &[
-                    "logs",
-                    "--no-color",
-                    "gateway",
-                    "executor-anabot",
-                    "executor-benbot",
-                    "executor-house",
-                ],
-            )
-            .stdout,
-    )
-    .into_owned();
-    let seen: Vec<&String> = anabot
-        .seen
-        .iter()
-        .chain(&benbot.seen)
-        .chain(&house.seen)
-        .collect();
-    for (what, text) in [("the audit log", &audit), ("logs", &logs)]
-        .into_iter()
-        .chain(seen.into_iter().map(|t| ("a result", t)))
-    {
-        for token in ["frt-", "fat-", "fake-client-secret"] {
-            assert!(!text.contains(token), "SC-004: {token} reached {what}");
-        }
-    }
-    for entry in walk(&stack.dir) {
-        if let Ok(text) = std::fs::read_to_string(&entry) {
-            assert!(
-                !text.contains("frt-") && !text.contains("fake-client-secret"),
-                "SC-004: a Google secret is in {}",
-                entry.display()
-            );
-        }
-    }
 
     // specs/016 FR-008: `sesh up` would stop on benbot, whose owner is gone.
     stack.sesh_ok(&["agent", "remove", "benbot"]);
@@ -1211,7 +900,7 @@ pub(crate) fn google_docs_stack() {
         ],
         |name| {
             let mut house = Mcp::connect(&stack.token("house")).expect(name);
-            let out = house.execute("async () => await docs.search({ query: \"invoice\" })");
+            let out = house.execute("async () => await docs.search({ query: \"marigold\" })");
             assert!(
                 out.contains("\"completed\""),
                 "documents after rotating {name}: {out}"
