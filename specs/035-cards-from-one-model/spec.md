@@ -33,7 +33,7 @@ Google card and the live view. Three things are wrong with them today.
    "which of those is in my profile?", the agent has to call something
    else first, or guesses.
 2. **Each card is built by hand.** The research inventory
-   (`specs/035-cards-from-one-model/research.md`) counts six copies of
+   (`specs/035-cards-from-one-model/inventory.md`) counts six copies of
    the same load-and-draw script, four different two-tap confirms,
    seven builders of a card's address and two escape functions, only
    one of which marks hidden characters. A new card is a few hundred
@@ -136,11 +136,10 @@ outside text escaped and marked.
    **When** the reply ends, **Then** it carries the draft card, and
    the agent's result is the draft as today.
 2. **Given** the draft card, **When** the person taps Send, **Then**
-   [NEEDS CLARIFICATION: Is Send on the draft card the person's own
-   approval of `mail.send` for exactly that draft (audited first, the
-   same audit row as approving the call, no standing rule offered), or
-   does the card only show the draft and leave sending to the agent's
-   `mail.send` and its approval card?]
+   it is the person's own approval of `mail.send` for exactly that
+   draft: audited first, the same audit row as approving the agent's
+   call, no standing rule offered; the mail is sent and the card says
+   so (FR-019a).
 3. **Given** a draft made outside the owner's chat turn (a task or a
    scheduled run), **When** it is made, **Then** no draft card is
    added; the result is as today.
@@ -317,6 +316,14 @@ page that carries a script or an escape of its own.
 - **FR-019**: `mail.draft` in the owner's chat turn MUST add the draft
   card once per draft and return the draft as today; outside the
   owner's chat turn it adds no card.
+- **FR-019a**: The draft card's Send MUST be the person's approval of
+  `mail.send` for exactly the draft shown (its id; the fields as
+  stored, not as sent by the card): audited first with the row an
+  approved `mail.send` writes, refused if the audit can't be written,
+  offering no standing rule, usable once, and only by the draft's
+  owner through the card's grant. Discard deletes the draft, audited
+  first. The ADR records this as a second way the person says yes to
+  a send (constitution V: a human yes on the exact action).
 - **FR-020**: Each new card MUST have its row in `relay::lines::LINES`
   (no text), its prefix in `framed_page` and its test, and its eval
   injection coverage through its connector's existing adversarial task
@@ -378,6 +385,14 @@ page that carries a script or an escape of its own.
 - **SC-007**: No card's content holds a link, a script or an unmarked
   hidden character, for any input, including hostile event titles and
   mail bodies.
+
+## Clarifications
+
+### Session 2026-12-04
+
+- Q: Is Send on the draft card the person's own approval of
+  `mail.send` for that draft? → A: Yes (option A): audited first, the
+  same row as approving, no standing rule (FR-019a).
 
 ## Assumptions
 

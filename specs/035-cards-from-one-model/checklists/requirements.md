@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -35,5 +35,5 @@
   requirement binds them (the house style of specs/031–034, and
   AGENTS.md's rule that a guarantee names its check). Those names are
   the contract, not a design; the design is in plan.md.
-- One clarification open: US3 scenario 2, whether Send on the draft
-  card is the person's own approval of `mail.send` for that draft.
+- Clarified 2026-12-04: Send on the draft card is the person's
+  approval of `mail.send` for that draft (FR-019a).
