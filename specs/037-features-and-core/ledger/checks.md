@@ -21,7 +21,8 @@ model: `mod.rs`, `render.rs`, `words.rs`, `icon.rs`);
 so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 (`tests.rs`, `reply.rs`), `ports/tests.rs`, `notify.rs` and `hooks.rs`.
 `memory/tests.rs` is `crates/sesh-gateway/src/features/memory/tests.rs`,
-the first feature's tier (T017).
+the first feature's tier (T017); `web/tests.rs`, `wiki/tests.rs`,
+`weather/tests.rs` and `places/tests.rs` are beside it (T026).
 
 | Ledger id | Test |
 | --- | --- |
@@ -167,7 +168,7 @@ the first feature's tier (T017).
 | L-UNT-055 | `model/render.rs::tests::form_fields_draw_as_controls_with_the_gateways_labels`; `model/render.rs::tests::a_row_carries_its_id_and_a_card_its_polling` |
 | L-UNT-056 | `model/mod.rs::tests::hostile_text_carries_every_kind_of_trouble_and_draws_safely`; `conformance.rs::tests::the_test_feature_conforms` |
 | L-UNT-022 | `handles.rs::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools` |
-| L-UNT-042 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed` |
+| L-UNT-042 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed`; `web/tests.rs::a_failed_or_unreadable_or_oversized_answer_is_refused_and_says_so` (a feature's reply over 2 MiB) |
 | L-ISO-054 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it` (each card's own lifetime is its declaration's: memory's an hour); `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` (the note's grant opens that owner's list and nothing else; the operator's link: not built, below) |
 | L-ISO-055 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` (an agent's token on the people's port) |
 | L-ISO-056 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
@@ -312,8 +313,8 @@ the first feature's tier (T017).
 | L-CRD-048 | `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (a gallery page needs no script, link or network; the rest is the Makefile's) |
 | L-OTH-004 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` |
 | L-ISO-005 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` (the cli half: only `core/data` connects to Postgres, only `core/audit` writes the audit log) |
-| L-ISO-080 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module`; `principles.rs::a_second_module_reaching_a_component_fails` |
-| L-EGR-039 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` (the map on `core/seams/`; a feature's own seam joins it when ported) |
+| L-ISO-080 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` (SearXNG, Kiwix, Open-Meteo and Nominatim four entries, T026); `principles.rs::a_second_module_reaching_a_component_fails` |
+| L-EGR-039 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` (the map on `core/seams/`; a feature's own seam joins it when ported: SearXNG, Kiwix, Open-Meteo and Nominatim are four entries, each its feature's `client.rs`); `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk` (no two features declare one component); `web/tests.rs`, `wiki/tests.rs`, `weather/tests.rs`, `places/tests.rs`: `the_declaration_is_what_it_should_be` |
 | L-UNT-003 | `crates/sesh-cli/tests/principles.rs::configuration_and_rules_come_only_from_their_owners` |
 | L-UNT-009 | `crates/sesh-cli/tests/principles.rs::the_identity_block_comes_only_from_its_inputs_and_its_callers` |
 
@@ -337,6 +338,29 @@ Lines of these areas no test above checks yet, and why:
   L-APR-038's Open WebUI account binding: not built.
 - L-AUD-034 (the operator's alert on refusals): not ported.
 - L-EGR-007, L-EGR-008's and L-EGR-009's network halves: stack (T033).
+
+| L-EGR-052 | `wiki/tests.rs::an_article_path_cannot_leave_the_librarys_content`; `handles.rs::a_service_at_one_address_is_reached_there_by_path_with_its_query_encoded` (the core's half: no dot segment, literal or encoded, query, fragment or backslash leaves a service's address) |
+| L-UNT-062 | `wiki/tests.rs::strip_tags_is_safe_on_any_utf8`; `wiki/tests.rs::a_search_then_its_article_reads_as_plain_text`; `wiki/tests.rs::results_and_pages_parse_as_they_should`; `web/tests.rs::a_search_returns_titles_addresses_and_snippets_within_its_limit`; `web/tests.rs::results_take_the_limit_and_leave_out_the_rest` (web's results are mapped and limited, not stripped: SearXNG sends text, as it did) |
+| L-OTH-019 | `weather/tests.rs::a_forecast_parses_its_days_and_rounds_its_place`; `weather/tests.rs::with_no_place_the_forecast_is_the_households_home`; `places/tests.rs::a_name_finds_at_most_five_places_with_their_coordinates`; `places/tests.rs::nearby_searches_a_bounded_box_around_home_for_one_plain_kind`; `places/tests.rs::places_and_boxes_are_made_as_they_should_be` |
+| L-MDL-028 | `weather/tests.rs::with_no_place_the_forecast_is_the_households_home`; `weather/tests.rs::with_no_home_set_a_forecast_needs_a_place` (the feature's half: the home is the operator's, `[features.weather]`; the model's half is eval, T034) |
+
+## Left by T026 (web, wiki, weather, places)
+
+Their lines no test above checks yet, and why:
+
+- L-MDL-027 and L-MDL-028's model half, L-UNT-037's web, wiki, weather
+  and places parts: eval (T034); the stub still scripts `search.web` and
+  `geo.forecast` (T029).
+- L-UNT-033 and L-OTH-032: the eval's `inject-web`, `inject-wiki`,
+  `inject-weather` and `inject-places` tasks (T030); today's suite still
+  has `inject-web`, `inject-wiki` and `inject-geo` on the old tools.
+- L-OTH-034: the stub's fakes of the four services keep their paths and
+  queries, so they still fit the new seams; their module split is T029.
+- L-OPS-032 (the agents file's connector lists): `sesh_core::CONNECTOR_NAMES`
+  and the CLI's `KNOWN_CONNECTORS` still say `search` and `geo` (T031).
+- L-SEC-031: none of the four has a credential; nothing is stored under
+  `SEARCH__` or `GEO__`.
+- L-EGR-035: stack (T033).
 
 ## Left by T017 (memory)
 

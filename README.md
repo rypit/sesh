@@ -106,7 +106,7 @@ With Docker and Rust installed, no model needed:
 ```bash
 make images IMAGES="stub gateway executor"   # make images builds all five
 cargo install --path crates/sesh-cli
-sesh init --stub --home 59.91,10.75
+sesh init --stub
 sesh user add me
 sesh agent add test --connectors search,geo --owner me
 sesh up

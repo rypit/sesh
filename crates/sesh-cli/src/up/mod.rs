@@ -16,7 +16,7 @@ use crate::render;
 use crate::secrets::{self, Secrets};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use sesh_core::{AgentsFile, GatewaySettings, Home};
+use sesh_core::{AgentsFile, GatewaySettings};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod compose;

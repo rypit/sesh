@@ -70,9 +70,6 @@ enum Command {
         /// Email of the first Open WebUI admin account.
         #[arg(long)]
         admin_email: Option<String>,
-        /// Home location for the geo connector, as LAT,LON.
-        #[arg(long, value_parser = parse_home)]
-        home: Option<(f64, f64)>,
         /// How many tokens the chat model takes in one call.
         #[arg(long, conflicts_with = "stub")]
         context: Option<u32>,
@@ -509,13 +506,6 @@ enum AgentCommand {
     List,
 }
 
-fn parse_home(s: &str) -> Result<(f64, f64), String> {
-    let (lat, lon) = s.split_once(',').ok_or("expected LAT,LON")?;
-    let lat: f64 = lat.trim().parse().map_err(|_| "bad latitude")?;
-    let lon: f64 = lon.trim().parse().map_err(|_| "bad longitude")?;
-    Ok((lat, lon))
-}
-
 fn compose_for(dir: &Path) -> Result<DockerCompose> {
     let config = config::Config::load(dir)?;
     let files = up::write_compose_files(dir, &config)?;
@@ -575,7 +565,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
             model,
             stub,
             admin_email,
-            home,
             context,
             embed_model,
             embed_dimensions,
@@ -588,7 +577,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 model,
                 stub,
                 admin_email,
-                home,
                 context,
                 embed_model,
                 embed_dimensions,

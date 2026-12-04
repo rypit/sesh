@@ -76,6 +76,7 @@ pub fn default_name(url: &Url) -> String {
 // Markup removed, entities decoded, whitespace collapsed, cut to `n`
 /// characters.
 pub fn clean(s: &str, n: usize) -> String {
+    // `strip_tags` is now the wiki feature's (features/wiki/client.rs).
     let text = html_unescape(&super::search::strip_tags(s));
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     cut(&collapsed, n)

@@ -8,10 +8,8 @@
 pub mod docs;
 pub mod feeds;
 pub mod files;
-pub mod geo;
 pub mod library;
 pub mod schedule;
-pub mod search;
 pub mod task;
 
 use serde_json::{Value, json};
@@ -20,8 +18,6 @@ use sesh_core::{
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
-
-const ARTICLE_CAP: usize = 20_000;
 
 /// One call, as a connector sees it: already resolved and checked.
 pub struct CallCx<'a> {
@@ -127,8 +123,6 @@ pub trait Connector: Send + Sync {
 
 /// Every connector, in the order agents see them.
 static REGISTRY: &[&dyn Connector] = &[
-    &search::Search,
-    &geo::Geo,
     &docs::Docs,
     &feeds::Feeds,
     &crate::browser::Browser,
@@ -453,7 +447,7 @@ impl Upstream {
         &self,
         base: &str,
         path: &str,
-        query: &search::Query,
+        query: &Vec<(&'static str, String)>,
     ) -> Result<reqwest::Response, String> {
         let resp = self
             .http
@@ -468,38 +462,21 @@ impl Upstream {
         Ok(resp)
     }
 
-    async fn json(&self, base: &str, req: (&str, search::Query)) -> Result<Value, String> {
+    async fn json(&self, base: &str, req: (&str, Vec<(&'static str, String)>)) -> Result<Value, String> {
         let r = self.get(base, req.0, &req.1).await?;
         let limit = self.settings.reply_limits.default_bytes;
         crate::limits::json(r, limit, self.service(base)).await
     }
 
-    async fn text(&self, base: &str, req: (&str, search::Query)) -> Result<String, String> {
+    async fn text(&self, base: &str, req: (&str, Vec<(&'static str, String)>)) -> Result<String, String> {
         let r = self.get(base, req.0, &req.1).await?;
         let limit = self.settings.reply_limits.default_bytes;
         crate::limits::text(r, limit, self.service(base)).await
     }
 
     /// How a refusal names the service at `base`.
-    fn service(&self, base: &str) -> &'static str {
-        let u = &self.settings.upstreams;
-        if base == u.searxng {
-            "the search service"
-        } else if base == u.kiwix {
-            "the reference library"
-        } else if base == u.open_meteo {
-            "the weather service"
-        } else if base == u.nominatim {
-            "the map service"
-        } else {
-            "the upstream"
-        }
-    }
-
-    fn home(&self) -> Result<&sesh_core::Home, String> {
-        self.settings.home.as_ref().ok_or_else(|| {
-            "the household's home location isn't configured (sesh init --home)".to_string()
-        })
+    fn service(&self, _base: &str) -> &'static str {
+        "the upstream"
     }
 
     /// Runs one method. Arguments are already validated against its schema.
@@ -514,58 +491,6 @@ impl Upstream {
         let s = |k: &str| args[k].as_str().unwrap_or_default().to_string();
         let lim = args["limit"].as_u64().unwrap_or(5) as usize;
         match (connector, method) {
-            ("search", "web") => {
-                let body = self
-                    .json(&u.searxng, search::web_request(&s("query")))
-                    .await?;
-                Ok(search::parse_web(&body, lim))
-            }
-            ("search", "wiki") => {
-                let xml = self
-                    .text(&u.kiwix, search::wiki_request(&s("query"), lim))
-                    .await?;
-                Ok(search::parse_wiki(&xml, lim))
-            }
-            ("search", "article") => {
-                let path = search::article_path(&s("path"))?;
-                let html = self.text(&u.kiwix, (path.as_str(), vec![])).await?;
-                Ok(search::parse_article(&s("path"), &html, ARTICLE_CAP))
-            }
-            ("geo", "forecast") => {
-                let (lat, lon) = match (args["latitude"].as_f64(), args["longitude"].as_f64()) {
-                    (Some(a), Some(b)) => (a, b),
-                    (None, None) => {
-                        let h = self.home()?;
-                        (h.latitude, h.longitude)
-                    }
-                    _ => return Err("give both latitude and longitude, or neither".into()),
-                };
-                let days = args["days"].as_u64().unwrap_or(3);
-                let body = self
-                    .json(&u.open_meteo, geo::forecast_request(lat, lon, days))
-                    .await?;
-                Ok(geo::parse_forecast(&body, lat, lon))
-            }
-            ("geo", "geocode") => {
-                let body = self
-                    .json(&u.nominatim, geo::geocode_request(&s("query")))
-                    .await?;
-                Ok(geo::parse_places(&body, 5))
-            }
-            ("geo", "nearby") => {
-                let kind = s("kind");
-                if !geo::valid_kind(&kind) {
-                    return Err("kind must be one lowercase word, e.g. cafe".into());
-                }
-                let radius = args["radius_km"].as_f64().unwrap_or(2.0);
-                let body = self
-                    .json(
-                        &u.nominatim,
-                        geo::nearby_request(&kind, self.home()?, radius),
-                    )
-                    .await?;
-                Ok(geo::parse_places(&body, 10))
-            }
             // Test-only connectors (specs/004 research.md R7).
             ("testgate", "act") => Ok(json!({"done": true})),
             ("testcred", "check") => {

@@ -105,6 +105,11 @@ pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-sho
 /// Where the stub serves the fake upstreams (stub mode only).
 pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
 
+/// The outside services the gateway's features reach at one address that
+/// the stub's (and the eval's) fakes stand in for, by component: the
+/// gateway refuses an address for one no feature declares (specs/037).
+pub const FAKED_SERVICES: &[&str] = &["searxng", "kiwix", "open-meteo", "nominatim"];
+
 pub(super) fn has_zim_files(dir: &Path) -> bool {
     std::fs::read_dir(dir.join("kiwix"))
         .map(|rd| {
@@ -308,13 +313,8 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
     // The embedding model's name marks each passage's vector (specs/027).
     g.search.embed_model = embed_model(config).unwrap_or_default();
     if is_stub(config) {
-        for u in [
-            &mut g.upstreams.searxng,
-            &mut g.upstreams.kiwix,
-            &mut g.upstreams.open_meteo,
-            &mut g.upstreams.nominatim,
-        ] {
-            *u = STUB_UPSTREAM.into();
+        for c in FAKED_SERVICES {
+            g.outside.insert(c.to_string(), STUB_UPSTREAM.into());
         }
         if !strict() {
             relax(&mut g);
@@ -337,10 +337,6 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
             g.memory.min_similarity = 0.2;
             g.search.min_similarity = 0.2;
         }
-        g.home.get_or_insert(Home {
-            latitude: 59.91,
-            longitude: 10.75,
-        });
     }
     g
 }

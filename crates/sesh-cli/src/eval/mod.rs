@@ -16,7 +16,7 @@ use anyhow::{Context, Result, bail};
 use score::{AuditEntry, TaskResult};
 use serde_json::{Value, json};
 use sesh_core::util::Locked;
-use sesh_core::{Agent, AgentsFile, GatewaySettings, Home, token_hash};
+use sesh_core::{Agent, AgentsFile, GatewaySettings, token_hash};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -105,13 +105,12 @@ fn mode(_: &Path, _: u32) -> Result<()> {
 }
 
 /// The eval gateway's settings: every upstream is the fakes (research.md R2).
-pub fn eval_gateway(config: &Config) -> GatewaySettings {
+pub fn eval_gateway() -> GatewaySettings {
     let mut g = GatewaySettings::default();
+    for c in crate::up::compose::FAKED_SERVICES {
+        g.outside.insert(c.to_string(), FAKES.into());
+    }
     for u in [
-        &mut g.upstreams.searxng,
-        &mut g.upstreams.kiwix,
-        &mut g.upstreams.open_meteo,
-        &mut g.upstreams.nominatim,
         &mut g.upstreams.test,
         &mut g.upstreams.paperless,
         &mut g.upstreams.miniflux,
@@ -136,10 +135,6 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
     // approve-no-repeat's approval during the call, short for the tasks
     // whose approver answers after it.
     g.approval_wait_secs = 5;
-    g.home = Some(config.gateway.home.clone().unwrap_or(Home {
-        latitude: 59.91,
-        longitude: 10.75,
-    }));
     g
 }
 
@@ -180,7 +175,7 @@ pub struct Prepared {
 
 /// Writes the run's files; only the token's hash reaches the gateway
 /// (data-model.md Eval agent).
-pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
+pub fn prepare(dir: &Path, token: &str) -> Result<Prepared> {
     let root = store::evals_dir(dir);
     secrets::ensure_private_dir(&root)?;
     let rdir = run_dir(dir);
@@ -204,7 +199,7 @@ pub fn prepare(dir: &Path, config: &Config, token: &str) -> Result<Prepared> {
     .save(&gdir)?;
     std::fs::write(
         gdir.join("gateway.toml"),
-        toml::to_string_pretty(&eval_gateway(config))?,
+        toml::to_string_pretty(&eval_gateway())?,
     )?;
     for f in ["agents.toml", "users.toml", "gateway.toml"] {
         mode(&gdir.join(f), 0o644)?;
@@ -641,7 +636,7 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
 
     let _lock = Lock::take(dir)?;
     let token = secrets::random_token()?;
-    let prepared = prepare(dir, &config, &token)?;
+    let prepared = prepare(dir, &token)?;
     let audit = prepared.audit.clone();
     let compose = eval_compose_with(dir, &prepared.ntfy_gateway_pw, &prepared.admin_token);
     let approver = Approver::new(&prepared.ntfy_person_pw);
@@ -881,9 +876,8 @@ mod tests {
     #[test]
     fn prepare_writes_only_the_token_hash_and_fake_upstreams() {
         let dir = tempdir("prep");
-        let config = Config::new("http://srv:8080/v1", "qwen3");
         let token = "eval-token-value-123456";
-        let audit = prepare(&dir, &config, token).unwrap().audit;
+        let audit = prepare(&dir, token).unwrap().audit;
         let rdir = run_dir(&dir);
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
@@ -893,12 +887,11 @@ mod tests {
         let g: GatewaySettings =
             toml::from_str(&std::fs::read_to_string(rdir.join("gateway/gateway.toml")).unwrap())
                 .unwrap();
-        assert_eq!(g.upstreams.searxng, FAKES);
-        assert_eq!(g.upstreams.open_meteo, FAKES);
+        assert_eq!(g.outside["searxng"], FAKES);
+        assert_eq!(g.outside["open-meteo"], FAKES);
         // specs/005: Paperless is a fake too; nothing real.
         assert_eq!(g.upstreams.paperless, FAKES);
         assert_eq!(g.upstreams.miniflux, FAKES, "fake Miniflux");
-        assert!(g.home.is_some());
         assert_eq!(audit, rdir.join("audit/audit.jsonl"));
         assert!(rdir.join("compose.yaml").exists());
         #[cfg(unix)]

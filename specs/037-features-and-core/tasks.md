@@ -89,7 +89,7 @@ One at a time, each with its feature-tier tests and its old code
 deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `news` (was `feeds`) ·
 [ ] T022 `docs` · [ ] T023 `browser` (the first session) ·
 [ ] T024 `schedule` · [ ] T025 `goal` (was `task`) ·
-[ ] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
+[x] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
 [ ] T027 the test features (were `testgate`, `testcred`).
 
 - [ ] T028 Delete what is left of `connectors/`, `pages/`, `calls.rs`,
