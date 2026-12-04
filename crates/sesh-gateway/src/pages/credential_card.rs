@@ -536,16 +536,22 @@ pub(super) async fn credential_card_forget(
 
 /// `POST /google-card/{id}/decline`: the person doesn't want to
 /// connect Google now. The link can't be used any more, and a waiting
-/// agent is told.
+/// agent is told. Recorded first: if the record can't be written,
+/// nothing changes and the link still works (specs/035 FR-021).
 pub(super) async fn google_card_decline(
     State(gw): State<Arc<Gateway>>,
     Path(id): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
-    if !gw.google.decline(&id, b["secret"].as_str().unwrap_or("")) {
+    let secret = b["secret"].as_str().unwrap_or("");
+    let open = gw
+        .google
+        .consent(&id, secret)
+        .is_some_and(|l| !l.used && l.end.is_none());
+    if !open {
         return msg(StatusCode::CONFLICT, GONE);
     }
-    audit(
+    if !audit(
         &gw,
         "person",
         Some("google"),
@@ -553,7 +559,16 @@ pub(super) async fn google_card_decline(
         "allowed",
         "google.consent declined, by its owner".to_string(),
     )
-    .await;
+    .await
+    {
+        return msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Nothing changed: the record of it couldn't be written.",
+        );
+    }
+    if !gw.google.decline(&id, secret) {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
     gw.turns
         .settle_card(&id, crate::relay::turns::CardEnd::Declined);
     msg(StatusCode::OK, "Not connected.")
@@ -979,6 +994,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn declining_google_is_recorded_first_and_nothing_ends_without_the_record() {
+        // specs/035 FR-021: with the audit log down, declining changes
+        // nothing: the consent link still works and no waiting agent is
+        // told the person declined.
+        let gw = Arc::new(gateway(Audit::failing_after(0), GatewaySettings::default()));
+        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
+        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
+        let url = serve(gw.clone()).await;
+        let card = google_card(&gw, "ana");
+        gw.turns.note_card("agent-ana", "google", "Google", &card);
+        let (path, secret) = parts(&card);
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 503);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert_eq!(v["state"], "open", "{v}");
+        assert_eq!(gw.turns.card_end("agent-ana", "google"), None);
+        let id = path.trim_start_matches("/google-card/");
+        let link = gw.google.consent(id, &secret).unwrap();
+        assert!(!link.used && link.end.is_none());
+        // A wrong secret is still refused before anything is recorded.
+        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 409);
+
+        // With the record written, the decline ends the card.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let card = google_card(&gw, "ana");
+        gw.turns.note_card("agent-ana", "google", "Google", &card);
+        let (path, secret) = parts(&card);
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 200);
+        assert_eq!(
+            gw.turns.card_end("agent-ana", "google"),
+            Some(CardEnd::Declined)
+        );
+        assert!(gw.audit.entries().iter().any(|e| {
+            e.reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("google.consent declined"))
+        }));
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 409);
+    }
+
+    #[tokio::test]
     async fn a_person_lists_replaces_and_forgets_only_their_own_logins() {
         // specs/033 US5.
         use crate::schedule::store::Page;
@@ -1198,10 +1256,14 @@ mod tests {
         let _turn = gw.turns.begin("anabot", None);
         gw.logins.saved("ana", "x.org", "person", 1).await.unwrap();
         let said = call().await.unwrap();
-        // specs/034 FR-020: the person was told; nothing of the logins.
-        let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
-        assert_eq!(said, shown, "nothing of the logins: {said}");
-        assert_eq!(call().await.unwrap(), shown);
+        // specs/035 FR-001: the person was told, and the agent is given
+        // the sites the card lists.
+        assert_eq!(said["note"], crate::relay::lines::SHOWN);
+        assert_eq!(
+            crate::connectors::summary_rows(&said)["sites"],
+            json!(["x.org"])
+        );
+        assert_eq!(call().await.unwrap(), said);
         let cards = gw.turns.take_cards("anabot");
         assert_eq!(cards.len(), 1, "one card: {cards:?}");
         assert!(cards[0].contains("/logins-card/") && cards[0].contains('#'));

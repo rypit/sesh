@@ -25,7 +25,7 @@
 </header>
 <main><img id="frame" tabindex="0" alt="The agent's browser, live"></main>
 <div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back.</div>
-<script>
+<script nonce="{nonce}">
 (() => {
   const secret = location.hash.slice(1);
   const img = document.getElementById('frame'), state = document.getElementById('state');

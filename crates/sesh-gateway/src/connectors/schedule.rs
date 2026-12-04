@@ -73,7 +73,7 @@ A schedule exists only after your owner approves it. Stored request texts are un
             (
                 "show",
                 super::method(
-                    "Show your owner their schedules and background tasks, as a card on your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns nothing about them, and the card speaks for itself.",
+                    "Show your owner their schedules and background tasks, as a card on your reply where they can pause, extend or cancel each. Use it when they ask what is scheduled or running. It returns what the card shows (each schedule's id, name, state and next run; each task's id, title and state), to answer and act on, and the card speaks for itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -365,8 +365,10 @@ async fn cancel(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
 const CARD: &str = "schedules";
 
 /// specs/034 FR-013: the gateway adds the person's schedules card to
-/// this turn's reply. It says nothing of any schedule, and nobody is
-/// there to see a card in a scheduled run or a task.
+/// this turn's reply. Nobody is there to see a card in a scheduled run
+/// or a task. specs/035 FR-001: what the card lists (each schedule's
+/// name, state and next run, each task's title and state) is the
+/// agent's too.
 async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
     if gw.runs.of(cx.agent).is_some() || !gw.turns.agent_busy(cx.agent) {
         return Err(
@@ -374,6 +376,34 @@ async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
                 .into(),
         );
     }
+    let owner = &cx.scope.owner;
+    const UNAVAILABLE: &str = "schedules are unavailable";
+    let schedules = gw
+        .schedules
+        .list(owner, false)
+        .await
+        .map_err(|_| UNAVAILABLE.to_string())?;
+    let mut tasks = gw
+        .tasks
+        .list(owner, true)
+        .await
+        .map_err(|_| UNAVAILABLE.to_string())?;
+    tasks.truncate(crate::pages::TASKS_SHOWN);
+    let schedules = schedules
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "state": s.state.as_str(),
+                "next_run": s.next_run_at.map(|t| local_time(gw, t)),
+            })
+        })
+        .collect();
+    let tasks = tasks
+        .iter()
+        .map(|t| json!({"id": t.id, "title": t.title, "state": t.state.as_str()}))
+        .collect();
     if !gw.turns.has_card(cx.agent, CARD) {
         let Some(card) =
             crate::pages::schedules_card(gw, &cx.scope.owner, crate::pages::Focus::All).await
@@ -382,8 +412,10 @@ async fn show(gw: &Gateway, cx: &CallCx<'_>) -> Result<Value, String> {
         };
         gw.turns.show_card(cx.agent, CARD, &card);
     }
-    // specs/034 FR-020: the card speaks for itself.
-    Ok(json!({"shown": true, "note": crate::relay::lines::SHOWN}))
+    Ok(super::shown(
+        vec![("schedules", schedules), ("tasks", tasks)],
+        &[],
+    ))
 }
 
 pub struct ScheduleConnector;

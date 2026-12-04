@@ -78,18 +78,23 @@ pub fn router() -> Router<Arc<Gateway>> {
         .route("/live/{id}/ws", get(ws))
 }
 
-fn html(body: impl Into<String>) -> Response {
+/// A live page with the cards' policy (specs/035 FR-023): its one
+/// script runs by a nonce made for this response, which replaces the
+/// page's `{nonce}` marker. Who may frame it is said by
+/// `pages::who_may_frame` alone.
+fn html(body: String) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let csp = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'"
+    );
     (
         [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self' ws: wss:",
-            ),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+            (header::CONTENT_SECURITY_POLICY, csp),
+            (header::REFERRER_POLICY, "no-referrer".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
         ],
-        body.into(),
+        body.replace("{nonce}", &nonce),
     )
         .into_response()
 }
@@ -410,6 +415,65 @@ mod tests {
             assert!(p.contains("textContent") && !p.contains("innerHTML"));
             assert!(p.contains("'the agent'"), "the words until it comes");
             assert!(!p.contains("the agent is browsing"), "no fixed name");
+        }
+    }
+
+    /// specs/035 FR-023: the live view's page (and its window) carry the
+    /// cards' policy: its one script runs by a nonce fresh on every
+    /// response, nothing inline besides, and no base or form target.
+    #[tokio::test]
+    async fn the_view_carries_the_cards_policy_with_a_fresh_nonce() {
+        async fn got(r: Response) -> (String, String) {
+            let csp = r.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .to_string();
+            let body = axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (csp, String::from_utf8(body.to_vec()).unwrap())
+        }
+        for page in ["view", "control"] {
+            let page_of = || async {
+                let p = Path("abc".to_string());
+                got(if page == "view" {
+                    view_page(p).await
+                } else {
+                    control_page(p).await
+                })
+                .await
+            };
+            let (csp, body) = page_of().await;
+            let script = csp
+                .split(';')
+                .map(str::trim)
+                .find(|d| d.starts_with("script-src"))
+                .unwrap_or_default();
+            let nonce = script
+                .strip_prefix("script-src 'nonce-")
+                .and_then(|n| n.strip_suffix('\''))
+                .unwrap_or_else(|| panic!("{page}: {csp}"));
+            assert!(nonce.len() >= 16, "{page}: {csp}");
+            assert!(!script.contains("unsafe"), "{csp}");
+            for d in [
+                "default-src 'none'",
+                "base-uri 'none'",
+                "form-action 'none'",
+            ] {
+                assert!(csp.split(';').any(|x| x.trim() == d), "{page}: {d}: {csp}");
+            }
+            assert_eq!(body.matches("<script").count(), 1, "{page}");
+            assert!(
+                body.contains(&format!("<script nonce=\"{nonce}\">")),
+                "{page}"
+            );
+            assert!(!body.contains("{nonce}"), "{page}: the marker is replaced");
+            assert!(
+                !csp.contains("frame-ancestors"),
+                "who may frame is said in one place"
+            );
+            let (again, _) = page_of().await;
+            assert_ne!(again, csp, "{page}: a fresh nonce on every response");
         }
     }
 

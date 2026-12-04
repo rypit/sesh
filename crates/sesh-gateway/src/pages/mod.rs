@@ -58,7 +58,7 @@ use my_memories::{memories_act, memories_card, memories_note, memories_page, mem
 use my_schedules::*;
 use policy::*;
 use schedules::*;
-pub use schedules_card::{Focus, schedules_card, task_login_card};
+pub use schedules_card::{Focus, TASKS_SHOWN, schedules_card, task_login_card};
 use schedules_card::{schedules_card_page, schedules_card_state};
 use search::*;
 use status::*;
