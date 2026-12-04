@@ -1,5 +1,7 @@
 # Feature Specification: Credential cards in the chat
 
+> **Amended by specs/035 (ADR 0041)**: `browser.logins()` returns the sites' host names (FR-018 and User Story 5's first scenario no longer hold that it returns nothing about them), never a login; the site login, task login, Google and "Your logins" cards are built from the one card model in `pages/card/`.
+
 **Feature Branch**: `claude/inspiring-mccarthy-0cn860`
 
 **Created**: 2026-12-03
