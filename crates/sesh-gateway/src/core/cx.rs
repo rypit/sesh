@@ -127,6 +127,21 @@ impl Section<'_> {
             .unwrap_or(d.default)
     }
 
+    /// Setting `key` as the operator set it, if they did and it is within
+    /// the declared bounds; `None` otherwise. For a setting with no
+    /// meaningful default (a place's coordinates): the declared default
+    /// is never read.
+    pub fn given(&self, key: &str) -> Option<f64> {
+        let Some(d) = self.declared.iter().find(|d| d.key == key) else {
+            debug_assert!(false, "setting {key} is not declared");
+            return None;
+        };
+        self.set
+            .and_then(|v| v.get(key))
+            .and_then(Value::as_f64)
+            .filter(|v| (d.min..=d.max).contains(v))
+    }
+
     /// Setting `key` as a count.
     pub fn count(&self, key: &str) -> usize {
         self.get(key).max(0.0) as usize
@@ -179,7 +194,7 @@ impl<'a> Cx<'a> {
             },
             rows,
             later: Later::new(rows, f, now, added.clone()),
-            outside: Http::new(f, rows),
+            outside: Http::new(f, rows, &k.settings.outside),
             secrets: Secrets::new(k, f, owner),
             model: Model::new(k, f, owner, rows),
             index: Index::new(k, f, rows, now, added.clone()),
@@ -358,4 +373,45 @@ pub enum Effect {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskRef {
     pub id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::declare::Setting;
+
+    static DECLARED: &[Setting] = &[Setting {
+        key: "latitude",
+        about: Words::new("The home's latitude."),
+        default: 0.0,
+        min: -90.0,
+        max: 90.0,
+    }];
+
+    #[test]
+    fn a_setting_given_is_the_operators_within_bounds_and_never_the_default() {
+        // contract §2: `cx.settings.given` for a setting with no meaningful
+        // default
+        let section = |v: Option<Value>| -> (Option<f64>, f64) {
+            let s = Section {
+                declared: DECLARED,
+                set: v.as_ref(),
+            };
+            (s.given("latitude"), s.get("latitude"))
+        };
+        assert_eq!(section(None), (None, 0.0));
+        assert_eq!(section(Some(serde_json::json!({}))), (None, 0.0));
+        assert_eq!(
+            section(Some(serde_json::json!({"latitude": 59.9}))),
+            (Some(59.9), 59.9)
+        );
+        assert_eq!(
+            section(Some(serde_json::json!({"latitude": 91}))),
+            (None, 0.0)
+        );
+        assert_eq!(
+            section(Some(serde_json::json!({"latitude": "north"}))),
+            (None, 0.0)
+        );
+    }
 }

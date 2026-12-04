@@ -79,7 +79,10 @@ pub struct Feature {
 }
 ```
 
-`Setting { key, about, default, min, max }` is a number. The operator's
+`Setting { key, about, default, min, max }` is a number;
+`cx.settings.given(key)` reads the operator's value alone (`None` when
+unset or out of bounds), for a setting with no meaningful default (the
+household's home). The operator's
 section (`[gateway.features.<id>]`, the kernel's `Settings::features`)
 is checked against the declarations by `declare::check_settings`
 (an undeclared key, a value that isn't a number within its bounds);
@@ -95,9 +98,13 @@ a declaration may ask for less than DELETE (the core's own `asks` and
 `standing_rules` have none, and `audit` only INSERT). The core's own
 tables are a `Schema` too (`core/tables.rs`), applied the same way.
 `Outside { component, hosts, reply_max, secs }` names the outside
-service by its component name; `hosts` is `Named(&[..])` (exact host
-names: an adopted service on its network) or `Public` (any host whose
-every address is public). `Credential { name, whose, kind }`: a person's
+service by its component name (one feature's only: one module per
+component, which the walk checks); `hosts` is `At(address)` (an adopted
+service at one address: the declared one, or the operator's for that
+component, `[outside] <component> = "http://…"` in `gateway.toml`,
+checked at start by `declare::check_addresses`; a test's world puts
+every one on a closed port until the test puts its fake there) or
+`Public` (any host whose every address is public). `Credential { name, whose, kind }`: a person's
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
 card sets one), one value (`Key`) or a site's login per host
 (`SiteLogin`). No feature may be called `core` (the core's own cards and
@@ -305,12 +312,17 @@ A handler emits effects by returning them in its `Outcome`; there is no
   (`credentials::store_key`: `FEATURE__NAME`, `__P<digest of owner>`,
   `__S<digest of owner and host>`). A value is a `SecretValue`: no
   `Display`, its debug form shows nothing.
-- `cx.outside.get(url, Req)` / `send`: only a declared service's hosts;
-  for `Public`, every address the name resolves to must be public and
-  the client connects to those only; no redirect, no proxy; the reply
-  read whole under `reply_max` (`outside::read`), refused, never cut.
-  A failure names the component and how it failed, never an address,
-  a key or content.
+- `cx.outside.call(component, path, query, Req)`: a GET of `path` (from
+  `/`, under the service's address and its path) on a service declared
+  `At`, the query's values encoded by the core so none becomes another
+  parameter; a path with a dot segment (literal or encoded), a query, a
+  fragment or a backslash is refused unsent. `cx.outside.get(url, Req)`
+  / `send`: an `At` service's exact origin, or, for `Public`, any host
+  whose every address is public, the client connecting to those only.
+  Either way: no redirect, no proxy, the User-Agent `sesh`; the reply
+  read whole under `reply_max` (`outside::read`), refused, never cut;
+  `Reply::success()`, `text()` and `json()` read it. A failure names the
+  component and how it failed, never an address, a key or content.
 - `cx.model.call(&PURPOSE, Content)`: only a declared purpose, for this
   owner; no tools; `Untrusted` text or numbers back; a background
   purpose waits while any chat's run is in progress; one audit row a
@@ -794,8 +806,11 @@ owner-scoped tables under the policy and granted to
   must fail it.
 - **feature**: a feature's own rules, with its outside service faked
   at its seam, in `features/<id>/tests.rs` on the same world
-  (`w.card`, `w.draw`, `w.press` drive a card as the person). Memory's
-  is the first.
+  (`w.card`, `w.draw`, `w.press` drive a card as the person;
+  `testing::fakes::FakeService` is a service on loopback that answers by
+  path and query and keeps each request, put at the component's address
+  through `Settings::outside`). Memory's is the first; `web`, `wiki`,
+  `weather` and `places` are the first with an outside service.
 - **stack**, **eval**: as the ledger assigns.
 
 `make check` runs the first three tiers. The ledger
@@ -842,8 +857,10 @@ owner-scoped tables under the policy and granted to
   `seams/keys.rs` (each runtime's key and each person's chat key, by
   name from the environment).
 - **The boot** (`main.rs`): the settings file (`SESH_GATEWAY_CONFIG`,
-  `GatewaySettings` plus `[features.<id>]`, checked by
-  `declare::check_settings`), the agents and users files
+  `GatewaySettings`, whose `[features.<id>]` and `[outside]` are
+  checked by `declare::check_settings` and `declare::check_addresses`;
+  `sesh.toml`'s `[gateway.features.<id>]` and `[gateway.outside]` pass
+  through to them), the agents and users files
   (`directory::Files`, read again when they change), the gateway
   database (`SESH_AUDIT_DATABASE_URL`, Postgres only: the actions' pool
   and the audit log's own), and the seams from the environment; then

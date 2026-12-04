@@ -348,6 +348,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
     let mut problems = vec![];
     let mut kinds = std::collections::BTreeSet::new();
     let mut purposes = std::collections::BTreeSet::new();
+    let mut components = std::collections::BTreeSet::new();
     for f in registry {
         if f.id == CORE {
             problems.push(format!("{}: a feature may not be called `core`", f.id));
@@ -414,6 +415,34 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 problems.push(format!(
                     "{}: credential {} is the install's but a site login, which a card sets",
                     f.id, c.name
+                ));
+            }
+        }
+        // One module per adopted component (constitution VIII): no two
+        // features reach the same service, and each one's address is one.
+        for o in f.outside {
+            let named = !o.component.is_empty()
+                && o.component
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !named || !components.insert(o.component) {
+                problems.push(format!(
+                    "{}: outside service {} is badly named or another feature's",
+                    f.id, o.component
+                ));
+            }
+            if let crate::core::declare::Hosts::At(a) = o.hosts
+                && crate::core::outside::address(a).is_none()
+            {
+                problems.push(format!(
+                    "{}: outside service {}'s address is not one",
+                    f.id, o.component
+                ));
+            }
+            if o.reply_max == 0 || o.secs == 0 {
+                problems.push(format!(
+                    "{}: outside service {} has no reply limit or no time",
+                    f.id, o.component
                 ));
             }
         }
@@ -1316,7 +1345,20 @@ mod tests {
                 rights: "SELECT, INSERT",
             }],
         },
-        outside: &[],
+        outside: &[
+            crate::core::declare::Outside {
+                component: "twice",
+                hosts: crate::core::declare::Hosts::At("http://twice:8080"),
+                reply_max: 1024,
+                secs: 5,
+            },
+            crate::core::declare::Outside {
+                component: "twice",
+                hosts: crate::core::declare::Hosts::At("ftp://nowhere"),
+                reply_max: 0,
+                secs: 5,
+            },
+        ],
         credentials: &[crate::core::declare::Credential {
             name: "LOGIN",
             whose: Whose::Install,
@@ -1529,6 +1571,9 @@ mod tests {
             "broken: card bad has no fixtures",
             "broken: card bad drawn with hostile text: draws `wipe`, which can't be undone, without the two-tap confirm",
             "broken: credential LOGIN is the install's but a site login, which a card sets",
+            "broken: outside service twice is badly named or another feature's",
+            "broken: outside service twice's address is not one",
+            "broken: outside service twice has no reply limit or no time",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

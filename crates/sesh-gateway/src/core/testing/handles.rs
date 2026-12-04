@@ -3,7 +3,7 @@
 //! second one, `kit`, that tries what it may not. Each test names the
 //! ledger lines it checks.
 
-use super::probe::{PROBE, SERVICE_BASE};
+use super::probe::PROBE;
 use super::world::{START, World, world, world_serving};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
@@ -11,6 +11,7 @@ use crate::core::declare::{
     ToolIn, Words,
 };
 use crate::core::input::NoArgs;
+use crate::core::kernel::Settings;
 use crate::core::outside::Req;
 
 /// `get`'s arguments.
@@ -18,6 +19,14 @@ use crate::core::outside::Req;
 #[serde(deny_unknown_fields)]
 struct Url {
     url: String,
+}
+
+/// `call`'s arguments: a path and one query value.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PathQuery {
+    path: String,
+    q: String,
 }
 use crate::core::seams::model::{Content, Failure, Kind, Untrusted};
 use crate::core::testing::fakes::says;
@@ -67,6 +76,13 @@ static KIT: Feature = Feature {
             run: crate::typed!(get),
         },
         Action {
+            id: "call",
+            about: Words::new("Gets a path of its service."),
+            does: Does::Read,
+            surfaces: BOTH,
+            run: crate::typed!(call),
+        },
+        Action {
             id: "later",
             about: Words::new("Runs its background purpose."),
             does: Does::Read,
@@ -86,7 +102,7 @@ static KIT: Feature = Feature {
     schema: Schema::NONE,
     outside: &[Outside {
         component: "kit-service",
-        hosts: Hosts::Named(&["127.0.0.1"]),
+        hosts: Hosts::At("http://kit-service:8080"),
         reply_max: 64,
         secs: 5,
     }],
@@ -112,6 +128,16 @@ fn token<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
 fn get<'a>(cx: &'a mut Cx<'_>, args: Url) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let r = cx.outside.get(&args.url, Req::default()).await?;
+        Ok(Outcome::result(json!({"status": r.status})))
+    })
+}
+
+fn call<'a>(cx: &'a mut Cx<'_>, args: PathQuery) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    Box::pin(async move {
+        let r = cx
+            .outside
+            .call("kit-service", &args.path, &[("q", &args.q)], Req::default())
+            .await?;
         Ok(Outcome::result(json!({"status": r.status})))
     })
 }
@@ -156,6 +182,15 @@ struct Service {
     seen: Mutex<Vec<(String, Option<String>)>>,
 }
 
+/// A world whose probe and kit services are at `url`.
+fn at(url: &str) -> impl FnOnce(&mut Settings) {
+    let url = url.to_string();
+    move |s| {
+        s.outside.insert("probe-service".into(), url.clone());
+        s.outside.insert("kit-service".into(), url);
+    }
+}
+
 async fn service() -> (String, Arc<Service>) {
     use axum::body::Body;
     use axum::extract::State;
@@ -192,9 +227,8 @@ async fn fetch(w: &World, path: &str) -> Result<Outcome, crate::core::kernel::Re
 #[tokio::test]
 async fn a_features_credential_goes_only_to_its_own_service_and_never_back() {
     // L-SEC-002 (the handle), L-SEC-003, L-SEC-004, L-SEC-005 (fetch)
-    let w = world(REG, |_| {}).await;
     let (url, svc) = service().await;
-    SERVICE_BASE.with(|b| *b.borrow_mut() = Some(url.clone()));
+    let w = world(REG, at(&url)).await;
     // Not set: "not set up yet", and nothing is sent.
     let o = fetch(&w, "ok").await.unwrap();
     assert_eq!(o.result, json!({"set_up": false}));
@@ -251,9 +285,8 @@ async fn a_features_credential_goes_only_to_its_own_service_and_never_back() {
 #[tokio::test]
 async fn a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed() {
     // L-EGR-050, L-EGR-051, L-UNT-042, L-CNT-036
-    let w = world(REG, |_| {}).await;
     let (url, _) = service().await;
-    SERVICE_BASE.with(|b| *b.borrow_mut() = Some(url.clone()));
+    let w = world(REG, at(&url)).await;
     w.store.set("PROBE__TOKEN", "k");
     let too_large = "The reply from probe-service was larger than 4096 bytes; none of it was used.";
     for path in ["big", "chunked"] {
@@ -268,7 +301,8 @@ async fn a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed() {
             && r["reason"] == too_large)
     );
     // Unreachable: how it failed, never the address.
-    SERVICE_BASE.with(|b| *b.borrow_mut() = Some("http://127.0.0.1:9".into()));
+    let w = world(REG, |_| {}).await;
+    w.store.set("PROBE__TOKEN", "k");
     let e = fetch(&w, "ok").await.unwrap_err();
     assert_eq!(e.message, "probe-service could not be reached.");
     assert!(!e.message.contains("127.0.0.1"));
@@ -278,9 +312,9 @@ async fn a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed() {
 async fn only_declared_hosts_and_never_the_home_network_for_the_public_internet() {
     // L-EGR-020 (the handle), L-SEC-003, L-EGR-002 (a feature's way out
     // is its declaration)
-    let w = world(REG, |_| {}).await;
     let (url, svc) = service().await;
-    // `kit` declares 127.0.0.1 only: any other host is refused unsent.
+    let w = world(REG, at(&url)).await;
+    // `kit`'s service is at `url` only: any other host is refused unsent.
     for bad in [
         "http://localhost:9/x",
         "http://10.0.0.1/x",
@@ -309,7 +343,6 @@ async fn only_declared_hosts_and_never_the_home_network_for_the_public_internet(
         .unwrap();
     assert_eq!(o.result["status"], 200);
     // The public internet: a name that is the home network is refused.
-    SERVICE_BASE.with(|b| *b.borrow_mut() = Some(url));
     w.store.set("PROBE__TOKEN", "k");
     let before = svc.seen.lock().unwrap().len();
     let e = w
@@ -591,4 +624,101 @@ async fn a_file_reference_is_its_agents_for_its_owner_and_expires() {
     assert_eq!(e.status, 400);
     // No file's text in the audit log.
     assert!(!json!(w.db.audit_rows().await).to_string().contains("07:40"));
+}
+
+#[tokio::test]
+async fn a_service_at_one_address_is_reached_there_by_path_with_its_query_encoded() {
+    // L-EGR-052 (the core's half: no path leaves the service's address);
+    // contract §4 (`cx.outside.call`: the operator's address for it, the
+    // query encoded, the User-Agent)
+    let svc = super::fakes::FakeService::start(|_| (200, b"{}".to_vec())).await;
+    let url = svc.url.clone();
+    let w = world(REG, at(&url)).await;
+    let call = |path: &str, q: &str| {
+        let args = json!({"path": path, "q": q});
+        let who = w.agent("a1", 1);
+        let k = w.kernel.clone();
+        async move { k.act(&who, "kit", "call", args).await }
+    };
+    let o = call("/search", "rain&format=xml#x").await.unwrap();
+    assert_eq!(o.result["status"], 200);
+    let asked = svc.last();
+    assert_eq!(asked.path, "/search");
+    // One parameter, its value whole: nothing in it became another.
+    assert_eq!(
+        asked.query,
+        [("q".to_string(), "rain&format=xml#x".to_string())]
+    );
+    assert_eq!(asked.agent.as_deref(), Some("sesh"));
+    let sent = svc.seen().len();
+    // A path that would leave the address is refused unsent.
+    for bad in [
+        "search",
+        "/a/../b",
+        "/a/%2E%2e/b",
+        "/./b",
+        "/a?x=1",
+        "/a#b",
+        "/a\\b",
+    ] {
+        let e = call(bad, "x").await.unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (
+                502,
+                "That path is not one this feature may ask for; nothing was sent."
+            ),
+            "{bad}"
+        );
+    }
+    assert_eq!(svc.seen().len(), sent);
+    // Under an address with a path, a path stays under it.
+    let w2 = world(REG, at(&format!("{url}/root"))).await;
+    w2.kernel
+        .act(
+            &w2.agent("a1", 1),
+            "kit",
+            "call",
+            json!({"path": "/x", "q": "1"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(svc.last().path, "/root/x");
+    // With no address of the operator's, the declared one; a world's is a
+    // closed port, and the failure names the service, not the address.
+    let w3 = world(REG, |_| {}).await;
+    let e = w3
+        .kernel
+        .act(
+            &w3.agent("a1", 1),
+            "kit",
+            "call",
+            json!({"path": "/x", "q": "1"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.message, "kit-service could not be reached.");
+}
+
+#[test]
+fn the_operators_addresses_name_declared_services_and_are_addresses() {
+    // contract §2 (`check_addresses`: an address for a service no feature
+    // declares at one address, or one that isn't an address, stops the
+    // gateway at start)
+    use crate::core::declare::check_addresses;
+    use std::collections::BTreeMap;
+    let set = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
+    assert!(check_addresses(REG, &set("kit-service", "http://stub:8000")).is_ok());
+    assert!(check_addresses(REG, &set("probe-service", "https://x.example/api")).is_ok());
+    for (k, v) in [
+        ("nothing", "http://stub:8000"),
+        ("probe-web", "http://stub:8000"),
+        ("kit-service", "ftp://stub"),
+        ("kit-service", "http://u:p@stub"),
+        ("kit-service", "http://stub/?q=1"),
+        ("kit-service", "http://stub/#f"),
+        ("kit-service", "stub:8000"),
+    ] {
+        assert!(check_addresses(REG, &set(k, v)).is_err(), "{k} = {v}");
+    }
 }

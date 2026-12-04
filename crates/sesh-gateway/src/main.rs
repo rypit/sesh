@@ -8,8 +8,9 @@
 //! Configuration from the environment (`sesh up` writes it):
 //!
 //! - `SESH_GATEWAY_CONFIG`: `gateway.toml` ([`sesh_core::GatewaySettings`]),
-//!   plus a `[features.<id>]` table of each feature's own settings
-//!   (checked against the declarations; an unknown key stops the gateway)
+//!   with a `[features.<id>]` table of each feature's own settings and an
+//!   `[outside]` table of the outside services' addresses (each checked
+//!   against the declarations; an unknown key stops the gateway)
 //! - `SESH_AGENTS_FILE`, `SESH_USERS_FILE`: the agents and users files
 //!   (default `/etc/sesh/agents.toml`, `/etc/sesh/users.toml`), read again
 //!   when they change
@@ -43,7 +44,7 @@ use sesh_core::GatewaySettings;
 use sesh_gateway::core::agents::{self, Surface};
 use sesh_gateway::core::audit::Audit;
 use sesh_gateway::core::data::Pool;
-use sesh_gateway::core::declare::{check_settings, schema_json};
+use sesh_gateway::core::declare::{check_addresses, check_settings, schema_json};
 use sesh_gateway::core::deferred::Periods;
 use sesh_gateway::core::directory::{Directory, Files};
 use sesh_gateway::core::effects::NotifyAsks;
@@ -61,7 +62,6 @@ use sesh_gateway::core::seams::secrets::{Infisical, NoStore, SecretStore, Secret
 use sesh_gateway::core::seams::webui::Webui;
 use sesh_gateway::core::tables;
 use sesh_gateway::features;
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -70,29 +70,22 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-/// The settings file: the gateway's settings, and each feature's own
-/// section, checked against the declarations.
-fn settings() -> anyhow::Result<(GatewaySettings, BTreeMap<String, serde_json::Value>)> {
+/// The settings file: the gateway's settings, with each feature's own
+/// section and the outside services' addresses checked against the
+/// declarations.
+fn settings() -> anyhow::Result<GatewaySettings> {
     let Some(path) = env("SESH_GATEWAY_CONFIG") else {
-        return Ok((GatewaySettings::default(), BTreeMap::new()));
+        return Ok(GatewaySettings::default());
     };
-    let mut table: toml::Table = toml::from_str(&std::fs::read_to_string(&path)?)?;
-    let sections = match table.remove("features") {
-        None => BTreeMap::new(),
-        Some(toml::Value::Table(t)) => t
-            .into_iter()
-            .map(|(k, v)| Ok((k, serde_json::to_value(v)?)))
-            .collect::<anyhow::Result<_>>()?,
-        Some(_) => anyhow::bail!("[features] in {path} is not a table"),
-    };
-    let s: GatewaySettings = toml::Value::Table(table).try_into()?;
+    let s: GatewaySettings = toml::from_str(&std::fs::read_to_string(&path)?)?;
     s.validate()?;
-    check_settings(features::REGISTRY, &sections).map_err(anyhow::Error::msg)?;
-    Ok((s, sections))
+    check_settings(features::REGISTRY, &s.features).map_err(anyhow::Error::msg)?;
+    check_addresses(features::REGISTRY, &s.outside).map_err(anyhow::Error::msg)?;
+    Ok(s)
 }
 
 /// The kernel's settings, from the gateway's.
-fn kernel_settings(s: &GatewaySettings, sections: BTreeMap<String, serde_json::Value>) -> Settings {
+fn kernel_settings(s: &GatewaySettings) -> Settings {
     Settings {
         ask_ttl_secs: s.approval_ttl_secs as i64,
         pending_max: s.approvals_pending_max as i64,
@@ -106,7 +99,8 @@ fn kernel_settings(s: &GatewaySettings, sections: BTreeMap<String, serde_json::V
         ref_ttl_secs: s.ref_ttl_secs as i64,
         login_card_secs: s.form_ttl_secs as i64,
         cards_base: s.approvals_base_url.clone(),
-        features: sections,
+        features: s.features.clone(),
+        outside: s.outside.clone(),
         ..Settings::default()
     }
 }
@@ -182,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     tracing_subscriber::fmt().with_target(false).init();
-    let (s, sections) = settings()?;
+    let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {
         anyhow::bail!("SESH_AUDIT_DATABASE_URL must name the gateway's Postgres database");
     };
@@ -192,7 +186,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     let clock = Clock::system();
     let pool = Pool::new(url.clone(), 16);
-    let settings = kernel_settings(&s, sections);
+    let settings = kernel_settings(&s);
     let publish = Arc::new(match env("SESH_NTFY_URL") {
         Some(u) => Ntfy::new(
             &u,

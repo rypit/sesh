@@ -734,6 +734,24 @@ mod tests {
     }
 
     #[test]
+    fn features_settings_and_outside_addresses_pass_through_to_the_gateway() {
+        // specs/037: `[gateway.features.<id>]` and `[gateway.outside]` in
+        // sesh.toml are `[features.<id>]` and `[outside]` in gateway.toml,
+        // which the gateway checks against its declarations.
+        let g: GatewaySettings = toml::from_str(
+            "[outside]\nsearxng = \"http://stub-llm:8000\"\n\
+             [features.weather]\nlatitude = 59.91\nlongitude = 10.75\n",
+        )
+        .unwrap();
+        assert_eq!(g.outside["searxng"], "http://stub-llm:8000");
+        assert_eq!(g.features["weather"]["latitude"], 59.91);
+        let back: GatewaySettings = toml::from_str(&toml::to_string_pretty(&g).unwrap()).unwrap();
+        assert_eq!(back, g);
+        let none = toml::to_string_pretty(&GatewaySettings::default()).unwrap();
+        assert!(!none.contains("[outside]") && !none.contains("[features"));
+    }
+
+    #[test]
     fn approval_settings_default_and_validate() {
         let s = GatewaySettings::default();
         assert_eq!(s.approvals_base_url, "http://127.0.0.1:7002");
@@ -918,9 +936,19 @@ pub struct GatewaySettings {
     #[serde(default = "d_result")]
     pub max_result_bytes: usize,
     #[serde(default)]
-    pub home: Option<Home>,
-    #[serde(default)]
     pub upstreams: Upstreams,
+    /// Where each outside service a gateway feature declares at one
+    /// address is, by component (`searxng = "http://stub-llm:8000"`): one
+    /// not named is at its declared address. The gateway refuses an
+    /// address for a service no feature declares (specs/037).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outside: BTreeMap<String, String>,
+    /// Each gateway feature's own settings, by the feature's id
+    /// (`[gateway.features.weather]` in `sesh.toml`, `[features.weather]`
+    /// in `gateway.toml`): numbers within the bounds the feature declares,
+    /// which the gateway checks at start (specs/037).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, serde_json::Value>,
     /// Base of the approval and form links the person opens (specs/004).
     #[serde(default = "d_approvals_base")]
     pub approvals_base_url: String,
@@ -1479,24 +1507,9 @@ impl Default for BrowserSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Home {
-    pub latitude: f64,
-    pub longitude: f64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Upstreams {
-    #[serde(default = "d_searxng")]
-    pub searxng: String,
-    #[serde(default = "d_kiwix")]
-    pub kiwix: String,
-    #[serde(default = "d_open_meteo")]
-    pub open_meteo: String,
-    #[serde(default = "d_nominatim")]
-    pub nominatim: String,
     /// The test connectors' upstream (stub mode only).
     #[serde(default = "d_test")]
     pub test: String,
@@ -1515,18 +1528,6 @@ fn d_calls() -> u32 {
 }
 fn d_result() -> usize {
     65536
-}
-fn d_searxng() -> String {
-    "http://searxng:8080".into()
-}
-fn d_kiwix() -> String {
-    "http://kiwix:8080".into()
-}
-fn d_open_meteo() -> String {
-    "https://api.open-meteo.com".into()
-}
-fn d_nominatim() -> String {
-    "https://nominatim.openstreetmap.org".into()
 }
 fn d_test() -> String {
     "http://stub-llm:8000".into()
@@ -1574,10 +1575,6 @@ fn d_feeds_per_owner() -> u32 {
 impl Default for Upstreams {
     fn default() -> Self {
         Upstreams {
-            searxng: d_searxng(),
-            kiwix: d_kiwix(),
-            open_meteo: d_open_meteo(),
-            nominatim: d_nominatim(),
             test: d_test(),
             paperless: d_paperless(),
             miniflux: d_miniflux(),
@@ -1617,8 +1614,9 @@ impl Default for GatewaySettings {
             deadline_secs: d_deadline(),
             max_calls: d_calls(),
             max_result_bytes: d_result(),
-            home: None,
             upstreams: Upstreams::default(),
+            outside: BTreeMap::new(),
+            features: BTreeMap::new(),
             approvals_base_url: d_approvals_base(),
             webui_origins: vec![],
             approval_ttl_secs: d_approval_ttl(),
@@ -1696,11 +1694,6 @@ impl GatewaySettings {
         }
         if self.approvals_pending_max == 0 || self.approvals_per_hour == 0 {
             bail!("gateway approval limits must be at least 1");
-        }
-        if let Some(h) = &self.home
-            && (!(-90.0..=90.0).contains(&h.latitude) || !(-180.0..=180.0).contains(&h.longitude))
-        {
-            bail!("gateway.home is not a valid latitude/longitude");
         }
         if !(1..=1000).contains(&self.feeds_max_per_owner) {
             bail!("gateway.feeds_max_per_owner must be 1-1000");

@@ -20,6 +20,7 @@ use super::declare::{Feature, Hosts, Outside as Declared, Words};
 use super::seams::secrets::SecretValue;
 use crate::core::cards::model::words::Slot;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
@@ -117,6 +118,16 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// Whether the service answered with success (2xx).
+    pub fn success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// The body as text, if it is UTF-8.
+    pub fn text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.body).ok()
+    }
+
     /// The body as JSON; `None` if it isn't.
     pub fn json(&self) -> Option<Value> {
         serde_json::from_slice(&self.body).ok()
@@ -138,33 +149,139 @@ pub struct Req<'b> {
 pub struct Http<'a> {
     feature: &'static Feature,
     rows: super::data::Rows<'a>,
+    /// The operator's addresses for services declared at one address.
+    addresses: &'a BTreeMap<String, String>,
 }
 
 const REFUSED_HOST: Words =
     Words::new("That address is not one this feature may reach; nothing was sent.");
+const REFUSED_PATH: Words =
+    Words::new("That path is not one this feature may ask for; nothing was sent.");
 const NOT_PUBLIC: Words =
     Words::new("That address is on a home or private network; nothing was sent.");
 const TOO_LARGE: &str = "The reply from {} was larger than {} bytes; none of it was used.";
 const UNREACHABLE: &str = "{} could not be reached.";
 const BROKEN: &str = "{} sent a reply that could not be read.";
 
+/// What every request says it is.
+const USER_AGENT: &str = "sesh";
+
+/// `s` as a service's address: `http` or `https`, a host, an optional
+/// port and path, no login, query or fragment.
+pub fn address(s: &str) -> Option<url::Url> {
+    let u = url::Url::parse(s).ok()?;
+    (matches!(u.scheme(), "http" | "https")
+        && u.host_str().is_some_and(|h| !h.is_empty())
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none())
+    .then_some(u)
+}
+
+/// Whether `a` and `b` are the same scheme, host and port.
+fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.origin() == b.origin()
+}
+
+/// `path` (from `/`) under `base`: refused if it holds a query, a
+/// fragment, a backslash, an encoded or literal dot segment, or would
+/// land anywhere but under `base`'s own path.
+fn under(base: &url::Url, path: &str) -> Option<url::Url> {
+    if !path.starts_with('/')
+        || path.contains(['?', '#', '\\'])
+        || path.split('/').any(|seg| {
+            let s = seg.to_ascii_lowercase().replace("%2e", ".");
+            s == "." || s == ".."
+        })
+    {
+        return None;
+    }
+    let root = base.path().trim_end_matches('/');
+    let mut u = base.clone();
+    u.set_path(&format!("{root}{path}"));
+    (same_origin(&u, base) && u.path().starts_with(root)).then_some(u)
+}
+
 impl<'a> Http<'a> {
-    pub(in crate::core) fn new(feature: &'static Feature, rows: super::data::Rows<'a>) -> Http<'a> {
-        Http { feature, rows }
+    pub(in crate::core) fn new(
+        feature: &'static Feature,
+        rows: super::data::Rows<'a>,
+        addresses: &'a BTreeMap<String, String>,
+    ) -> Http<'a> {
+        Http {
+            feature,
+            rows,
+            addresses,
+        }
     }
 
-    /// The declared service whose hosts admit `url`'s host.
+    /// Where `svc`, declared at one address, is: the operator's address
+    /// for it, else its declared one.
+    fn at(&self, svc: &Declared) -> Option<url::Url> {
+        let Hosts::At(default) = svc.hosts else {
+            return None;
+        };
+        address(
+            self.addresses
+                .get(svc.component)
+                .map(String::as_str)
+                .unwrap_or(default),
+        )
+    }
+
+    /// The declared service that admits `url`: one at one address whose
+    /// address has `url`'s scheme, host and port, else one on the public
+    /// internet.
     fn service(&self, url: &url::Url) -> Option<&'static Declared> {
-        let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-        self.feature.outside.iter().find(|o| match o.hosts {
-            Hosts::Named(names) => names.iter().any(|n| *n == host),
-            Hosts::Public => true,
+        let at = self
+            .feature
+            .outside
+            .iter()
+            .find(|o| self.at(o).is_some_and(|a| same_origin(&a, url)));
+        at.or_else(|| {
+            self.feature
+                .outside
+                .iter()
+                .find(|o| matches!(o.hosts, Hosts::Public))
         })
     }
 
     /// GET `url`.
     pub async fn get(&self, url: &str, req: Req<'_>) -> Result<Reply, Refusal> {
         self.send(url, req).await
+    }
+
+    /// GET `path` (from `/`, under its address's own path) with `query` on
+    /// `component`, a service this feature declares at one address
+    /// (`Hosts::At`). The query's values are encoded here, so nothing in
+    /// them can become another parameter. A path that would leave the
+    /// address (a dot segment, a query, a fragment) is refused unsent.
+    pub async fn call(
+        &self,
+        component: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        req: Req<'_>,
+    ) -> Result<Reply, Refusal> {
+        let Some(svc) = self
+            .feature
+            .outside
+            .iter()
+            .find(|o| o.component == component)
+        else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        let Some(base) = self.at(svc) else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        let Some(mut u) = under(&base, path) else {
+            return Err(Refusal::Outside(REFUSED_PATH));
+        };
+        if !query.is_empty() {
+            u.query_pairs_mut().extend_pairs(query);
+        }
+        self.request(svc, u, req).await
     }
 
     /// Sends `req` to `url`: refused unless the host is declared (and, for
@@ -174,16 +291,21 @@ impl<'a> Http<'a> {
         let Ok(u) = url::Url::parse(url) else {
             return Err(Refusal::Outside(REFUSED_HOST));
         };
-        if !matches!(u.scheme(), "http" | "https") {
+        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
             return Err(Refusal::Outside(REFUSED_HOST));
         }
         let Some(svc) = self.service(&u) else {
             return Err(Refusal::Outside(REFUSED_HOST));
         };
+        self.request(svc, u, req).await
+    }
+
+    async fn request(&self, svc: &Declared, u: url::Url, req: Req<'_>) -> Result<Reply, Refusal> {
         super::cx::not_holding(&self.rows, "an outside call");
         let name = || Slot::Words(Words::new(svc.component));
         let mut builder = reqwest::Client::builder()
             .no_proxy()
+            .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(svc.secs.max(1)));
@@ -192,14 +314,14 @@ impl<'a> Http<'a> {
             // client connects to those addresses only (no second lookup).
             let host = u.host_str().unwrap_or_default().to_string();
             let port = u.port_or_known_default().unwrap_or(443);
-            let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+            let bare = host.trim_start_matches('[').trim_end_matches(']');
+            let addrs: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
                 Ok(ip) => vec![SocketAddr::new(ip, port)],
                 Err(_) => tokio::net::lookup_host((host.as_str(), port))
                     .await
                     .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?
                     .collect(),
             };
-            let bare = host.trim_start_matches('[').trim_end_matches(']');
             if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
                 return Err(Refusal::Outside(NOT_PUBLIC));
             }
@@ -211,8 +333,8 @@ impl<'a> Http<'a> {
             .build()
             .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?;
         let mut rb = match req.json {
-            Some(body) => client.post(u.clone()).json(body),
-            None => client.get(u.clone()),
+            Some(body) => client.post(u).json(body),
+            None => client.get(u),
         };
         if let Some(t) = req.bearer {
             rb = rb.bearer_auth(t.expose());

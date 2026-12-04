@@ -406,7 +406,7 @@ pub(crate) static PROBE: Feature = Feature {
     outside: &[
         Service {
             component: "probe-service",
-            hosts: Hosts::Named(&["127.0.0.1"]),
+            hosts: Hosts::At("http://probe-service:8080"),
             reply_max: 4096,
             secs: 5,
         },
@@ -1037,13 +1037,6 @@ pub(crate) static SUMMARISE: Purpose = Purpose {
     alias: "sesh-vision",
 };
 
-thread_local! {
-    /// Where `fetch` reaches the probe's service: the fake of the test on
-    /// this thread, if it set one (a test's runtime is one thread).
-    pub(crate) static SERVICE_BASE: std::cell::RefCell<Option<String>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 fn item_id(args: &ById) -> i64 {
     args.id.parse().unwrap_or(-1)
 }
@@ -1076,34 +1069,22 @@ fn seen<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Ref
 
 fn fetch<'a>(cx: &'a mut Cx<'_>, args: Fetch) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let path = args.path;
-        let base = SERVICE_BASE.with(|b| b.borrow().clone());
-        let url = if args.public {
-            let port = base
-                .as_deref()
-                .and_then(|b| b.rsplit(':').next())
-                .unwrap_or("9")
-                .to_string();
-            format!("http://localhost:{port}/{path}")
-        } else {
-            match base {
-                Some(b) => format!("{b}/{path}"),
-                None => return Ok(Outcome::result(json!({"set_up": false}))),
-            }
-        };
+        let path = format!("/{}", args.path);
         let Some(token) = cx.secrets.get("TOKEN").await? else {
             return Ok(Outcome::result(json!({"set_up": false})));
         };
-        let r = cx
-            .outside
-            .get(
-                &url,
-                Req {
-                    bearer: Some(&token),
-                    ..Req::default()
-                },
-            )
-            .await?;
+        let req = Req {
+            bearer: Some(&token),
+            ..Req::default()
+        };
+        let r = if args.public {
+            // A name that is the home network, on the public internet.
+            cx.outside
+                .get(&format!("http://localhost{path}"), req)
+                .await?
+        } else {
+            cx.outside.call("probe-service", &path, &[], req).await?
+        };
         Ok(Outcome::result(
             json!({"status": r.status, "length": r.body.len()}),
         ))

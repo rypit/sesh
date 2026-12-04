@@ -101,6 +101,10 @@ pub struct Settings {
     /// Each feature's own section, by the feature's id: what `cx.settings`
     /// reads (contract §4). A feature reads its own and no other.
     pub features: std::collections::BTreeMap<String, Value>,
+    /// The operator's address for each outside service a feature declares
+    /// at one address (`Hosts::At`), by component; one not named here is
+    /// at its declared address.
+    pub outside: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -123,6 +127,7 @@ impl Default for Settings {
             login_card_secs: 900,
             cards_base: String::new(),
             features: std::collections::BTreeMap::new(),
+            outside: std::collections::BTreeMap::new(),
         }
     }
 }

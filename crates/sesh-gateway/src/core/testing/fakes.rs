@@ -320,3 +320,87 @@ impl FakeRouter {
         (url, r)
     }
 }
+
+/// An outside service, faked on loopback for a feature's tests at its
+/// seam: it answers each request with what its `answer` gives for the
+/// request's path and query, and keeps every request. A world reaches it
+/// once the test puts its address in `Settings::outside`.
+pub(crate) struct FakeService {
+    /// Its address: `http://127.0.0.1:<port>`.
+    pub url: String,
+    seen: Mutex<Vec<Asked>>,
+}
+
+/// One request a [`FakeService`] was sent.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked {
+    pub path: String,
+    /// The query's pairs, decoded, in order.
+    pub query: Vec<(String, String)>,
+    /// What it said it was (its User-Agent).
+    pub agent: Option<String>,
+}
+
+impl Asked {
+    /// The query's value of `key`.
+    pub fn param(&self, key: &str) -> Option<&str> {
+        self.query
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// What a fake service answers: a status and a body.
+pub(crate) type Answer = fn(&Asked) -> (u16, Vec<u8>);
+
+impl FakeService {
+    /// Starts one on a free loopback port.
+    pub async fn start(answer: Answer) -> std::sync::Arc<FakeService> {
+        use axum::extract::State;
+        use axum::http::{HeaderMap, StatusCode, Uri};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let svc = std::sync::Arc::new(FakeService {
+            url: format!("http://{}", l.local_addr().unwrap()),
+            seen: Mutex::new(Vec::new()),
+        });
+        type Shared = (std::sync::Arc<FakeService>, Answer);
+        async fn serve(
+            State((svc, answer)): State<Shared>,
+            uri: Uri,
+            h: HeaderMap,
+        ) -> (StatusCode, Vec<u8>) {
+            let asked = Asked {
+                path: uri.path().to_string(),
+                query: url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
+                    .into_owned()
+                    .collect(),
+                agent: h
+                    .get("user-agent")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string),
+            };
+            let (status, body) = answer(&asked);
+            svc.seen.lock().unwrap().push(asked);
+            (
+                StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                body,
+            )
+        }
+        let app = axum::Router::new()
+            .fallback(serve)
+            .with_state((svc.clone(), answer));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        svc
+    }
+
+    /// Every request, in order.
+    pub fn seen(&self) -> Vec<Asked> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    /// The last request.
+    pub fn last(&self) -> Asked {
+        self.seen().last().cloned().expect("a request was made")
+    }
+}

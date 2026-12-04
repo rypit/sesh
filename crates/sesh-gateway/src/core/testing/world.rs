@@ -31,6 +31,9 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) const ADMIN: &str = "test-admin-token";
 pub(crate) const START: i64 = 1_800_000_000;
+/// Where every outside service declared at one address is in a world
+/// until its test says otherwise: a closed port on loopback.
+pub(crate) const CLOSED: &str = "http://127.0.0.1:9";
 
 /// The notification channel (ntfy, faked): keeps every notification;
 /// can be down. The approval channel sends each ask through it.
@@ -169,6 +172,13 @@ pub(crate) async fn world_serving(
         admin_token: Some(ADMIN.into()),
         ..Settings::default()
     };
+    // No test reaches a service's declared address (the real one): each
+    // is a closed port until the test puts its fake there.
+    for o in registry.iter().flat_map(|f| f.outside) {
+        if matches!(o.hosts, crate::core::declare::Hosts::At(_)) {
+            settings.outside.insert(o.component.into(), CLOSED.into());
+        }
+    }
     tune(&mut settings);
     let store = Arc::new(FakeStore::default());
     let (url, router) = FakeRouter::start().await;

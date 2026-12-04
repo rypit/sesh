@@ -117,6 +117,34 @@ pub fn check_settings(
     Ok(())
 }
 
+/// The operator's addresses for outside services (`[outside]`, by
+/// component), checked against the registry's declarations: each names a
+/// service some feature declares at one address (`Hosts::At`), and each is
+/// an address: `http` or `https`, a host, an optional port and path, and
+/// no login, query or fragment.
+pub fn check_addresses(
+    registry: &[&Feature],
+    set: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (component, address) in set {
+        let declared = registry
+            .iter()
+            .flat_map(|f| f.outside)
+            .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)));
+        if !declared {
+            return Err(format!(
+                "an address for {component}, which no feature reaches at one address"
+            ));
+        }
+        if super::outside::address(address).is_none() {
+            return Err(format!(
+                "the address for {component} must be http(s)://host[:port][/path], with no login, query or fragment"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One read or change a feature offers, declared once, reachable from
 /// any surface, always run by the kernel.
 pub struct Action {
@@ -305,8 +333,14 @@ pub struct Outside {
 /// Which hosts an outside service is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hosts {
-    /// Exactly these host names (an adopted service on its network).
-    Named(&'static [&'static str]),
+    /// An adopted service at one address (`"http://service:8080"`): this
+    /// one by default, or the one the operator's settings give its
+    /// component (`[outside] <component> = "http://…"`, checked at start by
+    /// [`check_addresses`]). The handle reaches that address's scheme,
+    /// host and port and nothing else, by path (`cx.outside.call`). The
+    /// operator chose it, so no address rule applies: a test stack's
+    /// fakes are on its own network.
+    At(&'static str),
     /// Any host on the public internet: every address it resolves to
     /// must be public (`outside::public`); none on the home network.
     Public,
