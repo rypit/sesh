@@ -222,9 +222,9 @@ pub(crate) fn task_stack() {
     let shown = v["html"].as_str().unwrap_or("").to_string();
     assert_eq!(s, 200, "{v}");
     for want in [
-        "<h1 dir=auto>Crossings</h1>",
+        "<h1><bdi dir=auto>Crossings</bdi></h1>",
         "<summary>Activity</summary>",
-        "search.web: ok",
+        "<bdi dir=auto>search.web</bdi>: <bdi dir=auto>ok</bdi>",
         "Finished",
     ] {
         assert!(shown.contains(want), "the card shows {want:?}: {shown}");

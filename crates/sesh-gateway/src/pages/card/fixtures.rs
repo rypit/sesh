@@ -4,7 +4,7 @@
 //! never screenshotted. Every time in them is `NOW` or counted from it.
 
 use super::model::*;
-use super::words::{Line, Outside, Time, TimeStyle, Words};
+use super::words::{Line, Outside, Slot, Time, TimeStyle, Words};
 
 /// 2026-01-15 09:00 UTC, the fixtures' "now".
 pub const NOW: i64 = 1_768_467_600;
@@ -37,7 +37,231 @@ impl Fixture {
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(memory());
+    all.extend(schedule());
     all
+}
+
+/// The schedules and tasks card (specs/035 T034): everything, a running
+/// task, a paused schedule and a task that waits for a login, each drawn
+/// with the card's own buttons and settings.
+fn schedule() -> Vec<Fixture> {
+    use crate::pages::my_schedules::{action, controls, settings_blocks};
+    let o = |s: &str| Outside::new(s, 300);
+    let at = |s: &str| Outside::new(s, 80);
+    let settings = crate::schedule::store::NotifySettings {
+        quiet_from: "22:00".into(),
+        quiet_to: "07:00".into(),
+        daily_max: 10,
+        results_on: true,
+    };
+    let notify = || Block::Details {
+        key: "notify",
+        summary: "Notifications".into(),
+        open: false,
+        blocks: settings_blocks(&settings),
+    };
+    let activity = || Block::Details {
+        key: "activity",
+        summary: "Activity".into(),
+        open: false,
+        blocks: vec![Block::Note(
+            crate::pages::my_schedules::ACTIVITY_NOTE.into(),
+        )],
+    };
+    let weekly = || Row {
+        title: Line::from(o("Weekly brief")),
+        sub: Some(Line::from("Next run: ").then(at("Friday 16 January 2026, 07:00"))),
+        actions: vec![action(("pause", "Pause")), action(("cancel", "Cancel"))],
+        id: RowId::new("s-weekly"),
+    };
+    let tides = || Row {
+        title: Line::from(o("Tides at the harbour")),
+        sub: Some("Paused by you".into()),
+        actions: vec![
+            action(("resume", "Resume")),
+            action(("extend", "Extend")),
+            action(("cancel", "Cancel")),
+        ],
+        id: RowId::new("s-tides"),
+    };
+    let ferries = || Row {
+        title: Line::from(o("Compare ferry crossings")),
+        sub: Some("Working on it now".into()),
+        actions: vec![action(("cancel_task", "Cancel"))],
+        id: RowId::new("t-ferries"),
+    };
+    let steps = || {
+        Block::Steps(vec![
+            Line::from(o("search.web"))
+                .then(": ")
+                .then(o("ok"))
+                .then(" — ")
+                .then(o("Nordline: 240 kr, 07:15 and 09:40")),
+            Line::from(o("browser.open"))
+                .then(": ")
+                .then(o("ok"))
+                .then(" — ")
+                .then(o("Fjordferry timetable")),
+        ])
+    };
+    let all = Card::new("Schedules and tasks")
+        .with(Block::Heading("Your schedules and tasks".into()))
+        .with(Block::Subheading(Words::fill(
+            "Schedules ({})",
+            vec![Slot::Num(2)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly(), tides()],
+            more: 0,
+        })
+        .with(Block::Subheading(Words::fill(
+            "Tasks ({})",
+            vec![Slot::Num(1)],
+        )))
+        .with(Block::List {
+            rows: vec![ferries()],
+            more: 0,
+        })
+        .with(activity())
+        .with(notify());
+    let mut running = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Compare ferry crossings"))))
+        .with(Block::Note(
+            Line::from("Working on it now. ")
+                .then(o("Looked at 2 pages"))
+                .then("."),
+        ));
+    running
+        .blocks
+        .extend(controls("t-ferries", vec![("cancel_task", "Cancel")]));
+    let running = running
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: true,
+            blocks: vec![
+                Block::Quote(Outside::lines(
+                    "Compare Friday's crossings to the island and tell me the cheapest.",
+                    4000,
+                )),
+                Block::Note(
+                    Line::from("Asked of ")
+                        .then(o("Max"))
+                        .then(" · started ")
+                        .then(at("Thursday 15 January 2026, 08:40")),
+                ),
+                steps(),
+            ],
+        })
+        .with(Block::Subheading(Words::fill(
+            "Schedules ({})",
+            vec![Slot::Num(2)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly(), tides()],
+            more: 0,
+        })
+        .with(notify());
+    let mut paused = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Tides at the harbour"))))
+        .with(Block::Note(
+            Line::from(o("Every day at 06:00"))
+                .then(" · ")
+                .then("Paused by you"),
+        ));
+    paused.blocks.extend(controls(
+        "s-tides",
+        vec![
+            ("resume", "Resume"),
+            ("extend", "Extend"),
+            ("cancel", "Cancel"),
+        ],
+    ));
+    let paused = paused
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: true,
+            blocks: vec![
+                Block::Quote(Outside::lines(
+                    "Tell me the tides at the harbour for today.",
+                    4000,
+                )),
+                Block::Note(
+                    Line::from("Asked of ")
+                        .then(o("Max"))
+                        .then(". Last: ")
+                        .then(at("Wednesday 14 January 2026, 06:00"))
+                        .then(" (a result was posted)."),
+                ),
+                Block::Note(
+                    Line::from("Ends: ")
+                        .then(at("Tuesday 20 January 2026, 06:00"))
+                        .then(" · Posts to ")
+                        .then("your main chat with the agent")
+                        .then("."),
+                ),
+            ],
+        })
+        .with(Block::Subheading(Words::fill(
+            "Other schedules ({})",
+            vec![Slot::Num(1)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly()],
+            more: 0,
+        })
+        .with(notify());
+    let mut waiting = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Book the ferry"))))
+        .with(Block::Note(
+            Line::from("Waiting for a login for ")
+                .then(o("fjordferry.example"))
+                .then(" since ")
+                .then(at("Thursday 15 January 2026, 08:55"))
+                .then(". Add it below; your agent never sees it. ")
+                .then(o("Prepared"))
+                .then("."),
+        ));
+    waiting.blocks.extend(controls(
+        "t-book",
+        vec![("login_form", "Add the login"), ("cancel_task", "Cancel")],
+    ));
+    let waiting = waiting
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: false,
+            blocks: vec![Block::Quote(Outside::lines(
+                "Book the 07:15 crossing on Friday.",
+                4000,
+            ))],
+        })
+        .with(notify());
+    vec![
+        fixture("schedule", "schedules-card", None, CardKind::Schedules, all),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("running"),
+            CardKind::Schedules,
+            running,
+        ),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("paused"),
+            CardKind::Schedules,
+            paused,
+        ),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("task-waiting"),
+            CardKind::Schedules,
+            waiting,
+        ),
+    ]
 }
 
 /// One fixture: `connector/card[-state]`, of `kind`.

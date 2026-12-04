@@ -1727,15 +1727,22 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
     )
     .await;
     assert_eq!((s, v["count"].as_u64()), (200, Some(1)));
-    let html = v["html"].as_str().unwrap();
-    assert!(html.contains("<h2>Ferry sailings</h2>"), "{html}");
+    // specs/035: outside text sits in its own <bdi>; read past it.
+    let html = &v["html"]
+        .as_str()
+        .unwrap()
+        .replace("<bdi dir=auto>", "")
+        .replace("</bdi>", "");
+    assert!(html.contains("<b>Ferry sailings</b>"), "{html}");
     assert!(
         html.contains("Tell me &lt;b&gt;today&#39;s&lt;/b&gt; sailings &amp; nothing else."),
         "{html}"
     );
     assert!(!html.contains("<b>today"));
     assert!(html.contains("every day at 07:00") && html.contains("Next run:"));
-    assert!(html.contains(&format!("data-act=pause data-id=\"{id}\"")));
+    assert!(html.contains(&format!(
+        "<div class=group data-id={id}><div class=row><button type=button data-act=pause"
+    )));
     assert!(
         html.contains("data-act=cancel") && !html.contains("data-act=extend"),
         "{html}"
@@ -2019,12 +2026,14 @@ async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes
         .json()
         .await
         .unwrap();
-    assert!(
-        state["html"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("data-act=extend data-id=\"{id2}\""))
-    );
+    // specs/035: the schedule's buttons are in its group.
+    let html = state["html"].as_str().unwrap();
+    let group = html
+        .split(&format!("<div class=group data-id={id2}>"))
+        .nth(1)
+        .and_then(|g| g.split("</div></div>").next())
+        .unwrap_or_default();
+    assert!(group.contains("data-act=extend"), "{html}");
     let r = http
         .post(format!("{url}/schedules/{grant}/act"))
         .json(&json!({"secret": secret, "schedule": id2, "action": "extend"}))
@@ -2349,10 +2358,11 @@ async fn only_the_person_sets_their_own_notification_settings() {
     assert_eq!(s, 200);
     let html = v["html"].as_str().unwrap();
     assert!(
-        html.contains("<section id=settings>")
-            && html.contains("id=daily_max min=0 max=1000 value=10")
+        html.contains("<h2>Notifications</h2>")
+            && html.contains("id=daily_max name=daily_max min=0 max=1000 value=10"),
+        "{html}"
     );
-    assert!(html.contains("id=results_on checked"));
+    assert!(html.contains("id=results_on name=results_on checked"));
     assert!(html.contains("data-act=loud_on"), "{html}");
     let save = |body: Value| post("settings", body);
     let good = json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "07:00", "daily_max": 5, "results_on": false});
@@ -2372,7 +2382,8 @@ async fn only_the_person_sets_their_own_notification_settings() {
         .unwrap()
         .to_string();
     assert!(
-        html.contains("id=quiet_from value=\"22:00\"") && !html.contains("id=results_on checked")
+        html.contains("id=quiet_from name=quiet_from value=\"22:00\"")
+            && !html.contains("id=results_on name=results_on checked")
     );
     for bad in [
         json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "", "daily_max": 5, "results_on": true}),

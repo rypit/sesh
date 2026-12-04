@@ -128,6 +128,16 @@ mod model {
             blocks: Vec<Block>,
         },
         Form(Vec<Field>),
+        /// Blocks that belong to one thing (a schedule's controls, a
+        /// memory): their buttons send its `id`, and a field in it is
+        /// collected before one elsewhere. With `edit`, the group has a
+        /// second face, hidden until a `Target::Toggle` button shows it
+        /// in place of the first.
+        Group {
+            id: Option<RowId>,
+            blocks: Vec<Block>,
+            edit: Vec<Block>,
+        },
         Buttons {
             actions: Vec<Action>,
             expires: Option<Time>,
@@ -446,12 +456,23 @@ pub(crate) const CARD_JS: &str = include_str!("card.js");
 /// `kind` decides the policy: only the live view shows images (`blob:`).
 #[allow(dead_code)]
 pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
+    shell(kind, label.into(), false)
+}
+
+/// The same shell as a page of its own, never framed (the memories and
+/// schedules pages, which take the cards' blocks so a rule stays in one
+/// place): the card fills the page, with no frame around it.
+pub(super) fn full_page(kind: CardKind, label: impl Into<words::Words>) -> Response {
+    shell(kind, label.into(), true)
+}
+
+fn shell(kind: CardKind, label: words::Words, full: bool) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let label = label.into();
+    let class = if full { " class=page" } else { "" };
     let card =
         render::card(&Card::new(label.clone()).with(Block::Note(words::Line::from("Loading…"))));
     let html = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8>\
+        "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
 <link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{CARD_JS}</script>",
@@ -534,6 +555,12 @@ mod tests {
         assert!(!csp.contains("frame-ancestors"));
         // Two shells never share a nonce.
         let (other, _) = shell(CardKind::Memory).await;
+        // A page of its own is the same shell, filling the page.
+        let r = full_page(CardKind::Memory, "Memory");
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("<!doctype html><html lang=en class=page>"));
+        assert!(STYLE.contains("html.page #card{border:0}"));
         assert_ne!(csp, other);
         // Only the live view shows images, from its own stream.
         let (live, _) = shell(CardKind::Live).await;
@@ -573,6 +600,12 @@ mod tests {
             "iframe:height",
             "/state",
             "\"/state\" + location.search",
+            // The schedules card's older address acts at its own.
+            ".replace(/^\\/frame\\//, \"/schedules-card/\")",
+            // A replace inside a row goes to that row's card.
+            "encodeURIComponent(row.dataset.id)",
+            // A field in the button's own row or group comes first.
+            "value(card, row, name)",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }

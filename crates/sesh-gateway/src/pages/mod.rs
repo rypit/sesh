@@ -1151,7 +1151,7 @@ mod tests {
                 "{path}: {csp}"
             );
             let page = r.text().await.unwrap();
-            assert!(page.contains(card::LEGACY_STYLE), "{path}: {page}");
+            assert!(page.contains(card::STYLE), "{path}: {page}");
             assert!(
                 page.contains("<title>Schedules and tasks</title>"),
                 "{page}"
@@ -1209,73 +1209,81 @@ mod tests {
         }
         // What an agent or a person wrote is text, set apart (FR-008).
         assert!(
-            all.contains("<bdi>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
-                && all.contains("<bdi>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
+            all.contains("<bdi dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
+                && all.contains("<bdi dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
                 && !all.contains("<b>Weekly")
                 && !all.contains("<i>Crossings"),
             "{all}"
         );
-        // The buttons the page offers, small; a cancel takes a second tap.
+        // A row's buttons, by its id: the page's, small; a cancel or a
+        // delete takes a second tap, with its question (specs/035).
+        let row = |id: &str| -> String {
+            let from = format!("<div class=item data-id={id}>");
+            let at = all.find(&from).unwrap_or_else(|| panic!("{id}: {all}"));
+            let rest = &all[at + from.len()..];
+            rest[..rest.find("<div class=item").unwrap_or(rest.len())].to_string()
+        };
+        let small = |act: &str, label: &str| {
+            format!("<button type=button data-act={act} data-path=act class=sm>{label}</button>")
+        };
+        assert!(row("s-weekly").contains(&small("pause", "Pause")), "{all}");
+        assert!(row("s-tides").contains(&small("resume", "Resume")), "{all}");
+        assert!(row("s-tides").contains(&small("extend", "Extend")), "{all}");
         assert!(
-            all.contains(
-                "<button class='sm alt' data-act=pause data-id=\"s-weekly\">Pause</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            all.contains(
-                "<button class='sm alt' data-act=resume data-id=\"s-tides\">Resume</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            all.contains(
-                "<button class='sm alt' data-act=extend data-id=\"s-tides\">Extend</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            !all.contains("data-act=extend data-id=\"s-weekly\""),
+            !row("s-weekly").contains("data-act=extend"),
             "not in its last week"
         );
         assert!(
-            all.contains("<button class='sm danger' data-ask>Cancel</button>"),
+            row("s-weekly").contains(
+                "<button type=button data-act=cancel data-path=act class=danger data-danger \
+data-ask=\"Cancel this schedule? It won&#39;t run again.\" data-go=\"Cancel it\" \
+data-keep=\"Keep\">Cancel</button>"
+            ),
             "{all}"
         );
-        assert!(all.contains("<button class='sm sure-go' data-act=cancel data-id=\"s-weekly\">Cancel it</button><button class='sm alt' data-keep>Keep</button>"), "{all}");
         assert!(
-            all.contains("data-act=cancel_task data-id=\"t-cross\">Cancel it</button>"),
+            row("t-cross").contains(
+                "data-act=cancel_task data-path=act class=danger data-danger \
+data-ask=\"Cancel this task? It does nothing more.\" data-go=\"Cancel it\""
+            ),
             "{all}"
         );
         assert!(
-            all.contains("data-act=delete_task data-id=\"t-done\">Delete it</button>"),
+            row("t-done").contains(
+                "data-act=delete_task data-path=act class=danger data-danger \
+data-ask=\"Delete this task&#39;s record and its steps?\" data-go=\"Delete it\" \
+data-keep=\"Keep\">Delete this record</button>"
+            ),
             "{all}"
         );
-        assert!(all.contains("<button class='sm danger' data-ask>Delete this record</button>"));
         // Activity and the notification settings, folded.
         assert!(
             all.contains("<summary>Activity</summary>")
-                && all.contains("search.web: ok — &lt;b&gt;Nordline&lt;/b&gt; 240 kr"),
+                && all.contains(
+                    "<bdi dir=auto>search.web</bdi>: <bdi dir=auto>ok</bdi> — \
+<bdi dir=auto>&lt;b&gt;Nordline&lt;/b&gt; 240 kr</bdi>"
+                ),
             "{all}"
         );
         assert!(all.contains("<summary>Notifications</summary>") && all.contains("id=daily_max"));
         assert!(!all.contains("<a ") && !all.contains("<script"), "{all}");
+        card::render::check(&all).unwrap();
 
         // A schedule first: its name, its state and its details (FR-011).
         let (_, v) = state(json!({"schedule": "s-weekly"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<h1 dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</h1>"),
+            one.contains("<h1><bdi dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi></h1>"),
             "{one}"
         );
         assert!(one.contains("Next run: "), "{one}");
-        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=req dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</div>"), "{one}");
+        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=quote><bdi dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</bdi></div>"), "{one}");
         assert!(
-            one.contains("Asked of <bdi>Max</bdi>"),
+            one.contains("Asked of <bdi dir=auto>Max</bdi>"),
             "the display name: {one}"
         );
         assert!(
-            one.contains("data-act=loud_on data-id=\"s-weekly\""),
+            one.contains("<div class=group data-id=s-weekly><div class=row><button type=button data-act=loud_on"),
             "{one}"
         );
         assert!(
@@ -1286,7 +1294,7 @@ mod tests {
         let (_, v) = state(json!({"task": "t-cross"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<h1 dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</h1>"),
+            one.contains("<h1><bdi dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</bdi></h1>"),
             "{one}"
         );
         assert!(
@@ -1297,13 +1305,28 @@ mod tests {
         let (_, v) = state(json!({"task": "t-done"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<p class=note>Finished, nothing was changed.</p>"),
+            one.contains("<p class=note><bdi dir=auto>Finished, nothing was changed</bdi>.</p>"),
             "{one}"
         );
         let (_, v) = post(format!("/schedules/{g}/state"), json!({})).await;
         for h in [one.as_str(), all.as_str(), html(&v).as_str()] {
             assert!(!h.contains("Finished. Finished"), "said twice: {h}");
         }
+        // The card script sends the focus in the frame's query (specs/035).
+        let (_, v) = post(format!("/schedules-card/{g}/state?s=s-weekly"), json!({})).await;
+        assert!(html(&v).contains("<h2>Other schedules (1)</h2>"), "{v}");
+        let (_, v) = post(format!("/schedules-card/{g}/state?t=t-cross"), json!({})).await;
+        assert!(html(&v).contains("<h2>Other tasks (1)</h2>"), "{v}");
+        let (_, v) = post(format!("/schedules-card/{g}/state?s=s-bens"), json!({})).await;
+        assert_eq!(html(&v), all, "not hers: no focus");
+        // A row's id, as the card script sends it, is the schedule's or
+        // the task's (specs/035).
+        let (s, _) = post(
+            format!("/schedules-card/{g}/act"),
+            json!({"id": "s-bens", "action": "pause"}),
+        )
+        .await;
+        assert_eq!(s, 404, "not hers");
         // Ben's ids are no focus: her own card, nothing of his.
         for focus in [
             json!({"schedule": "s-bens"}),
@@ -1570,7 +1593,9 @@ mod tests {
             let at = h.find(from).unwrap_or_else(|| panic!("{from} in {h}")) + from.len();
             let rest = &h[at..];
             let rest = &rest[rest.find(open).unwrap() + open.len()..];
-            rest[..rest.find("</p>").unwrap()].to_string()
+            rest[..rest.find("</p>").unwrap()]
+                .replace("<bdi dir=auto>", "")
+                .replace("</bdi>", "")
         };
         let agrees = |got: &str, want: &str| match want.strip_prefix('…') {
             Some(end) => got.starts_with("Waiting for your approval since ") && got.ends_with(end),
@@ -1579,14 +1604,22 @@ mod tests {
         let page = html(format!("/schedules/{g}/state"), json!({})).await;
         for (i, (state, by, _, want)) in table.iter().enumerate() {
             let want = format!("{want}.");
-            let on_page = between(&page, &format!("<section><h3>K{i}</h3>"), "</div><p>");
+            let on_page = between(
+                &page,
+                &format!("<b><bdi dir=auto>K{i}</bdi></b>"),
+                "</div><p class=note>",
+            );
             assert!(
                 agrees(&on_page, &want),
                 "page, {state:?} by {by:?}: {on_page:?}, not {want:?}"
             );
             let focus = json!({"task": format!("t-k{i}")});
             let card = html(format!("/schedules-card/{g}/state"), focus).await;
-            let on_card = between(&card, &format!("<h1 dir=auto>K{i}</h1>"), "<p class=note>");
+            let on_card = between(
+                &card,
+                &format!("<h1><bdi dir=auto>K{i}</bdi></h1>"),
+                "<p class=note>",
+            );
             assert!(
                 agrees(&on_card, &want),
                 "card, {state:?} by {by:?}: {on_card:?}, not {want:?}"
@@ -1610,7 +1643,7 @@ mod tests {
         for (owner, want) in [
             (
                 "cy",
-                "You have no schedules or tasks. Ask <bdi>Juno</bdi> to set one up.",
+                "You have no schedules or tasks. Ask <bdi dir=auto>Juno</bdi> to set one up.",
             ),
             (
                 "dee",
@@ -2418,8 +2451,6 @@ See what I remember</button>"
         ("/google-card/", "T031"),
         ("/credential-card/", "T033"),
         ("/task-login/", "T033"),
-        ("/schedules-card/", "T034"),
-        ("/frame/", "T034"),
         ("/memory-card/", "T035"),
         ("/card/", "T036"),
         ("/live/", "T037"),
@@ -2431,7 +2462,6 @@ See what I remember</button>"
     /// `html` of its `/state`. A card adds its arm as it moves onto the
     /// model (specs/035 Phase 7).
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
-        let _ = gw;
         let enc =
             |t: &str| -> String { url::form_urlencoded::byte_serialize(t.as_bytes()).collect() };
         let post = |path: String, body: Value| async move {
@@ -2455,6 +2485,62 @@ See what I remember</button>"
                     json!({}),
                 )
                 .await
+            }
+            // A schedule's name and request, a task's title, request,
+            // what it waits for and a step's summary, all hers.
+            "/schedules-card/" | "/frame/" => {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static N: AtomicUsize = AtomicUsize::new(0);
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                let now = approvals::now();
+                let mut s = crate::schedule::store::tests::sample("ana", &format!("s-h{n}"));
+                // A name is at most 60 characters; the request holds all of it.
+                let name: String = text.chars().take(60).collect();
+                (s.agent, s.name, s.request) = ("alice".into(), name.clone(), text.into());
+                gw.schedules.insert(&s, 1000).await.unwrap();
+                let mut t = crate::task::store::LongTask::new(
+                    &format!("t-h{n}"),
+                    "ana",
+                    "alice",
+                    "",
+                    &name,
+                    text,
+                    now,
+                    24,
+                );
+                gw.tasks.insert(&t, 1000).await.unwrap();
+                {
+                    use crate::task::store::State as T;
+                    t.state = T::Running;
+                    gw.tasks.save(&t, T::Due).await.unwrap();
+                    t.wait("login", text, now);
+                    gw.tasks.save(&t, T::Running).await.unwrap();
+                }
+                gw.tasks
+                    .add_step(&crate::task::store::Step {
+                        long_task: Some(t.id.clone()),
+                        connector: text.into(),
+                        method: "web".into(),
+                        effect: "read".into(),
+                        outcome: text.into(),
+                        summary: text.into(),
+                        at: now,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+                let mut all = String::new();
+                for q in [String::new(), format!("?s=s-h{n}"), format!("?t=t-h{n}")] {
+                    all.push_str(
+                        &post(
+                            format!("{url}/schedules-card/{g}/state{q}"),
+                            json!({"secret": secret}),
+                        )
+                        .await,
+                    );
+                }
+                all
             }
             _ => panic!(
                 "{prefix} is on the model, but its /state isn't drawn with hostile text here"

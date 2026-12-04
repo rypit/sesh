@@ -84,6 +84,25 @@ fn block(b: &Block) -> String {
             "<div class=form>{}</div>",
             fs.iter().map(field).collect::<String>()
         ),
+        Block::Group {
+            id,
+            blocks: inner,
+            edit,
+        } => {
+            let id = id
+                .as_ref()
+                .map(|i| format!(" data-id={}", escape_value(i.as_str())))
+                .unwrap_or_default();
+            if edit.is_empty() {
+                format!("<div class=group{id}>{}</div>", blocks(inner))
+            } else {
+                format!(
+                    "<div class=group{id}><div class=view>{}</div><div class=edit hidden>{}</div></div>",
+                    blocks(inner),
+                    blocks(edit)
+                )
+            }
+        }
         Block::Buttons { actions, expires } => {
             let exp = expires
                 .map(|t| {
@@ -241,6 +260,7 @@ pub(crate) fn check(html: &str) -> Result<(), String> {
         "datetime",
         "role",
         "alt",
+        "hidden",
     ];
     let lower = html.to_ascii_lowercase();
     for bad in ["<a ", "<a>", "<script", "javascript:"] {
@@ -453,6 +473,24 @@ data-style=day>Thursday 15 January</time></h2>"
         assert_eq!(
             one(Block::Live),
             "<div class=live><img id=live alt=\"\"></div>"
+        );
+        // A group's buttons send its id; with an editor, a second face.
+        assert_eq!(
+            one(Block::Group {
+                id: RowId::new("s-1"),
+                blocks: vec![Block::Note(Line::from("A"))],
+                edit: vec![],
+            }),
+            "<div class=group data-id=s-1><p class=note>A</p></div>"
+        );
+        assert_eq!(
+            one(Block::Group {
+                id: None,
+                blocks: vec![Block::Note(Line::from("A"))],
+                edit: vec![Block::Note(Line::from("B"))],
+            }),
+            "<div class=group><div class=view><p class=note>A</p></div>\
+<div class=edit hidden><p class=note>B</p></div></div>"
         );
         assert_eq!(
             one(Block::Buttons {

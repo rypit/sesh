@@ -342,6 +342,12 @@ impl Line {
         self
     }
 
+    /// This line, then all of `other`.
+    pub fn and(mut self, other: Line) -> Self {
+        self.0.extend(other.0);
+        self
+    }
+
     pub(crate) fn html(&self) -> String {
         self.0
             .iter()
@@ -527,5 +533,11 @@ data-style=date>15 January 2026</time>"
             "Asked of <bdi dir=auto>&lt;img src=x onerror=alert(1)&gt;</bdi> today"
         );
         assert_eq!(Line::new().html(), "");
+        assert_eq!(
+            Line::from("A ")
+                .and(Line::from(Outside::new("b", 9)).then("."))
+                .html(),
+            "A <bdi dir=auto>b</bdi>."
+        );
     }
 }

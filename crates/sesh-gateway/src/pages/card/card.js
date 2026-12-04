@@ -5,7 +5,9 @@
 // acts on nothing the chat sends. Every word it shows is the gateway's.
 "use strict";
 const secret = location.hash.slice(1);
-const base = location.pathname.replace(/\/+$/, "");
+// The schedules card's older address (`/frame/`) is only a shell: it
+// asks and acts at the card's own.
+const base = location.pathname.replace(/\/+$/, "").replace(/^\/frame\//, "/schedules-card/");
 const kept = new Map();
 let last = null, digest = null, timer = null;
 
@@ -114,9 +116,12 @@ function act(b, at) {
   return run(b, at);
 }
 
-// What a field holds, as its handler reads it.
-function value(card, name) {
-  const els = [...card.querySelectorAll("input, textarea")].filter(e => e.name === name);
+// What a field holds, as its handler reads it: the one in the button's
+// own row or group first (a memory's editor), else the card's.
+function value(card, scope, name) {
+  const named = (el) => [...el.querySelectorAll("input, textarea")].filter(e => e.name === name);
+  let els = scope ? named(scope) : [];
+  if (!els.length) els = named(card);
   if (!els.length) return undefined;
   const e = els[0];
   if (e.type === "radio") { const c = els.find(x => x.checked); return c ? c.value : null; }
@@ -135,17 +140,19 @@ function replace(prefix, address) {
 
 async function run(b, at) {
   const card = document.getElementById("card"), path = b.dataset.path || "";
+  const row = at.closest("[data-id]");
   if (b.hasAttribute("data-replace") && !path) {
-    // Another card with the same grant: nothing to ask.
+    // Another card with the same grant, and the row's id after it (a
+    // task's login card): nothing to ask.
     const grant = location.pathname.split("/")[2] || "";
-    location.replace(b.dataset.replace + grant + location.hash);
+    const id = row ? "/" + encodeURIComponent(row.dataset.id) : "";
+    location.replace(b.dataset.replace + grant + id + location.hash);
     return;
   }
   const body = {action: b.dataset.act};
-  const row = at.closest("[data-id]");
   if (row) body.id = row.dataset.id;
   if (digest) body.digest = digest;
-  for (const name of (b.dataset.collect || "").split(" ").filter(Boolean)) body[name] = value(card, name);
+  for (const name of (b.dataset.collect || "").split(" ").filter(Boolean)) body[name] = value(card, row, name);
   for (const x of card.querySelectorAll("button")) x.disabled = true;
   say("Working…");
   const [s, t] = await post(path ? base + "/" + path : base, body);

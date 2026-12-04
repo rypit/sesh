@@ -23,6 +23,7 @@ h2{font-size:13px;font-weight:600;margin:14px 0 4px}
 bdi{unicode-bidi:isolate}
 .quote,.value{white-space:pre-wrap;background:var(--panel);border-radius:12px;padding:8px 12px;margin:6px 0;max-height:60vh;overflow:auto}
 dl.fields{margin:8px 0}dl.fields dt{font-size:12px;color:var(--label);margin-top:8px}dl.fields dd{margin:2px 0 0}
+html.page body{max-width:720px;margin:16px auto}html.page #card{border:0}
 .item{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line)}
 .item .main{flex:1 1 12em;min-width:0}.item small{display:block;font-size:12px;color:var(--muted)}
 .acts,.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.row{margin:12px 0 2px}
