@@ -64,13 +64,16 @@ terms below are used as defined there.
    feature is privileged: memory is a feature that happens to live in
    sesh's codebase, and an agent reaches it through the same wiring as
    any other. The test: a feature is removed by deleting its folder and
-   one registry line.
+   its registry line in the gateway, plus its same-named fake and eval
+   task. Nothing else names it.
 3. **Three surfaces, one per audience.** **Tools** for the agent:
    exactly what the Code Mode MCP exposes to scripts. **Cards** for the
    person: a person's full page is the same card in a larger shell, not
-   a separate thing. **Commands** for the operator: the `sesh` CLI; the
-   admin route is only how a command reaches the gateway. Any feature
-   may have any surface.
+   a separate thing. **Commands** for the operator: `sesh <feature>
+   <action>`, served by one generic client that asks the gateway what a
+   feature's commands are; the CLI holds no code for any one feature,
+   and the admin route is only how a command reaches the gateway. Any
+   feature may have any surface.
 4. **Actions are declared once.** Each read or change a feature offers
    is one action with one handler, reachable from any surface and
    always run by the kernel.
@@ -79,8 +82,11 @@ terms below are used as defined there.
    authorises the actor, derives the owner, gates, audits before a
    change, executes and records. What differs by actor:
    - an agent's change may need the person's approval;
-   - the person's tap on a card is the person acting, so it passes no
-     approval gate, and never skips the audit;
+   - a gate applies only to an agent's change. A card's button is
+     either the person's answer to an ask or the person acting; when
+     the person acts, no gate applies and the audit always does. No
+     button is an approval of something else (ADR 0042, decision 3,
+     holds by design);
    - the operator needs the admin token.
 
    The kernel owns the privileged things (the database, the audit log,
@@ -120,14 +126,35 @@ terms below are used as defined there.
    of a watched page and a long task's piece are each a run; a step is
    an entry in a run's record; the `tasks` table holds runs and
    `long_tasks` holds goals. The `task` tools become `goal`.
-8. **The core** is the kernel, the scheduler, the chat relay, the
-   gateway's ports and the shared seams.
+8. **The core owns exactly the things a feature declares into.** That
+   is the test for what belongs in it; a thing only one feature uses
+   stays in that feature. The core is:
+   - the kernel (actions) and runs, with the scheduler and the chat
+     relay;
+   - the card model, with grants and delivery (a feature declares its
+     cards);
+   - the index (a feature declares what it makes searchable). `library`
+     is a small feature: the tools and commands that search it;
+   - file references (a feature declares the files it can provide): the
+     ids, their owner and agent, their expiry, and asking the feature
+     that issued one for its bytes. The core names no source;
+   - hooks and deferred work (a feature declares them; the core calls
+     and supervises them);
+   - the gateway's ports and the shared seams.
 9. **A seam is a rule, not a folder.** A feature's own seam lives in
    its folder. A seam the core or several features use (Postgres,
    Infisical, ntfy, the model router, Open WebUI, the executor) lives
    in the core. Constitution VIII is unchanged: one module per adopted
    component.
-10. **A call produces two things.** A **result** for the agent: data,
+10. **No list names the features twice.** Every table that lists
+    features today (`CONNECTOR_NAMES`, `CONFIRMS`, `APPROVAL_DISPLAY`,
+    the approval `WORDS`, the relay's `LINES`, the framed prefixes, the
+    card kinds and fixtures, the index's kinds, the `Gateway` struct's
+    fields, the jobs started in `main.rs`) is derived from the
+    declarations. What each table guarded is kept by types (a word on a
+    card or an approval can only be fixed text), and a test prints
+    every feature's words in one place for review.
+11. **A call produces two things.** A **result** for the agent: data,
     plus the gateway's own fixed words about what sesh did on the side.
     **Effects** for the person, which the agent causes but never
     authors, sees or addresses. An effect either **informs** (show a
@@ -136,21 +163,21 @@ terms below are used as defined there.
     makes the work wait until the person answers or the ask expires.
     ADR 0041's decision 1 stands: a show method's result carries the
     summary; the card itself is the effect.
-11. **A session** is something a feature opens that outlives a call and
+12. **A session** is something a feature opens that outlives a call and
     carries its own surface. The browser is the first.
-12. **A notice** is news the agent is given in its next result, in the
+13. **A notice** is news the agent is given in its next result, in the
     gateway's words: an ask's outcome, or the person acting in a
     session. When the person takes over the browser, the agent is told
     that they did, never what they did. A change the person makes on a
     card is not a notice; the agent sees the new state when it next
     reads.
-13. **Search and geo become four features,** each with its own seam and
+14. **Search and geo become four features,** each with its own seam and
     tools named after it: web search, Wikipedia (Kiwix), weather and
     places. Proposed names, still open: `web`, `wiki`, `weather`,
     `places`.
-14. **Mail and calendar, when they return** (ADR 0042), are features of
+15. **Mail and calendar, when they return** (ADR 0042), are features of
     this shape.
-15. **"Feature NNN" becomes "spec NNN"** in `AGENTS.md` and the
+16. **"Feature NNN" becomes "spec NNN"** in `AGENTS.md` and the
     constitution's workflow: a feature is the code unit, a spec is a
     numbered change. This is a wording change to make, not one made
     here.

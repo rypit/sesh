@@ -7,8 +7,11 @@ spec puts it.
 
 ## The two parts
 
-**Core.** The kernel, the scheduler, the chat relay, the gateway's
-ports and the shared seams. It names no feature.
+**Core.** Exactly the things a feature declares into: the kernel and
+runs (with the scheduler and the chat relay), the card model, the
+index, file references, hooks and deferred work; and the gateway's
+ports and the shared seams. It names no feature. A thing only one
+feature uses stays in that feature.
 *Today*: `gw/calls.rs`, `gw/relay.rs`, `gw/listen.rs`, `gw/db.rs`.
 
 **Feature.** One folder with one declaration, named for what it does,
@@ -31,8 +34,9 @@ audience.
   shell. *Today*: the memory card (`/memory-card/{grant}`) and the
   memories page, both from `gw/pages/my_memories.rs`, in `card::page`
   and `card::full_page`.
-- **Commands**, for the operator: the `sesh` CLI. The admin route is
-  only how a command reaches the gateway. *Today*: `sesh memory forget`
+- **Commands**, for the operator: `sesh <feature> <action>`, served by
+  one generic client that asks the gateway what a feature's commands
+  are. The admin route is only how a command reaches the gateway. *Today*: `sesh memory forget`
   (`crates/sesh-cli/src/memory.rs`), which posts to `/admin/memory/forget` on
   the admin listener.
 
@@ -47,8 +51,8 @@ closed list the kernel owns. Each has a fixed contract.
 | Hook | Returns | Today |
 | --- | --- | --- |
 | before a turn | bounded text, marked untrusted under the gateway's header | memory's profile and recall (`runtime/src/recall.js`); the files block (`relay::files_block`) |
-| before a call | "carry on" or "already done"; never changed arguments | `task::already_made`, called from `calls.rs` |
-| after a call | effects only | `task::record_step`, called from `calls.rs`; memory's change sent on `Gateway.remembered` |
+| before a call | "carry on" or "already done"; never changed arguments | none once runs are the core's (`task::already_made`, called from `calls.rs`, becomes the core's own check) |
+| after a call | effects only | memory's change sent on `Gateway.remembered` (`task::record_step` becomes the core's run record) |
 | session start | effects only | the browser's live window, from `browser.in_use` |
 | after a turn | effects only | files handed over (`relay::files_event`); the memory note (`relay::memory_embed`) |
 | housekeeping | nothing; runs on a timer | `sweep_approvals` and `retention` in `gw/main.rs` |
@@ -65,8 +69,9 @@ and hands a feature only narrowed handles.
 `record`). Card and admin handlers audit by hand through `pages::audit`.
 
 **Actor.** Who starts an action: an agent (its change may need the
-person's approval), the person (a tap on a card is the person acting:
-no approval gate, always the audit) or the operator (the admin token).
+person's approval), the person (a card's button is either their answer to
+an ask or the person acting: when they act, no gate applies and the
+audit always does) or the operator (the admin token).
 *Today*: `CallCx.agent` and `CallCx.scope` for an agent;
 `pages::admin_ok` for the operator.
 
@@ -99,6 +104,21 @@ run. A peer of the chat relay.
 **Chat relay.** The part of the core that starts a run from a person's
 message.
 *Today*: `gw/relay.rs` and `relay::turns::Turns`.
+
+**Index.** Everything a person has that can be found, which the core
+runs; a feature declares what it makes searchable. `library` is the
+small feature whose tools and commands search it.
+*Today*: `gw/index/`, with its kinds named in `index/kinds.rs`
+(`memory`, `file`), and `gw/connectors/library.rs`.
+
+**File reference.** An id for one file, issued to one agent, so a
+script can pass the file to another tool without its bytes reaching
+the model. The core keeps the id, its owner and agent and its expiry,
+and asks the feature that issued it for the bytes; a feature declares
+the files it can provide.
+*Today*: `gw/refs.rs`, and `connectors::file_bytes`, which names each
+source (a Paperless document, a browser download, one of the person's
+files).
 
 **Port.** An address the gateway listens on. Plumbing inside the core;
 "listener" is not a term here.
