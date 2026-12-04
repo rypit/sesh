@@ -29,6 +29,7 @@ pub(crate) mod card;
 mod card_grants;
 mod credential_card;
 mod credentials;
+mod draft_card;
 mod feeds;
 mod files;
 mod google;
@@ -55,6 +56,8 @@ use credential_card::{
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
+pub use draft_card::draft_card;
+use draft_card::{draft_card_act, draft_card_page, draft_card_state};
 use feeds::*;
 use google::*;
 pub use logins_card::logins_card;
@@ -129,6 +132,9 @@ pub fn router(gw: Arc<Gateway>) -> Router {
     let agenda = Router::new()
         .route("/agenda-card/{grant}", get(agenda_card_page))
         .route("/agenda-card/{grant}/state", post(agenda_card_state))
+        .route("/draft-card/{grant}", get(draft_card_page))
+        .route("/draft-card/{grant}/state", post(draft_card_state))
+        .route("/draft-card/{grant}/act", post(draft_card_act))
         .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))

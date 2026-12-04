@@ -22,6 +22,9 @@ pub(crate) mod render;
 #[allow(dead_code)]
 pub(crate) mod words;
 
+/// A field's value, by a name that doesn't meet `serde_json::Value`.
+#[allow(unused_imports)]
+pub(crate) use model::Value as FieldValue;
 #[allow(unused_imports)]
 pub(crate) use model::*;
 
