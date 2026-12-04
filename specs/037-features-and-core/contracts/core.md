@@ -61,6 +61,7 @@ pub struct Feature {
     pub searchable: &'static [Kind],   // what it puts in the index
     pub files: Option<&'static dyn FileSource>, // files it can provide (§9)
     pub deferred: &'static [Deferred], // kinds of deferred work (§10)
+    pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
     pub test_only: bool,
 }
 ```
@@ -73,8 +74,9 @@ a declaration may ask for less than DELETE (the core's own `asks` and
 `standing_rules` have none, and `audit` only INSERT). The core's own
 tables are a `Schema` too (`core/tables.rs`), applied the same way.
 `Outside { component }` names the outside service by its component
-name. `CardDecl`, `Hooks`, `Deferred`, `Kind` and `FileSource` exist as
-stubs until the phases that build them.
+name. `CardDecl`, `Kind` and `FileSource` exist as stubs until the
+phases that build them; `Hooks` holds only `housekeeping` until the
+relay's hooks (T012).
 
 `Words` is fixed text (`&'static str`, or a fixed template with typed
 slots), as in ADR 0041. Every word a person or an agent reads that a
@@ -161,7 +163,13 @@ order:
    operator's command names one, checked against the users file. Never
    from `args`.
 3. **Find the action; validate `args`** against its schema. An unknown
-   argument is refused.
+   argument is refused. An agent acts only in a run of its own that is
+   in progress (§6): any other run id is refused. A change offered as a
+   tool in a chat's run only (`ToolIn::ChatRun`) is refused in any other
+   run; a read never is (d20), and the conformance walk refuses a read
+   declared `ChatRun`. In a goal's run, a change an earlier run of the
+   goal made is answered "already done" here, before the gate, with one
+   audit row and no attempt (§6).
 4. **Gate**, only when the actor is an agent and the action is a
    change (d5) that asks for these arguments: an earlier identical ask
    (still waiting, running, or its outcome collected once), then the
@@ -181,9 +189,13 @@ order:
 6. **Open the transaction** bound to the owner (§5) and run the
    handler with its `Cx`.
 7. **Commit**, then deliver the outcome's effects (§7). A handler's
-   error rolls the transaction back; its effects are dropped.
-8. **Record the outcome** in the audit log and in the run's record
-   (§6). A summary of the arguments, never content.
+   error rolls the transaction back; its effects are dropped. An agent's
+   call that went through has its entry in the run's record written in
+   this same transaction, so a change and its entry stand or fall
+   together.
+8. **Record the outcome** in the audit log, and in the run's record
+   when the call didn't go through (§6). A summary of the arguments,
+   never content.
 
 The audit rows are the core's for every actor. A handler cannot write
 one, skip one, or run without one. Every refusal is one row with a
@@ -201,7 +213,9 @@ the ask's. Standing rules are otherwise made, revoked and listed only
 by a person or the operator (`Kernel::make_rule`, `revoke_rule`,
 `rules`); a rule is never changed but to be revoked.
 `Kernel::sweep` expires asks and erases uncollected outcomes;
-`Kernel::recover` ends an interrupted run as unknown.
+`Kernel::recover` ends an interrupted stored call as unknown. An ask's
+entry in the run that asked follows it: denied, expired, or the stored
+call's outcome.
 
 `Cx` is all a handler holds:
 
@@ -217,11 +231,14 @@ pub struct Cx<'a> {
     pub model: Model<'a>,        // its declared purposes on the model channel
     pub index: Index<'a>,        // put / remove / search, its declared kinds
     pub files: Files<'a>,        // issue and resolve references
-    // and to emit:
-    pub effects: Effects<'a>,    // §7
+    // and to defer:
     pub later: Later<'a>,        // §10
 }
 ```
+
+Built so far: `owner`, `actor`, `rows` and `later`. A handler emits
+effects by returning them in its `Outcome`; there is no `effects`
+handle.
 
 No handle gives a raw connection, the audit writer, another owner's
 rows, another feature's tables, or an HTTP client for an undeclared
@@ -275,31 +292,80 @@ has changed: the core checks the order in debug builds.
 
 ## 6. Runs
 
+`gw/core/runs/`.
+
 ```rust
 pub struct Run {
     pub id: RunId, pub owner: Owner, pub agent: AgentId,
-    pub started_by: StartedBy,   // Chat{chat} | Schedule{id} | Goal{id} | Answer{ask}
-    pub state: RunState,         // Running | Ended(End)
+    pub started_by: StartedBy,   // Chat{chat: Option<_>} | Schedule{id} | Goal{id} | Answer{ask}
+    pub source_kind: SourceKind, // Chat | Schedule | Goal: an answer's run has its first run's
+    pub source: String,          // the chat's, schedule's or goal's id
+    pub feature: Option<String>, // the feature whose source made it due
+    pub chat: Option<String>, pub follows: Option<RunId>,
+    pub state: RunState,         // Queued | Running | Ended(End)
+    …
 }
 pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
+
+pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::runs`)
+    fn due(&self, cx, now) -> Vec<Due>;                     // what is due for cx.owner
+    fn resume(&self, cx, kind, id) -> Option<Due>;          // a follow-up's request again
+    fn ended(&self, cx, Ended) -> Posting;                  // Post | Nothing
+}
+pub struct Due { kind: Background, id, agent, words: Words, request: String, chat: Option<String> }
+
+pub trait Runtime { fn run(&self, &RunRequest) -> Result<Reply, RuntimeFailed>; } // the agent's runtime
+pub struct RunRequest { run, owner, agent, identity, words, request, so_far, notices }
+pub trait Chats { fn post(&self, &Post) -> Result<Posted, PostFailed>; }          // Open WebUI
+pub enum PostFailed { Gone, KeyRefused, Down }
 ```
 
-- The core starts every run: the relay for a chat, the scheduler for
-  the other three. One background run at a time, never while a chat's
-  run is in progress for that agent, as today.
-- **The record**: one entry per call, written by the kernel at step 8:
-  feature, action, read or change, outcome, whether it confirms, a
-  digest of a change, and a bounded summary for the owner's activity.
-  Never in the audit log, a log or a notification.
+- The core starts every run: the relay for a chat
+  (`Kernel::start_chat`, `end_chat`), the scheduler (`Scheduler::tick`)
+  for the other three. An agent's call is accepted only in a run of
+  that agent in progress; `Kernel::cancel_run` ends one, withdraws its
+  unanswered asks and drops its effects.
+- **The scheduler** asks each feature's `RunSource` once per owner, as
+  `Actor::Core`, and starts the follow-up runs answers queued first. One
+  background run at a time per agent, never while that agent has any run
+  in progress (a chat's included); agents run side by side. A run is
+  started only for an agent that is still its owner's and granted the
+  feature: otherwise it ends `Failed` (`Why::AgentGone`), the runtime is
+  not called and the source is told. Each run is audited before and
+  after with ids only. The runtime is given the identity block, the
+  source's (or the core's) fixed words, the request and "what you have
+  done so far" as untrusted content, and the agent's notices. A run
+  past `Settings::run_secs` ends `Limit`. `Scheduler::recover`, at
+  start-up, ends every run a restart cut off as failed (`Interrupted`),
+  tells the sources, and never runs one again; when only the
+  scheduler's job restarts, only background runs are ended.
+- **The record** (`run_entries`): one entry per call of an agent in a
+  run: feature, action, read or change, outcome (`done`, `refused`,
+  `failed`, `asked`, `repeated`, `denied`, `expired`, `unknown`),
+  whether it confirms, a digest of a change, the ask's id for an
+  `asked` entry, and a summary of at most 500 characters for the
+  owner's activity. Never in the audit log, a log or a notification.
 - A chat's run is recorded like any other. Its entries carry no
   summary: the person saw the chat.
 - The check that a goal already made a change reads the record
-  (kernel, between steps 4 and 5). A goal's next run is told what its
-  earlier runs did, from the record, marked untrusted.
-- A run's end state and its status line come from the record alone,
-  never from the agent's reply.
+  (kernel, step 3; never for a read or a `repeat_safe` change). A
+  goal's next run and an answer's run are told what was done so far,
+  from the record (`status::so_far`), bounded, under the core's
+  untrusted header.
+- A run's end state and its status line (`Status`: what was made,
+  confirmed or submitted, what waits, what was not made and why) come
+  from the record alone, never from the agent's reply.
 - **Posting** a background run's result into the owner's chat is the
-  core's (the seam to Open WebUI), with the run's effects attached.
+  core's (`Chats`, the seam to Open WebUI): the status line, then the
+  reply, with the run's deliveries attached, when the source says
+  `Posting::Post` (a chat's follow-up always posts). A result waits in
+  its row until posted, oldest first; a person whose chat can't be
+  reached keeps theirs, in order, with no notification meanwhile; a
+  chat that is gone or not the owner's gives way to the main chat.
+  Posted, the text is erased (a check constraint) and the owner is
+  notified who posted where.
+- `Kernel::prune_runs` deletes ended runs past `runs_keep_days` with
+  their records, never one in progress, queued, or waiting to post.
 - Tables: `runs` and `run_entries` are the core's; `goals` and
   `schedules` belong to their features. They are defined fresh (d30):
   nothing is renamed or migrated.
@@ -307,7 +373,11 @@ pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
 ## 7. Effects and notices
 
 ```rust
-pub struct Outcome { pub result: Value, pub effects: Vec<Effect> }
+pub struct Outcome {
+    pub result: Value, pub effects: Vec<Effect>,
+    pub told: Vec<Words>,      // the core's: what it did with the effects
+    pub notices: Vec<Words>,   // the core's: news since the agent last heard
+}
 // A handler's error: Refusal::{Invalid(Words), NotFound, Data(data::Error)}.
 
 pub enum Effect {
@@ -325,13 +395,30 @@ pub enum Effect {
 
 - A handler returns effects; it never builds a card's address, issues
   a grant or touches the relay.
-- The core delivers them. In a chat's run: on the reply, once per kind
-  of card a run, within the per-reply limit. In a background run: on
-  the message the core posts, or dropped if it posts none (d20).
+- The core delivers them (`gw/core/effects.rs`): each becomes a
+  `Delivery { kind, feature, key }` on the run's row (a card's declared
+  id, a file reference's id, a session's id, a validated host or an
+  ask's id; never content or an address). In a chat's run the relay
+  takes them for the reply (`Kernel::deliveries`); in a background run
+  they ride on the message the core posts, or are dropped if it posts
+  none (d20). A card is added once a run; informing ones within
+  `Settings::per_reply`, asking ones always. A card the feature doesn't
+  declare is not shown. A run that has ended takes nothing more (an
+  approved stored call's effects reach the run that asked only while it
+  is in progress).
 - The core adds to the result what it did, in its own fixed words
-  (`shown`, `asked`, `dropped: nobody is there`). A feature supplies
-  none of those words.
-- **An ask** is delivered as a card and a notification. The call holds
+  (`effects::words`: shown, shown with this run's result if it posts
+  one, already shown, not shown past the limit, dropped: nobody is
+  there, notified, asked for a login for a validated host). A feature
+  supplies none of those words. An ask's words are the hold's note.
+- Notifications go through `Notifier`, the seam to ntfy, and are a
+  closed set: `Notification::Ask` (who asks, the action, the ask's id
+  and its secret for the link's fragment), `Posted` (who posted, in
+  which chat) and `Said` (a feature's `Notify`, its fixed `Words`).
+  Nothing an agent wrote, no request, result, name, title or site can
+  be in one.
+- **An ask** is delivered as a card and a notification
+  (`effects::NotifyAsks` is the `AskChannel`). The call holds
   briefly; unanswered, the result says the person is being asked and
   the run ends `Waiting`. Answered later with yes, the core runs the
   stored call and starts one follow-up run `StartedBy::Answer`, begun
@@ -340,9 +427,12 @@ pub enum Effect {
   finishes that run's work, unless a later run of the same schedule
   has started since, in which case nothing starts and the next run is
   told the outcome. A declined or expired ask starts nothing (d19).
-- **A notice** is a line the core adds to an agent's next result: an
-  ask's outcome, or that the person took over a session and gave it
-  back. Never what they did.
+- **A notice** is a line the core adds to an agent's next result, or to
+  the request of its next run (`Started::notices`,
+  `RunRequest::notices`), whichever comes first, once: an ask's outcome
+  (delivering it, as collecting it by the identical call would), or
+  that the person took over a session and gave it back
+  (`Kernel::session_given_back`). Never what they did.
 
 ## 8. Cards
 
@@ -381,14 +471,25 @@ owner and asks the issuing feature. No `match` on sources anywhere.
 - A feature declares `Deferred { kind, at_most, handler }`. An action
   calls `cx.later.add(kind, id)`: a row in the core's `deferred` table,
   written in the action's transaction. The row holds the feature, the
-  kind, the id and the owner. Never content.
-- The core runs handlers after commit, each in its own transaction
-  bound to that owner, with retries that back off and `at_most`
-  running at once for a kind.
-- One supervisor starts every background job (the scheduler, the
-  deferred runner, each housekeeping hook's timer), restarts one that
-  ends, and reports each job's state and anything stuck to
-  `sesh doctor` through one admin route.
+  kind, the id (at most 128 letters, digits and `_.:-`, checked by the
+  schema too) and the owner. Never content. Only a declared kind can
+  be added; the same item waiting is added once.
+- The core runs handlers after commit (`Kernel::run_deferred`, woken by
+  the commit), each in its own transaction bound to that owner as
+  `Actor::Core`, the row deleted with the work; `at_most` run at once
+  for a kind. A failure waits `deferred_backoff_secs`, then twice as
+  long each time; after `deferred_tries` the row is `stuck` and never
+  tried again unless an action adds it anew. Rows a restart cut off are
+  due again (`recover_deferred`): a handler must be safe to run twice.
+- A feature's housekeeping hook (`Housekeeping { every_secs, run }`) is
+  called on its timer once per owner (`Kernel::housekeep`).
+- One `Supervisor` starts every background job (`start_core_jobs`: the
+  scheduler, the deferred runner, each housekeeping timer, the asks'
+  sweep, the runs' pruning, the audit log's retention), restarts one
+  that ends or panics, and reports each job's state, restarts and how
+  it last ended, and the stuck items by feature and kind
+  (`Supervisor::report`), which one admin route will serve to
+  `sesh doctor`.
 
 ## 11. Commands
 
@@ -432,10 +533,12 @@ owner-scoped tables under the policy and granted to
 
 - **kernel / core**: on `core/testing`'s test feature, `probe`, which
   has a read, a change that never asks, one that always asks, one that
-  asks per call (with a standing rule's scope) and one safe to repeat,
-  each a tool and a command; its card, hooks and deferred kind come
-  with the phases that build them. `core/testing/world.rs` gives a
-  kernel on a fresh database with two people and their agents.
+  asks per call (with a standing rule's scope), one safe to repeat, one
+  that adds deferred work, a read that shows cards, and a change for a
+  chat's run only, each a tool and a command; a deferred kind, a
+  housekeeping hook and a source of runs. `core/testing/world.rs` gives
+  a kernel on a fresh database with two people, their agents and their
+  chat runs; `core/testing/fakes.rs` fakes the runtime and Open WebUI.
 - **conformance**: one test walks `REGISTRY` and, for every action and
   every surface it is offered on, checks: another owner's actor is
   refused or sees nothing; a change with an audit log that refuses

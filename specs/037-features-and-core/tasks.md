@@ -58,20 +58,20 @@ description: "Task list for spec 037: features and a core"
 
 ## Phase 3: Runs, effects, cards, deferred work
 
-- [ ] T010 `core/runs` (contract §6): runs, the record, end states,
+- [x] T010 `core/runs` (contract §6): runs, the record, end states,
   the scheduler, posting; its tables defined fresh (d30).
-- [ ] T011 `core/effects` (contract §7): delivery in a chat's run and
+- [x] T011 `core/effects` (contract §7): delivery in a chat's run and
   on a post; the core's words in a result; notices.
 - [ ] T012 `core/relay`: a chat starts a run; hooks' before-turn text;
   the runtime asks for "this turn's context" (`runtime/src/recall.js`
   loses its memory call).
 - [ ] T013 `core/cards` (contract §8): the generic routes, grants,
   `/state` and `/act` through the kernel. No alias for an old address (d30).
-- [ ] T014 `core/deferred` and the supervisor (contract §10); the
+- [x] T014 `core/deferred` and the supervisor (contract §10); the
   admin route `sesh doctor` reads.
 - [ ] T015 `core/index`, `core/files` (contract §9), `core/commands`
   (contract §11) and the CLI's generic client.
-- [ ] T016 Runs started by an answer (d19).
+- [x] T016 Runs started by an answer (d19).
 
 ## Phase 4: Memory, the proof of the shape
 
