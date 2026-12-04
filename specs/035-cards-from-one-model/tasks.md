@@ -25,7 +25,7 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 ## Phase 1: Setup
 
-- [ ] T001 ADR 0041 in `docs/decisions/0041-cards-from-one-model.md` (status Accepted; amends ADRs 0037, 0039, 0040): show methods return summaries; one card model, `Words`/`Outside` and one escape; no template library (research R2); the shared style on Open WebUI's variables, `custom.css` mounted read-only and served as `/theme.css`, no change to `frame-ancestors`; Send on the draft card as the person's approval of that draft; deterministic screenshots committed by the person. Add it to `docs/decisions/README.md` if that index exists; spec status "Planned".
+- [x] T001 ADR 0041 in `docs/decisions/0041-cards-from-one-model.md` (status Accepted; amends ADRs 0037, 0039, 0040): show methods return summaries; one card model, `Words`/`Outside` and one escape; no template library (research R2); the shared style on Open WebUI's variables, `custom.css` mounted read-only and served as `/theme.css`, no change to `frame-ancestors`; Send on the draft card as the person's approval of that draft; deterministic screenshots committed by the person. Add it to `docs/decisions/README.md` if that index exists; spec status "Planned".
 
 ---
 
@@ -182,4 +182,4 @@ T011 → [T012 memory.rs | T013 schedule.rs | T014 browser/mod.rs] → T015 → 
 3. Then US2 and US3 on the model.
 4. Then the rest of US5, US6's screenshots, Phase 9.
 
-Each phase ends with `make check` and its stack tests, one at a time; commit per task.
+Each phase ends with fast checks locally (fmt, clippy, the unit tests it touches); stack tests run in CI on the pull request, not in the development session. Commit per task.

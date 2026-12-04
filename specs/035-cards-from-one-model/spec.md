@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-04
 
-**Status**: Draft
+**Status**: Planned
 
 **Input**: User description: "The model should get text summaries of
 the data presented as cards, at minimum. … a reusable way to define
