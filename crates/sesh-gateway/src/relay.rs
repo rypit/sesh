@@ -406,9 +406,11 @@ fn find_boundary(b: &[u8]) -> Option<(usize, usize)> {
 
 /// The address of an approval card (the embed's URL).
 pub fn card_url(gw: &Gateway, id: &str, secret: &str) -> String {
-    format!(
-        "{}/card/{id}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
+    crate::pages::card::address(
+        &gw.settings.approvals_base_url,
+        crate::pages::card::CardKind::Approval,
+        id,
+        secret,
     )
 }
 

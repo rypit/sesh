@@ -22,29 +22,26 @@ pub async fn logins_card(gw: &Gateway, owner: &str) -> Option<String> {
         .grant_for(owner, Page::Logins, LOGINS_SECS, approvals::now())
         .await
         .ok()?;
-    Some(format!(
-        "{}/logins-card/{grant}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
+    Some(card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Logins,
+        &grant,
+        &secret,
     ))
 }
 
 async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Response> {
-    let secret = b["secret"].as_str().unwrap_or("");
-    match gw
-        .schedules
-        .grant_owner_for(grant, secret, Page::Logins, approvals::now())
-        .await
-    {
-        Ok(Some(owner)) => Ok(owner),
-        Ok(None) => Err(msg(
-            StatusCode::FORBIDDEN,
+    super::page_owner(
+        gw,
+        grant,
+        b,
+        Page::Logins,
+        (
             "This card expired. Ask your agent to show your logins again.",
-        )),
-        Err(_) => Err(msg(
-            StatusCode::SERVICE_UNAVAILABLE,
             "Your logins are unavailable.",
-        )),
-    }
+        ),
+    )
+    .await
 }
 
 /// `GET /logins-card/{grant}`: the card's shell.
@@ -254,11 +251,12 @@ pub(super) async fn logins_card_act(
         "replace" => {
             return match super::credential_card::replace_form(&gw, &owner, site).await {
                 Some((id, secret)) => {
-                    let card = format!("/credential-card/{id}");
+                    let card = card::address("", CardKind::SiteLogin, &id, "");
+                    let address = card::address("", CardKind::SiteLogin, &id, &secret);
                     Json(json!({
                         "card": card,
                         "secret": secret,
-                        "replace": {"kind": "credential-card", "address": format!("{card}#{secret}")},
+                        "replace": {"kind": "credential-card", "address": address},
                     }))
                     .into_response()
                 }

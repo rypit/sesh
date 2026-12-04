@@ -104,22 +104,17 @@ pub(crate) fn card_of(a: &Agenda) -> Card {
 }
 
 async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Response> {
-    let secret = b["secret"].as_str().unwrap_or("");
-    match gw
-        .schedules
-        .grant_owner_for(grant, secret, Page::Agenda, approvals::now())
-        .await
-    {
-        Ok(Some(owner)) => Ok(owner),
-        Ok(None) => Err(msg(
-            StatusCode::FORBIDDEN,
+    super::page_owner(
+        gw,
+        grant,
+        b,
+        Page::Agenda,
+        (
             "This card expired. Ask your agent to show your calendar again.",
-        )),
-        Err(_) => Err(msg(
-            StatusCode::SERVICE_UNAVAILABLE,
             "Your calendar is unavailable.",
-        )),
-    }
+        ),
+    )
+    .await
 }
 
 /// `GET /agenda-card/{grant}`: the card's shell.

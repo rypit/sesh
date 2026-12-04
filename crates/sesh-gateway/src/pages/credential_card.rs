@@ -45,8 +45,12 @@ pub async fn login_card(gw: &Gateway, owner: &str, site: &str, refused: bool) ->
     if refused {
         gw.browser.refused_forms.locked().insert(id.clone());
     }
-    let base = gw.settings.approvals_base_url.trim_end_matches('/');
-    Some(format!("{base}/credential-card/{id}#{secret}"))
+    Some(super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::SiteLogin,
+        &id,
+        &secret,
+    ))
 }
 
 /// A form for `owner` to replace the login stored for `site`, asked for
@@ -67,8 +71,12 @@ pub(super) async fn replace_form(
 /// (`relay::lines`, the Google row) and the card says how things stand.
 pub fn google_card(gw: &Gateway, owner: &str) -> String {
     let (id, secret) = gw.google.new_consent(owner);
-    let base = gw.settings.approvals_base_url.trim_end_matches('/');
-    format!("{base}/google-card/{id}#{secret}")
+    super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Google,
+        &id,
+        &secret,
+    )
 }
 
 /// `GET /credential-card/{id}`: a login card.

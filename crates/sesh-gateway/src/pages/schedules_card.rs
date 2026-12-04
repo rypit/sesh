@@ -58,10 +58,6 @@ async fn grant(gw: &Gateway, owner: &str) -> Option<(String, String)> {
         .ok()
 }
 
-fn base(gw: &Gateway) -> &str {
-    gw.settings.approvals_base_url.trim_end_matches('/')
-}
-
 /// The card's address for `owner`, showing `focus` first, with a new
 /// grant. It goes on a message as an embed, never in its text: text
 /// reaches the model when the person replies, embeds don't.
@@ -72,14 +68,24 @@ pub async fn schedules_card(gw: &Gateway, owner: &str, focus: Focus<'_>) -> Opti
         Focus::Schedule(s) => focus_query("s", s),
         Focus::Task(t) => focus_query("t", t),
     };
-    Some(format!("{}/schedules-card/{id}{focus}#{secret}", base(gw)))
+    Some(super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Schedules,
+        &format!("{id}{focus}"),
+        &secret,
+    ))
 }
 
 /// The login card of `owner`'s task `task` that waits for a site login
 /// (specs/023 FR-016, specs/033), with a new grant.
 pub async fn task_login_card(gw: &Gateway, owner: &str, task: &str) -> Option<String> {
     let (id, secret) = grant(gw, owner).await?;
-    Some(format!("{}/task-login/{id}/{task}#{secret}", base(gw)))
+    Some(super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::TaskLogin,
+        &format!("{id}/{task}"),
+        &secret,
+    ))
 }
 
 /// `GET /schedules-card/{grant}` and, for the frames already in people's

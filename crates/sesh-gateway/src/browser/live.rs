@@ -376,9 +376,11 @@ async fn audit(gw: &Gateway, agent: &str, what: &str, reason: &str) {
 
 /// The address of the live window for a grant (the embed's URL).
 pub fn url(gw: &Gateway, id: &str, secret: &str) -> String {
-    format!(
-        "{}/live/{id}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
+    crate::pages::card::address(
+        &gw.settings.approvals_base_url,
+        crate::pages::card::CardKind::Live,
+        id,
+        secret,
     )
 }
 
