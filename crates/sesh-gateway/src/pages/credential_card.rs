@@ -536,16 +536,22 @@ pub(super) async fn credential_card_forget(
 
 /// `POST /google-card/{id}/decline`: the person doesn't want to
 /// connect Google now. The link can't be used any more, and a waiting
-/// agent is told.
+/// agent is told. Recorded first: if the record can't be written,
+/// nothing changes and the link still works (specs/035 FR-021).
 pub(super) async fn google_card_decline(
     State(gw): State<Arc<Gateway>>,
     Path(id): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
-    if !gw.google.decline(&id, b["secret"].as_str().unwrap_or("")) {
+    let secret = b["secret"].as_str().unwrap_or("");
+    let open = gw
+        .google
+        .consent(&id, secret)
+        .is_some_and(|l| !l.used && l.end.is_none());
+    if !open {
         return msg(StatusCode::CONFLICT, GONE);
     }
-    audit(
+    if !audit(
         &gw,
         "person",
         Some("google"),
@@ -553,7 +559,16 @@ pub(super) async fn google_card_decline(
         "allowed",
         "google.consent declined, by its owner".to_string(),
     )
-    .await;
+    .await
+    {
+        return msg(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Nothing changed: the record of it couldn't be written.",
+        );
+    }
+    if !gw.google.decline(&id, secret) {
+        return msg(StatusCode::CONFLICT, GONE);
+    }
     gw.turns
         .settle_card(&id, crate::relay::turns::CardEnd::Declined);
     msg(StatusCode::OK, "Not connected.")
@@ -976,6 +991,49 @@ mod tests {
         // The consent link behind the card no longer starts anything.
         let start = path.replace("/google-card/", "/google/start/");
         assert_eq!(ask(&url, &start, json!({"secret": secret})).await.0, 403);
+    }
+
+    #[tokio::test]
+    async fn declining_google_is_recorded_first_and_nothing_ends_without_the_record() {
+        // specs/035 FR-021: with the audit log down, declining changes
+        // nothing: the consent link still works and no waiting agent is
+        // told the person declined.
+        let gw = Arc::new(gateway(Audit::failing_after(0), GatewaySettings::default()));
+        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
+        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
+        let url = serve(gw.clone()).await;
+        let card = google_card(&gw, "ana");
+        gw.turns.note_card("agent-ana", "google", "Google", &card);
+        let (path, secret) = parts(&card);
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 503);
+        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
+        assert_eq!(v["state"], "open", "{v}");
+        assert_eq!(gw.turns.card_end("agent-ana", "google"), None);
+        let id = path.trim_start_matches("/google-card/");
+        let link = gw.google.consent(id, &secret).unwrap();
+        assert!(!link.used && link.end.is_none());
+        // A wrong secret is still refused before anything is recorded.
+        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 409);
+
+        // With the record written, the decline ends the card.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw.clone()).await;
+        let card = google_card(&gw, "ana");
+        gw.turns.note_card("agent-ana", "google", "Google", &card);
+        let (path, secret) = parts(&card);
+        let no = format!("{path}/decline");
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 200);
+        assert_eq!(
+            gw.turns.card_end("agent-ana", "google"),
+            Some(CardEnd::Declined)
+        );
+        assert!(gw.audit.entries().iter().any(|e| {
+            e.reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("google.consent declined"))
+        }));
+        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 409);
     }
 
     #[tokio::test]
