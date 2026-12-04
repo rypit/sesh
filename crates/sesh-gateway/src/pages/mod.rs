@@ -480,6 +480,16 @@ fn known_owner(gw: &Gateway, owner: &str) -> bool {
     gw.users.get(owner).is_some()
 }
 
+/// Every card fixture as `(<connector>/<card>[-<state>], page)`, for
+/// `examples/card-gallery.rs` (specs/035 research.md R11): the one way
+/// the fixtures leave the crate, so they stay beside their cards.
+pub fn card_gallery() -> Vec<(String, String)> {
+    card::fixtures::all()
+        .iter()
+        .map(|f| (f.stem(), card::fixtures::page(f)))
+        .collect()
+}
+
 fn owners(gw: &Gateway) -> Vec<String> {
     gw.users.all().into_iter().map(|u| u.name).collect()
 }

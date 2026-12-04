@@ -38,6 +38,37 @@ pub fn all() -> Vec<Fixture> {
     Vec::new()
 }
 
+/// The kinds `all()` has fixtures for: the test below checks each has
+/// one. It becomes `CardKind::ALL` once every card is on the model
+/// (specs/035 T040, T044).
+#[cfg(test)]
+const WITH_FIXTURES: &[CardKind] = &[];
+
+/// The font family a gallery page names: the repository's DejaVu Sans.
+const GALLERY_FONT: &str = "sesh-gallery";
+
+/// One fixture as one self-contained page, for the screenshots
+/// (specs/035 research.md R11, `examples/card-gallery.rs`): the shell's
+/// structure with the card drawn in place, the shared style inline, then
+/// `--app-font-family` (the theme variable an operator would set) set to
+/// the repository's DejaVu Sans, embedded. No script (nothing has to run
+/// to draw it), no link and no address: it needs no network. Times show
+/// as the renderer writes them (UTC), not localised by the card script.
+pub(crate) fn page(f: &Fixture) -> String {
+    use base64::Engine;
+    let font = base64::engine::general_purpose::STANDARD.encode(crate::files::make::font::DATA);
+    format!(
+        "<!doctype html><html lang=en-GB><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{}</style>\
+<style>@font-face{{font-family:{GALLERY_FONT};src:url(data:font/ttf;base64,{font}) format(\"truetype\")}}\
+:root{{--app-font-family:{GALLERY_FONT}}}</style>{}",
+        super::words::escape(&f.stem(), sesh_core::FieldKind::Text),
+        super::STYLE,
+        super::render::card(&f.content),
+    )
+}
+
 /// Outside text that tries to be what it isn't: markup, a link, a
 /// script, an event, a style, `javascript:`, every kind of hidden and
 /// direction character, an instruction, and a card's own markup.
@@ -180,6 +211,47 @@ mod tests {
             content: Card::new("Mail"),
         };
         assert_eq!(f.stem(), "mail/draft-sent");
+    }
+
+    #[test]
+    fn every_kind_with_fixtures_has_one() {
+        let all = all();
+        for k in WITH_FIXTURES {
+            assert!(all.iter().any(|f| f.kind == *k), "no fixture for {k:?}");
+        }
+    }
+
+    #[test]
+    fn a_gallery_page_draws_without_a_script_or_the_network() {
+        let f = Fixture {
+            connector: "memory",
+            card: "note",
+            state: None,
+            kind: CardKind::Note,
+            content: Card::new("Memory").with(Block::Note(Line::from("Saved"))),
+        };
+        let html = page(&f);
+        assert!(html.starts_with("<!doctype html>"), "{html}");
+        assert!(html.contains("<title>memory/note</title>"));
+        assert!(html.contains(super::super::STYLE));
+        assert!(html.contains(&render::card(&f.content)));
+        let first = html.find("</style>").unwrap();
+        assert!(
+            html[first..].contains(":root{--app-font-family:sesh-gallery}"),
+            "the font is set after the shared style"
+        );
+        for no in ["<script", "<link", "<img", "src=", "href=", "@import"] {
+            assert!(!html.contains(no), "{no}");
+        }
+        // The one `url(` is the embedded font, whole.
+        assert_eq!(html.matches("url(").count(), 1);
+        let start = html.find("url(data:font/ttf;base64,").unwrap() + 25;
+        let end = start + html[start..].find(')').unwrap();
+        use base64::Engine;
+        let font = base64::engine::general_purpose::STANDARD
+            .decode(&html[start..end])
+            .unwrap();
+        assert_eq!(font, crate::files::make::font::DATA);
     }
 
     #[test]
