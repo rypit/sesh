@@ -44,9 +44,9 @@ mod tasks;
 use admin::*;
 use approve::*;
 use credential_card::{
-    credential_card, credential_card_decline, credential_card_forget, credential_card_save,
-    credential_card_state, google_card_decline, google_card_page, google_card_state,
-    task_login_frame,
+    credential_card, credential_card_cancel, credential_card_decline, credential_card_forget,
+    credential_card_save, credential_card_state, google_card_decline, google_card_page,
+    google_card_state, task_login_frame, task_login_state,
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
@@ -101,6 +101,9 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             post(credential_card_decline),
         )
         .route("/credential-card/{id}/forget", post(credential_card_forget))
+        .route("/credential-card/{id}/cancel", post(credential_card_cancel))
+        // specs/035: a waiting task's login card asks for its form here.
+        .route("/task-login/{grant}/{task}/state", post(task_login_state))
         .route("/logins-card/{grant}", get(logins_card_page))
         .route("/logins-card/{grant}/state", post(logins_card_state))
         .route("/logins-card/{grant}/act", post(logins_card_act))
@@ -1177,19 +1180,19 @@ mod tests {
             .unwrap();
         assert_eq!(ask.status(), 204);
         assert_eq!(ask.headers()["access-control-allow-origin"], "null");
-        // So a task's login card asks there too, not at the page's.
-        let login = http
-            .get(format!("{url}/task-login/{g}/t-cross"))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(
-            login.contains(r#"post("/schedules-card/" + grant + "/act""#),
-            "{login}"
-        );
+        // So a task's login card asks as the card does, not as the page:
+        // its grant is the card's, and an expired one gets the card's
+        // words (specs/035: the gateway asks for it, at the card's own
+        // address).
+        let (s, v) = post(format!("/task-login/{g}/t-cross/state"), json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["message"], "This task isn't waiting for a login.");
+        let (_, v) = post(
+            format!("/task-login/{g}/t-cross/state"),
+            json!({"secret": "wrong"}),
+        )
+        .await;
+        assert_eq!(v["message"], schedules_card::GONE, "{v}");
 
         // No focus: everything of hers, nothing of ben's (FR-007).
         let (s, v) = state(json!({})).await;
@@ -2393,8 +2396,6 @@ mod tests {
     /// removes its rows.
     const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
         ("/note/", "T032"),
-        ("/credential-card/", "T033"),
-        ("/task-login/", "T033"),
         ("/schedules-card/", "T034"),
         ("/frame/", "T034"),
         ("/memory-card/", "T035"),
@@ -2444,6 +2445,34 @@ mod tests {
                 let _ = text;
                 let (path, secret) = at(&google_card(gw, "ana"));
                 state_of(url, &path, json!({"secret": secret})).await
+            }
+            "/credential-card/" => {
+                // A card is made only for a validated host name; one that
+                // isn't is still drawn as outside text.
+                let (path, secret) = at(&login_card(gw, "ana", text, true).await.unwrap());
+                state_of(url, &path, json!({"secret": secret})).await
+            }
+            "/task-login/" => {
+                // A task waiting on a "site" that is hostile text: its card
+                // is the site login card made for it.
+                use crate::task::store::{LongTask, State as T};
+                let now = approvals::now();
+                let id = format!("t-{}", &approvals::sha256_hex(text)[..12]);
+                let mut t = LongTask::new(&id, "ana", "alice", "", "Errand", "Do it", now, 24);
+                gw.tasks.insert(&t, 100).await.unwrap();
+                t.state = T::Running;
+                gw.tasks.save(&t, T::Due).await.unwrap();
+                t.wait("login", text, now);
+                gw.tasks.save(&t, T::Running).await.unwrap();
+                let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+                let html = state_of(
+                    url,
+                    &format!("/task-login/{g}/{id}"),
+                    json!({"secret": secret}),
+                )
+                .await;
+                assert!(html.contains("a task is waiting"), "{html}");
+                html
             }
             _ => panic!(
                 "{prefix} is on the model, but its /state isn't drawn with hostile text here"

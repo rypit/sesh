@@ -38,7 +38,44 @@ pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(logins());
     all.extend(google());
+    all.extend(site_logins());
     all
+}
+
+/// A site login card: asked, saved, and a waiting task's.
+fn site_logins() -> Vec<Fixture> {
+    use crate::pages::credential_card::{How, login_card_of};
+    let now = NOW as u64;
+    let form = |used: bool| crate::approvals::Form {
+        id: "f1".into(),
+        connector: "browser".into(),
+        name: "fixture".into(),
+        secret_sha256: String::new(),
+        created_at: now,
+        expires_at: now + 900,
+        used_at: used.then_some(now + 60),
+    };
+    let site = "fake-bank.example";
+    let f = |card, state, how: How, used| Fixture {
+        connector: "browser",
+        card,
+        state,
+        kind: if card == "task-login" {
+            CardKind::TaskLogin
+        } else {
+            CardKind::SiteLogin
+        },
+        content: login_card_of(&form(used), site, now, how),
+    };
+    let task = How {
+        task: true,
+        ..How::default()
+    };
+    vec![
+        f("site-login", None, How::default(), false),
+        f("site-login", Some("saved"), How::default(), true),
+        f("task-login", None, task, false),
+    ]
 }
 
 /// The Google card: the install not set up, and waiting on Google's page.

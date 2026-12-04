@@ -8,6 +8,10 @@ const secret = location.hash.slice(1);
 const base = location.pathname.replace(/\/+$/, "");
 const kept = new Map();
 let last = null, digest = null, timer = null;
+// Where the card asks, and with which secret: its own address, until an
+// answer hands it on to the card it shows (`at`: a task's login card
+// shows a site login card made for it).
+let here = base, key = secret;
 
 // Open WebUI's light or dark reaches the frame as its colour scheme; a
 // class on the page lets an operator's theme rules for `.dark` apply.
@@ -32,7 +36,7 @@ const say = (m) => {
 async function post(path, body) {
   try {
     const r = await fetch(path, {method: "POST", headers: {"content-type": "application/json"},
-      body: JSON.stringify(Object.assign({secret}, body))});
+      body: JSON.stringify(Object.assign({secret: key}, body))});
     return [r.status, await r.json().catch(() => ({}))];
   } catch (e) {
     return [0, {}];
@@ -74,6 +78,11 @@ function draw(s, t, said) {
     times(card);
   }
   if (s === 200 && typeof t.digest === "string") digest = t.digest;
+  if (s === 200 && t.at && typeof t.at.path === "string" && typeof t.at.secret === "string"
+      && /^\/[a-z]/.test(t.at.path)) {
+    here = t.at.path.replace(/\/+$/, "");
+    key = t.at.secret;
+  }
   for (const b of document.querySelectorAll("#card button")) b.disabled = false;
   say(said || t.message || (s === 200 ? "" : s ? "Error " + s : "The gateway can't be reached."));
   clearTimeout(timer);
@@ -82,7 +91,7 @@ function draw(s, t, said) {
 }
 
 async function load(said) {
-  const [s, t] = await post(base + "/state", {});
+  const [s, t] = await post(here + "/state", {});
   draw(s, t, said);
 }
 
@@ -146,7 +155,7 @@ async function run(b, at) {
   for (const name of (b.dataset.collect || "").split(" ").filter(Boolean)) body[name] = value(card, name);
   for (const x of card.querySelectorAll("button")) x.disabled = true;
   say("Working…");
-  const [s, t] = await post(path ? base + "/" + path : base, body);
+  const [s, t] = await post(path ? here + "/" + path : here, body);
   if (b.hasAttribute("data-replace") && s === 200 && t.replace && typeof t.replace.address === "string"
       && replace(b.dataset.replace, t.replace.address)) return;
   if (s === 200 && typeof t.html === "string") draw(s, t, t.message);

@@ -347,7 +347,7 @@ pub(crate) fn task_stack() {
     assert_eq!(s, 200, "{v}");
     let words = v["html"].as_str().unwrap_or_default();
     assert!(
-        words.contains("Add your login for <bdi>fake-bank.test</bdi>?")
+        words.contains("Add your login for fake-bank.test?")
             && !words.contains("value="),
         "{words}"
     );

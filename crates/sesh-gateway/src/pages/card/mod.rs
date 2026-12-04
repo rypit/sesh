@@ -597,6 +597,26 @@ mod tests {
     }
 
     #[test]
+    fn a_card_can_hand_the_script_on_to_the_card_it_shows() {
+        // specs/035 T033: a task's login card is opened with the task's
+        // grant, and shows a site login card made for it. Its answer
+        // names that card's address and secret (`at`), and the script
+        // asks there from then on: same origin, a path, never another
+        // host or a scheme.
+        for a in [
+            "t.at",
+            "typeof t.at.path === \"string\"",
+            "typeof t.at.secret === \"string\"",
+            "/^\\/[a-z]/.test(t.at.path)",
+            "here + \"/state\"",
+            "{secret: key}",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        assert!(!CARD_JS.contains("base + \"/state\""));
+    }
+
+    #[test]
     fn every_kind_of_card_is_framed_at_its_prefixes_and_addressed_one_way() {
         // The two new kinds are framed when their cards are built
         // (specs/035 T020, T024).
