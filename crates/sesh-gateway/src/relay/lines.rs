@@ -31,6 +31,8 @@ pub enum Card {
     Google,
     /// The agenda card, from `calendar.show()` (`/agenda-card/`).
     Agenda,
+    /// The draft card, from `mail.draft` (`/draft-card/`).
+    Draft,
 }
 
 /// What stands in Google's line for the consent link: the gateway's own
@@ -50,6 +52,7 @@ pub const LINES: &[(Card, Option<&str>)] = &[
     (Card::Live, None),
     (Card::SiteLogin, None),
     (Card::Agenda, None),
+    (Card::Draft, None),
     // An ordinary link: a tab opened from a card is sandboxed, and
     // Google's page doesn't work in one (specs/033 FR-017).
     (
@@ -63,6 +66,10 @@ pub const LINES: &[(Card, Option<&str>)] = &[
 /// shows (specs/035 FR-002, contracts/methods.md).
 pub const SHOWN: &str = "The card on your reply shows your owner this; you have it below to answer and act on. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
 
+/// What `mail.draft` tells the agent when its draft card is on the reply
+/// (specs/035 contracts/methods.md).
+pub const SHOWN_DRAFT: &str = "The card on your reply shows your owner the draft; they can send or discard it there. Don't repeat the draft: a short reply is enough.";
+
 /// The path that tells a card's kind.
 const PATHS: &[(&str, Card)] = &[
     ("/card/", Card::Approval),
@@ -74,6 +81,7 @@ const PATHS: &[(&str, Card)] = &[
     ("/credential-card/", Card::SiteLogin),
     ("/google-card/", Card::Google),
     ("/agenda-card/", Card::Agenda),
+    ("/draft-card/", Card::Draft),
 ];
 
 impl Card {
@@ -111,7 +119,7 @@ pub fn line(kind: Card, address: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Card; 9] = [
+    const ALL: [Card; 10] = [
         Card::Approval,
         Card::MemoryNote,
         Card::MemoryCard,
@@ -121,6 +129,7 @@ mod tests {
         Card::SiteLogin,
         Card::Google,
         Card::Agenda,
+        Card::Draft,
     ];
 
     #[test]
@@ -136,7 +145,8 @@ mod tests {
                 | Card::Live
                 | Card::SiteLogin
                 | Card::Google
-                | Card::Agenda => {}
+                | Card::Agenda
+                | Card::Draft => {}
             }
             assert_eq!(
                 LINES.iter().filter(|(k, _)| *k == c).count(),
@@ -199,6 +209,22 @@ mod tests {
         // The fragment and query say nothing of the kind.
         assert_eq!(Card::of(&format!("{b}/live/g1#/card/")), Some(Card::Live));
         assert_eq!(Card::of(&format!("{b}/other/g1?n=/card/#s")), None);
+    }
+
+    #[test]
+    fn the_agent_is_told_its_draft_is_on_a_card_the_person_acts_on() {
+        // specs/035 contracts/methods.md: the person sends or discards it
+        // there; the agent doesn't repeat it, and nothing says "below".
+        for must in [
+            "card on your reply",
+            "send or discard it there",
+            "Don't repeat the draft",
+        ] {
+            assert!(SHOWN_DRAFT.contains(must), "{must}");
+        }
+        for never in ["below", "under", "http", "approve"] {
+            assert!(!SHOWN_DRAFT.contains(never), "{never}");
+        }
     }
 
     #[test]

@@ -37,6 +37,7 @@ impl Fixture {
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(crate::pages::agenda_card::fixtures());
+    all.extend(crate::pages::draft_card::fixtures());
     all
 }
 

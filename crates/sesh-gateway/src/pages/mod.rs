@@ -184,6 +184,7 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/logins-card/",
     "/schedules-card/",
     "/agenda-card/",
+    "/draft-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
@@ -2433,6 +2434,9 @@ mod tests {
             // Its own gateway, whose Google is a fake with `text` in every
             // event's title and place.
             "/agenda-card/" => agenda_card::hostile_state(text).await,
+            // Its own gateway, whose Google is a fake with `text` in each
+            // of a draft's fields.
+            "/draft-card/" => draft_card::hostile_state(text).await,
             _ => {
                 let _ = (gw, url, text);
                 panic!(
@@ -2472,6 +2476,7 @@ mod tests {
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
             ("/agenda-card/", "/agenda-card/g1"),
+            ("/draft-card/", "/draft-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(

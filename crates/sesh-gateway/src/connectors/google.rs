@@ -441,7 +441,23 @@ async fn mail_compose(c: &Ctx<'_>, method: &str, args: &Value) -> Result<Value, 
                 Some(json!({"message": {"raw": raw}})),
             )
             .await?;
-        Ok(json!({"draft_id": r["id"]}))
+        let mut out = json!({"draft_id": r["id"]});
+        // specs/035 US3: in the owner's chat turn, the draft card on the
+        // reply, one for each draft; nobody is there to see one in a
+        // scheduled run or a task.
+        let gw = c.gw;
+        if let Some(id) = r["id"].as_str().filter(|id| valid_draft_id(id))
+            && gw.runs.of(c.agent).is_none()
+            && gw.turns.agent_busy(c.agent)
+        {
+            let what = format!("draft {id}");
+            if !gw.turns.has_card(c.agent, &what) {
+                let card = crate::pages::draft_card(gw, &c.scope.owner, c.agent, id);
+                gw.turns.show_card(c.agent, &what, &card);
+            }
+            out["note"] = json!(crate::relay::lines::SHOWN_DRAFT);
+        }
+        Ok(out)
     } else {
         let r = c
             .api(
@@ -1589,5 +1605,65 @@ mod tests {
             gated,
             vec!["mail.send".to_string(), "calendar.create".into()]
         );
+    }
+
+    fn draft(
+        gw: &Gateway,
+        args: Value,
+    ) -> impl std::future::Future<Output = Result<Value, String>> {
+        let ana = crate::schedule::tests::scope("ana");
+        async move { call(gw, &ana, "alice", "mail", "draft", &args).await }
+    }
+
+    #[tokio::test]
+    async fn mail_draft_in_the_owners_chat_turn_adds_the_draft_card_once_per_draft() {
+        // specs/035 US3 scenarios 1 and 3, contracts/methods.md.
+        let f = fake::start().await;
+        let gw = gateway_with(&f).await;
+        let args = json!({"to": ["clinic@example.org"], "subject": "Tuesday", "body": "See you."});
+        // Outside a chat turn: the draft as today, no card, no note.
+        let out = draft(&gw, args.clone()).await.unwrap();
+        assert!(out["draft_id"].is_string());
+        assert!(out.get("note").is_none(), "{out}");
+        assert!(gw.turns.take_cards("alice").is_empty());
+        // In a scheduled run, even during a chat turn: the same.
+        let turn = gw.turns.begin("alice", None);
+        gw.runs.begin("alice", "sched-1", "run-1");
+        let out = draft(&gw, args.clone()).await.unwrap();
+        assert!(out.get("note").is_none(), "{out}");
+        assert!(gw.turns.take_cards("alice").is_empty());
+        gw.runs.end("alice");
+        // In the owner's chat turn: one card for each draft made.
+        let out = draft(&gw, args.clone()).await.unwrap();
+        assert_eq!(out["note"], crate::relay::lines::SHOWN_DRAFT);
+        let id = out["draft_id"].as_str().unwrap().to_string();
+        let other = draft(&gw, args.clone()).await.unwrap();
+        let cards = gw.turns.take_cards("alice");
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert!(
+            cards
+                .iter()
+                .all(|c| c.starts_with("http://127.0.0.1:7002/draft-card/") && c.contains('#')),
+            "{cards:?}"
+        );
+        // Nothing of the card's address reaches the agent.
+        for c in &cards {
+            let (path, secret) = c.split_once('#').unwrap();
+            let grant = path.rsplit('/').next().unwrap();
+            for out in [&out, &other] {
+                let said = out.to_string();
+                assert!(!said.contains(grant) && !said.contains(secret), "{said}");
+            }
+            // Each card's grant is the owner's, the agent's and its draft's.
+            let g = gw.card_grants.draft(grant, secret).unwrap();
+            assert_eq!((g.owner.as_str(), g.agent.as_str()), ("ana", "alice"));
+        }
+        let (p, s) = cards[0].split_once('#').unwrap();
+        let g = gw
+            .card_grants
+            .draft(p.rsplit('/').next().unwrap(), s)
+            .unwrap();
+        assert_eq!(g.draft, id);
+        drop(turn);
     }
 }

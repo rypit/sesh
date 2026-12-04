@@ -337,6 +337,42 @@ async fn discard_it(gw: &Gateway, grant: &str, g: &DraftGrant) -> Result<Respons
     }
 }
 
+/// The draft card's `html` when a draft of ana's holds `text` in every
+/// field (`pages::tests::every_frame_in_the_chat_is_a_card`).
+#[cfg(test)]
+pub(super) async fn hostile_state(text: &str) -> String {
+    use crate::connectors::google::fake;
+    let f = fake::start().await;
+    let gw = tests::two_people(&f, crate::audit::Audit::memory()).await;
+    let url = tests::serve(gw.clone()).await;
+    tests::hostile_state_with(&gw, &f, &url, text).await
+}
+
+/// The draft card's fixtures (specs/035 T024): shown, sent and changed,
+/// as the card draws them.
+pub(crate) fn fixtures() -> Vec<card::fixtures::Fixture> {
+    use card::fixtures::{Fixture, NOW};
+    let d = Draft {
+        id: "d-1".into(),
+        to: "kari@example.org".into(),
+        cc: "".into(),
+        subject: "Tuesday".into(),
+        body: "Hi Kari,\n\nSee you at 10:40 on Tuesday.\n\nAna".into(),
+    };
+    let fixture = |state, content: Card| Fixture {
+        connector: "mail",
+        card: "draft",
+        state,
+        kind: CardKind::Draft,
+        content,
+    };
+    vec![
+        fixture(None, shown_card(&d, false, NOW as u64)),
+        fixture(Some("sent"), ended_card(DraftEnd::Sent)),
+        fixture(Some("changed"), shown_card(&d, true, NOW as u64)),
+    ]
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

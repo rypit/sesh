@@ -601,12 +601,10 @@ mod tests {
 
     #[test]
     fn every_kind_of_card_is_framed_at_its_prefixes_and_addressed_one_way() {
-        // The draft card is framed when it is built (specs/035 T024).
-        let not_yet = [CardKind::Draft];
         for k in CardKind::ALL {
             for p in k.prefixes() {
                 let framed = FRAMED_CARDS.contains(p) || FRAMED_TREES.contains(p);
-                assert_eq!(framed, !not_yet.contains(&k), "{k:?} {p}");
+                assert!(framed, "{k:?} {p}");
             }
             assert!(!k.grant().is_empty());
         }
