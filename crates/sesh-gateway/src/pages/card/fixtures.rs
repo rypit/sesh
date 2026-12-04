@@ -39,7 +39,22 @@ pub fn all() -> Vec<Fixture> {
     all.extend(logins());
     all.extend(google());
     all.extend(site_logins());
+    all.extend(live());
     all
+}
+
+/// The live view: an agent's browser, and waiting for its first frame
+/// (the screenshot shows a still image in its place).
+fn live() -> Vec<Fixture> {
+    use crate::browser::live::view_card;
+    let f = |state, name| Fixture {
+        connector: "browser",
+        card: "live",
+        state,
+        kind: CardKind::Live,
+        content: view_card(name),
+    };
+    vec![f(None, Some("max")), f(Some("waiting"), None)]
 }
 
 /// A site login card: asked, saved, and a waiting task's.

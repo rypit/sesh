@@ -249,7 +249,7 @@ async fn theme_css(State(gw): State<Arc<Gateway>>) -> Response {
 /// cookie and no stored login, only the one-time secret in the body,
 /// which a caller either has or hasn't. Only `null` is named, and only on
 /// the routes this wraps.
-async fn framed_calls(req: Request, next: Next) -> Response {
+pub(crate) async fn framed_calls(req: Request, next: Next) -> Response {
     use axum::http::{HeaderValue, Method, header};
     let framed = req
         .headers()
@@ -2400,7 +2400,6 @@ mod tests {
         ("/frame/", "T034"),
         ("/memory-card/", "T035"),
         ("/card/", "T036"),
-        ("/live/", "T037"),
     ];
 
     /// What a card on the model shows when the person's data holds
@@ -2472,6 +2471,17 @@ mod tests {
                 )
                 .await;
                 assert!(html.contains("a task is waiting"), "{html}");
+                html
+            }
+            "/live/" => {
+                // Nothing on it is from outside: the agent's display name
+                // is the operator's, and the stream's words are written as
+                // text by its script.
+                let _ = text;
+                let ttl = std::time::Duration::from_secs(60);
+                let (id, secret) = gw.browser.live.issue("alice", "u1", ttl);
+                let html = state_of(url, &format!("/live/{id}"), json!({"secret": secret})).await;
+                assert!(html.contains("<div class=live><img id=live"), "{html}");
                 html
             }
             _ => panic!(
@@ -2558,8 +2568,15 @@ mod tests {
                     "{path}"
                 );
                 assert_eq!(html.matches("<script").count(), 1, "{path}: one script");
+                // The live view's stream is the one script of a card's
+                // own (spec FR-008), before the card script in its tag.
+                let own = if prefix == "/live/" {
+                    crate::browser::live::STREAM_JS
+                } else {
+                    ""
+                };
                 assert!(
-                    html.contains(&format!(">{}</script>", card::CARD_JS)),
+                    html.contains(&format!(">{own}{}</script>", card::CARD_JS)),
                     "{path}: the card script"
                 );
                 for text in &texts {
