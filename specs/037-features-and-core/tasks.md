@@ -59,15 +59,14 @@ description: "Task list for spec 037: features and a core"
 ## Phase 3: Runs, effects, cards, deferred work
 
 - [ ] T010 `core/runs` (contract §6): runs, the record, end states,
-  the scheduler, posting; the schema step that renames `tasks`,
-  `task_steps` and `long_tasks`.
+  the scheduler, posting; its tables defined fresh (d30).
 - [ ] T011 `core/effects` (contract §7): delivery in a chat's run and
   on a post; the core's words in a result; notices.
 - [ ] T012 `core/relay`: a chat starts a run; hooks' before-turn text;
   the runtime asks for "this turn's context" (`runtime/src/recall.js`
   loses its memory call).
 - [ ] T013 `core/cards` (contract §8): the generic routes, grants,
-  `/state` and `/act` through the kernel, the old prefixes as aliases.
+  `/state` and `/act` through the kernel. No alias for an old address (d30).
 - [ ] T014 `core/deferred` and the supervisor (contract §10); the
   admin route `sesh doctor` reads.
 - [ ] T015 `core/index`, `core/files` (contract §9), `core/commands`
@@ -119,9 +118,10 @@ deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `news` (was `feeds`)
 
 ## Phase 8: Words, documents, upgrade
 
-- [ ] T035 An upgrade from schema 10: renamed tables and tools, agents
-  files that list `task`, `search` or `geo`, tested on a restored
-  backup.
+- [ ] T035 Built as if fresh (d30): one schema taken from the
+  declarations (`deploy/postgres/steps/` and `up::STEPS`'s history go),
+  no alias or compatibility code anywhere, and no "was" or "since
+  spec N" history in the living documents.
 - [ ] T036 `spec.md`, `plan.md`, `AGENTS.md`, the `create-card` skill
   (now "create a feature"), `docs/architecture/solutions-architecture.md`
   and the diagram, redrawn as a trust-zone view and a gateway view.

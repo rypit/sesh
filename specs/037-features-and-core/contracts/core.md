@@ -214,7 +214,8 @@ has changed: the core checks the order in debug builds.
   policy's second clause admits. No feature handler
   receives one; a hook or deferred handler is called once per owner.
 - **Schema.** A feature's `schema` is its numbered steps of SQL, in
-  its folder. The gateway cannot change its own schema (its grants are
+  its folder. It is one fresh definition: there is no earlier
+  schema to step from (d30). The gateway cannot change its own schema (its grants are
   narrow on purpose), so `sesh up` still applies it, as the database's
   superuser: it asks the gateway image for the steps
   (`sesh-gateway schema`, printed from the declarations as JSON:
@@ -251,9 +252,9 @@ pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
   never from the agent's reply.
 - **Posting** a background run's result into the owner's chat is the
   core's (the seam to Open WebUI), with the run's effects attached.
-- Tables: `runs` (today's `tasks`), `run_entries` (today's
-  `task_steps`); `goals` (today's `long_tasks`) and `schedules` belong
-  to their features. A schema step renames them.
+- Tables: `runs` and `run_entries` are the core's; `goals` and
+  `schedules` belong to their features. They are defined fresh (d30):
+  nothing is renamed or migrated.
 
 ## 7. Effects and notices
 
@@ -309,8 +310,7 @@ pub struct CardDecl {
   `Person`). A feature writes no route and no handler.
 - A button can only name an action of its own feature. A destructive
   one is `Style::Danger`: the card's two-tap confirm is not a gate.
-- Addresses in chats made before this change keep working: the old
-  prefixes are aliases the core maps to the new ones.
+- There is no alias for an older card address (d30).
 - Fixtures for screenshots are part of the declaration's tests.
 
 ## 9. File references
