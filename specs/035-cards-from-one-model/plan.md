@@ -120,7 +120,7 @@ crates/sesh-gateway/src/pages/
 └── mod.rs                 # framed_page (two prefixes), GET /theme.css, the extended check
 crates/sesh-gateway/src/
 ├── approvals/render.rs    # text_html moves to card/words.rs; the full page reuses it
-├── browser/live_view.html # shared style and script, the nonce'd policy
+├── browser/live_view.js   # the stream script alone; the card is card::live_page
 ├── connectors/{memory,schedule,google}.rs, browser/mod.rs   # summaries; calendar.show; draft card note
 ├── relay.rs, relay/lines.rs, relay/turns.rs   # the two new card kinds, SHOWN/SHOWN_DRAFT
 └── google.rs              # drafts.get/send/delete, behind connectors/google.rs's functions
