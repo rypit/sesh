@@ -14,7 +14,8 @@
 //! test to read every owner's rows and the audit log, or to break things.
 //!
 //! `SESH_TEST_PG` overrides the admin URL. The password `sesh-test` is a
-//! fixed local test value, not a secret.
+//! fixed local test value, not a secret. Each process drops the test
+//! databases earlier processes left (not one still in use).
 
 use super::data::{self, Pool};
 use super::declare::Schema;
@@ -66,6 +67,25 @@ async fn ensure_role(admin: &str) {
         ))
         .await
         .unwrap_or_else(|e| panic!("creating {ROLE}: {e:?}"));
+        // Earlier test processes' databases: dropped, so the test
+        // database's disk doesn't fill. One still in use is left alone.
+        let mine = format!("sesh_t_{}_%", std::process::id());
+        let old = c
+            .query(
+                "SELECT datname::text FROM pg_database WHERE datname LIKE 'sesh\\_t\\_%' \
+                 AND datname NOT LIKE $1",
+                &[&mine],
+            )
+            .await
+            .unwrap_or_default();
+        for r in old {
+            let name: String = r.get(0);
+            if data::plain_name(&name) {
+                let _ = c
+                    .batch_execute(&format!("DROP DATABASE IF EXISTS {name}"))
+                    .await;
+            }
+        }
     })
     .await;
 }
@@ -137,6 +157,11 @@ impl TestDb {
             .batch_execute(sql)
             .await
             .unwrap_or_else(|e| panic!("as the admin: {e:?}"));
+    }
+
+    /// Runs `sql` as the admin, which may refuse it.
+    pub async fn admin_try(&self, sql: &str) -> Result<(), tokio_postgres::Error> {
+        self.admin.batch_execute(sql).await
     }
 
     /// Rows as the admin, who sees every owner's.
@@ -229,5 +254,6 @@ async fn grant(db: &tokio_postgres::Client, on: &str, rights: &str) {
     }
 }
 pub(crate) mod conformance;
+pub(crate) mod fakes;
 pub(crate) mod probe;
 pub(crate) mod world;
