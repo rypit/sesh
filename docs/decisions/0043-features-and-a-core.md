@@ -199,13 +199,22 @@ terms below are used as defined there.
     with retries and a limit per kind on how many run at once. One
     supervisor starts every background job, restarts one that dies and
     reports each to `sesh doctor`.
-19. **An ask a chat's run didn't see answered starts a run when it
-    is.** The call holds briefly; unanswered, it tells the agent the
-    person is being asked and the reply ends. When the person approves
-    or provides, the core starts one background run in that chat,
-    carrying the notice, and its result is posted there. A declined or
-    expired ask starts nothing; its notice waits for the next run. So
-    four things start a run: a chat, a schedule, a goal and an answer.
+19. **An ask a run didn't see answered starts a run when it is.** The
+    call holds briefly; unanswered, it tells the agent the person is
+    being asked and the run ends waiting. When the person approves or
+    provides, the core runs the stored call and starts one follow-up
+    run, begun by the same thing that began the first, carrying the
+    notice and told what the earlier run did from its record:
+    - a chat's follow-up posts in that chat;
+    - a schedule's follow-up finishes that run's work and posts its
+      result, unless a later run of the same schedule has started
+      since: then nothing is started, and that later run's successor
+      is told of the outcome;
+    - a goal's follow-up is its next run.
+
+    A declined or expired ask starts nothing; its notice waits for the
+    next run. So four things start a run: a chat, a schedule, a goal
+    and an answer.
 20. **An informing effect is never a reason to refuse.** A call that
     shows a card succeeds wherever it is made and returns its result.
     In a background run the card rides on the message the core posts
