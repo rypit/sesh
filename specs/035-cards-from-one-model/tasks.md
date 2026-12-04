@@ -141,6 +141,13 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 ---
 
+## Phase 8b: Icons (US4, US5) — FR-031–FR-033
+
+- [ ] T050 `scripts/subset-icons.py` (fontTools, run by hand, not in CI): from the pinned upstream Material Symbols Outlined variable font, instance FILL 0 / wght 400 / GRAD 0 / opsz 20, keep only data-model.md `Icon`'s codepoints, write `crates/sesh-gateway/assets/card-icons.woff2`, `card-icons.LICENSE` (Apache-2.0) and `card-icons.SOURCE` (upstream path, commit, SHA-256, codepoints). Commit the three files (research R12).
+- [ ] T051 Tests first in `gw/pages/card/`: `Icon` (data-model.md `Icon`, `Card.icon`) and `CardKind::icon()` per FR-031 (the approval card's icon from its connector); the renderer writes `<span class="ico ico-…" aria-hidden=true></span>` before the label and nothing else; every variant's codepoint is in `card-icons.SOURCE`'s list; the style maps every variant and declares the `@font-face`; no icon from an argument or outside text.
+- [ ] T052 `GET /card-icons.woff2` in `gw/pages/mod.rs` (contracts/card-page.md) and `font-src 'self'` in the shell's policy; tests: bytes, type, cache, no other path; frame rule unchanged.
+- [ ] T053 The gallery (`card-gallery.rs`, `fixtures::page`) embeds the icon font as a `data:` URL; regenerate the screenshots (T044).
+
 ## Phase 9: Polish & cross-cutting — plan part F
 
 - [ ] T045 [P] `AGENTS.md`: the card model (`pages/card/`, `Words`/`Outside`, one escape, `CARD_JS`), summaries for show methods, `calendar.show` and the draft card, `custom.css` and `/theme.css`, `make screenshots`, the `create-card` skill; replacing the "returns nothing about" sentences.
@@ -159,6 +166,7 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - **US4 (Phase 6)** needs T006 and T007; independent of US1–US3.
 - **US5 (Phase 7)**: T030–T037 each need Phase 2; any order, simplest first as listed; T038 after all of them; T039 after US2 and US3.
 - **US6 (Phase 8)** needs T008 and at least one card on the model; T044 after US2, US3 and US5 so every card has fixtures.
+- **Phase 8b** after Phase 7 (every card on the model) and before T044.
 - **Phase 9** last.
 
 ## Parallel Opportunities

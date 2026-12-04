@@ -71,7 +71,12 @@ customises them in `/static/custom.css`, and a frame's
    once. No standing rule is offered. Discard is audited first and
    deletes the draft. This is a second way the person says yes to a
    send (constitution V: a human yes on the exact action).
-6. **Screenshots of every card are in the repository.** Each card kind
+6. **Every card shows an icon of its kind**, from Material Symbols
+   (Apache-2.0), subset to the icons in use and committed with its
+   licence and source; the gateway serves it (`/card-icons.woff2`,
+   `font-src 'self'`); no CDN. The icon is chosen by the card's kind
+   (an approval by the connector asking), never by an agent.
+7. **Screenshots of every card are in the repository.** Each card kind
    has mock fixtures; `make screenshots` renders them without the stack
    and photographs them in a pinned browser image, at desktop and phone
    widths, light and dark, into `docs/screenshots/cards/<connector>/`.

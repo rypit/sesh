@@ -37,6 +37,14 @@ Answer `{html, message?, state?, digest?, replace?: {kind, address}}`;
 The card tells the chat its height after every draw and every
 `details` toggle (`iframe:height`), and acts on nothing the chat sends.
 
+## `/card-icons.woff2`
+
+`GET /card-icons.woff2` on the approvals listener: the committed subset
+font (`crates/sesh-gateway/assets/card-icons.woff2`, compiled in),
+`font/woff2`, cached a year (`immutable`; its name changes with its
+contents only through a release). The shell's style declares
+`@font-face{font-family:sesh-icons;src:url(/card-icons.woff2)}`.
+
 ## `/theme.css`
 
 `GET /theme.css` on the approvals listener: the bytes of the mounted
