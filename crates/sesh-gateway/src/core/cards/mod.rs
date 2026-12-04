@@ -36,6 +36,7 @@ use super::kernel::{Kernel, Refused};
 use futures_util::future::BoxFuture;
 use model::Card;
 use model::icon::Icon;
+use model::render;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -613,142 +614,234 @@ impl Kernel {
 // ---------------------------------------------------------------------------
 // The gallery: every card in every state its screenshots show
 
-/// A sample change that asks, for the ask card's fixtures: its words are
-/// the screenshots' only.
-static SAMPLE_CHANGE: super::declare::Change = super::declare::Change {
-    scope: &[super::policy::ScopeField {
-        name: "site",
-        kind: super::policy::Kind::Host,
-        source: super::policy::Source::UrlHost("url"),
-    }],
-    ask: super::declare::Ask::Never,
-    standing: true,
-    repeat_safe: false,
-    confirms: true,
-    done: Words::new("sent"),
-    check: None,
-    counts: true,
-};
+/// When every sample ask's card expires: an hour after the screenshots'
+/// "now" (`2026-01-15T09:00:00Z`).
+const SAMPLE_EXPIRES: i64 = 1_768_471_200;
 
-static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {
-    question: Words::new("Send this list to the shop?"),
-    yes: Words::new("Send"),
-    no: Words::new("Don't send"),
-    fields: &[
-        super::declare::KeyField {
-            arg: "url",
-            label: Words::new("To"),
-            kind: sesh_core::FieldKind::Other,
-        },
-        super::declare::KeyField {
-            arg: "text",
-            label: Words::new("List"),
-            kind: sesh_core::FieldKind::Text,
-        },
-    ],
-    choices: &[],
-    about: None,
-};
-
-/// The core's own cards (an ask's and the credential card), each by its
-/// id, in each state their screenshots show, with `t`'s outside text.
-pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
-    let host = model::words::Host::new("shop.example").expect("a host name");
-    let ask = |state| ask::AskView {
-        prompt: &SAMPLE_PROMPT,
-        change: &SAMPLE_CHANGE,
-        icon: Icon::VerifiedUser,
-        who: ask::Who::Agent {
-            shown: t.t("Robin"),
-            id: "robin".into(),
-        },
-        args: json!({"url": t.t("https://shop.example/basket"), "text": t.t("Milk, bread, apples")}),
-        expires_at: 1_768_471_200,
-        state,
-        here: false,
-        about: Some(vec![]),
-    };
-    vec![
-        (
-            ASK,
-            Fixture {
-                state: None,
-                card: ask::draw(&ask(ask::Settled::Pending)),
-            },
-        ),
-        (
-            ASK,
-            Fixture {
-                state: Some("done"),
-                card: ask::draw(&ask(ask::Settled::Done)),
-            },
-        ),
-        (
-            LOGIN,
-            Fixture {
-                state: None,
-                card: login::draw(host.clone(), login::Stands::Missing),
-            },
-        ),
-        (
-            LOGIN,
-            Fixture {
-                state: Some("stored"),
-                card: login::draw(host.clone(), login::Stands::Stored),
-            },
-        ),
-        (
-            LOGIN,
-            Fixture {
-                state: Some("used"),
-                card: login::draw(host, login::Stands::Used),
-            },
-        ),
-    ]
+impl Texts<'_> {
+    /// A sample's arguments with every string in them outside text: as
+    /// they are, or each one hostile.
+    fn args(&self, v: Value) -> Value {
+        match (self, v) {
+            (Texts::Plain, v) => v,
+            (Texts::Hostile(h), Value::String(_)) => json!(h),
+            (Texts::Hostile(_), Value::Array(a)) => {
+                Value::Array(a.into_iter().map(|x| self.args(x)).collect())
+            }
+            (Texts::Hostile(_), Value::Object(m)) => {
+                Value::Object(m.into_iter().map(|(k, x)| (k, self.args(x))).collect())
+            }
+            (_, v) => v,
+        }
+    }
 }
 
-/// Every fixture of every card `registry` declares, then the core's own,
-/// with plain text: `<feature>/<card>[-<state>]` and the card (`core/…`
-/// for the core's).
-pub fn gallery(registry: &[&Feature]) -> Vec<(String, Card)> {
+/// The icon of the feature that asks: its first card's, by the
+/// declaration, never by any text.
+pub(in crate::core) fn ask_icon(f: &Feature) -> Icon {
+    f.cards
+        .first()
+        .map(|c| c.icon)
+        .unwrap_or(Icon::VerifiedUser)
+}
+
+/// The ask's card for sample `s` of `f`'s action `a`, as the person sees
+/// it in `state`, with `t`'s outside text: hostile, every string the
+/// agent sent is the hostile text, it sends one more argument named by
+/// it, and the agent's names and what the ask is about are it too. None
+/// when `a` doesn't ask.
+pub(crate) fn sample_ask(
+    f: &Feature,
+    a: &super::declare::Action,
+    s: &super::declare::Sample,
+    t: &Texts,
+    state: ask::Settled,
+) -> Option<Card> {
+    let super::declare::Does::Change(change) = &a.does else {
+        return None;
+    };
+    let prompt = change.ask.prompt()?;
+    let mut args = t.args((s.args)());
+    if let (Texts::Hostile(h), Value::Object(m)) = (t, &mut args) {
+        m.insert(h.to_string(), json!(h));
+    }
+    let about = s
+        .about
+        .iter()
+        .map(|r| super::declare::Described {
+            label: r.label.clone(),
+            value: t.t(r.value),
+            kind: r.kind,
+        })
+        .collect();
+    Some(ask::draw(&ask::AskView {
+        prompt,
+        change,
+        icon: ask_icon(f),
+        who: ask::Who::Agent {
+            shown: t.t("Robin"),
+            id: t.t("robin"),
+        },
+        args,
+        expires_at: SAMPLE_EXPIRES,
+        state,
+        here: s.here,
+        about: Some(about),
+    }))
+}
+
+/// The settled states of an ask's card the gallery shows once, as the
+/// core's: their words are the core's, the question the first sample's.
+const SETTLED: [(&str, ask::Settled); 3] = [
+    ("done", ask::Settled::Done),
+    ("declined", ask::Settled::Declined),
+    ("expired", ask::Settled::Expired),
+];
+
+/// One page of the gallery: its stem (`<feature>/<card>[-<state>]`), the
+/// card, and for a live view what its stream had put on it.
+pub struct Shot {
+    pub stem: String,
+    pub card: Card,
+    pub streamed: Option<super::sessions::Streamed>,
+}
+
+impl Shot {
+    fn new(stem: String, card: Card) -> Self {
+        Shot {
+            stem,
+            card,
+            streamed: None,
+        }
+    }
+
+    /// The card as drawn, with the stream's status line in place: what
+    /// the card check reads.
+    pub fn html(&self) -> String {
+        let html = render::card(&self.card);
+        match &self.streamed {
+            Some(s) => html.replacen(
+                "<p id=result role=status></p>",
+                &format!("<p id=result role=status>{}</p>", s.status.html()),
+                1,
+            ),
+            None => html,
+        }
+    }
+}
+
+/// Every card in every state its screenshots show, with `t`'s outside
+/// text. For each feature of `registry`, in order: each card's fixtures
+/// (`<feature>/<card>[-<state>]`), each sample of each action that asks
+/// (`<feature>/ask-<action>-<sample>`), and its session's live view
+/// (`<feature>/live[-<state>]`). Then the core's own (`core/…`): an ask's
+/// settled states, drawn from the first sample, and the credential card.
+pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
     let stem = |f: &str, c: &str, s: Option<&str>| match s {
         Some(s) => format!("{f}/{c}-{s}"),
         None => format!("{f}/{c}"),
     };
     let mut out = vec![];
+    let mut first_ask = None;
     for f in registry {
         for c in f.cards {
-            for fx in (c.fixtures)(&Texts::Plain) {
-                out.push((stem(f.id, c.id, fx.state), fx.card));
+            for fx in (c.fixtures)(t) {
+                out.push(Shot::new(stem(f.id, c.id, fx.state), fx.card));
+            }
+        }
+        for a in f.actions {
+            let samples = match &a.does {
+                super::declare::Does::Change(c) => c.ask.prompt().map(|p| p.samples),
+                super::declare::Does::Read => None,
+            };
+            for s in samples.into_iter().flatten() {
+                first_ask.get_or_insert((*f, a, s));
+                if let Some(card) = sample_ask(f, a, s, t, ask::Settled::Pending) {
+                    out.push(Shot::new(format!("{}/ask-{}-{}", f.id, a.id, s.name), card));
+                }
+            }
+        }
+        if let Some(session) = f.session {
+            for (state, card, streamed) in super::sessions::fixtures(session, t) {
+                out.push(Shot {
+                    stem: stem(f.id, LIVE, state),
+                    card,
+                    streamed: Some(streamed),
+                });
             }
         }
     }
-    for (c, fx) in core_fixtures(&Texts::Plain) {
-        out.push((stem(CORE, c, fx.state), fx.card));
+    if let Some((f, a, s)) = first_ask {
+        for (state, settled) in SETTLED {
+            if let Some(card) = sample_ask(f, a, s, t, settled) {
+                out.push(Shot::new(stem(CORE, ASK, Some(state)), card));
+            }
+        }
+    }
+    for (c, fx) in core_fixtures(t) {
+        out.push(Shot::new(stem(CORE, c, fx.state), fx.card));
     }
     out
+}
+
+/// The core's own credential card, by its id, in each state its
+/// screenshots show (the host is the core's sample, never outside text).
+pub fn core_fixtures(_: &Texts) -> Vec<(&'static str, Fixture)> {
+    let host = model::words::Host::new("shop.example").expect("a host name");
+    [
+        (None, login::Stands::Missing),
+        (Some("stored"), login::Stands::Stored),
+        (Some("used"), login::Stands::Used),
+    ]
+    .into_iter()
+    .map(|(state, stands)| {
+        (
+            LOGIN,
+            Fixture {
+                state,
+                card: login::draw(host.clone(), stands),
+            },
+        )
+    })
+    .collect()
+}
+
+/// Every page of the gallery, with plain text.
+pub fn gallery(registry: &[&Feature]) -> Vec<Shot> {
+    shots(registry, &Texts::Plain)
 }
 
 /// One card as one self-contained page, for its screenshot: the shared
 /// style with the icon font embedded in place of its address, the card's
 /// text in `font` (a TrueType font, embedded as the theme's
-/// `--app-font-family`), and no script, link or address: it needs no
-/// network.
-pub fn gallery_page(stem: &str, card: &Card, font: &[u8]) -> String {
+/// `--app-font-family`), a live view's still picture embedded behind its
+/// empty image, and no script, link or address: it needs no network.
+pub fn gallery_page(shot: &Shot, font: &[u8]) -> String {
     use base64::Engine;
     const FAMILY: &str = "sesh-gallery";
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let icons = format!("url(data:font/woff2;base64,{})", b64(model::icon::FONT));
     let style = model::STYLE.replace("url(/card-icons.woff2)", &icons);
+    let still = shot
+        .streamed
+        .as_ref()
+        .and_then(|s| s.picture)
+        .map(|svg| {
+            format!(
+                "<style>.live{{background:#000 url(data:image/svg+xml;base64,{}) center/contain no-repeat}}</style>",
+                b64(svg.as_bytes())
+            )
+        })
+        .unwrap_or_default();
     format!(
         "<!doctype html><html lang=en-GB><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{style}</style>\
 <style>@font-face{{font-family:{FAMILY};src:url(data:font/ttf;base64,{}) format(\"truetype\")}}\
-:root{{--app-font-family:{FAMILY}}}</style>{}",
-        model::words::escape(stem, sesh_core::FieldKind::Text),
+:root{{--app-font-family:{FAMILY}}}</style>{still}{}",
+        model::words::escape(&shot.stem, sesh_core::FieldKind::Text),
         b64(font),
-        model::render::card(card),
+        shot.html(),
     )
 }
 

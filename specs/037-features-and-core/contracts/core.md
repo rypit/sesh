@@ -165,8 +165,28 @@ pub struct Prompt {
     pub fields: &'static [KeyField],   // shown first, under the core's labels
     pub choices: &'static [Choice],    // only the person's: Choice { key, label, kind: PostIn | Flag { from } }
     pub about: Option<About>,          // about!(f): what the call is about, from the owner's rows
+    pub samples: &'static [Sample],    // its pictures: Sample { name, args, about, here }
 }
 ```
+
+An ask's **samples** (`Prompt::samples`, at least one) are invented
+calls of the action, fixed data with no household data and nothing
+secret-shaped: `name` (`[a-z0-9-]`, once per action), `args` (`fn() ->
+Value`, a call the action's input takes), `about` (`SampleAbout { label,
+value, kind }`: what `Prompt::about` would read, rows exactly when the
+prompt has an `about`) and `here` (made in a stored chat, so a `PostIn`
+choice offers "This chat"; only with such a choice). The gallery
+(`cards::shots`) draws each as the ask's pending card,
+`<feature>/ask-<action>-<name>` (`cards::sample_ask`: the agent Robin,
+expiring an hour after the screenshots' "now"), and the ask's settled
+states once, from the registry's first sample, as `core/ask-done`,
+`-declined` and `-expired`. The walk refuses an action that may ask
+without a sample, a badly named one, a call its input refuses, an
+`about` unlike its prompt, a `here` no choice offers, and a sample
+whose card doesn't draw safely with hostile text in every outside place
+(every string argument, an extra argument named by it, the agent's
+names, what it is about). So a new action that asks can't land without
+its picture.
 
 An ask's **about** (`Prompt::about`, made by `about!(f)` from a
 function of the handler's arguments' type) is read when its card is
@@ -796,6 +816,19 @@ pub struct CardDecl {
 - There is no alias for an older card address (d30).
 - Fixtures are part of the declaration; the walk draws them, and every
   card from the person's rows, with hostile text.
+- The gallery (`cards::shots(registry, texts)`, `gallery` with plain
+  text, `gallery_page` one self-contained page a shot; the
+  `card-gallery` example writes them): each feature's card fixtures,
+  its asks' samples (§3) and, for a feature with a session, the live
+  view (`sessions::fixtures`) in each state a person sees it: `live`
+  (the agent at work), `live-waiting` (no picture yet), `live-taken-over`
+  and `live-ended`. The gallery has no stream: a still carries what the
+  stream would have put on the card (`sessions::Streamed`): the status
+  line in the stream's own words (a test holds them to `STREAM_JS`)
+  and a fixed SVG of shapes alone (`sessions::STILL`), embedded behind
+  the card's empty image by the page, never in the card. The card
+  check reads every shot with the status line in place, plain and with
+  hostile text; two drawings are byte for byte the same.
 
 ## 9. File references
 

@@ -6,8 +6,8 @@
 
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Schema, Searches, Surfaces,
-    ToolIn, Words,
+    Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Sample, Schema, Searches,
+    Surfaces, ToolIn, Words,
 };
 use crate::core::policy::{Kind, ScopeField, Source};
 use futures_util::future::BoxFuture;
@@ -51,6 +51,12 @@ pub static TESTGATE: Feature = Feature {
                 }],
                 choices: &[],
                 about: None,
+                samples: &[Sample {
+                    name: "note",
+                    args: || json!({"note": "A test note"}),
+                    about: &[],
+                    here: false,
+                }],
             }),
             standing: true,
             repeat_safe: false,

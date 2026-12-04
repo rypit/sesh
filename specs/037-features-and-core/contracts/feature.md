@@ -57,6 +57,17 @@ One `Action` per read or change, whatever surface reaches it:
   Some(checked!(check_add))`, a function of its arguments' type run
   before the gate, so a bad, duplicate or over-limit address is
   refused before anyone is asked; its handler calls it again.
+- An action that may ask (`Ask::Always`, `PerCall` or `Reading`) comes
+  with its picture: `Prompt::samples`, beside its question and buttons,
+  at least one `Sample { name, args, about, here }` of invented, fixed
+  data (no household data, nothing of Google, nothing secret-shaped)
+  that its input takes: `news.add`'s is a feed on
+  `harbour-news.example`; `schedule.propose` has one asked in a chat
+  (`here: true`) and one elsewhere; `schedule.cancel`'s `about` is what
+  its `about!` reads for that schedule, and its test holds the two
+  together. The gallery draws each as `<feature>/ask-<action>-<name>`;
+  the walk fails an asking action without one, or one it can't draw
+  safely with hostile text.
 - `surfaces`: `tool: Some(ToolIn::AnyRun)` for the agent (a read is
   never `ChatRun`), `command: Some(Print::Json)` for the operator. A
   card's button names the action itself. Leaving a surface out is the

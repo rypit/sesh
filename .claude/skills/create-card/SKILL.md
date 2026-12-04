@@ -131,12 +131,14 @@ In `pages/<name>_card.rs`:
 
 ## 6. Fixtures and screenshots
 
-- A function returning `Vec<Fixture>` in `pages/card/fixtures.rs`
-  (as `memory()` and `schedule()` there), from fixed mock data at
-  `fixtures::NOW` (UTC), each state the screenshots show; add it to
-  `card::fixtures::all()`. Checks: `every_kind_has_a_fixture`,
-  `the_fixtures_are_named_once_in_the_contracts_folders` (a new folder
-  goes there and in `specs/035-cards-from-one-model/contracts/screenshots.md`).
+- The card's `fixtures: fn(&Texts) -> Vec<Fixture>` in its
+  `CardDecl` (as memory's and schedule's `cards.rs`), from fixed,
+  invented data, each state the screenshots show, every outside text
+  through `t.t(..)` so the walk can make it hostile. The gallery
+  (`core::cards::shots`) draws them as `<feature>/<card>[-<state>]`;
+  the conformance walk fails a card without one. An action of the
+  feature that may ask declares its picture too (`Prompt::samples`,
+  `specs/037-features-and-core/contracts/feature.md`).
 - `make screenshots` (Docker) and commit `docs/screenshots/cards/`; CI's
   `card-screenshots` runs `make screenshots-check`.
 

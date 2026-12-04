@@ -23,7 +23,10 @@
 //!   drawn button is a declared one, every card has fixtures, and every
 //!   fixture and every card drawn from the person's rows passes the card
 //!   check with hostile text in every outside place; an ask's card for
-//!   every action that asks draws safely too;
+//!   every action that asks draws safely too, and every action that may
+//!   ask has a sample of its ask (`Prompt::samples`), a call its input
+//!   takes, whose card draws safely with hostile text in each of its
+//!   outside places (the gallery draws each);
 //! - its credentials, kinds and purposes are well named and unique, and no
 //!   install's credential is one a card could set; no secret value
 //!   planted in the store reaches a result, the audit log or a
@@ -412,6 +415,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                 }
             }
         }
+        problems.extend(samples(f));
         // An ask's choices are the person's alone: a few, plainly named,
         // and never on an action a standing rule could allow unasked.
         for a in f.actions {
@@ -500,6 +504,79 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     "{}: purpose {} is badly made or taken",
                     f.id, p.name
                 ));
+            }
+        }
+    }
+    problems
+}
+
+/// Every action that may ask has its ask drawn (`Prompt::samples`): at
+/// least one sample, plainly and once named, a call its input takes,
+/// about something exactly when its prompt reads what it is about, made
+/// in a chat only where a choice offers that chat, and its card drawn
+/// safely with plain and with hostile text in every outside place.
+fn samples(f: &Feature) -> Vec<String> {
+    use crate::core::cards::{Texts, ask::Settled, sample_ask};
+    use crate::core::declare::ChoiceKind;
+    let mut problems = vec![];
+    for a in f.actions {
+        let Does::Change(c) = &a.does else { continue };
+        let Some(p) = c.ask.prompt() else { continue };
+        if p.samples.is_empty() {
+            problems.push(format!(
+                "{}.{}: asks, and has no sample of its ask to draw",
+                f.id, a.id
+            ));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for s in p.samples {
+            let named = !s.name.is_empty()
+                && s.name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !named || !names.insert(s.name) {
+                problems.push(format!(
+                    "{}.{}: sample `{}` is badly named or named twice",
+                    f.id, a.id, s.name
+                ));
+            }
+            let args = (s.args)();
+            if !args.is_object() || (a.run.take)(&args).is_err() {
+                problems.push(format!(
+                    "{}.{}: sample `{}` is a call its input refuses",
+                    f.id, a.id, s.name
+                ));
+            }
+            if p.about.is_some() == s.about.is_empty() {
+                problems.push(format!(
+                    "{}.{}: sample `{}` says what it is about unlike its prompt",
+                    f.id, a.id, s.name
+                ));
+            }
+            if s.here && !p.choices.iter().any(|c| c.kind == ChoiceKind::PostIn) {
+                problems.push(format!(
+                    "{}.{}: sample `{}` is made in a chat no choice offers",
+                    f.id, a.id, s.name
+                ));
+            }
+            let hostile = hostile_texts();
+            let texts =
+                std::iter::once(Texts::Plain).chain(hostile.iter().map(|h| Texts::Hostile(h)));
+            for t in texts {
+                let Some(card) = sample_ask(f, a, s, &t, Settled::Pending) else {
+                    continue;
+                };
+                let html = render::card(&card);
+                let unsafe_ = render::check(&html).err().or_else(|| match t {
+                    Texts::Hostile(h) if h.contains('<') && html.contains(h) => {
+                        Some("outside text drawn as markup".to_string())
+                    }
+                    _ => None,
+                });
+                if let Some(e) = unsafe_ {
+                    problems.push(format!("{}.{}: sample `{}`'s ask: {e}", f.id, a.id, s.name));
+                    break;
+                }
             }
         }
     }
@@ -1372,8 +1449,47 @@ mod tests {
                             kind: crate::core::declare::ChoiceKind::PostIn,
                         }],
                         about: None,
+                        // A call it refuses, badly named, about something
+                        // its prompt never reads.
+                        samples: &[crate::core::declare::Sample {
+                            name: "Bad",
+                            args: || json!({"nope": 1}),
+                            about: &[crate::core::declare::SampleAbout {
+                                label: Words::new("What"),
+                                value: "A thing",
+                                kind: sesh_core::FieldKind::Other,
+                            }],
+                            here: true,
+                        }],
                     }),
                     standing: true,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("kept"),
+                    check: None,
+                    counts: true,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: crate::typed!(keep),
+            },
+            Action {
+                id: "nag",
+                about: Words::new("Keeps something, asking first."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(crate::core::declare::Prompt {
+                        question: Words::new("Keep it?"),
+                        yes: Words::new("Keep"),
+                        no: Words::new("Don't"),
+                        fields: &[],
+                        choices: &[],
+                        about: None,
+                        samples: &[],
+                    }),
+                    standing: false,
                     repeat_safe: false,
                     confirms: true,
                     done: Words::new("kept"),
@@ -1667,6 +1783,10 @@ mod tests {
             "broken: outside service twice's address is not one",
             "broken: outside service twice has no reply limit or no time",
             "broken.pick: offers choices and standing rules, which would allow it with none chosen",
+            "broken.nag: asks, and has no sample of its ask to draw",
+            "broken.pick: sample `Bad` is badly named or named twice",
+            "broken.pick: sample `Bad` is a call its input refuses",
+            "broken.pick: sample `Bad` says what it is about unlike its prompt",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

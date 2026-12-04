@@ -1806,6 +1806,7 @@ mod reading {
                         }],
                         choices: &[],
                         about: None,
+                        samples: &[],
                     },
                     crate::asks!(asks),
                 ),

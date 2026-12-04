@@ -3,12 +3,13 @@
 //!
 //!     cargo run -p sesh-gateway --example card-gallery -- <dir>
 //!
-//! gives `<dir>/<feature>/<card>[-<state>].html`, one a fixture of every
-//! card a feature in `REGISTRY` declares, then the core's own cards under
-//! `core/`, which `scripts/card-gallery/shoot.mjs` screenshots (`make
-//! screenshots`). The fixtures and the pages are the gateway's
-//! (`core::cards::gallery`, `gallery_page`); this only writes them, with
-//! the repository's DejaVu Sans as the cards' text font.
+//! gives `<dir>/<feature>/<card>[-<state>].html`: for each feature in
+//! `REGISTRY`, a fixture of every card it declares, each sample of each
+//! ask (`ask-<action>-<sample>`) and its session's live view (`live`);
+//! then the core's own cards under `core/`. `scripts/card-gallery/shoot.mjs`
+//! screenshots them (`make screenshots`). The fixtures and the pages are
+//! the gateway's (`core::cards::gallery`, `gallery_page`); this only
+//! writes them, with the repository's DejaVu Sans as the cards' text font.
 
 #![forbid(unsafe_code)]
 
@@ -24,14 +25,14 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("usage: card-gallery <dir>");
     };
     let dir = PathBuf::from(dir);
-    let cards = gallery(REGISTRY);
-    for (stem, card) in &cards {
-        let path = dir.join(format!("{stem}.html"));
+    let shots = gallery(REGISTRY);
+    for shot in &shots {
+        let path = dir.join(format!("{}.html", shot.stem));
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, gallery_page(stem, card, FONT))?;
+        std::fs::write(&path, gallery_page(shot, FONT))?;
     }
-    println!("card-gallery: {} pages in {}", cards.len(), dir.display());
+    println!("card-gallery: {} pages in {}", shots.len(), dir.display());
     Ok(())
 }

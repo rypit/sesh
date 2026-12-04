@@ -34,9 +34,10 @@ mod watch;
 use crate::core::cx::Cx;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Choice, ChoiceKind, Does, Feature, Hooks, Icon,
-    KeyField, Lifetime, Print, Prompt, Rights, Schema, SchemaStep, Searches, Setting, Surfaces,
-    ToolIn, Words,
+    KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches,
+    Setting, Surfaces, ToolIn, Words,
 };
+use serde_json::json;
 use sesh_core::FieldKind;
 
 /// The card: the person's schedules and notification settings.
@@ -150,6 +151,39 @@ is asked to approve it and chooses where its results go.",
                         },
                     ],
                     about: None,
+                    samples: &[
+                        // Asked in a stored chat: its results may go there.
+                        Sample {
+                            name: "weekly",
+                            args: || {
+                                json!({
+                                    "title": "Weekend market list",
+                                    "request": "Look at the farmers' market page and tell me \
+                                which stalls are there this weekend, and anything new.",
+                                    "at": "07:30",
+                                    "days": ["fri"],
+                                    "ends": "2026-12-31",
+                                })
+                            },
+                            about: &[],
+                            here: true,
+                        },
+                        // Asked elsewhere: only the main chat is offered.
+                        Sample {
+                            name: "watch",
+                            args: || {
+                                json!({
+                                    "title": "Pool opening hours",
+                                    "request": "The pool's opening hours page changed: say \
+                                what is different.",
+                                    "watch": "https://town-pool.example/hours",
+                                    "every_minutes": 360,
+                                })
+                            },
+                            about: &[],
+                            here: false,
+                        },
+                    ],
                 }),
                 standing: false,
                 repeat_safe: false,
@@ -248,6 +282,30 @@ schedule.list, when they ask you to: it never runs again. Your owner is always a
                     }],
                     choices: &[],
                     about: Some(crate::about!(actions::about_cancel)),
+                    samples: &[Sample {
+                        name: "weekly",
+                        args: || json!({"id": "5ca1ab1e0ddba11c0ffee0ddba11fee1"}),
+                        // What `about_cancel` reads for it.
+                        about: &[
+                            SampleAbout {
+                                label: Words::new("Schedule"),
+                                value: "Weekend market list",
+                                kind: FieldKind::Other,
+                            },
+                            SampleAbout {
+                                label: Words::new("Each time, your agent is asked"),
+                                value: "Look at the farmers' market page and tell me which \
+stalls are there this weekend, and anything new.",
+                                kind: FieldKind::Text,
+                            },
+                            SampleAbout {
+                                label: Words::new("Runs"),
+                                value: "every Friday at 07:30",
+                                kind: FieldKind::Other,
+                            },
+                        ],
+                        here: false,
+                    }],
                 }),
                 standing: false,
                 repeat_safe: true,

@@ -130,7 +130,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-CRD-005 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it`; `conformance.rs::tests::the_test_feature_conforms` (every delivered card has an address) |
 | L-CRD-006 | `model/mod.rs::tests::the_shell_carries_one_script_the_nonced_card_script`; `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (one shell for every declared card; the live view: T023) |
 | L-CRD-007 | `model/mod.rs::tests::the_shell_carries_one_script_the_nonced_card_script`; `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
-| L-CRD-008 | `conformance.rs::tests::the_test_feature_conforms`; `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk` |
+| L-CRD-008 | `conformance.rs::tests::the_test_feature_conforms`; `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (every shot of the gallery with hostile text: each ask's samples in every outside place, the live view's stills with their status line) |
 | L-CRD-009 | `model/render.rs::tests::the_check_finds_what_it_must`; `model/render.rs::tests::a_card_shows_its_icon_before_its_label_and_nothing_else` |
 | L-CRD-010 | `model/words.rs::tests::words_cant_be_made_from_a_string`; `conformance.rs::tests::the_test_feature_conforms` (cards' words printed for review) |
 | L-CRD-011 | `model/words.rs::tests::outside_is_escaped_and_isolated`; `model/mod.rs::tests::hostile_text_carries_every_kind_of_trouble_and_draws_safely`; `conformance.rs::tests::the_test_feature_conforms` |
@@ -146,7 +146,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-CRD-038 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (every word the core's but the validated host; a goal's title: T025) |
 | L-CRD-039 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (whether it replaces is the store's answer) |
 | L-CRD-041 | `cards/tests.rs::declining_a_login_card_is_audited_first_and_stores_nothing`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` |
-| L-CRD-047 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms`; `conformance.rs::tests::every_registered_feature_conforms` (memory's two cards: their fixtures, plain and hostile) |
+| L-CRD-047 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms`; `conformance.rs::tests::every_registered_feature_conforms` (memory's two cards: their fixtures, plain and hostile; every action that may ask has a sample of its ask, a call its input takes, drawn safely plain and hostile: `samples`); `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (each ask drawn in its own words, choices and standing-rule offer); `cards/tests.rs::the_live_view_is_drawn_still_in_each_state_a_person_sees` (the live view's four stills); `schedule/tests.rs::the_cancel_asks_sample_is_what_its_card_reads_from_the_row` |
 | L-CRD-049 | `model/render.rs::tests::each_block_draws_as_its_html`; `model/render.rs::tests::actions_carry_what_the_card_script_reads`; `model/render.rs::tests::form_fields_draw_as_controls_with_the_gateways_labels`; `model/mod.rs::tests::a_shell_that_cant_know_its_icon_holds_an_empty_slot`; `model/mod.rs::tests::the_live_view_has_its_frame_before_its_first_picture` |
 | L-CRD-050 | `model/mod.rs::tests::the_style_reads_open_webuis_theme_and_stays_small`; `model/mod.rs::tests::the_theme_variables_are_the_ones_the_doctor_checks` (the gateway's half; the doctor's: cli) |
 | L-CRD-053 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
@@ -312,7 +312,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-OPS-006 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (memory's status is the index's: `library`, T019) |
 | L-OTH-042 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (the gateway's half: a refusal in its words; the client's: `commands.rs`) |
 | L-CNT-039 | `memory/tests.rs::settings_out_of_bounds_take_the_default_and_are_refused_at_start` (memory's settings and bounds; the shared types' half: cli) |
-| L-CRD-048 | `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (a gallery page needs no script, link or network; the rest is the Makefile's) |
+| L-CRD-048 | `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (a gallery page needs no script, link or network; the live view's still is an embedded SVG of shapes, no address); `cards/tests.rs::the_gallery_draws_the_same_pages_every_time` (the gateway's half of drawing twice alike; the screenshots' is the Makefile's) |
 | L-OTH-004 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` |
 | L-ISO-005 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` (the cli half: only `core/data` connects to Postgres, only `core/audit` writes the audit log) |
 | L-ISO-080 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` (SearXNG, Kiwix, Open-Meteo and Nominatim four entries, T026); `principles.rs::a_second_module_reaching_a_component_fails` |
@@ -735,6 +735,14 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
 - The card gallery's screenshots: `browser/logins` (two states) are new
   and `core/login-stored` gains its "Forget it": `make screenshots`
   (a person commits the pictures).
+- The gallery now draws every ask from its feature's samples
+  (`<feature>/ask-<action>-<sample>`: `browser` submit, upload and the
+  first login; `news` add; `schedule` propose twice and cancel), the
+  ask's settled states once (`core/ask-done`, `-declined`, `-expired`)
+  and the browser's live view in four states (`browser/live`,
+  `-waiting`, `-taken-over`, `-ended`). The generic `core/ask` sample
+  ("Send this list to the shop?") is gone. The committed pictures are
+  stale until `make screenshots` is run and committed.
 - T027: the stub's `/testcred` and the eval's approval tasks use the
   ported `testgate` and `testcred` as they were (`testgate.act` with a
   `note`); the eval's gateway now names the test upstream as

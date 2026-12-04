@@ -91,7 +91,7 @@ fn scope_line(head: &'static str, s: &policy::Scope) -> Line {
 
 /// Where an ask stands, as its card says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::core) enum Settled {
+pub(crate) enum Settled {
     Pending,
     Done,
     Approved,
@@ -326,14 +326,7 @@ impl Kernel {
             return None;
         };
         let p = c.ask.prompt()?;
-        // The icon of the feature that asks: its first card's, by the
-        // declaration, never by any text.
-        let icon = f
-            .cards
-            .first()
-            .map(|c| c.icon)
-            .unwrap_or(Icon::VerifiedUser);
-        Some((p, c, icon))
+        Some((p, c, super::ask_icon(f)))
     }
 
     pub(in crate::core) async fn ask_card(

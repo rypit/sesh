@@ -471,6 +471,97 @@ pub(in crate::core) fn draw(s: &Session, shown: Option<&str>) -> Card {
         })
 }
 
+// ---------------------------------------------------------------------------
+// The live view in the gallery
+
+/// What the live view's stream has put on its card when a still of it is
+/// drawn (the gallery has no stream): the picture in its frame, if one
+/// came, and the line the stream says how things stand in.
+pub struct Streamed {
+    /// An SVG drawn in the picture's place: a fixed image, no address.
+    pub picture: Option<&'static str>,
+    /// The status line, in the stream's own words (`STREAM_JS`).
+    pub status: Line,
+}
+
+/// The stream's words, as `STREAM_JS` writes them, around the agent's
+/// display name: while the agent drives, once the person took over in
+/// the larger window, and once the stream ended.
+const AT_WORK: (&str, &str) = ("Live: ", " is at work");
+const TAKEN: &str = "You have taken over";
+const ENDED: &str = "Live view ended";
+
+/// What the live view's stills show in their picture: a page in an
+/// agent's browser, drawn from shapes alone (no text, so no font), 1280
+/// by 800 as the browser's window is. Invented: no site's.
+pub const STILL: &str = concat!(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800' viewBox='0 0 1280 800'>",
+    "<rect width='1280' height='800' fill='#ffffff'/>",
+    // The site's bar: its mark, its links and a search field.
+    "<rect width='1280' height='72' fill='#0b3d5c'/>",
+    "<rect x='48' y='22' width='28' height='28' rx='6' fill='#f2b33d'/>",
+    "<rect x='88' y='30' width='120' height='12' rx='6' fill='#e8eef2'/>",
+    "<rect x='640' y='30' width='72' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='736' y='30' width='88' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='848' y='30' width='64' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='960' y='20' width='272' height='32' rx='16' fill='#ffffff' fill-opacity='.15'/>",
+    // A heading and a picture beside its text.
+    "<rect x='48' y='120' width='520' height='28' rx='8' fill='#1f2933'/>",
+    "<rect x='48' y='164' width='380' height='28' rx='8' fill='#1f2933'/>",
+    "<rect x='48' y='224' width='540' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='248' width='500' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='272' width='520' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='296' width='300' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='340' width='180' height='48' rx='24' fill='#1a73e8'/>",
+    "<rect x='244' y='340' width='150' height='48' rx='24' fill='none' stroke='#1a73e8' stroke-width='2'/>",
+    "<rect x='672' y='112' width='560' height='300' rx='16' fill='#dbe7ee'/>",
+    "<path d='M672 380l150-130 120 100 80-60 210 106a16 16 0 0 1-16 16H688a16 16 0 0 1-16-16z' fill='#a9c4d3'/>",
+    "<circle cx='1120' cy='180' r='32' fill='#f2d48a'/>",
+    // Three cards of a list.
+    "<rect x='48' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='456' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='864' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='72' y='484' width='320' height='140' rx='10' fill='#dbe7ee'/>",
+    "<rect x='480' y='484' width='320' height='140' rx='10' fill='#e6e0f0'/>",
+    "<rect x='888' y='484' width='320' height='140' rx='10' fill='#e3eee0'/>",
+    "<rect x='72' y='648' width='220' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='480' y='648' width='180' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='888' y='648' width='240' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='72' y='680' width='300' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='480' y='680' width='280' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='888' y='680' width='290' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='72' y='702' width='200' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='480' y='702' width='230' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='888' y='702' width='170' height='10' rx='5' fill='#c3ccd4'/>",
+    "</svg>"
+);
+
+/// The live view of session `s` in each state a person sees it, with
+/// `t`'s outside text as the agent's display name: the agent at work, at
+/// work with no picture yet (`waiting`), the person in control
+/// (`taken-over`), and the stream ended (`ended`, its last picture kept).
+pub fn fixtures(
+    s: &Session,
+    t: &super::cards::Texts,
+) -> Vec<(Option<&'static str>, Card, Streamed)> {
+    let name = t.t("Robin");
+    let line = |w: &'static str| Line::from(w);
+    let at_work = || {
+        Line::from(AT_WORK.0)
+            .then(Outside::new(&name, 64))
+            .then(AT_WORK.1)
+    };
+    [
+        (None, Some(STILL), at_work()),
+        (Some("waiting"), None, at_work()),
+        (Some("taken-over"), Some(STILL), line(TAKEN)),
+        (Some("ended"), Some(STILL), line(ENDED)),
+    ]
+    .into_iter()
+    .map(|(state, picture, status)| (state, draw(s, Some(&name)), Streamed { picture, status }))
+    .collect()
+}
+
 /// The live view's stream: the one card script of its own.
 pub const STREAM_JS: &str = include_str!("cards/live_view.js");
 /// The larger window, where the person takes over.

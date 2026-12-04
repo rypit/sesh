@@ -293,6 +293,35 @@ pub struct Prompt {
     /// asked about the thing. Shown under the feature's labels, each value
     /// as outside text; never the question, a label or a button.
     pub about: Option<About>,
+    /// The ask as its pictures show it: at least one invented call (no
+    /// household data, nothing secret-shaped) the action takes. The
+    /// gallery draws each as `<feature>/ask-<action>-<name>`; the
+    /// conformance walk refuses an action that asks without one, a sample
+    /// its input refuses, and one that draws unsafely with hostile text
+    /// in its outside places.
+    pub samples: &'static [Sample],
+}
+
+/// One sample of an ask (`Prompt::samples`): fixed, invented data.
+pub struct Sample {
+    /// Names its picture: `[a-z0-9-]`, unique for the action.
+    pub name: &'static str,
+    /// The call's arguments, as an agent would send them: a call the
+    /// action's input takes.
+    pub args: fn() -> Value,
+    /// What `Prompt::about` would read for it from the owner's rows: some
+    /// rows exactly when the prompt reads some.
+    pub about: &'static [SampleAbout],
+    /// The ask was made in a stored chat (a `PostIn` choice then offers
+    /// "This chat"): only where the prompt has that choice.
+    pub here: bool,
+}
+
+/// One row a sample's ask is about, as [`Described`] has it.
+pub struct SampleAbout {
+    pub label: Words,
+    pub value: &'static str,
+    pub kind: FieldKind,
 }
 
 /// What an ask is about, read in a transaction of the owner's that is
@@ -765,6 +794,12 @@ mod tests {
                         }],
                         choices: &[],
                         about: None,
+                        samples: &[Sample {
+                            name: "note",
+                            args: || json!({"text": "Buy stamps"}),
+                            about: &[],
+                            here: false,
+                        }],
                     }),
                     standing: true,
                     repeat_safe: false,

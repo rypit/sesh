@@ -1305,3 +1305,57 @@ async fn an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_ye
     // Ben's is untouched.
     assert_eq!(col(&w, &bens, "state").await.as_deref(), Some("active"));
 }
+
+#[tokio::test]
+async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
+    // `Prompt::samples`: the gallery's picture of cancel's ask is the one
+    // the person sees for the same schedule, read from its own row.
+    let w = world(REG, |_| {}).await;
+    let Does::Change(c) = &SCHEDULE
+        .actions
+        .iter()
+        .find(|a| a.id == "cancel")
+        .unwrap()
+        .does
+    else {
+        panic!("cancel is a change")
+    };
+    let sample = &c.ask.prompt().unwrap().samples[0];
+    let id = (sample.args)()["id"].as_str().unwrap().to_string();
+    let (name, request) = (sample.about[0].value, sample.about[1].value);
+    w.db.admin(&format!(
+        "INSERT INTO schedules (id, owner, agent, name, request, trigger, state, next_run_at, \
+         ends_at, period_secs, created_at) VALUES ('{id}', 'ana', 'a1', '{}', '{}', \
+         '{{\"at\": \"07:30\", \"days\": [\"fri\"]}}'::jsonb, 'active', {}, {}, 86400, {START})",
+        name.replace('\'', "''"),
+        request.replace('\'', "''"),
+        START + 60,
+        START + 86_400,
+    ))
+    .await;
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "schedule", "cancel", (sample.args)())
+        .await
+        .unwrap();
+    let card = ask_card(&w, o.result["ask"].as_str().unwrap()).await;
+    let real = w.draw(&card).await.unwrap();
+    let drawn = crate::core::cards::model::render::card(
+        &crate::core::cards::sample_ask(
+            &SCHEDULE,
+            SCHEDULE.actions.iter().find(|a| a.id == "cancel").unwrap(),
+            sample,
+            &crate::core::cards::Texts::Plain,
+            crate::core::cards::ask::Settled::Pending,
+        )
+        .unwrap(),
+    );
+    // From the question to the full call: what it is about, under the
+    // same labels, in the same order.
+    let part = |h: &str| -> String {
+        let from = h.find("<h1>").unwrap();
+        let to = h.find("<details").unwrap();
+        h[from..to].to_string()
+    };
+    assert_eq!(part(&real), part(&drawn), "{real}");
+}

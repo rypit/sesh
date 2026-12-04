@@ -43,7 +43,7 @@ use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
     CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
     KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
-    Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
+    Sample, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
 };
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
@@ -114,6 +114,12 @@ pub(crate) static PROBE: Feature = Feature {
                     }],
                     choices: &[],
                     about: None,
+                    samples: &[Sample {
+                        name: "items",
+                        args: || json!({"text": "Old receipts"}),
+                        about: &[],
+                        here: false,
+                    }],
                 }),
                 standing: false,
                 repeat_safe: false,
@@ -149,6 +155,12 @@ pub(crate) static PROBE: Feature = Feature {
                         ],
                         choices: &[],
                         about: None,
+                        samples: &[Sample {
+                            name: "item",
+                            args: || json!({"url": "https://shop.example/basket", "text": "Milk, bread, apples"}),
+                            about: &[],
+                            here: false,
+                        }],
                     },
                     asks_unless_quiet,
                 ),
@@ -236,6 +248,12 @@ pub(crate) static PROBE: Feature = Feature {
                     }],
                     choices: &[],
                     about: None,
+                    samples: &[Sample {
+                        name: "item",
+                        args: || json!({"id": "17"}),
+                        about: &[],
+                        here: false,
+                    }],
                 }),
                 standing: false,
                 repeat_safe: false,

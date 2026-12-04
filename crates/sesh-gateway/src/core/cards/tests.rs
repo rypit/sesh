@@ -5,6 +5,7 @@
 use super::routes::{Site, router};
 use super::*;
 use crate::core::cx::RunId;
+use crate::core::declare::Does;
 use crate::core::testing::ROLE;
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{START, World, world};
@@ -874,29 +875,80 @@ async fn the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_an
 #[test]
 fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
     // L-CRD-048 (a gallery page needs no script, link or network): the
-    // screenshots' pages, every declared card's fixtures and the core's
-    // own, with plain and hostile text.
+    // screenshots' pages, every declared card's fixtures, every sample of
+    // every ask, every session's live view and the core's own, with plain
+    // and hostile text.
     let all = gallery(crate::features::REGISTRY);
+    let stems: Vec<&str> = all.iter().map(|s| s.stem.as_str()).collect();
     for want in [
-        "core/ask",
         "core/ask-done",
+        "core/ask-declined",
+        "core/ask-expired",
         "core/login",
         "core/login-stored",
         "core/login-used",
+        "browser/live",
+        "browser/live-waiting",
+        "browser/live-taken-over",
+        "browser/live-ended",
+        "browser/ask-submit-form",
+        "browser/ask-upload-file",
+        "browser/ask-login-first",
+        "news/ask-add-feed",
+        "schedule/ask-propose-weekly",
+        "schedule/ask-propose-watch",
+        "schedule/ask-cancel-weekly",
     ] {
-        assert!(all.iter().any(|(s, _)| s == want), "{want}");
+        assert!(stems.contains(&want), "{want} in {stems:?}");
     }
+    let mut unique = stems.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), stems.len(), "a stem twice: {stems:?}");
     for f in crate::features::REGISTRY {
         for c in f.cards {
             assert!(
-                all.iter()
-                    .any(|(s, _)| s.starts_with(&format!("{}/{}", f.id, c.id)))
+                stems
+                    .iter()
+                    .any(|s| s.starts_with(&format!("{}/{}", f.id, c.id)))
             );
         }
+        // Every action that may ask has its own ask drawn, in its own
+        // words, for each of its samples.
+        for a in f.actions {
+            let Does::Change(c) = &a.does else { continue };
+            let Some(p) = c.ask.prompt() else { continue };
+            assert!(!p.samples.is_empty(), "{}.{}", f.id, a.id);
+            for sample in p.samples {
+                let stem = format!("{}/ask-{}-{}", f.id, a.id, sample.name);
+                let shot = all.iter().find(|s| s.stem == stem).expect(&stem);
+                let html = shot.html();
+                for w in [&p.question, &p.yes, &p.no] {
+                    assert!(html.contains(&w.html()), "{stem}: {}", w.text());
+                }
+                for ch in p.choices {
+                    assert!(html.contains(&ch.label.html()), "{stem}");
+                }
+                if c.standing {
+                    assert!(html.contains("Always allow"), "{stem}");
+                } else {
+                    assert!(!html.contains("Always allow"), "{stem}");
+                }
+            }
+        }
     }
-    for (stem, card) in &all {
-        model::render::check(&model::render::card(card)).unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let page = gallery_page(stem, card, b"font");
+    // The quiet-hours choice is the person's, drawn on the schedule's ask.
+    let propose = all
+        .iter()
+        .find(|s| s.stem == "schedule/ask-propose-weekly")
+        .unwrap()
+        .html();
+    assert!(propose.contains("It may notify me during quiet hours"));
+    assert!(propose.contains("This chat"), "{propose}");
+    for shot in &all {
+        let stem = &shot.stem;
+        model::render::check(&shot.html()).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let page = gallery_page(shot, b"font");
         assert!(
             !page.contains("<script") && !page.contains("<link"),
             "{stem}"
@@ -904,13 +956,99 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
         assert!(!page.contains("url(/"), "{stem}: an address in its page");
     }
     for h in model::hostile_texts() {
-        for (c, fx) in core_fixtures(&Texts::Hostile(&h)) {
-            let html = model::render::card(&fx.card);
-            model::render::check(&html).unwrap_or_else(|e| panic!("core/{c}: {e}"));
-            assert!(!(h.contains('<') && html.contains(h.as_str())), "core/{c}");
+        for shot in shots(crate::features::REGISTRY, &Texts::Hostile(&h)) {
+            let html = shot.html();
+            model::render::check(&html).unwrap_or_else(|e| panic!("{}: {e}", shot.stem));
+            assert!(
+                !(h.contains('<') && html.contains(h.as_str())),
+                "{}",
+                shot.stem
+            );
         }
     }
 }
+
+#[test]
+fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
+    // The gallery has no stream: a live view's stills carry a fixed
+    // picture (or none, while it waits) behind its empty image, and the
+    // line the stream would say, in the stream's own words.
+    let all = gallery(crate::features::REGISTRY);
+    let shot = |stem: &str| all.iter().find(|s| s.stem == stem).unwrap();
+    for (state, picture, says) in [
+        (
+            "browser/live",
+            true,
+            "Live: <bdi dir=auto>Robin</bdi> is at work",
+        ),
+        (
+            "browser/live-waiting",
+            false,
+            "Live: <bdi dir=auto>Robin</bdi> is at work",
+        ),
+        ("browser/live-taken-over", true, "You have taken over"),
+        ("browser/live-ended", true, "Live view ended"),
+    ] {
+        let s = shot(state);
+        let html = s.html();
+        assert!(
+            html.contains("<div class=live><img id=live alt=\"\"></div>"),
+            "{state}"
+        );
+        assert!(
+            html.contains(&format!("<p id=result role=status>{says}</p>")),
+            "{state}: {html}"
+        );
+        let page = gallery_page(s, b"font");
+        assert_eq!(page.contains("image/svg+xml"), picture, "{state}");
+    }
+    // The still is shapes only: no text, no address, nothing active.
+    let still = crate::core::sessions::STILL;
+    for no in [
+        "<text",
+        "href",
+        "<script",
+        "<image",
+        "url(",
+        "<foreignObject",
+    ] {
+        assert!(!still.contains(no), "{no}");
+    }
+    // The stream says what the stills say.
+    let js = crate::core::sessions::STREAM_JS;
+    for w in [
+        "'Live: ' + who + ' is at work'",
+        "you: () => 'You have taken over'",
+        "say('Live view ended')",
+    ] {
+        assert!(js.contains(w), "{w}");
+    }
+}
+
+#[test]
+fn the_gallery_draws_the_same_pages_every_time() {
+    // `make screenshots-check` draws twice and compares: nothing in a page
+    // may vary (no clock, no random, no order of a map).
+    let pages = |_: u8| -> Vec<(String, String)> {
+        gallery(crate::features::REGISTRY)
+            .iter()
+            .map(|s| (s.stem.clone(), gallery_page(s, b"font")))
+            .collect()
+    };
+    assert_eq!(pages(1), pages(2));
+}
+
+/// A change that asks, for the tests of an ask's card alone.
+static ABOUT_CHANGE: crate::core::declare::Change = crate::core::declare::Change {
+    scope: &[],
+    ask: crate::core::declare::Ask::Never,
+    standing: false,
+    repeat_safe: false,
+    confirms: true,
+    done: Words::new("cancelled"),
+    check: None,
+    counts: true,
+};
 
 #[test]
 fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
@@ -924,10 +1062,11 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
         fields: &[],
         choices: &[],
         about: Some(|_, _| Box::pin(async { Ok(vec![]) })),
+        samples: &[],
     };
     let view = |about| ask::AskView {
         prompt: &ABOUT,
-        change: &SAMPLE_CHANGE,
+        change: &ABOUT_CHANGE,
         icon: Icon::VerifiedUser,
         who: ask::Who::Agent {
             shown: "Robin".into(),

@@ -21,7 +21,7 @@ mod tests;
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Hooks, KeyField, Print, Prompt,
-    Schema, Searches, Setting, Surfaces, ToolIn, Whose, Words,
+    Sample, Schema, Searches, Setting, Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::input::NoArgs;
 use crate::core::policy::{Kind, ScopeField, Source};
@@ -109,6 +109,17 @@ host.",
                     ],
                     choices: &[],
                     about: None,
+                    samples: &[Sample {
+                        name: "feed",
+                        args: || {
+                            json!({
+                                "url": "https://harbour-news.example/feed.xml",
+                                "name": "harbour-news",
+                            })
+                        },
+                        about: &[],
+                        here: false,
+                    }],
                 }),
                 standing: true,
                 repeat_safe: false,

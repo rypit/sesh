@@ -41,12 +41,13 @@ pub mod totp;
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Credential, CredentialKind, Does, Feature, FileSource,
-    Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Schema, SchemaStep,
-    Screen, Searches, Session, Setting, Surfaces, ToolIn, Whose, Words,
+    Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Sample, Schema,
+    SchemaStep, Screen, Searches, Session, Setting, Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::sessions::{Input, Watching};
 use futures_util::future::BoxFuture;
+use serde_json::json;
 use sesh_core::FieldKind;
 
 /// The person's site logins: one a site, in the secret store.
@@ -160,6 +161,12 @@ shows that button. Returns a snapshot.",
                     ],
                     choices: &[],
                     about: None,
+                    samples: &[Sample {
+                        name: "form",
+                        args: || json!({"n": 14, "site": "library.example", "label": "Renew loans"}),
+                        about: &[],
+                        here: false,
+                    }],
                 }),
                 standing: true,
                 repeat_safe: false,
@@ -213,6 +220,12 @@ only whether it worked.",
                         }],
                         choices: &[],
                         about: None,
+                        samples: &[Sample {
+                            name: "first",
+                            args: || json!({"site": "library.example"}),
+                            about: &[],
+                            here: false,
+                        }],
                     },
                     crate::asks!(actions::first_login),
                 ),
@@ -280,6 +293,20 @@ them. Always asks your owner first. Returns a snapshot.",
                     ],
                     choices: &[],
                     about: None,
+                    samples: &[Sample {
+                        name: "file",
+                        args: || {
+                            json!({
+                                "n": 7,
+                                "ref": "f-3b9e21c4",
+                                "filename": "bike-repair-quote.pdf",
+                                "site": "cycle-club.example",
+                                "label": "Attach a document",
+                            })
+                        },
+                        about: &[],
+                        here: false,
+                    }],
                 }),
                 // A file leaves the house: always asked, never a rule.
                 standing: false,
