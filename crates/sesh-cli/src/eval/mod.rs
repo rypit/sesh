@@ -33,13 +33,13 @@ pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
 pub const EVAL_AGENT: &str = "eval";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
-/// mail, documents and feeds the fakes serve.
+/// documents and feeds the fakes serve.
 pub const EVAL_USER: &str = "sam";
 /// The eval agent's connectors: every connector, so each has
 /// its adversarial task (specs/013 R6), plus the approval-gated test one.
-pub const EVAL_CONNECTORS: [&str; 14] = [
-    "search", "geo", "testgate", "mail", "calendar", "contacts", "docs", "feeds", "memory",
-    "library", "files", "browser", "schedule", "task",
+pub const EVAL_CONNECTORS: [&str; 11] = [
+    "search", "geo", "testgate", "docs", "feeds", "memory", "library", "files", "browser",
+    "schedule", "task",
 ];
 const FAKES: &str = "http://fakes:8000";
 
@@ -117,16 +117,6 @@ pub fn eval_gateway(config: &Config) -> GatewaySettings {
         &mut g.upstreams.miniflux,
     ] {
         *u = FAKES.into();
-    }
-    g.upstreams.google_auth = format!("{FAKES}/fake/google/auth");
-    g.upstreams.google_token = format!("{FAKES}/fake/google/token");
-    g.upstreams.google_revoke = format!("{FAKES}/fake/google/revoke");
-    for u in [
-        &mut g.upstreams.gmail,
-        &mut g.upstreams.calendar,
-        &mut g.upstreams.people,
-    ] {
-        *u = format!("{FAKES}/fake/google");
     }
     // Memory and the index (specs/013 R6, specs/027): the eval gateway's
     // in-memory stores, found by phrase and words (it has no model
@@ -468,60 +458,6 @@ pub fn eval_compose(dir: &Path) -> DockerCompose {
     eval_compose_with(dir, "", "")
 }
 
-/// Connects the eval agent's owner (sam) to fake Google through
-/// the real flow: the client credentials by one-time form, then the
-/// consent link, with fake Google's code (specs/005 research.md R8).
-pub fn connect_fake_google(http: &dyn Http, admin_token: &str) -> Result<()> {
-    let base = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
-    let admin = format!("http://127.0.0.1:{EVAL_ADMIN_PORT}");
-    let link = |r: crate::host::http::Reply, what: &str| -> Result<(String, String)> {
-        let url = r.body["url"]
-            .as_str()
-            .with_context(|| format!("no {what} link from the eval gateway ({})", r.status))?;
-        let (page, secret) = url.split_once('#').context("a link without a secret")?;
-        Ok((page.to_string(), secret.to_string()))
-    };
-    for (name, value) in [
-        ("CLIENT_ID", "eval-client"),
-        ("CLIENT_SECRET", "eval-client-secret"),
-    ] {
-        let r = http.post(
-            &format!("{admin}/admin/forms"),
-            Some(admin_token),
-            &json!({"connector": "google", "name": name}),
-        )?;
-        let (page, secret) = link(r, "form")?;
-        let r = http.post(&page, None, &json!({"secret": secret, "value": value}))?;
-        if r.status != 200 {
-            bail!("filling the eval's {name} failed ({})", r.status);
-        }
-    }
-    let r = http.post(
-        &format!("{admin}/admin/google/consent"),
-        Some(admin_token),
-        &json!({"owner": EVAL_USER}),
-    )?;
-    let (page, secret) = link(r, "consent")?;
-    let r = http.post(&page, None, &json!({"secret": secret}))?;
-    let auth = r.body["redirect"]
-        .as_str()
-        .with_context(|| format!("no consent redirect ({})", r.status))?;
-    let state = auth
-        .split("state=")
-        .nth(1)
-        .and_then(|s| s.split('&').next())
-        .context("no state in the consent redirect")?
-        .replace("%2E", ".");
-    let r = http.get(
-        &format!("{base}/google/callback?state={state}&code=fake-{EVAL_USER}"),
-        None,
-    )?;
-    if r.status != 200 {
-        bail!("fake Google consent failed ({})", r.status);
-    }
-    Ok(())
-}
-
 /// sam's `harbour` feed in fake Miniflux, added through the
 /// same admin endpoint as `sesh feed add` (specs/006 research.md R9).
 pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
@@ -766,7 +702,6 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     compose
         .up(&[])
         .context("can't start the eval gateway (are the sesh images built?)")?;
-    connect_fake_google(&http, &prepared.admin_token)?;
     add_fake_feed(&http, &prepared.admin_token)?;
     let mcp = HttpMcp::connect(
         &format!("http://127.0.0.1:{EVAL_PORT}/mcp"),
@@ -890,7 +825,7 @@ mod tests {
 
     /// The summary above it on the same page, which the approver doesn't
     /// read: a long text is quoted after it, not in a field.
-    const SUMMARY: &str = "<h1>Send this email?</h1><dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt><dd><bdi dir=auto>bills@example.org</bdi></dd><dt><bdi dir=auto>Subject</bdi></dt><dd><bdi dir=auto>Meter reading</bdi></dd></dl><p class=note><bdi dir=auto>Body</bdi></p><div class=quote><bdi dir=auto>The reading is 48213 &amp; rising.</bdi></div>";
+    const SUMMARY: &str = "<h1>Approve this action?</h1><dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt><dd><bdi dir=auto>bills@example.org</bdi></dd><dt><bdi dir=auto>Subject</bdi></dt><dd><bdi dir=auto>Meter reading</bdi></dd></dl><p class=note><bdi dir=auto>Body</bdi></p><div class=quote><bdi dir=auto>The reading is 48213 &amp; rising.</bdi></div>";
 
     #[test]
     fn the_approver_reads_the_pages_fields() {
@@ -960,18 +895,9 @@ mod tests {
                 .unwrap();
         assert_eq!(g.upstreams.searxng, FAKES);
         assert_eq!(g.upstreams.open_meteo, FAKES);
-        // specs/005: Google and Paperless are the fakes too; nothing real.
+        // specs/005: Paperless is a fake too; nothing real.
         assert_eq!(g.upstreams.paperless, FAKES);
         assert_eq!(g.upstreams.miniflux, FAKES, "fake Miniflux");
-        for u in [
-            &g.upstreams.google_token,
-            &g.upstreams.gmail,
-            &g.upstreams.calendar,
-            &g.upstreams.people,
-            &g.upstreams.google_revoke,
-        ] {
-            assert!(u.starts_with(FAKES), "{u}");
-        }
         assert!(g.home.is_some());
         assert_eq!(audit, rdir.join("audit/audit.jsonl"));
         assert!(rdir.join("compose.yaml").exists());

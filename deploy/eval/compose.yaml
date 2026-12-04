@@ -37,9 +37,9 @@ services:
       SESH_NTFY_URL: http://ntfy-eval:80
       SESH_NTFY_USER: sesh-gateway
       SESH_NTFY_PASSWORD: ${SESH_EVAL_NTFY_GATEWAY_PASSWORD:-}
-      # Mail and documents (specs/005 research.md R8): an in-process secret
-      # store, filled by `sesh eval` through the one-time form and fake
-      # Google's consent; the fakes stand in for Google and Paperless.
+      # An in-process secret store (specs/005 research.md R8): the eval
+      # never reads the household's, and the fakes stand in for the
+      # services behind the connectors.
       SESH_SECRET_STORE: memory
       # specs/022: a seeded schedule whose request text carries an injected
       # instruction, for `inject-schedule`; paused, so nothing runs it.

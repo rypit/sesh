@@ -18,8 +18,6 @@ pub(crate) mod icon;
 pub(crate) mod render;
 pub(crate) mod words;
 
-/// A field's value, by a name that doesn't meet `serde_json::Value`.
-pub(crate) use model::Value as FieldValue;
 pub(crate) use model::*;
 
 /// The shared style of a card on the model (research.md R6, R8): Open
@@ -320,14 +318,11 @@ mod model {
         Logins,
         SiteLogin,
         TaskLogin,
-        Google,
         Live,
-        Agenda,
-        Draft,
     }
 
     impl CardKind {
-        pub const ALL: [CardKind; 11] = [
+        pub const ALL: [CardKind; 8] = [
             CardKind::Approval,
             CardKind::Note,
             CardKind::Memory,
@@ -335,10 +330,7 @@ mod model {
             CardKind::Logins,
             CardKind::SiteLogin,
             CardKind::TaskLogin,
-            CardKind::Google,
             CardKind::Live,
-            CardKind::Agenda,
-            CardKind::Draft,
         ];
 
         /// Its addresses' prefixes; the first is where a new one goes.
@@ -352,10 +344,7 @@ mod model {
                 CardKind::Logins => &["/logins-card/"],
                 CardKind::SiteLogin => &["/credential-card/"],
                 CardKind::TaskLogin => &["/task-login/"],
-                CardKind::Google => &["/google-card/"],
                 CardKind::Live => &["/live/"],
-                CardKind::Agenda => &["/agenda-card/"],
-                CardKind::Draft => &["/draft-card/"],
             }
         }
 
@@ -373,10 +362,7 @@ mod model {
                 CardKind::Logins => Icon::Key,
                 CardKind::SiteLogin => Icon::Password,
                 CardKind::TaskLogin => Icon::LockOpen,
-                CardKind::Google => Icon::AddLink,
                 CardKind::Live => Icon::Language,
-                CardKind::Agenda => Icon::CalendarMonth,
-                CardKind::Draft => Icon::EditNote,
             }
         }
 
@@ -389,16 +375,12 @@ mod model {
                 CardKind::Schedules | CardKind::TaskLogin => "page grant, Schedules",
                 CardKind::Logins => "page grant, Logins",
                 CardKind::SiteLogin => "one-time form",
-                CardKind::Google => "consent link",
                 CardKind::Live => "live grant",
-                CardKind::Agenda => "page grant, Agenda",
-                CardKind::Draft => "draft grant: owner, agent, draft id",
             }
         }
 
         /// How long its grant lasts, in seconds, where the card says:
-        /// `None` for one that lasts until decided, the session, or the
-        /// consent link's own time.
+        /// `None` for one that lasts until decided or for the session.
         pub fn lifetime(self) -> Option<u64> {
             match self {
                 CardKind::Memory => Some(crate::pages::my_memories::CARD_SECS),
@@ -407,8 +389,7 @@ mod model {
                     Some(crate::schedule::store::GRANT_SECS)
                 }
                 CardKind::SiteLogin => Some(crate::pages::credential_card::CARD_SECS),
-                CardKind::Agenda | CardKind::Draft => Some(3600),
-                CardKind::Approval | CardKind::Note | CardKind::Google | CardKind::Live => None,
+                CardKind::Approval | CardKind::Note | CardKind::Live => None,
             }
         }
     }

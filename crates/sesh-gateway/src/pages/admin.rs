@@ -144,6 +144,21 @@ pub(super) async fn model_check(State(gw): State<Arc<Gateway>>, headers: HeaderM
     Json(json!({"checks": checks})).into_response()
 }
 
+/// `sesh doctor`'s `paperless` check (specs/005): the gateway can reach it.
+pub(super) async fn paperless_status(
+    State(gw): State<Arc<Gateway>>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin_ok(&gw, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let base = gw.settings.upstreams.paperless.trim_end_matches('/');
+    match gw.paperless.check(base).await {
+        Ok(()) => Json(json!({"state": "ok"})).into_response(),
+        Err(m) => Json(json!({"state": "unavailable", "message": m})).into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

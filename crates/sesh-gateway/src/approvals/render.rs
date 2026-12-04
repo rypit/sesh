@@ -25,14 +25,6 @@ use sesh_core::FieldKind;
 /// (specs/032 FR-001): the question, and the words on its two buttons.
 /// The gateway's words; no argument's value is ever one of them.
 pub const WORDS: &[(&str, &str, &str, &str, &str)] = &[
-    ("mail", "send", "Send this email?", "Send", "Don't send"),
-    (
-        "calendar",
-        "create",
-        "Add this event to your calendar?",
-        "Add it",
-        "Don't add it",
-    ),
     (
         "feeds",
         "add",
@@ -300,7 +292,7 @@ mod tests {
                 false,
             ),
         ];
-        let (html, look) = summary_html("mail", "send", &plain);
+        let (html, look) = summary_html("feeds", "add", &plain);
         assert_eq!(look, Look::default());
         assert!(
             html.starts_with(
@@ -322,8 +314,8 @@ mod tests {
         // An argument with no label of the gateway's stays out of the
         // summary, and the person is told there is more.
         let (html, look) = summary_html(
-            "mail",
-            "send",
+            "feeds",
+            "add",
             &[
                 f("To", "kim@example.org".into(), FieldKind::Address, false),
                 f("bcc", "eve@example.net".into(), FieldKind::Other, true),
@@ -334,8 +326,8 @@ mod tests {
         // A hidden character is marked in the summary too, and reported;
         // one in an unplaced argument is reported as well.
         let (html, look) = summary_html(
-            "mail",
-            "send",
+            "feeds",
+            "add",
             &[f(
                 "Message",
                 "pay \u{202E}evil".into(),
@@ -345,8 +337,8 @@ mod tests {
         );
         assert!(html.contains("⟦U+202E⟧") && !html.contains('\u{202E}') && look.hidden);
         let (_, look) = summary_html(
-            "mail",
-            "send",
+            "feeds",
+            "add",
             &[f("x", "a\u{200B}b".into(), FieldKind::Other, true)],
         );
         assert!(look.hidden && look.unplaced);
@@ -358,15 +350,15 @@ mod tests {
             true,
         );
         said.restated = true;
-        assert_eq!(summary_html("mail", "send", &[said]).1, Look::default());
-        assert_eq!(summary_html("mail", "send", &[]).0, "");
+        assert_eq!(summary_html("feeds", "add", &[said]).1, Look::default());
+        assert_eq!(summary_html("feeds", "add", &[]).0, "");
     }
 
     #[test]
     fn every_action_has_words_and_an_unknown_one_plain_ones() {
         assert_eq!(
-            words("mail", "send"),
-            ("Send this email?", "Send", "Don't send")
+            words("feeds", "add"),
+            ("Follow this feed?", "Follow", "Don't follow")
         );
         assert_eq!(
             words("nope", "x"),

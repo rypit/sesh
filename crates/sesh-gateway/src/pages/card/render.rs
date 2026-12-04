@@ -546,8 +546,8 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
             "<details data-k=k><summary>S</summary></details>"
         );
         assert_eq!(
-            one(Block::Code("sesh credential request google".into())),
-            "<pre class=code><code>sesh credential request google</code></pre>"
+            one(Block::Code("sesh credential request docs".into())),
+            "<pre class=code><code>sesh credential request docs</code></pre>"
         );
         assert_eq!(
             one(Block::Time(Time::new(AT, TimeStyle::DateTime))),
@@ -882,7 +882,7 @@ Approval</p><p id=result role=status></p></div>"
     fn a_card_shows_its_icon_before_its_label_and_nothing_else() {
         // An approval's icon is its connector's; the kind's otherwise.
         for (c, name) in [
-            ("mail", "mail"),
+            ("browser", "language"),
             ("feeds", "rss_feed"),
             ("<b>x", "verified_user"),
         ] {

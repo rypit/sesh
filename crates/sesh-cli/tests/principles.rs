@@ -102,10 +102,12 @@ const COMPONENTS: &[Component] = &[
         gateway: &["connectors/mod.rs"],
         cli: &[],
     },
+    // specs/036 (ADR 0042): Google is removed for now. Its markers stay
+    // with no module allowed to hold them, so any reach fails.
     Component {
-        name: "Google",
+        name: "Google (removed, ADR 0042)",
         markers: &["googleapis.com", "accounts.google.com"],
-        gateway: &["google.rs"],
+        gateway: &[],
         cli: &[],
     },
     // specs/026 (ADR 0033): the gateway reaches the alias router for
@@ -204,7 +206,6 @@ const CLIENT_MODULES: &[&str] = &[
     "connectors/mod.rs",
     "connectors/feeds.rs",
     "connectors/docs.rs",
-    "google.rs",
     "secrets.rs",
     "notify.rs",
     "browser/cdp.rs",

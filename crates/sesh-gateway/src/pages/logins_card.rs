@@ -54,41 +54,16 @@ const LABEL: Words = Words::new("Your logins");
 /// The card (specs/035 Phase 7): each stored login by its site's host
 /// name, which was validated when it was saved, when and by whom; a way
 /// to replace it (the frame becomes that site's login card) or forget it
-/// (a second tap, in place); and Google, if it is connected. Nothing of
-/// a login is on it.
-pub(crate) fn card_of(sites: &[SiteLogin], google: bool) -> Card {
-    if sites.is_empty() && !google {
+/// (a second tap, in place). Nothing of a login is on it.
+pub(crate) fn card_of(sites: &[SiteLogin]) -> Card {
+    if sites.is_empty() {
         return Card::new(CardKind::Logins, LABEL)
             .with(Block::Heading(Line::from("sesh keeps no login for you")))
             .with(Block::Note(Line::from(
                 "When your agent needs one, it asks you on a card in the chat.",
             )));
     }
-    let mut rows: Vec<Row> = sites.iter().map(site_row).collect();
-    if google {
-        rows.push(Row {
-            title: Line::from("Google"),
-            sub: Some(Line::from(
-                "Connected: mail, calendar, contacts and documents, as you allowed",
-            )),
-            actions: vec![Action {
-                verb: "disconnect",
-                label: Words::new("Disconnect"),
-                style: Style::Danger {
-                    ask: Words::new(
-                        "Disconnect Google? Your agent can't use it until you connect it again.",
-                    ),
-                    go: Words::new("Disconnect"),
-                    keep: Words::new("Keep"),
-                },
-                target: Target::Post {
-                    path: "act",
-                    collect: &[],
-                },
-            }],
-            id: None,
-        });
-    }
+    let rows: Vec<Row> = sites.iter().map(site_row).collect();
     Card::new(CardKind::Logins, LABEL)
         .with(Block::Heading(Line::from("What sesh keeps for you")))
         .with(Block::Note(Line::from(
@@ -162,11 +137,7 @@ async fn list(gw: &Gateway, owner: &str) -> Result<String, Response> {
         )
     };
     let sites = gw.logins.list(owner).await.map_err(|_| unavailable())?;
-    let google = matches!(
-        gw.google.status(&gw.secrets, owner).await.as_deref(),
-        Ok("connected")
-    );
-    Ok(card::render::card(&card_of(&sites, google)))
+    Ok(card::render::card(&card_of(&sites)))
 }
 
 /// `POST /logins-card/{grant}/state`: the list now.
@@ -221,9 +192,8 @@ pub(super) async fn forget_login(gw: &Gateway, owner: &str, site: &str) -> Resul
 }
 
 /// `POST /logins-card/{grant}/act` with `{action, site?}`: `forget` or
-/// `replace` one of the person's own listed sites, or `disconnect`
-/// Google. A site that isn't in the person's list is refused: the card
-/// can't name another.
+/// `replace` one of the person's own listed sites. A site that isn't in
+/// the person's list is refused: the card can't name another.
 pub(super) async fn logins_card_act(
     State(gw): State<Arc<Gateway>>,
     Path(grant): Path<String>,
@@ -262,35 +232,6 @@ pub(super) async fn logins_card_act(
                 }
                 None => msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable."),
             };
-        }
-        "disconnect" => {
-            if !audit(
-                &gw,
-                "person",
-                Some("google"),
-                None,
-                "allowed",
-                format!("google.disconnected {owner}, by its owner"),
-            )
-            .await
-            {
-                return msg(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Nothing changed: the record of it couldn't be written.",
-                );
-            }
-            if gw
-                .google
-                .disconnect(&gw.settings.upstreams, &gw.secrets, &owner)
-                .await
-                .is_err()
-            {
-                return msg(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "The secret store is unavailable; Google is still connected.",
-                );
-            }
-            "Google is disconnected."
         }
         _ => return msg(StatusCode::BAD_REQUEST, "unknown action"),
     };

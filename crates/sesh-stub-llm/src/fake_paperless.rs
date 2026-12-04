@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn upload_then_find_and_reown() {
         let mut f = Fake::default();
-        let pdf = String::from_utf8(crate::fake_google::pdf("Electricity bill 0915")).unwrap();
+        let pdf = String::from_utf8(crate::fake_pdf::pdf("Electricity bill 0915")).unwrap();
         let body = format!(
             "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nBill\r\n--b\r\nContent-Disposition: form-data; name=\"document\"; filename=\"x.pdf\"\r\n\r\n{pdf}\r\n--b--\r\n"
         );

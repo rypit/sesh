@@ -51,7 +51,6 @@ pub fn filter_request(body: &[u8]) -> Option<Vec<u8>> {
     }
     strip_attachments(&mut v);
     strip_cards(&mut v);
-    strip_consent_links(&mut v);
     serde_json::to_vec(&v).ok()
 }
 
@@ -69,55 +68,6 @@ fn strip_cards(v: &mut Value) {
             o.remove("embeds");
         }
     }
-}
-
-/// The path of the gateway's one-time Google consent link (specs/033).
-const CONSENT_PATH: &str = "/google/start/";
-
-/// What stands in a message where a consent link was.
-const LINK_GONE: &str = "[link removed]";
-
-/// Removes every one-time consent link from a request's messages
-/// (specs/033 FR-017): the gateway writes such a link into a reply for
-/// the person, and it is in the chat's history after that. No agent is
-/// sent one. Returns how many went.
-pub fn strip_consent_links(v: &mut Value) -> usize {
-    let mut gone = 0;
-    for m in v
-        .get_mut("messages")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        match m.get_mut("content") {
-            Some(Value::String(t)) => gone += strip_links_in(t),
-            Some(Value::Array(parts)) => {
-                for p in parts {
-                    if let Some(Value::String(t)) = p.get_mut("text") {
-                        gone += strip_links_in(t);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    gone
-}
-
-/// Cuts each address holding [`CONSENT_PATH`] out of `text`, whole: from
-/// the start of the address to its end, fragment included.
-fn strip_links_in(text: &mut String) -> usize {
-    let edge = |c: char| c.is_whitespace() || "()<>[]\"'`".contains(c);
-    let mut gone = 0;
-    while let Some(at) = text.find(CONSENT_PATH) {
-        let from = text[..at].rfind(edge).map_or(0, |i| {
-            i + text[i..].chars().next().map_or(1, char::len_utf8)
-        });
-        let to = text[at..].find(edge).map_or(text.len(), |i| at + i);
-        text.replace_range(from..to, LINK_GONE);
-        gone += 1;
-    }
-    gone
 }
 
 /// A reply event that adds `text` to the reply's words: how the relay
@@ -455,9 +405,8 @@ pub fn embeds_event(cards: &[String]) -> Vec<u8> {
 /// WebUI lays them one under another. The first card goes out alone,
 /// exactly as before.
 ///
-/// The gateway writes no text with a card (specs/034 FR-019), except
-/// Google's consent link, which a card can't open ([`lines::LINES`]); a
-/// line already in the reply isn't written again.
+/// The gateway writes no text with a card (specs/034 FR-019): no row of
+/// [`lines::LINES`] has a line. One that had would be written once.
 #[derive(Debug, Default)]
 pub struct Frames {
     cards: Vec<String>,
@@ -473,7 +422,7 @@ impl Frames {
         if self.cards.contains(&card) {
             return;
         }
-        if let Some(line) = lines::Card::of(&card).and_then(|k| lines::line(k, &card))
+        if let Some(line) = lines::Card::of(&card).and_then(lines::line)
             && !self.said.contains(&line)
         {
             self.said.push(line.clone());
@@ -1834,7 +1783,7 @@ mod tests {
         gw.settings.browser.chat_upstream = up;
         gw.settings.time_zone = Some("Europe/Oslo".into());
         let mut bot = agent_of("ana");
-        bot.connectors = vec!["memory".into(), "mail".into()];
+        bot.connectors = vec!["memory".into(), "feeds".into()];
         gw.agents = crate::Agents::fixed(sesh_core::AgentsFile { agents: vec![bot] });
         gw.users = crate::Users::fixed(users());
         gw.webui_jwt_secret = "s3cret".into();
@@ -1872,7 +1821,7 @@ mod tests {
         );
         assert!(block.contains("\nThis is a live chat with ana.\n"));
         assert!(block.contains("(Europe/Oslo)."));
-        assert!(block.contains("Your connectors: mail, memory. "));
+        assert!(block.contains("Your connectors: feeds, memory. "));
         assert!(
             !block.contains("ana-bot"),
             "the id is not shown to the model"
@@ -2189,53 +2138,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn no_consent_link_reaches_an_agent_and_only_google_gets_a_line() {
-        // specs/033 FR-017.
-        let link = "http://127.0.0.1:7002/google/start/abc123#s3cret";
-        let mut v = json!({"messages": [
-            {"role": "assistant", "content": format!("*sesh: [Connect Google]({link}) opens Google's own page in a new tab.*\n\nI need Google.")},
-            {"role": "user", "content": [{"type": "text", "text": format!("is {link} safe? and <{link}>")}]},
-            {"role": "user", "content": "nothing here"}]});
-        assert_eq!(strip_consent_links(&mut v), 3);
-        let text = v.to_string();
-        assert!(
-            !text.contains("s3cret") && !text.contains("abc123") && !text.contains("7002"),
-            "{text}"
-        );
-        assert!(
-            text.contains("[Connect Google]([link removed]) opens")
-                && text.contains("I need Google."),
-            "{text}"
-        );
-        let sent = String::from_utf8(
-            filter_request(
-                json!({"messages": [{"role": "user", "content": link}]})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(!sent.contains("s3cret"), "{sent}");
-
-        // The Google card's line is the consent link it is the face of;
-        // no other card's line links (relay::lines).
-        let mut f = Frames::default();
-        f.add("http://h:7002/google-card/abc#s".into());
-        let line = String::from_utf8(f.lines().concat()).unwrap();
-        assert!(
-            line.contains("[Connect Google](http://h:7002/google/start/abc#s)"),
-            "{line}"
-        );
-        f.add("http://h:7002/credential-card/abc#s".into());
-        let line = String::from_utf8(f.lines().concat()).unwrap();
-        assert!(
-            !line.contains("](") && !line.contains("/google/start/"),
-            "{line}"
-        );
-    }
-
     /// The `embeds` events in `body`: each one's list and whether it
     /// replaces the message's.
     fn frames_in(body: &str) -> Vec<(Vec<String>, bool)> {
@@ -2290,19 +2192,9 @@ mod tests {
         );
     }
 
-    /// The text the reply events in `events` add, in order.
-    fn said_in(events: &[Vec<u8>]) -> String {
-        events
-            .iter()
-            .filter_map(|e| delta_text(e))
-            .collect::<Vec<_>>()
-            .concat()
-    }
-
     #[test]
-    fn a_reply_gets_no_text_with_a_card_but_googles_link_once() {
-        // specs/034 FR-019: the cards say it all; only Google's consent
-        // link is written, once, in the cards' order.
+    fn a_reply_gets_no_text_with_a_card() {
+        // specs/034 FR-019: the cards say it all.
         let base = "http://sesh.test:7002";
         let mut f = Frames::default();
         assert!(f.lines().is_empty(), "no card, no line");
@@ -2318,19 +2210,9 @@ mod tests {
         ] {
             f.add(format!("{base}{card}"));
         }
-        assert!(f.lines().is_empty(), "no card has a line but Google's");
-        f.add(format!("{base}/google-card/k1#s"));
-        f.add(format!("{base}/google-card/k1#s"));
-        let said = said_in(&f.lines());
-        assert_eq!(
-            said,
-            format!(
-                "\n\n*sesh: [Connect Google]({base}/google/start/k1#s) opens Google's own page in a new tab.*\n\n"
-            )
-        );
-        assert!(f.lines().is_empty(), "written once");
+        assert!(f.lines().is_empty(), "no card has a line");
         let ev = String::from_utf8(f.event().unwrap()).unwrap();
-        assert_eq!(frames_in(&ev)[0].0.len(), 9, "every card still goes on");
+        assert_eq!(frames_in(&ev)[0].0.len(), 8, "every card goes on");
     }
 
     #[tokio::test]

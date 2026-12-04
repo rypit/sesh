@@ -14,9 +14,9 @@ pub const NOW: i64 = 1_768_467_600;
 /// One card in one state, as a screenshot shows it.
 pub struct Fixture {
     /// The folder under `docs/screenshots/cards/`: `memory`, `schedule`,
-    /// `browser`, `calendar`, `mail`, `feeds` or `google`.
+    /// `browser` or `feeds`.
     pub connector: &'static str,
-    /// The card's name in the file: `memory-card`, `agenda`.
+    /// The card's name in the file: `memory-card`, `logins-card`.
     pub card: &'static str,
     /// The state in the file, after the card's name: `empty`, `sent`.
     pub state: Option<&'static str>,
@@ -44,11 +44,8 @@ pub fn all() -> Vec<Fixture> {
     all.extend(approvals());
     all.extend(schedule());
     all.extend(logins());
-    all.extend(google());
     all.extend(site_logins());
     all.extend(live());
-    all.extend(crate::pages::agenda_card::fixtures());
-    all.extend(crate::pages::draft_card::fixtures());
     all
 }
 
@@ -325,25 +322,7 @@ fn site_logins() -> Vec<Fixture> {
     ]
 }
 
-/// The Google card: the install not set up, and waiting on Google's page.
-fn google() -> Vec<Fixture> {
-    use crate::pages::credential_card::{GoogleShown, google_card_of};
-    [
-        ("not-set-up", GoogleShown::NotSetUp),
-        ("started", GoogleShown::Started),
-    ]
-    .into_iter()
-    .map(|(state, shown)| Fixture {
-        connector: "google",
-        card: "google-card",
-        state: Some(state),
-        kind: CardKind::Google,
-        content: google_card_of(shown),
-    })
-    .collect()
-}
-
-/// "Your logins": two sites and Google, and none at all.
+/// "Your logins": two sites, and none at all.
 fn logins() -> Vec<Fixture> {
     use crate::browser::logins::SiteLogin;
     let login = |site: &str, days: i64, by: &str| SiteLogin {
@@ -363,11 +342,8 @@ fn logins() -> Vec<Fixture> {
         content,
     };
     vec![
-        f(None, crate::pages::logins_card::card_of(&sites, true)),
-        f(
-            Some("empty"),
-            crate::pages::logins_card::card_of(&[], false),
-        ),
+        f(None, crate::pages::logins_card::card_of(&sites)),
+        f(Some("empty"), crate::pages::logins_card::card_of(&[])),
     ]
 }
 
@@ -394,7 +370,7 @@ fn fixture(
 fn approvals() -> Vec<Fixture> {
     use crate::approvals::fields::{Choice, ChoiceKind, Shown, choices_to_json, to_json};
     use crate::approvals::{Request, shown_text};
-    use sesh_core::FieldKind::{Address, Addresses, Other, Text};
+    use sesh_core::FieldKind::{Address, Other, Text};
     let now = u64::try_from(NOW).unwrap_or(0);
     let ask = |connector: &str,
                method: &str,
@@ -472,37 +448,6 @@ fn approvals() -> Vec<Fixture> {
         serde_json::json!({"n": 14}),
         None,
     );
-    let create = ask(
-        "calendar",
-        "create",
-        "Add an event to your calendar.",
-        vec![
-            g("Title", "Dentist", Other),
-            g("Start", "20 January 2026, 14:00", Other),
-            g("End", "20 January 2026, 14:45", Other),
-            g("Location", "Storgata 3, Tromsø", Other),
-        ],
-        serde_json::json!({"title": "Dentist", "start": "2026-01-20T14:00:00+01:00",
-            "end": "2026-01-20T14:45:00+01:00", "location": "Storgata 3, Tromsø"}),
-        None,
-    );
-    let send = ask(
-        "mail",
-        "send",
-        "Send an email.",
-        vec![
-            Shown::gateway("To", serde_json::json!(["kim@example.org"]), Addresses),
-            g("Subject", "Meter reading", Other),
-            g(
-                "Body",
-                "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna",
-                Text,
-            ),
-        ],
-        serde_json::json!({"to": ["kim@example.org"], "subject": "Meter reading",
-            "body": "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna"}),
-        None,
-    );
     let add = ask(
         "feeds",
         "add",
@@ -518,8 +463,6 @@ fn approvals() -> Vec<Fixture> {
     vec![
         f("schedule", "approval-propose", propose),
         f("browser", "approval-submit", submit),
-        f("calendar", "approval-create", create),
-        f("mail", "approval-send", send),
         f("feeds", "approval-add", add),
     ]
 }
@@ -833,9 +776,7 @@ mod tests {
 
     #[test]
     fn the_fixtures_are_named_once_in_the_contracts_folders() {
-        let folders = [
-            "memory", "schedule", "browser", "calendar", "mail", "feeds", "google",
-        ];
+        let folders = ["memory", "schedule", "browser", "feeds"];
         let mut seen = std::collections::HashSet::new();
         for f in all() {
             assert!(folders.contains(&f.connector), "{}", f.stem());
@@ -843,13 +784,13 @@ mod tests {
             render::check(&render::card(&f.content)).unwrap();
         }
         let f = Fixture {
-            connector: "mail",
-            card: "draft",
-            state: Some("sent"),
-            kind: CardKind::Draft,
-            content: Card::new(CardKind::Draft, "Mail"),
+            connector: "browser",
+            card: "site-login",
+            state: Some("saved"),
+            kind: CardKind::SiteLogin,
+            content: Card::new(CardKind::SiteLogin, "Login needed"),
         };
-        assert_eq!(f.stem(), "mail/draft-sent");
+        assert_eq!(f.stem(), "browser/site-login-saved");
     }
 
     #[test]

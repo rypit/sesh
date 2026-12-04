@@ -23,7 +23,9 @@ pub enum Icon {
     AddLink,
     EditNote,
     Warning,
-    // For later row states (data-model.md).
+    // Kept in the font for later (data-model.md): row states, and
+    // `Mail`, `CalendarMonth`, `AddLink` and `EditNote`, whose cards
+    // went with Google (specs/036).
     Schedule,
     CheckCircle,
     Cancel,
@@ -94,8 +96,6 @@ impl Icon {
     /// fixed names; anything else is the approval's own.
     pub fn of_connector(connector: &str) -> Icon {
         match connector {
-            "mail" => Icon::Mail,
-            "calendar" => Icon::CalendarMonth,
             "browser" => Icon::Language,
             "schedule" => Icon::EventRepeat,
             "feeds" => Icon::RssFeed,
@@ -225,10 +225,7 @@ mod tests {
             (CardKind::Logins, Icon::Key),
             (CardKind::SiteLogin, Icon::Password),
             (CardKind::TaskLogin, Icon::LockOpen),
-            (CardKind::Google, Icon::AddLink),
             (CardKind::Live, Icon::Language),
-            (CardKind::Agenda, Icon::CalendarMonth),
-            (CardKind::Draft, Icon::EditNote),
         ];
         assert_eq!(want.len(), CardKind::ALL.len());
         for (k, i) in want {
@@ -239,17 +236,16 @@ mod tests {
     #[test]
     fn an_approval_shows_the_icon_of_the_connector_that_asks() {
         for (c, i) in [
-            ("mail", Icon::Mail),
-            ("calendar", Icon::CalendarMonth),
             ("browser", Icon::Language),
             ("schedule", Icon::EventRepeat),
             ("feeds", Icon::RssFeed),
             ("docs", Icon::VerifiedUser),
             ("testgate", Icon::VerifiedUser),
             // Only the exact name: nothing else picks an icon.
-            ("Mail", Icon::VerifiedUser),
-            ("mail ", Icon::VerifiedUser),
-            ("<b>mail", Icon::VerifiedUser),
+            ("mail", Icon::VerifiedUser),
+            ("Feeds", Icon::VerifiedUser),
+            ("feeds ", Icon::VerifiedUser),
+            ("<b>feeds", Icon::VerifiedUser),
             ("", Icon::VerifiedUser),
         ] {
             assert_eq!(Icon::of_connector(c), i, "{c:?}");

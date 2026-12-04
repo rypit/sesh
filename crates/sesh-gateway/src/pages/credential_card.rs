@@ -65,20 +65,6 @@ pub(super) async fn replace_form(
     Some((id, secret))
 }
 
-/// A card for `owner` to connect Google: the face of a one-time consent
-/// link. Nothing is typed in it, and it opens nothing: a tab opened from
-/// a card is sandboxed, so the relay writes the link into the reply
-/// (`relay::lines`, the Google row) and the card says how things stand.
-pub fn google_card(gw: &Gateway, owner: &str) -> String {
-    let (id, secret) = gw.google.new_consent(owner);
-    super::card::address(
-        &gw.settings.approvals_base_url,
-        CardKind::Google,
-        &id,
-        &secret,
-    )
-}
-
 /// `GET /credential-card/{id}`: a login card.
 pub(super) async fn credential_card(Path(_id): Path<String>) -> Response {
     super::card::page(CardKind::SiteLogin, "Login needed")
@@ -551,134 +537,6 @@ pub(super) async fn credential_card_decline(
     .into_response()
 }
 
-/// `GET /google-card/{id}`: the card that connects Google.
-pub(super) async fn google_card_page(Path(_id): Path<String>) -> Response {
-    super::card::page(CardKind::Google, "Google needed")
-}
-
-/// Where connecting Google stands, as the Google card shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GoogleShown {
-    Expired,
-    Declined,
-    Connected,
-    /// The install's Google client isn't stored: the operator's to add.
-    NotSetUp,
-    /// The consent link was opened, in another tab.
-    Started,
-    /// Not yet opened; it lasts until `until` (Unix seconds).
-    Open {
-        until: u64,
-    },
-}
-
-impl GoogleShown {
-    fn state(self) -> &'static str {
-        match self {
-            GoogleShown::Expired => "expired",
-            GoogleShown::Declined => "declined",
-            GoogleShown::Connected => "connected",
-            GoogleShown::NotSetUp => "not_set_up",
-            GoogleShown::Started => "started",
-            GoogleShown::Open { .. } => "open",
-        }
-    }
-}
-
-/// The Google card in the gateway's words (specs/035 Phase 7). It asks
-/// again every few seconds while it waits, so it shows "connected" once
-/// the person has finished on Google's page in the other tab. It types
-/// nothing and opens nothing: the link is in the reply.
-pub(crate) fn google_card_of(shown: GoogleShown) -> Card {
-    let card = |label: &'static str, heading: &'static str, note: &'static str| {
-        Card::new(CardKind::Google, label)
-            .with(Block::Heading(Line::from(heading)))
-            .with(Block::Note(Line::from(note)))
-    };
-    match shown {
-        GoogleShown::Expired => card("Google needed", "This card expired", GONE),
-        GoogleShown::Declined => card(
-            "Google not connected",
-            "Google isn't connected",
-            "Your agent carries on without it. Ask it again if you change your mind.",
-        ),
-        GoogleShown::Connected => card(
-            "Google connected",
-            "Your Google account is connected",
-            "Ask again and your agent can use it.",
-        ),
-        GoogleShown::NotSetUp => card(
-            "Not set up",
-            "Google isn't set up on this sesh yet",
-            "It needs a key that the whole install shares. Ask whoever runs sesh to add it:",
-        )
-        .with(Block::Code(Words::new(
-            "sesh credential request google CLIENT_ID",
-        ))),
-        GoogleShown::Started => card(
-            "Google needed",
-            "Finish on Google's page",
-            "It opened in another tab. If you closed it, ask your agent again and a new card appears.",
-        )
-        .poll(4),
-        GoogleShown::Open { until } => card(
-            "Google needed",
-            "Connect your Google account?",
-            "Your agent asked for your mail, calendar, contacts or documents. Use the Connect Google link \
-in this reply: Google asks you what sesh may do, on its own page in a new tab. Your agent never sees your Google password.",
-        )
-        .with(Block::Buttons {
-            actions: vec![Action {
-                verb: "decline",
-                label: Words::new("Not now"),
-                style: Style::Alt,
-                target: Target::Post {
-                    path: "decline",
-                    collect: &[],
-                },
-            }],
-            expires: Some(Time::new(until as i64, TimeStyle::Relative)),
-        })
-        .poll(4),
-    }
-}
-
-/// `POST /google-card/{id}/state`: what the card shows now. Every word
-/// is the gateway's.
-pub(super) async fn google_card_state(
-    State(gw): State<Arc<Gateway>>,
-    Path(id): Path<String>,
-    Json(b): Json<Value>,
-) -> Response {
-    let secret = b["secret"].as_str().unwrap_or("");
-    let shown = match gw.google.consent(&id, secret) {
-        None => GoogleShown::Expired,
-        Some(link) if link.end == Some(crate::google::LinkEnd::Declined) => GoogleShown::Declined,
-        Some(link) => {
-            let connected = matches!(
-                gw.google.status(&gw.secrets, &link.owner).await.as_deref(),
-                Ok("connected")
-            );
-            if connected {
-                GoogleShown::Connected
-            } else if !gw.google.set_up(&gw.secrets).await {
-                GoogleShown::NotSetUp
-            } else if link.used {
-                GoogleShown::Started
-            } else {
-                GoogleShown::Open {
-                    until: approvals::now() + link.left.max(1),
-                }
-            }
-        }
-    };
-    let html = super::card::render::card(&google_card_of(shown));
-    if shown == GoogleShown::Expired {
-        return Json(json!({"state": shown.state(), "html": html})).into_response();
-    }
-    Json(json!({"state": shown.state(), "kind": "google", "html": html})).into_response()
-}
-
 /// `POST /credential-card/{id}/forget`: on the card of a login the
 /// site refused, the person drops the stored login instead of replacing
 /// it. Only that card offers it. Recorded first; the card is then over,
@@ -712,46 +570,6 @@ pub(super) async fn credential_card_forget(
     Json(json!({"state": "forgotten", "kind": "login", "site": site,
         "html": body(&f, &site, approvals::now(), how(&gw, &id, &b))}))
     .into_response()
-}
-
-/// `POST /google-card/{id}/decline`: the person doesn't want to
-/// connect Google now. The link can't be used any more, and a waiting
-/// agent is told. Recorded first: if the record can't be written,
-/// nothing changes and the link still works (specs/035 FR-021).
-pub(super) async fn google_card_decline(
-    State(gw): State<Arc<Gateway>>,
-    Path(id): Path<String>,
-    Json(b): Json<Value>,
-) -> Response {
-    let secret = b["secret"].as_str().unwrap_or("");
-    let open = gw
-        .google
-        .consent(&id, secret)
-        .is_some_and(|l| !l.used && l.end.is_none());
-    if !open {
-        return msg(StatusCode::CONFLICT, GONE);
-    }
-    if !audit(
-        &gw,
-        "person",
-        Some("google"),
-        None,
-        "allowed",
-        "google.consent declined, by its owner".to_string(),
-    )
-    .await
-    {
-        return msg(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Nothing changed: the record of it couldn't be written.",
-        );
-    }
-    if !gw.google.decline(&id, secret) {
-        return msg(StatusCode::CONFLICT, GONE);
-    }
-    gw.turns
-        .settle_card(&id, crate::relay::turns::CardEnd::Declined);
-    msg(StatusCode::OK, "Not connected.")
 }
 
 #[cfg(test)]
@@ -1025,71 +843,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_google_card_types_nothing_and_says_where_things_stand() {
-        // specs/033 US2 and US3.
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        let url = serve(gw.clone()).await;
-        let card = google_card(&gw, "ana");
-        let (path, secret) = parts(&card);
-        assert!(path.starts_with("/google-card/"), "{path}");
-        assert!(crate::pages::framed_page(&path));
-        let html = reqwest::get(format!("{url}{path}"))
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(!html.contains("ana") && !html.contains("<input"), "{html}");
-        let at = format!("{path}/state");
-        let state = |s: &str| ask(&url, &at, json!({"secret": s}));
-        let (_, v) = state("wrong").await;
-        assert_eq!(v["state"], "expired", "{v}");
-        // The install's Google client isn't stored: the person is told
-        // whom to ask, and can set nothing.
-        let (_, v) = state(&secret).await;
-        let words = v["html"].as_str().unwrap();
-        assert_eq!(v["state"], "not_set_up");
-        assert!(
-            words.contains("sesh credential request google CLIENT_ID")
-                && !words.contains("<input")
-                && !words.contains("<a "),
-            "{words}"
-        );
-        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
-        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
-        let (_, v) = state(&secret).await;
-        let words = v["html"].as_str().unwrap();
-        assert_eq!(v["state"], "open");
-        assert!(
-            words.contains("Connect your Google account?")
-                && !words.contains("<a ")
-                && !words.contains("<input")
-                && !words.contains("cid"),
-            "{words}"
-        );
-        // specs/035: on the card model. The card script declines by the
-        // button's verb, asks again every four seconds while it waits,
-        // and shows the expiry in the person's words.
-        assert!(
-            words.contains(
-                "<button type=button data-act=decline data-path=decline class=alt>Not now</button>"
-            ) && words.starts_with("<div id=card data-poll=4><p class=who><span class=\"ico ico-add_link\" aria-hidden=true></span>Google needed</p>")
-                && words.contains("data-style=relative"),
-            "{words}"
-        );
-        let html = |s| super::super::card::render::card(&google_card_of(s));
-        for done in [
-            GoogleShown::Expired,
-            GoogleShown::Declined,
-            GoogleShown::Connected,
-            GoogleShown::NotSetUp,
-        ] {
-            assert!(!html(done).contains("data-poll"), "{done:?}");
-        }
-        assert!(html(GoogleShown::Started).contains("data-poll=4"));
-    }
-
-    #[tokio::test]
     async fn not_now_stores_nothing_ends_the_card_and_is_recorded() {
         // specs/033 FR-015.
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
@@ -1169,70 +922,6 @@ mod tests {
         assert_eq!(status, 503);
         let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
         assert_eq!(v["state"], "open");
-    }
-
-    #[tokio::test]
-    async fn google_can_be_declined_and_the_link_is_then_dead() {
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
-        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
-        let url = serve(gw.clone()).await;
-        let card = google_card(&gw, "ana");
-        let (path, secret) = parts(&card);
-        let at = format!("{path}/state");
-        let (_, v) = ask(&url, &at, json!({"secret": secret})).await;
-        assert!(v["html"].as_str().unwrap().contains(">Not now<"), "{v}");
-        let no = format!("{path}/decline");
-        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 409);
-        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 200);
-        let (_, v) = ask(&url, &at, json!({"secret": secret})).await;
-        assert_eq!(v["state"], "declined", "{v}");
-        // The consent link behind the card no longer starts anything.
-        let start = path.replace("/google-card/", "/google/start/");
-        assert_eq!(ask(&url, &start, json!({"secret": secret})).await.0, 403);
-    }
-
-    #[tokio::test]
-    async fn declining_google_is_recorded_first_and_nothing_ends_without_the_record() {
-        // specs/035 FR-021: with the audit log down, declining changes
-        // nothing: the consent link still works and no waiting agent is
-        // told the person declined.
-        let gw = Arc::new(gateway(Audit::failing_after(0), GatewaySettings::default()));
-        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
-        gw.secrets.put("GOOGLE__CLIENT_SECRET", "cs").await.unwrap();
-        let url = serve(gw.clone()).await;
-        let card = google_card(&gw, "ana");
-        gw.turns.note_card("agent-ana", "google", "Google", &card);
-        let (path, secret) = parts(&card);
-        let no = format!("{path}/decline");
-        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 503);
-        let (_, v) = ask(&url, &format!("{path}/state"), json!({"secret": secret})).await;
-        assert_eq!(v["state"], "open", "{v}");
-        assert_eq!(gw.turns.card_end("agent-ana", "google"), None);
-        let id = path.trim_start_matches("/google-card/");
-        let link = gw.google.consent(id, &secret).unwrap();
-        assert!(!link.used && link.end.is_none());
-        // A wrong secret is still refused before anything is recorded.
-        assert_eq!(ask(&url, &no, json!({"secret": "wrong"})).await.0, 409);
-
-        // With the record written, the decline ends the card.
-        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        let url = serve(gw.clone()).await;
-        let card = google_card(&gw, "ana");
-        gw.turns.note_card("agent-ana", "google", "Google", &card);
-        let (path, secret) = parts(&card);
-        let no = format!("{path}/decline");
-        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 200);
-        assert_eq!(
-            gw.turns.card_end("agent-ana", "google"),
-            Some(CardEnd::Declined)
-        );
-        assert!(gw.audit.entries().iter().any(|e| {
-            e.reason
-                .as_deref()
-                .is_some_and(|r| r.starts_with("google.consent declined"))
-        }));
-        assert_eq!(ask(&url, &no, json!({"secret": secret})).await.0, 409);
     }
 
     #[tokio::test]

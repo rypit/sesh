@@ -37,7 +37,7 @@ mod production;
 mod rotation;
 mod schedule;
 mod search;
-mod secrets_google;
+mod secrets_docs;
 mod support;
 mod task;
 
@@ -46,7 +46,7 @@ pub(crate) use feeds::*;
 pub(crate) use gateway::*;
 pub(crate) use isolation::*;
 pub(crate) use rotation::*;
-pub(crate) use secrets_google::*;
+pub(crate) use secrets_docs::*;
 pub(crate) use support::*;
 
 /// The stack tests' sources, for the guard below.
@@ -54,7 +54,7 @@ const SOURCES: &[&str] = &[
     include_str!("foundation.rs"),
     include_str!("gateway.rs"),
     include_str!("eval.rs"),
-    include_str!("secrets_google.rs"),
+    include_str!("secrets_docs.rs"),
     include_str!("feeds.rs"),
     include_str!("isolation.rs"),
     include_str!("network.rs"),

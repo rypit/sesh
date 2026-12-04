@@ -44,7 +44,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "upload",
                 super::method(
-                    "File a file, by a reference mail.read, browser.downloads or a click's download gave you, into your owner's documents.",
+                    "File a file, by a reference browser.downloads or a click's download gave you, into your owner's documents.",
                     json!({"type": "object", "required": ["ref", "title"], "properties": {"ref": s(32, 32), "title": s(1, 200),
                     "tags": json!({"type": "array", "items": s(1, 50), "maxItems": 10})}}),
                     false,
@@ -1035,9 +1035,8 @@ mod tests {
             Attachment {
                 agent: "bob".into(),
                 owner: "ana".into(),
-                source: crate::refs::Source::Gmail {
-                    message_id: "m".into(),
-                    attachment_id: "a".into(),
+                source: crate::refs::Source::Download {
+                    bytes: std::sync::Arc::new(vec![0; 10]),
                 },
                 filename: "x.pdf".into(),
                 mime: "application/pdf".into(),
@@ -1056,9 +1055,8 @@ mod tests {
             Attachment {
                 agent: "alice".into(),
                 owner: "ana".into(),
-                source: crate::refs::Source::Gmail {
-                    message_id: "m".into(),
-                    attachment_id: "a".into(),
+                source: crate::refs::Source::Download {
+                    bytes: std::sync::Arc::new(vec![0; 10]),
                 },
                 filename: "x.exe".into(),
                 mime: "application/x-msdownload".into(),

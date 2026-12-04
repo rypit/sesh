@@ -23,16 +23,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod admin;
-mod agenda_card;
 mod approve;
 pub(crate) mod card;
-mod card_grants;
 mod credential_card;
 mod credentials;
-mod draft_card;
 mod feeds;
 mod files;
-mod google;
 mod logins_card;
 mod memory;
 mod my_memories;
@@ -45,21 +41,14 @@ mod status;
 mod tasks;
 
 use admin::*;
-pub use agenda_card::agenda_card;
-use agenda_card::{agenda_card_page, agenda_card_state};
 use approve::*;
-pub use card_grants::CardGrants;
+pub use credential_card::login_card;
 use credential_card::{
     credential_card, credential_card_cancel, credential_card_decline, credential_card_forget,
-    credential_card_save, credential_card_state, google_card_decline, google_card_page,
-    google_card_state, task_login_frame, task_login_state,
+    credential_card_save, credential_card_state, task_login_frame, task_login_state,
 };
-pub use credential_card::{google_card, login_card};
 use credentials::*;
-pub use draft_card::draft_card;
-use draft_card::{draft_card_act, draft_card_page, draft_card_state};
 use feeds::*;
-use google::*;
 pub use logins_card::logins_card;
 use logins_card::{logins_card_act, logins_card_page, logins_card_state};
 use memory::*;
@@ -77,7 +66,7 @@ use status::*;
 use tasks::*;
 
 /// The approvals listener's pages (`:7002`, the one the phone reaches):
-/// approval pages and cards, one-time forms, Google consent and the live
+/// approval pages and cards, one-time forms and the live
 /// view. No `/admin` route: those are on the admin listener only (specs/017,
 /// ADR 0024).
 pub fn router(gw: Arc<Gateway>) -> Router {
@@ -118,9 +107,6 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/logins-card/{grant}", get(logins_card_page))
         .route("/logins-card/{grant}/state", post(logins_card_state))
         .route("/logins-card/{grant}/act", post(logins_card_act))
-        .route("/google-card/{id}/decline", post(google_card_decline))
-        .route("/google-card/{id}", get(google_card_page))
-        .route("/google-card/{id}/state", post(google_card_state))
         .layer(axum::middleware::from_fn(framed_calls));
     // specs/034: a person's schedules and tasks, as a card in the chat
     // (a sandboxed frame, as above). `/frame/` is the address the frames
@@ -133,19 +119,9 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules-card/{grant}/act", post(schedules_person_act))
         .route("/schedules-card/{grant}/settings", post(schedules_settings))
         .layer(axum::middleware::from_fn(framed_calls));
-    // specs/035: the agenda card, in a frame in the chat (sandboxed, as
-    // above).
-    let agenda = Router::new()
-        .route("/agenda-card/{grant}", get(agenda_card_page))
-        .route("/agenda-card/{grant}/state", post(agenda_card_state))
-        .route("/draft-card/{grant}", get(draft_card_page))
-        .route("/draft-card/{grant}/state", post(draft_card_state))
-        .route("/draft-card/{grant}/act", post(draft_card_act))
-        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
-        .merge(agenda)
         .merge(memories)
         .merge(credentials)
         .merge(schedules)
@@ -158,11 +134,6 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         // specs/023: the card of a task that waits for a site login.
         .route("/task-login/{grant}/{task}", get(task_login_frame))
         .route("/form/{id}", get(form_page).post(form_submit))
-        .route(
-            "/google/start/{id}",
-            get(google_start_page).post(google_start),
-        )
-        .route("/google/callback", get(google_callback))
         .route("/health", get(|| async { "ok" }))
         // specs/035: the operator's stylesheet, for the cards.
         .route("/theme.css", get(theme_css))
@@ -193,11 +164,8 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/live/",
     "/memory-card/",
     "/credential-card/",
-    "/google-card/",
     "/logins-card/",
     "/schedules-card/",
-    "/agenda-card/",
-    "/draft-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
@@ -341,9 +309,6 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/forms", post(admin_form))
         .route("/admin/browser/login-form", post(admin_site_login_form))
         .route("/admin/credentials", get(admin_credentials))
-        .route("/admin/google/consent", post(google_consent))
-        .route("/admin/google/disconnect", post(google_disconnect))
-        .route("/admin/google/status", get(google_status))
         .route("/admin/paperless", get(paperless_status))
         .route(
             "/admin/paperless/admin-password",
@@ -2396,7 +2361,6 @@ See what I remember</button>"
             ("POST", "/admin/policy"),
             ("POST", "/admin/forms"),
             ("GET", "/admin/credentials"),
-            ("POST", "/admin/google/consent"),
             ("GET", "/admin/memory"),
             ("POST", "/admin/memory/profile"),
             ("POST", "/admin/memory/link"),
@@ -2480,7 +2444,7 @@ See what I remember</button>"
                 json!({"action": "browser.upload", "scope": {"site": ["x.org"]}}),
                 "uploads never stand",
             ),
-            (json!({"action": "mail.draft"}), "not a standing row"),
+            (json!({"action": "memory.show"}), "not a standing row"),
             (json!({"scope": {"site": ["x.org"]}}), "an undeclared field"),
             (json!({"owner": "zed"}), "no such user"),
             (json!({"agent": "nobody"}), "not the owner's agent"),
@@ -2545,9 +2509,9 @@ See what I remember</button>"
         // specs/031 FR-003, US3 scenario 3.
         assert!(framed_page("/card/x") && framed_page("/note/g") && framed_page("/frame/g"));
         assert!(framed_page("/task-login/g/t") && framed_page("/live/abc"));
-        assert!(framed_page("/credential-card/f1") && framed_page("/google-card/c1"));
+        assert!(framed_page("/credential-card/f1") && !framed_page("/google-card/c1"));
         assert!(framed_page("/logins-card/g1") && !framed_page("/logins-card/g1/act"));
-        assert!(!framed_page("/credential-card/f1/state") && !framed_page("/google/start/c1"));
+        assert!(!framed_page("/credential-card/f1/state") && !framed_page("/agenda-card/g1"));
         assert!(framed_page("/memory-card/g"));
         assert!(framed_page("/schedules-card/g") && !framed_page("/schedules-card/g/state"));
         for own in [
@@ -2649,24 +2613,11 @@ See what I remember</button>"
             (path[path.find('/').unwrap()..].to_string(), secret.into())
         }
         match prefix {
-            // Its own gateway, whose Google is a fake with `text` in every
-            // event's title and place.
-            "/agenda-card/" => agenda_card::hostile_state(text).await,
-            // Its own gateway, whose Google is a fake with `text` in each
-            // of a draft's fields.
-            "/draft-card/" => draft_card::hostile_state(text).await,
             "/logins-card/" => {
                 // A site is a validated host name when it is saved; one
                 // that isn't is still drawn as outside text.
                 gw.logins.saved("ana", text, "person", 1).await.unwrap();
                 let (path, secret) = at(&logins_card(gw, "ana").await.unwrap());
-                state_of(url, &path, String::new(), json!({"secret": secret})).await
-            }
-            "/google-card/" => {
-                // Nothing on it is from outside: every word is the
-                // gateway's, in each of its states.
-                let _ = text;
-                let (path, secret) = at(&google_card(gw, "ana"));
                 state_of(url, &path, String::new(), json!({"secret": secret})).await
             }
             "/credential-card/" => {
@@ -2841,11 +2792,8 @@ See what I remember</button>"
             ("/live/", "/live/abc"),
             ("/memory-card/", "/memory-card/g1"),
             ("/credential-card/", "/credential-card/f1"),
-            ("/google-card/", "/google-card/c1"),
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
-            ("/agenda-card/", "/agenda-card/g1"),
-            ("/draft-card/", "/draft-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(
@@ -3644,140 +3592,6 @@ See what I remember</button>"
         assert!(!e.iter().any(|x| x.outcome == "allowed"), "nothing ran");
     }
 
-    async fn fake_google() -> String {
-        use axum::extract::Form;
-        let app = Router::new()
-            .route(
-                "/token",
-                post(|Form(f): Form<std::collections::HashMap<String, String>>| async move {
-                    if f.get("code").map(String::as_str) == Some("good-code")
-                        && f.get("code_verifier").is_some_and(|v| !v.is_empty())
-                    {
-                        Json(json!({"access_token": "at-1", "expires_in": 3600, "refresh_token": "rt-secret-1",
-                            "scope": "https://www.googleapis.com/auth/gmail.readonly"}))
-                        .into_response()
-                    } else {
-                        (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response()
-                    }
-                }),
-            )
-            .route("/revoke", post(|| async { "" }));
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(l, app).await });
-        url
-    }
-
-    #[tokio::test]
-    async fn consent_stores_the_grant_once_and_disconnect_removes_it() {
-        let g = fake_google().await;
-        let mut settings = GatewaySettings::default();
-        settings.upstreams.google_auth = format!("{g}/auth");
-        settings.upstreams.google_token = format!("{g}/token");
-        settings.upstreams.google_revoke = format!("{g}/revoke");
-        let gw = Arc::new(gateway(Audit::memory(), settings));
-        gw.secrets.put("GOOGLE__CLIENT_ID", "cid").await.unwrap();
-        gw.secrets
-            .put("GOOGLE__CLIENT_SECRET", "csec")
-            .await
-            .unwrap();
-        let url = serve(gw.clone()).await;
-        let http = reqwest::Client::new();
-        let r = http
-            .post(format!("{url}/admin/google/consent"))
-            .bearer_auth("admin-token")
-            .json(&json!({"owner": "nobody"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 404, "only known owners");
-        let r: Value = http
-            .post(format!("{url}/admin/google/consent"))
-            .bearer_auth("admin-token")
-            .json(&json!({"owner": "ana"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let link = r["url"].as_str().unwrap();
-        let (path, secret) = link
-            .trim_start_matches("http://127.0.0.1:7002")
-            .split_once('#')
-            .unwrap();
-        let start = |s: &str| {
-            http.post(format!("{url}{path}"))
-                .json(&json!({"secret": s}))
-                .send()
-        };
-        assert_eq!(start("wrong").await.unwrap().status(), 403);
-        let v: Value = start(secret).await.unwrap().json().await.unwrap();
-        let auth = v["redirect"].as_str().unwrap();
-        assert!(
-            auth.starts_with(&format!("{g}/auth?")) && auth.contains("code_challenge_method=S256")
-        );
-        assert_eq!(start(secret).await.unwrap().status(), 403, "one use");
-        let state = auth.split("state=").nth(1).unwrap().replace("%2E", ".");
-        let cb = http
-            .get(format!("{url}/google/callback"))
-            .query(&[("state", state.as_str()), ("code", "good-code")])
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(cb.status(), 200);
-        assert!(!cb.text().await.unwrap().contains("rt-secret-1"));
-        assert_eq!(
-            gw.secrets
-                .get(&crate::google::refresh_key("ana"))
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("rt-secret-1")
-        );
-        let again = http
-            .get(format!("{url}/google/callback"))
-            .query(&[("state", state.as_str()), ("code", "good-code")])
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(again.status(), 403, "the state works once");
-        let st: Value = http
-            .get(format!("{url}/admin/google/status"))
-            .bearer_auth("admin-token")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(st[0]["state"], "connected");
-        let d = http
-            .post(format!("{url}/admin/google/disconnect"))
-            .bearer_auth("admin-token")
-            .json(&json!({"owner": "ana"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(d.status(), 200);
-        assert_eq!(
-            gw.secrets
-                .get(&crate::google::refresh_key("ana"))
-                .await
-                .unwrap(),
-            None
-        );
-        let e = format!("{:?}", gw.audit.entries());
-        for want in [
-            "google.consent requested for ana",
-            "google.connected ana",
-            "google.disconnected ana",
-        ] {
-            assert!(e.contains(want), "{want}");
-        }
-        assert!(!e.contains("rt-secret-1") && !e.contains(secret) && !e.contains("at-1"));
-    }
-
     #[tokio::test]
     async fn the_operator_adds_lists_and_removes_feeds_audited() {
         use crate::connectors::feeds::tests::{owners_gateway, seeded};
@@ -4012,10 +3826,6 @@ See what I remember</button>"
                 "the one-time forms' `page` and the approval page's own `strict_page`",
             ),
             ("pages/approve.rs", "the one-time credential form's page"),
-            (
-                "pages/google.rs",
-                "the consent page, which goes on to Google",
-            ),
             ("pages/status.rs", "the status page, which runs no script"),
             (
                 "browser/live.rs",
