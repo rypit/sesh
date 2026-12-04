@@ -81,14 +81,14 @@ attribute or a link: no `Block` field accepts it there.
 | `verb` | `&'static str` | the existing handler's `action` value; unchanged |
 | `label` | `Words` | |
 | `style` | `Main`, `Alt`, `Small`, `Danger { ask: Words, go: Words, keep: Words }` | `Danger` is the one two-tap confirm |
-| `target` | `Post { path: CardPath, collect: &[field id] }` or `Replace(CardKind)` | `path` is the card's own handler; the owner comes from the grant alone |
+| `target` | `Post { path: CardPath, collect: &[field id] }`, `Replace { path, kind }` or `Toggle` (a group's second face, the memory card's editor) | `path` is the card's own handler; the owner comes from the grant alone |
 
 ## CardKind
 
 One enum, one row a kind: its framed prefix (in `pages::framed_page`),
 its grant kind and lifetime, its `relay::lines::LINES` row, and the
 address builder (one function, `card::address(kind, grant, secret)`,
-replacing seven).
+replacing seven; `card::address(base, kind, rest, secret)` in the code).
 
 | Kind | Prefix | Grant | Lifetime |
 |---|---|---|---|
@@ -101,7 +101,7 @@ replacing seven).
 | TaskLogin | `/task-login/` | schedules grant | 30 d |
 | Google | `/google-card/` | consent link | its own |
 | Live | `/live/` | live grant | the session |
-| **Agenda** (new) | `/agenda-card/` | card grant, Agenda (in memory, `pages::CardGrants`; a restart ends it) | 1 h |
+| **Agenda** (new) | `/agenda-card/` | page grant, Agenda (its number of days held in memory, `pages::CardGrants`) | 1 h |
 | **Draft** (new) | `/draft-card/` | draft grant: owner, agent, draft id (in memory, `pages::CardGrants`) | 1 h, Send/Discard once |
 
 ## Summary (what the agent gets)
@@ -117,7 +117,7 @@ characters in all.
 | `schedule.show` | `schedules: [{id, name, state, next_run}]`, `tasks: [{id, title, state}]` |
 | `browser.logins` | `sites: [host]` (validated host names only) |
 | `calendar.show` | `from`, `days`, `events: [{id, date, start, end, title, place}]` (one flat list, so the row bound counts events) |
-| `mail.draft` | `{draft_id, to, cc, subject, body}` (as today, plus the card) |
+| `mail.draft` | `draft_id` and the note `SHOWN_DRAFT` (the agent wrote the draft; contracts/methods.md) |
 
 ## State transitions
 
