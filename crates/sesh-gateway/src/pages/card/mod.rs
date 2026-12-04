@@ -439,7 +439,9 @@ pub(crate) const CARD_JS: &str = include_str!("card.js");
 
 /// A card's shell (contracts/card-page.md): the shared style, the card
 /// with its label and "Loading…" drawn by the renderer, and `CARD_JS`
-/// with this answer's nonce, its only script. It holds nothing of the
+/// with this answer's nonce, its only script. After the shared style,
+/// the operator's stylesheet (`/theme.css`, ADR 0041), so it can
+/// override Open WebUI's variables for cards as for Open WebUI. It holds nothing of the
 /// request: the script asks with the secret in the frame's own address.
 /// `kind` decides the policy: only the live view shows images (`blob:`).
 #[allow(dead_code)]
@@ -452,7 +454,7 @@ pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
         "<!doctype html><html lang=en><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
-{card}<script nonce={nonce}>{CARD_JS}</script>",
+<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{CARD_JS}</script>",
         label.html()
     );
     let images = if kind == CardKind::Live {
@@ -461,7 +463,7 @@ pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
         ""
     };
     let policy = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; \
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
 connect-src 'self';{images} base-uri 'none'; form-action 'none'"
     );
     (
@@ -505,6 +507,12 @@ mod tests {
         assert!(html.contains(&format!("<script nonce={nonce}>{CARD_JS}</script>")));
         assert!(html.contains("<meta name=color-scheme content=\"light dark\">"));
         assert!(html.contains(&format!("<style>{STYLE}</style>")));
+        // The operator's stylesheet (ADR 0041), after the shared style so
+        // its overrides win; from the cards' own origin only.
+        assert!(html.contains(&format!(
+            "<style>{STYLE}</style><link rel=stylesheet href=/theme.css>"
+        )));
+        assert!(csp.contains("style-src 'self' 'unsafe-inline'"), "{csp}");
         assert!(html.contains(
             "<div id=card><p class=who>Memory</p><p class=note>Loading…</p>\
 <p id=result role=status></p></div>"
@@ -530,6 +538,20 @@ mod tests {
         // Only the live view shows images, from its own stream.
         let (live, _) = shell(CardKind::Live).await;
         assert!(live.contains("img-src blob:;"), "{live}");
+    }
+
+    #[test]
+    fn the_theme_variables_are_the_ones_the_doctor_checks() {
+        // `webui::THEME_VARS` (sesh-cli) is what `sesh doctor` checks
+        // Open WebUI still uses; the cards declare these. One list, twice.
+        let cli = include_str!("../../../../sesh-cli/src/webui.rs");
+        let start = cli.find("pub const THEME_VARS").expect("webui::THEME_VARS");
+        let list = &cli[start..start + cli[start..].find("];").unwrap()];
+        let theirs: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(
+            theirs, THEME_VARS,
+            "card::THEME_VARS and webui::THEME_VARS differ"
+        );
     }
 
     #[test]
