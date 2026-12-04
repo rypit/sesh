@@ -476,9 +476,13 @@ pub(crate) fn live_page(label: impl Into<words::Words>, stream: &'static str) ->
 fn shell(kind: CardKind, label: words::Words, stream: &str, full: bool) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let class = if full { " class=page" } else { "" };
-    let card = render::card(
+    let mut card = render::card(
         &Card::new(kind, label.clone()).with(Block::Note(words::Line::from("Loading…"))),
     );
+    if kind == CardKind::Approval {
+        // Whose request it is shows only with the card (FR-031).
+        card = card.replacen(&kind.icon().html(), icon::BLANK, 1);
+    }
     let html = format!(
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -521,6 +525,24 @@ mod tests {
             .to_string();
         let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (csp, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_approval_shell_holds_an_empty_icon_until_its_card_is_drawn() {
+        // specs/035 FR-031: an approval's icon is its connector's, which
+        // the shell can't know before the secret is proved; it shows no
+        // icon (not a wrong one) in a slot the right one fills.
+        let (_, html) = shell(CardKind::Approval).await;
+        assert!(
+            html.contains(&format!("<p class=who>{}Memory</p>", icon::BLANK)),
+            "{html}"
+        );
+        let card = &html[html.find("<div id=card>").unwrap()..];
+        assert!(!card.contains("ico-"), "{card}");
+        render::check(icon::BLANK).unwrap();
+        // Other kinds know their icon before their state.
+        let (_, html) = shell(CardKind::Logins).await;
+        assert!(html.contains(&CardKind::Logins.icon().html()), "{html}");
     }
 
     #[tokio::test]

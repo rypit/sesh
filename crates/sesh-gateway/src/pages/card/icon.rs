@@ -30,6 +30,11 @@ pub enum Icon {
     PauseCircle,
 }
 
+/// An icon's slot with nothing in it, the same size as an icon: the
+/// approval card's shell, which can't know whose request it is before its
+/// secret is proved (specs/035 FR-031), shows this rather than a wrong icon.
+pub const BLANK: &str = "<span class=ico aria-hidden=true></span>";
+
 impl Icon {
     pub const ALL: [Icon; 17] = [
         Icon::Mail,

@@ -55,5 +55,5 @@ mark.na{background:#ffb4a8;color:#000}mark.na sup{font:10px ui-monospace,monospa
 .live img{display:block;max-width:100%;border-radius:12px}
 [hidden]{display:none!important}
 @font-face{font-family:sesh-icons;src:url(/card-icons.woff2) format("woff2");font-display:block}
-.ico{font-family:sesh-icons;font-size:16px;line-height:1;display:inline-block;vertical-align:-4px;margin-inline-end:4px}
+.ico{font-family:sesh-icons;font-size:16px;line-height:1;display:inline-block;width:1em;vertical-align:-4px;margin-inline-end:4px}
 .ico-mail::before{content:"\e159"}.ico-calendar_month::before{content:"\ebcc"}.ico-language::before{content:"\ea07"}.ico-event_repeat::before{content:"\eb7b"}.ico-rss_feed::before{content:"\e0e5"}.ico-verified_user::before{content:"\f013"}.ico-psychology::before{content:"\ea4a"}.ico-key::before{content:"\e73c"}.ico-password::before{content:"\f042"}.ico-lock_open::before{content:"\e898"}.ico-add_link::before{content:"\e178"}.ico-edit_note::before{content:"\e745"}.ico-warning::before{content:"\f083"}.ico-schedule::before{content:"\efd6"}.ico-check_circle::before{content:"\f0be"}.ico-cancel::before{content:"\e888"}.ico-pause_circle::before{content:"\e1a2"}
