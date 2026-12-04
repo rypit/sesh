@@ -16,6 +16,8 @@ use super::*;
 
 // The model is used by the cards as they move onto it (specs/035 Phase 7).
 #[allow(dead_code)]
+pub(crate) mod fixtures;
+#[allow(dead_code)]
 pub(crate) mod render;
 #[allow(dead_code)]
 pub(crate) mod words;
