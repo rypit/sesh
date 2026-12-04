@@ -16,8 +16,9 @@ pub fn card(c: &Card) -> String {
         .poll
         .map(|s| format!(" data-poll={s}"))
         .unwrap_or_default();
+    let touch = if c.touch { " class=touch" } else { "" };
     format!(
-        "<div id=card{poll}><p class=who>{}</p>{}<p id=result role=status></p></div>",
+        "<div id=card{touch}{poll}><p class=who>{}</p>{}<p id=result role=status></p></div>",
         c.label.html(),
         blocks(&c.blocks)
     )
@@ -656,6 +657,10 @@ class=sm>Replace</button>"
         ] {
             assert!(RowId::new(bad).is_none(), "{bad}");
         }
+        assert_eq!(
+            card(&Card::new("Memory").touch()),
+            "<div id=card class=touch><p class=who>Memory</p><p id=result role=status></p></div>"
+        );
         assert_eq!(
             card(&Card::new("Approval").poll(3)),
             "<div id=card data-poll=3><p class=who>Approval</p><p id=result role=status></p></div>"

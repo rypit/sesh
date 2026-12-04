@@ -257,7 +257,7 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
 <title>Memories</title><style>{shared}{MEM_STYLE}{CARD_STYLE}</style>\
 <div id=card><p class=who>Memory</p><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
 <script nonce={nonce}>{PAGE_JS}</script>",
-        shared = super::card::STYLE,
+        shared = super::card::LEGACY_STYLE,
     );
     (headers(&nonce, true), Html(html)).into_response()
 }

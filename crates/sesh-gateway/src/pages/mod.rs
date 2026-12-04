@@ -1055,7 +1055,7 @@ mod tests {
                 "{path}: {csp}"
             );
             let page = r.text().await.unwrap();
-            assert!(page.contains(card::STYLE), "{path}: {page}");
+            assert!(page.contains(card::LEGACY_STYLE), "{path}: {page}");
             assert!(
                 page.contains("<title>Schedules and tasks</title>"),
                 "{page}"
@@ -1579,7 +1579,7 @@ mod tests {
         );
         // specs/031 FR-009, specs/034 FR-012: the note is a card, and
         // its button puts the memory card in its place. No link.
-        assert!(html.contains(card::STYLE), "{html}");
+        assert!(html.contains(card::LEGACY_STYLE), "{html}");
         assert!(html.contains("<p class=who>Memory</p>"), "{html}");
         assert!(
             html.contains("<button class='sm alt' id=open>See what I remember</button>")
@@ -2328,11 +2328,11 @@ mod tests {
                 .await
                 .unwrap();
             assert!(
-                html.contains(card::STYLE),
+                html.contains(card::LEGACY_STYLE),
                 "{path}: the shared base\n{html}"
             );
             assert_eq!(
-                html.matches(card::FRAME).count(),
+                html.matches(card::LEGACY_FRAME).count(),
                 1,
                 "{path}: the frame rule, once"
             );

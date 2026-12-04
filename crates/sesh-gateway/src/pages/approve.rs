@@ -716,7 +716,7 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
 <title>Approval</title><style>{shared}{css}\
 .note{{font-size:12px;margin:12px 0}}#standing button{{margin:4px 8px 4px 0}}#result{{margin:14px 0}}</style>\
 <div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
-        shared = super::card::STYLE,
+        shared = super::card::LEGACY_STYLE,
         css = crate::approvals::render::CSS,
     );
     let csp = format!(

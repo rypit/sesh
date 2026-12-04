@@ -1,6 +1,6 @@
 //! A card's look (specs/034, ADR 0040): the one place that says how a
 //! page sesh shows in a frame in the chat looks. Every card carries
-//! `STYLE` (the frame rule, the base style and the buttons) and adds
+//! `LEGACY_STYLE` (the frame rule, the base style and the buttons) and adds
 //! only rules of its own after it; `pages::tests::
 //! every_frame_in_the_chat_is_a_card` checks every framed page for it.
 //!
@@ -23,6 +23,40 @@ pub(crate) mod words;
 #[allow(unused_imports)]
 pub(crate) use model::*;
 
+/// The shared style of a card on the model (research.md R6, R8): Open
+/// WebUI's theme variables with its own fallbacks and two-colour mixes,
+/// light and dark by `prefers-color-scheme` (which follows the frame's
+/// `color-scheme`, set by `custom.css`), its control sizes, and the
+/// blocks' classes. An operator's overrides of the variables reach it
+/// unlayered; its mixes are in a layer so they lose to them.
+#[allow(dead_code)]
+pub(crate) const STYLE: &str = include_str!("style.css");
+
+/// The theme variables a card's style reads from Open WebUI's, by name.
+/// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
+/// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
+/// against the running Open WebUI; Open WebUI v0.13.5's `tailwind.css`.
+#[allow(dead_code)]
+pub(crate) const THEME_VARS: &[&str] = &[
+    "--app-base-0",
+    "--app-base-50",
+    "--app-base-100",
+    "--app-base-200",
+    "--app-base-300",
+    "--app-base-400",
+    "--app-base-500",
+    "--app-base-600",
+    "--app-base-700",
+    "--app-base-800",
+    "--app-base-850",
+    "--app-base-900",
+    "--app-base-950",
+    "--app-base-1000",
+    "--app-bg",
+    "--app-fg",
+    "--app-font-family",
+];
+
 /// A card as data (specs/035 data-model.md): its label, its blocks and
 /// whether it reloads itself. `render::card` draws it, through the one
 /// escape; every word on it is a `Words` but the `Outside` text in its
@@ -37,6 +71,9 @@ mod model {
         pub blocks: Vec<Block>,
         /// Reload the card every so many seconds while it is open.
         pub poll: Option<u16>,
+        /// Buttons a finger can hit: 36 pixels, not Open WebUI's 28 (the
+        /// memory card, specs/031 SC-005).
+        pub touch: bool,
     }
 
     impl Card {
@@ -45,7 +82,13 @@ mod model {
                 label: label.into(),
                 blocks: Vec::new(),
                 poll: None,
+                touch: false,
             }
+        }
+
+        pub fn touch(mut self) -> Self {
+            self.touch = true;
+            self
         }
 
         pub fn with(mut self, b: Block) -> Self {
@@ -303,7 +346,7 @@ mod model {
     }
 }
 
-/// The fragments, as literals, so `STYLE` is one constant and the frame
+/// The fragments, as literals, so `LEGACY_STYLE` is one constant and the frame
 /// rule is written once.
 macro_rules! frame {
     () => {
@@ -339,9 +382,9 @@ button.sure-go{background:#c0392b;border-color:#c0392b;color:#fff}}"
 }
 
 /// The frame every card is drawn in: its border, corners and padding,
-/// on `#card`. Pages carry it inside `STYLE`; the tests look for it.
+/// on `#card`. Pages carry it inside `LEGACY_STYLE`; the tests look for it.
 #[cfg(test)]
-pub(crate) const FRAME: &str = frame!();
+pub(crate) const LEGACY_FRAME: &str = frame!();
 
 /// The buttons alone, for a window a card opens (the live view's), so
 /// it keeps the cards' buttons and colours.
@@ -350,7 +393,7 @@ pub(crate) const BUTTONS: &str = buttons!();
 /// A card's whole shared style: the frame, the base (body, headings,
 /// `.who`, `.note`, rows, `.item` rows, `details`, `#result`, `.exp`,
 /// dark colours) and the buttons.
-pub(crate) const STYLE: &str = concat!(frame!(), base!(), buttons!());
+pub(crate) const LEGACY_STYLE: &str = concat!(frame!(), base!(), buttons!());
 
 /// What every card's script starts with: one way to ask the gateway,
 /// a line for what happened, and the frame's height. The card tells the
@@ -377,7 +420,7 @@ pub(super) fn page(title: &str, style: &str, body: &str, script: &str) -> Respon
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>{title}</title><style>{STYLE}{style}</style>\
+<title>{title}</title><style>{LEGACY_STYLE}{style}</style>\
 <div id=card><div id=body>{body}</div><p id=result></p></div><script nonce={nonce}>{BASE_JS}\n{script}</script>"
     );
     (super::my_schedules::headers(&nonce, true), Html(html)).into_response()
@@ -421,5 +464,81 @@ mod tests {
             address("https://sesh.example", CardKind::Note, "g1?added=1", ""),
             "https://sesh.example/note/g1?added=1"
         );
+    }
+
+    #[test]
+    fn the_style_reads_open_webuis_theme_and_stays_small() {
+        // specs/035 FR-013..FR-015, research.md R6-R8.
+        for v in THEME_VARS {
+            assert!(STYLE.contains(v), "{v} is not declared");
+        }
+        for v in ["--app-bg", "--app-fg", "--app-font-family"] {
+            assert!(STYLE.contains(&format!("var({v}")), "{v} is not read");
+        }
+        // A step the style reads falls back to Open WebUI's own grey.
+        for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
+            let read = format!("var({v},");
+            if STYLE.contains(&read) {
+                assert_eq!(STYLE.matches(&read).count(), 1, "{v}");
+            } else {
+                assert!(
+                    !STYLE.contains(&format!("var({v})")),
+                    "{v} without its fallback"
+                );
+            }
+        }
+        // Every step of the scale is mixed from a two-colour theme, light
+        // and dark, as Open WebUI mixes it.
+        for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
+            assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
+        }
+        assert!(STYLE.len() < 6 * 1024, "{} bytes", STYLE.len());
+        assert!(STYLE.contains("color-scheme:light dark"));
+        assert!(STYLE.contains("html,body{background:var(--bg)"));
+        assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
+        // Open WebUI's sizes: buttons 28 pixels, small ones 24, and the
+        // memory card's 36 (specs/031 SC-005).
+        assert!(STYLE.contains("button{display:inline-flex") && STYLE.contains("min-height:28px"));
+        assert!(STYLE.contains("button.sm{min-height:24px"));
+        assert!(STYLE.contains("#card.touch button{min-height:36px}"));
+        // Usable at 358 pixels: nothing wider than the frame, rows wrap.
+        assert!(STYLE.contains("#card{box-sizing:border-box;max-width:100%"));
+        assert!(STYLE.contains("overflow-wrap:anywhere"));
+        // Every class the renderer writes has a rule.
+        for c in [
+            ".who",
+            ".note",
+            ".warn",
+            ".quote",
+            ".value",
+            "dl.fields",
+            ".item",
+            ".main",
+            ".acts",
+            ".more",
+            ".steps",
+            ".row",
+            ".exp",
+            ".form",
+            "label.field",
+            "label.check",
+            "pre.code",
+            ".live",
+            "#result",
+            ".mk",
+            "mark.na",
+            "button.alt",
+            "button.danger",
+            "button.go",
+            "button.keep",
+            ".ask",
+            "h2",
+        ] {
+            assert!(STYLE.contains(c), "{c}");
+        }
+        // Nothing it loads: no address, no import.
+        for no in ["url(", "@import", "http"] {
+            assert!(!STYLE.contains(no), "{no}");
+        }
     }
 }
