@@ -2,11 +2,13 @@
 //! running Open WebUI has every pinned way out off, no tool server or
 //! machine connection, no Tools, sesh's model entries without built-in
 //! tools, skill sharing off, and the content-security policy `sesh up`
-//! set. It reads what Open WebUI reports, through `webui.rs`, and fails on
-//! anything it can't read.
+//! set, and the theme cards rely on (specs/035). It reads what Open WebUI
+//! reports, through `webui.rs`, and fails on anything it can't read.
 
 use super::*;
-use crate::webui::{CHAT_KEY_SETTINGS, KeySource, PINS, Source};
+use crate::webui::{
+    CHAT_KEY_SETTINGS, COLOUR_SCHEME_RULE, CUSTOM_CSS, KeySource, PINS, Source, THEME_VARS,
+};
 
 const ID: &str = "webui-features";
 
@@ -43,7 +45,7 @@ pub(super) fn webui_check(
         Check::pass(
             ID,
             format!(
-                "{} settings pinned off, no tool servers, machines or Tools, built-in tools off on {} model entries, the content-security policy set",
+                "{} settings pinned off, no tool servers, machines or Tools, built-in tools off on {} model entries, the content-security policy set, the theme variables cards rely on and custom.css's colour-scheme rule in place",
                 PINS.len(),
                 models.len()
             ),
@@ -148,6 +150,40 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
                 .into(),
         ),
     }
+    out.extend(theme_problems(&s.theme));
+    out
+}
+
+/// specs/035 FR-011, FR-016: Open WebUI still uses every theme variable
+/// the cards rely on, and serves the operator's `custom.css` with the
+/// rule that gives the cards its light or dark setting.
+fn theme_problems(t: &crate::webui::Theme) -> Vec<String> {
+    let mut out = vec![];
+    match &t.sheets {
+        Some(css) => {
+            let missing: Vec<&str> = THEME_VARS
+                .iter()
+                .copied()
+                .filter(|v| !crate::webui::mentions(css, v))
+                .collect();
+            if !missing.is_empty() {
+                out.push(format!(
+                    "Open WebUI's stylesheets don't use {} (an upgrade renamed its theme variables; cards rely on them, webui/switches.txt)",
+                    missing.join(", ")
+                ));
+            }
+        }
+        None => out.push("can't read Open WebUI's stylesheets (an Open WebUI upgrade?)".into()),
+    }
+    match &t.custom_css {
+        Some(css) if crate::webui::holds_colour_scheme_rule(css) => {}
+        Some(_) => out.push(format!(
+            "Open WebUI's {CUSTOM_CSS} lacks the rule \"{COLOUR_SCHEME_RULE}\" (cards won't follow its light or dark setting; restore it in custom.css in the data directory)"
+        )),
+        None => out.push(format!(
+            "Open WebUI doesn't serve {CUSTOM_CSS} (run `sesh up`)"
+        )),
+    }
     out
 }
 
@@ -209,7 +245,52 @@ pub(crate) mod tests {
                 ("ana-bot".into(), Some(crate::webui::entry_meta())),
             ],
             policy: Some(POLICY.into()),
+            theme: crate::webui::Theme {
+                sheets: Some(crate::webui::tests::theme_sheet()),
+                custom_css: Some(COLOUR_SCHEME_RULE.into()),
+            },
         }
+    }
+
+    #[test]
+    fn a_missing_theme_variable_or_colour_scheme_rule_fails_by_name() {
+        // specs/035 FR-016: an upgrade that drops a variable.
+        let mut s = pinned();
+        s.theme.sheets = Some(
+            crate::webui::tests::theme_sheet()
+                .replace("--app-base-850,", "--app-base-855,")
+                .replace("--app-fg,", "--app-foreground,"),
+        );
+        let got = problems(&s, POLICY);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].starts_with("Open WebUI's stylesheets don't use --app-base-850, --app-fg ("),
+            "{got:?}"
+        );
+        let mut s = pinned();
+        s.theme.sheets = None;
+        assert_eq!(
+            problems(&s, POLICY),
+            vec!["can't read Open WebUI's stylesheets (an Open WebUI upgrade?)"]
+        );
+        // FR-011: the rule gone, commented out, or the file not served.
+        for css in [
+            "",
+            "/* html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light} */",
+            ":root{--app-bg:#123}",
+        ] {
+            let mut s = pinned();
+            s.theme.custom_css = Some(css.into());
+            let got = problems(&s, POLICY);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(got[0].contains("lacks the rule"), "{got:?}");
+        }
+        let mut s = pinned();
+        s.theme.custom_css = None;
+        assert_eq!(
+            problems(&s, POLICY),
+            vec!["Open WebUI doesn't serve /static/custom.css (run `sesh up`)"]
+        );
     }
 
     #[test]
@@ -339,6 +420,7 @@ pub(crate) mod tests {
             ("GET", p) if p.starts_with("/api/v1/models/model?id=") => {
                 (200, json!({"meta": crate::webui::entry_meta()}))
             }
+            ("GET", p) => (200, crate::webui::tests::themed(p)?),
             _ => return None,
         })
     }

@@ -40,3 +40,26 @@ ENABLE_API_KEYS                                      set
 USER_PERMISSIONS_FEATURES_API_KEYS                   set
 ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS                set
 API_KEYS_ALLOWED_ENDPOINTS                           set
+#
+# Not switches either, but re-checked with them: the theme variables
+# sesh's cards rely on (webui::THEME_VARS, specs/035 FR-016), from Open
+# WebUI's tailwind.css. Check that each is still read by its colour scale
+# or font with the same meaning; `sesh doctor`'s webui-features fails if
+# Open WebUI's stylesheets no longer name one.
+--app-base-0                                         theme
+--app-base-50                                        theme
+--app-base-100                                       theme
+--app-base-200                                       theme
+--app-base-300                                       theme
+--app-base-400                                       theme
+--app-base-500                                       theme
+--app-base-600                                       theme
+--app-base-700                                       theme
+--app-base-800                                       theme
+--app-base-850                                       theme
+--app-base-900                                       theme
+--app-base-950                                       theme
+--app-base-1000                                      theme
+--app-bg                                             theme
+--app-fg                                             theme
+--app-font-family                                    theme
