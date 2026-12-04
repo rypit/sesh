@@ -84,7 +84,7 @@ pub async fn task_login_card(gw: &Gateway, owner: &str, task: &str) -> Option<St
 /// chats, `GET /frame/{grant}`: the card's shell. It holds nothing: its
 /// script asks with the secret in the frame's own address.
 pub(super) async fn schedules_card_page(Path(_grant): Path<String>) -> Response {
-    super::card::shell("Schedules and tasks", STYLE, JS)
+    super::card::legacy_shell("Schedules and tasks", STYLE, JS)
 }
 
 /// The card's own rules, after the shared ones: its control rows, the

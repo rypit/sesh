@@ -410,13 +410,13 @@ new ResizeObserver(tell).observe(document.body);"#;
 /// It holds nothing of the request: its script asks with the secret in
 /// the frame's own address. No cookie, no stored state. `style` is the
 /// card's own rules, after the shared ones.
-pub(super) fn shell(title: &str, style: &str, script: &str) -> Response {
-    page(title, style, "Loading…", script)
+pub(super) fn legacy_shell(title: &str, style: &str, script: &str) -> Response {
+    legacy_page(title, style, "Loading…", script)
 }
 
 /// A card with `body` (the gateway's own HTML, escaped where it must
 /// be) in `#body`, then `#result`, and `BASE_JS` before `script`.
-pub(super) fn page(title: &str, style: &str, body: &str, script: &str) -> Response {
+pub(super) fn legacy_page(title: &str, style: &str, body: &str, script: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -426,9 +426,151 @@ pub(super) fn page(title: &str, style: &str, body: &str, script: &str) -> Respon
     (super::my_schedules::headers(&nonce, true), Html(html)).into_response()
 }
 
+/// The one script of a card on the model (contracts/card-page.md): it
+/// loads `/state` with the fragment's secret, draws, acts, collects,
+/// asks twice for a thing that can't be undone, replaces the frame with
+/// another card, polls, shows `<time>` in the person's locale, keeps
+/// `details[data-k]` open across redraws and tells the chat its height.
+/// Cards carry no script of their own (spec FR-008).
+#[allow(dead_code)]
+pub(crate) const CARD_JS: &str = include_str!("card.js");
+
+/// A card's shell (contracts/card-page.md): the shared style, the card
+/// with its label and "Loading…" drawn by the renderer, and `CARD_JS`
+/// with this answer's nonce, its only script. It holds nothing of the
+/// request: the script asks with the secret in the frame's own address.
+/// `kind` decides the policy: only the live view shows images (`blob:`).
+#[allow(dead_code)]
+pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let label = label.into();
+    let card =
+        render::card(&Card::new(label.clone()).with(Block::Note(words::Line::from("Loading…"))));
+    let html = format!(
+        "<!doctype html><html lang=en><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
+{card}<script nonce={nonce}>{CARD_JS}</script>",
+        label.html()
+    );
+    let images = if kind == CardKind::Live {
+        " img-src blob:;"
+    } else {
+        ""
+    };
+    let policy = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; \
+connect-src 'self';{images} base-uri 'none'; form-action 'none'"
+    );
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, policy),
+            (
+                axum::http::header::REFERRER_POLICY,
+                "no-referrer".to_string(),
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn shell(kind: CardKind) -> (String, String) {
+        let r = page(kind, "Memory");
+        let csp = r.headers()[axum::http::header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_string();
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (csp, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn the_shell_carries_one_script_the_nonced_card_script() {
+        let (csp, html) = shell(CardKind::Memory).await;
+        let nonce = csp
+            .split("'nonce-")
+            .nth(1)
+            .and_then(|s| s.split('\'').next())
+            .unwrap();
+        assert_eq!(nonce.len(), 32, "{csp}");
+        assert_eq!(html.matches("<script").count(), 1, "{html}");
+        assert!(html.contains(&format!("<script nonce={nonce}>{CARD_JS}</script>")));
+        assert!(html.contains("<meta name=color-scheme content=\"light dark\">"));
+        assert!(html.contains(&format!("<style>{STYLE}</style>")));
+        assert!(html.contains(
+            "<div id=card><p class=who>Memory</p><p class=note>Loading…</p>\
+<p id=result role=status></p></div>"
+        ));
+        assert!(!html.to_ascii_lowercase().contains("<a "));
+        assert!(
+            !csp.contains("unsafe-eval") && !csp.contains("img-src"),
+            "{csp}"
+        );
+        for d in [
+            "default-src 'none'",
+            "connect-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ] {
+            assert!(csp.contains(d), "{csp}");
+        }
+        // Who may frame it is said in one place only (pages::who_may_frame).
+        assert!(!csp.contains("frame-ancestors"));
+        // Two shells never share a nonce.
+        let (other, _) = shell(CardKind::Memory).await;
+        assert_ne!(csp, other);
+        // Only the live view shows images, from its own stream.
+        let (live, _) = shell(CardKind::Live).await;
+        assert!(live.contains("img-src blob:;"), "{live}");
+    }
+
+    #[test]
+    fn the_card_script_reads_the_contracts_attributes_and_nothing_from_the_chat() {
+        for a in [
+            "data-act",
+            "dataset.act",
+            "dataset.id",
+            "dataset.collect",
+            "data-danger",
+            "dataset.ask",
+            "dataset.go",
+            "dataset.keep",
+            "data-replace",
+            "dataset.poll",
+            "dataset.at",
+            "dataset.style",
+            "details[data-k]",
+            "iframe:height",
+            "/state",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        // It listens to no message, writes no text as markup but the
+        // gateway's own card, and loads nothing.
+        for no in [
+            "\"message\"",
+            "'message'",
+            "innerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "Function(",
+            "import(",
+            "createElement(\"script",
+            "localStorage",
+            "cookie",
+        ] {
+            assert!(!CARD_JS.contains(no), "{no}");
+        }
+        assert_eq!(CARD_JS.matches("outerHTML").count(), 1);
+        assert_eq!(CARD_JS.matches("postMessage").count(), 1);
+    }
 
     #[test]
     fn every_kind_of_card_is_framed_at_its_prefixes_and_addressed_one_way() {

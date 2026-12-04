@@ -116,7 +116,7 @@ code{display:block;font:13px ui-monospace,monospace;background:#8882;border-radi
 
 /// A credential card: the shared shell with the fields' rules.
 fn shell(title: &str, script: &str) -> Response {
-    super::card::shell(title, FORM_STYLE, script)
+    super::card::legacy_shell(title, FORM_STYLE, script)
 }
 
 /// `GET /credential-card/{id}`: a login card.

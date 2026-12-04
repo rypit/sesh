@@ -143,7 +143,7 @@ pub(super) async fn memories_note(
         .filter(|b: &String| !b.trim().is_empty())
         .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
     let text = note_text(&name, n("added"), n("updated"), n("forgotten"));
-    super::card::page(
+    super::card::legacy_page(
         "Memory",
         NOTE_STYLE,
         &format!(
