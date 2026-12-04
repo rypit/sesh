@@ -12,20 +12,6 @@ pub struct Scope {
     pub topic: String,
 }
 
-impl Scope {
-    /// Where the owner's Google refresh token lives in the secret store.
-    pub fn google_grant_key(&self) -> String {
-        grant_key(&self.owner)
-    }
-}
-
-pub fn grant_key(owner: &str) -> String {
-    format!(
-        "USER_{}__GOOGLE__REFRESH_TOKEN",
-        owner.to_ascii_uppercase().replace('-', "_")
-    )
-}
-
 /// The agent's scope, or why it has none: its owner was removed, or it
 /// never had one (an agent from before specs/016). Every scope is one
 /// user's; nothing is shared (constitution IV).
@@ -50,7 +36,7 @@ mod tests {
         Agent {
             name: "a".into(),
             token_sha256: "0".repeat(64),
-            connectors: vec!["mail".into()],
+            connectors: vec!["docs".into()],
             runtime: None,
             owner: owner.into(),
             display_name: None,
@@ -75,7 +61,6 @@ mod tests {
         });
         let s = scope(&gw, &agent("ana")).unwrap();
         assert_eq!(s.topic, "ana-topic");
-        assert_eq!(s.google_grant_key(), "USER_ANA__GOOGLE__REFRESH_TOKEN");
         for gone in ["ben", "household", ""] {
             assert_eq!(
                 scope(&gw, &agent(gone)).unwrap_err(),
@@ -83,6 +68,5 @@ mod tests {
                 "no scope for {gone:?}: sesh has no Household"
             );
         }
-        assert_eq!(grant_key("ben-2"), "USER_BEN_2__GOOGLE__REFRESH_TOKEN");
     }
 }

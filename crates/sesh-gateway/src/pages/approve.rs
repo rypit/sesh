@@ -905,15 +905,15 @@ mod tests {
     #[test]
     fn the_person_sees_the_display_name_with_the_id() {
         // specs/024 FR-003, US4 scenario 5.
-        let mut r = approvals::Request::pending("r1".into(), "ana-main", "mail", "send", 0);
-        r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send an email.");
+        let mut r = approvals::Request::pending("r1".into(), "ana-main", "feeds", "add", 0);
+        r.shown_text = approvals::shown_text("ana-main", "feeds", "add", "Follow a feed.");
         assert_eq!(
             heading(&r, Some("sesh")),
-            "sesh (ana-main) wants to run mail.send: Send an email."
+            "sesh (ana-main) wants to run feeds.add: Follow a feed."
         );
         assert_eq!(
             heading(&r, Some("max")),
-            "max (ana-main) wants to run mail.send: Send an email."
+            "max (ana-main) wants to run feeds.add: Follow a feed."
         );
         // An agent that is gone, or a request stored in other words, is
         // shown as stored.
@@ -921,7 +921,7 @@ mod tests {
         r.shown_text = "Agent ana-mainframe wants to run x.y: z".into();
         assert_eq!(heading(&r, Some("sesh")), r.shown_text);
         // The name is the operator's text, and still escaped on the page.
-        r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send.");
+        r.shown_text = approvals::shown_text("ana-main", "feeds", "add", "Follow.");
         let page = super::super::card::render::card(&approval_card(&r, Some("<b>max"), 0));
         assert!(
             page.contains("&lt;b&gt;max (ana-main) wants to run"),
@@ -937,15 +937,14 @@ mod tests {
         // agent's text (its description, an argument).
         use super::super::card::icon::Icon;
         for (connector, icon) in [
-            ("mail", Icon::Mail),
-            ("calendar", Icon::CalendarMonth),
             ("browser", Icon::Language),
             ("schedule", Icon::EventRepeat),
             ("feeds", Icon::RssFeed),
             ("docs", Icon::VerifiedUser),
         ] {
             let mut r = approvals::Request::pending("r1".into(), "ana-main", connector, "x", 0);
-            r.shown_text = approvals::shown_text("ana-main", connector, "x", "ico-mail calendar");
+            r.shown_text =
+                approvals::shown_text("ana-main", connector, "x", "ico-rss_feed schedule");
             let c = approval_card(&r, None, 0);
             assert_eq!(c.icon, icon, "{connector}");
             let html = super::super::card::render::card(&c);

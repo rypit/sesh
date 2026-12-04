@@ -612,12 +612,12 @@ fn the_status_line_comes_from_the_gateways_record_alone() {
         )
     );
     // Refused by the person, failed, or repeated: not a change made.
-    let denied = step("mail", "send", "change", "denied", false);
+    let denied = step("docs", "upload", "change", "denied", false);
     let failed = step("feeds", "add", "change", "error", false);
     let again = step("browser", "click", "change", "repeated", false);
     assert_eq!(
         status(&[
-            step("mail", "send", "change", "pending", false),
+            step("docs", "upload", "change", "pending", false),
             denied,
             failed,
             click,
@@ -627,7 +627,7 @@ fn the_status_line_comes_from_the_gateways_record_alone() {
             "Submitted".to_string(),
             vec![
                 "Changes made: browser.click (submitted)".to_string(),
-                "Not made: mail.send (you said no), feeds.add (it failed)".to_string(),
+                "Not made: docs.upload (you said no), feeds.add (it failed)".to_string(),
             ]
         )
     );
@@ -643,7 +643,7 @@ fn a_result_says_finished_only_for_a_task_that_finished() {
     let read = step("search", "web", "read", "ok", false);
     let nothing = vec![
         read.clone(),
-        step("mail", "send", "change", "denied", false),
+        step("docs", "upload", "change", "denied", false),
     ];
     let waits = vec![
         read.clone(),
@@ -655,7 +655,7 @@ fn a_result_says_finished_only_for_a_task_that_finished() {
     ];
     let reads = vec![read.clone()];
     let head = "**Crossings** · background task · ";
-    let no = "Not made: mail.send (you said no)";
+    let no = "Not made: docs.upload (you said no)";
     let wait = "Waiting for you: testgate.act";
     let yes = "Changes made: testgate.act (confirmed)";
     let failed = Some("it failed 2 times in a row");

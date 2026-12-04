@@ -338,8 +338,6 @@ pub enum Page {
     Memories,
     /// The card of a person's stored logins (specs/033).
     Logins,
-    /// The agenda card of a person's calendar (specs/035).
-    Agenda,
 }
 
 impl Page {
@@ -348,7 +346,6 @@ impl Page {
             Page::Schedules => "schedules",
             Page::Memories => "memories",
             Page::Logins => "logins",
-            Page::Agenda => "agenda",
         }
     }
 }

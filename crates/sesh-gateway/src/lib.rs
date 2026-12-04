@@ -16,7 +16,6 @@ pub mod connectors;
 pub mod db;
 pub mod executor;
 pub mod files;
-pub mod google;
 pub mod index;
 pub mod limits;
 pub mod listen;
@@ -164,7 +163,6 @@ pub struct Gateway {
     /// The secret Open WebUI signs its user header with (specs/010 R2);
     /// empty refuses every chat.
     pub webui_jwt_secret: String,
-    pub google: google::Google,
     pub refs: std::sync::Arc<refs::Refs>,
     /// The browser (specs/010): sessions, egress refusals, live grants.
     pub browser: browser::Hub,
@@ -214,8 +212,6 @@ pub struct Gateway {
     /// The operator's stylesheet, mounted read-only, served to cards at
     /// `/theme.css` (specs/035; `sesh_core::THEME_MOUNT` in the stack).
     pub theme_file: std::path::PathBuf,
-    /// What the agenda and draft cards keep beside their grants (specs/035).
-    pub card_grants: pages::CardGrants,
 }
 
 impl Gateway {

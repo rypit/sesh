@@ -3,26 +3,12 @@
 
 use super::*;
 
-/// Credentials the operator may fill: each connector's, plus the Google
-/// OAuth client's (specs/005 research.md R3). The Google ones are listed
-/// only once an agent uses a Google connector, unless `all`.
-pub(super) fn declared_credentials(gw: &Gateway, all: bool) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = gw
-        .connectors
+/// Credentials the operator may fill: each connector's.
+pub(super) fn declared_credentials(gw: &Gateway) -> Vec<(String, String)> {
+    gw.connectors
         .iter()
         .flat_map(|c| c.credentials.iter().map(|n| (c.name.clone(), n.clone())))
-        .collect();
-    let uses_google = gw.agents.all().iter().any(|a| {
-        a.connectors
-            .iter()
-            .any(|c| ["mail", "calendar", "contacts"].contains(&c.as_str()))
-    });
-    if all || uses_google {
-        for n in ["CLIENT_ID", "CLIENT_SECRET"] {
-            out.push(("google".into(), n.into()));
-        }
-    }
-    out
+        .collect()
 }
 
 /// `sesh browser login <owner> <site>` (specs/010 R7): a one-time form for
@@ -101,7 +87,7 @@ pub(super) async fn admin_form(
     }
     let connector = b["connector"].as_str().unwrap_or("");
     let name = b["name"].as_str().unwrap_or("");
-    let declared = declared_credentials(&gw, true)
+    let declared = declared_credentials(&gw)
         .iter()
         .any(|(c, n)| c == connector && n == name);
     if !declared {
@@ -146,7 +132,7 @@ pub(super) async fn admin_credentials(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let mut out = vec![];
-    for (c, n) in declared_credentials(&gw, false) {
+    for (c, n) in declared_credentials(&gw) {
         let state = match gw.secrets.get(&sesh_core::credential_key(&c, &n)).await {
             Ok(Some(_)) => "set",
             Ok(None) => "missing",

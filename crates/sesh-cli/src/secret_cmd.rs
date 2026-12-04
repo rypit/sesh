@@ -524,7 +524,7 @@ const STORE_SETUP_KEYS: [&str; 10] = [
 pub fn reset_store(ctx: &Ctx, yes: bool) -> Result<Vec<String>> {
     if !yes {
         return Err(refuse(
-            "this deletes every credential stored in sesh's secret store (mail, calendar, site logins, connector keys); they must be connected again. Run with --yes.",
+            "this deletes every credential stored in sesh's secret store (site logins, connector keys); they must be connected again. Run with --yes.",
         ));
     }
     let dir = ctx.dir;
@@ -551,7 +551,7 @@ pub fn reset_store(ctx: &Ctx, yes: bool) -> Result<Vec<String>> {
     s.save(dir)?;
     report.extend(crate::up::run(dir, ctx.compose, ctx.http)?);
     report.push(
-        "connect again what was stored: `sesh google connect <user>`, `sesh browser login <owner> <site>`, `sesh credential request <connector> <NAME>`"
+        "connect again what was stored: `sesh browser login <owner> <site>`, `sesh credential request <connector> <NAME>`"
             .into(),
     );
     Ok(report)

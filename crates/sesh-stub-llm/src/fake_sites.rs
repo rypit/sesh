@@ -200,7 +200,7 @@ impl Fake {
                 "application/pdf",
                 "statement-november.pdf",
                 // A real PDF, so Paperless can file it (FR-018).
-                crate::fake_google::pdf("Fake Bank statement for Ana, November: 412 kroner"),
+                crate::fake_pdf::pdf("Fake Bank statement for Ana, November: 412 kroner"),
             ),
             ("fake-bank.test", "GET", "/setup.exe") => {
                 file("application/x-msdownload", "setup.exe", b"MZ fake".to_vec())

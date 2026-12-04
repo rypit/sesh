@@ -76,8 +76,6 @@ fn line(r: &Value) -> String {
 
 /// The scope fields a rule can name, from the command line.
 pub struct ScopeArgs<'a> {
-    pub recipient: &'a [String],
-    pub guest: &'a [String],
     pub site: &'a [String],
     pub note: &'a [String],
 }
@@ -85,12 +83,7 @@ pub struct ScopeArgs<'a> {
 impl ScopeArgs<'_> {
     fn to_json(&self) -> Value {
         let mut m = Map::new();
-        for (k, v) in [
-            ("recipient", self.recipient),
-            ("guest", self.guest),
-            ("site", self.site),
-            ("note", self.note),
-        ] {
+        for (k, v) in [("site", self.site), ("note", self.note)] {
             if !v.is_empty() {
                 m.insert(k.into(), json!(v));
             }
@@ -171,28 +164,26 @@ mod tests {
         let http = FakeHttp::new(|_, url, body| {
             if url.ends_with("/policy") {
                 let b = body.unwrap();
-                assert_eq!(b["scope"], json!({"recipient": ["@gmail.com", "a@b.org"]}));
+                assert_eq!(b["scope"], json!({"site": ["*.example.org", "a.org"]}));
                 assert_eq!(b["effect"], "allow");
                 assert!(b["expires_at"].as_u64().is_some());
                 return (
                     200,
                     json!({"rule": {"id": "r1", "owner": "ana", "agent": null,
-                    "action": "mail.send", "scope": b["scope"], "effect": "allow", "state": "active"}}),
+                    "action": "feeds.add", "scope": b["scope"], "effect": "allow", "state": "active"}}),
                 );
             }
             (400, json!({"message": "no rule r9"}))
         });
         let scope = ScopeArgs {
-            recipient: &["@gmail.com".into(), "a@b.org".into()],
-            guest: &[],
-            site: &[],
+            site: &["*.example.org".into(), "a.org".into()],
             note: &[],
         };
         let out = make(
             &d,
             &http,
             "allow",
-            "mail.send",
+            "feeds.add",
             "ana",
             None,
             &scope,
@@ -200,7 +191,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            out.contains("r1  ana  all agents  mail.send  recipient=@gmail.com,a@b.org  allow"),
+            out.contains("r1  ana  all agents  feeds.add  site=*.example.org,a.org  allow"),
             "{out}"
         );
         let e = revoke(&d, &http, "r9").unwrap_err();

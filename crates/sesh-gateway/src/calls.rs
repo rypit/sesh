@@ -752,7 +752,6 @@ pub mod tests {
             secrets: crate::secrets::SecretStore::memory(),
             admin_token: Some("admin-token".into()),
             webui_jwt_secret: String::new(),
-            google: Default::default(),
             refs: Default::default(),
             browser: Default::default(),
             memory: crate::connectors::memory::Store::memory(),
@@ -776,7 +775,6 @@ pub mod tests {
             runs: Default::default(),
             pages: Default::default(),
             theme_file: Default::default(),
-            card_grants: Default::default(),
         }
     }
 

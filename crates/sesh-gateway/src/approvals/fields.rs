@@ -358,32 +358,28 @@ mod tests {
     }
 
     #[test]
-    fn mail_shows_recipients_first_and_the_body_whole() {
+    fn the_key_fields_come_first_and_a_long_text_is_whole() {
         // FR-004: keys are sorted in JSON, but the page leads with the
-        // recipients, then the subject, then the body.
-        let body = "x".repeat(10_000);
-        let args = json!({"body": body, "subject": "Hi", "to": ["a@x.org"], "cc": ["b@x.org"]});
-        let f = shown_fields(&desc("mail", "send"), &[], &[], &args);
-        assert_eq!(labels(&f), ["To", "Cc", "Subject", "Body"]);
+        // gateway's order: a feed's address, then its name.
+        let args = json!({"name": "x", "url": "https://x.org/feed"});
+        let f = shown_fields(&desc("feeds", "add"), &[], &[], &args);
+        assert_eq!(labels(&f), ["Address", "Name"]);
+        assert_eq!(f[0].kind, FieldKind::Address);
+        assert!(f.iter().all(|s| !s.extra));
+        let note = "x".repeat(10_000);
+        let f = shown_fields(&desc("testgate", "act"), &[], &[], &json!({"note": note}));
+        assert_eq!(labels(&f), ["Note"]);
         assert_eq!(
-            f[3].value.as_str().unwrap().len(),
+            f[0].value.as_str().unwrap().len(),
             10_000,
             "FR-003: nothing cut"
         );
-        assert_eq!(f[0].kind, FieldKind::Addresses);
-        assert_eq!(f[3].kind, FieldKind::Text);
-        assert!(f.iter().all(|s| !s.extra));
+        assert_eq!(f[0].kind, FieldKind::Text);
     }
 
     #[test]
     fn every_gated_method_leads_with_its_key_fields() {
         let cases: &[(&str, &str, Value, &[&str])] = &[
-            (
-                "calendar",
-                "create",
-                json!({"title": "T", "start": "2026-12-01T10:00:00Z", "end": "2026-12-01T11:00:00Z", "location": "Home", "guests": ["a@x.org"]}),
-                &["Title", "Start", "End", "Location", "Guests"],
-            ),
             (
                 "feeds",
                 "add",
@@ -420,12 +416,12 @@ mod tests {
     #[test]
     fn a_missing_optional_field_is_left_out() {
         let f = shown_fields(
-            &desc("mail", "send"),
+            &desc("feeds", "add"),
             &[],
             &[],
-            &json!({"to": ["a@x.org"], "subject": "s", "body": "b"}),
+            &json!({"url": "https://x.org/feed"}),
         );
-        assert_eq!(labels(&f), ["To", "Subject", "Body"]);
+        assert_eq!(labels(&f), ["Address"]);
     }
 
     #[test]
@@ -464,10 +460,10 @@ mod tests {
     #[test]
     fn stored_fields_round_trip_and_junk_is_skipped() {
         let f = shown_fields(
-            &desc("mail", "send"),
+            &desc("feeds", "add"),
             &[],
             &[],
-            &json!({"to": ["a@x.org"], "subject": "s", "body": "b"}),
+            &json!({"url": "https://x.org/feed", "name": "x"}),
         );
         assert_eq!(from_json(&to_json(&f)), f);
         assert!(from_json(&json!([["x"], 3, ["l", 1, "text", "no"]])).is_empty());

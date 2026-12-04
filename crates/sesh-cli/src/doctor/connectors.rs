@@ -236,44 +236,6 @@ pub(super) fn credentials_check(secrets: &Secrets, http: &dyn Http) -> Check {
     }
 }
 
-/// specs/005 contracts/cli.md: each owner's Google connection. Missing is
-/// fine (not everyone uses Google); revoked needs a new consent.
-pub(super) fn google_check(secrets: &Secrets, http: &dyn Http) -> Check {
-    let body = match admin_status("google", secrets, http, "/google/status") {
-        Ok(b) => b,
-        Err(c) => return c,
-    };
-    let all: Vec<(String, String)> = body
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| {
-            (
-                c["owner"].as_str().unwrap_or("?").to_string(),
-                c["state"].as_str().unwrap_or("?").to_string(),
-            )
-        })
-        .collect();
-    let with = |state: &str| -> Vec<&str> {
-        all.iter()
-            .filter(|(_, s)| s == state)
-            .map(|(o, _)| o.as_str())
-            .collect()
-    };
-    let (revoked, connected) = (with("revoked"), with("connected"));
-    if !revoked.is_empty() {
-        Check::warn(
-            "google",
-            format!("Google access was revoked for: {}", revoked.join(", ")),
-            "sesh google connect <user>",
-        )
-    } else if connected.is_empty() {
-        Check::pass("google", "no one has connected Google")
-    } else {
-        Check::pass("google", format!("connected: {}", connected.join(", ")))
-    }
-}
-
 /// The gateway reaches Paperless (specs/005); not a safety component.
 pub(super) fn paperless_check(secrets: &Secrets, http: &dyn Http) -> Check {
     match admin_status("paperless", secrets, http, "/paperless") {

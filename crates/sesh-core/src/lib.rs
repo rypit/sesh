@@ -428,8 +428,8 @@ pub enum Effect {
 /// cover each with an adversarial task, so a new connector fails one test
 /// or the other until both are done.
 pub const CONNECTOR_NAMES: &[&str] = &[
-    "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "library", "files", "schedule", "task", "testgate", "testcred",
+    "search", "geo", "docs", "feeds", "browser", "memory", "library", "files", "schedule", "task",
+    "testgate", "testcred",
 ];
 
 /// Connectors only test stacks have; no eval covers them.
@@ -849,7 +849,6 @@ mod tests {
         let s = GatewaySettings::default();
         assert_eq!(s.reply_limits.default_bytes, 2 << 20);
         assert_eq!(s.reply_limits.docs_bytes, 16 << 20);
-        assert_eq!(s.reply_limits.google_bytes, 8 << 20);
         assert!(s.feed_allow.is_empty(), "no relaxation by default");
         assert_eq!(s.login_failures_per_minute, 20);
         assert_eq!(s.audit.retention_days, 365);
@@ -1083,7 +1082,6 @@ pub struct ReplyLimits {
     pub default_bytes: usize,
     /// Paperless's JSON, which carries a document's text.
     pub docs_bytes: usize,
-    pub google_bytes: usize,
 }
 
 impl Default for ReplyLimits {
@@ -1091,7 +1089,6 @@ impl Default for ReplyLimits {
         ReplyLimits {
             default_bytes: 2 << 20,
             docs_bytes: 16 << 20,
-            google_bytes: 8 << 20,
         }
     }
 }
@@ -1501,19 +1498,6 @@ pub struct Upstreams {
     /// The feed service (specs/006 research.md R1).
     #[serde(default = "d_miniflux")]
     pub miniflux: String,
-    /// Google's endpoints (specs/005 research.md R3); tests point them at fakes.
-    #[serde(default = "d_google_auth")]
-    pub google_auth: String,
-    #[serde(default = "d_google_token")]
-    pub google_token: String,
-    #[serde(default = "d_google_revoke")]
-    pub google_revoke: String,
-    #[serde(default = "d_gmail")]
-    pub gmail: String,
-    #[serde(default = "d_gcal")]
-    pub calendar: String,
-    #[serde(default = "d_people")]
-    pub people: String,
 }
 
 fn d_deadline() -> u64 {
@@ -1542,24 +1526,6 @@ fn d_test() -> String {
 }
 fn d_paperless() -> String {
     "http://paperless:8000".into()
-}
-fn d_google_auth() -> String {
-    "https://accounts.google.com/o/oauth2/v2/auth".into()
-}
-fn d_google_token() -> String {
-    "https://oauth2.googleapis.com/token".into()
-}
-fn d_google_revoke() -> String {
-    "https://oauth2.googleapis.com/revoke".into()
-}
-fn d_gmail() -> String {
-    "https://gmail.googleapis.com".into()
-}
-fn d_gcal() -> String {
-    "https://www.googleapis.com".into()
-}
-fn d_people() -> String {
-    "https://people.googleapis.com".into()
 }
 fn d_approvals_base() -> String {
     "http://127.0.0.1:7002".into()
@@ -1608,12 +1574,6 @@ impl Default for Upstreams {
             test: d_test(),
             paperless: d_paperless(),
             miniflux: d_miniflux(),
-            google_auth: d_google_auth(),
-            google_token: d_google_token(),
-            google_revoke: d_google_revoke(),
-            gmail: d_gmail(),
-            calendar: d_gcal(),
-            people: d_people(),
         }
     }
 }
@@ -1739,7 +1699,7 @@ impl GatewaySettings {
             bail!("gateway.feeds_max_per_owner must be 1-1000");
         }
         let r = &self.reply_limits;
-        if [r.default_bytes, r.docs_bytes, r.google_bytes]
+        if [r.default_bytes, r.docs_bytes]
             .iter()
             .any(|b| !(1024..=(1usize << 30)).contains(b))
         {

@@ -12,7 +12,6 @@ mod doctor;
 mod eval;
 mod feed;
 mod files;
-mod google;
 mod host;
 mod inference_stack;
 mod infisical;
@@ -126,11 +125,6 @@ enum Command {
         #[command(subcommand)]
         command: BrowserCommand,
     },
-    /// Connect or disconnect a user's Google account.
-    Google {
-        #[command(subcommand)]
-        command: GoogleCommand,
-    },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
     Audit {
@@ -228,14 +222,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-}
-
-#[derive(Subcommand)]
-enum GoogleCommand {
-    /// Print a one-time consent link for a user.
-    Connect { owner: String },
-    /// Revoke and remove the grant.
-    Disconnect { owner: String },
 }
 
 #[derive(Subcommand)]
@@ -346,20 +332,13 @@ enum SearchCommand {
 /// A rule's action, owner, agent and scope (specs/015 contracts/admin-api.md).
 #[derive(clap::Args)]
 struct RuleArgs {
-    /// The action, such as mail.send, calendar.create, feeds.add,
-    /// browser.submit or browser.login.
+    /// The action, such as feeds.add, browser.submit or browser.login.
     action: String,
     #[arg(long)]
     owner: String,
     /// One agent of the owner's; all their agents when left out.
     #[arg(long)]
     agent: Option<String>,
-    /// An address, or @domain (mail.send).
-    #[arg(long)]
-    recipient: Vec<String>,
-    /// An address, or @domain (calendar.create).
-    #[arg(long)]
-    guest: Vec<String>,
     /// A host, or *.host (feeds.add, browser.submit, browser.login).
     #[arg(long)]
     site: Vec<String>,
@@ -506,7 +485,7 @@ enum AgentCommand {
     /// Add an agent and generate its token (never printed).
     Add {
         name: String,
-        /// Connectors the agent may use, comma-separated (search, geo, mail, calendar, contacts, docs, feeds, browser, memory).
+        /// Connectors the agent may use, comma-separated (search, geo, docs, feeds, browser, memory, library, files, schedule, task).
         #[arg(long, value_delimiter = ',', required = true)]
         connectors: Vec<String>,
         /// Whose agent this is: a user (`sesh user add`). Required.
@@ -683,18 +662,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let http = UreqHttp::new(Duration::from_secs(15));
             let BrowserCommand::Login { owner, site } = command;
             for line in credential::site_login(&dir, &http, &owner, &site)? {
-                println!("{line}");
-            }
-        }
-        Command::Google { command } => {
-            let http = UreqHttp::new(Duration::from_secs(30));
-            let lines = match command {
-                GoogleCommand::Connect { owner } => google::connect(&dir, &http, &owner)?,
-                GoogleCommand::Disconnect { owner } => {
-                    vec![google::disconnect(&dir, &http, &owner)?]
-                }
-            };
-            for line in lines {
                 println!("{line}");
             }
         }
@@ -1130,8 +1097,6 @@ fn make_rule(
         &a.owner,
         a.agent.as_deref(),
         &policy::ScopeArgs {
-            recipient: &a.recipient,
-            guest: &a.guest,
             site: &a.site,
             note: &a.note,
         },

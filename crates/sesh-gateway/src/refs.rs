@@ -1,6 +1,6 @@
 //! File references (specs/005 research.md R5, specs/010 research.md R9):
-//! opaque ids the gateway issues to one agent for one file (a mail
-//! attachment, a stored document or a browser download), so a script can
+//! opaque ids the gateway issues to one agent for one file (a stored
+//! document, a browser download or one of the owner's files), so a script can
 //! file or upload it without the bytes ever entering model context.
 
 use sesh_core::util::Locked;
@@ -11,11 +11,6 @@ use std::time::{Duration, Instant};
 /// Where a referenced file's bytes come from.
 #[derive(Clone, PartialEq)]
 pub enum Source {
-    /// A Gmail attachment, fetched from Google when used.
-    Gmail {
-        message_id: String,
-        attachment_id: String,
-    },
     /// One of the owner's Paperless documents, fetched when used.
     Document { id: u64 },
     /// A browser download, held by the gateway.
@@ -28,7 +23,6 @@ pub enum Source {
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Source::Gmail { message_id, .. } => write!(f, "Gmail({message_id})"),
             Source::Document { id } => write!(f, "Document({id})"),
             Source::Download { bytes } => write!(f, "Download({} bytes)", bytes.len()),
             Source::File { .. } => write!(f, "File"),
@@ -96,10 +90,7 @@ mod tests {
         Attachment {
             agent: agent.into(),
             owner: "ana".into(),
-            source: Source::Gmail {
-                message_id: "m1".into(),
-                attachment_id: "a1".into(),
-            },
+            source: Source::Document { id: 1 },
             filename: "invoice.pdf".into(),
             mime: "application/pdf".into(),
             size: 10,

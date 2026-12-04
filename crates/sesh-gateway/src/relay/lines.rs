@@ -1,7 +1,6 @@
 //! What the gateway writes into a chat reply with each kind of card
-//! (specs/034 FR-019, FR-020): nothing, except Google's consent link,
-//! which a card can't open (a tab opened from a card is sandboxed,
-//! specs/033 FR-017). The card says what it is; the model, told so
+//! (specs/034 FR-019, FR-020): nothing. The card says what it is; the
+//! model, told so
 //! ([`SHOWN`]), adds at most a short reply. This is the one table, code
 //! and not configuration, so a new kind of card can't quietly add text
 //! to a reply.
@@ -27,22 +26,13 @@ pub enum Card {
     Live,
     /// A card asking for a site login (`/credential-card/`).
     SiteLogin,
-    /// A card asking to connect Google (`/google-card/`).
-    Google,
-    /// The agenda card, from `calendar.show()` (`/agenda-card/`).
-    Agenda,
-    /// The draft card, from `mail.draft` (`/draft-card/`).
-    Draft,
 }
-
-/// What stands in Google's line for the consent link: the gateway's own
-/// address, made from the card's (specs/033 FR-017).
-const LINK: &str = "{link}";
 
 /// The line of each kind of card, after "sesh: ", or none: the card
 /// says it all. Every kind has exactly one row
-/// (`every_kind_of_card_has_one_row`), and only Google's has a line
-/// (`only_googles_card_has_a_line`).
+/// (`every_kind_of_card_has_one_row`), and none has a line
+/// (`no_card_has_a_line`; specs/036: the one that had, Google's consent
+/// link, went with Google).
 pub const LINES: &[(Card, Option<&str>)] = &[
     (Card::Approval, None),
     (Card::MemoryNote, None),
@@ -51,24 +41,12 @@ pub const LINES: &[(Card, Option<&str>)] = &[
     (Card::Schedules, None),
     (Card::Live, None),
     (Card::SiteLogin, None),
-    (Card::Agenda, None),
-    (Card::Draft, None),
-    // An ordinary link: a tab opened from a card is sandboxed, and
-    // Google's page doesn't work in one (specs/033 FR-017).
-    (
-        Card::Google,
-        Some("[Connect Google]({link}) opens Google's own page in a new tab."),
-    ),
 ];
 
 /// What `memory.show()`, `schedule.show()` and `browser.logins()` tell
 /// the agent beside `"shown": true` and the summary of what the card
 /// shows (specs/035 FR-002, contracts/methods.md).
 pub const SHOWN: &str = "The card on your reply shows your owner this; you have it below to answer and act on. Don't describe, list, link to or repeat it: a short reply is enough. Answer anything else they asked.";
-
-/// What `mail.draft` tells the agent when its draft card is on the reply
-/// (specs/035 contracts/methods.md).
-pub const SHOWN_DRAFT: &str = "The card on your reply shows your owner the draft; they can send or discard it there. Don't repeat the draft: a short reply is enough.";
 
 /// The path that tells a card's kind.
 const PATHS: &[(&str, Card)] = &[
@@ -79,9 +57,6 @@ const PATHS: &[(&str, Card)] = &[
     ("/schedules-card/", Card::Schedules),
     ("/live/", Card::Live),
     ("/credential-card/", Card::SiteLogin),
-    ("/google-card/", Card::Google),
-    ("/agenda-card/", Card::Agenda),
-    ("/draft-card/", Card::Draft),
 ];
 
 impl Card {
@@ -95,23 +70,11 @@ impl Card {
     }
 }
 
-/// The text the relay adds to a reply for a card of `kind` at `address`:
-/// the gateway's italic line, set apart, or `None`. Only Google's line
-/// takes anything from the address: the consent link the card is the
-/// face of.
-pub fn line(kind: Card, address: &str) -> Option<String> {
+/// The text the relay adds to a reply for a card of `kind`: the
+/// gateway's italic line, set apart, or `None`. It takes nothing from
+/// the card's address.
+pub fn line(kind: Card) -> Option<String> {
     let words = LINES.iter().find(|(k, _)| *k == kind)?.1?;
-    let words = if words.contains(LINK) {
-        if !address.contains("/google-card/") {
-            return None;
-        }
-        words.replace(
-            LINK,
-            &address.replacen("/google-card/", crate::relay::CONSENT_PATH, 1),
-        )
-    } else {
-        words.to_string()
-    };
     Some(format!("\n\n*sesh: {words}*\n\n"))
 }
 
@@ -119,7 +82,7 @@ pub fn line(kind: Card, address: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Card; 10] = [
+    const ALL: [Card; 7] = [
         Card::Approval,
         Card::MemoryNote,
         Card::MemoryCard,
@@ -127,9 +90,6 @@ mod tests {
         Card::Schedules,
         Card::Live,
         Card::SiteLogin,
-        Card::Google,
-        Card::Agenda,
-        Card::Draft,
     ];
 
     #[test]
@@ -143,10 +103,7 @@ mod tests {
                 | Card::Logins
                 | Card::Schedules
                 | Card::Live
-                | Card::SiteLogin
-                | Card::Google
-                | Card::Agenda
-                | Card::Draft => {}
+                | Card::SiteLogin => {}
             }
             assert_eq!(
                 LINES.iter().filter(|(k, _)| *k == c).count(),
@@ -158,41 +115,13 @@ mod tests {
     }
 
     #[test]
-    fn only_googles_card_has_a_line() {
+    fn no_card_has_a_line() {
         // specs/034 FR-019: the card says it all; the gateway writes no
-        // text with it, whatever the address holds.
-        let b = "http://h:7002";
+        // text with it.
         for c in ALL {
-            let (path, _) = PATHS.iter().find(|(_, k)| *k == c).unwrap();
-            let address = format!("{b}{path}abc?by=<b>evil</b>#s3cret");
-            let got = line(c, &address);
-            if c != Card::Google {
-                assert_eq!(got, None, "{c:?}");
-                assert_eq!(LINES.iter().find(|(k, _)| *k == c).unwrap().1, None);
-                continue;
-            }
-            // Google's: the gateway's words and the consent link alone.
-            let words = LINES.iter().find(|(k, _)| *k == c).unwrap().1.unwrap();
-            let lower = words.to_lowercase();
-            for never in ["below", "under", "beneath", "http", "<", "`"] {
-                assert!(!lower.contains(never), "{words}");
-            }
-            let got = got.unwrap();
-            assert_eq!(got.matches("](").count(), 1, "one link: {got}");
-            assert!(got.contains("](http://h:7002/google/start/"), "{got}");
+            assert_eq!(line(c), None, "{c:?}");
+            assert_eq!(LINES.iter().find(|(k, _)| *k == c).unwrap().1, None);
         }
-        // No line without the Google card's own address.
-        assert_eq!(line(Card::Google, "http://h:7002/x/abc#s"), None);
-    }
-
-    #[test]
-    fn googles_line_is_the_consent_link_its_card_is_the_face_of() {
-        assert_eq!(
-            line(Card::Google, "http://h:7002/google-card/abc#s").as_deref(),
-            Some(
-                "\n\n*sesh: [Connect Google](http://h:7002/google/start/abc#s) opens Google's own page in a new tab.*\n\n"
-            )
-        );
     }
 
     #[test]
@@ -209,22 +138,6 @@ mod tests {
         // The fragment and query say nothing of the kind.
         assert_eq!(Card::of(&format!("{b}/live/g1#/card/")), Some(Card::Live));
         assert_eq!(Card::of(&format!("{b}/other/g1?n=/card/#s")), None);
-    }
-
-    #[test]
-    fn the_agent_is_told_its_draft_is_on_a_card_the_person_acts_on() {
-        // specs/035 contracts/methods.md: the person sends or discards it
-        // there; the agent doesn't repeat it, and nothing says "below".
-        for must in [
-            "card on your reply",
-            "send or discard it there",
-            "Don't repeat the draft",
-        ] {
-            assert!(SHOWN_DRAFT.contains(must), "{must}");
-        }
-        for never in ["below", "under", "http", "approve"] {
-            assert!(!SHOWN_DRAFT.contains(never), "{never}");
-        }
     }
 
     #[test]

@@ -145,7 +145,6 @@ pub fn run_with(
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
     checks.push(credentials_check(secrets, http));
-    checks.push(google_check(secrets, http));
     checks.push(paperless_check(secrets, http));
     checks.push(feeds_check(secrets, http));
     checks.push(memory_check(secrets, http));
@@ -645,7 +644,7 @@ mod tests {
         assert_eq!(status(&checks, "audit-unfinished"), Status::Pass);
         stack.sql_by_query.borrow_mut().push((
             "outcome = 'attempted'".into(),
-            "alice mail.draft at 2026-11-29 10:00\n".into(),
+            "alice feeds.add at 2026-11-29 10:00\n".into(),
         ));
         let checks = run(
             &c,
@@ -657,7 +656,7 @@ mod tests {
         );
         let u = checks.iter().find(|c| c.id == "audit-unfinished").unwrap();
         assert_eq!(u.status, Status::Warn);
-        assert!(u.detail.contains("alice mail.draft"), "{}", u.detail);
+        assert!(u.detail.contains("alice feeds.add"), "{}", u.detail);
     }
 
     #[test]

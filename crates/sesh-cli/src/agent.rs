@@ -10,9 +10,8 @@ use anyhow::{Result, bail};
 use sesh_core::{Agent, AgentsFile, token_hash, valid_agent_name};
 use std::path::{Path, PathBuf};
 
-pub const KNOWN_CONNECTORS: [&str; 13] = [
-    "search", "geo", "mail", "calendar", "contacts", "docs", "feeds", "browser", "memory",
-    "library", "files", "schedule", "task",
+pub const KNOWN_CONNECTORS: [&str; 10] = [
+    "search", "geo", "docs", "feeds", "browser", "memory", "library", "files", "schedule", "task",
 ];
 /// Test-only connectors (specs/004 research.md R7), allowed in stub mode only.
 pub const TEST_CONNECTORS: [&str; 2] = ["testgate", "testcred"];
@@ -390,7 +389,7 @@ mod tests {
         add(
             &d,
             "ana-main",
-            &["mail".into()],
+            &["docs".into()],
             "ana",
             Some(crate::runtime::NAME),
         )
@@ -492,10 +491,10 @@ mod tests {
     fn add_takes_a_display_name_and_refuses_a_bad_one_before_writing() {
         let d = tempdir("addid");
         let id = Identity::from_options(Some("max".into()), false, None, false);
-        add_with(&d, "ana-main", &["mail".into()], "ana", None, &id).unwrap();
+        add_with(&d, "ana-main", &["docs".into()], "ana", None, &id).unwrap();
         assert_eq!(load(&d).unwrap().agents[0].shown(), "max");
         let bad = Identity::from_options(Some("x".repeat(40)), false, None, false);
-        assert!(add_with(&d, "ana-two", &["mail".into()], "ana", None, &bad).is_err());
+        assert!(add_with(&d, "ana-two", &["docs".into()], "ana", None, &bad).is_err());
         assert!(load(&d).unwrap().get("ana-two").is_none());
         assert!(!token_path(&d, "ana-two").exists(), "no token was written");
     }

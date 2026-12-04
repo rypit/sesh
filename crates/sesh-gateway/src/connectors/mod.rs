@@ -9,7 +9,6 @@ pub mod docs;
 pub mod feeds;
 pub mod files;
 pub mod geo;
-pub mod google;
 pub mod library;
 pub mod memory;
 pub mod schedule;
@@ -29,7 +28,7 @@ const ARTICLE_CAP: usize = 20_000;
 pub struct CallCx<'a> {
     pub scope: &'a crate::owners::Scope,
     pub agent: &'a str,
-    /// The descriptor's name (for Google: mail, calendar or contacts).
+    /// The descriptor's name.
     pub connector: &'a str,
     pub method: &'a str,
     pub args: &'a Value,
@@ -131,7 +130,6 @@ pub trait Connector: Send + Sync {
 static REGISTRY: &[&dyn Connector] = &[
     &search::Search,
     &geo::Geo,
-    &google::Google,
     &docs::Docs,
     &feeds::Feeds,
     &crate::browser::Browser,
@@ -148,10 +146,6 @@ static REGISTRY: &[&dyn Connector] = &[
 /// "Confirmed" only for a `true` here; every other change that ran is
 /// "Submitted".
 pub const CONFIRMS: &[(&str, &str, bool)] = &[
-    // Gmail and Calendar answer with the id of what now exists.
-    ("mail", "draft", true),
-    ("mail", "send", true),
-    ("calendar", "create", true),
     // Paperless takes the file and files it later.
     ("docs", "upload", false),
     // Miniflux answers with the new feed's id.
@@ -205,10 +199,6 @@ pub async fn file_bytes(
     a: &crate::refs::Attachment,
 ) -> Result<Vec<u8>, String> {
     match &a.source {
-        crate::refs::Source::Gmail {
-            message_id,
-            attachment_id,
-        } => google::attachment_bytes(gw, a, message_id, attachment_id).await,
         crate::refs::Source::Document { id } => docs::document_bytes(gw, &a.owner, *id).await,
         crate::refs::Source::Download { bytes } => Ok(bytes.as_ref().clone()),
         crate::refs::Source::File { webui_id } => {
@@ -274,29 +264,6 @@ type Display = (
 const APPROVAL_DISPLAY: &[Display] = {
     use FieldKind::*;
     &[
-        (
-            "mail",
-            "send",
-            &[
-                ("to", "To", Addresses),
-                ("cc", "Cc", Addresses),
-                ("subject", "Subject", Other),
-                ("body", "Body", Text),
-            ],
-            "sent",
-        ),
-        (
-            "calendar",
-            "create",
-            &[
-                ("title", "Title", Other),
-                ("start", "Start", Time),
-                ("end", "End", Time),
-                ("location", "Location", Other),
-                ("guests", "Guests", Addresses),
-            ],
-            "created",
-        ),
         (
             "feeds",
             "add",
@@ -413,7 +380,7 @@ impl Connector for TestConnectors {
 
     fn policies(&self) -> &'static [crate::policy::Policy] {
         use crate::policy::*;
-        // A scope, so the stack tests exercise rules without Google.
+        // A scope, so the stack tests exercise rules with no outside service.
         const ROWS: &[crate::policy::Policy] = &[Policy {
             action: "testgate.act",
             methods: &["act"],
@@ -871,7 +838,7 @@ mod display_tests {
                 }
             }
         }
-        assert!(seen >= 7, "{seen}");
+        assert!(seen >= 6, "{seen}");
         // Every entry names a real method.
         let all = all(true);
         for (c, m, ..) in APPROVAL_DISPLAY {
@@ -913,7 +880,6 @@ mod display_tests {
             ("memory", "show"),
             ("schedule", "show"),
             ("browser", "logins"),
-            ("calendar", "show"),
         ] {
             let d = &all.iter().find(|d| d.name == c).unwrap().methods[m].description;
             assert!(
@@ -927,12 +893,13 @@ mod display_tests {
 
     #[test]
     fn the_display_never_reaches_agents() {
-        let send = &all(false)
+        let add = &all(false)
             .into_iter()
-            .find(|c| c.name == "mail")
+            .find(|c| c.name == "feeds")
             .unwrap()
-            .methods["send"];
-        let v = serde_json::to_value(send).unwrap();
+            .methods["add"];
+        assert!(!add.key_fields.is_empty() && add.done_word.is_some());
+        let v = serde_json::to_value(add).unwrap();
         assert!(v.get("key_fields").is_none() && v.get("done_word").is_none());
     }
 }
@@ -1068,7 +1035,7 @@ mod registry_tests {
         for (d, m, _) in CONFIRMS {
             assert_eq!(effect(d, m), Some(Effect::Change), "{d}.{m}");
         }
-        assert!(confirms("mail", "send") && confirms("calendar", "create"));
+        assert!(confirms("feeds", "add") && !confirms("docs", "upload"));
         // The gateway can't tell what a web page's answer means.
         assert!(CONFIRMS.iter().all(|(d, _, yes)| *d != "browser" || !yes));
         assert!(!confirms("browser", "click") && !confirms("nope", "x"));
@@ -1126,7 +1093,7 @@ mod registry_tests {
             !of("memory").unwrap().may_ask("remember"),
             "one owner's memory: nothing shared to ask about (specs/016)"
         );
-        for owner in ["mail", "calendar", "contacts", "docs", "feeds"] {
+        for owner in ["docs", "feeds"] {
             assert!(of(owner).unwrap().reaches_owner_data(), "{owner}");
         }
         for not in [

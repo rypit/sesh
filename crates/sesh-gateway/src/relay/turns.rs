@@ -50,7 +50,7 @@ struct Inner {
 
 /// A credential card made in a turn.
 struct Card {
-    /// What is missing: a site's host, or `google`. One card for each.
+    /// What is missing: a site's host. One card for each.
     what: String,
     /// The gateway's words for it, for the agent ("the login for x.org").
     label: String,

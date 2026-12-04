@@ -184,7 +184,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "logins",
                 super::connectors::method(
-                    "Show the person which site logins (and Google connection) sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns what the card shows (the sites, by name only, and whether Google is connected), to answer and act on, and the card speaks for itself.",
+                    "Show the person which site logins sesh keeps for them, as a card in your reply where they can replace or forget each. Use it when they ask what logins you have or want one removed. It returns what the card shows (the sites, by name only), to answer and act on, and the card speaks for itself.",
                     json!({"type": "object", "properties": {}}),
                     false,
                 ),
@@ -200,7 +200,7 @@ pub fn descriptor() -> ConnectorDescriptor {
             (
                 "upload",
                 super::connectors::method(
-                    "Put a file you hold by reference (from mail.read, docs.ref or a download) into file field n. Always asks the person first.",
+                    "Put a file you hold by reference (from docs.ref or a download) into file field n. Always asks the person first.",
                     json!({"type": "object", "required": ["n", "ref"], "properties": {"n": n, "ref": {"type": "string", "minLength": 32, "maxLength": 32}}}),
                     true,
                 ),
@@ -395,8 +395,7 @@ pub async fn call(
     // specs/033 US5: the gateway adds the person's card to this turn's
     // reply. Nobody is there to see a card in a scheduled run or a task.
     // specs/035 FR-001, FR-004: the agent is given the sites the card
-    // lists, as validated host names, and whether Google is connected:
-    // never a login or any part of one.
+    // lists, as validated host names: never a login or any part of one.
     if method == "logins" {
         if gw.runs.of(agent).is_some() || !gw.turns.agent_busy(agent) {
             return Err(
@@ -413,20 +412,13 @@ pub async fn call(
             .filter(|l| sites::valid_site(&l.site))
             .map(|l| Value::String(l.site))
             .collect();
-        let google = matches!(
-            gw.google.status(&gw.secrets, &scope.owner).await.as_deref(),
-            Ok("connected")
-        );
         if !gw.turns.has_card(agent, LOGINS_CARD) {
             let Some(card) = crate::pages::logins_card(gw, &scope.owner).await else {
                 return Err("the card is unavailable".into());
             };
             gw.turns.show_card(agent, LOGINS_CARD, &card);
         }
-        return Ok(crate::connectors::shown(
-            vec![("sites", sites)],
-            &[("google", json!(google))],
-        ));
+        return Ok(crate::connectors::shown(vec![("sites", sites)], &[]));
     }
     let b = &gw.settings.browser;
     let timeout = Duration::from_secs(b.read_timeout_secs);
@@ -831,7 +823,6 @@ mod tests {
         assert_eq!(out["note"], crate::relay::lines::SHOWN);
         let rows = crate::connectors::summary_rows(&out);
         assert_eq!(rows["sites"], json!(["bank.example.net", "x.org"]));
-        assert_eq!(rows["google"], false);
         let text = out["summary"].as_str().unwrap();
         assert!(text.starts_with(crate::mcp::UNTRUSTED_HEADER));
         for never in [
