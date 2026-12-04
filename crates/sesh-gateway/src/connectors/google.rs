@@ -477,6 +477,120 @@ async fn calendar_list(c: &Ctx<'_>, args: &Value) -> Result<Value, String> {
     Ok(json!(events))
 }
 
+/// A Gmail draft as it is now, read as its owner (specs/035 R9). Every
+/// field is outside text: the agent wrote it, or someone edited it in
+/// Gmail since.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub id: String,
+    pub to: String,
+    pub cc: String,
+    pub subject: String,
+    pub body: String,
+}
+
+impl Draft {
+    /// What the draft card's Send carries back (spec FR-019a): a digest
+    /// of exactly what was read, so a draft changed since can't be sent
+    /// on a yes to what it was. Never stored or logged.
+    pub fn digest(&self) -> String {
+        crate::approvals::sha256_hex(
+            &json!([self.to, self.cc, self.subject, self.body]).to_string(),
+        )
+    }
+}
+
+/// A draft id as Gmail makes them: letters, digits, `-` and `_`.
+fn valid_draft_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// One Gmail drafts request as `owner`, its error kept: a draft that
+/// isn't there (or isn't theirs) is Google's 404.
+async fn drafts_api(
+    gw: &Gateway,
+    owner: &str,
+    method: &'static str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, GErr> {
+    let url = format!("{}/drafts{path}", gmail(gw));
+    let query: Vec<(&str, String)> = if method == "GET" {
+        vec![("format", "full".into())]
+    } else {
+        vec![]
+    };
+    gw.google
+        .api(
+            &gw.settings.upstreams,
+            &gw.secrets,
+            owner,
+            ApiCall {
+                method,
+                url: &url,
+                query: &query,
+                body: body.as_ref(),
+            },
+        )
+        .await
+}
+
+/// `drafts.get`: `owner`'s draft `id` as it is now, or `None` when it
+/// isn't there or isn't theirs.
+pub async fn draft_get(gw: &Gateway, owner: &str, id: &str) -> Result<Option<Draft>, String> {
+    if !valid_draft_id(id) {
+        return Ok(None);
+    }
+    let v = match drafts_api(gw, owner, "GET", &format!("/{id}"), None).await {
+        Ok(v) => v,
+        Err(GErr::Api(404, _)) => return Ok(None),
+        Err(e) => return Err(e.message()),
+    };
+    let p = &v["message"]["payload"];
+    let (mut text, mut html, mut atts) = (None, None, vec![]);
+    walk(p, &mut text, &mut html, &mut atts);
+    Ok(Some(Draft {
+        id: id.to_string(),
+        to: header(p, "To").into(),
+        cc: header(p, "Cc").into(),
+        subject: header(p, "Subject").into(),
+        body: cut(
+            &text.or(html.map(|h| strip_tags(&h))).unwrap_or_default(),
+            BODY_CAP,
+        ),
+    }))
+}
+
+/// `drafts.send`: sends `owner`'s stored draft `id` as it is; Gmail's
+/// id of the message sent. Only the draft card calls it, on the
+/// person's yes (spec FR-019a).
+pub async fn draft_send(gw: &Gateway, owner: &str, id: &str) -> Result<String, String> {
+    if !valid_draft_id(id) {
+        return Err("no such draft".into());
+    }
+    let v = drafts_api(gw, owner, "POST", "/send", Some(json!({"id": id})))
+        .await
+        .map_err(|e| e.message())?;
+    Ok(v["id"].as_str().unwrap_or("").to_string())
+}
+
+/// `drafts.delete`: discards `owner`'s draft `id`. False when it wasn't
+/// there.
+pub async fn draft_delete(gw: &Gateway, owner: &str, id: &str) -> Result<bool, String> {
+    if !valid_draft_id(id) {
+        return Ok(false);
+    }
+    match drafts_api(gw, owner, "DELETE", &format!("/{id}"), None).await {
+        Ok(_) => Ok(true),
+        Err(GErr::Api(404, _)) => Ok(false),
+        Err(e) => Err(e.message()),
+    }
+}
+
 /// The most days `calendar.show` and its card cover (specs/035 FR-018).
 pub const AGENDA_DAYS_MAX: u64 = 14;
 /// The days they cover when not told.
@@ -1227,6 +1341,109 @@ mod tests {
         let grant = cards[0].rsplit('/').next().unwrap();
         assert!(!out.to_string().contains(grant.split('#').next().unwrap()));
         assert!(!out.to_string().contains("agenda-card"));
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_read_sent_and_discarded_only_as_its_owner() {
+        // specs/035 R9: drafts.get, drafts.send and drafts.delete, each
+        // as the owner, through this module alone.
+        let f = fake::start().await;
+        let gw = gateway_with(&f).await;
+        fake::connect(&gw, "ben").await;
+        let mine = f.draft(
+            "ana",
+            "clinic@example.org",
+            "",
+            "Tuesday",
+            "See you at 10:40.",
+        );
+        let bens = f.draft("ben", "bank@example.org", "", "Code", "marigold-7731");
+        let d = draft_get(&gw, "ana", &mine).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                d.to.as_str(),
+                d.cc.as_str(),
+                d.subject.as_str(),
+                d.body.as_str()
+            ),
+            ("clinic@example.org", "", "Tuesday", "See you at 10:40.")
+        );
+        assert_eq!(d.digest().len(), 64);
+        // Another person's draft is simply not there; nor is a made-up id.
+        assert_eq!(draft_get(&gw, "ana", &bens).await.unwrap(), None);
+        assert_eq!(draft_get(&gw, "ana", "../messages/x").await.unwrap(), None);
+        assert!(!draft_delete(&gw, "ana", &bens).await.unwrap());
+        assert!(draft_send(&gw, "ana", &bens).await.is_err());
+        assert_eq!(f.drafts("ben").len(), 1, "ben's draft untouched");
+        assert!(f.sent("ben").is_empty());
+        // Sent once: the draft is gone, and a second send finds nothing.
+        let sent = draft_send(&gw, "ana", &mine).await.unwrap();
+        assert!(!sent.is_empty());
+        assert_eq!(f.sent("ana").len(), 1);
+        assert!(f.drafts("ana").is_empty());
+        assert!(draft_send(&gw, "ana", &mine).await.is_err());
+        assert_eq!(f.sent("ana").len(), 1);
+        assert_eq!(draft_get(&gw, "ana", &mine).await.unwrap(), None);
+        // Discarded.
+        let other = f.draft("ana", "a@example.org", "b@example.org", "S", "B");
+        assert!(draft_delete(&gw, "ana", &other).await.unwrap());
+        assert!(!draft_delete(&gw, "ana", &other).await.unwrap());
+        assert!(f.drafts("ana").is_empty() && f.sent("ana").len() == 1);
+        let calls = f.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("ana DELETE /gmail/v1/users/me/drafts/")),
+            "{calls:?}"
+        );
+        assert!(!calls.iter().any(|c| c.starts_with("ben ")), "{calls:?}");
+    }
+
+    #[test]
+    fn a_drafts_digest_is_of_every_field_as_read() {
+        let d = Draft {
+            id: "d1".into(),
+            to: "a@example.org".into(),
+            cc: String::new(),
+            subject: "Hi".into(),
+            body: "Body".into(),
+        };
+        let base = d.digest();
+        for changed in [
+            Draft {
+                to: "b@example.org".into(),
+                ..d.clone()
+            },
+            Draft {
+                cc: "c@example.org".into(),
+                ..d.clone()
+            },
+            Draft {
+                subject: "Hi!".into(),
+                ..d.clone()
+            },
+            Draft {
+                body: "Body ".into(),
+                ..d.clone()
+            },
+            // Moving text between fields changes it too.
+            Draft {
+                subject: "HiB".into(),
+                body: "ody".into(),
+                ..d.clone()
+            },
+        ] {
+            assert_ne!(changed.digest(), base, "{changed:?}");
+        }
+        assert_eq!(
+            Draft {
+                id: "other".into(),
+                ..d.clone()
+            }
+            .digest(),
+            base,
+            "what was shown, not where it is kept"
+        );
     }
 
     #[test]
