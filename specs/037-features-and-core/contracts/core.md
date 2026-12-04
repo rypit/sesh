@@ -24,12 +24,15 @@ gw/
     runs/            runs, their record, the scheduler, posting (§6)
     relay/           the chat listener: starts a chat's run
     effects.rs       effects and notices (§7)
-    cards/           the card model, grants, the card routes (§8)
-    index/           the index and its deferred embedding
+    cards/           the card model (model/), grants, the card routes, the core's own cards (§8)
+    index/           the index and its deferred embedding (§9a)
     files.rs         file references (§9)
+    credentials.rs   cx.secrets: a feature's declared credentials
+    outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule
+    channel.rs       cx.model: declared purposes on the model channel, one audit row a call
     deferred.rs      deferred work and the supervisor (§10)
     commands.rs      the operator's generic surface (§11)
-    seams/           db, secrets, notify, model, webui, executor
+    seams/           secrets (Infisical), model (the router); db is data.rs, notify effects.rs
     ports.rs         the listeners
     testing/         the Postgres harness, the test feature, the conformance walk (§13)
   features/
@@ -56,9 +59,11 @@ pub struct Feature {
     pub cards: &'static [CardDecl],
     pub hooks: Hooks,
     pub schema: Schema,                // its SQL steps and owner-scoped tables (§5)
-    pub outside: &'static [Outside],   // each outside service it reaches (its seam)
-    pub credentials: &'static [&'static str],
-    pub searchable: &'static [Kind],   // what it puts in the index
+    pub outside: &'static [Outside],   // each outside service it reaches: its hosts, its reply limit
+    pub credentials: &'static [Credential], // name, whose (Person | Install), kind (Key | SiteLogin)
+    pub purposes: &'static [&'static Purpose], // its purposes on the model channel
+    pub searchable: &'static [Kind],   // the kinds it puts in the index
+    pub searches: Searches,            // Own | Every: which kinds its search reads
     pub files: Option<&'static dyn FileSource>, // files it can provide (§9)
     pub deferred: &'static [Deferred], // kinds of deferred work (§10)
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
@@ -73,10 +78,15 @@ gateway's role may do to each object (`"TABLE notes"`,
 a declaration may ask for less than DELETE (the core's own `asks` and
 `standing_rules` have none, and `audit` only INSERT). The core's own
 tables are a `Schema` too (`core/tables.rs`), applied the same way.
-`Outside { component }` names the outside service by its component
-name. `CardDecl`, `Kind` and `FileSource` exist as stubs until the
-phases that build them; `Hooks` holds only `housekeeping` until the
-relay's hooks (T012).
+`Outside { component, hosts, reply_max, secs }` names the outside
+service by its component name; `hosts` is `Named(&[..])` (exact host
+names: an adopted service on its network) or `Public` (any host whose
+every address is public). `Credential { name, whose, kind }`: a person's
+own (`Whose::Person`) or the install's (`Install`, the operator's: no
+card sets one), one value (`Key`) or a site's login per host
+(`SiteLogin`). No feature may be called `core` (the core's own cards and
+deferred work use that name). `Hooks` holds only `housekeeping` until
+the relay's hooks (T012).
 
 `Words` is fixed text (`&'static str`, or a fixed template with typed
 slots), as in ADR 0041. Every word a person or an agent reads that a
@@ -236,14 +246,39 @@ pub struct Cx<'a> {
 }
 ```
 
-Built so far: `owner`, `actor`, `rows` and `later`. A handler emits
-effects by returning them in its `Outcome`; there is no `effects`
-handle.
+Built: all but `settings`. Every handle is present and narrowed to the
+declaration: an undeclared host, credential, purpose or kind is refused
+(`Refusal::Invalid` or `Refusal::Outside`), so a feature that declared
+none holds a handle that refuses everything. A handler's refusals are
+`Invalid(Words)`, `NotFound`, `Data(data::Error)`, `Unavailable(Words)`
+(a service the core owns is down: 503) and `Outside(Words)` (an outside
+service failed or answered over its limit: 502, audited as refused).
+A handler emits effects by returning them in its `Outcome`; there is no
+`effects` handle.
+
+- `cx.secrets.get(name)`, `login(name, host)`, `forget(name, host)`:
+  read a declared credential for this owner (a person's own, or the
+  install's), forget a person's own. Storing is the credential card's
+  alone. Where a value is kept is the core's rule
+  (`credentials::store_key`: `FEATURE__NAME`, `__P<digest of owner>`,
+  `__S<digest of owner and host>`). A value is a `SecretValue`: no
+  `Display`, its debug form shows nothing.
+- `cx.outside.get(url, Req)` / `send`: only a declared service's hosts;
+  for `Public`, every address the name resolves to must be public and
+  the client connects to those only; no redirect, no proxy; the reply
+  read whole under `reply_max` (`outside::read`), refused, never cut.
+  A failure names the component and how it failed, never an address,
+  a key or content.
+- `cx.model.call(&PURPOSE, Content)`: only a declared purpose, for this
+  owner; no tools; `Untrusted` text or numbers back; a background
+  purpose waits while any chat's run is in progress; one audit row a
+  call (actor `core`, feature `model`, action the purpose) with counts.
+- `cx.index`: §9a. `cx.files`: §9.
 
 No handle gives a raw connection, the audit writer, another owner's
 rows, another feature's tables, or an HTTP client for an undeclared
-host. A handler makes no model or outside call while it holds rows it
-has changed: the core checks the order in debug builds.
+host. "No model or outside call while holding rows it has changed" is
+not checked yet (it was to be a debug-build check).
 
 ## 5. Data
 
@@ -397,8 +432,12 @@ pub enum Effect {
   a grant or touches the relay.
 - The core delivers them (`gw/core/effects.rs`): each becomes a
   `Delivery { kind, feature, key }` on the run's row (a card's declared
-  id, a file reference's id, a session's id, a validated host or an
-  ask's id; never content or an address). In a chat's run the relay
+  id, `<card>/<about>` for a card about one thing (`CardRef::about`, an
+  id), a file reference's id, a session's id, a validated host or an
+  ask's id; never content or an address). `Kernel::card_address(owner,
+  agent, &Delivery)` turns a card's delivery (a show, a note, an ask, a
+  login) into a `CardLink { path, secret }`, issuing its grant then; the
+  secret goes only in the address's fragment. In a chat's run the relay
   takes them for the reply (`Kernel::deliveries`); in a background run
   they ride on the message the core posts, or are dropped if it posts
   none (d20). A card is added once a run; informing ones within
@@ -440,31 +479,85 @@ pub enum Effect {
 pub struct CardDecl {
     pub id: &'static str,                 // "list"
     pub icon: Icon, pub label: Words,
-    pub lifetime: Lifetime,               // of its grant
-    pub draw: DrawFn,                     // async fn(&mut Cx) -> Card
-    pub buttons: &'static [(&'static str, &'static str)], // verb -> action id
+    pub lifetime: Lifetime,               // of its grant, in seconds
+    pub draw: DrawFn,                     // async fn(&mut Cx, about: Option<String>) -> Result<Card, Refusal>
+    pub buttons: &'static [Button],       // Button { verb, action, confirm }
+    pub fixtures: fn(&Texts) -> Vec<Fixture>, // Texts::Plain for screenshots, Texts::Hostile(h) for the check
 }
 ```
 
 - The card model (blocks, `Words`, `Outside`, the one escape, the one
-  style, the one script) is the core's and is unchanged from ADR 0041.
-- The core serves every card: `/c/<feature>/<card>/<grant>`, its
-  `/state` (which calls `draw`, as a read by the person, audited) and
-  its `/act` (which runs the named action through the kernel, actor
-  `Person`). A feature writes no route and no handler.
-- A button can only name an action of its own feature. A destructive
-  one is `Style::Danger`: the card's two-tap confirm is not a gate.
+  style, the one script) is the core's (`core/cards/model/`) and is
+  unchanged from ADR 0041 but for `Card::new(icon, label)` and
+  `Target::Replace { path, to }` (an address prefix): it names no kind.
+- The core serves every card: `/c/<feature>/<card>/<grant>` (the shell,
+  which holds nothing of the card and not its secret), its `/state`
+  (`{secret}`: calls `draw` as a read by the person in a transaction
+  rolled back after, audited with the card's id and no content) and its
+  `/act` (`{secret, action, …}`: runs the named button's action through
+  the kernel, actor `Person`: no gate, audited before it acts, refused if
+  the audit fails; the arguments are the ones the action declares, and
+  `about` is the grant's, never the card's). A feature writes no route
+  and no handler. `/theme.css` and `/card-icons.woff2` are served beside
+  them (`cards::routes`).
+- Who may frame: one middleware over the card routes
+  (`routes::who_may_frame`): exactly the address of a declared card (or
+  one of the core's) names the install's Open WebUI origins, each a bare
+  origin, none set naming nothing; every other response is
+  `frame-ancestors 'none'` and `X-Frame-Options: DENY`. A sandboxed
+  frame's calls (origin `null`) get CORS for POST and `content-type`.
+- Grants (`card_grants`): bound to one owner, one card and what it is
+  about; the secret's SHA-256 only; expiry by the card's lifetime; a
+  credential card's is one-use. Every bad grant gets one answer (403).
+- A button names an action of its own feature (`Button::action`); one
+  that can't be undone (`confirm`) is drawn `Style::Danger`: the card's
+  two-tap confirm, not a gate. The conformance walk checks both, and
+  that every drawn button is declared.
+- The core's own cards, at `/c/core/ask/<grant>` and
+  `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
+  under its labels, any other argument marked and in "Exactly what will
+  be done", yes, no, and always allow or deny where the action offers
+  standing rules; it also opens with the ask's own id and secret, the
+  notification's link) and the credential card for `NeedCredential` (a
+  site's login typed, stored once under the feature's per-person
+  site-login credential, echoed nowhere, with a declining action; the
+  agent is told in its next result, `Sessions::say`).
 - There is no alias for an older card address (d30).
-- Fixtures for screenshots are part of the declaration's tests.
+- Fixtures are part of the declaration; the walk draws them, and every
+  card from the person's rows, with hostile text.
 
 ## 9. File references
 
 The core keeps a reference's id, owner, agent, expiry, name, type and
-size, and which feature issued it with that feature's own key. A
-feature that can provide files declares a `FileSource`:
-`async fn bytes(&self, cx, key) -> Result<Bytes>`. A handler that
-takes a reference asks `cx.files`; the core checks the agent and the
-owner and asks the issuing feature. No `match` on sources anywhere.
+size, and which feature issued it with that feature's own key
+(`file_refs`, under the owner policy; ids are 32 hex characters; they
+expire with `Settings::ref_ttl_secs`). A feature that can provide files
+declares a `FileSource`: `fn bytes(&self, cx: &mut Cx, key: &str) ->
+BoxFuture<Result<Vec<u8>, Refusal>>`, called with a `Cx` of the issuing
+feature for the reference's owner. `cx.files.issue(NewFile { key, name,
+mime, size })` works only for an agent's call of a feature with a
+source; `resolve(ref)` and `bytes(ref)` only for the agent it was
+issued to, for its owner: any other reference answers as one that never
+was. No `match` on sources anywhere.
+
+## 9a. The index
+
+`gw/core/index/`: items (`index_items`) and passages (`index_passages`),
+under the owner policy. A feature declares its kinds (`Kind { id, ttl,
+read }`, unique across the registry); `cx.index.put(Put { kind, ref,
+title, fields, body, ttl })`, `remove(kind, ref)` and `remove_all(kind)`
+take only its own kinds, in the action's transaction; `search(question,
+Options)` reads its own kinds or, with `Searches::Every`, every
+registered one, this owner's only. The gateway parses the question
+(`query::parse`). Words and phrases match at once; vectors are the
+core's deferred work (kind `embed` of the core's own pseudo-feature,
+one item an owner, one owner's passages a model call), never made in the
+action. A passage records the model its vector came from and is
+compared only under that model; `Kernel::index_rebuild` marks passages
+to be embedded again while their vectors serve. `Kernel::index_tick`
+(a supervised job) deletes expired items and adds the embedding work
+for owners whose passages wait. `Kernel::index_status` is counts only.
+The vector column names no size.
 
 ## 10. Deferred work and jobs
 
@@ -483,9 +576,12 @@ owner and asks the issuing feature. No `match` on sources anywhere.
   due again (`recover_deferred`): a handler must be safe to run twice.
 - A feature's housekeeping hook (`Housekeeping { every_secs, run }`) is
   called on its timer once per owner (`Kernel::housekeep`).
+- The core's own kinds run beside the features' (the index's `embed`,
+  under the id `core`).
 - One `Supervisor` starts every background job (`start_core_jobs`: the
   scheduler, the deferred runner, each housekeeping timer, the asks'
-  sweep, the runs' pruning, the audit log's retention), restarts one
+  sweep, the index's housekeeping, the expired grants' and file
+  references' sweep, the runs' pruning, the audit log's retention), restarts one
   that ends or panics, and reports each job's state, restarts and how
   it last ended, and the stuck items by feature and kind
   (`Supervisor::report`), which one admin route will serve to
@@ -493,12 +589,19 @@ owner and asks the issuing feature. No `match` on sources anywhere.
 
 ## 11. Commands
 
-- The gateway serves, on the admin port, the list of features and each
-  one's actions offered as commands, with their arguments and help
-  (`Words`).
-- `sesh <feature> <action> [args]` is one generic client: it asks for
-  that list, checks the arguments, calls the action as `Operator`, and
-  prints the result in the form the action declares. The CLI has no
+- The gateway serves, on the admin port (`commands::router`):
+  `GET /admin/commands` (every feature's actions offered as commands,
+  with their input, help (`Words`), whether each is a change and its
+  print form), `POST /admin/commands/<feature>/<action>` with `{owner,
+  args}` (run as `Operator` for that owner), `GET /admin/supervisor`
+  (the supervisor's report), `GET /admin/model/check` and
+  `GET /admin/secret-store`. Each needs the admin token
+  (`Kernel::admin`); an agent's token is refused and audited.
+- `sesh <feature> <action> <owner> [--argument value]...` is one
+  generic client (`sesh-cli/src/commands.rs`, clap's external
+  subcommand): it asks for that list, checks the arguments (no
+  undeclared one, each of its type, every required one), calls the
+  action, and prints the result as `lines` or `json`. The CLI has no
   module, name or route for any one feature.
 - The CLI's own commands (`init`, `up`, `doctor`, `backup`, `secret`,
   `user`, `agent`, `eval`) are not features and stay as they are.

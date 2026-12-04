@@ -65,11 +65,11 @@ description: "Task list for spec 037: features and a core"
 - [ ] T012 `core/relay`: a chat starts a run; hooks' before-turn text;
   the runtime asks for "this turn's context" (`runtime/src/recall.js`
   loses its memory call).
-- [ ] T013 `core/cards` (contract §8): the generic routes, grants,
+- [x] T013 `core/cards` (contract §8): the generic routes, grants,
   `/state` and `/act` through the kernel. No alias for an old address (d30).
 - [x] T014 `core/deferred` and the supervisor (contract §10); the
   admin route `sesh doctor` reads.
-- [ ] T015 `core/index`, `core/files` (contract §9), `core/commands`
+- [x] T015 `core/index`, `core/files` (contract §9), `core/commands`
   (contract §11) and the CLI's generic client.
 - [x] T016 Runs started by an answer (d19).
 
