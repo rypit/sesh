@@ -37,9 +37,18 @@ transaction bound to one, and row-level security does the rest. Memory:
 
 One `Action` per read or change, whatever surface reaches it:
 
-- `input`: JSON Schema as text. Never `owner`, `agent`, `approved`: the
-  walk refuses them. An argument the audit log keeps as it is (`id`,
-  `ref`, `name` …) must be id-sized.
+- `run: typed!(actions::forget)`: the handler takes its own arguments'
+  type, `#[derive(Deserialize, JsonSchema)]` with
+  `#[serde(deny_unknown_fields)]` (`NoArgs` for none); bound every string,
+  number and list with `#[schemars(length(min = .., max = ..))]` or
+  `range(..)`, and give optional flags `#[serde(default)]`. The schema
+  the agent and the operator see is derived from the type, and the
+  kernel checks and deserialises before the handler runs; a type whose
+  schema uses what the gateway can't check (a pattern, a union) fails
+  the walk. Never `owner`, `agent`, `approved`: the walk refuses them.
+  An argument the audit log keeps as it is (`id`, `ref`, `name` …) must
+  be id-sized. Memory's are in `actions.rs` (`Remember`, `Recall`,
+  `ById`, `Edit`).
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done })`: none has a default. Memory's changes
   never ask (`Ask::Never`): one owner's notes, nothing shared.
@@ -48,8 +57,9 @@ One `Action` per read or change, whatever surface reaches it:
   card's button names the action itself. Leaving a surface out is the
   rule: memory's `unmark` has no tool, so no agent can clear a profile
   mark, and its test says so.
-- `run`: `fn(&mut Cx, Value) -> BoxFuture<Result<Outcome, Refusal>>`,
-  `Box::pin(async move { … })`.
+- The handler: `fn(&mut Cx, Args) -> BoxFuture<Result<Outcome,
+  Refusal>>`, `Box::pin(async move { … })`, reading `args.id`, never a
+  `Value`.
 
 In a handler: never put `cx.owner` into a statement (the rows are
 already its); read `cx.run` (id and kind of the agent's run),
@@ -83,7 +93,10 @@ model's blocks only; every fact is `Outside`, every other word `Words`.
 `Style::Danger`); `opens` map a verb to another of its cards, drawn
 `Target::Open` (memory's note opens the list). A `Target::Toggle`
 button is the card's own. Fixtures: plain text for screenshots, the
-hostile text in every outside place for the walk.
+hostile text in every outside place for the walk. A person's own page
+is the same card in a larger shell (`/p/<feature>/<card>/<grant>`);
+the operator hands one out with `sesh card <feature> <card> <owner>`.
+Nothing of the feature's is written for either.
 
 ## 6. Hooks
 
@@ -103,7 +116,12 @@ router; `w.card(...)`, `w.draw`, `w.press` drive a card as the person;
 `w.db.admin_rows` reads every owner's rows. Name the ledger lines each
 test checks, and add them to `ledger/checks.md`. The conformance walk
 (`every_registered_feature_conforms`) runs over `REGISTRY` with yours in
-it: it must pass untouched.
+it: it must pass untouched. If an action takes an id (`id`, `…_id`),
+declare the walk's seed: `#[cfg(test)] seed: Some(&tests::SEED)` in the
+declaration, and in `tests.rs` an `impl Seed` that writes one owner's
+data through `cx.rows` (its text holding `mark`) and returns
+`vec![("id", id)]`; the walk tries each owner's ids as the other's
+(memory's `MemorySeed`).
 
 Removing a feature is deleting its folder, its registry line, its fake
 and its eval task.

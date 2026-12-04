@@ -26,9 +26,9 @@ the first feature's tier (T017).
 | Ledger id | Test |
 | --- | --- |
 | L-ISO-002 | `kernel/tests.rs::an_agent_whose_owner_is_gone_gets_no_scope` |
-| L-ISO-003 | `kernel/tests.rs::nothing_an_agent_adds_to_its_arguments_is_read`; `conformance.rs::tests::the_test_feature_conforms` |
+| L-ISO-003 | `kernel/tests.rs::nothing_an_agent_adds_to_its_arguments_is_read`; `conformance.rs::tests::the_test_feature_conforms`; `input.rs::tests::an_actions_schema_is_derived_from_its_type_in_the_subset` (an action's arguments are its type: nothing undeclared reaches it) |
 | L-ISO-004 | `kernel/tests.rs::a_handler_sees_only_its_owners_rows`; `crates/sesh-gateway/src/core/data.rs::tests::a_statement_without_an_owner_clause_sees_only_its_owner` |
-| L-ISO-006 | `conformance.rs::tests::the_test_feature_conforms`; `kernel/tests.rs::a_handlers_refusal_rolls_back_what_it_wrote`; `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
+| L-ISO-006 | `conformance.rs::tests::the_test_feature_conforms`; `kernel/tests.rs::a_handlers_refusal_rolls_back_what_it_wrote`; `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated`; `conformance.rs::tests::an_id_from_another_owner_is_tried_and_an_unseeded_id_fails_the_walk` (each owner's seeded ids tried as the other's, on every surface) |
 | L-ISO-007 | `kernel/tests.rs::nothing_an_agent_adds_to_its_arguments_is_read` |
 | L-ISO-008 | `kernel/tests.rs::a_run_grants_nothing` |
 | L-ISO-009 | `kernel/tests.rs::every_refusal_at_the_boundary_has_its_status_and_one_audit_row`; `agents/tests.rs::a_call_needs_its_executions_capability_from_its_agents_executor` |
@@ -122,7 +122,7 @@ the first feature's tier (T017).
 | L-RUN-041 | `runs/tests.rs::old_ended_runs_are_pruned_with_their_records_but_never_one_waiting_to_post` (goals: T025) |
 | L-RUN-043 | `runs/tests.rs::a_run_is_never_started_for_an_agent_gone_or_without_the_feature` |
 | L-CRD-001 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
-| L-CRD-002 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (the card routes; every other port's routes: the ports, T008/T012) |
+| L-CRD-002 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (the card routes; every other port's routes: the ports, T008/T012); `cards/tests.rs::the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_and_card` (a full page refuses every frame) |
 | L-CRD-003 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (the gateway's half: bare origins only, none set frames nothing; the setting's validation: cli) |
 | L-CRD-005 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it`; `conformance.rs::tests::the_test_feature_conforms` (every delivered card has an address) |
 | L-CRD-006 | `model/mod.rs::tests::the_shell_carries_one_script_the_nonced_card_script`; `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (one shell for every declared card; the live view: T023) |
@@ -134,11 +134,11 @@ the first feature's tier (T017).
 | L-CRD-013 | `model/render.rs::tests::a_card_shows_its_icon_before_its_label_and_nothing_else`; `cards/tests.rs::an_asks_card_shows_the_question_and_the_call_and_answers_it` (an ask's icon is its feature's first card's, by the declaration) |
 | L-CRD-014 | `model/icon.rs::tests::every_icon_is_in_the_font_the_source_describes`; `model/icon.rs::tests::the_style_draws_every_icon_from_the_shipped_font`; `model/icon.rs::tests::names_and_codepoints_are_unique`; `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` (served compiled in) |
 | L-CRD-015 | `model/mod.rs::tests::the_card_script_reads_the_contracts_attributes_and_nothing_from_the_chat`; `model/mod.rs::tests::a_card_can_hand_the_script_on_to_the_card_it_shows` |
-| L-CRD-016 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page`; `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things` |
+| L-CRD-016 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page`; `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `cards/tests.rs::the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_and_card` (a full page) |
 | L-CRD-017 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things` |
 | L-CRD-018 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
 | L-CRD-034 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms` (every button declared `confirm` is drawn with the two-tap confirm); `memory/tests.rs::the_declaration_is_what_it_should_be`; `conformance.rs::tests::every_registered_feature_conforms` (a `confirm` button drawn with the two taps) |
-| L-CRD-035 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
+| L-CRD-035 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated`; `cards/tests.rs::the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_and_card` |
 | L-CRD-037 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the card asks by host with no value; at most three a reply: T012, open question 3) |
 | L-CRD-038 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (every word the core's but the validated host; a goal's title: T025) |
 | L-CRD-039 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (whether it replaces is the store's answer) |
@@ -309,6 +309,13 @@ the first feature's tier (T017).
 | L-OPS-006 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (memory's status is the index's: `library`, T019) |
 | L-OTH-042 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (the gateway's half: a refusal in its words; the client's: `commands.rs`) |
 | L-CNT-039 | `memory/tests.rs::settings_out_of_bounds_take_the_default_and_are_refused_at_start` (memory's settings and bounds; the shared types' half: cli) |
+| L-CRD-048 | `cards/tests.rs::every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network` (a gallery page needs no script, link or network; the rest is the Makefile's) |
+| L-OTH-004 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` |
+| L-ISO-005 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` (the cli half: only `core/data` connects to Postgres, only `core/audit` writes the audit log) |
+| L-ISO-080 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module`; `principles.rs::a_second_module_reaching_a_component_fails` |
+| L-EGR-039 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` (the map on `core/seams/`; a feature's own seam joins it when ported) |
+| L-UNT-003 | `crates/sesh-cli/tests/principles.rs::configuration_and_rules_come_only_from_their_owners` |
+| L-UNT-009 | `crates/sesh-cli/tests/principles.rs::the_identity_block_comes_only_from_its_inputs_and_its_callers` |
 
 ## Left by T008, T012 and the ports
 

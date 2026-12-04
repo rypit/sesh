@@ -94,6 +94,10 @@ deleted: [ ] T019 `library` · [ ] T020 `files` · [ ] T021 `news` (was `feeds`)
 
 - [ ] T028 Delete what is left of `connectors/`, `pages/`, `calls.rs`,
   `relay.rs`'s feature code and the `Gateway` struct's feature fields.
+  The old modules no longer build: they live in `reference/old-gateway/`
+  (with the old `lib.rs`, `main.rs`, card gallery and browser test), as
+  a reference while porting. Delete each feature's part there as it is
+  ported, and the folder with the last one.
 
 ## Phase 6: Outside the gateway
 

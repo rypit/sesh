@@ -18,7 +18,7 @@ gw/
     audit.rs         the only writer of the audit log, and its summaries
     policy.rs        standing rules: matching and their store
     asks.rs          the asks an agent's changes wait on
-    input.rs         an action's arguments, checked
+    input.rs         an action's arguments: its type, the schema derived from it, checked
     directory.rs     who the people and agents are
     tables.rs        the core's own schema
     runs/            runs, their record, the scheduler, posting (§6)
@@ -74,6 +74,8 @@ pub struct Feature {
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
     pub settings: &'static [Setting],  // its own settings: key, words, default, bounds
     pub test_only: bool,
+    #[cfg(test)]
+    pub seed: Option<&'static dyn Seed>, // test builds only: the walk's data and ids (§13)
 }
 ```
 
@@ -113,10 +115,15 @@ them all, feature by feature, for review.
 pub struct Action {
     pub id: &'static str,              // "forget"
     pub about: Words,
-    pub input: Input,                  // the JSON Schema subset of today, as JSON text
     pub does: Does,
     pub surfaces: Surfaces,            // tool, command; cards name actions themselves
-    pub run: Handler,                  // async fn(&mut Cx, Args) -> Result<Outcome, Refusal>
+    pub run: Run,                      // typed!(actions::forget): the handler and its arguments' type
+}
+
+pub struct Run {                       // made by `typed!` from one typed function
+    pub schema: fn() -> Result<Value, String>, // derived from the type, in the subset
+    pub take: fn(&Value) -> Result<(), Problem>, // the arguments deserialise into the type
+    pub handler: Handler,              // deserialises, then async fn(&mut Cx, Args) -> Result<Outcome, Refusal>
 }
 
 pub enum Does {                        // not `Effect`: that is §7's
@@ -139,8 +146,20 @@ pub struct Prompt {
 }
 ```
 
-`Input` is JSON text because a `static` cannot hold a `Value`; the
-kernel parses it. `Gate` is `fn(&Value) -> bool`: it reads the
+An action's arguments are a Rust type (`core::input::Args`:
+`Deserialize + JsonSchema`, `#[serde(deny_unknown_fields)]`, each
+string, number and list bounded with `#[schemars(length(..))]` or
+`range(..)`; `NoArgs` for none). Its handler takes that type, and
+`typed!(path)` makes the `Run` from the one function: the schema the
+agent and the operator see is derived from the type (schemars, every
+sub-schema inline) and put in the subset the gateway checks (`type`,
+`properties`, `required`, `minLength`, `maxLength`, `minimum`, `maximum`,
+`items`, `maxItems`, `enum`, `description`; `$schema`, `title`,
+`format`, `default`, `additionalProperties` and an optional value's
+`null` dropped; anything else refused, naming where, so the walk fails).
+The kernel checks the arguments against the schema and then
+deserialises them into the type, both at step 3, before the gate and
+the handler. One type, so the two cannot disagree. `Gate` is `fn(&Value) -> bool`: it reads the
 arguments alone, and the kernel calls it only for an agent's call.
 `ScopeField { name, kind, source }` is the core's (`core/policy.rs`):
 a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
@@ -577,9 +596,16 @@ pub struct CardDecl {
   there. A `Target::Toggle` button posts nothing. The conformance walk
   checks all of it, and that every drawn button is declared. What the
   action said (`Outcome::said`, else "Done.") is the answer's `message`.
-- A person's full page (the same card in a larger shell) and an
-  operator's command that issues a card's grant are not built: the
-  schedule feature (T024) is the second card with a page.
+- A person's full page is the same card in a larger shell (d3):
+  `/p/<feature>/<card>/<grant>` serves the card's shell filling a page
+  (`shell(.., full: true, ..)`), with its `/state` and `/act` beside it,
+  opened by the same kind of grant; nothing frames it. The operator's
+  `sesh card <feature> <card> <owner> [--about <id>]` asks
+  `POST /admin/cards/<feature>/<card>` (`{owner, about?}`,
+  `Kernel::issue_card`) for a grant bound to that owner and that card,
+  with the card's lifetime, audited as the operator's before it is
+  issued, and prints the page's address with the secret in the fragment
+  only. The core's own cards are never issued so.
 - The core's own cards, at `/c/core/ask/<grant>` and
   `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
   under its labels, any other argument marked and in "Exactly what will
@@ -662,8 +688,10 @@ The vector column names no size.
 - The gateway serves, on the admin port (`commands::router`):
   `GET /admin/commands` (every feature's actions offered as commands,
   with their input, help (`Words`), whether each is a change and its
-  print form), `POST /admin/commands/<feature>/<action>` with `{owner,
-  args}` (run as `Operator` for that owner), `GET /admin/supervisor`
+  print form, and its cards), `POST /admin/commands/<feature>/<action>`
+  with `{owner, args}` (run as `Operator` for that owner),
+  `POST /admin/cards/<feature>/<card>` (a card's page for an owner,
+  §8), `GET /admin/supervisor`
   (the supervisor's report), `GET /admin/model/check` and
   `GET /admin/secret-store`. Each needs the admin token
   (`Kernel::admin`); an agent's token is refused and audited.
@@ -674,7 +702,8 @@ The vector column names no size.
   action, and prints the result as `lines` or `json`. The CLI has no
   module, name or route for any one feature.
 - The CLI's own commands (`init`, `up`, `doctor`, `backup`, `secret`,
-  `user`, `agent`, `eval`) are not features and stay as they are.
+  `user`, `agent`, `eval`) are not features and stay as they are;
+  `sesh card` is generic, like the client.
 
 ## 12. Hooks
 
@@ -751,8 +780,17 @@ owner-scoped tables under the policy and granted to
   exactly the rights declared; no action declares an argument naming
   who it is for or what was decided; every word is `Words`, none empty,
   printed for review; every card draws safely with hostile text in
-  every outside place (with the cards, T013). The walk is
-  `core/testing/conformance.rs`, and a feature built to break the rules
+  every outside place (with the cards, T013); every action's schema is
+  in the subset and its sample arguments fit its type. **Real ids**: a
+  feature with an action that takes an id (`id`, `…_id`) declares a
+  `Seed` (test builds only, `Feature::seed`): it writes one owner's data
+  through a `Cx` of the core's, its text holding the walk's mark, and
+  names an id for each such argument. The walk seeds ana and ben, makes
+  every such call on every surface with the other's ids (reads first),
+  and fails if either's rows change or a read shows the other's data;
+  then each call with its owner's own fresh ids must be found on some
+  surface. Such an action without a seed fails the walk. The walk is
+  `core/testing/conformance.rs`, and features built to break the rules
   must fail it.
 - **feature**: a feature's own rules, with its outside service faked
   at its seam, in `features/<id>/tests.rs` on the same world
@@ -803,6 +841,14 @@ owner-scoped tables under the policy and granted to
   like a chat's), `seams/webui.rs` (`Chats`), `seams/ntfy.rs`,
   `seams/keys.rs` (each runtime's key and each person's chat key, by
   name from the environment).
+- **The boot** (`main.rs`): the settings file (`SESH_GATEWAY_CONFIG`,
+  `GatewaySettings` plus `[features.<id>]`, checked by
+  `declare::check_settings`), the agents and users files
+  (`directory::Files`, read again when they change), the gateway
+  database (`SESH_AUDIT_DATABASE_URL`, Postgres only: the actions' pool
+  and the audit log's own), and the seams from the environment; then
+  `Kernel::new(.., features::REGISTRY, ..)` and `ports::serve`. The
+  binary's `schema` prints §5's JSON before reading any configuration.
 - **The ports** (`core/ports.rs`): `serve(Gateway, Listeners, Periods)`
   serves the agent port (MCP, `/health`), the executor port (`/call`),
   the people's port (the card routes, the theme, the icon font,
