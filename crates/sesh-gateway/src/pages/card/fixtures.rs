@@ -35,7 +35,38 @@ impl Fixture {
 /// Every card sesh shows, in every state its screenshots show. Each card
 /// adds its own as it moves onto the model (specs/035 Phase 7).
 pub fn all() -> Vec<Fixture> {
-    Vec::new()
+    let mut all = Vec::new();
+    all.extend(memory());
+    all
+}
+
+/// One fixture: `connector/card[-state]`, of `kind`.
+fn fixture(
+    connector: &'static str,
+    card: &'static str,
+    state: Option<&'static str>,
+    kind: CardKind,
+    content: Card,
+) -> Fixture {
+    Fixture {
+        connector,
+        card,
+        state,
+        kind,
+        content,
+    }
+}
+
+/// The memory note and the memory card (specs/035 T032, T035).
+fn memory() -> Vec<Fixture> {
+    use crate::pages::my_memories::note_card;
+    vec![fixture(
+        "memory",
+        "note",
+        None,
+        CardKind::Note,
+        note_card("Max", (2, 1, 0)),
+    )]
 }
 
 /// Outside text that tries to be what it isn't: markup, a link, a

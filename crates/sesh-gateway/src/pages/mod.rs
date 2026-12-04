@@ -56,7 +56,9 @@ pub use logins_card::logins_card;
 use logins_card::{logins_card_act, logins_card_page, logins_card_state};
 use memory::*;
 pub use my_memories::{CARD_SECS, card_for, count, note_for, note_text, note_url};
-use my_memories::{memories_act, memories_card, memories_note, memories_page, memories_state};
+use my_memories::{
+    memories_act, memories_card, memories_note, memories_note_state, memories_page, memories_state,
+};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
@@ -82,6 +84,7 @@ pub fn router(gw: Arc<Gateway>) -> Router {
     // the note that opens the card.
     let memories = Router::new()
         .route("/note/{grant}", get(memories_note))
+        .route("/note/{grant}/state", post(memories_note_state))
         .route("/memories/{grant}", get(memories_page))
         .route("/memories/{grant}/state", post(memories_state))
         .route("/memories/{grant}/act", post(memories_act))
@@ -1666,35 +1669,54 @@ mod tests {
         // here, nobody may frame it (specs/031).
         assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
         let html = r.text().await.unwrap();
-        assert!(
-            html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
-            "{html}"
-        );
-        // specs/031 FR-009, specs/034 FR-012: the note is a card, and
-        // its button puts the memory card in its place. No link.
-        assert!(html.contains(card::LEGACY_STYLE), "{html}");
+        // specs/035: the note is a card on the model: its shell, then
+        // its /state with the counts and the name from the address's
+        // query, which are shown, never trusted.
+        assert!(html.contains(card::STYLE), "{html}");
         assert!(html.contains("<p class=who>Memory</p>"), "{html}");
         assert!(
-            html.contains("<button class='sm alt' id=open>See what I remember</button>")
-                && html.contains("'/memory-card/'")
-                && html.contains("location.replace("),
+            !html.contains("&lt;b&gt;max") && !html.contains("Tromsø"),
             "{html}"
         );
+        let state = |q: &'static str| {
+            let (http, url) = (http.clone(), url.clone());
+            async move {
+                let v: Value = http
+                    .post(format!("{url}/note/g1/state{q}"))
+                    .header("origin", "null")
+                    .json(&json!({"secret": "anything"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                v["html"].as_str().unwrap_or_default().to_string()
+            }
+        };
+        let html = state("?added=2&updated=0&forgotten=1&by=%3Cb%3Emax").await;
         assert!(
-            !html.contains("<a ") && !html.contains("target=_blank"),
+            html.contains("<bdi dir=auto>&lt;b&gt;max</bdi> saved 2 memories, forgot 1 memory."),
             "{html}"
         );
+        // specs/031 FR-009, specs/034 FR-012: its button puts the memory
+        // card in its place, with the same grant. No link.
+        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
+        assert!(
+            html.contains(
+                "<button type=button data-act=open data-replace=/memory-card/ class=sm>\
+See what I remember</button>"
+            ),
+            "{html}"
+        );
+        card::render::check(&html).unwrap();
         assert!(!html.contains("Tromsø"), "the note holds no fact");
         // No name given: the default; counts that aren't numbers: none.
-        let html = http
-            .get(format!("{url}/note/g1?added=x"))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(html.contains("sesh changed no memories."), "{html}");
+        let html = state("?added=x").await;
+        assert!(
+            html.contains("<bdi dir=auto>sesh</bdi> changed no memories."),
+            "{html}"
+        );
         // The page itself is never framed, and shows nothing without the secret.
         let r = http.get(format!("{url}/memories/g1")).send().await.unwrap();
         let csp = r.headers()["content-security-policy"]
@@ -2394,7 +2416,6 @@ mod tests {
     const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
         ("/logins-card/", "T030"),
         ("/google-card/", "T031"),
-        ("/note/", "T032"),
         ("/credential-card/", "T033"),
         ("/task-login/", "T033"),
         ("/schedules-card/", "T034"),
@@ -2410,8 +2431,35 @@ mod tests {
     /// `html` of its `/state`. A card adds its arm as it moves onto the
     /// model (specs/035 Phase 7).
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
-        let _ = (gw, url, text);
-        panic!("{prefix} is on the model, but its /state isn't drawn with hostile text here")
+        let _ = gw;
+        let enc =
+            |t: &str| -> String { url::form_urlencoded::byte_serialize(t.as_bytes()).collect() };
+        let post = |path: String, body: Value| async move {
+            let v: Value = reqwest::Client::new()
+                .post(path)
+                .header("origin", "null")
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            v["html"].as_str().unwrap_or_default().to_string()
+        };
+        match prefix {
+            // The name in the address's query is shown, never trusted.
+            "/note/" => {
+                post(
+                    format!("{url}/note/g1/state?added=1&by={}", enc(text)),
+                    json!({}),
+                )
+                .await
+            }
+            _ => panic!(
+                "{prefix} is on the model, but its /state isn't drawn with hostile text here"
+            ),
+        }
     }
 
     /// specs/035 FR-022: a card drawn with hostile outside text holds no

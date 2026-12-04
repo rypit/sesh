@@ -426,8 +426,20 @@ pub(crate) fn memory_stack() {
         !note.contains("vegetarian") && !note.contains("Troms"),
         "the note holds no fact: {note}"
     );
-    let frame = page_text(note.split('#').next().unwrap());
-    assert!(frame.contains("sesh saved 2 memories."), "{frame}");
+    // specs/035: the note is drawn by its /state, with its query.
+    let address = note.split('#').next().unwrap();
+    let (path, query) = address.split_once('?').unwrap();
+    let (_, v) = call(
+        "POST",
+        &format!("{path}/state?{query}"),
+        None,
+        Some(json!({})),
+    );
+    let frame = v["html"].as_str().unwrap_or_default().to_string();
+    assert!(
+        frame.contains("<bdi dir=auto>sesh</bdi> saved 2 memories."),
+        "{frame}"
+    );
     assert!(frame.contains("See what I remember"), "{frame}");
     let listed = stack.sesh_ok(&["memory", "list", "sam", "--limit", "100"]);
     for fact in ["Is vegetarian", "Lives in Tromsø"] {

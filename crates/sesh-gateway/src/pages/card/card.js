@@ -82,7 +82,9 @@ function draw(s, t, said) {
 }
 
 async function load(said) {
-  const [s, t] = await post(base + "/state", {});
+  // The address's query (a note's counts, a card's focus) goes along: the
+  // gateway shows it as a hint, never trusts it.
+  const [s, t] = await post(base + "/state" + location.search, {});
   draw(s, t, said);
 }
 

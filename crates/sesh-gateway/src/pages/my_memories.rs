@@ -7,6 +7,8 @@
 //! over. Either is opened by a grant bound to this page and to that
 //! person. No agent reaches any of it.
 
+use super::card::words::{Line, Outside, Slot, Words};
+use super::card::{Action, Block, Card, CardKind, Style, Target};
 use super::my_schedules::{STYLE, headers};
 use super::*;
 use crate::connectors::memory::{Edited, Event, Marked, Source};
@@ -123,11 +125,19 @@ pub fn count(counts: &mut (u64, u64, u64), change: crate::connectors::memory::Ch
 }
 
 /// `GET /note/{grant}?added=&updated=&forgotten=&by=`: the small card
-/// under a reply in which memories changed (specs/034 FR-012). It holds
-/// no fact: a count, the agent's display name, and one button that puts
-/// the memory card in this frame's place (specs/031 FR-009), with the
-/// secret from the frame's own address.
-pub(super) async fn memories_note(
+/// under a reply in which memories changed (specs/034 FR-012). Its
+/// shell; the card script asks `/state` with the address's query.
+pub(super) async fn memories_note(Path(_grant): Path<String>) -> Response {
+    super::card::page(CardKind::Note, "Memory")
+}
+
+/// `POST /note/{grant}/state?added=&updated=&forgotten=&by=`: the note,
+/// drawn on the model. It holds no fact: a count, the agent's display
+/// name from the query (shown, never trusted: outside text), and one
+/// button that puts the memory card in this frame's place (specs/031
+/// FR-009), with the secret from the frame's own address. Like the note
+/// it needs no grant to show: nothing on it is the person's.
+pub(super) async fn memories_note_state(
     Path(_grant): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
@@ -142,25 +152,51 @@ pub(super) async fn memories_note(
         .map(|b| b.chars().filter(|c| !c.is_control()).take(64).collect())
         .filter(|b: &String| !b.trim().is_empty())
         .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
-    let text = note_text(&name, n("added"), n("updated"), n("forgotten"));
-    super::card::legacy_page(
-        "Memory",
-        NOTE_STYLE,
-        &format!(
-            "<p class=who>Memory</p><div class=row><span>{}.</span>\
-<button class='sm alt' id=open>See what I remember</button></div>",
-            escape(&text, FieldKind::Text)
-        ),
-        NOTE_JS,
-    )
+    let card = note_card(&name, (n("added"), n("updated"), n("forgotten")));
+    Json(json!({"html": super::card::render::card(&card)})).into_response()
 }
 
-/// The note is one line: its words, and the button at the end of it.
-const NOTE_STYLE: &str =
-    ".row{margin:2px 0 0}.row button{margin-left:auto}#result:empty{display:none}";
-
-const NOTE_JS: &str = "document.getElementById('open').addEventListener('click', () => \
-location.replace(location.pathname.replace('/note/', '/memory-card/') + location.hash));";
+/// The note as a card: `name`'s counts in the gateway's words, as
+/// `note_text` says them, and the button to the memory card.
+pub(super) fn note_card(name: &str, (added, updated, forgotten): (u64, u64, u64)) -> Card {
+    let mut line = Line::from(Outside::new(name, 64));
+    let mut none = true;
+    for (n, one, many) in [
+        (added, " saved {} memory", " saved {} memories"),
+        (updated, " updated {} memory", " updated {} memories"),
+        (forgotten, " forgot {} memory", " forgot {} memories"),
+    ] {
+        if n == 0 {
+            continue;
+        }
+        if !none {
+            line = line.then(",");
+        }
+        none = false;
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        line = line.then(Words::fill(
+            if n == 1 { one } else { many },
+            vec![Slot::Num(n)],
+        ));
+    }
+    if none {
+        line = line.then(" changed no memories");
+    }
+    Card::new("Memory")
+        .with(Block::Note(line.then(".")))
+        .with(Block::Buttons {
+            actions: vec![Action {
+                verb: "open",
+                label: Words::new("See what I remember"),
+                style: Style::Small,
+                target: Target::Replace {
+                    path: "",
+                    kind: CardKind::Memory,
+                },
+            }],
+            expires: None,
+        })
+}
 
 const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
 async function post(path, body) {

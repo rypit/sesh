@@ -572,6 +572,7 @@ mod tests {
             "details[data-k]",
             "iframe:height",
             "/state",
+            "\"/state\" + location.search",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }
