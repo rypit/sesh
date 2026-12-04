@@ -1,6 +1,6 @@
 # 0043. The gateway is features and a core
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-04
 - **Feature**: specs/037-features-and-core
 - **Supersedes / Amends**: ADR 0019 (decisions 1 to 3: the `Connector` trait as the one shape), ADR 0041 (decision 2: a card's handlers and audit rows stay as they are)
@@ -183,27 +183,59 @@ terms below are used as defined there.
     numbered change. This is a wording change to make, not one made
     here.
 
-### Proposed, not decided
+17. **One transaction per action.** The kernel opens it and hands the
+    feature a handle bound to the owner it derived; a feature holds no
+    unscoped connection. Each store is written once, against Postgres,
+    and the in-memory twins (the `Postgres | Memory` enums) go. No ORM:
+    `tokio-postgres`, with a pool and rows read by column name. (Today
+    `db.rs` holds one connection behind a lock.)
+18. **Deferred work is the core's to run.** A feature declares a kind
+    of deferred work (embed a passage, read a file) and its handler. An
+    action adds an item in its own transaction; the item names the
+    thing by kind and id and never holds content. The core runs it,
+    with retries and a limit per kind on how many run at once. One
+    supervisor starts every background job, restarts one that dies and
+    reports each to `sesh doctor`.
+19. **An ask a chat's run didn't see answered starts a run when it
+    is.** The call holds briefly; unanswered, it tells the agent the
+    person is being asked and the reply ends. When the person approves
+    or provides, the core starts one background run in that chat,
+    carrying the notice, and its result is posted there. A declined or
+    expired ask starts nothing; its notice waits for the next run. So
+    four things start a run: a chat, a schedule, a goal and an answer.
+20. **An informing effect is never a reason to refuse.** A call that
+    shows a card succeeds wherever it is made and returns its result.
+    In a background run the card rides on the message the core posts
+    with the run's result, as a handed-over file does; if the run posts
+    nothing, the card is dropped. The agent is told which. A card keeps
+    its own grant's lifetime; the schedules card keeps its long one.
+21. **It lands as one change, built toward the destination.** The core
+    is built first, with a test feature; features are then ported onto
+    it and the old code deleted as each lands. Commits on the way need
+    not pass. A test is kept, rewritten or dropped by the new strategy,
+    not because it passes today.
+22. **A ledger of guarantees decides when it is done.** Every guarantee
+    sesh makes (the constitution's, the ADRs', and those today's tests
+    check) is a line in `specs/037-features-and-core/ledger.md`. The
+    change is complete when each line names its check in the new
+    suite. No guarantee is dropped without the constitution saying so
+    (principle X).
+23. **The tests follow the architecture.** Five tiers:
+    - **kernel**: the path itself, on a test feature with a real
+      Postgres (scoping, gates by actor, audit before a change, the
+      transaction);
+    - **conformance**: generated from every feature's declaration (each
+      action from each surface refuses another owner, audits a change,
+      leaks no content);
+    - **feature**: a feature's own logic, its outside service faked;
+    - **whole stack**: only what a stack can prove (network and service
+      isolation, secret rotation, backup and restore, one chat end to
+      end through Open WebUI);
+    - **eval**: the model-facing behaviour and the injection tasks.
 
-Each has a default the household has not yet agreed.
-
-1. **Data layer.** The kernel opens one transaction per action and
-   hands the feature an owner-scoped handle. Each store is written once
-   against Postgres, and the in-memory twins (the `Postgres | Memory`
-   enums) go. No ORM: keep `tokio-postgres`, with a pool and typed
-   rows. (Today `db.rs` holds one connection behind a lock.)
-2. **Deferred work** (embed a passage, read a file). A feature declares
-   it; the kernel runs and supervises it. One supervisor for every
-   background job, reporting to `sesh doctor`.
-3. **An unanswered ask in a chat.** The call holds briefly, then tells
-   the agent the person is being asked; the ask stays open.
-4. **An informing effect when nobody is present** (a show method in a
-   scheduled run; today such methods refuse). It rides on the message
-   sesh posts, or is dropped, and the agent is told which.
-5. **Landing.** A layer test in `crates/sesh-cli/tests/principles.rs`
-   lists today's violations and only lets the list shrink. One feature
-   moves per pull request, memory first as the proof of the shape. The
-   gateway is split into crates only after its modules are acyclic.
+    While the change is in flight only the tier being built is run, and
+    CI's stack jobs run on request; the whole new suite runs before the
+    merge.
 
 ## Alternatives
 
