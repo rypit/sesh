@@ -205,6 +205,37 @@ page that carries a script or an escape of its own.
 
 ---
 
+### User Story 6 - See every card without running sesh (Priority: P3)
+
+A reviewer opens `docs/screenshots/cards/` and sees every card, with
+made-up data, as a person would on a desktop and on a phone, in light
+and in dark, in a folder for its connector. When a pull request changes
+a card, its screenshots change in the same pull request, and CI fails
+if they weren't regenerated.
+
+**Why this priority**: cards are reviewed by eye; today that takes a
+running stack and a manual screenshot pass.
+
+**Independent Test**: `make screenshots` twice in a row produces
+byte-identical files; CI regenerates them in the same pinned
+environment and fails on any difference.
+
+**Acceptance Scenarios**:
+
+1. **Given** the card fixtures, **When** `make screenshots` runs,
+   **Then** every fixture of every card kind is written as
+   `docs/screenshots/cards/<connector>/<card>[-<state>]-<desktop|mobile>-<light|dark>.png`,
+   and nothing else is left in that folder.
+2. **Given** no Docker stack and no Open WebUI, **When** it runs,
+   **Then** it needs neither.
+3. **Given** a card change without regenerated screenshots, **When**
+   CI runs, **Then** the screenshots job fails and uploads the fresh
+   set as an artifact.
+4. **Given** no change, **When** it runs again, **Then** no file
+   changes.
+
+---
+
 ### Edge Cases
 
 - **A huge list.** A summary and a card are both bounded (FR-003): a
@@ -340,11 +371,37 @@ page that carries a script or an escape of its own.
   as other cards (a nonce for its script, `base-uri` and
   `form-action` none).
 
+**The screenshots**
+
+- **FR-026**: Every card kind MUST have named mock fixtures (fixed
+  data, a fixed clock), one per state worth seeing, kept beside the
+  card and used by the frame check (FR-022) too; none holds a real
+  person's data, address or secret.
+- **FR-027**: `make screenshots` MUST render every fixture without the
+  stack or Open WebUI, and screenshot the card at desktop (720 CSS
+  pixels) and mobile (358) widths, at twice the pixel density, in
+  light and dark, into
+  `docs/screenshots/cards/<connector>/<card>[-<state>]-<width>-<scheme>.png`,
+  removing files no fixture produces. An approval card goes under the
+  connector that asks; a card with no connector under its own name
+  (`google/`).
+- **FR-028**: The output MUST be deterministic: a pinned browser in a
+  pinned container image, a fixed font (the repository's DejaVu Sans,
+  given through the card style's own font variable), locale, time
+  zone and clock, and no animation; two runs give byte-identical files.
+- **FR-029**: CI MUST regenerate the screenshots in the same container
+  when card code, fixtures or the tool change, fail if
+  `docs/screenshots/cards` differs, and upload the fresh set as an
+  artifact. Nothing commits screenshots but a person.
+- **FR-030**: The screenshot tool's npm packages MUST be pinned by a
+  lockfile and checked by `scripts/npm-check.py` like the others.
+
 **The skill**
 
 - **FR-024**: `.claude/skills/create-card/SKILL.md` MUST give the steps
   for a new card: its summary and note, its definition, its handlers
   (audited first), its registration (`framed_page`, `LINES`), its
+  fixtures and screenshots, its
   tests (including the negative ones and injection coverage), and the
   spec and ADR it needs; it is written after the model exists and
   checked against the calendar and mail cards.
@@ -385,6 +442,9 @@ page that carries a script or an escape of its own.
 - **SC-007**: No card's content holds a link, a script or an unmarked
   hidden character, for any input, including hostile event titles and
   mail bodies.
+- **SC-008**: Every card's screenshots are in the repository and current
+  on every merged change; regenerating them takes under two minutes
+  after the build, and twice gives identical files.
 
 ## Clarifications
 
@@ -393,6 +453,10 @@ page that carries a script or an escape of its own.
 - Q: Is Send on the draft card the person's own approval of
   `mail.send` for that draft? → A: Yes (option A): audited first, the
   same row as approving, no standing rule (FR-019a).
+- Q: How are card screenshots published? → A: committed by the person
+  with the change (`make screenshots` in a pinned container); CI
+  regenerates, fails on a difference and uploads the fresh set; no bot
+  commits (FR-026–FR-030).
 
 ## Assumptions
 

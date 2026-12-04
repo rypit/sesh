@@ -29,6 +29,16 @@ Expect: a show call's result carries the summary; the draft card's
 Send sends once and writes the approved `mail.send` row first; a
 changed draft is refused.
 
+## Card screenshots
+
+```sh
+make screenshots          # writes docs/screenshots/cards/<connector>/*.png
+make screenshots-check    # what CI runs: regenerate, fail on any difference
+```
+
+Expect: every file in contracts/screenshots.md, nothing else; a second
+run changes nothing.
+
 ## In Open WebUI (screenshots)
 
 1. `STUB_SCRIPT=agent sesh up` on a stub stack with a user and an agent

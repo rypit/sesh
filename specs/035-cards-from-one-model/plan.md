@@ -14,13 +14,14 @@ WebUI's light or dark setting and any install-wide theme. Cards that
 show the person's data give the agent a bounded summary of it. On that
 base: the calendar agenda card, the mail draft card (whose Send is the
 person's approval of that draft), and the `create-card` skill. Three
-fixes from the research ride along.
+fixes from the research ride along, and every card gets committed,
+deterministic screenshots from mock fixtures.
 
 Six parts, in this order: **A** the model and the style (no card moves
 yet), **B** the summaries, **C** the nine cards move onto the model,
 **D** the theme stylesheet, **E** the agenda and draft cards, **F** the
-fixes, the skill and the docs. A and F's fixes can go first; B stands
-alone; C needs A; E needs A and B.
+fixes, the skill and the docs, **G** the fixtures and screenshots. A and F's fixes can go first; B stands
+alone; C needs A; E needs A and B; G needs A, and grows with C and E.
 
 ## Technical Context
 
@@ -30,7 +31,7 @@ alone; C needs A; E needs A and B.
 
 **Storage**: none new; no schema step (`SCHEMA_VERSION` 10)
 
-**Testing**: `cargo test` (unit: the model, the escape, every card, `every_frame_in_the_chat_is_a_card` extended), stack tests one at a time, the eval's `inject-calendar`/`inject-mail`, screenshots in Open WebUI
+**Testing**: `cargo test`, `make screenshots-check` (unit: the model, the escape, every card, `every_frame_in_the_chat_is_a_card` extended), stack tests one at a time, the eval's `inject-calendar`/`inject-mail`, screenshots in Open WebUI
 
 **Target Platform**: the gateway's approvals listener (:7002), framed in Open WebUI v0.13.5 (pinned); Chromium and Firefox
 
@@ -97,6 +98,7 @@ specs/035-cards-from-one-model/
 │   ├── card-page.md   # shell, /state, data attributes, /theme.css, checks
 │   └── methods.md     # show summaries, calendar.show, mail.draft, draft card actions
 ├── quickstart.md
+├── contracts/screenshots.md  # fixtures, file names, make targets, CI job
 ├── checklists/requirements.md
 └── tasks.md           # /speckit-tasks
 ```
@@ -130,6 +132,12 @@ deploy/
 └── webui/custom.css       # the default: the colour-scheme rule; `sesh init` copies it to the data dir once
 crates/sesh-stub-llm/src/main.rs   # [agent:show-calendar], [agent:draft]; show steps stay brief
 .claude/skills/create-card/SKILL.md
+crates/sesh-gateway/src/pages/card/fixtures.rs   # mock fixtures (and the hostile ones)
+crates/sesh-gateway/examples/card-gallery.rs     # fixtures → self-contained HTML
+scripts/card-gallery/{package.json,package-lock.json,shoot.mjs}   # pinned Playwright
+docs/screenshots/cards/<connector>/*.png
+Makefile                   # screenshots, screenshots-check (pinned Playwright image)
+.github/workflows/ci.yml   # the card-screenshots job
 ```
 
 **Structure Decision**: the card model is a module of the gateway's

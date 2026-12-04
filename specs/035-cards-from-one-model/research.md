@@ -167,3 +167,36 @@ gateway serves no font).
   `webui-features` fetches Open WebUI's page and its stylesheets and
   fails if any name is missing, and that `custom.css` is the mounted
   file with the colour-scheme rule.
+
+## R11. Card screenshots, fast and deterministic
+
+- **Decision**: fixtures in Rust beside each card; a gateway example
+  (`cargo run -p sesh-gateway --example card-gallery -- <dir>`) writes
+  each fixture as one self-contained HTML file (the shell with the
+  rendered card in place, the shared style inline, no network, no
+  script needed to draw it); a Node script with a lockfile-pinned
+  Playwright screenshots `#card` in Chromium. `make screenshots` runs
+  both inside the pinned Playwright container image
+  (`mcr.microsoft.com/playwright:v<same version>-noble`, by digest),
+  mounting the repository; CI runs the same target and
+  `git diff --exit-code docs/screenshots/cards`.
+- **Determinism**: same image (browser, fonts, freetype), the
+  repository's DejaVu Sans set through `--app-font-family` (the theme
+  variable an operator would use), locale `en-GB`, time zone `UTC`, a
+  fixed clock in the fixtures and `page.clock` for `<time>` rendering,
+  `reducedMotion: 'reduce'`, `deviceScaleFactor: 2`, screenshots of
+  the `#card` element only (no page chrome), animations off. A check
+  runs the tool twice and compares bytes.
+- **Speed**: no Docker build and no stack: one cargo example (cached
+  in CI) and one browser for every shot (~100), with pages loaded from
+  files.
+- **Publishing**: the person commits the regenerated files with the
+  change; CI fails on a difference and uploads the fresh set as an
+  artifact (user's choice, option A). A bot committing back was
+  rejected: commits made with the workflow token start no CI, need
+  `contents: write`, and fail for forks.
+- **Alternatives considered**: screenshots in Open WebUI on a stub
+  stack (realistic, but slow and not deterministic: stays the manual
+  check in quickstart.md); the gateway's own CDP code driving the
+  browser image (needs the image build); the runner's preinstalled
+  Chrome (its version floats).
