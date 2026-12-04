@@ -1074,8 +1074,8 @@ mod tests {
         let (_, v) = ask(&url, &state, json!({"secret": secret})).await;
         let words = v["html"].as_str().unwrap();
         assert!(
-            words.contains("<bdi>fake-bank.test</bdi>")
-                && words.contains("<bdi>ferries.example</bdi>")
+            words.contains("<b>fake-bank.test</b>")
+                && words.contains("<b>ferries.example</b>")
                 && words.contains("by you")
                 && !words.contains("bens.example")
                 && !words.contains("hunter2")
@@ -1119,6 +1119,32 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{v}");
         let (card, card_secret) = (v["card"].as_str().unwrap(), v["secret"].as_str().unwrap());
+        // specs/035: the card script sends the row's id, and takes the
+        // frame to the answer's `replace` address, a login card.
+        assert_eq!(
+            v["replace"]["address"].as_str().unwrap(),
+            format!("{card}#{card_secret}")
+        );
+        let (status, by_id) = ask(
+            &url,
+            &act,
+            json!({"secret": secret, "action": "replace", "id": "ferries.example"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{by_id}");
+        assert!(
+            by_id["replace"]["address"]
+                .as_str()
+                .unwrap()
+                .starts_with("/credential-card/"),
+            "{by_id}"
+        );
+        let shell_words = words.to_string();
+        assert!(
+            shell_words.contains("data-act=replace data-replace=/credential-card/ data-path=act")
+                && shell_words.contains("<div class=item data-id=ferries.example>"),
+            "{shell_words}"
+        );
         let (_, shown) = ask(
             &url,
             &format!("{card}/state"),

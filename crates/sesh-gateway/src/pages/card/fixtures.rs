@@ -35,7 +35,37 @@ impl Fixture {
 /// Every card sesh shows, in every state its screenshots show. Each card
 /// adds its own as it moves onto the model (specs/035 Phase 7).
 pub fn all() -> Vec<Fixture> {
-    Vec::new()
+    let mut all = Vec::new();
+    all.extend(logins());
+    all
+}
+
+/// "Your logins": two sites and Google, and none at all.
+fn logins() -> Vec<Fixture> {
+    use crate::browser::logins::SiteLogin;
+    let login = |site: &str, days: i64, by: &str| SiteLogin {
+        site: site.into(),
+        saved_at: (NOW - days * 86_400) as u64,
+        saved_by: by.into(),
+    };
+    let sites = [
+        login("fake-bank.example", 3, "person"),
+        login("ferries.example", 40, "operator"),
+    ];
+    let f = |state, content| Fixture {
+        connector: "browser",
+        card: "logins-card",
+        state,
+        kind: CardKind::Logins,
+        content,
+    };
+    vec![
+        f(None, crate::pages::logins_card::card_of(&sites, true)),
+        f(
+            Some("empty"),
+            crate::pages::logins_card::card_of(&[], false),
+        ),
+    ]
 }
 
 /// Outside text that tries to be what it isn't: markup, a link, a

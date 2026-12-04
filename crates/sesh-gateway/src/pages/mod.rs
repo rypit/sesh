@@ -2392,7 +2392,6 @@ mod tests {
     /// their `/state` isn't yet drawn with hostile text here. Each task
     /// removes its rows.
     const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
-        ("/logins-card/", "T030"),
         ("/google-card/", "T031"),
         ("/note/", "T032"),
         ("/credential-card/", "T033"),
@@ -2410,8 +2409,40 @@ mod tests {
     /// `html` of its `/state`. A card adds its arm as it moves onto the
     /// model (specs/035 Phase 7).
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
-        let _ = (gw, url, text);
-        panic!("{prefix} is on the model, but its /state isn't drawn with hostile text here")
+        // The `html` of `POST {path}/state` with `body`.
+        async fn state_of(url: &str, path: &str, body: Value) -> String {
+            let v: Value = reqwest::Client::new()
+                .post(format!("{url}{path}/state"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            v["html"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: no html: {v}"))
+                .to_string()
+        }
+        // A card's address on the test listener: its path and its secret.
+        fn at(card: &str) -> (String, String) {
+            let (path, secret) = card.split_once('#').unwrap();
+            let path = path.split_once("://").map_or(path, |(_, p)| p);
+            (path[path.find('/').unwrap()..].to_string(), secret.into())
+        }
+        match prefix {
+            "/logins-card/" => {
+                // A site is a validated host name when it is saved; one
+                // that isn't is still drawn as outside text.
+                gw.logins.saved("ana", text, "person", 1).await.unwrap();
+                let (path, secret) = at(&logins_card(gw, "ana").await.unwrap());
+                state_of(url, &path, json!({"secret": secret})).await
+            }
+            _ => panic!(
+                "{prefix} is on the model, but its /state isn't drawn with hostile text here"
+            ),
+        }
     }
 
     /// specs/035 FR-022: a card drawn with hostile outside text holds no
