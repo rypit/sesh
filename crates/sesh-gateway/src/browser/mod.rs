@@ -46,6 +46,9 @@ pub struct Hub {
     pub replace_forms: std::sync::Mutex<std::collections::HashSet<String>>,
     /// The login cards on which the person forgot the stored login.
     pub forgotten_forms: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The login cards of waiting tasks (`/task-login/`): form id → the
+    /// task. Its wording, and "Cancel the task", rest on it.
+    pub task_forms: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl Default for Hub {
@@ -61,6 +64,7 @@ impl Default for Hub {
             declined_forms: std::sync::Mutex::default(),
             replace_forms: std::sync::Mutex::default(),
             forgotten_forms: std::sync::Mutex::default(),
+            task_forms: std::sync::Mutex::default(),
         }
     }
 }

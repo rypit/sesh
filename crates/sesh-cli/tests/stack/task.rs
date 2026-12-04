@@ -347,8 +347,7 @@ pub(crate) fn task_stack() {
     assert_eq!(s, 200, "{v}");
     let words = v["html"].as_str().unwrap_or_default();
     assert!(
-        words.contains("Add your login for <bdi>fake-bank.test</bdi>?")
-            && !words.contains("value="),
+        words.contains("Add your login for fake-bank.test?") && !words.contains("value="),
         "{words}"
     );
     let (s, _) = call(
@@ -495,7 +494,7 @@ pub(crate) fn task_stack() {
     assert_eq!(s, 200, "{v}");
     let words = v["html"].as_str().unwrap_or_default();
     assert!(
-        words.contains("<bdi>fake-bank.test</bdi>") && !words.contains("hunter2"),
+        words.contains("<b>fake-bank.test</b>") && !words.contains("hunter2"),
         "{words}"
     );
     let (s, v) = call(

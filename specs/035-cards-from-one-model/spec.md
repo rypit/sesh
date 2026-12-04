@@ -337,6 +337,30 @@ environment and fails on any difference.
   Open WebUI upgrade checklist, with a check that fails if a pinned
   version lacks them.
 
+**Icons**
+
+- **FR-031**: Every card MUST show one icon before its label, from
+  Material Symbols (Outlined, weight 400, no fill, optical size 20),
+  chosen by the card's kind and never by an agent, an argument or
+  outside text: approval, the asking connector's icon (mail `mail`,
+  calendar `calendar_month`, browser `language`, schedule
+  `event_repeat`, feeds `rss_feed`, otherwise `verified_user`); memory
+  note and memory card `psychology`; schedules and tasks
+  `event_repeat`; your logins `key`; site login `password`; task login
+  `lock_open`; Google `add_link`; live view `language`; agenda
+  `calendar_month`; mail draft `edit_note`. A warning inside a card
+  shows `warning`.
+- **FR-032**: The icons MUST come from a font sesh ships itself: a
+  subset of Material Symbols holding only the icons in use, at the one
+  style above, committed with its Apache-2.0 licence and the upstream
+  file's source and checksum, served by the gateway at
+  `/card-icons.woff2` (`font-src 'self'`). No icon or font MUST be
+  fetched from anywhere else, at build or run time.
+- **FR-033**: An icon MUST be drawn from its codepoint by the card
+  style, named in the HTML only by a fixed class; it carries no text a
+  person or a screen reader reads (`aria-hidden`), and a test fails if
+  a kind's icon is missing from the font.
+
 **The cards**
 
 - **FR-017**: The nine existing cards MUST be rebuilt on the model
@@ -442,6 +466,8 @@ environment and fails on any difference.
 - **SC-007**: No card's content holds a link, a script or an unmarked
   hidden character, for any input, including hostile event titles and
   mail bodies.
+- **SC-009**: Every card shows its kind's icon in light and dark, at
+  desktop and phone widths, with no request leaving the install.
 - **SC-008**: Every card's screenshots are in the repository and current
   on every merged change; regenerating them takes under two minutes
   after the build, and twice gives identical files.
@@ -453,6 +479,8 @@ environment and fails on any difference.
 - Q: Is Send on the draft card the person's own approval of
   `mail.send` for that draft? → A: Yes (option A): audited first, the
   same row as approving, no standing rule (FR-019a).
+- Q: Icons on cards? → A: Material Symbols, self-hosted as a subset
+  font (not a CDN), one icon a kind before the label (FR-031–FR-033).
 - Q: How are card screenshots published? → A: committed by the person
   with the change (`make screenshots` in a pinned container); CI
   regenerates, fails on a difference and uploads the fresh set; no bot

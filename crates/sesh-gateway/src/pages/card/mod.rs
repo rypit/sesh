@@ -410,6 +410,7 @@ pub(crate) const LEGACY_STYLE: &str = concat!(frame!(), base!(), buttons!());
 /// What every card's script starts with: one way to ask the gateway,
 /// a line for what happened, and the frame's height. The card tells the
 /// chat a number and nothing else, and acts on nothing the chat sends.
+#[allow(dead_code)] // goes with T038
 pub(super) const BASE_JS: &str = r#"async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
   return [r.status, await r.json().catch(() => ({}))];
@@ -422,12 +423,14 @@ new ResizeObserver(tell).observe(document.body);"#;
 /// It holds nothing of the request: its script asks with the secret in
 /// the frame's own address. No cookie, no stored state. `style` is the
 /// card's own rules, after the shared ones.
+#[allow(dead_code)] // goes with T038
 pub(super) fn legacy_shell(title: &str, style: &str, script: &str) -> Response {
     legacy_page(title, style, "Loading…", script)
 }
 
 /// A card with `body` (the gateway's own HTML, escaped where it must
 /// be) in `#body`, then `#result`, and `BASE_JS` before `script`.
+#[allow(dead_code)] // goes with T038
 pub(super) fn legacy_page(title: &str, style: &str, body: &str, script: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
@@ -456,17 +459,26 @@ pub(crate) const CARD_JS: &str = include_str!("card.js");
 /// `kind` decides the policy: only the live view shows images (`blob:`).
 #[allow(dead_code)]
 pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
-    shell(kind, label.into(), false)
+    shell(kind, label.into(), "", false)
 }
 
 /// The same shell as a page of its own, never framed (the memories and
 /// schedules pages, which take the cards' blocks so a rule stays in one
 /// place): the card fills the page, with no frame around it.
 pub(super) fn full_page(kind: CardKind, label: impl Into<words::Words>) -> Response {
-    shell(kind, label.into(), true)
+    shell(kind, label.into(), "", true)
 }
 
-fn shell(kind: CardKind, label: words::Words, full: bool) -> Response {
+/// The live view's shell (spec FR-008's one exception): the card's
+/// shell, with the view's own stream script (`stream`, a fixed file)
+/// before `CARD_JS` in the same nonce'd script, and a policy that lets it
+/// open its stream (`ws:`/`wss:`) and show the frames (`blob:`). The
+/// stream runs only from events, so it may use `CARD_JS`'s `say`.
+pub(crate) fn live_page(label: impl Into<words::Words>, stream: &'static str) -> Response {
+    shell(CardKind::Live, label.into(), stream, false)
+}
+
+fn shell(kind: CardKind, label: words::Words, stream: &str, full: bool) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let class = if full { " class=page" } else { "" };
     let card =
@@ -475,17 +487,17 @@ fn shell(kind: CardKind, label: words::Words, full: bool) -> Response {
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
-<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{CARD_JS}</script>",
+<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
         label.html()
     );
-    let images = if kind == CardKind::Live {
-        " img-src blob:;"
+    let (connect, images) = if kind == CardKind::Live {
+        (" ws: wss:", " img-src blob:;")
     } else {
-        ""
+        ("", "")
     };
     let policy = format!(
         "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
-connect-src 'self';{images} base-uri 'none'; form-action 'none'"
+connect-src 'self'{connect};{images} base-uri 'none'; form-action 'none'"
     );
     (
         [
@@ -599,7 +611,7 @@ mod tests {
             "details[data-k]",
             "iframe:height",
             "/state",
-            "\"/state\" + location.search",
+            "here === base ? location.search : \"\"",
             // The schedules card's older address acts at its own.
             ".replace(/^\\/frame\\//, \"/schedules-card/\")",
             // A replace inside a row goes to that row's card.
@@ -628,6 +640,26 @@ mod tests {
         }
         assert_eq!(CARD_JS.matches("outerHTML").count(), 1);
         assert_eq!(CARD_JS.matches("postMessage").count(), 1);
+    }
+
+    #[test]
+    fn a_card_can_hand_the_script_on_to_the_card_it_shows() {
+        // specs/035 T033: a task's login card is opened with the task's
+        // grant, and shows a site login card made for it. Its answer
+        // names that card's address and secret (`at`), and the script
+        // asks there from then on: same origin, a path, never another
+        // host or a scheme.
+        for a in [
+            "t.at",
+            "typeof t.at.path === \"string\"",
+            "typeof t.at.secret === \"string\"",
+            "/^\\/[a-z]/.test(t.at.path)",
+            "here + \"/state\"",
+            "{secret: key}",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        assert!(!CARD_JS.contains("base + \"/state\""));
     }
 
     #[test]

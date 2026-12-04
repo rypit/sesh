@@ -111,7 +111,7 @@ crates/sesh-gateway/src/pages/
 │   ├── mod.rs             # Card, Block, Row, Action, CardKind, address(), page(), shell
 │   ├── words.rs           # Words, Outside, Line, the one escape (from approvals::render::text_html)
 │   ├── render.rs          # Card → HTML
-│   ├── style.css          # the shared style on Open WebUI's variables (include_str!)
+│   ├── style.css          # the shared style on Open WebUI's variables (include_str!), icon codepoints
 │   └── card.js            # CARD_JS (include_str!)
 ├── agenda_card.rs         # new: /agenda-card/{grant}
 ├── draft_card.rs          # new: /draft-card/{grant}
@@ -120,7 +120,7 @@ crates/sesh-gateway/src/pages/
 └── mod.rs                 # framed_page (two prefixes), GET /theme.css, the extended check
 crates/sesh-gateway/src/
 ├── approvals/render.rs    # text_html moves to card/words.rs; the full page reuses it
-├── browser/live_view.html # shared style and script, the nonce'd policy
+├── browser/live_view.js   # the stream script alone; the card is card::live_page
 ├── connectors/{memory,schedule,google}.rs, browser/mod.rs   # summaries; calendar.show; draft card note
 ├── relay.rs, relay/lines.rs, relay/turns.rs   # the two new card kinds, SHOWN/SHOWN_DRAFT
 └── google.rs              # drafts.get/send/delete, behind connectors/google.rs's functions
@@ -134,6 +134,8 @@ crates/sesh-stub-llm/src/main.rs   # [agent:show-calendar], [agent:draft]; show 
 .claude/skills/create-card/SKILL.md
 crates/sesh-gateway/src/pages/card/fixtures.rs   # mock fixtures (and the hostile ones)
 crates/sesh-gateway/examples/card-gallery.rs     # fixtures → self-contained HTML
+crates/sesh-gateway/assets/card-icons.{woff2,LICENSE,SOURCE}   # Material Symbols subset (R12)
+scripts/subset-icons.py    # makes the subset by hand from the pinned upstream font
 scripts/card-gallery/{package.json,package-lock.json,shoot.mjs}   # pinned Playwright
 docs/screenshots/cards/<connector>/*.png
 Makefile                   # screenshots, screenshots-check (pinned Playwright image)

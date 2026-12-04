@@ -114,14 +114,14 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 **Independent Test**: each card's existing tests pass with markup updated; its frame-check exception is removed; no card carries its own script (spec FR-008).
 
-- [ ] T030 [US5] Logins card (`gw/pages/logins_card.rs`) on the model; fixtures `logins-card`, `logins-card-empty`; remove its frame-check exception.
-- [ ] T031 [US5] Google card (`gw/pages/credential_card.rs`) on the model; fixtures `google-card-not-set-up`, `google-card-started`; exception removed.
+- [x] T030 [US5] Logins card (`gw/pages/logins_card.rs`) on the model; fixtures `logins-card`, `logins-card-empty`; remove its frame-check exception.
+- [x] T031 [US5] Google card (`gw/pages/credential_card.rs`) on the model; fixtures `google-card-not-set-up`, `google-card-started`; exception removed.
 - [ ] T032 [US5] Memory note (`gw/pages/my_memories.rs`) on the model; fixture `note`; exception removed.
-- [ ] T033 [US5] Site login and task login cards (`gw/pages/credential_card.rs`) on the model (`Form` with Text and Password, `Details` two-factor); fixtures `site-login`, `site-login-saved`, `task-login`; exceptions removed; `FORM_STYLE` goes.
+- [x] T033 [US5] Site login and task login cards (`gw/pages/credential_card.rs`) on the model (`Form` with Text and Password, `Details` two-factor); fixtures `site-login`, `site-login-saved`, `task-login`; exceptions removed; `FORM_STYLE` goes.
 - [ ] T034 [US5] Schedules card and page (`gw/pages/schedules_card.rs`, `my_schedules.rs`) on the model, the page taking the same blocks; fixtures `schedules-card`, `-running`, `-paused`, `-task-waiting`; exception removed.
 - [ ] T035 [US5] Memory card and page (`gw/pages/my_memories.rs`) on the model (inline edit as a `Form` TextArea behind a `Replace`-free toggle in `CARD_JS`); fixtures `memory-card`, `-profile`, `-empty`; exception removed.
 - [ ] T036 [US5] Approval card (`gw/pages/approve.rs`, `approvals/render.rs`) on the model; the full page shares the blocks and keeps its layout; fixtures `approval-propose`, `-submit`, `-create`, `-send`, `-add` under their connectors; exception removed.
-- [ ] T037 [US5] Live view (`gw/browser/live_view.html`, `live.rs`): the shared style and `CARD_JS`'s height telling, its stream script kept; fixture `live`, `live-waiting` (a still image); exception removed.
+- [x] T037 [US5] Live view (`gw/browser/live_view.js` (was `live_view.html`), `live.rs`): the shared style and `CARD_JS`'s height telling, its stream script kept; fixture `live`, `live-waiting` (a still image); exception removed.
 - [ ] T038 [US5] Remove what's left: the per-card scripts, `BASE_JS`, the four two-tap confirms, the seven address builders (now `card::address`), the copied `owner_of`; a test in `gw/pages/mod.rs` that no source file under `pages/` but `card/` writes `<script` or calls an escape (SC-006).
 - [ ] T039 [US5] `.claude/skills/create-card/SKILL.md` (frontmatter like the speckit skills, `user-invocable: true`): the steps of spec FR-024, each naming its file and check; verified by walking it for the agenda and draft cards and fixing what was missing.
 
@@ -133,13 +133,20 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 **Independent Test**: `make screenshots` twice gives identical files; `make screenshots-check` fails on a stale set.
 
-- [ ] T040 [US6] `crates/sesh-gateway/examples/card-gallery.rs`: every `fixtures::all()` entry to one self-contained HTML file (shell with the rendered card in place, style inline, `--app-font-family` set to DejaVu Sans from `crates/sesh-gateway/assets/`, no network). Test in `fixtures.rs`: every `CardKind` has at least one fixture; names are unique; connectors are contracts/screenshots.md's folders.
-- [ ] T041 [US6] `scripts/card-gallery/` (`package.json`, `package-lock.json` pinning Playwright, `shoot.mjs`): one Chromium; widths 720 and 358, scale 2; `colorScheme` light and dark; locale `en-GB`, `timezoneId` `UTC`, `page.clock` at `NOW`, reduced motion; screenshot `#card`; write the file names of contracts/screenshots.md and delete any other file in `docs/screenshots/cards/`. `scripts/npm-check.py` checks this package (licences, Node major, advisories; FR-030).
-- [ ] T042 [US6] `Makefile`: `screenshots` (build the example, run `shoot.mjs` in the Playwright image pinned by digest, matching the lockfile's version) and `screenshots-check` (the same, then `git diff --exit-code docs/screenshots/cards`; also runs twice and compares bytes, FR-028).
-- [ ] T043 [US6] `.github/workflows/ci.yml`: job `card-screenshots` (contracts/screenshots.md triggers and paths, `contents: read`, cargo and image caches, `make screenshots-check`, upload `card-screenshots` on failure).
+- [x] T040 [US6] `crates/sesh-gateway/examples/card-gallery.rs`: every `fixtures::all()` entry to one self-contained HTML file (shell with the rendered card in place, style inline, `--app-font-family` set to DejaVu Sans from `crates/sesh-gateway/assets/`, no network). Test in `fixtures.rs`: every `CardKind` has at least one fixture; names are unique; connectors are contracts/screenshots.md's folders.
+- [x] T041 [US6] `scripts/card-gallery/` (`package.json`, `package-lock.json` pinning Playwright, `shoot.mjs`): one Chromium; widths 720 and 358, scale 2; `colorScheme` light and dark; locale `en-GB`, `timezoneId` `UTC`, `page.clock` at `NOW`, reduced motion; screenshot `#card`; write the file names of contracts/screenshots.md and delete any other file in `docs/screenshots/cards/`. `scripts/npm-check.py` checks this package (licences, Node major, advisories; FR-030).
+- [x] T042 [US6] `Makefile`: `screenshots` (build the example, run `shoot.mjs` in the Playwright image pinned by digest, matching the lockfile's version) and `screenshots-check` (the same, then `git diff --exit-code docs/screenshots/cards`; also runs twice and compares bytes, FR-028).
+- [x] T043 [US6] `.github/workflows/ci.yml`: job `card-screenshots` (contracts/screenshots.md triggers and paths, `contents: read`, cargo and image caches, `make screenshots-check`, upload `card-screenshots` on failure).
 - [ ] T044 [US6] Generate and commit `docs/screenshots/cards/` with `make screenshots`.
 
 ---
+
+## Phase 8b: Icons (US4, US5) — FR-031–FR-033
+
+- [ ] T050 `scripts/subset-icons.py` (fontTools, run by hand, not in CI): from the pinned upstream Material Symbols Outlined variable font, instance FILL 0 / wght 400 / GRAD 0 / opsz 20, keep only data-model.md `Icon`'s codepoints, write `crates/sesh-gateway/assets/card-icons.woff2`, `card-icons.LICENSE` (Apache-2.0) and `card-icons.SOURCE` (upstream path, commit, SHA-256, codepoints). Commit the three files (research R12).
+- [ ] T051 Tests first in `gw/pages/card/`: `Icon` (data-model.md `Icon`, `Card.icon`) and `CardKind::icon()` per FR-031 (the approval card's icon from its connector); the renderer writes `<span class="ico ico-…" aria-hidden=true></span>` before the label and nothing else; every variant's codepoint is in `card-icons.SOURCE`'s list; the style maps every variant and declares the `@font-face`; no icon from an argument or outside text.
+- [ ] T052 `GET /card-icons.woff2` in `gw/pages/mod.rs` (contracts/card-page.md) and `font-src 'self'` in the shell's policy; tests: bytes, type, cache, no other path; frame rule unchanged.
+- [ ] T053 The gallery (`card-gallery.rs`, `fixtures::page`) embeds the icon font as a `data:` URL; regenerate the screenshots (T044).
 
 ## Phase 9: Polish & cross-cutting — plan part F
 
@@ -159,6 +166,7 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - **US4 (Phase 6)** needs T006 and T007; independent of US1–US3.
 - **US5 (Phase 7)**: T030–T037 each need Phase 2; any order, simplest first as listed; T038 after all of them; T039 after US2 and US3.
 - **US6 (Phase 8)** needs T008 and at least one card on the model; T044 after US2, US3 and US5 so every card has fixtures.
+- **Phase 8b** after Phase 7 (every card on the model) and before T044.
 - **Phase 9** last.
 
 ## Parallel Opportunities

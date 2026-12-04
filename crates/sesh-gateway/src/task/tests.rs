@@ -1338,7 +1338,7 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     let words = shown["html"].as_str().unwrap();
     assert!(
         words.contains("a task is waiting")
-            && words.contains("<bdi>fake-bank.test</bdi>")
+            && words.contains("<h1>Add your login for fake-bank.test?</h1>")
             && words.contains("Cancel the task")
             && !words.contains("Crossings")
             && !words.contains("evil"),

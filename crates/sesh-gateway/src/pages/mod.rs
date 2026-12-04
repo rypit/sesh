@@ -44,9 +44,9 @@ mod tasks;
 use admin::*;
 use approve::*;
 use credential_card::{
-    credential_card, credential_card_decline, credential_card_forget, credential_card_save,
-    credential_card_state, google_card_decline, google_card_page, google_card_state,
-    task_login_frame,
+    credential_card, credential_card_cancel, credential_card_decline, credential_card_forget,
+    credential_card_save, credential_card_state, google_card_decline, google_card_page,
+    google_card_state, task_login_frame, task_login_state,
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
@@ -104,6 +104,9 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             post(credential_card_decline),
         )
         .route("/credential-card/{id}/forget", post(credential_card_forget))
+        .route("/credential-card/{id}/cancel", post(credential_card_cancel))
+        // specs/035: a waiting task's login card asks for its form here.
+        .route("/task-login/{grant}/{task}/state", post(task_login_state))
         .route("/logins-card/{grant}", get(logins_card_page))
         .route("/logins-card/{grant}/state", post(logins_card_state))
         .route("/logins-card/{grant}/act", post(logins_card_act))
@@ -249,7 +252,7 @@ async fn theme_css(State(gw): State<Arc<Gateway>>) -> Response {
 /// cookie and no stored login, only the one-time secret in the body,
 /// which a caller either has or hasn't. Only `null` is named, and only on
 /// the routes this wraps.
-async fn framed_calls(req: Request, next: Next) -> Response {
+pub(crate) async fn framed_calls(req: Request, next: Next) -> Response {
     use axum::http::{HeaderValue, Method, header};
     let framed = req
         .headers()
@@ -481,6 +484,16 @@ fn admin_ok(gw: &Gateway, h: &HeaderMap) -> bool {
 /// Every owner is a user (specs/016: there is no Household).
 fn known_owner(gw: &Gateway, owner: &str) -> bool {
     gw.users.get(owner).is_some()
+}
+
+/// Every card fixture as `(<connector>/<card>[-<state>], page)`, for
+/// `examples/card-gallery.rs` (specs/035 research.md R11): the one way
+/// the fixtures leave the crate, so they stay beside their cards.
+pub fn card_gallery() -> Vec<(String, String)> {
+    card::fixtures::all()
+        .iter()
+        .map(|f| (f.stem(), card::fixtures::page(f)))
+        .collect()
 }
 
 fn owners(gw: &Gateway) -> Vec<String> {
@@ -1180,19 +1193,19 @@ mod tests {
             .unwrap();
         assert_eq!(ask.status(), 204);
         assert_eq!(ask.headers()["access-control-allow-origin"], "null");
-        // So a task's login card asks there too, not at the page's.
-        let login = http
-            .get(format!("{url}/task-login/{g}/t-cross"))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(
-            login.contains(r#"post("/schedules-card/" + grant + "/act""#),
-            "{login}"
-        );
+        // So a task's login card asks as the card does, not as the page:
+        // its grant is the card's, and an expired one gets the card's
+        // words (specs/035: the gateway asks for it, at the card's own
+        // address).
+        let (s, v) = post(format!("/task-login/{g}/t-cross/state"), json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["message"], "This task isn't waiting for a login.");
+        let (_, v) = post(
+            format!("/task-login/{g}/t-cross/state"),
+            json!({"secret": "wrong"}),
+        )
+        .await;
+        assert_eq!(v["message"], schedules_card::GONE, "{v}");
 
         // No focus: everything of hers, nothing of ben's (FR-007).
         let (s, v) = state(json!({})).await;
@@ -2446,15 +2459,7 @@ See what I remember</button>"
     /// task that moves each: their shells still carry the old style, and
     /// their `/state` isn't yet drawn with hostile text here. Each task
     /// removes its rows.
-    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
-        ("/logins-card/", "T030"),
-        ("/google-card/", "T031"),
-        ("/credential-card/", "T033"),
-        ("/task-login/", "T033"),
-        ("/memory-card/", "T035"),
-        ("/card/", "T036"),
-        ("/live/", "T037"),
-    ];
+    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[("/memory-card/", "T035"), ("/card/", "T036")];
 
     /// What a card on the model shows when the person's data holds
     /// `text` in every outside place it has: each card's arm seeds its
@@ -2462,12 +2467,10 @@ See what I remember</button>"
     /// `html` of its `/state`. A card adds its arm as it moves onto the
     /// model (specs/035 Phase 7).
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
-        let enc =
-            |t: &str| -> String { url::form_urlencoded::byte_serialize(t.as_bytes()).collect() };
-        let post = |path: String, body: Value| async move {
+        // The `html` of `POST {path}/state` with `body`.
+        async fn state_of(url: &str, path: &str, query: String, body: Value) -> String {
             let v: Value = reqwest::Client::new()
-                .post(path)
-                .header("origin", "null")
+                .post(format!("{url}{path}/state{query}"))
                 .json(&body)
                 .send()
                 .await
@@ -2475,16 +2478,82 @@ See what I remember</button>"
                 .json()
                 .await
                 .unwrap();
-            v["html"].as_str().unwrap_or_default().to_string()
-        };
+            v["html"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: no html: {v}"))
+                .to_string()
+        }
+        // A card's address on the test listener: its path and its secret.
+        fn at(card: &str) -> (String, String) {
+            let (path, secret) = card.split_once('#').unwrap();
+            let path = path.split_once("://").map_or(path, |(_, p)| p);
+            (path[path.find('/').unwrap()..].to_string(), secret.into())
+        }
         match prefix {
+            "/logins-card/" => {
+                // A site is a validated host name when it is saved; one
+                // that isn't is still drawn as outside text.
+                gw.logins.saved("ana", text, "person", 1).await.unwrap();
+                let (path, secret) = at(&logins_card(gw, "ana").await.unwrap());
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/google-card/" => {
+                // Nothing on it is from outside: every word is the
+                // gateway's, in each of its states.
+                let _ = text;
+                let (path, secret) = at(&google_card(gw, "ana"));
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/credential-card/" => {
+                // A card is made only for a validated host name; one that
+                // isn't is still drawn as outside text.
+                let (path, secret) = at(&login_card(gw, "ana", text, true).await.unwrap());
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/task-login/" => {
+                // A task waiting on a "site" that is hostile text: its card
+                // is the site login card made for it.
+                use crate::task::store::{LongTask, State as T};
+                let now = approvals::now();
+                let id = format!("t-{}", &approvals::sha256_hex(text)[..12]);
+                let mut t = LongTask::new(&id, "ana", "alice", "", "Errand", "Do it", now, 24);
+                gw.tasks.insert(&t, 100).await.unwrap();
+                t.state = T::Running;
+                gw.tasks.save(&t, T::Due).await.unwrap();
+                t.wait("login", text, now);
+                gw.tasks.save(&t, T::Running).await.unwrap();
+                let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+                let html = state_of(
+                    url,
+                    &format!("/task-login/{g}/{id}"),
+                    String::new(),
+                    json!({"secret": secret}),
+                )
+                .await;
+                assert!(html.contains("a task is waiting"), "{html}");
+                html
+            }
+            "/live/" => {
+                // Nothing on it is from outside: the agent's display name
+                // is the operator's, and the stream's words are written as
+                // text by its script.
+                let _ = text;
+                let ttl = std::time::Duration::from_secs(60);
+                let (id, secret) = gw.browser.live.issue("alice", "u1", ttl);
+                let html = state_of(
+                    url,
+                    &format!("/live/{id}"),
+                    String::new(),
+                    json!({"secret": secret}),
+                )
+                .await;
+                assert!(html.contains("<div class=live><img id=live"), "{html}");
+                html
+            }
             // The name in the address's query is shown, never trusted.
             "/note/" => {
-                post(
-                    format!("{url}/note/g1/state?added=1&by={}", enc(text)),
-                    json!({}),
-                )
-                .await
+                let by: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
+                state_of(url, "/note/g1", "?added=1&by=".to_string() + &by, json!({})).await
             }
             // A schedule's name and request, a task's title, request,
             // what it waits for and a step's summary, all hers.
@@ -2532,13 +2601,8 @@ See what I remember</button>"
                 let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
                 let mut all = String::new();
                 for q in [String::new(), format!("?s=s-h{n}"), format!("?t=t-h{n}")] {
-                    all.push_str(
-                        &post(
-                            format!("{url}/schedules-card/{g}/state{q}"),
-                            json!({"secret": secret}),
-                        )
-                        .await,
-                    );
+                    let path = format!("/schedules-card/{g}");
+                    all.push_str(&state_of(url, &path, q, json!({"secret": secret})).await);
                 }
                 all
             }
@@ -2626,8 +2690,15 @@ See what I remember</button>"
                     "{path}"
                 );
                 assert_eq!(html.matches("<script").count(), 1, "{path}: one script");
+                // The live view's stream is the one script of a card's
+                // own (spec FR-008), before the card script in its tag.
+                let own = if prefix == "/live/" {
+                    crate::browser::live::STREAM_JS
+                } else {
+                    ""
+                };
                 assert!(
-                    html.contains(&format!(">{}</script>", card::CARD_JS)),
+                    html.contains(&format!(">{own}{}</script>", card::CARD_JS)),
                     "{path}: the card script"
                 );
                 for text in &texts {

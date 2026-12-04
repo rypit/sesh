@@ -38,6 +38,10 @@ pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(memory());
     all.extend(schedule());
+    all.extend(logins());
+    all.extend(google());
+    all.extend(site_logins());
+    all.extend(live());
     all
 }
 
@@ -264,6 +268,102 @@ fn schedule() -> Vec<Fixture> {
     ]
 }
 
+/// The live view: an agent's browser, and waiting for its first frame
+/// (the screenshot shows a still image in its place).
+fn live() -> Vec<Fixture> {
+    use crate::browser::live::view_card;
+    let f = |state, name| Fixture {
+        connector: "browser",
+        card: "live",
+        state,
+        kind: CardKind::Live,
+        content: view_card(name),
+    };
+    vec![f(None, Some("max")), f(Some("waiting"), None)]
+}
+
+/// A site login card: asked, saved, and a waiting task's.
+fn site_logins() -> Vec<Fixture> {
+    use crate::pages::credential_card::{How, login_card_of};
+    let now = NOW as u64;
+    let form = |used: bool| crate::approvals::Form {
+        id: "f1".into(),
+        connector: "browser".into(),
+        name: "fixture".into(),
+        secret_sha256: String::new(),
+        created_at: now,
+        expires_at: now + 900,
+        used_at: used.then_some(now + 60),
+    };
+    let site = "fake-bank.example";
+    let f = |card, state, how: How, used| Fixture {
+        connector: "browser",
+        card,
+        state,
+        kind: if card == "task-login" {
+            CardKind::TaskLogin
+        } else {
+            CardKind::SiteLogin
+        },
+        content: login_card_of(&form(used), site, now, how),
+    };
+    let task = How {
+        task: true,
+        ..How::default()
+    };
+    vec![
+        f("site-login", None, How::default(), false),
+        f("site-login", Some("saved"), How::default(), true),
+        f("task-login", None, task, false),
+    ]
+}
+
+/// The Google card: the install not set up, and waiting on Google's page.
+fn google() -> Vec<Fixture> {
+    use crate::pages::credential_card::{GoogleShown, google_card_of};
+    [
+        ("not-set-up", GoogleShown::NotSetUp),
+        ("started", GoogleShown::Started),
+    ]
+    .into_iter()
+    .map(|(state, shown)| Fixture {
+        connector: "google",
+        card: "google-card",
+        state: Some(state),
+        kind: CardKind::Google,
+        content: google_card_of(shown),
+    })
+    .collect()
+}
+
+/// "Your logins": two sites and Google, and none at all.
+fn logins() -> Vec<Fixture> {
+    use crate::browser::logins::SiteLogin;
+    let login = |site: &str, days: i64, by: &str| SiteLogin {
+        site: site.into(),
+        saved_at: (NOW - days * 86_400) as u64,
+        saved_by: by.into(),
+    };
+    let sites = [
+        login("fake-bank.example", 3, "person"),
+        login("ferries.example", 40, "operator"),
+    ];
+    let f = |state, content| Fixture {
+        connector: "browser",
+        card: "logins-card",
+        state,
+        kind: CardKind::Logins,
+        content,
+    };
+    vec![
+        f(None, crate::pages::logins_card::card_of(&sites, true)),
+        f(
+            Some("empty"),
+            crate::pages::logins_card::card_of(&[], false),
+        ),
+    ]
+}
+
 /// One fixture: `connector/card[-state]`, of `kind`.
 fn fixture(
     connector: &'static str,
@@ -291,6 +391,37 @@ fn memory() -> Vec<Fixture> {
         CardKind::Note,
         note_card("Max", (2, 1, 0)),
     )]
+}
+
+/// The kinds `all()` has fixtures for: the test below checks each has
+/// one. It becomes `CardKind::ALL` once every card is on the model
+/// (specs/035 T040, T044).
+#[cfg(test)]
+const WITH_FIXTURES: &[CardKind] = &[CardKind::Note, CardKind::Schedules];
+
+/// The font family a gallery page names: the repository's DejaVu Sans.
+const GALLERY_FONT: &str = "sesh-gallery";
+
+/// One fixture as one self-contained page, for the screenshots
+/// (specs/035 research.md R11, `examples/card-gallery.rs`): the shell's
+/// structure with the card drawn in place, the shared style inline, then
+/// `--app-font-family` (the theme variable an operator would set) set to
+/// the repository's DejaVu Sans, embedded. No script (nothing has to run
+/// to draw it), no link and no address: it needs no network. Times show
+/// as the renderer writes them (UTC), not localised by the card script.
+pub(crate) fn page(f: &Fixture) -> String {
+    use base64::Engine;
+    let font = base64::engine::general_purpose::STANDARD.encode(crate::files::make::font::DATA);
+    format!(
+        "<!doctype html><html lang=en-GB><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{}</style>\
+<style>@font-face{{font-family:{GALLERY_FONT};src:url(data:font/ttf;base64,{font}) format(\"truetype\")}}\
+:root{{--app-font-family:{GALLERY_FONT}}}</style>{}",
+        super::words::escape(&f.stem(), sesh_core::FieldKind::Text),
+        super::STYLE,
+        super::render::card(&f.content),
+    )
 }
 
 /// Outside text that tries to be what it isn't: markup, a link, a
@@ -435,6 +566,47 @@ mod tests {
             content: Card::new("Mail"),
         };
         assert_eq!(f.stem(), "mail/draft-sent");
+    }
+
+    #[test]
+    fn every_kind_with_fixtures_has_one() {
+        let all = all();
+        for k in WITH_FIXTURES {
+            assert!(all.iter().any(|f| f.kind == *k), "no fixture for {k:?}");
+        }
+    }
+
+    #[test]
+    fn a_gallery_page_draws_without_a_script_or_the_network() {
+        let f = Fixture {
+            connector: "memory",
+            card: "note",
+            state: None,
+            kind: CardKind::Note,
+            content: Card::new("Memory").with(Block::Note(Line::from("Saved"))),
+        };
+        let html = page(&f);
+        assert!(html.starts_with("<!doctype html>"), "{html}");
+        assert!(html.contains("<title>memory/note</title>"));
+        assert!(html.contains(super::super::STYLE));
+        assert!(html.contains(&render::card(&f.content)));
+        let first = html.find("</style>").unwrap();
+        assert!(
+            html[first..].contains(":root{--app-font-family:sesh-gallery}"),
+            "the font is set after the shared style"
+        );
+        for no in ["<script", "<link", "<img", "src=", "href=", "@import"] {
+            assert!(!html.contains(no), "{no}");
+        }
+        // The one `url(` is the embedded font, whole.
+        assert_eq!(html.matches("url(").count(), 1);
+        let start = html.find("url(data:font/ttf;base64,").unwrap() + 25;
+        let end = start + html[start..].find(')').unwrap();
+        use base64::Engine;
+        let font = base64::engine::general_purpose::STANDARD
+            .decode(&html[start..end])
+            .unwrap();
+        assert_eq!(font, crate::files::make::font::DATA);
     }
 
     #[test]

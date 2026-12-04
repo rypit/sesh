@@ -200,3 +200,24 @@ gateway serves no font).
   check in quickstart.md); the gateway's own CDP code driving the
   browser image (needs the image build); the runner's preinstalled
   Chrome (its version floats).
+
+## R12. Icons
+
+- **Decision**: Material Symbols Outlined (Apache-2.0, Google's
+  `material-design-icons` repository), subset once by
+  `scripts/subset-icons.py` (fontTools: instance the variable font at
+  FILL 0, wght 400, GRAD 0, opsz 20; keep only the codepoints of
+  `Icon`'s variants; drop ligatures; write WOFF2) into
+  `crates/sesh-gateway/assets/card-icons.woff2`, with
+  `card-icons.LICENSE` and `card-icons.SOURCE` (upstream path, commit,
+  SHA-256 of the source file, the codepoints kept). The font is
+  committed; nothing downloads it at build or run time. The gallery
+  embeds it as a `data:` URL like DejaVu Sans, so screenshots stay
+  deterministic.
+- **Why codepoints, not ligatures**: the HTML carries no icon text (no
+  stray words if the font fails, nothing for the escape to see), and
+  the subset needs no ligature table.
+- **Alternatives**: Material Symbols from Google Fonts' CDN (rejected:
+  no CDN, constitution VII); SVG sprites inline (larger cards, an
+  `<svg>` in every card the frame check must allow); Material Icons
+  (older set, heavier, fewer of the icons above).

@@ -10,6 +10,19 @@
 | `label` | `Words` | the small grey label (`.who`): "Memory", "Calendar", … |
 | `blocks` | `Vec<Block>` | in order |
 | `poll` | `Option<u16>` seconds | approval 3, Google 4, else none |
+| `icon` | `Icon` | from `CardKind::icon()` (approval: from the asking connector); never set from outside text |
+
+## Icon
+
+A closed enum, each variant a Material Symbols name and its codepoint
+(`Icon::Mail` → `mail`, …), rendered as
+`<span class="ico ico-mail" aria-hidden=true></span>` before the
+label; the style maps `.ico-mail::before{content:"\e158"}` (codepoints
+from the font's own codepoints file at subsetting). Variants: `Mail`,
+`CalendarMonth`, `Language`, `EventRepeat`, `RssFeed`, `VerifiedUser`,
+`Psychology`, `Key`, `Password`, `LockOpen`, `AddLink`, `EditNote`,
+`Warning` (and, for later row states, `Schedule`, `CheckCircle`,
+`Cancel`, `PauseCircle`).
 
 A card is drawn twice from the same definition: the shell (label,
 "Loading…") on `GET`, the whole card as the `html` of `/state` and of
