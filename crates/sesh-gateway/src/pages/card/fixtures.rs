@@ -383,21 +383,101 @@ fn fixture(
 
 /// The memory note and the memory card (specs/035 T032, T035).
 fn memory() -> Vec<Fixture> {
-    use crate::pages::my_memories::note_card;
-    vec![fixture(
-        "memory",
-        "note",
-        None,
-        CardKind::Note,
-        note_card("Max", (2, 1, 0)),
-    )]
+    use crate::connectors::memory::{Event, Fact, Source};
+    use crate::pages::my_memories::{memories_card_of, note_card};
+    let set = sesh_core::MemorySettings::default();
+    let names = |a: &str| (a == "max").then(|| "Max".to_string());
+    let at = |mins: i64| u64::try_from(NOW - mins * 60).unwrap_or(0);
+    let fact = |id: &str, text: &str, profile: bool| Fact {
+        id: id.into(),
+        owner: "ana".into(),
+        agent: "max".into(),
+        fact: text.into(),
+        updated: "2026-01-15".into(),
+        profile,
+    };
+    let by = |agent: Option<&str>, place: &'static str, name: &str| Source {
+        agent: agent.map(Into::into),
+        place,
+        name: name.into(),
+    };
+    let ev = |memory: &str, kind: &str, by: Source, mins: i64| Event {
+        memory: memory.into(),
+        kind: kind.into(),
+        by,
+        at: at(mins),
+    };
+    let facts = vec![
+        fact(
+            "m1",
+            "Prefers the train to flying when the trip is under six hours.",
+            false,
+        ),
+        fact(
+            "m2",
+            "Has a standing piano lesson on Thursdays at 17:30.",
+            false,
+        ),
+        fact("m3", "Lives in Tromsø, Norway.", true),
+    ];
+    let events = [
+        ev("m1", "added", by(Some("max"), "chat", ""), 30),
+        ev(
+            "m2",
+            "added",
+            by(Some("max"), "schedule", "Weekly brief"),
+            60 * 26,
+        ),
+        ev("m2", "edited", by(None, "card", ""), 60 * 5),
+        ev("m3", "added", by(Some("max"), "chat", ""), 60 * 24 * 9),
+        ev("m3", "profile_on", by(None, "card", ""), 60 * 24 * 2),
+    ];
+    let of = |id: &str| -> Vec<&Event> { events.iter().filter(|e| e.memory == id).collect() };
+    let chars = facts
+        .iter()
+        .filter(|f| f.profile)
+        .map(|f| f.fact.chars().count())
+        .sum();
+    let card = |facts: &[Fact], count, chars| {
+        memories_card_of(&set, &names, facts, &of, (count, chars), true)
+    };
+    vec![
+        fixture(
+            "memory",
+            "note",
+            None,
+            CardKind::Note,
+            note_card("Max", (2, 1, 0)),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            None,
+            CardKind::Memory,
+            card(&facts, 1, chars),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            Some("profile"),
+            CardKind::Memory,
+            card(&facts[2..], 1, chars),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            Some("empty"),
+            CardKind::Memory,
+            card(&[], 0, 0),
+        ),
+    ]
 }
 
 /// The kinds `all()` has fixtures for: the test below checks each has
 /// one. It becomes `CardKind::ALL` once every card is on the model
 /// (specs/035 T040, T044).
 #[cfg(test)]
-const WITH_FIXTURES: &[CardKind] = &[CardKind::Note, CardKind::Schedules];
+const WITH_FIXTURES: &[CardKind] = &[CardKind::Note, CardKind::Memory, CardKind::Schedules];
 
 /// The font family a gallery page names: the repository's DejaVu Sans.
 const GALLERY_FONT: &str = "sesh-gallery";

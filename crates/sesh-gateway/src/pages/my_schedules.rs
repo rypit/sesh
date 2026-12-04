@@ -61,11 +61,6 @@ pub(super) fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, St
     ]
 }
 
-pub(super) const STYLE: &str = "body{font:16px system-ui;margin:24px;max-width:720px}h2{font-size:18px;margin:24px 0 4px}\
-button{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}.note{font-size:14px;opacity:.8}\
-.req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}section{border-top:1px solid #ccc;padding:8px 0}\
-@media(prefers-color-scheme:dark){body{background:#111;color:#eee}.req{background:#222}}";
-
 /// `GET /schedules/{grant}`: the page. It shows nothing by itself: the
 /// card script asks for it with the grant's secret. It takes the card's
 /// blocks (specs/035), so a rule stays in one place.

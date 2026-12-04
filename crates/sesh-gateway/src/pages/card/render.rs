@@ -215,6 +215,10 @@ fn action(a: &Action) -> String {
             attrs.push_str(&format!(" data-replace={}", escape_value(kind.prefix())));
             path
         }
+        Target::Toggle => {
+            attrs.push_str(" data-toggle");
+            &""
+        }
     };
     if !path.is_empty() {
         attrs.push_str(&format!(" data-path={}", escape_value(path)));
@@ -473,6 +477,16 @@ data-style=day>Thursday 15 January</time></h2>"
         assert_eq!(
             one(Block::Live),
             "<div class=live><img id=live alt=\"\"></div>"
+        );
+        // A button that shows a group's other face posts nothing.
+        assert_eq!(
+            action(&Action {
+                verb: "edit_open",
+                label: "Edit".into(),
+                style: Style::Alt,
+                target: Target::Toggle,
+            }),
+            "<button type=button data-act=edit_open data-toggle class=alt>Edit</button>"
         );
         // A group's buttons send its id; with an editor, a second face.
         assert_eq!(

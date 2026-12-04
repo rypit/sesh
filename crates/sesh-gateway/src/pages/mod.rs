@@ -876,10 +876,41 @@ mod tests {
             html.contains("&lt;img src=x onerror=alert(1)&gt;") && !html.contains("<img"),
             "{html}"
         );
-        assert!(html.contains("sesh added this · <time data-at="), "{html}");
-        assert!(html.contains("<li>sesh added this in a chat · "), "{html}");
+        assert!(
+            html.contains("<bdi dir=auto>sesh</bdi> added this · <time "),
+            "{html}"
+        );
+        assert!(
+            html.contains("<li><bdi dir=auto>sesh</bdi> added this in a chat · "),
+            "{html}"
+        );
         // One from before its history was kept says what the store holds.
-        assert!(html.contains("Saved by sesh · last changed "), "{html}");
+        assert!(
+            html.contains("Saved by <bdi dir=auto>sesh</bdi> · last changed "),
+            "{html}"
+        );
+        // specs/035: each memory is a group with its id; its editor, a tap
+        // away in its place, holds the text exactly, as a value; Forget
+        // takes a second tap; its buttons are 36 pixels (specs/031 SC-005).
+        card::render::check(html).unwrap();
+        assert!(html.starts_with("<div id=card class=touch>"), "{html}");
+        assert!(
+            html.contains(&format!("<div class=group data-id={home}><div class=view>")),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<textarea id=text name=text maxlength=500>Lives in &lt;img src=x \
+onerror=alert(1)&gt; Tromsø</textarea>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-act=edit_open data-toggle")
+                && html.contains("data-act=edit data-collect=\"text\" data-path=act>Save")
+                && html.contains("data-act=forget data-path=act class=danger data-danger"),
+            "{html}"
+        );
         // A frame can't ask for the words: no forgetting everything here.
         assert!(!html.contains("forget_all"), "{html}");
         let fact = |v: &Value, id: &str| {
@@ -946,7 +977,7 @@ mod tests {
             v["html"]
                 .as_str()
                 .unwrap()
-                .contains("<p class=note>sesh added this · ")
+                .contains("<p class=note><bdi dir=auto>sesh</bdi> added this · ")
         );
         let (s, v) = act(json!({"action": "forget", "fact": home})).await;
         assert_eq!(s, 200);
@@ -958,6 +989,11 @@ mod tests {
         // An id that isn't one never reaches the audit log.
         let (s, _) = act(json!({"action": "forget", "fact": "Tromsø is home"})).await;
         assert_eq!(s, 404);
+        // The card script sends the group's id as `id` (specs/035).
+        let (s, v) = act(json!({"action": "profile_on", "id": milk})).await;
+        assert_eq!((s, fact(&v, &milk)["profile"].as_bool()), (200, Some(true)));
+        let (s, _) = act(json!({"action": "profile_off", "id": milk})).await;
+        assert_eq!(s, 200);
 
         // Audited as hers, with ids and no text; the operator's mark says so.
         let e = format!("{:?}", gw.audit.entries());
@@ -2459,7 +2495,7 @@ See what I remember</button>"
     /// task that moves each: their shells still carry the old style, and
     /// their `/state` isn't yet drawn with hostile text here. Each task
     /// removes its rows.
-    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[("/memory-card/", "T035"), ("/card/", "T036")];
+    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[("/card/", "T036")];
 
     /// What a card on the model shows when the person's data holds
     /// `text` in every outside place it has: each card's arm seeds its
@@ -2554,6 +2590,27 @@ See what I remember</button>"
             "/note/" => {
                 let by: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
                 state_of(url, "/note/g1", "?added=1&by=".to_string() + &by, json!({})).await
+            }
+            // A memory's text, hers; and the history's name of a run.
+            "/memory-card/" => {
+                use crate::connectors::memory::Source;
+                let id = gw.memory.insert("ana", "alice", text).await.unwrap();
+                let by = Source {
+                    agent: Some("alice".into()),
+                    place: "schedule",
+                    name: text.into(),
+                };
+                crate::connectors::memory::set_profile(gw, "ana", &id, true, &by)
+                    .await
+                    .unwrap();
+                let now = approvals::now();
+                let (g, secret) = gw
+                    .schedules
+                    .grant_for("ana", crate::schedule::store::Page::Memories, 3600, now)
+                    .await
+                    .unwrap();
+                let path = format!("/memory-card/{g}");
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
             }
             // A schedule's name and request, a task's title, request,
             // what it waits for and a step's summary, all hers.
@@ -2713,7 +2770,7 @@ See what I remember</button>"
             // Every card says what it is above its title (specs/034).
             if path.starts_with("/memory-card/") {
                 assert!(
-                    html.contains("<p class=who>Memory</p><h1>"),
+                    html.contains("<p class=who>Memory</p>"),
                     "{path}: its label\n{html}"
                 );
             }

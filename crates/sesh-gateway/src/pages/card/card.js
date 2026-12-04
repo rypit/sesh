@@ -151,6 +151,15 @@ function replace(prefix, address) {
 async function run(b, at) {
   const card = document.getElementById("card"), path = b.dataset.path || "";
   const row = at.closest("[data-id]");
+  if (b.hasAttribute("data-toggle")) {
+    // The group's other face, in place: nothing is asked or sent.
+    const g = b.closest(".group");
+    if (g) for (const f of g.querySelectorAll(":scope > .view, :scope > .edit")) f.hidden = !f.hidden;
+    const field = g && g.querySelector(".edit:not([hidden]) textarea");
+    if (field) field.focus();
+    tell();
+    return;
+  }
   if (b.hasAttribute("data-replace") && !path) {
     // Another card with the same grant, and the row's id after it (a
     // task's login card): nothing to ask.

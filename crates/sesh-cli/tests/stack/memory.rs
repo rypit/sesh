@@ -544,7 +544,7 @@ pub(crate) fn memory_stack() {
         v["html"]
             .as_str()
             .unwrap()
-            .contains("sesh added this in a chat"),
+            .contains("<bdi dir=auto>sesh</bdi> added this in a chat"),
         "{v}"
     );
     // Her own edit: what the agent is sent next is the new text, and

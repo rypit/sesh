@@ -255,6 +255,9 @@ mod model {
         /// must be a card of `kind`, becomes the frame's. An empty `path`
         /// posts nothing: the frame goes to `kind` with the same grant.
         Replace { path: &'static str, kind: CardKind },
+        /// Post nothing: show the other face of the button's `Group`
+        /// (a memory's editor, and back), in place.
+        Toggle,
     }
 
     /// Every kind of card (data-model.md `CardKind`): its framed
@@ -618,6 +621,8 @@ mod tests {
             "encodeURIComponent(row.dataset.id)",
             // A field in the button's own row or group comes first.
             "value(card, row, name)",
+            // A group's second face, shown in place (a memory's editor).
+            "data-toggle",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }
