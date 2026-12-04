@@ -215,14 +215,18 @@ pub struct Seams {
     pub secrets: Arc<dyn SecretStore>,
     /// The model channel (the alias router).
     pub model: Arc<Channel>,
+    /// The people's own files, where the core keeps them (Open WebUI).
+    pub shelf: Arc<dyn super::refs::Shelf>,
 }
 
 impl Default for Seams {
-    /// Nothing configured: no credential is set, no purpose is served.
+    /// Nothing configured: no credential is set, no purpose is served, no
+    /// person's files are reached.
     fn default() -> Seams {
         Seams {
             secrets: Arc::new(NoStore),
             model: Arc::new(Channel::none()),
+            shelf: Arc::new(super::refs::NoShelf),
         }
     }
 }

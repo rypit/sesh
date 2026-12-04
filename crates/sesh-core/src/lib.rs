@@ -972,9 +972,6 @@ pub struct GatewaySettings {
     /// The index and its search (specs/027).
     #[serde(default)]
     pub search: SearchSettings,
-    /// A person's files (specs/028).
-    #[serde(default)]
-    pub files: FilesSettings,
     /// The most a connector reads of an outside reply (specs/020 R1).
     #[serde(default)]
     pub reply_limits: ReplyLimits,
@@ -1300,72 +1297,6 @@ impl SearchSettings {
     }
 }
 
-/// A person's files (specs/028 data-model.md). The bytes stay in Open
-/// WebUI; these bound what the gateway reads and keeps of them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct FilesSettings {
-    /// How long a turn waits, in all, for its files to be read.
-    pub wait_secs: u64,
-    /// The largest image handed to the model that reads it.
-    pub max_image_bytes: usize,
-    /// The most of a file's text the gateway keeps.
-    pub max_text_bytes: usize,
-    /// The characters of text one `files.read` returns.
-    pub read_chars: usize,
-    /// The most files of one person the gateway keeps an entry for.
-    pub max_per_owner: u32,
-    /// The largest plain file an agent may write, in bytes.
-    pub max_write_bytes: usize,
-    /// The most files one agent may write, and hand over, in a turn.
-    pub per_turn: u32,
-    /// Days after which the gateway removes a file from its owner's
-    /// files (specs/028 FR-015); 0 is never.
-    pub max_age_days: u32,
-}
-
-impl Default for FilesSettings {
-    fn default() -> Self {
-        FilesSettings {
-            wait_secs: 20,
-            max_image_bytes: 8 << 20,
-            max_text_bytes: 2 << 20,
-            read_chars: 6000,
-            max_per_owner: 5000,
-            max_write_bytes: 1 << 20,
-            per_turn: 10,
-            max_age_days: 0,
-        }
-    }
-}
-
-impl FilesSettings {
-    pub fn validate(&self) -> Result<()> {
-        if self.wait_secs > 120 {
-            bail!("gateway.files.wait_secs must be at most 120");
-        }
-        if !(64 * 1024..=32 << 20).contains(&self.max_image_bytes) {
-            bail!("gateway.files.max_image_bytes must be 64 KiB to 32 MiB");
-        }
-        if !(1024..=16 << 20).contains(&self.max_text_bytes) {
-            bail!("gateway.files.max_text_bytes must be 1 KiB to 16 MiB");
-        }
-        if !(500..=50_000).contains(&self.read_chars) {
-            bail!("gateway.files.read_chars must be 500-50000");
-        }
-        if !(1..=100_000).contains(&self.max_per_owner) {
-            bail!("gateway.files.max_per_owner must be 1-100000");
-        }
-        if !(1024..=16 << 20).contains(&self.max_write_bytes) {
-            bail!("gateway.files.max_write_bytes must be 1 KiB to 16 MiB");
-        }
-        if !(1..=100).contains(&self.per_turn) {
-            bail!("gateway.files.per_turn must be 1-100");
-        }
-        Ok(())
-    }
-}
-
 /// Memory's settings (specs/011).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1575,7 +1506,6 @@ impl Default for GatewaySettings {
             memory: MemorySettings::default(),
             channel: ChannelSettings::default(),
             search: SearchSettings::default(),
-            files: FilesSettings::default(),
             reply_limits: ReplyLimits::default(),
             login_failures_per_minute: d_login_failures(),
             audit: AuditSettings::default(),
@@ -1593,7 +1523,6 @@ impl GatewaySettings {
             bail!("gateway.channel.concurrency must be 1-8");
         }
         self.search.validate()?;
-        self.files.validate()?;
         if !(1..=600).contains(&self.deadline_secs) {
             bail!("gateway.deadline_secs must be 1-600");
         }
@@ -1944,30 +1873,6 @@ mod identity_tests {
         assert!(toml::to_string(&set).unwrap().contains("sesh-embed = 512"));
         assert!(!toml::to_string(&old).unwrap().contains("context"));
         assert!(CONTEXT_TOKENS.contains(&512) && !CONTEXT_TOKENS.contains(&100));
-    }
-
-    #[test]
-    fn the_files_settings_and_their_bounds() {
-        let d = FilesSettings::default();
-        assert_eq!((d.wait_secs, d.read_chars), (20, 6000));
-        assert!(d.validate().is_ok());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.files, d);
-        let bad: [fn(&mut FilesSettings); 7] = [
-            |f| f.max_write_bytes = 10,
-            |f| f.per_turn = 0,
-            |f| f.wait_secs = 121,
-            |f| f.max_image_bytes = 10,
-            |f| f.max_text_bytes = 10,
-            |f| f.read_chars = 10,
-            |f| f.max_per_owner = 0,
-        ];
-        for (i, f) in bad.iter().enumerate() {
-            let mut s = GatewaySettings::default();
-            f(&mut s.files);
-            assert!(s.validate().is_err(), "case {i}");
-        }
-        assert!(CONNECTOR_NAMES.contains(&"files"));
     }
 
     #[test]

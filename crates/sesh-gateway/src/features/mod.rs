@@ -10,6 +10,7 @@
 use crate::core::declare::Feature;
 
 pub mod docs;
+pub mod files;
 pub mod library;
 pub mod memory;
 pub mod news;
@@ -29,4 +30,5 @@ pub static REGISTRY: &[&Feature] = &[
     &places::PLACES,
     &news::NEWS,
     &docs::DOCS,
+    &files::FILES,
 ];

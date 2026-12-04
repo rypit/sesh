@@ -98,6 +98,9 @@ pub(crate) struct World {
     /// The model router, faked: it serves the aliases the world was
     /// given, with the gateway's key.
     pub router: Arc<FakeRouter>,
+    /// Open WebUI, faked: each person's chats and files, reached through
+    /// the core's real seam with their own key (`ck-ana`, `ck-ben`).
+    pub webui: crate::core::seams::webui::fake::St,
 }
 
 /// The id of agent `name`'s chat run `n`.
@@ -182,6 +185,13 @@ pub(crate) async fn world_serving(
     tune(&mut settings);
     let store = Arc::new(FakeStore::default());
     let (url, router) = FakeRouter::start().await;
+    let webui = crate::core::seams::webui::fake::St::default();
+    {
+        let mut s = webui.lock().unwrap();
+        s.keys.insert("ck-ana".into(), "ana".into());
+        s.keys.insert("ck-ben".into(), "ben".into());
+    }
+    let webui_base = crate::core::seams::webui::fake::serve(webui.clone()).await;
     let model = Channel::new(
         &sesh_core::ChannelSettings {
             router_url: url,
@@ -204,6 +214,13 @@ pub(crate) async fn world_serving(
         .with_seams(Seams {
             secrets: store.clone(),
             model: Arc::new(model),
+            shelf: Arc::new(crate::core::seams::webui::Webui::new(
+                &webui_base,
+                Arc::new(crate::core::seams::keys::Keys::fixed(
+                    &[],
+                    &[("ana", "ck-ana"), ("ben", "ck-ben")],
+                )),
+            )),
         }),
     );
     // Each agent's chat runs, in progress.
@@ -225,6 +242,7 @@ pub(crate) async fn world_serving(
         clock,
         store,
         router,
+        webui,
     }
 }
 

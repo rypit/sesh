@@ -102,9 +102,14 @@ fn sample(schema: &Value, field: &str, mark: &str) -> Value {
     {
         return first.clone();
     }
-    match schema
+    // A list of plain types: its first.
+    let first = schema
         .get("type")
-        .and_then(Value::as_str)
+        .and_then(Value::as_array)
+        .and_then(|t| t.first())
+        .and_then(Value::as_str);
+    match first
+        .or_else(|| schema.get("type").and_then(Value::as_str))
         .unwrap_or("object")
     {
         "string" if field == "url" => json!(format!("https://probe.example/{mark}")),
@@ -1083,7 +1088,7 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
     };
     let run = started.run;
     let hostile = hostile_texts().join(" ");
-    if let Some(text) = w.kernel.before_turn(&ana, run, &hostile).await {
+    if let Some(text) = w.kernel.before_turn(&ana, run, &hostile, false).await {
         let header = sesh_core::CONTEXT_HEADER;
         if !text.starts_with(header) || text.matches(header).count() != 1 {
             problems.push("hooks: the turn's context is not under the core's header, once".into());
@@ -1387,6 +1392,7 @@ mod tests {
         searchable: &[],
         searches: crate::core::declare::Searches::Own,
         files: None,
+        shelf: false,
         deferred: &[],
         runs: None,
         settings: &[],
@@ -1540,6 +1546,7 @@ mod tests {
         searchable: &[],
         searches: crate::core::declare::Searches::Own,
         files: None,
+        shelf: false,
         deferred: &[],
         runs: None,
         settings: &[],

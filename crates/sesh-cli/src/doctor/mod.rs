@@ -155,7 +155,6 @@ pub fn run_with(
     checks.push(credentials_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
-    checks.push(files_check(secrets, http));
     checks.extend(schedules_checks(secrets, http));
     checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
@@ -1080,41 +1079,6 @@ mod tests {
         assert_eq!(inference_setup_check(&whole).status, Status::Pass);
         let stub = Config::new(crate::init::STUB_URL, "stub-model");
         assert_eq!(inference_setup_check(&stub).status, Status::Pass);
-    }
-
-    #[test]
-    fn files_says_what_waits_and_what_the_age_limit_is() {
-        // specs/028 FR-015.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/files/status"));
-                (200, body.clone())
-            })
-        };
-        let status = |waited: Value, days: u64| {
-            json!({"state": "ok", "max_age_days": days, "removed_by_age": 4, "people": [
-                {"owner": "ana", "files": 12, "waiting": 2, "oldest_waiting_secs": waited},
-                {"owner": "ben", "files": 1, "waiting": 0, "oldest_waiting_secs": null}]})
-        };
-        let c = files_check(&s, &reply(status(json!(40), 0)));
-        assert_eq!(c.status, Status::Pass, "{c:?}");
-        assert_eq!(
-            c.detail,
-            "13 files of 2 people; none is removed for its age"
-        );
-        let c = files_check(&s, &reply(status(json!(40), 90)));
-        assert!(
-            c.detail
-                .ends_with("removed after 90 days (4 since the gateway started)"),
-            "{c:?}"
-        );
-        let c = files_check(&s, &reply(status(json!(7200), 0)));
-        assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("2 of ana's"), "{c:?}");
-        let c = files_check(&s, &reply(json!({"state": "unavailable"})));
-        assert_eq!(c.status, Status::Fail);
     }
 
     #[test]

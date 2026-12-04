@@ -242,6 +242,7 @@ refreshes what is stale, removes what no memory stands behind.",
     }],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[

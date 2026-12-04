@@ -29,7 +29,7 @@ gw/
     effects.rs       effects and notices (§7)
     cards/           the card model (model/), grants, the card routes, the core's own cards (§8)
     index/           the index and its deferred embedding (§9a)
-    files.rs         file references (§9)
+    refs.rs          file references and the person's stored files (§9)
     credentials.rs   cx.secrets: a feature's declared credentials
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule
     channel.rs       cx.model: declared purposes on the model channel, one audit row a call
@@ -71,6 +71,7 @@ pub struct Feature {
     pub searchable: &'static [Kind],   // the kinds it puts in the index
     pub searches: Searches,            // Own | Every: which kinds its search reads
     pub files: Option<&'static dyn FileSource>, // files it can provide (§9)
+    pub shelf: bool,                   // it reaches the person's stored files (§9)
     pub deferred: &'static [Deferred], // kinds of deferred work (§10)
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
     pub settings: &'static [Setting],  // its own settings: key, words, default, bounds
@@ -166,6 +167,9 @@ sub-schema inline) and put in the subset the gateway checks (`type`,
 `items`, `maxItems`, `enum`, `description`; `$schema`, `title`,
 `format`, `default`, `additionalProperties` and an optional value's
 `null` dropped; anything else refused, naming where, so the walk fails).
+One list of types is held, of plain values only: `input::Cell` (text, a
+number or true/false: a spreadsheet's cell), each value checked as its
+own type.
 The kernel checks the arguments against the schema and then
 deserialises them into the type, both at step 3, before the gate and
 the handler. One type, so the two cannot disagree. `Gate` is `fn(&Value) -> bool`: it reads the
@@ -433,7 +437,7 @@ pub struct Due { kind: Background, id, agent, words: Words, request: String, cha
 pub trait Runtime { fn run(&self, &RunRequest) -> Result<Reply, RuntimeFailed>; } // the agent's runtime
 pub struct RunRequest { run, owner, agent, identity, words, request, so_far, notices, context }
 pub trait Chats { fn post(&self, &Post) -> Result<Posted, PostFailed>; }          // Open WebUI
-pub struct Post { owner, agent, chat: Option<String>, text, effects, embeds, title }
+pub struct Post { owner, agent, chat: Option<String>, text, effects, embeds, files, title }
 pub enum PostFailed { Gone, KeyRefused, Down }
 ```
 
@@ -665,7 +669,24 @@ feature for the reference's owner. `cx.files.issue(NewFile { key, name,
 mime, size })` works only for an agent's call of a feature with a
 source; `resolve(ref)` and `bytes(ref)` only for the agent it was
 issued to, for its owner: any other reference answers as one that never
-was. No `match` on sources anywhere.
+was. No `match` on sources anywhere. `own_key(ref)` is the issuing
+feature's own key, for that feature only.
+
+Where a person's own files are is the core's too (`core/refs.rs`, ADR
+0043 d8, d9): in their chat app, Open WebUI, reached only as that person
+with their own key through the core's seam (`seams/webui.rs`, the
+`Shelf` trait; L-ISO-032, L-EGR-053: only a UUID goes into a path). A
+feature that declares `shelf` lists, finds, stores, deletes and reads
+them through `cx.files` (`stored`, `find_stored`, `in_chat`, `store`,
+`delete_stored`, `stored_bytes`, `stored_text`), for its owner alone; a
+call is an outside call (no write before it). A reference may name the
+stored file it is (`NewFile::stored`); only such a reference is shown
+when attached: `Kernel::attachments(owner, run)` turns a run's
+`Effect::Attach` deliveries into the chat app's own file items (each
+stored file once, the run's agent's references only), which the relay
+sends after a chat's reply ends (`relay::files_event`) and a posted
+result carries (`Post::files`). `files` is the feature that does the
+rest (T020).
 
 ## 9a. The index
 
@@ -754,7 +775,7 @@ pub struct Hooks {
     pub after_turn: Option<AfterTurnFn>,       // fn(&mut Cx, TurnEnded) -> Vec<Effect>
     pub housekeeping: Option<Housekeeping>,    // every N seconds, per owner
 }
-pub struct Turn { run, kind: TurnKind /* Chat | Background */, message }   // the person's latest, bounded
+pub struct Turn { run, kind: TurnKind /* Chat | Background */, message, chat, attached } // message: the person's latest, bounded; chat: a chat's stored chat; attached: files were removed
 pub struct Call { run, kind, feature, action, change, digest }            // never the arguments
 pub struct TurnEnded { run, kind, mine: Vec<(action, outcome)> }          // its own entries of the record
 // A hook's Cx carries the run (`cx.run`) and its agent (`cx.agent`): a

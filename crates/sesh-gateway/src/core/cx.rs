@@ -162,9 +162,9 @@ pub(in crate::core) fn not_holding(rows: &Rows<'_>, what: &str) {
 pub use super::channel::Model;
 pub use super::credentials::Secrets;
 pub use super::deferred::Later;
-pub use super::files::Files;
 pub use super::index::Index;
 pub use super::outside::Http;
+pub use super::refs::Files;
 
 impl<'a> Cx<'a> {
     /// What the core hands `f`'s handler, hook or deferred work: every

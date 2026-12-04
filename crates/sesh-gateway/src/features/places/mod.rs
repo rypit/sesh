@@ -63,6 +63,7 @@ within radius_km (2 unless it says).",
     searchable: &[],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[

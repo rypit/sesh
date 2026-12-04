@@ -11,7 +11,6 @@ mod config;
 mod credential;
 mod doctor;
 mod eval;
-mod files;
 mod host;
 mod inference_stack;
 mod infisical;
@@ -154,11 +153,6 @@ enum Command {
         #[command(subcommand)]
         command: SecretCommand,
     },
-    /// List or remove a user's files (the ones they sent and their agents made).
-    Files {
-        #[command(subcommand)]
-        command: FilesCommand,
-    },
     /// List, make or revoke a person's standing rules (always allow, always deny).
     Policy {
         #[command(subcommand)]
@@ -249,22 +243,6 @@ enum SecretCommand {
     ResetStore {
         #[arg(long)]
         yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum FilesCommand {
-    /// List an owner's files, oldest first: reference, date, origin,
-    /// kind and size. Never a name.
-    List { owner: String },
-    /// Remove one file by its reference, or all of an owner's with
-    /// --all: from their files in Open WebUI and from the gateway.
-    Remove {
-        owner: String,
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
-        r#ref: Option<String>,
-        #[arg(long)]
-        all: bool,
     },
 }
 
@@ -713,19 +691,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 PolicyCommand::Allow(a) => vec![make_rule(&dir, &http, "allow", &a)?],
                 PolicyCommand::Deny(a) => vec![make_rule(&dir, &http, "deny", &a)?],
                 PolicyCommand::Revoke { id } => vec![policy::revoke(&dir, &http, &id)?],
-            };
-            for line in lines {
-                println!("{line}");
-            }
-        }
-        Command::Files { command } => {
-            // Removing all of a person's files asks Open WebUI once each.
-            let http = UreqHttp::new(Duration::from_secs(300));
-            let lines = match command {
-                FilesCommand::List { owner } => files::list(&dir, &http, &owner)?,
-                FilesCommand::Remove { owner, r#ref, .. } => {
-                    vec![files::remove(&dir, &http, &owner, r#ref.as_deref())?]
-                }
             };
             for line in lines {
                 println!("{line}");

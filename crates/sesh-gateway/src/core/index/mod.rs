@@ -168,6 +168,7 @@ pub(in crate::core) static WORK: Feature = Feature {
     searchable: &[],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[Deferred {
         kind: "embed",
         at_most: 1,

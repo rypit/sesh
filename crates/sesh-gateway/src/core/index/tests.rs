@@ -45,6 +45,7 @@ static LIB: Feature = Feature {
     searchable: &[],
     searches: Searches::Every,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[],

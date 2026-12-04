@@ -407,60 +407,6 @@ pub(super) fn memory_check(secrets: &Secrets, http: &dyn Http) -> Check {
     Check::pass("memory", "facts are found by words and by meaning")
 }
 
-/// Files (specs/028): the entries answer, nothing has waited over an
-/// hour to be read, and what the age limit is.
-pub(super) fn files_check(secrets: &Secrets, http: &dyn Http) -> Check {
-    const ID: &str = "files";
-    let b = match admin_status(ID, secrets, http, "/files/status") {
-        Ok(b) => b,
-        Err(c) => return c,
-    };
-    if b["state"] != "ok" {
-        return Check::fail(
-            ID,
-            "the file index is unavailable",
-            "check `docker compose logs gateway postgres`, then `sesh up`",
-        );
-    }
-    let people = b["people"].as_array().cloned().unwrap_or_default();
-    let files: u64 = people
-        .iter()
-        .map(|p| p["files"].as_u64().unwrap_or(0))
-        .sum();
-    let stuck: Vec<String> = people
-        .iter()
-        .filter(|p| p["oldest_waiting_secs"].as_u64().unwrap_or(0) > 3600)
-        .map(|p| {
-            format!(
-                "{} of {}'s",
-                p["waiting"].as_u64().unwrap_or(0),
-                p["owner"].as_str().unwrap_or("?")
-            )
-        })
-        .collect();
-    if !stuck.is_empty() {
-        return Check::warn(
-            ID,
-            format!(
-                "files have waited over an hour to be read: {}",
-                stuck.join(", ")
-            ),
-            "check that Open WebUI is up and the chat keys are accepted (`webui-chat-keys`), and that the models answer (`model-channel`)",
-        );
-    }
-    let age = match b["max_age_days"].as_u64().unwrap_or(0) {
-        0 => "none is removed for its age".to_string(),
-        d => format!(
-            "removed after {d} days ({} since the gateway started)",
-            b["removed_by_age"].as_u64().unwrap_or(0)
-        ),
-    };
-    Check::pass(
-        ID,
-        format!("{files} files of {} people; {age}", people.len()),
-    )
-}
-
 /// specs/026 FR-014: the gateway's model channel. Each self-check runs
 /// with content of sesh's own. The shared text alias must answer; the
 /// embedding and reranking aliases are for search (specs/027) and only

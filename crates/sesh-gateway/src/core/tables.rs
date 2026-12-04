@@ -18,7 +18,8 @@
 //!   gateway can't delete one; `card_grants_prune()` removes those
 //!   expired a day ago.
 //! - `file_refs` (contract §9) holds file references: whose, which agent's,
-//!   which feature's key, and the file's name, type and size; never bytes.
+//!   which feature's key, the file's name, type and size, and which of the
+//!   person's stored files it is, if it is one; never bytes.
 //! - `index_items` and `index_passages` hold the index. The vector column
 //!   names no size (`sesh up` may size it from the setting); a passage
 //!   records which model its vector came from.
@@ -281,6 +282,9 @@ CREATE TABLE file_refs (
   name       text NOT NULL,
   mime       text NOT NULL,
   size       bigint NOT NULL CHECK (size >= 0),
+  -- The person's own stored file it is, where the core keeps them
+  -- (Open WebUI's id), if it is one: what an attachment shows.
+  stored     text CHECK (stored ~ '^[0-9a-f-]{36}$'),
   created_at bigint NOT NULL,
   expires_at bigint NOT NULL
 );

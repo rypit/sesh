@@ -210,6 +210,10 @@ async fn main() -> anyhow::Result<()> {
             chats_base: s.schedules.chat_url.clone(),
         },
     ));
+    let keys = Arc::new(Keys::Env);
+    // Open WebUI as each person: their chats, where results are posted,
+    // and their own files.
+    let webui = Arc::new(Webui::new(&s.schedules.webui_url, keys.clone()));
     let kernel = Arc::new(
         Kernel::new(
             pool,
@@ -224,9 +228,9 @@ async fn main() -> anyhow::Result<()> {
         .with_seams(Seams {
             secrets: Arc::new(Given::from_env(secret_store())),
             model: Arc::new(Channel::new(&s.channel, env("SESH_CHANNEL_KEY"))),
+            shelf: webui.clone(),
         }),
     );
-    let keys = Arc::new(Keys::Env);
     let runtimes = Arc::new(Runtimes::new(&s.browser.chat_upstream, keys.clone()));
     let mut surface = Surface::new(
         kernel.clone(),
@@ -251,11 +255,7 @@ async fn main() -> anyhow::Result<()> {
             runtimes.clone(),
             env("SESH_WEBUI_JWT_SECRET").unwrap_or_default(),
         )),
-        scheduler: Arc::new(Scheduler::new(
-            kernel,
-            runtimes,
-            Arc::new(Webui::new(&s.schedules.webui_url, keys)),
-        )),
+        scheduler: Arc::new(Scheduler::new(kernel, runtimes, webui)),
         notifier: Some(notifier),
         origins: s.webui_origins.clone(),
         theme: Some(

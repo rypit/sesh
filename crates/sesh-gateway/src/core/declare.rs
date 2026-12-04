@@ -16,8 +16,8 @@ pub use crate::core::cards::model::words::Words;
 
 pub use super::cards::model::icon::Icon;
 pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Opens, Texts};
-pub use super::files::FileSource;
 pub use super::index::Kind;
+pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
 
 /// One feature: one folder, one declaration.
@@ -44,6 +44,9 @@ pub struct Feature {
     pub searches: Searches,
     /// The files it can provide (contract §9).
     pub files: Option<&'static dyn FileSource>,
+    /// It reaches the person's own files where the core keeps them (their
+    /// chat app), as the person: `cx.files.stored()` and the rest.
+    pub shelf: bool,
     /// Its kinds of deferred work (contract §10).
     pub deferred: &'static [Deferred],
     /// What it makes due for the scheduler: a schedule's or a goal's runs
@@ -437,15 +440,21 @@ pub enum TurnKind {
     Background,
 }
 
-/// What a before-a-turn hook is told: the run, its kind, and the
-/// person's latest message (bounded; empty for a background run). The
-/// message is the person's content: a hook may search with it, never act
-/// on it.
+/// What a before-a-turn hook is told: the run, its kind, the person's
+/// latest message (bounded; empty for a background run), the run's stored
+/// chat and whether the request came with files. The message is the
+/// person's content: a hook may search with it, never act on it.
 #[derive(Clone, Debug)]
 pub struct Turn {
     pub run: super::cx::RunId,
     pub kind: TurnKind,
     pub message: String,
+    /// The stored chat the run is in, if it is one: what the chat app
+    /// says of it is read as the owner only.
+    pub chat: Option<String>,
+    /// The person's request came with files or images, which the core
+    /// removed (no file's bytes reach a runtime).
+    pub attached: bool,
 }
 
 /// Before a turn: text for the runtime, at most `max_chars` of it (the
@@ -650,6 +659,7 @@ mod tests {
         searchable: &[],
         searches: Searches::Own,
         files: None,
+        shelf: false,
         deferred: &[],
         runs: None,
         settings: &[],

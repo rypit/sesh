@@ -453,7 +453,7 @@ impl Scheduler {
             so_far,
             notices: k.notices(&run.owner, &run.agent).await,
             context: k
-                .before_turn(&run.owner, run.id, "")
+                .before_turn(&run.owner, run.id, "", false)
                 .await
                 .unwrap_or_default(),
         };

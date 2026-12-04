@@ -592,7 +592,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
     let (run, _) = fresh(&w, "a1", "chat-2").await;
     let text = w
         .kernel
-        .before_turn(&ana(), run, "When does the ferry go? Kari asked")
+        .before_turn(&ana(), run, "When does the ferry go? Kari asked", false)
         .await
         .unwrap();
     assert!(text.starts_with(sesh_core::CONTEXT_HEADER));
@@ -609,7 +609,11 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
         assert!(!block.contains(word), "no history: {word}");
     }
     // A trivial message recalls nothing beyond the profile.
-    let text = w.kernel.before_turn(&ana(), run, "thanks!").await.unwrap();
+    let text = w
+        .kernel
+        .before_turn(&ana(), run, "thanks!", false)
+        .await
+        .unwrap();
     assert_eq!(text.split_once("[memory]\n").unwrap().1.lines().count(), 2);
     // Recall and the profile carry the text alone.
     let (_, a1) = fresh(&w, "a1", "chat-3").await;
@@ -627,7 +631,7 @@ async fn before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone() {
     let (bens, _) = fresh(&w, "b1", "chat-b").await;
     assert!(
         w.kernel
-            .before_turn(&Owner("ben".into()), bens, "ferry Kari")
+            .before_turn(&Owner("ben".into()), bens, "ferry Kari", false)
             .await
             .is_none()
     );

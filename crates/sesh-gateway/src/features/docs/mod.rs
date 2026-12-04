@@ -27,7 +27,7 @@ use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Deferred, Does, Feature, FileSource, Hooks,
     Rights, Schema, SchemaStep, Searches, Setting, Surfaces, ToolIn, Whose, Words,
 };
-use crate::core::files::NewFile;
+use crate::core::refs::NewFile;
 use client::Filed;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
@@ -127,6 +127,7 @@ takes one; the file itself never comes back.",
     searchable: &[],
     searches: Searches::Own,
     files: Some(&FILES),
+    shelf: false,
     deferred: &[Deferred {
         kind: FILE,
         at_most: 2,
@@ -296,6 +297,7 @@ fn document_ref<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outc
                 name: &name,
                 mime: &mime,
                 size,
+                stored: None,
             })
             .await?;
         Ok(Outcome::result(

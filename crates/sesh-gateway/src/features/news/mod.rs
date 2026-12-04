@@ -146,6 +146,7 @@ host.",
     searchable: &[],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[

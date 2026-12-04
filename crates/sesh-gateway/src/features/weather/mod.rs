@@ -48,6 +48,7 @@ Give both latitude and longitude, or neither for the household's home.",
     searchable: &[],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[

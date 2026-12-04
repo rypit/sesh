@@ -144,6 +144,7 @@ impl Kernel {
         owner: &Owner,
         run: super::cx::RunId,
         message: &str,
+        attached: bool,
     ) -> Option<String> {
         let run = self.run_by_id(owner, run).await.ok().flatten()?;
         let message: String = message.chars().take(MESSAGE_MAX).collect();
@@ -157,6 +158,8 @@ impl Kernel {
                 run: run.id,
                 kind: run.turn_kind(),
                 message: message.clone(),
+                chat: run.chat.clone().filter(|_| run.is_chat()),
+                attached,
             };
             let Some(Some(text)) = self.with_hook(&run, f, move |cx| (h.run)(cx, turn)).await
             else {
@@ -281,14 +284,18 @@ mod tests {
                 .unwrap();
         }
         // Before a turn: bounded to its declaration, under the header once.
-        let text = w.kernel.before_turn(&ana, RunId(1), "hello").await.unwrap();
+        let text = w
+            .kernel
+            .before_turn(&ana, RunId(1), "hello", false)
+            .await
+            .unwrap();
         assert!(text.starts_with(sesh_core::CONTEXT_HEADER));
         assert_eq!(text.matches(sesh_core::CONTEXT_HEADER).count(), 1);
         let block = text.split_once("[probe]\n").unwrap().1;
         assert_eq!(block.chars().count(), 200, "the probe's own bound");
         assert!(
             w.kernel
-                .before_turn(&ana, RunId(101), "hello")
+                .before_turn(&ana, RunId(101), "hello", false)
                 .await
                 .is_none(),
             "a2 has no feature"

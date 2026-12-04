@@ -35,6 +35,9 @@ pub struct Post {
     /// (the secret in the fragment): Open WebUI shows them in frames
     /// under the message. Never in `text`.
     pub embeds: Vec<String>,
+    /// The files handed over in the run, as the chat app's own file items
+    /// (`Kernel::attachments`): shown as files under the message.
+    pub files: Vec<Value>,
     /// The title a new chat gets: the agent's display name.
     pub title: String,
 }
@@ -98,6 +101,7 @@ impl Scheduler {
                 .agent(&w.agent.0)
                 .map(|a| a.shown().to_string())
                 .unwrap_or_else(|| "sesh".into());
+            let files = k.attachments(&w.owner, w.run).await;
             let main = self.main_chat(&w.owner, &w.agent).await;
             let mut post = Post {
                 owner: w.owner.clone(),
@@ -106,6 +110,7 @@ impl Scheduler {
                 text: w.text,
                 effects: w.effects,
                 embeds,
+                files,
                 title,
             };
             let mut r = self.chats.post(&post).await;

@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-pub static DATA: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
+pub static DATA: &[u8] = include_bytes!("../../../../assets/DejaVuSans.ttf");
 
 /// The name the font goes by in a PDF.
 pub const NAME: &str = "DejaVuSans";

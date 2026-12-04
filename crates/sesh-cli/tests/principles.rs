@@ -555,6 +555,20 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
     ids
 }
 
+/// Strings of the core's that are also a feature's id, where they are the
+/// chat app's own words and not the feature: Open WebUI names a message's
+/// attached files, and the event that shows them, `files`. Each may
+/// appear, as a string only, in the files listed: the seam to Open WebUI
+/// and the chat relay (which sends that event).
+const CHAT_APP_WORDS: &[(&str, &[&str])] = &[(
+    "\"files\"",
+    &[
+        "core/relay/mod.rs",
+        "core/seams/webui.rs",
+        "core/seams/webui/fake.rs",
+    ],
+)];
+
 /// Every break of the gateway's layers (ADR 0043 d1, d17):
 ///
 /// - a file under `core/` that names a feature: the `features` module, a
@@ -562,6 +576,8 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
 /// - a file under `features/<a>/` that names `features/<b>/`;
 /// - a file outside `core/data.rs` that connects to Postgres;
 /// - a file outside `core/audit.rs` that writes the audit log.
+///
+/// A string in `CHAT_APP_WORDS` is the chat app's, in the files it lists.
 fn layer_breaks(srcs: &Sources) -> Vec<String> {
     let ids = feature_ids(srcs);
     let mut out = vec![];
@@ -574,7 +590,10 @@ fn layer_breaks(srcs: &Sources) -> Vec<String> {
                 names.push(format!("\"{id}\""));
             }
             for n in &names {
-                if code.contains(n.as_str()) {
+                let theirs = CHAT_APP_WORDS
+                    .iter()
+                    .any(|(w, files)| w == n && files.contains(&file.as_str()));
+                if code.contains(n.as_str()) && !theirs {
                     out.push(format!("core names a feature ({n}) in {file}"));
                 }
             }
@@ -651,6 +670,10 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "core/kernel/mod.rs".into(),
             "rows.execute(\"INSERT INTO audit (actor) VALUES ('x')\", &[])".into(),
         ),
+        ("features/files/mod.rs".into(), "pub static FILES".into()),
+        // Open WebUI's own word, in its seam: not the feature.
+        ("core/seams/webui.rs".into(), "m[\"files\"] = items;".into()),
+        ("core/effects.rs".into(), "if f.id == \"files\" {}".into()),
     ];
     assert_eq!(
         layer_breaks(&planted),
@@ -662,6 +685,7 @@ fn the_core_names_no_feature_and_a_feature_names_no_other() {
             "a connection to Postgres (tokio_postgres::connect) in features/memory/store.rs",
             "a connection to Postgres (NoTls) in features/memory/store.rs",
             "a write to the audit log (INSERT INTO audit) in core/kernel/mod.rs",
+            "core names a feature (\"files\") in core/effects.rs",
         ]
     );
 }

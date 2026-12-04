@@ -45,11 +45,11 @@ use crate::core::declare::{
     KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
     Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
 };
-use crate::core::files::NewFile;
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
 use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
+use crate::core::refs::NewFile;
 use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
 use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
@@ -454,6 +454,7 @@ pub(crate) static PROBE: Feature = Feature {
     ],
     searches: Searches::Own,
     files: Some(&FILES),
+    shelf: false,
     deferred: &[Deferred {
         kind: "mark",
         at_most: 2,
@@ -1239,6 +1240,7 @@ fn share<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Re
                 name: "item.txt",
                 mime: "text/plain",
                 size: text.len() as i64,
+                stored: None,
             })
             .await?;
         Ok(Outcome::with(json!({"ref": f.0}), vec![Effect::Attach(f)]))

@@ -475,3 +475,67 @@ Memory's lines no test above checks yet, and why:
   summary and the outcome, not a count of results; and its "a log" half,
   as before.
 - L-IDX-021: CLI (`SearchSettings` stay the core's index settings).
+
+`files/tests.rs` is `crates/sesh-gateway/src/features/files/tests.rs`
+(T020); `make/` is `crates/sesh-gateway/src/features/files/make/` (the
+writers, with their own tests); `seams/webui/tests.rs` is the core's
+seam to Open WebUI.
+
+| L-FIL-001 | `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time` (every request to the faked Open WebUI with the owner's key); `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over` (byte for byte, as the owner); `seams/webui/tests.rs::a_persons_files_are_reached_only_as_them_and_only_by_a_uuid` (the stack half stays: T033) |
+| L-FIL-004 | `files/tests.rs::the_conversations_files_come_from_the_chats_own_record` (files' before-a-turn hook, from the run's stored chat as the owner; another person's agent naming the chat is told nothing; no files, no block) |
+| L-FIL-005 | `files/tests.rs::a_document_is_described_and_an_image_read_by_the_model` (read once as deferred work `read`, on files' own purposes, no tools, an image as an image, audited by purpose with no content, indexed for its owner alone); `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time` |
+| L-FIL-006 | `files/tests.rs::what_cant_be_read_says_why_and_is_still_a_file` (the gateway's reasons; Open WebUI down: tried again); `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time` (a text document read with no model; `files.read`'s wait ends once it is read) |
+| L-FIL-007 | `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time`; `files/tests.rs::a_run_writes_and_hands_over_only_so_many_files_and_a_person_holds_only_so_many` (the per-person bound) |
+| L-FIL-008 | `files/tests.rs::the_declaration_is_what_it_should_be` (files' declared settings: a 20 s wait, 6000 characters, their bounds; `declare::check_settings` refuses one out of bounds) |
+| L-FIL-009 | `files/tests.rs::another_persons_file_is_no_file_whatever_the_arguments`; `conformance.rs::tests::every_registered_feature_conforms` (files' seed: each owner's ids tried as the other's, on every surface) |
+| L-FIL-010 | `files/tests.rs::a_file_deleted_in_open_webui_is_gone_at_its_next_use` |
+| L-FIL-011 | `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over` |
+| L-FIL-012 | `files/tests.rs::the_declaration_is_what_it_should_be`; `files/tests.rs::a_run_writes_and_hands_over_only_so_many_files_and_a_person_holds_only_so_many` (per run: open question 27); `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over` (an attempt row each) |
+| L-FIL-013 | `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over` (`Kernel::attachments`: the run's own hand-overs, that agent's, twice is one item, none for another run or agent; `relay::files_event` is the chat app's own items, none for none); `relay/reply.rs::tests::everything_open_webui_would_act_on_is_dropped_by_kind` (a runtime's `files` event is dropped); `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (a reply whose attachment is no stored file carries no `files` event) |
+| L-FIL-014 | `files/tests.rs::a_background_runs_hand_overs_ride_on_its_posted_result` (`Post::files` from the run's own deliveries; another person's id gives none; never in the text) |
+| L-FIL-016 | `files/tests.rs::the_gateway_makes_a_pdf_and_a_spreadsheet_from_plain_content`; `make/pdf.rs::tests::a_pdf_is_made_from_plain_structure_and_holds_nothing_active`; `make/xlsx.rs::tests::a_workbook_holds_its_sheets_and_nothing_a_program_would_run` |
+| L-FIL-017 | `files/tests.rs::the_gateway_makes_a_pdf_and_a_spreadsheet_from_plain_content`; `input.rs::tests::a_cell_is_text_a_number_or_true_or_false_each_checked_as_itself` (a cell is a plain value; formula-shaped text stays text) |
+| L-FIL-018 | `files/tests.rs::the_gateway_makes_a_pdf_and_a_spreadsheet_from_plain_content`; `make/pdf.rs::tests::what_cant_be_set_is_refused_in_plain_words`; `make/font.rs::tests::the_font_sets_latin_greek_and_cyrillic_and_refuses_the_rest` |
+| L-FIL-019 | `make/font.rs::tests::a_cut_down_font_keeps_its_glyph_numbers_and_only_the_outlines_used`; `make/pdf.rs::tests::text_is_wrapped_to_the_line_and_a_long_word_is_cut`; `make/pdf.rs::tests::long_content_runs_onto_more_pages_within_a_limit`; `make/xlsx.rs::tests::columns_and_sheet_names` |
+| L-FIL-020 | `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones` (`sesh files remove <owner> --id|--all` and files' housekeeping hook share one removal) |
+| L-FIL-022 | `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones`; `files/tests.rs::the_declaration_is_what_it_should_be` (no argument is a `name`) |
+| L-FIL-023 | `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time`; `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-CNT-013 | `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time`; `files/tests.rs::a_document_is_described_and_an_image_read_by_the_model`; `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones` (the audit log half) |
+| L-CNT-014 | `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones` (the operator's list: type, origin, state, size and when; no name or description) |
+| L-ISO-065 | `files/tests.rs::another_persons_file_is_no_file_whatever_the_arguments` (`list`, `read`, `ref`, `give`, the operator's `remove`); `conformance.rs::tests::every_registered_feature_conforms` |
+| L-ISO-066 | `files/tests.rs::a_file_deleted_in_open_webui_is_gone_at_its_next_use` (no key: plain words); `files/tests.rs::a_reference_from_another_source_is_added_to_the_persons_files_when_handed_over` |
+| L-ISO-032 | `seams/webui/tests.rs::a_persons_files_are_reached_only_as_them_and_only_by_a_uuid` (the files half: another's file, bytes and text are none of hers; a refused key is a refused key; bytes over the limit refused) |
+| L-EGR-053 | `seams/webui/tests.rs::a_persons_files_are_reached_only_as_them_and_only_by_a_uuid` (nothing but a UUID reaches a path; no request is made) |
+| L-UNT-023 | `files/tests.rs::a_readings_reply_is_split_into_its_parts_and_is_only_ever_text` |
+| L-UNT-024 | `files/tests.rs::the_block_is_the_gateways_words_around_cleaned_names`; `files/tests.rs::the_conversations_files_come_from_the_chats_own_record` |
+| L-UNT-025 | `files/tests.rs::the_conversations_files_come_from_the_chats_own_record` (a message's claimed name and type are never read; ben's file named in her chat is no file of hers); `seams/webui/tests.rs::a_persons_files_are_reached_only_as_them_and_only_by_a_uuid` |
+| L-IDX-016 | `files/tests.rs::an_agent_lists_and_reads_its_owners_files_a_part_at_a_time` (found by `library.search` with an exact phrase, kind `file`, with `files.read({id, from})` to read on); `files/tests.rs::a_document_is_described_and_an_image_read_by_the_model` |
+| L-AUD-025 | `files/tests.rs::an_agent_writes_a_plain_file_and_hands_it_over` |
+| L-OPS-012 | `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones` |
+| L-OTH-004 | `crates/sesh-cli/tests/principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` (Open WebUI's own word `files`, as a string, only in its seam and the relay: `CHAT_APP_WORDS`; the core's module of file references is `core/refs.rs`) |
+
+## Left by T020 (files)
+
+- L-FIL-002, L-FIL-015, L-FIL-021, and L-FIL-001's and L-ISO-065's
+  real Open WebUI halves: stack (T033). `tests/stack/files.rs` still
+  runs `sesh files`, which the generic client now serves with other
+  arguments (`--id`, `--all`).
+- L-FIL-028, L-UNT-037's files part: eval (T030, T034); the eval's fake
+  of Open WebUI's file routes (`crates/sesh-stub-llm/src/fake_webui.rs`)
+  moves with the feature (T029, L-OTH-034).
+- L-CNT-041 (what the stub records of the files block): the stub (T029);
+  the block now says `files.read({id})`.
+- L-OPS-047's `files` check: retired with `sesh files` (the gateway
+  serves no `/admin/files/status`); the deferred work's stuck items are
+  in the supervisor's report.
+- L-FIL-013 through the relay end to end (a stored file's hand-over as
+  the reply's `files` event): the relay's code calls
+  `Kernel::attachments` after the reply's end; no relay test drives a
+  feature that stores files (the ports test's runtime calls the test
+  feature only).
+- L-FIL-006's "the turn waits for reading": the block before a turn no
+  longer waits (its hook enters new files in its own transaction, which
+  the reading can't see until it commits); the block says "not read
+  yet; files.read waits for it", and `files.read` waits.
+- L-CNT-013's logs and notifications halves: as before, the audit log
+  only.

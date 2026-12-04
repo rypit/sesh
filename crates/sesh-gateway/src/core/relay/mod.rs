@@ -24,7 +24,9 @@
 //!   run's deliveries as cards, each `embeds` event carrying all of the
 //!   reply's cards so far, in order ([`Frames`]); never text the gateway
 //!   wrote beside a card. The after-a-turn hooks run before the reply's
-//!   end, so their cards ride on it.
+//!   end, so their cards ride on it. The files the run handed over follow
+//!   the end, in one `files` event of the chat app's own items
+//!   ([`files_event`], `Kernel::attachments`); a runtime's own is dropped.
 
 pub mod reply;
 
@@ -467,8 +469,18 @@ async fn chat(
         k.settings.zone.as_deref(),
         sesh_core::identity::Kind::Chat,
     );
+    // Whether the person sent files or images, which never reach the
+    // runtime: a hook may say what became of them.
+    let attached = serde_json::from_slice::<Value>(&body)
+        .map(|mut v| strip_attachments(&mut v) > 0)
+        .unwrap_or(false);
     let context = k
-        .before_turn(&started.owner, started.run, &latest_message(&body))
+        .before_turn(
+            &started.owner,
+            started.run,
+            &latest_message(&body),
+            attached,
+        )
         .await;
     let blocks: Vec<&str> = std::iter::once(identity.as_str())
         .chain(context.as_deref())
@@ -549,7 +561,8 @@ async fn chat(
                         let (ev, kinds) = reply::reduce_event(&ev);
                         dropped.extend(kinds);
                         let Some(ev) = ev else { continue };
-                        if reply::is_end(&ev) && !ended_turn {
+                        let end = reply::is_end(&ev) && !ended_turn;
+                        if end {
                             // The turn's end: its hooks, then every card,
                             // before the reply's end.
                             ended_turn = true;
@@ -558,6 +571,14 @@ async fn chat(
                                 && tx.send(Ok(Bytes::from(e))).await.is_err() { break 'stream; }
                         }
                         if tx.send(Ok(Bytes::from(ev))).await.is_err() {
+                            break 'stream;
+                        }
+                        // The files handed over in the turn, after its end,
+                        // as the chat app takes them (L-FIL-013).
+                        if end
+                            && let Some(e) = files_event(k.attachments(&owner, run).await)
+                            && tx.send(Ok(Bytes::from(e))).await.is_err()
+                        {
                             break 'stream;
                         }
                     }
@@ -577,6 +598,9 @@ async fn chat(
             if let Some(e) = cards.refresh().await {
                 let _ = tx.send(Ok(Bytes::from(e))).await;
             }
+            if let Some(e) = files_event(k.attachments(&owner, run).await) {
+                let _ = tx.send(Ok(Bytes::from(e))).await;
+            }
         }
         // The run ends, and what was dropped is audited, before the reply
         // does.
@@ -593,6 +617,16 @@ async fn chat(
         .header("cache-control", "no-cache")
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+/// The event that shows a reply's handed-over files, all of them at once:
+/// the chat app's own file items, only the core's. None for none.
+pub fn files_event(items: Vec<Value>) -> Option<Vec<u8>> {
+    if items.is_empty() {
+        return None;
+    }
+    let ev = json!({"event": {"type": "files", "data": {"files": items}}});
+    Some(format!("data: {ev}\n\n").into_bytes())
 }
 
 /// One row per kind dropped from a reply, with its count; no content.

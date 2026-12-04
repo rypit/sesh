@@ -120,7 +120,11 @@ reference (`cx.files.resolve`, its type and size checked, then
 (`cx.later.add("file", id)` for an upload Paperless hadn't read, its
 row in `docs_uploads`). A setting without a
 meaningful default (the household's home) is read with
-`cx.settings.given`. Tests: `FakeService::start(answer)` and
+`cx.settings.given`. The person's own files (in their chat app) are
+the core's: a feature that declares `shelf: true` reaches them through
+`cx.files` as the person, and a reference it issues with
+`NewFile::stored` can be attached to a reply (`Effect::Attach`); `files`
+is the first. Tests: `FakeService::start(answer)` and
 `s.outside.insert(component, svc.url)` in the world's `tune` (its
 answer is a closure: a stateful fake keeps its state in a `Mutex`, as
 news' Miniflux does); add the

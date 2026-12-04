@@ -118,6 +118,7 @@ static KIT: Feature = Feature {
     searchable: &[],
     searches: Searches::Own,
     files: None,
+    shelf: false,
     deferred: &[],
     runs: None,
     settings: &[],
@@ -233,11 +234,12 @@ fn issue<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Ref
     Box::pin(async move {
         let r = cx
             .files
-            .issue(crate::core::files::NewFile {
+            .issue(crate::core::refs::NewFile {
                 key: "k",
                 name: "x.txt",
                 mime: "text/plain",
                 size: 1,
+                stored: None,
             })
             .await?;
         Ok(Outcome::result(json!({"ref": r.0})))

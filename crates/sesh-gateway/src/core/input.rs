@@ -8,13 +8,15 @@
 //!
 //! Supported: `type` object (properties, required, no other keys), string
 //! (minLength, maxLength), integer and number (minimum, maximum), boolean,
-//! array (items, maxItems), and `enum`. An argument the input doesn't
+//! array (items, maxItems), and `enum`; and one list of types, of plain
+//! values only (a spreadsheet's cell: text, a number or true/false,
+//! [`Cell`]), each checked as its own type. An argument the input doesn't
 //! name is refused: nothing an agent adds (`owner`, `approved`, `chosen`)
 //! reaches a handler or the gate.
 
 use super::cx::{Cx, Outcome, Refusal};
 use futures_util::future::BoxFuture;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// An action's argument type: deserialised from its checked arguments,
 /// its schema derived from it. Derive both, with
@@ -30,6 +32,41 @@ pub struct NoArgs {}
 
 /// A typed handler, as a feature writes it.
 pub type TypedFn<T> = for<'a, 'c> fn(&'a mut Cx<'c>, T) -> BoxFuture<'a, Result<Outcome, Refusal>>;
+
+/// The types a list of types may name: plain values only.
+const PLAIN: &[&str] = &["string", "number", "integer", "boolean"];
+
+/// One plain value an agent supplies where text, a number or true/false
+/// may stand (a spreadsheet's cell). Its schema is the one list of types
+/// the subset holds; text is at most `CELL_CHARS` characters, and stays
+/// text whatever it starts with.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Cell {
+    Bool(bool),
+    Number(f64),
+    Text(String),
+}
+
+/// The most characters of one cell's text.
+pub const CELL_CHARS: u32 = 32_767;
+
+impl schemars::JsonSchema for Cell {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Cell".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": ["string", "number", "boolean"],
+            "maxLength": CELL_CHARS,
+        })
+    }
+}
 
 /// The keywords sesh's subset holds, beside `type` and `enum`.
 const KEPT: &[&str] = &[
@@ -93,6 +130,12 @@ pub fn subset(v: Value, at: &str) -> Result<Value, String> {
                             .collect();
                         match ts.as_slice() {
                             [one] => one.to_string(),
+                            // Several plain values: each is checked as
+                            // itself, and nothing in them is a schema.
+                            many if !many.is_empty() && many.iter().all(|t| PLAIN.contains(t)) => {
+                                out.insert("type".into(), json!(many));
+                                continue;
+                            }
                             _ => return Err(format!("{at} may be of several types")),
                         }
                     }
@@ -243,6 +286,27 @@ fn check(schema: &Value, value: &Value, at: &str) -> Result<(), Problem> {
             problem(at, "is not one of the allowed values")
         };
     }
+    if let Some(ts) = schema.get("type").and_then(Value::as_array) {
+        // A plain value of one of the types listed, checked as that type.
+        let of = match value {
+            Value::String(_) => "string",
+            Value::Bool(_) => "boolean",
+            Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+            Value::Number(_) => "number",
+            _ => return problem(at, "must be text, a number or true or false"),
+        };
+        let named = |t: &str| ts.iter().any(|x| x == t);
+        let ty = match of {
+            "integer" if !named("integer") => "number",
+            t => t,
+        };
+        if !named(ty) {
+            return problem(at, "is not of a type it may be");
+        }
+        let mut one = schema.clone();
+        one["type"] = json!(ty);
+        return check(&one, value, at);
+    }
     let ty = schema
         .get("type")
         .and_then(Value::as_str)
@@ -327,6 +391,18 @@ pub fn typescript(schema: &Value) -> String {
             .map(|o| o.to_string())
             .collect::<Vec<_>>()
             .join(" | ");
+    }
+    if let Some(ts) = schema.get("type").and_then(Value::as_array) {
+        let mut names: Vec<String> = ts
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|t| match t {
+                "integer" => "number".to_string(),
+                t => t.to_string(),
+            })
+            .collect();
+        names.dedup();
+        return names.join(" | ");
     }
     match schema
         .get("type")
@@ -433,6 +509,50 @@ mod tests {
         ] {
             assert!(validate(&s, &bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_cell_is_text_a_number_or_true_or_false_each_checked_as_itself() {
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Sheet {
+            #[schemars(length(max = 3))]
+            rows: Vec<Vec<Cell>>,
+        }
+        let s = schema_of::<Sheet>().unwrap();
+        assert_eq!(
+            s["properties"]["rows"]["items"]["items"],
+            json!({"type": ["string", "number", "boolean"], "maxLength": CELL_CHARS})
+        );
+        assert_eq!(
+            typescript(&s),
+            "{ rows: Array<Array<string | number | boolean>> }"
+        );
+        let ok = json!({"rows": [["=SUM(A1)", 3, 2.5, true]]});
+        validate(&s, &ok).unwrap();
+        let sheet: Sheet = serde_json::from_value(ok).unwrap();
+        assert_eq!(
+            sheet.rows[0],
+            [
+                Cell::Text("=SUM(A1)".into()),
+                Cell::Number(3.0),
+                Cell::Number(2.5),
+                Cell::Bool(true)
+            ],
+            "text stays text, whatever it starts with"
+        );
+        for bad in [
+            json!({"rows": [[null]]}),
+            json!({"rows": [[{"f": "x"}]]}),
+            json!({"rows": [[["nested"]]]}),
+            json!({"rows": [["x".repeat(CELL_CHARS as usize + 1)]]}),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+        // Only plain values may be listed together.
+        let mixed = json!({"type": ["string", "object"]});
+        assert!(subset(mixed, "x").is_err());
     }
 
     #[test]

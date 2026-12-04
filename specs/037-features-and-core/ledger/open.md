@@ -590,3 +590,35 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   with defaults and bounds); the core checks the operator's section and
   `cx.settings` reads it.
 
+
+## Decided while porting library and files (T019, T020)
+
+- **27**: per run, for every kind of run. files counts each write, make
+  and hand-over of a run in `files_uses` (by the run's id) against its
+  `per_run` setting (L-FIL-012); a goal is bounded by its number of
+  runs.
+- **29** (CRD 5): the one redactor and its verbatim list stay; no
+  declaration widens it. files' arguments name no `name` (`filename`),
+  and its declaration test says so; its file ids are `id`, kept
+  verbatim (an id, never content).
+- **RUN 2**: a feature declares its own purposes (`Feature::purposes`);
+  files' `read-image` and `describe-file` are statics in its folder, and
+  the core names none.
+- **OPS 9**: no scratch owner. `sesh library check <owner>` runs the
+  fixed question set in that person's index under the library's own
+  kind (`library-check`), which no agent's search reads
+  (`Options::leave_out`); it expires within the hour if a check is
+  never finished. It takes two runs: vectors are the core's deferred
+  work, and no model call follows a write in an action.
+- **OPS 3**: the doctor's `search` and `files` checks are retired with
+  `sesh search` and `sesh files`; a feature's health is the CLI's
+  question (T031), and the supervisor's report holds deferred work that
+  is stuck.
+- **Where a person's files are**: the core's (`core/refs.rs`, the
+  `Shelf` seam on Open WebUI, ADR 0043 d8, d9); a feature that declares
+  `shelf` reaches them through `cx.files` as the person. Attaching a
+  file to a reply or a posted result is the core's
+  (`Kernel::attachments`), for a reference that names a stored file.
+  The relay and the core's Open WebUI seam use Open WebUI's own word
+  `files` as a string; the principles test lists where
+  (`CHAT_APP_WORDS`).

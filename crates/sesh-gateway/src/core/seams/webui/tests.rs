@@ -4,6 +4,7 @@
 use super::fake::{self, St};
 use super::*;
 use crate::core::cx::{AgentId, Owner};
+use crate::core::refs::{Shelf, ShelfError};
 
 fn post(owner: &str, chat: Option<&str>, text: &str) -> Post {
     Post {
@@ -13,6 +14,7 @@ fn post(owner: &str, chat: Option<&str>, text: &str) -> Post {
         text: text.into(),
         effects: vec![],
         embeds: vec!["http://cards/c/probe/items/g1#s3cret".into()],
+        files: vec![],
         title: "Robin".into(),
     }
 }
@@ -140,4 +142,78 @@ fn ids_have_open_webuis_shape() {
     assert_eq!(a.len(), 36);
     assert_eq!(a.matches('-').count(), 4);
     assert_ne!(a, new_message_id());
+}
+
+#[tokio::test]
+async fn a_persons_files_are_reached_only_as_them_and_only_by_a_uuid() {
+    // L-ISO-032 (files, bytes and text only as their owner; a bad key is
+    // a refused key, not a missing file; bytes over the limit refused, not
+    // cut), L-EGR-053 (only a UUID goes into a path), L-UNT-025 (a
+    // chat's files by id only)
+    let (st, w) = setup().await;
+    let (mine, bens) = {
+        let mut s = st.lock().unwrap();
+        let mine = s.upload("ana", "a.txt", "text/plain", b"hello ana", "hello ana");
+        let bens = s.upload("ben", "b.txt", "text/plain", b"hello ben", "hello ben");
+        s.person_sends("ana-chat", "here", &[&mine, &bens], Some("claimed.exe"));
+        (mine, bens)
+    };
+    let listed = w.list("ana").await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (
+            listed[0].name.as_str(),
+            listed[0].mime.as_str(),
+            listed[0].size
+        ),
+        ("a.txt", "text/plain", 9)
+    );
+    assert_eq!(
+        w.find("ana", &bens).await,
+        Ok(None),
+        "another's reads as none"
+    );
+    assert_eq!(w.bytes("ana", &bens, 100).await, Err(ShelfError::Gone));
+    assert_eq!(w.text("ana", &bens).await, Err(ShelfError::Gone));
+    assert_eq!(w.delete("ana", &bens).await, Ok(()));
+    assert!(st.lock().unwrap().files.contains_key(&bens), "his stays");
+    assert_eq!(w.bytes("ana", &mine, 100).await.unwrap(), b"hello ana");
+    assert_eq!(w.bytes("ana", &mine, 4).await, Err(ShelfError::TooLarge));
+    assert_eq!(w.text("ana", &mine).await.unwrap(), "hello ana");
+    // A chat's files: ids only, each the chat's; ben can't read her chat.
+    let ids = w.in_chat("ana", "ana-chat").await.unwrap();
+    assert_eq!(ids, [(mine.clone(), true), (bens.clone(), true)]);
+    assert!(w.in_chat("ben", "ana-chat").await.is_err());
+    // Nothing that isn't a UUID reaches a path.
+    let before = st.lock().unwrap().file_calls.len();
+    for bad in [
+        "../chats/ana-chat",
+        "x",
+        "00000000-0000-4000-8000-00000000000g",
+    ] {
+        assert_eq!(w.find("ana", bad).await, Ok(None));
+        assert_eq!(w.bytes("ana", bad, 10).await, Err(ShelfError::Gone));
+        assert_eq!(w.delete("ana", bad).await, Ok(()));
+    }
+    assert_eq!(st.lock().unwrap().file_calls.len(), before);
+    // A refused key is a refused key; a person with none, likewise.
+    st.lock().unwrap().keys.remove("ck-ana");
+    assert_eq!(w.find("ana", &mine).await, Err(ShelfError::NoKey));
+    assert_eq!(w.list("ana").await, Err(ShelfError::NoKey));
+    assert_eq!(w.list("zed").await, Err(ShelfError::NoKey));
+    // An upload is the person's, with the exact bytes.
+    let w2 = Webui::new(
+        &fake::serve(st.clone()).await,
+        Arc::new(Keys::fixed(&[], &[("ben", "ck-ben")])),
+    );
+    let up = w2
+        .put("ben", "n.csv", "text/csv", b"a,b\n".to_vec(), false)
+        .await
+        .unwrap();
+    let s = st.lock().unwrap();
+    let f = &s.files[&up.id];
+    assert_eq!(
+        (f.user.as_str(), f.bytes.as_slice(), f.processed),
+        ("ben", b"a,b\n".as_slice(), false)
+    );
 }
