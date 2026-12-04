@@ -237,6 +237,23 @@ terms below are used as defined there.
     CI's stack jobs run on request; the whole new suite runs before the
     merge.
 
+24. **The owner is enforced by Postgres.** Every feature table has an
+    `owner` column and forced row-level security with one policy the
+    core writes; the kernel sets the owner when it opens an action's
+    transaction. A statement that forgets its owner still sees one
+    owner's rows. Only the core may open a transaction across owners.
+25. **A feature's declaration carries its schema.** `sesh up` still
+    applies it, as the database's superuser, but takes the steps from
+    the gateway image (`sesh-gateway schema`); the CLI holds no
+    feature's SQL, tables or names. The CLI and the eval learn the
+    list of features from the gateway.
+26. **Everything of a feature carries its name.** Its fake, its eval
+    task and its command are named for the feature: `sesh feeds`, not
+    `sesh feed`; `sesh library`, not `sesh search`.
+
+The shapes these decisions take in code are in
+`specs/037-features-and-core/contracts/core.md`.
+
 ## Alternatives
 
 - **Keep ADR 0019's trait and add surfaces to it.** The trait describes

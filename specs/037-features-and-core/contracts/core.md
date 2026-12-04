@@ -1,0 +1,362 @@
+# Contract: the core and a feature's declaration
+
+specs/037, ADR 0043. This is the shape to build. It is a design, not
+code that exists: names may change as they are written, the rules may
+not. Where a rule comes from a decision, the decision's number in
+ADR 0043 is given as `dN`. `gw/` is `crates/sesh-gateway/src/`.
+
+## 1. Layout
+
+```
+gw/
+  main.rs            builds the core, registers the features, serves
+  core/
+    kernel/          the one path an action takes (§4)
+    declare.rs       Feature, Action, Card, Hook … (§2, §3)
+    data/            the pool, the transaction, the owner-bound handle (§5)
+    audit.rs         the only writer of the audit log
+    policy/ approvals/   gates, standing rules, asks
+    runs/            runs, their record, the scheduler, posting (§6)
+    relay/           the chat listener: starts a chat's run
+    effects.rs       effects and notices (§7)
+    cards/           the card model, grants, the card routes (§8)
+    index/           the index and its deferred embedding
+    files.rs         file references (§9)
+    deferred.rs      deferred work and the supervisor (§10)
+    commands.rs      the operator's generic surface (§11)
+    seams/           db, secrets, notify, model, webui, executor
+    ports.rs         the listeners
+    testing/         the test feature and the Postgres harness (§13)
+  features/
+    mod.rs           REGISTRY: the one list of features
+    <id>/            one folder each: mod.rs is its declaration
+```
+
+A feature's folder holds, as it needs them: `mod.rs` (the declaration),
+`actions.rs`, `store.rs` (its statements), `client.rs` (its seam),
+`cards.rs`, `schema.sql`. Nothing in `core/` names a feature; nothing
+in `features/<a>/` names `features/<b>/` except through what `<b>`
+declares as its interface (d1, d2).
+
+## 2. The declaration
+
+One `static` per feature. Everything the core does for a feature it
+learns from here; no other table lists features (d10).
+
+```rust
+pub struct Feature {
+    pub id: &'static str,              // "memory": folder, tool namespace, command
+    pub about: Words,                  // what agents are told the tools are for
+    pub actions: &'static [Action],
+    pub cards: &'static [CardDecl],
+    pub hooks: Hooks,
+    pub schema: &'static [SchemaStep], // its tables (§5)
+    pub outside: &'static [Outside],   // each outside service it reaches (its seam)
+    pub credentials: &'static [&'static str],
+    pub searchable: &'static [Kind],   // what it puts in the index
+    pub files: Option<&'static dyn FileSource>, // files it can provide (§9)
+    pub deferred: &'static [Deferred], // kinds of deferred work (§10)
+    pub test_only: bool,
+}
+```
+
+`Words` is fixed text (`&'static str`, or a fixed template with typed
+slots), as in ADR 0041. Every word a person or an agent reads that a
+feature supplies is `Words`: an action's description, an approval's
+question and buttons, a card's labels, a command's help. A test prints
+them all, feature by feature, for review.
+
+## 3. An action
+
+```rust
+pub struct Action {
+    pub id: &'static str,              // "forget"
+    pub about: Words,
+    pub input: Schema,                 // the JSON Schema subset of today
+    pub effect: Effect,
+    pub surfaces: Surfaces,            // tool, command; cards name actions themselves
+    pub run: Handler,                  // async fn(&mut Cx, Args) -> Result<Outcome, Refusal>
+}
+
+pub enum Effect {
+    Read,
+    Change(Change),
+}
+
+pub struct Change {
+    pub scope: &'static [ScopeField],  // standing rules' fields
+    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, gate fn)
+    pub standing: bool,                // Always allow / Always deny offered
+    pub repeat_safe: bool,
+    pub confirms: bool,                // its reply shows it took effect
+    pub done: Words,                   // "added"
+}
+
+pub struct Prompt {
+    pub question: Words, pub yes: Words, pub no: Words,
+    pub fields: &'static [KeyField],   // shown first, under the core's labels
+}
+```
+
+A `Change` cannot be declared without its scope, its ask and whether
+it confirms. That replaces `effects()`, `policies()`, `CONFIRMS`,
+`APPROVAL_DISPLAY`, `WORDS` and `may_ask()` and the tests that held
+them together.
+
+`Surfaces` says where an action is offered: as a tool (and in which
+kinds of run: any, or a chat's run only), and as a command (its
+arguments and how its result is printed). A card's button names an
+action by id (§8). One handler serves all three.
+
+## 4. The kernel
+
+```rust
+pub enum Actor {
+    Agent { agent: AgentId, run: RunId },
+    Person { owner: Owner, via: Grant },  // a card or a page
+    Operator,                             // the admin token
+    Core,                                 // a hook, deferred work, the scheduler
+}
+```
+
+`kernel::act(actor, feature, action, args)` is the only way an action
+runs. In order:
+
+1. **Authorise the actor.** An agent: its execution's capability and
+   its executor's address. A person: the grant, bound to that owner and
+   that card. The operator: the admin token, on the admin port only.
+2. **Derive the owner.** From the agent's token, or the grant; an
+   operator's command names one, checked against the users file. Never
+   from `args`.
+3. **Find the action; validate `args`** against its schema. An unknown
+   argument is refused.
+4. **Gate**, only when the actor is an agent and the action is a
+   change (d5): a standing rule, or the action's `ask`. An ask is an
+   effect (§7); the stored call runs later, on the answer, as today
+   (ADR 0018).
+5. **Record the intent** of a change in the audit log, on the audit's
+   own connection, not the action's transaction. If that write fails,
+   stop: nothing has happened.
+6. **Open the transaction** bound to the owner (§5) and run the
+   handler with its `Cx`.
+7. **Commit**, then deliver the outcome's effects (§7). A handler's
+   error rolls the transaction back; its effects are dropped.
+8. **Record the outcome** in the audit log and in the run's record
+   (§6). A summary of the arguments, never content.
+
+The audit rows are the core's for every actor. A handler cannot write
+one, skip one, or run without one.
+
+`Cx` is all a handler holds:
+
+```rust
+pub struct Cx<'a> {
+    pub owner: &'a Owner,
+    pub actor: &'a Actor,
+    pub rows: Rows<'a>,          // the transaction, bound to the owner (§5)
+    pub settings: &'a Settings,  // its own section only
+    // each only if the feature declared it:
+    pub outside: Http<'a>,       // its declared hosts, replies read under a limit
+    pub secrets: Secrets<'a>,    // its declared credentials, for this owner
+    pub model: Model<'a>,        // its declared purposes on the model channel
+    pub index: Index<'a>,        // put / remove / search, its declared kinds
+    pub files: Files<'a>,        // issue and resolve references
+    // and to emit:
+    pub effects: Effects<'a>,    // §7
+    pub later: Later<'a>,        // §10
+}
+```
+
+No handle gives a raw connection, the audit writer, another owner's
+rows, another feature's tables, or an HTTP client for an undeclared
+host. A handler makes no model or outside call while it holds rows it
+has changed: the core checks the order in debug builds.
+
+## 5. Data
+
+- **One pool**, in `core/data`, the only code that connects (the seam
+  to Postgres). `tokio-postgres` with a small pool; rows are read by
+  column name into a feature's own structs. No ORM (d17).
+- **One transaction per action**, opened by the kernel.
+- **The owner is enforced by Postgres.** Every feature table has an
+  `owner` column and row-level security, forced, with one policy the
+  core writes: `owner = current_setting('sesh.owner')`. The kernel
+  sets `sesh.owner` with `SET LOCAL` when it opens the transaction. A
+  statement that forgets its `WHERE owner =` still sees one owner's
+  rows. The gateway's role owns no table and cannot bypass the policy.
+- **Work across owners** (a sweep, the scheduler finding what is due)
+  is the core's only: `Actor::Core` may open a transaction marked for
+  all owners, which a second policy admits. No feature handler
+  receives one; a hook or deferred handler is called once per owner.
+- **Schema.** A feature's `schema` is its numbered steps of SQL, in
+  its folder. The gateway cannot change its own schema (its grants are
+  narrow on purpose), so `sesh up` still applies it, as the database's
+  superuser: it asks the gateway image for the steps
+  (`sesh-gateway schema`, printed from the declarations) and adds the
+  row-level-security statements and the grants itself. The CLI holds no
+  feature's SQL.
+- **No in-memory twins.** Every store is written once. The eval
+  gateway, which has none today, gets a Postgres.
+
+## 6. Runs
+
+```rust
+pub struct Run {
+    pub id: RunId, pub owner: Owner, pub agent: AgentId,
+    pub started_by: StartedBy,   // Chat{chat} | Schedule{id} | Goal{id} | Answer{ask}
+    pub state: RunState,         // Running | Ended(End)
+}
+pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
+```
+
+- The core starts every run: the relay for a chat, the scheduler for
+  the other three. One background run at a time, never while a chat's
+  run is in progress for that agent, as today.
+- **The record**: one entry per call, written by the kernel at step 8:
+  feature, action, read or change, outcome, whether it confirms, a
+  digest of a change, and a bounded summary for the owner's activity.
+  Never in the audit log, a log or a notification.
+- A chat's run is recorded like any other. Its entries carry no
+  summary: the person saw the chat.
+- The check that a goal already made a change reads the record
+  (kernel, between steps 4 and 5). A goal's next run is told what its
+  earlier runs did, from the record, marked untrusted.
+- A run's end state and its status line come from the record alone,
+  never from the agent's reply.
+- **Posting** a background run's result into the owner's chat is the
+  core's (the seam to Open WebUI), with the run's effects attached.
+- Tables: `runs` (today's `tasks`), `run_entries` (today's
+  `task_steps`); `goals` (today's `long_tasks`) and `schedules` belong
+  to their features. A schema step renames them.
+
+## 7. Effects and notices
+
+```rust
+pub struct Outcome { pub result: Value, pub effects: Vec<Effect> }
+
+pub enum Effect {
+    // informing: never blocks
+    Show(CardRef),          // a card of this feature, for this owner
+    Note(NoteRef),          // a small card under the reply
+    Attach(FileRef),
+    Notify(Notice),
+    OpenSession(SessionRef),
+    // asking: the work waits
+    NeedCredential(Host),   // the kernel adds an approval's ask itself, at the gate
+}
+```
+
+- A handler returns effects; it never builds a card's address, issues
+  a grant or touches the relay.
+- The core delivers them. In a chat's run: on the reply, once per kind
+  of card a run, within the per-reply limit. In a background run: on
+  the message the core posts, or dropped if it posts none (d20).
+- The core adds to the result what it did, in its own fixed words
+  (`shown`, `asked`, `dropped: nobody is there`). A feature supplies
+  none of those words.
+- **An ask** is delivered as a card and a notification. The call holds
+  briefly; unanswered, the result says the person is being asked and
+  the run ends `Waiting`. Answered later with yes, the core runs the
+  stored call and starts a run `StartedBy::Answer` to carry on (d19).
+- **A notice** is a line the core adds to an agent's next result: an
+  ask's outcome, or that the person took over a session and gave it
+  back. Never what they did.
+
+## 8. Cards
+
+```rust
+pub struct CardDecl {
+    pub id: &'static str,                 // "list"
+    pub icon: Icon, pub label: Words,
+    pub lifetime: Lifetime,               // of its grant
+    pub draw: DrawFn,                     // async fn(&mut Cx) -> Card
+    pub buttons: &'static [(&'static str, &'static str)], // verb -> action id
+}
+```
+
+- The card model (blocks, `Words`, `Outside`, the one escape, the one
+  style, the one script) is the core's and is unchanged from ADR 0041.
+- The core serves every card: `/c/<feature>/<card>/<grant>`, its
+  `/state` (which calls `draw`, as a read by the person, audited) and
+  its `/act` (which runs the named action through the kernel, actor
+  `Person`). A feature writes no route and no handler.
+- A button can only name an action of its own feature. A destructive
+  one is `Style::Danger`: the card's two-tap confirm is not a gate.
+- Addresses in chats made before this change keep working: the old
+  prefixes are aliases the core maps to the new ones.
+- Fixtures for screenshots are part of the declaration's tests.
+
+## 9. File references
+
+The core keeps a reference's id, owner, agent, expiry, name, type and
+size, and which feature issued it with that feature's own key. A
+feature that can provide files declares a `FileSource`:
+`async fn bytes(&self, cx, key) -> Result<Bytes>`. A handler that
+takes a reference asks `cx.files`; the core checks the agent and the
+owner and asks the issuing feature. No `match` on sources anywhere.
+
+## 10. Deferred work and jobs
+
+- A feature declares `Deferred { kind, at_most, handler }`. An action
+  calls `cx.later.add(kind, id)`: a row in the core's `deferred` table,
+  written in the action's transaction. The row holds the feature, the
+  kind, the id and the owner. Never content.
+- The core runs handlers after commit, each in its own transaction
+  bound to that owner, with retries that back off and `at_most`
+  running at once for a kind.
+- One supervisor starts every background job (the scheduler, the
+  deferred runner, each housekeeping hook's timer), restarts one that
+  ends, and reports each job's state and anything stuck to
+  `sesh doctor` through one admin route.
+
+## 11. Commands
+
+- The gateway serves, on the admin port, the list of features and each
+  one's actions offered as commands, with their arguments and help
+  (`Words`).
+- `sesh <feature> <action> [args]` is one generic client: it asks for
+  that list, checks the arguments, calls the action as `Operator`, and
+  prints the result in the form the action declares. The CLI has no
+  module, name or route for any one feature.
+- The CLI's own commands (`init`, `up`, `doctor`, `backup`, `secret`,
+  `user`, `agent`, `eval`) are not features and stay as they are.
+
+## 12. Hooks
+
+```rust
+pub struct Hooks {
+    pub before_turn: Option<BeforeTurn>,   // -> bounded untrusted text
+    pub before_call: Option<BeforeCall>,   // -> Carry on | Already done
+    pub after_call: Option<AfterCall>,     // -> effects
+    pub session_start: Option<SessionStart>, // -> effects
+    pub after_turn: Option<AfterTurn>,     // -> effects
+    pub housekeeping: Option<Housekeeping>, // every N seconds, per owner
+}
+```
+
+The core calls each with a `Cx` as `Actor::Core`. `before_turn`
+replaces the runtime's own call to memory: the runtime asks the
+gateway for "this turn's context" and gets what every feature's hook
+returned, each block bounded and under the core's untrusted header.
+
+## 13. Tests
+
+Five tiers (d23). The first three need a Postgres and no other
+container: `make test-db` starts the pinned `pgvector` image the stack
+uses; a test takes a fresh database from it.
+
+- **kernel / core**: on `core/testing`'s test feature, which has a
+  read, a change that never asks, one that always asks, one that asks
+  per call, a card, each hook and a deferred kind.
+- **conformance**: one test walks `REGISTRY` and, for every action and
+  every surface it is offered on, checks: another owner's actor is
+  refused or sees nothing; a change with an audit log that refuses
+  writes changes nothing; no argument's value is in the audit log;
+  every table has row-level security forced; every word is `Words`;
+  every card draws safely with hostile text in every outside place.
+- **feature**: a feature's own rules, with its outside service faked
+  at its seam.
+- **stack**, **eval**: as the ledger assigns.
+
+`make check` runs the first three tiers. The ledger
+(`../ledger.md`) names the tier for every guarantee.
