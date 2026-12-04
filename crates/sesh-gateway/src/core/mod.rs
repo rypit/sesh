@@ -20,6 +20,7 @@ pub mod declare;
 pub mod deferred;
 pub mod directory;
 pub mod effects;
+pub mod egress;
 pub mod hooks;
 pub mod index;
 pub mod input;
@@ -32,6 +33,7 @@ pub mod refs;
 pub mod relay;
 pub mod runs;
 pub mod seams;
+pub mod sessions;
 pub mod shown;
 pub mod tables;
 #[cfg(test)]

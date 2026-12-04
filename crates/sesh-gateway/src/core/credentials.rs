@@ -92,11 +92,27 @@ pub struct Secrets<'a> {
     k: &'a Kernel,
     f: &'static Feature,
     owner: &'a Owner,
+    rows: super::data::Rows<'a>,
+}
+
+/// One site a person has a login stored for (`site_logins`): never the
+/// login.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredLogin {
+    pub host: Host,
+    pub saved_at: i64,
+    /// Typed by the person on the credential card, or not.
+    pub by_person: bool,
 }
 
 impl<'a> Secrets<'a> {
-    pub(in crate::core) fn new(k: &'a Kernel, f: &'static Feature, owner: &'a Owner) -> Self {
-        Secrets { k, f, owner }
+    pub(in crate::core) fn new(
+        k: &'a Kernel,
+        f: &'static Feature,
+        owner: &'a Owner,
+        rows: super::data::Rows<'a>,
+    ) -> Self {
+        Secrets { k, f, owner, rows }
     }
 
     fn declared(&self, name: &str, kind: CredentialKind) -> Result<&'static Credential, Refusal> {
@@ -136,8 +152,39 @@ impl<'a> Secrets<'a> {
         Ok(v.as_ref().and_then(Login::from_value))
     }
 
+    /// The sites the person has a login stored for under the site-login
+    /// credential `name`, by host: what the core recorded when the login
+    /// was saved, never the login.
+    pub async fn logins(&self, name: &str) -> Result<Vec<StoredLogin>, Refusal> {
+        self.declared(name, CredentialKind::SiteLogin)?;
+        let rows = self
+            .rows
+            .query(
+                "SELECT host, saved_at, saved_by FROM site_logins WHERE feature = $1 \
+                 ORDER BY host",
+                &[&self.f.id],
+            )
+            .await?;
+        let mut out = vec![];
+        for r in rows {
+            let host: String = super::data::col(&r, "host")?;
+            // Only a host the core validated when it was saved is shown.
+            let Some(host) = Host::new(&host) else {
+                continue;
+            };
+            let by: String = super::data::col(&r, "saved_by")?;
+            out.push(StoredLogin {
+                host,
+                saved_at: super::data::col(&r, "saved_at")?,
+                by_person: by == "person",
+            });
+        }
+        Ok(out)
+    }
+
     /// Forgets the person's own credential `name` (for `host`, a site
-    /// login's). The install's can't be forgotten here.
+    /// login's, and its row in `site_logins`). The install's can't be
+    /// forgotten here.
     pub async fn forget(&self, name: &str, host: Option<&Host>) -> Result<(), Refusal> {
         let c = self
             .f
@@ -151,8 +198,60 @@ impl<'a> Secrets<'a> {
             .secrets
             .delete(&key)
             .await
-            .map_err(|_| Refusal::Unavailable(STORE_DOWN))
+            .map_err(|_| Refusal::Unavailable(STORE_DOWN))?;
+        if let (Some(h), CredentialKind::SiteLogin) = (host, c.kind) {
+            self.rows
+                .execute(
+                    "DELETE FROM site_logins WHERE feature = $1 AND host = $2",
+                    &[&self.f.id, &h.as_str()],
+                )
+                .await?;
+        }
+        Ok(())
     }
+}
+
+#[cfg(test)]
+impl Secrets<'_> {
+    /// Test builds: stores the person's login for `host` as the
+    /// credential card does (the secret, then its site's row), for a
+    /// feature's seed or test.
+    pub async fn store_for_test(
+        &self,
+        name: &str,
+        host: &Host,
+        login: &Login,
+        now: i64,
+    ) -> Result<(), Refusal> {
+        let c = self.declared(name, CredentialKind::SiteLogin)?;
+        let key = store_key(self.f.id, c, self.owner.as_str(), Some(host.as_str()));
+        self.k
+            .seams
+            .secrets
+            .put(&key, &login.to_value())
+            .await
+            .map_err(|_| Refusal::Unavailable(STORE_DOWN))?;
+        record_login(&self.rows, self.f.id, host.as_str(), now, "person").await?;
+        Ok(())
+    }
+}
+
+/// Records that `owner` has a login stored for `host` under `feature`'s
+/// site-login credential: the host, when and by whom; never the login.
+pub(in crate::core) async fn record_login(
+    rows: &super::data::Rows<'_>,
+    feature: &str,
+    host: &str,
+    at: i64,
+    by: &str,
+) -> Result<(), super::data::Error> {
+    rows.execute(
+        "INSERT INTO site_logins (feature, host, saved_at, saved_by) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (owner, feature, host) DO UPDATE SET saved_at = $3, saved_by = $4",
+        &[&feature, &host, &at, &by],
+    )
+    .await
+    .map(|_| ())
 }
 
 #[cfg(test)]

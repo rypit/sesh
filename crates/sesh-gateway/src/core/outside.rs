@@ -124,6 +124,44 @@ pub async fn addresses(u: &url::Url) -> Vec<IpAddr> {
     }
 }
 
+/// Why a host can't be reached under the public-address rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unpinned {
+    /// Its name resolves to nothing.
+    Unknown,
+    /// One of its addresses is on the home network (or special).
+    NotPublic,
+}
+
+/// The one public-address rule as a connection uses it (specs/010 R4,
+/// specs/020 R2; ADR 0043 d8): the addresses `host` (a name, or an
+/// address, bracketed or not) is, each of which must be public or, in a
+/// test stack only, one of `allow`'s; the caller connects to exactly
+/// these, never resolving again, so a name that changes its answer after
+/// the check (DNS rebinding) reaches nothing new. A feature's way out to
+/// the public internet (`Hosts::Public`) and the egress port that session
+/// containers go out through (`core/egress.rs`) both use it.
+pub async fn pinned(host: &str, port: u16, allow: &[IpAddr]) -> Result<Vec<SocketAddr>, Unpinned> {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let addrs: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((bare, port))
+            .await
+            .map_err(|_| Unpinned::Unknown)?
+            .collect(),
+    };
+    if addrs.is_empty() {
+        return Err(Unpinned::Unknown);
+    }
+    if addrs
+        .iter()
+        .any(|a| !public(a.ip()) && !allow.contains(&a.ip()))
+    {
+        return Err(Unpinned::NotPublic);
+    }
+    Ok(addrs)
+}
+
 // ---------------------------------------------------------------------------
 // The handle
 
@@ -374,16 +412,13 @@ impl<'a> Http<'a> {
             let host = u.host_str().unwrap_or_default().to_string();
             let port = u.port_or_known_default().unwrap_or(443);
             let bare = host.trim_start_matches('[').trim_end_matches(']');
-            let addrs: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
-                Ok(ip) => vec![SocketAddr::new(ip, port)],
-                Err(_) => tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?
-                    .collect(),
+            let addrs = match pinned(&host, port, &[]).await {
+                Ok(a) => a,
+                Err(Unpinned::Unknown) => {
+                    return Err(Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])));
+                }
+                Err(Unpinned::NotPublic) => return Err(Refusal::Outside(NOT_PUBLIC)),
             };
-            if addrs.is_empty() || addrs.iter().any(|a| !public(a.ip())) {
-                return Err(Refusal::Outside(NOT_PUBLIC));
-            }
             if bare.parse::<IpAddr>().is_err() {
                 builder = builder.resolve_to_addrs(&host, &addrs);
             }

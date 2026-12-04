@@ -105,6 +105,22 @@ pub struct Settings {
     /// at one address (`Hosts::At`), by component; one not named here is
     /// at its declared address.
     pub outside: std::collections::BTreeMap<String, String>,
+    /// The operator's (or a test's) address of each feature's session
+    /// container, by the feature's id, `{agent}` replaced; one not named
+    /// here is at its declared address.
+    pub sessions: std::collections::BTreeMap<String, String>,
+    /// The egress port's address as a session's container reaches it
+    /// (`http://<alias>:7004`, `{agent}` replaced).
+    pub egress_at: String,
+    /// Test stacks only: hosts whose own private addresses the egress
+    /// port lets through (the stub's fake sites).
+    pub egress_allow: Vec<String>,
+    /// How long an agent's call waits while the person controls its
+    /// session, and how long a takeover lasts at most.
+    pub session_wait: Duration,
+    pub takeover_max: Duration,
+    /// How long a live view's grant lasts after its last use.
+    pub live_secs: i64,
 }
 
 impl Default for Settings {
@@ -128,6 +144,12 @@ impl Default for Settings {
             cards_base: String::new(),
             features: std::collections::BTreeMap::new(),
             outside: std::collections::BTreeMap::new(),
+            sessions: std::collections::BTreeMap::new(),
+            egress_at: String::new(),
+            egress_allow: vec![],
+            session_wait: Duration::from_secs(60),
+            takeover_max: Duration::from_secs(900),
+            live_secs: 1800,
         }
     }
 }
@@ -319,6 +341,10 @@ pub struct Kernel {
     pub(in crate::core) delivered: Notify,
     /// Sessions given back, for the agents' next notices.
     pub(in crate::core) sessions: Sessions,
+    /// Who drives each live session (`core/sessions.rs`).
+    pub(in crate::core) live: super::sessions::Live,
+    /// What the egress port refused, by agent (`core/egress.rs`).
+    pub egress: super::egress::Refusals,
     /// The outside services the core reaches.
     pub(in crate::core) seams: Seams,
 }
@@ -482,6 +508,8 @@ impl Kernel {
             deferred_added: Notify::new(),
             delivered: Notify::new(),
             sessions: Sessions::default(),
+            live: Default::default(),
+            egress: Default::default(),
             seams: Seams::default(),
         }
     }
@@ -872,6 +900,10 @@ impl Kernel {
             AskRule::Never => false,
             AskRule::Always(_) => true,
             AskRule::PerCall(_, gate) => gate(args),
+            AskRule::Reading(_, asks) => {
+                self.reads_ask(agent, run, owner, f, *asks, args, rec.as_ref())
+                    .await?
+            }
         };
         if !asks_now {
             return Ok(Pass::Run(None));
@@ -1388,6 +1420,48 @@ impl Kernel {
                 cx = cx.in_run(&rec.run);
             }
             check(&mut cx, args.clone()).await
+        };
+        let _ = tx.rollback().await;
+        r.map_err(|why| {
+            let fail = failure(why);
+            Stop::Audit {
+                outcome: fail.logged,
+                status: fail.refused.status,
+                message: fail.refused.message,
+                reason: format!("{CHECKED}{}", fail.reason),
+            }
+        })
+    }
+
+    /// Whether an agent's call of a change declared `Ask::Reading` asks:
+    /// its `asks` read in a transaction bound to the owner that is always
+    /// rolled back. A refusal there is audited and nobody is asked, as a
+    /// check's.
+    #[allow(clippy::too_many_arguments)]
+    async fn reads_ask(
+        &self,
+        agent: &AgentId,
+        run: RunId,
+        owner: &Owner,
+        f: &'static Feature,
+        asks: super::declare::Asks,
+        args: &Value,
+        rec: Option<&Rec>,
+    ) -> Result<bool, Stop> {
+        let down = |_| stop(503, DB_DOWN, "database unavailable");
+        let mut conn = self.pool.conn().await.map_err(down)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(down)?;
+        let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let actor = Actor::Agent {
+            agent: agent.clone(),
+            run,
+        };
+        let r = {
+            let mut cx = Cx::new(self, f, owner, &actor, tx.rows(), self.now(), added);
+            if let Some(rec) = rec {
+                cx = cx.in_run(&rec.run);
+            }
+            asks(&mut cx, args.clone()).await
         };
         let _ = tx.rollback().await;
         r.map_err(|why| {

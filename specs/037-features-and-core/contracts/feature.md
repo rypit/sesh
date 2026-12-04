@@ -154,6 +154,27 @@ their decision (where results go) declares `Prompt::choices` and reads
 A change to the run's own record (`schedule.nothing`,
 `goal.checkpoint`) declares `counts: false`.
 
+## 4c. A session
+
+A feature that opens something for an agent that outlives a call
+(`browser`, the first) declares `session: Some(&SESSION)`: where the
+agent's container is (`at`, `{agent}` replaced), the live view's icon,
+label and noun, and its `Screen` (the pictures and the person's input,
+through its own seam). A handler that drives it calls
+`cx.session().wait()` first (the person may be in control), reaches the
+container at `cx.session().at()`, and returns
+`cx.session().opened()?` among its effects: the core puts the live view
+on the run once and tells the agent when the person gave it back. Its
+container goes out only through the core's egress port
+(`cx.session().egress()`); `cx.session().refused()` says which hosts it
+refused since. A change whose ask depends on the owner's rows (a site's
+first login) declares `Ask::Reading(prompt, asks!(f))`; a change the
+person must see something to answer names it in its arguments and
+checks it again before acting (`browser.submit`). A credential the
+person types is the core's card's (`Effect::NeedCredential(host)`), from
+an agent's call, a card's button or an operator's command alike;
+`cx.secrets.logins(name)` lists the sites it holds, by host.
+
 ## 5. Cards
 
 `CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures }`.

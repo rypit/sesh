@@ -131,6 +131,7 @@ questions, answers with numbers only and removes it again.",
     deferred: &[],
     runs: None,
     settings: &[],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

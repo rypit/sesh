@@ -29,6 +29,10 @@
 //! - `notes` holds a feature's notes to a person (`Cx::tell`): its fixed
 //!   words, posted by the core into their chat with an agent and then
 //!   erased (a check constraint), with the card it carries by id.
+//! - `site_logins` says which sites a person has a login stored for, by
+//!   the feature whose site-login credential holds it: the host, when it
+//!   was saved and by whom. Never a login: the secret store keeps it under
+//!   a digest, so it can't say what it holds.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -55,6 +59,7 @@ pub static SCHEMA: Schema = Schema {
         "main_chats",
         "notes",
         "notify_prefs",
+        "site_logins",
     ],
     grants: &[
         Rights {
@@ -78,7 +83,8 @@ pub static SCHEMA: Schema = Schema {
         Rights::all("TABLE deferred"),
         Rights {
             on: "TABLE card_grants",
-            rights: "SELECT, INSERT, UPDATE (used_at)",
+            // A live view's grant moves on with each use.
+            rights: "SELECT, INSERT, UPDATE (used_at, expires_at)",
         },
         Rights {
             on: "FUNCTION card_grants_prune()",
@@ -99,6 +105,7 @@ pub static SCHEMA: Schema = Schema {
             on: "TABLE notify_prefs",
             rights: "SELECT, INSERT, UPDATE",
         },
+        Rights::all("TABLE site_logins"),
     ],
 };
 
@@ -367,4 +374,14 @@ CREATE TABLE notify_prefs (
   CHECK ((quiet_from = '') = (quiet_to = ''))
 );
 REVOKE ALL ON notify_prefs FROM PUBLIC;
+
+CREATE TABLE site_logins (
+  owner     text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+  feature   text NOT NULL,
+  host      text NOT NULL CHECK (length(host) BETWEEN 1 AND 253),
+  saved_at  bigint NOT NULL,
+  saved_by  text NOT NULL CHECK (saved_by IN ('person', 'operator')),
+  PRIMARY KEY (owner, feature, host)
+);
+REVOKE ALL ON site_logins FROM PUBLIC;
 "#;

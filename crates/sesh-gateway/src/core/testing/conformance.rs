@@ -136,10 +136,7 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
         out.push((format!("{}.{}: about", f.id, a.id), &a.about));
         if let Does::Change(c) = &a.does {
             out.push((format!("{}.{}: done", f.id, a.id), &c.done));
-            let prompt = match &c.ask {
-                Ask::Never => None,
-                Ask::Always(p) | Ask::PerCall(p, _) => Some(p),
-            };
+            let prompt = c.ask.prompt();
             if let Some(p) = prompt {
                 out.push((format!("{}.{}: question", f.id, a.id), &p.question));
                 out.push((format!("{}.{}: yes", f.id, a.id), &p.yes));
@@ -419,7 +416,7 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         // and never on an action a standing rule could allow unasked.
         for a in f.actions {
             let Does::Change(c) = &a.does else { continue };
-            let (Ask::Always(p) | Ask::PerCall(p, _)) = &c.ask else {
+            let Some(p) = c.ask.prompt() else {
                 continue;
             };
             if p.choices.is_empty() {
@@ -773,7 +770,8 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                 // An agent's call its check refused before the gate ran
                 // nothing: its one row says so (`Change::check`).
                 let checked = s == "tool"
-                    && matches!(&a.does, Does::Change(c) if c.check.is_some())
+                    && matches!(&a.does, Does::Change(c)
+                        if c.check.is_some() || matches!(c.ask, Ask::Reading(..)))
                     && rows.iter().any(|r| {
                         r["feature"] == f.id
                             && r["action"] == a.id
@@ -1458,6 +1456,7 @@ mod tests {
         deferred: &[],
         runs: None,
         settings: &[],
+        session: None,
         test_only: true,
         seed: None,
     };
@@ -1613,6 +1612,7 @@ mod tests {
         deferred: &[],
         runs: None,
         settings: &[],
+        session: None,
         test_only: true,
         seed: Some(&LEAKY_SEED),
     };

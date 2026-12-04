@@ -31,7 +31,9 @@ gw/
     index/           the index and its deferred embedding (§9a)
     refs.rs          file references and the person's stored files (§9)
     credentials.rs   cx.secrets: a feature's declared credentials
-    outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule
+    outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)
+    egress.rs        the egress port: the one way out of a session's container, under the same rule
+    sessions.rs      sessions: cx.session(), who controls each, the live view (its card, window and socket)
     channel.rs       cx.model: declared purposes on the model channel, one audit row a call
     deferred.rs      deferred work and the supervisor (§10)
     shown.rs         a show action's summary (§7)
@@ -75,6 +77,7 @@ pub struct Feature {
     pub deferred: &'static [Deferred], // kinds of deferred work (§10)
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
     pub settings: &'static [Setting],  // its own settings: key, words, default, bounds
+    pub session: Option<&'static Session>, // the session it opens for an agent (§7a)
     pub test_only: bool,
     #[cfg(test)]
     pub seed: Option<&'static dyn Seed>, // test builds only: the walk's data and ids (§13)
@@ -142,7 +145,7 @@ pub enum Does {                        // not `Effect`: that is §7's
 
 pub struct Change {
     pub scope: &'static [ScopeField],  // standing rules' fields (policy::ScopeField)
-    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, Gate)
+    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, Gate) | Reading(Prompt, Asks)
     pub standing: bool,                // Always allow / Always deny offered
     pub repeat_safe: bool,
     pub confirms: bool,                // its reply shows it took effect
@@ -189,6 +192,15 @@ The kernel checks the arguments against the schema and then
 deserialises them into the type, both at step 3, before the gate and
 the handler. One type, so the two cannot disagree. `Gate` is `fn(&Value) -> bool`: it reads the
 arguments alone, and the kernel calls it only for an agent's call.
+`Asks` (`asks!(f)`, `f` of the handler's arguments' type returning
+`Result<bool, Refusal>`) decides the same from what the owner's rows
+(or the feature's own seam) say, read like a `check`, in a transaction
+of the owner's that is always rolled back: `browser.login` asks only
+for a site's first login with a stored login. Its refusal is a check's:
+audited, nobody asked. What the person must see to answer is in the
+arguments, never read by the gate alone (`browser.submit` names the
+site and the button; the handler runs only if the live page still shows
+them), so a call's identity is what was shown.
 `ScopeField { name, kind, source }` is the core's (`core/policy.rs`):
 a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
 `Exact`; a source is an argument, a URL argument's host, or a bare host
@@ -338,10 +350,12 @@ service failed or answered over its limit: 502, audited as refused).
 A handler emits effects by returning them in its `Outcome`; there is no
 `effects` handle.
 
-- `cx.secrets.get(name)`, `login(name, host)`, `forget(name, host)`:
-  read a declared credential for this owner (a person's own, or the
-  install's), forget a person's own. Storing is the credential card's
-  alone. Where a value is kept is the core's rule
+- `cx.secrets.get(name)`, `login(name, host)`, `logins(name)`,
+  `forget(name, host)`: read a declared credential for this owner (a
+  person's own, or the install's), list the hosts a site-login
+  credential holds a login for (the core's `site_logins`: host, when, by
+  whom; never a login), forget a person's own (and its site's row).
+  Storing is the credential card's alone, which records the site. Where a value is kept is the core's rule
   (`credentials::store_key`: `FEATURE__NAME`, `__P<digest of owner>`,
   `__S<digest of owner and host>`). A value is a `SecretValue`: no
   `Display`, its debug form shows nothing. An install's credential that
@@ -628,6 +642,51 @@ pub enum Effect {
   that the person took over a session and gave it back
   (`Kernel::session_given_back`). Never what they did.
 
+## 7a. Sessions and the egress port
+
+`gw/core/sessions.rs`, `gw/core/egress.rs` (ADR 0043 d12, d13).
+
+```rust
+pub struct Session {                       // a feature's, in its declaration
+    pub at: &'static str,                  // its container, `{agent}` replaced: "browser-{agent}:9222"
+    pub icon: Icon, pub label: Words, pub noun: Words,
+    pub screen: &'static dyn Screen,       // the feature's seam, for the live view
+}
+pub trait Screen: Sync {
+    fn watch(&self, at) -> Option<Watching>;   // the latest picture, and pictures from now on
+    fn unwatch(&self, at);
+    fn input(&self, at, Input);                // Click | Scroll | Text | Key (a fixed set)
+}
+// cx.session(): at() (the operator's `Settings::sessions` wins), egress()
+// (the egress port as the container reaches it), refused() (hosts the port
+// refused for the agent, once), wait() (while the person controls it),
+// opened() (Effect::OpenSession for the run).
+```
+
+- The live view is the core's own card, `/c/core/live/<grant>`, the one
+  card with a script of its own (its stream, before the card script): a
+  grant bound to the person, the agent and the feature, moved on with
+  each use (`Settings::live_secs` after the last). Its larger window,
+  `…/control`, is never framed; both open `…/ws` with the secret first.
+  An `OpenSession` delivery is that card (`Kernel::card_address`), added
+  once a run, with no word on a later call.
+- Control is the core's, in memory: the person takes over from the
+  larger window only; input is passed on only while that window's grant
+  has control; it returns when they give it back, the window closes or
+  `Settings::takeover_max` passes. Meanwhile an agent's call waits up to
+  `Settings::session_wait`, then is refused (409). Given back, the
+  agent's next result carries the notice, never what was done.
+- Audited: watching, taking over, giving back, and the person's input as
+  counts by kind; never typed text.
+- The egress port (`:7004`) is the one way out of a session's container:
+  one listener an agent, on the gateway's alias on that agent's network
+  (`ports::plan`). An HTTP proxy: `CONNECT` and absolute-form requests
+  only, plain HTTP one request a connection; every host resolved once by
+  the core's one rule (`outside::pinned`: each address public, or a test
+  stack's allowed name's), connected to exactly what was checked; a
+  refused host (403, "home network") is noted for the agent until
+  `refused()` takes it. `Hosts::Public` uses the same `pinned`.
+
 ## 8. Cards
 
 ```rust
@@ -684,15 +743,22 @@ pub struct CardDecl {
   with the card's lifetime, audited as the operator's before it is
   issued, and prints the page's address with the secret in the fragment
   only. The core's own cards are never issued so.
-- The core's own cards, at `/c/core/ask/<grant>` and
-  `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
+- An action run by the person (a card's button) or the operator (a
+  command) whose outcome asks for a login (`NeedCredential`) gets the
+  credential card for it: in the card's place for the person, its
+  page's address (`/p/core/login/…#secret`) in the command's answer
+  (`cards`) for the operator to hand them (`sesh browser add_login`).
+- The core's own cards, at `/c/core/ask/<grant>`, `/c/core/live/<grant>`
+  (§7a) and `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
   under its labels, any other argument marked and in "Exactly what will
   be done", yes, no, and always allow or deny where the action offers
   standing rules; it also opens with the ask's own id and secret, the
   notification's link) and the credential card for `NeedCredential` (a
   site's login typed, stored once under the feature's per-person
-  site-login credential, echoed nowhere, with a declining action; the
-  agent is told in its next result, `Sessions::say`).
+  site-login credential and recorded by host in `site_logins`, echoed
+  nowhere, with a declining action and, when a login is stored, a
+  forgetting one; the agent is told in its next result,
+  `Sessions::say`).
 - There is no alias for an older card address (d30).
 - Fixtures are part of the declaration; the walk draws them, and every
   card from the person's rows, with hostile text.
@@ -964,5 +1030,6 @@ owner-scoped tables under the policy and granted to
   hours' release). `ports::plan` says where each binds
   (`sesh_core::layout`): loopback and the default route's address, a
   configured list winning, and each network's exact alias address; an
-  alias without one stops the gateway. The browser's egress proxy
-  (`:7004`) comes with the browser feature (T023).
+  alias without one stops the gateway. The egress port (`:7004`, §7a)
+  listens on the gateway's alias on each agent's session-container
+  network only.

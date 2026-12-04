@@ -20,7 +20,7 @@ use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Time, TimeStyle, Words};
 use super::model::{Action, Block, CallRow, Card, Pick, PickInput, Style, Target};
 use super::{Opened, bad};
-use crate::core::declare::{Ask as AskRule, CHOICES_MAX, ChoiceKind, Does, Prompt};
+use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt};
 use crate::core::kernel::{Answer, Answered, Kernel, Refused, Standing};
 use crate::core::policy;
 use serde_json::Value;
@@ -301,10 +301,7 @@ impl Kernel {
         let Does::Change(c) = &a.does else {
             return None;
         };
-        let p = match &c.ask {
-            AskRule::Always(p) | AskRule::PerCall(p, _) => p,
-            AskRule::Never => return None,
-        };
+        let p = c.ask.prompt()?;
         // The icon of the feature that asks: its first card's, by the
         // declaration, never by any text.
         let icon = f

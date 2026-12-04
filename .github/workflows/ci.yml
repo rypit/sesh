@@ -320,7 +320,7 @@ jobs:
           - feeds_stack gateway_stack
           - production_stack foundation_stack
           - inference_stack channel_stack
-          - hardening_stack browser_stack
+          - hardening_stack browser_stack browser_chrome_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -373,6 +373,7 @@ jobs:
           # A pull that fails here is tried again by `sesh up`.
           (xargs -P 6 -n 1 docker pull -q < /tmp/adopted-images || true) &
           cargo test --locked -p sesh-cli --test stack --no-run
+          cargo test --locked -p sesh-gateway --test browser_chrome --no-run
           wait
       - name: Wait for sesh's images
         env:

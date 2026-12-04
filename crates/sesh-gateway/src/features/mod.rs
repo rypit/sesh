@@ -9,6 +9,7 @@
 
 use crate::core::declare::Feature;
 
+pub mod browser;
 pub mod docs;
 pub mod files;
 pub mod goal;
@@ -33,6 +34,7 @@ pub static REGISTRY: &[&Feature] = &[
     &news::NEWS,
     &docs::DOCS,
     &files::FILES,
+    &browser::BROWSER,
     &schedule::SCHEDULE,
     &goal::GOAL,
 ];
@@ -40,6 +42,7 @@ pub static REGISTRY: &[&Feature] = &[
 #[cfg(test)]
 mod tests {
     use super::REGISTRY;
+
     use crate::core::declare::{Ask, Does};
 
     /// L-RUN-028: every change says whether its reply confirms it (a

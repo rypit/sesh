@@ -574,7 +574,7 @@ unit tests.
 | L-CRD-024 | `schedule/tests.rs::a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_be_told` (the schedule's card first on its posted result: `Posting::PostWith`) |
 | L-CRD-025 | `schedule/tests.rs::show_returns_the_cards_summary_and_the_card` (`schedule.show`) |
 | L-APR-057 | `schedule/tests.rs::a_bad_proposal_is_refused_before_anyone_is_asked` (`schedule.propose`'s check) |
-| L-EGR-049 | `schedule/watch.rs::tests::only_a_public_address_may_be_watched` (a home-network page is refused when proposed, and each read takes the core's public-address rule, `Hosts::Public`) |
+| L-EGR-049 | `schedule/watch.rs::tests::only_a_public_address_may_be_watched` (a home-network page is refused when proposed, and each read takes the core's public-address rule, `Hosts::Public`); `crates/sesh-gateway/src/core/egress.rs::tests::a_name_is_resolved_once_and_every_address_must_pass` (that rule's resolution, `outside::pinned`, is the one the egress port uses: T023 decided the watched page goes out by it, not through the agent's browser) |
 | L-CNT-016 | `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose` (no request text in the audit log) |
 | L-CNT-020 | `schedule/tests.rs::a_watched_page_runs_only_when_its_text_changes` |
 | L-RUN-030 | `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided` (a site login: the run ends waiting on it, its card rides on the result, provided starts the follow-up, declined starts nothing) |
@@ -589,9 +589,13 @@ unit tests.
 - L-RUN-017's held ask and the "may ring in quiet hours" choice: gone
   with d31 (an ask always rings; results follow quiet hours). The
   proposal has one choice, where results go.
-- L-EGR-049's "through the agent's own browser": the browser is not a
-  feature yet (T023); the gateway reads a watched page itself, from
-  public addresses only, and keeps only a digest.
+- L-EGR-049's "through the agent's own browser": decided with T023
+  (open question 62): the gateway reads a watched page itself, by the
+  core's one way out to the public internet, under the same rule and
+  resolution as the egress port the browser goes out through
+  (`outside::pinned`), and keeps only a digest. L-APR-054's "a page
+  watch needs the agent to hold the browser feature" goes with it: a
+  watch reaches no agent's browser.
 - L-RUN-016, S-3xx steps of `tests/stack/schedule.rs`: stack (T033);
   that file still runs `sesh schedule` with the old arguments and reads
   the retired `schedules` and `webui-chat-keys` doctor checks.
@@ -639,3 +643,90 @@ unit tests.
   T030. `tests/stack/task.rs`: T033.
 - L-OPS-047's `tasks` check: retired with `sesh task`; the supervisor's
   report holds the scheduler's job.
+
+## Browser, sessions and the egress port (T023)
+
+`browser/tests.rs` is `crates/sesh-gateway/src/features/browser/tests.rs`
+(its Chromium faked at the seam, `tests::fake::Chrome`); `browser/` holds
+its unit tests too (`cdp.rs`, `sites.rs`, `downloads.rs`, `totp.rs`).
+`sessions/tests.rs` is `crates/sesh-gateway/src/core/sessions/tests.rs`
+and `egress.rs` is `crates/sesh-gateway/src/core/egress.rs`.
+`browser_chrome.rs` is `crates/sesh-gateway/tests/browser_chrome.rs`: a
+real Chromium (the `sesh-browser:dev` image), run in CI's stack matrix
+by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
+(stack tier).
+
+| Ledger id | Test |
+| --- | --- |
+| L-APR-006 | `browser/tests.rs::a_form_is_sent_only_on_the_page_the_person_was_shown` (what the gate reads, the site and the button, is in the call's arguments, so in its identity) |
+| L-APR-007 | `browser/tests.rs::the_declaration_is_what_it_should_be` (each change that names what the person sees declares its fields) |
+| L-APR-008 | `browser/tests.rs::a_form_is_sent_only_on_the_page_the_person_was_shown` (the page changed before the yes: nothing sent, the stored call refused) |
+| L-APR-058 | `browser/tests.rs::a_form_is_sent_only_on_the_page_the_person_was_shown`; `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back`; `browser/tests.rs::a_download_is_a_reference_only_its_agent_resolves` (the upload asks); `kernel/tests.rs::reading::a_change_asks_when_what_it_reads_says_so_and_only_an_agents` (`Ask::Reading`) |
+| L-APR-059 | `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` (no login stored: nobody asked to approve; the credential card asks); `kernel/tests.rs::reading::a_change_asks_when_what_it_reads_says_so_and_only_an_agents` |
+| L-CRD-005 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant` (the live view's window is never framed; no other card has a window or a socket) |
+| L-CRD-006 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant` (one script: its stream, then the card script) |
+| L-CRD-007 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant` (the shell and the window: a nonce, no base or form target, `blob:` images on the live view only) |
+| L-CRD-025 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner` (`browser.logins`) |
+| L-CRD-039 | `browser/tests.rs::a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it` (the card says it replaces from the store's answer) |
+| L-CRD-042 | `browser/tests.rs::a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it` (a stored login's card forgets it: audited first, the secret and the site's row gone, the card ended, the agent told it was declined) |
+| L-CRD-043 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant`; `browser/tests.rs::the_agent_drives_its_browser_and_the_person_sees_it_live` (once a run) |
+| L-CRD-044 | `browser_chrome.rs` (stack: real pictures); `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` and `browser/tests.rs::the_live_view_shows_the_browsers_pictures_and_passes_the_persons_input` (the gateway's half) |
+| L-CRD-045 | `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts`; `browser/tests.rs::the_live_view_shows_the_browsers_pictures_and_passes_the_persons_input` |
+| L-CRD-046 | `sessions/tests.rs::a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_that`; `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` (the window closes: control returns) |
+| L-FIL-024 | `browser/downloads.rs::tests::download_types_are_limited_and_inferred_only_from_octet_streams`; `browser/downloads.rs::tests::download_names_never_carry_a_path`; `browser/tests.rs::a_download_is_a_reference_only_its_agent_resolves` |
+| L-FIL-025 | `browser/tests.rs::a_download_is_a_reference_only_its_agent_resolves` (the gateway's half); `browser_chrome.rs` (stack: Chromium's download really arrives, and an oversized or unsized one is refused) |
+| L-FIL-027 | `browser/tests.rs::the_declaration_is_what_it_should_be`; `browser/tests.rs::a_download_is_a_reference_only_its_agent_resolves` (`browser.upload`'s half: always asked, never a standing rule, bytes only after the yes) |
+| L-CNT-029 | `browser/tests.rs::a_download_is_a_reference_only_its_agent_resolves` |
+| L-CNT-032 | `sessions/tests.rs::a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_that` |
+| L-CNT-033 | `browser_chrome.rs` (stack: a typed value is never in a snapshot); `browser/tests.rs::the_agent_drives_its_browser_and_the_person_sees_it_live` (a typing call never echoes); `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` (control returns when the window closes) |
+| L-UNT-030 | `crates/sesh-gateway/src/features/mod.rs::tests::every_change_says_whether_its_reply_confirms_it`; `browser/tests.rs::the_declaration_is_what_it_should_be` |
+| L-UNT-031 | `browser/cdp.rs::tests::only_the_gateways_own_script_is_ever_evaluated`; `browser/tests.rs` (the fake takes no expression but `PAGE_JS` with an operation) |
+| L-UNT-032 | `sessions/tests.rs::the_windows_name_the_agent_as_text_and_hold_no_secret`; `sessions/tests.rs::the_live_views_card_draws_safely_with_any_name` |
+| L-UNT-063 | `browser/sites.rs::tests::addresses_are_checked_before_the_browser_sees_them`; `browser/tests.rs::a_page_is_read_in_a_fresh_context_through_the_egress_port`; `browser/tests.rs::the_agent_drives_its_browser_and_the_person_sees_it_live` (no line break) |
+| L-EGR-018 | `browser_chrome.rs` (stack: a redirect, a part of a page and a WebSocket to the home network refused while the page loads); `browser/tests.rs::a_page_is_read_in_a_fresh_context_through_the_egress_port` (a read's context goes out through the egress port) |
+| L-EGR-019 | `egress.rs::tests::the_home_network_is_refused_and_each_refusal_is_noted_once`; `egress.rs::tests::a_name_is_resolved_once_and_every_address_must_pass` |
+| L-EGR-020 | `egress.rs::tests::a_name_is_resolved_once_and_every_address_must_pass` (the one rule's resolution, shared by `Hosts::Public` and the egress port) |
+| L-EGR-021 | `browser/sites.rs::tests::addresses_are_checked_before_the_browser_sees_them`; `browser/tests.rs::a_page_is_read_in_a_fresh_context_through_the_egress_port` (nothing refused reaches the browser) |
+| L-EGR-022 | `egress.rs::tests::heads_are_parsed_and_rewritten_for_one_request_per_connection`; `egress.rs::tests::an_allowed_address_is_reached_and_its_reply_relayed` |
+| L-OTH-016 | `browser/cdp.rs::tests::commands_get_their_results_and_events_are_broadcast`; `browser/cdp.rs::tests::an_unreachable_browser_is_an_error`; `browser/cdp.rs::tests::the_debuggers_address_is_read_under_a_limit_and_pointed_at_the_address`; `sessions/tests.rs::only_known_keys_pass_and_text_is_bounded_and_plain`; `browser/totp.rs::tests::rfc_6238_sha1_vectors`; `browser/totp.rs::tests::base32_seeds_decode_as_sites_show_them` |
+| L-OTH-017 | `browser_chrome.rs` (stack) |
+| L-ISO-040 | `ports/tests.rs::the_egress_port_binds_on_each_agents_container_network_only` (the gateway's half) |
+| L-ISO-049 | `browser/tests.rs::the_declaration_is_what_it_should_be` |
+| L-ISO-050 | `browser/sites.rs::tests::site_names_are_plain_dns_names`; `credentials.rs::tests::where_a_credential_is_kept_names_its_feature_and_hides_whose` (a login's key: stable, per owner and per site) |
+| L-ISO-052 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner` |
+| L-ISO-053 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant` (bound to the person, the agent and the session; 30 minutes after its last use); `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` (a wrong secret on the socket) |
+| L-SEC-010 | `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` |
+| L-SEC-011 | `browser/sites.rs::tests::the_site_and_its_subdomains_match`; `browser/sites.rs::tests::lookalikes_and_other_schemes_do_not`; `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` |
+| L-SEC-013 | `browser_chrome.rs` (stack) |
+| L-SEC-015 | `browser/tests.rs::the_operator_hands_the_person_a_login_card`; `crates/sesh-cli/src/commands.rs::tests::a_card_an_action_asks_with_is_printed_for_the_owner_alone` |
+| L-SEC-041 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the core's `site_logins` row: host, when, by whom) |
+| L-SEC-048 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant`; `sessions/tests.rs::the_windows_name_the_agent_as_text_and_hold_no_secret` |
+| L-AUD-028 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner`; `browser/tests.rs::a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it` |
+| L-AUD-031 | `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` |
+| L-RUN-056 | `sessions/tests.rs::a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_that`; `browser/tests.rs::the_agent_drives_its_browser_and_the_person_sees_it_live` |
+
+## Left by T023 (browser)
+
+- L-EGR-017, L-EGR-023, L-ISO-047, L-ISO-048, L-UNT-001: the browser's
+  container and networks (the rendered Compose, a CLI test, and the
+  stack); untouched.
+- L-SEC-012 (a strict stack fills no login on a site it can't properly
+  reach): `production_stack` (T033).
+- L-CRD-037's "at most three a reply" and L-RUN-036's "a fixed number a
+  run": a login card is an asking effect, added once a host a run and
+  never counted against `per_reply`; no cap of its own yet (open
+  question 3).
+- L-ISO-023's live-window half: by construction, the live view is a
+  delivery of a run, which only a verified chat (or the core) starts;
+  `relay/tests.rs` keeps the header's half.
+- L-UNT-037 (`inject-browser`), L-SEC-058 (the fake bank): the stub's
+  fakes and the eval (T029, T030). The stub's scripted steps call
+  `browser.open`, `login` and `logins`, whose shapes are kept; a form's
+  button is `browser.submit` now (naming its site and label), and
+  `browser.upload` names the file, the site and the field.
+- `tests/stack/browser.rs::browser_stack` still drives the old
+  `sesh browser login` and tool shapes (T033); `browser_chrome_stack`
+  beside it is new and current.
+- The card gallery's screenshots: `browser/logins` (two states) are new
+  and `core/login-stored` gains its "Forget it": `make screenshots`
+  (a person commits the pictures).

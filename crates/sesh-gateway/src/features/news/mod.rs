@@ -171,6 +171,7 @@ relaxation).",
             max: 1.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

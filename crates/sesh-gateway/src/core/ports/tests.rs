@@ -212,6 +212,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         people: vec![loopback().await],
         chat: vec![loopback().await],
         admin: vec![loopback().await],
+        egress: vec![],
     };
     let addr = |v: &Vec<TcpListener>| format!("http://{}", v[0].local_addr().unwrap());
     let (agent_base, exec_base, people_base, chat_base, admin_base) = (
@@ -527,4 +528,44 @@ fn ports_bind_loopback_the_default_route_and_each_networks_exact_address() {
         .unwrap_err();
         assert!(e.contains("gw-agent-b1"), "{e}");
     }
+}
+
+#[test]
+fn the_egress_port_binds_on_each_agents_container_network_only() {
+    // L-ISO-040 (the gateway's half): the egress port is on each agent's
+    // container network alone, one listener an agent, never loopback, the
+    // default route or a wildcard; none without a session container.
+    let route = Some(IpAddr::from([172, 20, 0, 5]));
+    let egress = vec![
+        ("a1".to_string(), vec![IpAddr::from([10, 3, 0, 2])]),
+        ("b1".to_string(), vec![IpAddr::from([10, 3, 1, 2])]),
+    ];
+    let p = plan(&Where {
+        route_ip: route,
+        egress_nets: &egress,
+        ..Where::default()
+    })
+    .unwrap();
+    let s = |a: &str| a.parse::<SocketAddr>().unwrap();
+    assert_eq!(
+        p.egress,
+        vec![
+            ("a1".to_string(), s("10.3.0.2:7004")),
+            ("b1".to_string(), s("10.3.1.2:7004"))
+        ]
+    );
+    let none = plan(&Where {
+        route_ip: route,
+        ..Where::default()
+    })
+    .unwrap();
+    assert!(none.egress.is_empty());
+    let bad = vec![("a1".to_string(), vec![IpAddr::from([0, 0, 0, 0])])];
+    assert!(
+        plan(&Where {
+            egress_nets: &bad,
+            ..Where::default()
+        })
+        .is_err()
+    );
 }

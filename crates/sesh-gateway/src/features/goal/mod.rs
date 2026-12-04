@@ -223,6 +223,7 @@ failures, ended_by, ended_at)",
             max: 365.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

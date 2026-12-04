@@ -251,11 +251,35 @@ async fn run(
         Some(v) => v.clone(),
     };
     match a.kernel.act(&who, &feature, &action, args).await {
-        Ok(o) => Json(json!({
-            "result": o.result,
-            "told": o.told.iter().map(|w| w.text()).collect::<Vec<_>>(),
-        }))
-        .into_response(),
+        Ok(o) => {
+            // An action that asks the person for a login gives the
+            // operator the credential card's page to hand them: its secret
+            // in the fragment only, one use, lasting the card's time.
+            let mut cards = vec![];
+            for e in &o.effects {
+                if let super::cx::Effect::NeedCredential(h) = e
+                    && let Some(link) = a
+                        .kernel
+                        .login_link(&super::cx::Owner(owner.to_string()), &feature, h, None)
+                        .await
+                {
+                    cards.push(format!(
+                        "{}{}#{}",
+                        a.kernel.settings.cards_base.trim_end_matches('/'),
+                        link.path.replacen("/c/", "/p/", 1),
+                        link.secret
+                    ));
+                }
+            }
+            let mut v = json!({
+                "result": o.result,
+                "told": o.told.iter().map(|w| w.text()).collect::<Vec<_>>(),
+            });
+            if !cards.is_empty() {
+                v["cards"] = json!(cards);
+            }
+            Json(v).into_response()
+        }
         Err(r) => refused(r),
     }
 }

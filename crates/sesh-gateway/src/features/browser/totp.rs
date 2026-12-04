@@ -1,4 +1,4 @@
-//! One-time codes for `login(site)` (RFC 6238 TOTP, HMAC-SHA1, as nearly
+//! One-time codes for `browser.login` (RFC 6238 TOTP, HMAC-SHA1, as nearly
 //! every site uses), computed by the gateway so the seed never leaves it.
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -51,6 +51,7 @@ mod tests {
 
     #[test]
     fn rfc_6238_sha1_vectors() {
+        // L-OTH-016 (TOTP)
         let key = b"12345678901234567890";
         for (t, want) in [
             (59, "94287082"),

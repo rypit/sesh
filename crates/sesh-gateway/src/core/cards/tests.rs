@@ -627,6 +627,14 @@ async fn a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere() {
     .await;
     assert_eq!(s, 200, "{b}");
     assert_eq!(b["message"], "Saved.");
+    // L-SEC-041 (the core's half): which site has a login, and by whom;
+    // never the login.
+    let rows =
+        w.db.admin_rows("SELECT owner, feature, host, saved_by FROM site_logins")
+            .await;
+    assert_eq!(rows.len(), 1);
+    let got: Vec<String> = (0..4).map(|i| rows[0].get::<_, String>(i)).collect();
+    assert_eq!(got, ["ana", "probe", "bank.example", "person"]);
     let stored = w.store.all();
     assert_eq!(stored.len(), 1);
     assert!(stored[0].0.starts_with("PROBE__LOGIN__S"));

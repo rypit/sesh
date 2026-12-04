@@ -229,7 +229,7 @@ impl<'a> Cx<'a> {
             rows,
             later: Later::new(rows, f, now, added.clone()),
             outside: Http::new(f, rows, &k.settings.outside),
-            secrets: Secrets::new(k, f, owner),
+            secrets: Secrets::new(k, f, owner, rows),
             model: Model::new(k, f, owner, rows),
             index: Index::new(k, f, rows, now, added.clone()),
             files: Files::new(k, f, owner, actor, rows, now, added),

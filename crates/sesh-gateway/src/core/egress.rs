@@ -1,14 +1,28 @@
-//! The browser's only way online (specs/010 research.md R4, ADR 0013):
-//! an HTTP proxy that resolves each host itself, refuses home-network
-//! addresses, and connects to the address it checked (so DNS rebinding
-//! can't switch it afterwards).
+//! The egress port (`:7004`; specs/010 research.md R4, ADR 0013, ADR 0043
+//! d8): the one way out of a session's container. Each agent's container
+//! reaches the gateway's address on its own network and nothing else
+//! (`sesh_core::layout`); the gateway listens there, one listener an
+//! agent, so every request it relays is known to be that agent's.
 //!
-//! Chromium uses it for everything: navigation, redirects, subresources
-//! and WebSockets. Plain HTTP requests are forwarded one per connection
-//! (`Connection: close`), so a kept-alive connection can't be reused for
-//! another host; HTTPS and WebSockets use `CONNECT`.
+//! - It is an HTTP proxy that resolves each host itself, under the core's
+//!   one public-address rule (`outside::pinned`): a host any of whose
+//!   addresses is on the home network (private, shared, loopback,
+//!   link-local, unique-local, the metadata address, `localhost`) is
+//!   refused with 403 and the words "home network", and the proxy connects
+//!   only to the addresses it checked, so DNS rebinding can't move it.
+//! - Plain HTTP is forwarded one request a connection (`Connection:
+//!   close`), its request line in origin form, so a kept-alive connection
+//!   can't be reused for another host; HTTPS and WebSockets use `CONNECT`.
+//! - Each refused host is noted for its agent, and handed to the feature
+//!   that drives the session once (`cx.session().refused()`), so a call
+//!   can say a page or a part of it was blocked. Nothing else of a request
+//!   is kept or logged.
+//! - In a test stack only, `allow` names hosts whose own (private)
+//!   addresses pass: the stub's fake sites (`TEST_RELAXATIONS`).
+//!
+//! It names no feature: what runs in the container is the feature's.
 
-use sesh_core::util::Locked;
+use super::outside::{Unpinned, pinned};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -16,45 +30,32 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-pub use crate::netaddr::public;
+/// What a refused request is answered with: the container's browser
+/// shows it, and the feature says it in its own words.
+pub const REFUSED: &str = "that address is on the home network; it can't be opened";
 
-/// The refusal text an agent sees (contracts/browser-connector.md).
-pub const REFUSED: &str = "that address is on the home network; the browser can't open it";
+/// The most hosts kept refused for one agent until they are taken.
+const KEPT: usize = 50;
 
-/// Where a host may connect: its resolved addresses that are public, or
-/// in `allow` (stub mode only: the fake sites' own addresses), in order.
-/// Refused addresses are dropped, never tried.
-pub fn choose_all(resolved: &[IpAddr], allow: &[IpAddr]) -> Vec<IpAddr> {
-    resolved
-        .iter()
-        .copied()
-        .filter(|ip| public(*ip) || allow.contains(ip))
-        .collect()
-}
-
-/// The first address [`choose_all`] allows.
-pub fn choose(resolved: &[IpAddr], allow: &[IpAddr]) -> Option<IpAddr> {
-    choose_all(resolved, allow).into_iter().next()
-}
-
-/// Refusals the proxy made, per agent, for the connector to report.
+/// Refusals the egress port made, by agent, until they are taken.
 #[derive(Default, Clone)]
 pub struct Refusals(Arc<Mutex<HashMap<String, VecDeque<String>>>>);
 
 impl Refusals {
     pub fn note(&self, agent: &str, host: &str) {
-        let mut m = self.0.locked();
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let q = m.entry(agent.to_string()).or_default();
         q.push_back(host.to_string());
-        while q.len() > 50 {
+        while q.len() > KEPT {
             q.pop_front();
         }
     }
 
-    /// Takes the hosts refused for `agent` since the last call.
+    /// The hosts refused for `agent` since they were last taken.
     pub fn take(&self, agent: &str) -> Vec<String> {
         self.0
-            .locked()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .remove(agent)
             .map(Vec::from)
             .unwrap_or_default()
@@ -64,9 +65,9 @@ impl Refusals {
 /// A request head as the proxy needs it.
 #[derive(Debug, PartialEq)]
 pub enum Head {
-    /// `CONNECT host:port`
+    /// `CONNECT host:port`.
     Connect { host: String, port: u16 },
-    /// An absolute-form request: forwarded with its request line in origin
+    /// An absolute-form request, forwarded with its request line in origin
     /// form and `Connection: close`.
     Forward {
         host: String,
@@ -75,7 +76,7 @@ pub enum Head {
     },
 }
 
-/// Parses the proxy request head (everything up to the blank line).
+/// Parses a proxy request's head (everything up to the blank line).
 pub fn parse_head(raw: &[u8]) -> Result<Head, &'static str> {
     let text = std::str::from_utf8(raw).map_err(|_| "bad request")?;
     let mut lines = text.split("\r\n");
@@ -86,11 +87,14 @@ pub fn parse_head(raw: &[u8]) -> Result<Head, &'static str> {
         parts.next().ok_or("bad request")?,
         parts.next().ok_or("bad request")?,
     );
-    if !version.starts_with("HTTP/1.") || parts.next().is_some() {
+    if !version.starts_with("HTTP/1.") || parts.next().is_some() || method.is_empty() {
         return Err("bad request");
     }
     if method == "CONNECT" {
         let (host, port) = split_host_port(target, 443)?;
+        if host.is_empty() {
+            return Err("bad host");
+        }
         return Ok(Head::Connect { host, port });
     }
     let url = url::Url::parse(target).map_err(|_| "only absolute http addresses")?;
@@ -116,11 +120,7 @@ pub fn parse_head(raw: &[u8]) -> Result<Head, &'static str> {
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        if name == "connection"
-            || name == "proxy-connection"
-            || name == "keep-alive"
-            || name.starts_with("proxy-")
-        {
+        if name == "connection" || name == "keep-alive" || name.starts_with("proxy-") {
             continue;
         }
         out.push_str(l);
@@ -149,29 +149,8 @@ fn split_host_port(target: &str, default: u16) -> Result<(String, u16), &'static
     }
 }
 
-/// Resolves `host` to its allowed addresses (see [`choose_all`]); a host
-/// with none is refused.
-pub async fn resolve(host: &str, port: u16, allow: &[IpAddr]) -> Result<Vec<SocketAddr>, String> {
-    let resolved: Vec<IpAddr> = match host.parse::<IpAddr>() {
-        Ok(ip) => vec![ip],
-        Err(_) => tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|_| format!("can't find {host}"))?
-            .map(|a| a.ip())
-            .collect(),
-    };
-    let ok: Vec<SocketAddr> = choose_all(&resolved, allow)
-        .into_iter()
-        .map(|ip| SocketAddr::new(ip, port))
-        .collect();
-    if ok.is_empty() {
-        return Err(REFUSED.to_string());
-    }
-    Ok(ok)
-}
-
-/// Connects to the first of `addrs` that answers (a dual-stack host may
-/// listen on only one family).
+/// Connects to the first of `addrs` that answers (a host on both families
+/// may listen on one only).
 async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
     for a in addrs {
         if let Ok(Ok(s)) =
@@ -183,19 +162,19 @@ async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
     None
 }
 
-/// What the proxy listener needs.
+/// One agent's way out: its listener's requests, relayed.
 #[derive(Clone)]
 pub struct Proxy {
     pub agent: String,
-    /// Hostnames whose addresses are allowed though private (stub mode).
-    pub allow_hosts: Vec<String>,
+    /// Test stacks only: hosts whose own addresses pass though private.
+    pub allow: Vec<String>,
     pub refusals: Refusals,
 }
 
 impl Proxy {
     async fn allowed_ips(&self) -> Vec<IpAddr> {
         let mut out = vec![];
-        for h in &self.allow_hosts {
+        for h in &self.allow {
             if let Ok(a) = tokio::net::lookup_host((h.as_str(), 80)).await {
                 out.extend(a.map(|a| a.ip()));
             }
@@ -203,7 +182,7 @@ impl Proxy {
         out
     }
 
-    /// Serves one agent's browser on `listener` until the task is dropped.
+    /// Serves `listener` until the task is dropped.
     pub async fn serve(self, listener: TcpListener) {
         loop {
             let Ok((client, _)) = listener.accept().await else {
@@ -244,15 +223,14 @@ impl Proxy {
             }
         };
         let allow = self.allowed_ips().await;
-        let addrs = match resolve(&host, port, &allow).await {
+        let addrs = match pinned(&host, port, &allow).await {
             Ok(a) => a,
-            Err(why) => {
-                if why == REFUSED {
-                    self.refusals.note(&self.agent, &host);
-                    tracing::info!(agent = %self.agent, host = %host, "browser egress refused: home network");
-                }
-                return reply(&mut client, 403, &why).await;
+            Err(Unpinned::NotPublic) => {
+                self.refusals.note(&self.agent, &host);
+                tracing::info!(agent = %self.agent, "egress refused: home network");
+                return reply(&mut client, 403, REFUSED).await;
             }
+            Err(Unpinned::Unknown) => return reply(&mut client, 502, "no such host").await,
         };
         let Some(mut upstream) = connect_any(&addrs).await else {
             return reply(&mut client, 502, "can't connect").await;
@@ -262,16 +240,11 @@ impl Proxy {
                 client
                     .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
                     .await?;
-                if buf.len() > head_end {
-                    upstream.write_all(&buf[head_end..]).await?;
-                }
             }
-            Head::Forward { head, .. } => {
-                upstream.write_all(&head).await?;
-                if buf.len() > head_end {
-                    upstream.write_all(&buf[head_end..]).await?;
-                }
-            }
+            Head::Forward { head, .. } => upstream.write_all(&head).await?,
+        }
+        if buf.len() > head_end {
+            upstream.write_all(&buf[head_end..]).await?;
         }
         let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
         Ok(())
@@ -297,38 +270,13 @@ async fn reply(client: &mut TcpStream, status: u16, why: &str) -> std::io::Resul
         .await
 }
 
-/// Is `ip` an address of the stub's fake sites? (Used only through
-/// `allow_hosts`; here for completeness of the rules' tests.)
-#[cfg(test)]
-fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
-    IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_host_is_used_only_through_an_allowed_address() {
-        let private = v4(10, 0, 0, 1);
-        let pubv = v4(93, 184, 216, 34);
-        assert_eq!(choose(&[private, pubv], &[]), Some(pubv));
-        assert_eq!(choose(&[private], &[]), None);
-        assert_eq!(
-            choose(&[private], &[private]),
-            Some(private),
-            "stub mode only"
-        );
-        assert_eq!(choose(&[v4(10, 0, 0, 2)], &[private]), None);
-        assert_eq!(
-            choose_all(&[private, pubv, v4(1, 1, 1, 1)], &[]),
-            vec![pubv, v4(1, 1, 1, 1)],
-            "every allowed address, in order; refused ones never tried"
-        );
-    }
-
-    #[test]
     fn heads_are_parsed_and_rewritten_for_one_request_per_connection() {
+        // L-EGR-022
         assert_eq!(
             parse_head(b"CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n")
                 .unwrap(),
@@ -345,7 +293,7 @@ mod tests {
             }
         );
         let Head::Forward { host, port, head } = parse_head(
-            b"GET http://fake.test:8000/a?b=1 HTTP/1.1\r\nHost: fake.test:8000\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nAccept: */*\r\n\r\n",
+            b"GET http://fake.test:8000/a?b=1 HTTP/1.1\r\nHost: fake.test:8000\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nProxy-Authorization: x\r\nAccept: */*\r\n\r\n",
         )
         .unwrap() else {
             panic!()
@@ -354,44 +302,83 @@ mod tests {
         let h = String::from_utf8(head).unwrap();
         assert!(h.starts_with("GET /a?b=1 HTTP/1.1\r\n"), "{h}");
         assert!(h.contains("Host: fake.test:8000\r\n") && h.contains("Accept: */*\r\n"));
-        assert!(!h.to_lowercase().contains("keep-alive"));
+        assert!(!h.to_lowercase().contains("keep-alive") && !h.contains("Proxy-"));
         assert!(h.ends_with("Connection: close\r\n\r\n"));
-        assert!(parse_head(b"GET ftp://x/ HTTP/1.1\r\n\r\n").is_err());
-        assert!(parse_head(b"GET /relative HTTP/1.1\r\n\r\n").is_err());
-        assert!(parse_head(b"nonsense\r\n\r\n").is_err());
+        for junk in [
+            &b"GET ftp://x/ HTTP/1.1\r\n\r\n"[..],
+            b"GET https://x/ HTTP/1.1\r\n\r\n",
+            b"GET /relative HTTP/1.1\r\n\r\n",
+            b"nonsense\r\n\r\n",
+            b"GET http://x/ HTTP/2\r\n\r\n",
+            b"CONNECT :443 HTTP/1.1\r\n\r\n",
+            b"CONNECT x:port HTTP/1.1\r\n\r\n",
+        ] {
+            assert!(
+                parse_head(junk).is_err(),
+                "{}",
+                String::from_utf8_lossy(junk)
+            );
+        }
+    }
+
+    async fn ask(addr: SocketAddr, req: &str) -> String {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        out
     }
 
     #[tokio::test]
-    async fn the_proxy_refuses_home_addresses_and_records_them() {
+    async fn the_home_network_is_refused_and_each_refusal_is_noted_once() {
+        // L-EGR-019: private, CGNAT and Tailscale, loopback, link-local
+        // and the metadata address, unique-local and `localhost`, by
+        // CONNECT or GET; each refused host is handed out once, by agent.
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         let refusals = Refusals::default();
-        let p = Proxy {
-            agent: "a".into(),
-            allow_hosts: vec![],
-            refusals: refusals.clone(),
-        };
-        tokio::spawn(p.serve(l));
-        for req in [
-            "CONNECT 10.0.0.1:443 HTTP/1.1\r\n\r\n",
-            "GET http://127.0.0.1:9/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-            "CONNECT localhost:443 HTTP/1.1\r\n\r\n",
-        ] {
-            let mut s = TcpStream::connect(addr).await.unwrap();
-            s.write_all(req.as_bytes()).await.unwrap();
-            let mut out = String::new();
-            s.read_to_string(&mut out).await.unwrap();
+        tokio::spawn(
+            Proxy {
+                agent: "a1".into(),
+                allow: vec![],
+                refusals: refusals.clone(),
+            }
+            .serve(l),
+        );
+        let hosts = [
+            "10.0.0.1",
+            "192.168.1.1",
+            "100.100.100.100",
+            "127.0.0.1",
+            "169.254.169.254",
+            "[fd7a:115c:a1e0::1]",
+            "[::1]",
+            "localhost",
+        ];
+        for (i, h) in hosts.iter().enumerate() {
+            let req = if i % 2 == 0 {
+                format!("CONNECT {h}:443 HTTP/1.1\r\n\r\n")
+            } else {
+                format!("GET http://{h}:9/ HTTP/1.1\r\nHost: {h}\r\n\r\n")
+            };
+            let out = ask(addr, &req).await;
             assert!(out.starts_with("HTTP/1.1 403"), "{req}: {out}");
-            assert!(out.contains("home network"));
+            assert!(out.contains("home network"), "{out}");
         }
-        let r = refusals.take("a");
-        assert_eq!(r, vec!["10.0.0.1", "127.0.0.1", "localhost"]);
-        assert!(refusals.take("a").is_empty());
+        let got = refusals.take("a1");
+        assert_eq!(got.len(), hosts.len(), "{got:?}");
+        assert_eq!(got[0], "10.0.0.1");
+        assert!(refusals.take("a1").is_empty(), "handed out once");
+        assert!(
+            refusals.take("b1").is_empty(),
+            "another agent's are its own"
+        );
     }
 
     #[tokio::test]
-    async fn the_proxy_forwards_to_an_allowed_address() {
-        // A local "site", allowed the way stub mode allows the fakes.
+    async fn an_allowed_address_is_reached_and_its_reply_relayed() {
+        // L-EGR-022: forwarded in origin form with `Connection: close`;
+        // a test stack's allowed host passes though private.
         let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let site_port = site.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -419,21 +406,54 @@ mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(
             Proxy {
-                agent: "a".into(),
-                allow_hosts: vec!["127.0.0.1".into()],
+                agent: "a1".into(),
+                allow: vec!["127.0.0.1".into()],
                 refusals: Refusals::default(),
             }
             .serve(l),
         );
-        let mut s = TcpStream::connect(addr).await.unwrap();
-        s.write_all(
-            format!("GET http://127.0.0.1:{site_port}/hello HTTP/1.1\r\nHost: 127.0.0.1\r\nProxy-Connection: keep-alive\r\n\r\n")
-                .as_bytes(),
+        let out = ask(
+            addr,
+            &format!(
+                "GET http://127.0.0.1:{site_port}/hello HTTP/1.1\r\nHost: 127.0.0.1\r\nProxy-Connection: keep-alive\r\n\r\n"
+            ),
         )
-        .await
-        .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).await.unwrap();
+        .await;
         assert!(out.ends_with("hi"), "{out}");
+        // Without the test stack's allowance the same host is refused.
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let strict = l.local_addr().unwrap();
+        tokio::spawn(
+            Proxy {
+                agent: "a1".into(),
+                allow: vec![],
+                refusals: Refusals::default(),
+            }
+            .serve(l),
+        );
+        let out = ask(
+            strict,
+            &format!("GET http://127.0.0.1:{site_port}/hello HTTP/1.1\r\nHost: x\r\n\r\n"),
+        )
+        .await;
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_name_is_resolved_once_and_every_address_must_pass() {
+        // L-EGR-019 (DNS rebinding): what is connected to is exactly what
+        // was checked; a name with any home address is refused whole.
+        let a = pinned("localhost", 80, &[]).await;
+        assert_eq!(a, Err(Unpinned::NotPublic));
+        let ok = pinned("93.184.216.34", 443, &[]).await.unwrap();
+        assert_eq!(ok, vec!["93.184.216.34:443".parse().unwrap()]);
+        let v6 = pinned("[2606:4700::1111]", 443, &[]).await.unwrap();
+        assert_eq!(v6.len(), 1);
+        let lo: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!(pinned("127.0.0.1", 80, &[lo]).await.is_ok(), "test stacks");
+        assert_eq!(
+            pinned("no-such-host.invalid", 80, &[]).await,
+            Err(Unpinned::Unknown)
+        );
     }
 }

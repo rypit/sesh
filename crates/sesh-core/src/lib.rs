@@ -1284,10 +1284,9 @@ pub struct BrowserSettings {
     pub wait_secs: u64,
     pub takeover_max_secs: u64,
     pub live_ttl_secs: u64,
-    /// Stub mode only: hosts whose (private) addresses the egress proxy
-    /// allows, and whether logins may be filled over plain http.
+    /// Stub mode only: hosts whose (private) addresses the egress port
+    /// allows.
     pub egress_allow: Vec<String>,
-    pub allow_http_login: bool,
     /// Each agent runtime's chat upstream (`{agent}` is replaced).
     pub chat_upstream: String,
     /// The gateway's alias on the `chat` network, where the chat listener
@@ -1308,7 +1307,6 @@ impl Default for BrowserSettings {
             takeover_max_secs: 900,
             live_ttl_secs: 1800,
             egress_allow: vec![],
-            allow_http_login: false,
             chat_upstream: "http://runtime-{agent}:8642".into(),
             chat_alias: String::new(),
         }

@@ -667,3 +667,48 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
 - **Words**: the feature, its tools, tables, card and command are
   `goal`; the identity block's background kind says "a run toward a
   goal".
+
+## Decided while porting browser (T023)
+
+- **28**: real Chromium runs in the stack tier: the gateway's own
+  `crates/sesh-gateway/tests/browser_chrome.rs`, run with the
+  `sesh-browser:dev` image by `browser_chrome_stack` (CI's stack
+  matrix); without the image or Docker it fails. The person-protecting
+  rules also have feature tests on Chromium faked at the seam
+  (`browser/tests.rs`): no typed value echoed, a download a reference,
+  an approved click only on the page shown.
+- **35**: a step added, not the promise narrowed: a page's WebSocket to
+  a home-network address is refused (`browser_chrome.rs`).
+- **36**: the public-address rule and its resolution are one function
+  of the core (`outside::public`, `outside::pinned`), used by
+  `Hosts::Public` and the egress port alike. Feeds still call the rule
+  on an argument.
+- **37**: the egress port is the core's (`core/egress.rs`; `ports`
+  binds it on each agent's container network): it is what any session's
+  container goes out through, and it names no feature. Its tests are
+  core unit tests (L-EGR-019, L-EGR-022).
+- **62**: a watched page is read by the gateway through the core's one
+  way out to the public internet, under the same rule and resolution as
+  the egress port; not through the browser feature, which a schedule
+  would have to name (d1), nor through an agent's browser container,
+  which a watch doesn't need. L-APR-054's "needs the agent to hold the
+  browser feature" no longer holds.
+- **A gate that reads** (`Ask::Reading`): a site's first login asks,
+  later ones don't, read from the browser's own `browser_sites` before
+  the gate, as a `check` is. A login that isn't stored asks for one on
+  the credential card instead, with nobody asked to approve it.
+- **What the person sees is in the arguments**: `browser.click` never
+  submits a form; `browser.submit` names the site and the button,
+  `browser.upload` the file, the site and the field; each is checked
+  against the live page (and the reference) before anyone is asked and
+  again before it acts (L-APR-006, L-APR-008), so no page target is
+  stored with an ask.
+- **Which sites have a login** is the core's (`site_logins`, by
+  feature), recorded by the credential card; a card for a stored login
+  can forget it. An action run by the person or the operator that asks
+  for a login gets the credential card (in place, or its address
+  printed): `sesh browser login` is the generic `sesh browser add_login
+  <owner> --site <site>`.
+- **The live view** is the core's own card with its stream; control,
+  its notice and its audit are the core's (`core/sessions.rs`); input
+  is audited as counts by kind when control returns.

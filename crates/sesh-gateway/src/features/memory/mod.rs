@@ -301,6 +301,7 @@ refreshes what is stale, removes what no memory stands behind.",
             max: 4000.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

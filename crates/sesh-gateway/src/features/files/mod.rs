@@ -266,6 +266,7 @@ the chat app, and from the gateway and the index.",
             max: 3650.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

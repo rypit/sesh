@@ -1,9 +1,15 @@
-//! Watching a page (ADR 0029 d6; L-RUN-020, L-RUN-021): the gateway reads
-//! the page itself on each check, as plain text, from the public internet
-//! only (`Hosts::Public`: every address the name resolves to must be
-//! public, so the home network is refused at the read), and starts a run
-//! only when the text differs from what it last saw. Only a digest of the
-//! text is ever kept.
+//! Watching a page (ADR 0029 d6; L-RUN-020, L-RUN-021, L-EGR-049): the
+//! gateway reads the page itself on each check, as plain text, from the
+//! public internet only, and starts a run only when the text differs from
+//! what it last saw. Only a digest of the text is ever kept.
+//!
+//! The read goes out by the core's one way to the public internet
+//! (`Hosts::Public`), under the same rule and the same resolution as the
+//! egress port a session's browser goes out through (`outside::pinned`):
+//! every address the name resolves to must be public, the connection goes
+//! to exactly those (DNS rebinding moves it nowhere), and no redirect is
+//! followed. A watch needs no agent's browser and names no other feature
+//! (ADR 0043 d1): it reads no logins and runs no page script.
 
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside, Words};

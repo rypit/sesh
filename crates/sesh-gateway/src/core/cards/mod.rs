@@ -46,6 +46,8 @@ pub const CORE: &str = "core";
 /// The core's own cards.
 pub const ASK: &str = "ask";
 pub const LOGIN: &str = "login";
+/// A session's live view (`core/sessions.rs`).
+pub const LIVE: &str = "live";
 
 /// A card a feature declares.
 pub struct CardDecl {
@@ -203,7 +205,8 @@ impl Kernel {
     /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
     /// or one of the core's.
     pub(in crate::core) fn is_card(&self, feature: &str, card: &str) -> bool {
-        (feature == CORE && matches!(card, ASK | LOGIN)) || self.card_decl(feature, card).is_some()
+        (feature == CORE && matches!(card, ASK | LOGIN | LIVE))
+            || self.card_decl(feature, card).is_some()
     }
 
     /// Issues a grant for one card of one owner: its id and its secret,
@@ -247,8 +250,8 @@ impl Kernel {
 
     /// The address of a delivered effect that is a card, with a grant
     /// issued for it now (contract §7, §8): a feature's card, an ask's
-    /// card, or a credential card. A file or a session is not a card
-    /// here: `None`. `agent` is the run's, for a credential card's notice.
+    /// card, a credential card, or a session's live view. A file is not a
+    /// card here: `None`. `agent` is the run's, for a credential card's notice.
     pub async fn card_address(
         &self,
         owner: &Owner,
@@ -281,24 +284,38 @@ impl Kernel {
                     .ok()
             }
             DeliveryKind::Login => {
-                let f = self.registry.iter().find(|f| f.id == d.feature)?;
-                login::credential_of(f)?;
                 let host = super::cards::model::words::Host::new(&d.key)?;
-                let about = format!("{}/{}", f.id, host.as_str());
-                self.grant_card(
-                    owner,
-                    CORE,
-                    LOGIN,
-                    Some(&about),
-                    agent,
-                    self.settings.login_card_secs,
-                    true,
-                )
-                .await
-                .ok()
+                self.login_link(owner, &d.feature, &host, agent).await
             }
-            DeliveryKind::Attach | DeliveryKind::Session => None,
+            DeliveryKind::Session => self.live_link(owner, agent, &d.feature).await,
+            DeliveryKind::Attach => None,
         }
+    }
+
+    /// A credential card for `owner`'s login to `host` under `feature`'s
+    /// site-login credential: a one-use grant, issued now. `agent` is the
+    /// one told how it ended.
+    pub(in crate::core) async fn login_link(
+        &self,
+        owner: &Owner,
+        feature: &str,
+        host: &super::cards::model::words::Host,
+        agent: Option<&AgentId>,
+    ) -> Option<CardLink> {
+        let f = self.registry.iter().find(|f| f.id == feature)?;
+        login::credential_of(f)?;
+        let about = format!("{}/{}", f.id, host.as_str());
+        self.grant_card(
+            owner,
+            CORE,
+            LOGIN,
+            Some(&about),
+            agent,
+            self.settings.login_card_secs,
+            true,
+        )
+        .await
+        .ok()
     }
 
     /// Checks a grant for `/c/<feature>/<card>/<id>` with `secret`: the
@@ -404,6 +421,7 @@ impl Kernel {
         let card = match (o.feature.as_str(), o.card.as_str()) {
             (CORE, ASK) => self.ask_card(o).await,
             (CORE, LOGIN) => self.login_card(o).await,
+            (CORE, LIVE) => self.live_card(o).await,
             _ => self.feature_card(o).await,
         };
         let card = match card {
@@ -465,6 +483,14 @@ impl Kernel {
         match (o.feature.as_str(), o.card.as_str()) {
             (CORE, ASK) => return self.ask_act(o, verb, sent).await.map(Acted::Said),
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
+            // The live view's one button opens its window in the browser:
+            // nothing is posted for it.
+            (CORE, LIVE) => {
+                return Err(Refused {
+                    status: 400,
+                    message: "This card has no such button.".into(),
+                });
+            }
             _ => {}
         }
         let (f, c) = self.card_decl(&o.feature, &o.card).ok_or_else(bad)?;
@@ -532,6 +558,22 @@ impl Kernel {
         }
         let who = Kernel::person(o.owner.clone(), Grant(o.grant.clone().unwrap_or_default()));
         let done = self.act(&who, f.id, a.id, Value::Object(args)).await?;
+        // An action that asks the person for a login (replacing one) puts
+        // the credential card in this one's place.
+        if let Some(host) = done.effects.iter().find_map(|e| match e {
+            super::cx::Effect::NeedCredential(h) => Some(h.clone()),
+            _ => None,
+        }) {
+            let agent = o.agent.clone().map(AgentId);
+            let link = self
+                .login_link(&o.owner, f.id, &host, agent.as_ref())
+                .await
+                .ok_or_else(|| Refused {
+                    status: 503,
+                    message: "This card is unavailable.".into(),
+                })?;
+            return Ok(Acted::Open(link));
+        }
         Ok(Acted::Said(
             done.said
                 .map(|w| w.text())

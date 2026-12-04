@@ -79,10 +79,23 @@ pub fn run(dir: &Path, http: &dyn Http, words: &[String]) -> Result<Vec<String>>
         s if said.is_empty() => bail!("the gateway answered {s}"),
         _ => bail!("{said}"),
     }
-    Ok(print(
-        &r.body["result"],
-        a["print"].as_str().unwrap_or("json"),
-    ))
+    let mut out = print(&r.body["result"], a["print"].as_str().unwrap_or("json"));
+    // An action that asks the person for something (a login) gives the
+    // operator the card's address to hand them: its secret is in its
+    // fragment, so it goes to that person only.
+    let cards: Vec<&str> = r.body["cards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !cards.is_empty() {
+        out.push(format!(
+            "Hand this link to {owner} only; it works once, and what they type there goes to the secret store, never here:"
+        ));
+        out.extend(cards.iter().map(|c| c.to_string()));
+    }
+    Ok(out)
 }
 
 /// `sesh card <feature> <card> <owner> [--about <id>]`: a link that opens
@@ -365,6 +378,23 @@ mod tests {
             ran.borrow()[0].1["args"],
             json!({"limit": 5, "kind": "note"})
         );
+    }
+
+    #[test]
+    fn a_card_an_action_asks_with_is_printed_for_the_owner_alone() {
+        // L-SEC-015 (the CLI's half: the operator's link to the card where
+        // the person types a login, which the CLI never sees)
+        let d = dir("cards");
+        let (http, _) = gateway((
+            200,
+            json!({"result": {"requested": true}, "cards": ["https://sesh.example/p/core/login/g1#s3cret"]}),
+        ));
+        let out = run(&d, &http, &w("notes add ana --text x")).unwrap();
+        assert_eq!(
+            out.last().unwrap(),
+            "https://sesh.example/p/core/login/g1#s3cret"
+        );
+        assert!(out[out.len() - 2].contains("to ana only"), "{out:?}");
     }
 
     #[test]

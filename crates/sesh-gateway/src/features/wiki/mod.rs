@@ -69,6 +69,7 @@ and text (long articles are cut, and say so).",
     deferred: &[],
     runs: None,
     settings: &[],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

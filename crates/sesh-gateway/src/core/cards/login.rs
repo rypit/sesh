@@ -13,6 +13,12 @@
 //!   Nothing typed is echoed: not in the reply, a later state, a notice,
 //!   a run's record or the audit log.
 //! - Declining is audited first, stores nothing, and ends the card.
+//! - When a login is stored already (the site refused it, or the person
+//!   asked to replace it), the card also forgets it: a second tap, audited
+//!   first, removing the login and its site's row (`site_logins`), ending
+//!   the card; the waiting agent is told the person declined.
+//! - Saving records the site in `site_logins` (the host, when, by the
+//!   person): what a feature lists, never the login.
 //! - The agent whose call asked is told in its next result that the login
 //!   was provided or declined, in the core's words.
 
@@ -107,26 +113,46 @@ pub(in crate::core) fn draw(host: Host, stands: Stands) -> Card {
         },
     ]))
     .with(Block::Buttons {
-        actions: vec![
-            Action {
-                verb: "save",
-                label: Words::new("Save"),
-                style: Style::Main,
-                target: Target::Post {
-                    path: "act",
-                    collect: &["username", "password", "totp"],
+        actions: {
+            let mut a = vec![
+                Action {
+                    verb: "save",
+                    label: Words::new("Save"),
+                    style: Style::Main,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &["username", "password", "totp"],
+                    },
                 },
-            },
-            Action {
-                verb: "decline",
-                label: Words::new("Not now"),
-                style: Style::Alt,
-                target: Target::Post {
-                    path: "act",
-                    collect: &[],
+                Action {
+                    verb: "decline",
+                    label: Words::new("Not now"),
+                    style: Style::Alt,
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
                 },
-            },
-        ],
+            ];
+            if stands == Stands::Stored {
+                a.push(Action {
+                    verb: "forget",
+                    label: Words::new("Forget it"),
+                    style: Style::Danger {
+                        ask: Words::new(
+                            "Forget this login? Your agent can't log in there until you add one again.",
+                        ),
+                        go: Words::new("Forget it"),
+                        keep: Words::new("Keep"),
+                    },
+                    target: Target::Post {
+                        path: "act",
+                        collect: &[],
+                    },
+                });
+            }
+            a
+        },
         expires: None,
     })
 }
@@ -218,9 +244,19 @@ impl Kernel {
                     totp: totp.map(SecretValue::new),
                 })
             }
-            "decline" => None,
+            "decline" | "forget" => None,
             _ => return Err(refused(400, "This card has no such button.")),
         };
+        let key = store_key(f.id, c, o.owner.as_str(), Some(host.as_str()));
+        // Only a stored login can be forgotten: the store says, never the
+        // card.
+        if verb == "forget" {
+            match self.seams.secrets.get(&key).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(refused(404, "No login is stored for this site.")),
+                Err(_) => return Err(refused(503, &STORE_DOWN.text())),
+            }
+        }
         // Only one answer wins, and it stands only once its row is written.
         match self.use_grant(o).await {
             Ok(true) => {}
@@ -232,10 +268,10 @@ impl Kernel {
         e.feature = Some(f.id.into());
         e.action = Some("login".into());
         e.args = json!({"site": host.as_str()});
-        e.reason = Some(if login.is_some() {
-            "credential card: saving".into()
-        } else {
-            "credential card: declined".into()
+        e.reason = Some(match (verb, login.is_some()) {
+            ("forget", _) => "credential card: forgetting".into(),
+            (_, true) => "credential card: saving".into(),
+            _ => "credential card: declined".into(),
         });
         let unuse = || async {
             if let Some(id) = o.grant.clone() {
@@ -260,6 +296,31 @@ impl Kernel {
             ));
         }
         let agent = o.agent.clone();
+        if verb == "forget" {
+            let gone = self.seams.secrets.delete(&key).await;
+            let (fid, h) = (f.id.to_string(), host.as_str().to_string());
+            let row = self
+                .in_tx(&o.owner, |rows| {
+                    Box::pin(async move {
+                        rows.execute(
+                            "DELETE FROM site_logins WHERE feature = $1 AND host = $2",
+                            &[&fid, &h],
+                        )
+                        .await
+                    })
+                })
+                .await;
+            e.outcome = if gone.is_ok() && row.is_ok() {
+                Logged::Allowed
+            } else {
+                Logged::Failed
+            };
+            e.reason = Some("credential card: forgotten".into());
+            let _ = self.audit.write(&e).await;
+            if gone.is_err() {
+                return Err(refused(503, &STORE_DOWN.text()));
+            }
+        }
         let Some(login) = login else {
             if let Some(a) = &agent {
                 // A run that ended waiting on it gets no follow-up.
@@ -273,9 +334,12 @@ impl Kernel {
                     ),
                 );
             }
-            return Ok("Nothing was saved.".into());
+            return Ok(if verb == "forget" {
+                "Forgotten.".into()
+            } else {
+                "Nothing was saved.".into()
+            });
         };
-        let key = store_key(f.id, c, o.owner.as_str(), Some(host.as_str()));
         let stored = self.seams.secrets.put(&key, &login.to_value()).await;
         e.outcome = if stored.is_ok() {
             Logged::Allowed
@@ -288,6 +352,15 @@ impl Kernel {
             unuse().await;
             return Err(refused(503, &STORE_DOWN.text()));
         }
+        // Which sites have a login: the host, when, by the person.
+        let (fid, h, at) = (f.id.to_string(), host.as_str().to_string(), self.now());
+        let _ = self
+            .in_tx(&o.owner, |rows| {
+                Box::pin(async move {
+                    crate::core::credentials::record_login(&rows, &fid, &h, at, "person").await
+                })
+            })
+            .await;
         if let Some(a) = &agent {
             self.sessions.say(
                 a,

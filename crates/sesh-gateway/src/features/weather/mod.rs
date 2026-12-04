@@ -67,6 +67,7 @@ Give both latitude and longitude, or neither for the household's home.",
             max: 180.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

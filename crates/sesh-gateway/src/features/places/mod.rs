@@ -82,6 +82,7 @@ within radius_km (2 unless it says).",
             max: 180.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

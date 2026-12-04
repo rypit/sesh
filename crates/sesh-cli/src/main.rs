@@ -113,11 +113,6 @@ enum Command {
         #[command(subcommand)]
         command: CredentialCommand,
     },
-    /// The agents' browser: store a login an agent may use on one site.
-    Browser {
-        #[command(subcommand)]
-        command: BrowserCommand,
-    },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
     Audit {
@@ -327,13 +322,6 @@ enum CredentialCommand {
 }
 
 #[derive(Subcommand)]
-enum BrowserCommand {
-    /// Print a one-time link where the person enters their login for a site
-    /// (the agent can use it only on that site and never sees it).
-    Login { owner: String, site: String },
-}
-
-#[derive(Subcommand)]
 enum EvalCommand {
     /// List saved runs, newest first.
     List {
@@ -515,13 +503,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 CredentialCommand::List => credential::list(&dir, &http)?,
             };
             for line in lines {
-                println!("{line}");
-            }
-        }
-        Command::Browser { command } => {
-            let http = UreqHttp::new(Duration::from_secs(15));
-            let BrowserCommand::Login { owner, site } = command;
-            for line in credential::site_login(&dir, &http, &owner, &site)? {
                 println!("{line}");
             }
         }

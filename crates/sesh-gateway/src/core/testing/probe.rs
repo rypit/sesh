@@ -475,6 +475,7 @@ pub(crate) static PROBE: Feature = Feature {
     }],
     runs: Some(&SOURCE),
     settings: &[],
+    session: None,
     test_only: true,
     seed: Some(&SEED),
 };

@@ -17,8 +17,11 @@
 //!   report, the model and secret-store checks, behind the admin token;
 //!   published on the host's loopback only.
 //!
-//! The browser's egress proxy (`:7004`) is the browser feature's, ported
-//! with it. Every background job starts under one [`Supervisor`]: the
+//! - **Egress** (`:7004`): the one way out of a session's container
+//!   (`core/egress.rs`), one listener an agent, on the gateway's address
+//!   on that agent's container network only.
+//!
+//! Every background job starts under one [`Supervisor`]: the
 //! core's (`start_core_jobs`), the failed-login windows' audit and the
 //! release of what waited for quiet hours.
 
@@ -50,6 +53,7 @@ pub const EXECUTOR_PORT: u16 = 7001;
 pub const PEOPLE_PORT: u16 = 7002;
 pub const CHAT_PORT: u16 = sesh_core::layout::CHAT_PORT;
 pub const ADMIN_PORT: u16 = sesh_core::layout::ADMIN_PORT;
+pub const EGRESS_PORT: u16 = sesh_core::layout::EGRESS_PORT;
 
 /// Everything the ports serve from.
 pub struct Gateway {
@@ -74,6 +78,9 @@ pub struct Listeners {
     pub people: Vec<TcpListener>,
     pub chat: Vec<TcpListener>,
     pub admin: Vec<TcpListener>,
+    /// The egress port's listeners, each with the agent whose container
+    /// reaches it.
+    pub egress: Vec<(String, TcpListener)>,
 }
 
 /// The served gateway: its jobs' supervisor and its servers.
@@ -196,6 +203,14 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
         ),
     ];
     let mut servers = vec![];
+    for (agent, listener) in l.egress {
+        let proxy = super::egress::Proxy {
+            agent,
+            allow: g.kernel.settings.egress_allow.clone(),
+            refusals: g.kernel.egress.clone(),
+        };
+        servers.push(tokio::spawn(proxy.serve(listener)));
+    }
     for (listeners, app) in apps {
         for listener in listeners {
             let app = app.clone();
@@ -231,6 +246,8 @@ pub struct Where<'a> {
     pub executor_nets: &'a [(String, Vec<IpAddr>)],
     /// Its alias on the chat network.
     pub chat_net: &'a [(String, Vec<IpAddr>)],
+    /// Its alias on each agent's session container network, by agent.
+    pub egress_nets: &'a [(String, Vec<IpAddr>)],
 }
 
 /// The addresses of each port.
@@ -241,6 +258,8 @@ pub struct Plan {
     pub people: Vec<SocketAddr>,
     pub chat: Vec<SocketAddr>,
     pub admin: Vec<SocketAddr>,
+    /// Each agent's egress address.
+    pub egress: Vec<(String, SocketAddr)>,
 }
 
 /// A configured list wins (a malformed one is an error); otherwise
@@ -304,6 +323,15 @@ pub fn plan(w: &Where) -> Result<Plan, String> {
         people: addrs_on(PEOPLE_PORT, w.people, w.route_ip)?,
         chat: on_nets(w.chat_net, CHAT_PORT)?,
         admin: addrs_on(ADMIN_PORT, w.admin, w.route_ip)?,
+        egress: {
+            let mut out = vec![];
+            for (agent, ips) in w.egress_nets {
+                for a in on_nets(&[(agent.clone(), ips.clone())], EGRESS_PORT)? {
+                    out.push((agent.clone(), a));
+                }
+            }
+            out
+        },
     })
 }
 
@@ -351,6 +379,13 @@ impl Listeners {
             people: all(&p.people).await?,
             chat: all(&p.chat).await?,
             admin: all(&p.admin).await?,
+            egress: {
+                let mut out = vec![];
+                for (agent, a) in &p.egress {
+                    out.push((agent.clone(), TcpListener::bind(a).await?));
+                }
+                out
+            },
         })
     }
 }

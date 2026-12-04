@@ -343,6 +343,7 @@ last_end, run_now)",
             max: 100.0,
         },
     ],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: Some(&tests::SEED),

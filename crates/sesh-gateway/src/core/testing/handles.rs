@@ -122,6 +122,7 @@ static KIT: Feature = Feature {
     deferred: &[],
     runs: None,
     settings: &[],
+    session: None,
     test_only: true,
     seed: None,
 };

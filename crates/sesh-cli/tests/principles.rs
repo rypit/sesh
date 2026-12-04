@@ -160,8 +160,8 @@ const COMPONENTS: &[Component] = &[
     Component {
         name: "the browser (CDP)",
         markers: &["/json/version", "Page.navigate", "Runtime.evaluate"],
-        // The browser feature's own seam, when ported (T023).
-        gateway: &[],
+        // The browser feature's own seam (ADR 0043 d9).
+        gateway: &["features/browser/cdp.rs"],
         cli: &[],
     },
     Component {

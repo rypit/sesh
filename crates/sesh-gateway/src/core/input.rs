@@ -231,6 +231,34 @@ macro_rules! checked {
 }
 pub use crate::checked;
 
+/// A typed "does this call ask?", as a feature writes it (`Ask::Reading`).
+pub type TypedAsks<T> = for<'a, 'c> fn(&'a mut Cx<'c>, T) -> BoxFuture<'a, Result<bool, Refusal>>;
+
+/// Its arguments, deserialised (the kernel has checked them).
+pub fn asks_args_for<T: Args>(_: TypedAsks<T>, args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|_| {
+        Refusal::Invalid(crate::core::declare::Words::new(
+            "The arguments don't fit this action.",
+        ))
+    })
+}
+
+/// Whether a change's call asks, as the declaration holds it, from a typed
+/// function of the handler's arguments' type:
+/// `ask: Ask::Reading(PROMPT, asks!(first_login))`.
+#[macro_export]
+macro_rules! asks {
+    ($f:path) => {{
+        let asks: $crate::core::declare::Asks =
+            |cx, args| match $crate::core::input::asks_args_for($f, args) {
+                Ok(a) => $f(cx, a),
+                Err(r) => Box::pin(async move { Err(r) }),
+            };
+        asks
+    }};
+}
+pub use crate::asks;
+
 /// A typed handler as the declaration holds it: its schema, the check
 /// that arguments fit its type, and the handler behind every surface,
 /// all from the one function, so they cannot disagree.

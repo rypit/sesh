@@ -1,7 +1,8 @@
 // The gateway's own page script (specs/010 research.md R5). It runs in an
 // isolated world the page's scripts can't see or change, and is the only
 // script ever evaluated in the agent's browser: the agent supplies none.
-// It never returns a field's value (FR-012).
+// It never returns a field's value (FR-012). An error is one of its fixed
+// codes, which the gateway puts in its own words.
 (function (op, args) {
   const g = globalThis;
   if (!g.__seshEls) g.__seshEls = [];
@@ -89,7 +90,7 @@
 
   function target(n) {
     const e = el(n);
-    if (!e) return { error: 'element ' + n + " isn't on the page any more; take a new snapshot" };
+    if (!e) return { error: 'gone' };
     e.scrollIntoView({ block: 'center', inline: 'center' });
     const r = e.getBoundingClientRect();
     return Object.assign(describe(e), {
@@ -97,14 +98,15 @@
       x: r.left + r.width / 2,
       y: r.top + r.height / 2,
       host: location.host,
+      site: location.hostname,
     });
   }
 
   function focus(n) {
     const e = el(n);
-    if (!e) return { error: 'element ' + n + " isn't on the page any more; take a new snapshot" };
+    if (!e) return { error: 'gone' };
     const k = kind(e);
-    if (!k.endsWith('field') || k === 'file field') return { error: 'element ' + n + " isn't a text field" };
+    if (!k.endsWith('field') || k === 'file field') return { error: 'not text' };
     e.focus();
     if (typeof e.select === 'function') e.select();
     return { ok: true };
@@ -183,7 +185,7 @@
   // gateway, after the person approved the upload.
   function setFile(n, name, type, b64) {
     const e = el(n);
-    if (!e || e.tagName !== 'INPUT' || e.type !== 'file') return { error: 'element ' + n + " isn't a file field" };
+    if (!e || e.tagName !== 'INPUT' || e.type !== 'file') return { error: 'not file' };
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);

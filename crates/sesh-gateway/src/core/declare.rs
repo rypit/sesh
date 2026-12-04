@@ -20,6 +20,7 @@ pub use super::cx::Chosen;
 pub use super::index::Kind;
 pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
+pub use super::sessions::{Screen, Session};
 
 /// One feature: one folder, one declaration.
 pub struct Feature {
@@ -56,6 +57,10 @@ pub struct Feature {
     /// Its own settings, which the operator may set within their bounds
     /// (`[gateway.features.<id>]`); `cx.settings` reads them.
     pub settings: &'static [Setting],
+    /// The session it opens for an agent, if any (ADR 0043 d12): its
+    /// container's address and its screen, which the core's live view
+    /// shows (`cx.session`; `core/sessions.rs`).
+    pub session: Option<&'static Session>,
     /// Only test stacks have it.
     pub test_only: bool,
     /// Test builds only: how the conformance walk seeds one owner's data
@@ -240,11 +245,34 @@ pub enum Ask {
     Always(Prompt),
     /// Asks when `Gate` says so for these arguments.
     PerCall(Prompt, Gate),
+    /// Asks when `Asks` says so, having read the owner's rows (and, as a
+    /// check may, the feature's own seam) for these arguments: a site's
+    /// first login asks, a later one doesn't. Made by
+    /// [`asks!`](crate::asks); run like a change's `check`, in a
+    /// transaction of the owner's that is always rolled back.
+    Reading(Prompt, Asks),
 }
 
 /// Whether this call of a change asks, read from its arguments alone. The
 /// kernel calls it only for an agent's call.
 pub type Gate = fn(&Value) -> bool;
+
+/// Whether this call of a change asks, read from its arguments and what
+/// the owner's rows say: `asks!(f)`, `f` taking the handler's arguments'
+/// type. Read-only, rolled back; a refusal refuses the call before anyone
+/// is asked, as a check's does. The kernel calls it only for an agent's
+/// call.
+pub type Asks = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<bool, Refusal>>;
+
+impl Ask {
+    /// The prompt it asks with, if it may ask.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        match self {
+            Ask::Never => None,
+            Ask::Always(p) | Ask::PerCall(p, _) | Ask::Reading(p, _) => Some(p),
+        }
+    }
+}
 
 /// An approval's words (`approvals::render::WORDS` today).
 pub struct Prompt {
@@ -701,6 +729,7 @@ mod tests {
         deferred: &[],
         runs: None,
         settings: &[],
+        session: None,
         test_only: true,
         seed: None,
     };
@@ -769,7 +798,8 @@ mod tests {
                 "index_passages",
                 "main_chats",
                 "notes",
-                "notify_prefs"
+                "notify_prefs",
+                "site_logins"
             ])
         );
     }

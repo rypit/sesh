@@ -38,6 +38,10 @@
 //!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
 //! - `SESH_THEME_FILE`: the operator's stylesheet
+//! - `gateway.toml`'s `[browser]`: the agents with a session container
+//!   (the egress port listens on the gateway's alias on each one's
+//!   network), how long an agent waits while its owner is in control,
+//!   the live view's grant, and a test stack's egress allowance
 //! - `SESH_RUNTIME_KEY_<AGENT>`, `SESH_CHAT_KEY_<OWNER>`: each runtime's
 //!   key and each person's chat key (`core::seams::keys`)
 
@@ -104,6 +108,14 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         cards_base: s.approvals_base_url.clone(),
         features: s.features.clone(),
         outside: s.outside.clone(),
+        // A session's container (`[browser]`'s settings name the agents
+        // that have one): the egress port as it reaches it, and the test
+        // stack's allowance.
+        egress_at: format!("http://{}:{}", s.browser.gateway_alias, ports::EGRESS_PORT),
+        egress_allow: s.browser.egress_allow.clone(),
+        session_wait: Duration::from_secs(s.browser.wait_secs),
+        takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
+        live_secs: s.browser.live_ttl_secs as i64,
         ..Settings::default()
     }
 }
@@ -136,6 +148,15 @@ async fn listeners(s: &GatewaySettings) -> anyhow::Result<Listeners> {
     } else {
         ports::resolve(std::slice::from_ref(&s.browser.chat_alias)).await
     };
+    // Each agent with a session container: the egress port on the
+    // gateway's alias on that container's network.
+    let mut egress_nets = vec![];
+    for agent in &s.browser.agents {
+        let alias = s.browser.gateway_alias.replace("{agent}", agent);
+        for (_, ips) in ports::resolve(std::slice::from_ref(&alias)).await {
+            egress_nets.push((agent.clone(), ips));
+        }
+    }
     let (agent, people, admin) = (
         env("SESH_AGENT_LISTEN"),
         env("SESH_APPROVALS_LISTEN"),
@@ -149,6 +170,7 @@ async fn listeners(s: &GatewaySettings) -> anyhow::Result<Listeners> {
         agent_nets: &agent_nets,
         executor_nets: &executor_nets,
         chat_net: &chat_net,
+        egress_nets: &egress_nets,
     })
     .map_err(anyhow::Error::msg)?;
     if s.executor_listen.is_none() {

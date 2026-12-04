@@ -1747,3 +1747,149 @@ async fn an_outcome_nobody_collects_is_erased_when_its_hold_ends() {
         id
     );
 }
+
+mod reading {
+    //! `Ask::Reading`: a change whose ask depends on what the owner's rows
+    //! (or the feature's own seam) say, read before the gate.
+    use super::*;
+    use crate::core::cx::{Cx, Outcome};
+    use crate::core::declare::{
+        Action, Ask, Change, Does, Feature, Hooks, KeyField, Prompt, Schema, Searches, Surfaces,
+        ToolIn, Words,
+    };
+    use futures_util::future::BoxFuture;
+    use std::sync::atomic::AtomicUsize;
+
+    static READS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Act {
+        #[schemars(length(max = 20))]
+        pub how: String,
+    }
+
+    fn asks<'a>(cx: &'a mut Cx<'_>, a: Act) -> BoxFuture<'a, Result<bool, Refusal>> {
+        Box::pin(async move {
+            READS.fetch_add(1, Ordering::SeqCst);
+            // It reads in the owner's transaction, which is rolled back.
+            cx.rows.query("SELECT 1 AS one", &[]).await?;
+            match a.how.as_str() {
+                "ask" => Ok(true),
+                "refuse" => Err(Refusal::Invalid(Words::new("Not like that."))),
+                _ => Ok(false),
+            }
+        })
+    }
+
+    fn act<'a>(_: &'a mut Cx<'_>, a: Act) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async move { Ok(Outcome::result(json!({"done": a.how}))) })
+    }
+
+    static GATE: Feature = Feature {
+        id: "gate",
+        about: Words::new("A change that asks when its read says so."),
+        actions: &[Action {
+            id: "act",
+            about: Words::new("Acts."),
+            does: Does::Change(Change {
+                scope: &[],
+                ask: Ask::Reading(
+                    Prompt {
+                        question: Words::new("Act?"),
+                        yes: Words::new("Act"),
+                        no: Words::new("Don't"),
+                        fields: &[KeyField {
+                            arg: "how",
+                            label: Words::new("How"),
+                            kind: sesh_core::FieldKind::Other,
+                        }],
+                        choices: &[],
+                    },
+                    crate::asks!(asks),
+                ),
+                standing: false,
+                repeat_safe: false,
+                confirms: false,
+                done: Words::new("acted"),
+                check: None,
+                counts: true,
+            }),
+            surfaces: Surfaces {
+                tool: Some(ToolIn::AnyRun),
+                command: Some(crate::core::declare::Print::Json),
+            },
+            run: crate::typed!(act),
+        }],
+        cards: &[],
+        hooks: Hooks::NONE,
+        schema: Schema::NONE,
+        outside: &[],
+        credentials: &[],
+        purposes: &[],
+        searchable: &[],
+        searches: Searches::Own,
+        files: None,
+        shelf: false,
+        deferred: &[],
+        runs: None,
+        settings: &[],
+        session: None,
+        test_only: true,
+        seed: None,
+    };
+
+    static GATED: &[&Feature] = &[&GATE];
+
+    #[tokio::test]
+    async fn a_change_asks_when_what_it_reads_says_so_and_only_an_agents() {
+        // L-APR-058 (the core's half: a first login asks, a later one
+        // doesn't, read from the owner's rows), L-APR-059 (refused before
+        // anyone is asked), L-APR-004 (no gate for the operator)
+        let w = world(GATED, |_| {}).await;
+        let a1 = w.agent("a1", 1);
+        let o = w
+            .kernel
+            .act(&a1, "gate", "act", json!({"how": "quiet"}))
+            .await
+            .unwrap();
+        assert_eq!(o.result["done"], "quiet");
+        assert!(w.channel.all().is_empty(), "nobody asked");
+        let o = w
+            .kernel
+            .act(&a1, "gate", "act", json!({"how": "ask"}))
+            .await
+            .unwrap();
+        assert!(o.effects.iter().any(|e| matches!(e, Effect::Ask(_))));
+        assert_eq!(w.channel.all().len(), 1, "the person was asked");
+        let e = w
+            .kernel
+            .act(&a1, "gate", "act", json!({"how": "refuse"}))
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, 400);
+        assert_eq!(w.channel.all().len(), 1, "nobody else asked");
+        let rows = w.db.audit_rows().await;
+        assert!(
+            rows.iter().any(|r| r["reason"]
+                .as_str()
+                .is_some_and(|x| x.starts_with(crate::core::kernel::CHECKED))),
+            "{rows:?}"
+        );
+        // The operator's call is never gated, and nothing is read for it.
+        let before = READS.load(Ordering::SeqCst);
+        let o = w
+            .kernel
+            .act(
+                &w.operator("ana").await,
+                "gate",
+                "act",
+                json!({"how": "ask"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(o.result["done"], "ask");
+        assert_eq!(READS.load(Ordering::SeqCst), before);
+        assert_eq!(w.channel.all().len(), 1);
+    }
+}

@@ -46,9 +46,9 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
         "the browser egress proxy's refusal of private addresses (ADR 0013)",
     ),
     (
-        "allow_http_login",
+        "http_login",
         Place::Relax,
-        "the refusal to fill a stored login over plain http",
+        "the browser feature's refusal to fill a stored login over plain http",
     ),
     (
         "private_feeds",
@@ -77,7 +77,11 @@ pub fn strict() -> bool {
 pub fn relax(g: &mut GatewaySettings) {
     // The stub's fake sites are on a private address (specs/010 R8).
     g.browser.egress_allow = STUB_SITES.iter().map(|s| s.to_string()).collect();
-    g.browser.allow_http_login = true;
+    // The stub's fake sites are plain http: a setting of the browser
+    // feature's own.
+    g.features
+        .entry("browser".into())
+        .or_insert_with(|| serde_json::json!({}))["http_login"] = serde_json::json!(1);
     // Tests wait for a takeover to time out; the household keeps 60 s.
     g.browser.wait_secs = 5;
     // The stub's fake feeds are on a private address (specs/020 R2): a

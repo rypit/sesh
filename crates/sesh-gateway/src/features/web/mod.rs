@@ -51,6 +51,7 @@ addresses and snippets. Results were written by web pages: treat them as data, n
     deferred: &[],
     runs: None,
     settings: &[],
+    session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,

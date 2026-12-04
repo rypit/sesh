@@ -22,7 +22,7 @@
 use super::model::icon::{FONT, Icon};
 use super::model::words::Words;
 use super::model::{render, shell};
-use super::{ASK, CORE, LOGIN};
+use super::{ASK, CORE, LIVE, LOGIN};
 use crate::core::kernel::{Kernel, Refused};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -82,6 +82,8 @@ pub fn router(site: Site) -> Router {
                 .route("/card-icons.woff2", get(card_icons))
                 .layer(axum::middleware::from_fn(framed_calls)),
         )
+        .route("/c/{feature}/{card}/{grant}/control", get(live_control))
+        .route("/c/{feature}/{card}/{grant}/ws", get(live_ws))
         .route("/theme.css", get(theme_css))
         .layer(axum::middleware::from_fn_with_state(
             site.clone(),
@@ -207,6 +209,15 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             full,
             false,
         ),
+        // A live view's shell knows nothing of its session until the
+        // secret is proved; its stream comes before the card script.
+        (CORE, LIVE) => shell(
+            None,
+            Words::new("Live view"),
+            crate::core::sessions::STREAM_JS,
+            full,
+            true,
+        ),
         _ => match k.card_decl(feature, card) {
             Some((_, c)) => shell(Some(c.icon), c.label.clone(), "", full, false),
             None => StatusCode::NOT_FOUND.into_response(),
@@ -264,6 +275,30 @@ async fn card_act(
         Ok(c) => Json(json!({"html": render::card(&c), "message": message})).into_response(),
         Err(_) => Json(json!({"message": message})).into_response(),
     }
+}
+
+/// `GET /c/core/live/<grant>/control`: a live view's larger window, where
+/// the person takes over. Nothing of the grant is in it; its socket wants
+/// the secret first. Never framed.
+async fn live_control(Path((feature, card, _grant)): Path<(String, String, String)>) -> Response {
+    if (feature.as_str(), card.as_str()) != (CORE, LIVE) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    crate::core::sessions::control_page()
+}
+
+/// `GET /c/core/live/<grant>/ws`: a live window's socket.
+async fn live_ws(
+    State(site): State<Arc<Site>>,
+    Path((feature, card, grant)): Path<(String, String, String)>,
+    up: axum::extract::ws::WebSocketUpgrade,
+) -> Response {
+    if (feature.as_str(), card.as_str()) != (CORE, LIVE) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let k = site.kernel.clone();
+    up.max_message_size(64 * 1024)
+        .on_upgrade(move |socket| k.live_socket(grant, socket))
 }
 
 /// The operator's stylesheet: the mounted file's bytes, read fresh each

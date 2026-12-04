@@ -381,6 +381,12 @@ impl Kernel {
                 .await
                 .unwrap_or(Added::Gone);
             o.told.push(match (added, &e) {
+                // A session's live view is shown once a run; each call
+                // that drives it says nothing more of it.
+                (Added::Already, Effect::OpenSession(_)) => {
+                    o.effects.push(e);
+                    continue;
+                }
                 // An ask's card went on the run when it was made.
                 (Added::Already, Effect::Ask(_)) => {
                     o.effects.push(e);

@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Agent's browser</title>
+<title>Live view</title>
+<style>/*style*/</style>
 <style>
   html,body { margin:0; height:100%; font:14px system-ui; }
   body { display:flex; flex-direction:column; }
   header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #d4d4dc; }
   header .state { flex:1; min-width:160px; font-weight:600; }
-  /*buttons*/
   button { cursor:pointer; }
   button[hidden] { display:none; }
   main { flex:1; display:flex; align-items:center; justify-content:center; padding:12px 16px; min-height:0; }
@@ -23,7 +23,7 @@
   <button class="alt" id="give" hidden>Hand back to the agent</button>
   <button class="alt" id="close">Close</button>
 </header>
-<main><img id="frame" tabindex="0" alt="The agent's browser, live"></main>
+<main><img id="frame" tabindex="0" alt="The live view"></main>
 <div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back.</div>
 <script nonce="{nonce}">
 (() => {
@@ -32,7 +32,7 @@
   const take = document.getElementById('take'), give = document.getElementById('give');
   let who = 'the agent', now = null;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-  const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is browsing', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The browser is closed' };
+  const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is at work', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The session is closed' };
   const words = () => {
     give.textContent = 'Hand back to ' + who;
     document.getElementById('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back.';
@@ -50,8 +50,8 @@
       if (m.type === 'error') { state.textContent = m.error; return; }
       if (m.type === 'name' && typeof m.name === 'string' && m.name) {
         who = m.name;
-        document.title = who + "'s browser";
-        img.alt = who + "'s browser, live";
+        document.title = who + ' (live)';
+        img.alt = who + ', live';
         words();
         return;
       }

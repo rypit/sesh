@@ -1,0 +1,698 @@
+//! Sessions (specs/037 contract §7; ADR 0043 d12, d13; ADR 0014): what a
+//! feature opens for an agent that outlives a call and carries its own
+//! surface, the live view. The core names no feature: what runs in a
+//! session's container is the feature's, and how it is driven is the
+//! feature's seam.
+//!
+//! - A feature declares one ([`Session`]): where the agent's container is
+//!   (`{agent}` is the agent's id), and its [`Screen`]: the frames the live
+//!   view shows and the person's input while they are in control.
+//! - A handler reaches it through `cx.session()` ([`SessionHandle`]): the
+//!   container's address for the calling agent, the egress port's address
+//!   as the container reaches it, the hosts that port refused for the
+//!   agent (`core/egress.rs`), [`SessionHandle::wait`] before it drives
+//!   the session, and [`SessionHandle::opened`], the informing effect that
+//!   puts the live view on the run (`Effect::OpenSession`).
+//! - The live view is the core's own card (`/c/core/live/<grant>`), the
+//!   one card with a script of its own (its stream, before the card
+//!   script), opened by a grant bound to the person, the agent and the
+//!   feature, expiring `Settings::live_secs` after its last use. Its larger
+//!   window (`…/control`, never framed) is where the person takes over;
+//!   both reach `…/ws`, which wants the grant's secret first.
+//! - While the person is in control, the agent's calls wait (up to
+//!   `Settings::session_wait`) and then fail in the core's words; the
+//!   person's input is taken only from the larger window and only while
+//!   its grant is in control; control returns when they give it back,
+//!   their window closes, or `Settings::takeover_max` passes. The agent is
+//!   then told, in its next result, that its owner took over and gave it
+//!   back (a notice), never what they did.
+//! - Everything in the live view is audited: watching, taking over,
+//!   giving back, and the person's input as counts by kind, never what
+//!   they typed.
+
+use super::audit::{Entry, Outcome as Logged, Who};
+use super::cards::model::icon::Icon;
+use super::cards::model::words::{Line, Outside, Words};
+use super::cards::model::{Action, Block, Card, Style, Target};
+use super::cards::{CORE, CardLink, LIVE, Opened};
+use super::cx::{AgentId, Cx, Effect, Owner, Refusal, SessionRef};
+use super::declare::Feature;
+use super::kernel::{Kernel, Refused};
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, broadcast};
+
+/// A session a feature opens for an agent.
+pub struct Session {
+    /// Where the agent's container is: `host:port`, `{agent}` replaced by
+    /// the agent's id. The operator's (or a test's) address for the
+    /// feature (`Settings::sessions`) wins.
+    pub at: &'static str,
+    /// The live view's icon and label, and what it shows: "Robin's
+    /// browser".
+    pub icon: Icon,
+    pub label: Words,
+    pub noun: Words,
+    /// Its screen.
+    pub screen: &'static dyn Screen,
+}
+
+/// A session's screen, as the live view uses it: the feature's seam.
+pub trait Screen: Sync {
+    /// The session at `at`, if one is open: its latest picture, and its
+    /// pictures from now on (started for this viewer).
+    fn watch<'a>(&'a self, at: &'a str) -> BoxFuture<'a, Option<Watching>>;
+    /// A viewer of the session at `at` left.
+    fn unwatch<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()>;
+    /// The person's input to the session at `at`, while they are in
+    /// control.
+    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, ()>;
+}
+
+/// What a viewer gets: JPEG pictures.
+pub struct Watching {
+    pub first: Option<Vec<u8>>,
+    pub frames: broadcast::Receiver<Arc<Vec<u8>>>,
+}
+
+/// The person's input, as the core passes it on: a point is a fraction of
+/// the picture's width and height; text is cut; a key is one of a fixed
+/// set (any other is dropped).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Click { fx: f64, fy: f64 },
+    Scroll { fx: f64, fy: f64, dy: f64 },
+    Text(String),
+    Key(Key),
+}
+
+/// The special keys the live view passes on; a printable key arrives as
+/// text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Enter,
+    Backspace,
+    Tab,
+    Escape,
+    Delete,
+    ArrowLeft,
+    ArrowUp,
+    ArrowRight,
+    ArrowDown,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+impl Key {
+    pub const ALL: [Key; 13] = [
+        Key::Enter,
+        Key::Backspace,
+        Key::Tab,
+        Key::Escape,
+        Key::Delete,
+        Key::ArrowLeft,
+        Key::ArrowUp,
+        Key::ArrowRight,
+        Key::ArrowDown,
+        Key::Home,
+        Key::End,
+        Key::PageUp,
+        Key::PageDown,
+    ];
+
+    /// Its name, as a browser's `KeyboardEvent.key` says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Enter => "Enter",
+            Key::Backspace => "Backspace",
+            Key::Tab => "Tab",
+            Key::Escape => "Escape",
+            Key::Delete => "Delete",
+            Key::ArrowLeft => "ArrowLeft",
+            Key::ArrowUp => "ArrowUp",
+            Key::ArrowRight => "ArrowRight",
+            Key::ArrowDown => "ArrowDown",
+            Key::Home => "Home",
+            Key::End => "End",
+            Key::PageUp => "PageUp",
+            Key::PageDown => "PageDown",
+        }
+    }
+
+    fn of(name: &str) -> Option<Key> {
+        Key::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// The most of one input's text passed on.
+pub const TEXT_MAX: usize = 1000;
+
+/// One message from a live window as the core reads it: `None` for
+/// anything it doesn't pass on.
+pub fn input_of(v: &Value) -> Option<Input> {
+    let at = |k: &str| v[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+    match v["type"].as_str()? {
+        "click" => Some(Input::Click {
+            fx: at("fx"),
+            fy: at("fy"),
+        }),
+        "scroll" => Some(Input::Scroll {
+            fx: at("fx"),
+            fy: at("fy"),
+            dy: v["dy"].as_f64().unwrap_or(0.0).clamp(-3000.0, 3000.0),
+        }),
+        "text" => {
+            let t: String = v["text"]
+                .as_str()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(TEXT_MAX)
+                .collect();
+            (!t.is_empty()).then_some(Input::Text(t))
+        }
+        "key" => Key::of(v["key"].as_str()?).map(Input::Key),
+        _ => None,
+    }
+}
+
+/// The words of a session's notice: its feature's own noun for it.
+const IN_CONTROL: Words =
+    Words::new("Your owner is in control of this session right now; try again later.");
+const NOT_A_SESSION: Words = Words::new("This feature opens no session.");
+const NOT_AN_AGENT: Words = Words::new("A session is an agent's.");
+
+/// Who drives a session now.
+#[derive(Clone, Debug, PartialEq)]
+enum Control {
+    /// The person, through the window opened by this grant, since then.
+    Person { grant: String, since: Instant },
+}
+
+/// The live sessions' control, by feature and agent: in memory (a
+/// restart ends every session, and hands every one back).
+#[derive(Default)]
+pub struct Live {
+    control: Mutex<HashMap<(String, String), Control>>,
+    back: Notify,
+}
+
+impl Live {
+    fn now(&self, f: &str, agent: &str) -> Option<Control> {
+        self.control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&(f.to_string(), agent.to_string()))
+            .cloned()
+    }
+
+    fn take(&self, f: &str, agent: &str, grant: &str) {
+        self.control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(
+                (f.to_string(), agent.to_string()),
+                Control::Person {
+                    grant: grant.to_string(),
+                    since: Instant::now(),
+                },
+            );
+    }
+
+    /// Hands control back if `grant` (any grant, when `None`) has it.
+    fn give(&self, f: &str, agent: &str, grant: Option<&str>) -> bool {
+        let mut m = self.control.lock().unwrap_or_else(|p| p.into_inner());
+        let k = (f.to_string(), agent.to_string());
+        let mine = matches!(m.get(&k), Some(Control::Person { grant: g, .. }) if grant.is_none_or(|x| x == g));
+        if mine {
+            m.remove(&k);
+            drop(m);
+            self.back.notify_waiters();
+        }
+        mine
+    }
+}
+
+/// A handler's session, for the calling agent (`cx.session()`).
+pub struct SessionHandle<'a> {
+    k: &'a Kernel,
+    f: &'static Feature,
+    agent: Option<AgentId>,
+}
+
+impl<'c> Cx<'c> {
+    /// This feature's session, for the agent this is for.
+    pub fn session(&self) -> SessionHandle<'c> {
+        SessionHandle {
+            k: self.kernel(),
+            f: self.feature(),
+            agent: self.agent.as_ref().map(|a| a.id.clone()),
+        }
+    }
+}
+
+impl SessionHandle<'_> {
+    fn agent(&self) -> Result<&AgentId, Refusal> {
+        self.agent.as_ref().ok_or(Refusal::Invalid(NOT_AN_AGENT))
+    }
+
+    /// The agent's container: `host:port`.
+    pub fn at(&self) -> Result<String, Refusal> {
+        let a = self.agent()?;
+        self.k
+            .session_at(self.f, &a.0)
+            .ok_or(Refusal::Invalid(NOT_A_SESSION))
+    }
+
+    /// The egress port's address as the agent's container reaches it.
+    pub fn egress(&self) -> Result<String, Refusal> {
+        let a = self.agent()?;
+        if self.f.session.is_none() {
+            return Err(Refusal::Invalid(NOT_A_SESSION));
+        }
+        Ok(self.k.settings.egress_at.replace("{agent}", &a.0))
+    }
+
+    /// The hosts the egress port refused for the agent since they were
+    /// last taken (by this or any call).
+    pub fn refused(&self) -> Vec<String> {
+        match (&self.agent, self.f.session) {
+            (Some(a), Some(_)) => self.k.egress.take(&a.0),
+            _ => vec![],
+        }
+    }
+
+    /// Waits while the person is in control (up to `session_wait`); a
+    /// takeover past `takeover_max` is handed back. Still theirs: refused.
+    pub async fn wait(&self) -> Result<(), Refusal> {
+        let a = self.agent()?;
+        if self.f.session.is_none() {
+            return Err(Refusal::Invalid(NOT_A_SESSION));
+        }
+        self.k.session_wait(self.f.id, a).await
+    }
+
+    /// The live view, for the run this call is in (an informing effect).
+    pub fn opened(&self) -> Result<Effect, Refusal> {
+        let a = self.agent()?;
+        if self.f.session.is_none() {
+            return Err(Refusal::Invalid(NOT_A_SESSION));
+        }
+        Ok(Effect::OpenSession(SessionRef(a.0.clone())))
+    }
+}
+
+impl Kernel {
+    /// Feature `f`'s session container for `agent`.
+    pub(in crate::core) fn session_at(&self, f: &Feature, agent: &str) -> Option<String> {
+        let s = f.session?;
+        let template = self
+            .settings
+            .sessions
+            .get(f.id)
+            .map(String::as_str)
+            .unwrap_or(s.at);
+        Some(template.replace("{agent}", agent))
+    }
+
+    async fn session_wait(&self, feature: &'static str, agent: &AgentId) -> Result<(), Refusal> {
+        let deadline = tokio::time::Instant::now() + self.settings.session_wait;
+        loop {
+            let back = self.live.back.notified();
+            tokio::pin!(back);
+            back.as_mut().enable();
+            match self.live.now(feature, &agent.0) {
+                None => return Ok(()),
+                Some(Control::Person { since, .. })
+                    if since.elapsed() >= self.settings.takeover_max =>
+                {
+                    if self.live.give(feature, &agent.0, None) {
+                        self.session_given_back(agent, feature);
+                        self.live_audit(
+                            None,
+                            feature,
+                            "live.hand_back",
+                            "the takeover's time ran out",
+                            json!({}),
+                        )
+                        .await;
+                    }
+                    return Ok(());
+                }
+                Some(_) => {}
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(Refusal::Conflict(IN_CONTROL));
+            }
+            let _ = tokio::time::timeout(left.min(Duration::from_secs(1)), back).await;
+        }
+    }
+
+    /// The live view's address for a session delivered to a run: a grant
+    /// bound to the person, the agent and the feature.
+    pub(in crate::core) async fn live_link(
+        &self,
+        owner: &Owner,
+        agent: Option<&AgentId>,
+        feature: &str,
+    ) -> Option<CardLink> {
+        let f = self.registry.iter().find(|f| f.id == feature)?;
+        f.session?;
+        let agent = agent?;
+        self.grant_card(
+            owner,
+            CORE,
+            LIVE,
+            Some(f.id),
+            Some(agent),
+            self.settings.live_secs,
+            false,
+        )
+        .await
+        .ok()
+    }
+
+    /// The session a live grant opens: its feature, declaration and agent,
+    /// if the agent is still the person's. Each use moves its expiry on.
+    async fn live_of(&self, o: &Opened) -> Option<(&'static Feature, &'static Session, String)> {
+        let f = self
+            .registry
+            .iter()
+            .copied()
+            .find(|f| Some(f.id) == o.about.as_deref())?;
+        let s = f.session?;
+        let agent = o.agent.clone()?;
+        let a = self.directory.agent(&agent)?;
+        if a.owner != o.owner.0 {
+            return None;
+        }
+        if let Some(id) = o.grant.clone() {
+            let until = self.now() + self.settings.live_secs;
+            let _ = self
+                .in_tx(&o.owner, |rows| {
+                    Box::pin(async move {
+                        rows.execute(
+                            "UPDATE card_grants SET expires_at = $2 WHERE id = $1",
+                            &[&id, &until],
+                        )
+                        .await
+                    })
+                })
+                .await;
+        }
+        Some((f, s, agent))
+    }
+
+    /// The live view's card.
+    pub(in crate::core) async fn live_card(&self, o: &Opened) -> Result<Card, Refused> {
+        let gone = || Refused {
+            status: 404,
+            message: "This live view has ended.".into(),
+        };
+        let (_, s, agent) = self.live_of(o).await.ok_or_else(gone)?;
+        let shown = self
+            .agent_of(&o.owner, &agent)
+            .map(|a| a.shown)
+            .unwrap_or_default();
+        Ok(draw(s, Some(&shown)))
+    }
+
+    async fn live_audit(
+        &self,
+        owner: Option<&Owner>,
+        feature: &str,
+        action: &str,
+        reason: &str,
+        args: Value,
+    ) {
+        let mut e = Entry::new(Who::Person, Logged::Allowed);
+        e.owner = owner.map(|o| o.0.clone());
+        e.feature = Some(feature.into());
+        e.action = Some(action.into());
+        e.args = args;
+        e.reason = Some(reason.into());
+        let _ = self.audit.write(&e).await;
+    }
+}
+
+/// The live view's card for a session: whose it is, the picture the
+/// stream fills, and "Open" for the larger window. `shown` is the agent's
+/// display name (the operator's); none says "the agent".
+pub(in crate::core) fn draw(s: &Session, shown: Option<&str>) -> Card {
+    let head = match shown.filter(|n| !n.is_empty()) {
+        Some(n) => Line::from(Outside::new(n, 64))
+            .then("'s ")
+            .then(s.noun.clone()),
+        None => Line::from("The agent's ").then(s.noun.clone()),
+    };
+    Card::new(s.icon, s.label.clone())
+        .with(Block::Heading(head))
+        .with(Block::Live)
+        .with(Block::Note(Line::from(
+            "Open it to watch closely or take over.",
+        )))
+        .with(Block::Buttons {
+            actions: vec![Action {
+                verb: "open",
+                label: Words::new("Open"),
+                style: Style::Main,
+                // The stream opens the window; nothing is posted.
+                target: Target::Post {
+                    path: "",
+                    collect: &[],
+                },
+            }],
+            expires: None,
+        })
+}
+
+/// The live view's stream: the one card script of its own.
+pub const STREAM_JS: &str = include_str!("cards/live_view.js");
+/// The larger window, where the person takes over.
+const CONTROL_HTML: &str = include_str!("cards/live_control.html");
+
+/// The larger window's page: the cards' style, then its own; its one
+/// script by a nonce fresh on every response.
+pub fn control_page() -> axum::response::Response {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let csp = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src blob:; \
+connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'"
+    );
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+            (header::CONTENT_SECURITY_POLICY, csp),
+            (header::REFERRER_POLICY, "no-referrer".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        CONTROL_HTML
+            .replace("/*style*/", super::cards::model::STYLE)
+            .replace("{nonce}", &nonce),
+    )
+        .into_response()
+}
+
+/// The message that tells a window the agent's display name: one bounded
+/// line without control characters, which the window writes as text.
+pub fn name_message(shown: &str) -> Value {
+    let name: String = shown.chars().filter(|c| !c.is_control()).take(64).collect();
+    json!({"type": "name", "name": name})
+}
+
+// ---------------------------------------------------------------------------
+// The live view's socket
+
+use axum::extract::ws::{Message, WebSocket};
+
+async fn send(socket: &mut WebSocket, v: Value) -> bool {
+    socket
+        .send(Message::Text(v.to_string().into()))
+        .await
+        .is_ok()
+}
+
+/// Counts of the person's input, by kind, for the audit log.
+#[derive(Default)]
+struct Inputs {
+    click: u32,
+    scroll: u32,
+    text: u32,
+    key: u32,
+}
+
+impl Inputs {
+    fn add(&mut self, i: &Input) {
+        match i {
+            Input::Click { .. } => self.click += 1,
+            Input::Scroll { .. } => self.scroll += 1,
+            Input::Text(_) => self.text += 1,
+            Input::Key(_) => self.key += 1,
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.click + self.scroll + self.text + self.key > 0
+    }
+
+    fn json(&self) -> Value {
+        json!({"click": self.click, "scroll": self.scroll, "text": self.text, "key": self.key})
+    }
+}
+
+impl Kernel {
+    /// Serves one live window on `socket`: the first message carries the
+    /// grant's secret (from the window's own fragment), and whether it is
+    /// the larger window.
+    pub async fn live_socket(self: Arc<Self>, grant: String, mut socket: WebSocket) {
+        let first = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
+        let hello: Value = match first {
+            Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str(&t).unwrap_or(Value::Null),
+            _ => return,
+        };
+        let secret = hello["secret"].as_str().unwrap_or("").to_string();
+        let control = hello["control"] == true;
+        let opened = self.open_card(CORE, LIVE, &grant, &secret).await;
+        let Some((o, (f, s, agent))) = (match opened {
+            Ok(o) => self.live_of(&o).await.map(|l| (o, l)),
+            Err(_) => None,
+        }) else {
+            let _ = send(
+                &mut socket,
+                json!({"type": "error", "error": "This live view has expired"}),
+            )
+            .await;
+            let mut e = Entry::new(Who::Person, Logged::Refused);
+            e.action = Some("live.view".into());
+            e.reason = Some("live view: expired or wrong secret".into());
+            let _ = self.audit.write(&e).await;
+            return;
+        };
+        let owner = o.owner.clone();
+        let gid = o.grant.clone().unwrap_or_default();
+        if let Some(a) = self.agent_of(&owner, &agent) {
+            let _ = send(&mut socket, name_message(&a.shown)).await;
+        }
+        let Some(at) = self.session_at(f, &agent) else {
+            return;
+        };
+        let Some(mut w) = s.screen.watch(&at).await else {
+            let _ = send(&mut socket, json!({"type": "status", "state": "closed"})).await;
+            return;
+        };
+        self.live_audit(
+            Some(&owner),
+            f.id,
+            if control { "live.control" } else { "live.view" },
+            "live view opened",
+            json!({}),
+        )
+        .await;
+        if let Some(first) = w.first.take() {
+            let _ = socket.send(Message::Binary(first.into())).await;
+        }
+        let status = |k: &Kernel| -> Value {
+            match k.live.now(f.id, &agent) {
+                None => json!({"type": "status", "state": "agent"}),
+                Some(Control::Person { grant: g, .. }) if g == gid => {
+                    json!({"type": "status", "state": "you"})
+                }
+                Some(_) => json!({"type": "status", "state": "person"}),
+            }
+        };
+        let _ = send(&mut socket, status(&self)).await;
+        let mut inputs = Inputs::default();
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tokio::select! {
+                pic = w.frames.recv() => match pic {
+                    Ok(p) => {
+                        if socket.send(Message::Binary(p.as_ref().clone().into())).await.is_err() { break; }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+                _ = tick.tick() => {
+                    if self.open_card(CORE, LIVE, &grant, &secret).await.is_err() { break; }
+                    if !send(&mut socket, status(&self)).await { break; }
+                }
+                m = socket.recv() => {
+                    let Some(Ok(m)) = m else { break };
+                    let Message::Text(t) = m else { continue };
+                    // Only the larger window acts (L-CRD-045).
+                    if !control { continue; }
+                    let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+                    match v["type"].as_str() {
+                        Some("take") => {
+                            self.live_audit(Some(&owner), f.id, "live.take_over", "the person took over", json!({})).await;
+                            self.live.take(f.id, &agent, &gid);
+                        }
+                        Some("give") => {
+                            self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "handed back").await;
+                        }
+                        _ => {
+                            let mine = matches!(self.live.now(f.id, &agent), Some(Control::Person { grant: g, .. }) if g == gid);
+                            if let (true, Some(i)) = (mine, input_of(&v)) {
+                                inputs.add(&i);
+                                s.screen.input(&at, i).await;
+                            }
+                        }
+                    }
+                    let _ = send(&mut socket, status(&self)).await;
+                }
+            }
+        }
+        s.screen.unwatch(&at).await;
+        if control {
+            self.hand_back(&owner, f.id, &agent, &gid, &mut inputs, "the window closed")
+                .await;
+        }
+    }
+
+    /// Hands a session back from the person's window `grant`, if it has
+    /// it: audited with the input's counts, and the agent's next result
+    /// says so.
+    async fn hand_back(
+        &self,
+        owner: &Owner,
+        feature: &'static str,
+        agent: &str,
+        grant: &str,
+        inputs: &mut Inputs,
+        why: &str,
+    ) {
+        if inputs.any() {
+            self.live_audit(
+                Some(owner),
+                feature,
+                "live.input",
+                "the person's input",
+                inputs.json(),
+            )
+            .await;
+            *inputs = Inputs::default();
+        }
+        if self.live.give(feature, agent, Some(grant)) {
+            self.live_audit(Some(owner), feature, "live.hand_back", why, json!({}))
+                .await;
+            self.session_given_back(&AgentId(agent.to_string()), feature);
+        }
+    }
+
+    /// Test builds: the person takes over `feature`'s session of `agent`
+    /// through window `grant`, as the larger window's "Take over" does.
+    #[cfg(test)]
+    pub(crate) fn take_over_for_test(&self, feature: &str, agent: &str, grant: &str) {
+        self.live.take(feature, agent, grant);
+    }
+}
+
+#[cfg(test)]
+mod tests;
