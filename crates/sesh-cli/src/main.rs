@@ -6,6 +6,7 @@
 mod agent;
 mod audit;
 mod backup;
+mod commands;
 mod config;
 mod credential;
 mod doctor;
@@ -223,6 +224,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// A feature's command, as the gateway lists them:
+    /// `sesh <feature> <action> <owner> [--argument value]...`.
+    #[command(external_subcommand)]
+    Feature(Vec<String>),
 }
 
 #[derive(Subcommand)]
@@ -925,6 +930,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         },
+        Command::Feature(words) => {
+            let http = UreqHttp::new(Duration::from_secs(120));
+            for line in commands::run(&dir, &http, &words)? {
+                println!("{line}");
+            }
+        }
         Command::Down => up::down(&compose_for(&dir)?)?,
         Command::Backup => {
             let w = backup::backup(&dir, &compose_for(&dir)?, "")?;
@@ -1103,4 +1114,23 @@ fn make_rule(
         },
         a.expires.as_deref(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_features_command_is_passed_on_whole_and_the_clis_own_stay() {
+        // specs/037 contract §11: any word that is not one of the CLI's
+        // own commands is a feature's, for the generic client.
+        let c = Cli::try_parse_from(["sesh", "notes", "add", "ana", "--text", "x y", "--pinned"])
+            .unwrap();
+        let Command::Feature(words) = c.command else {
+            panic!("not a feature's command");
+        };
+        assert_eq!(words, ["notes", "add", "ana", "--text", "x y", "--pinned"]);
+        let c = Cli::try_parse_from(["sesh", "doctor", "--json"]).unwrap();
+        assert!(matches!(c.command, Command::Doctor { json: true }));
+    }
 }
