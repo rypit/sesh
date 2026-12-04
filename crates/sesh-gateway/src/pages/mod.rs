@@ -138,6 +138,8 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         )
         .route("/google/callback", get(google_callback))
         .route("/health", get(|| async { "ok" }))
+        // specs/035: the operator's stylesheet, for the cards.
+        .route("/theme.css", get(theme_css))
         .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
@@ -213,6 +215,25 @@ async fn who_may_frame(State(gw): State<Arc<Gateway>>, req: Request, next: Next)
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     }
     resp
+}
+
+/// The operator's stylesheet (specs/035 FR-012, contracts/card-page.md):
+/// the bytes of the `custom.css` Compose mounts read-only, which Open
+/// WebUI loads too, so an install-wide theme reaches the cards; an empty
+/// stylesheet if none is mounted. One file at one address: the gateway
+/// never writes it, and no request names another.
+async fn theme_css(State(gw): State<Arc<Gateway>>) -> Response {
+    use axum::http::header;
+    let css = tokio::fs::read(&gw.theme_file).await.unwrap_or_default();
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        css,
+    )
+        .into_response()
 }
 
 /// Lets a page of sesh's that runs in a sandboxed frame call back to the
@@ -483,6 +504,78 @@ mod tests {
         let app = router(gw.clone()).merge(admin_router(gw));
         tokio::spawn(async move { axum::serve(l, app).await });
         url
+    }
+
+    #[tokio::test]
+    async fn the_operators_stylesheet_is_served_as_it_is_and_nothing_else() {
+        // specs/035 FR-012, FR-013, FR-014; contracts/card-page.md.
+        let dir = std::env::temp_dir().join(format!("sesh-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("custom.css");
+        let css = "html.dark iframe{color-scheme:dark}\n:root{--app-bg:#0b1020}\n";
+        std::fs::write(&file, css).unwrap();
+        std::fs::write(dir.join("other.css"), "secret{}").unwrap();
+        let gw = Arc::new(Gateway {
+            theme_file: file.clone(),
+            ..gateway(Audit::memory(), GatewaySettings::default())
+        });
+        let url = serve(gw).await;
+        let http = reqwest::Client::new();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let h = r.headers().clone();
+        assert_eq!(h["content-type"], "text/css; charset=utf-8");
+        assert_eq!(h["cache-control"], "no-cache");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        // Who may frame it is unchanged: nobody, like every page that
+        // isn't a card.
+        assert_eq!(h["x-frame-options"], "DENY");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert_eq!(csp.matches("frame-ancestors").count(), 1, "{csp}");
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), css.as_bytes());
+        assert!(!framed_page("/theme.css"));
+        // An operator's change is served at once; nothing here writes it.
+        std::fs::write(&file, ":root{--app-fg:#fff}").unwrap();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.text().await.unwrap(), ":root{--app-fg:#fff}");
+        // Only that one address: nothing under it or beside it, and no
+        // way to name another file.
+        for path in [
+            "/theme.css/",
+            "/theme.css/other.css",
+            "/theme.css?f=other.css",
+            "/other.css",
+            "/theme.css/../other.css",
+            "/%2e%2e/other.css",
+        ] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            let (s, body) = (r.status().as_u16(), r.text().await.unwrap());
+            assert!(!body.contains("secret"), "{path}: {body}");
+            if path.starts_with("/theme.css?") {
+                assert_eq!(s, 200, "{path}");
+            } else {
+                assert_eq!(s, 404, "{path}");
+            }
+        }
+        let r = http
+            .post(format!("{url}/theme.css"))
+            .body("x")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 405);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            ":root{--app-fg:#fff}"
+        );
+        // None mounted: an empty stylesheet, not an error.
+        std::fs::remove_file(&file).unwrap();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
+        assert_eq!(r.text().await.unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

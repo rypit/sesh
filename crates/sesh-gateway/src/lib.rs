@@ -211,6 +211,9 @@ pub struct Gateway {
     pub logins: browser::logins::Logins,
     /// How a watched page is read (the agent's browser).
     pub pages: schedule::watch::Reader,
+    /// The operator's stylesheet, mounted read-only, served to cards at
+    /// `/theme.css` (specs/035; `sesh_core::THEME_MOUNT` in the stack).
+    pub theme_file: std::path::PathBuf,
 }
 
 impl Gateway {

@@ -775,6 +775,7 @@ pub mod tests {
             webui: crate::webui_chats::WebuiChats::new(""),
             runs: Default::default(),
             pages: Default::default(),
+            theme_file: Default::default(),
         }
     }
 
