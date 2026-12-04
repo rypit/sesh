@@ -633,6 +633,16 @@ pub(crate) fn page(f: &Fixture) -> String {
     let font = b64(crate::files::make::font::DATA);
     let icons = format!("url(data:font/woff2;base64,{})", b64(super::icon::FONT));
     let style = super::STYLE.replace(ICON_FONT_URL, &icons);
+    let mut card = super::render::card(&f.content);
+    if f.kind == CardKind::Live && f.state.is_none() {
+        // The stream's picture, as a still of a page (the gallery has no
+        // stream).
+        let still = format!(
+            "<img id=live alt=\"\" src=\"data:image/svg+xml;base64,{}\">",
+            b64(STILL.as_bytes())
+        );
+        card = card.replacen("<img id=live alt=\"\">", &still, 1);
+    }
     format!(
         "<!doctype html><html lang=en-GB><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
@@ -641,9 +651,54 @@ pub(crate) fn page(f: &Fixture) -> String {
 :root{{--app-font-family:{GALLERY_FONT}}}</style>{}",
         super::words::escape(&f.stem(), sesh_core::FieldKind::Text),
         style,
-        super::render::card(&f.content),
+        card,
     )
 }
+
+/// What the live view's screenshot shows in its picture: a page in an
+/// agent's browser, drawn from shapes alone (no text, so no font), 1280
+/// by 800 as the browser's window is.
+const STILL: &str = concat!(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='800' viewBox='0 0 1280 800'>",
+    "<rect width='1280' height='800' fill='#ffffff'/>",
+    // The site's bar: its mark, its links and a search field.
+    "<rect width='1280' height='72' fill='#0b3d5c'/>",
+    "<rect x='48' y='22' width='28' height='28' rx='6' fill='#f2b33d'/>",
+    "<rect x='88' y='30' width='120' height='12' rx='6' fill='#e8eef2'/>",
+    "<rect x='640' y='30' width='72' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='736' y='30' width='88' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='848' y='30' width='64' height='12' rx='6' fill='#9fb6c4'/>",
+    "<rect x='960' y='20' width='272' height='32' rx='16' fill='#ffffff' fill-opacity='.15'/>",
+    // A heading and a picture beside its text.
+    "<rect x='48' y='120' width='520' height='28' rx='8' fill='#1f2933'/>",
+    "<rect x='48' y='164' width='380' height='28' rx='8' fill='#1f2933'/>",
+    "<rect x='48' y='224' width='540' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='248' width='500' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='272' width='520' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='296' width='300' height='12' rx='6' fill='#c3ccd4'/>",
+    "<rect x='48' y='340' width='180' height='48' rx='24' fill='#1a73e8'/>",
+    "<rect x='244' y='340' width='150' height='48' rx='24' fill='none' stroke='#1a73e8' stroke-width='2'/>",
+    "<rect x='672' y='112' width='560' height='300' rx='16' fill='#dbe7ee'/>",
+    "<path d='M672 380l150-130 120 100 80-60 210 106a16 16 0 0 1-16 16H688a16 16 0 0 1-16-16z' fill='#a9c4d3'/>",
+    "<circle cx='1120' cy='180' r='32' fill='#f2d48a'/>",
+    // Three cards of a list.
+    "<rect x='48' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='456' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='864' y='460' width='368' height='292' rx='16' fill='#f3f5f7'/>",
+    "<rect x='72' y='484' width='320' height='140' rx='10' fill='#dbe7ee'/>",
+    "<rect x='480' y='484' width='320' height='140' rx='10' fill='#e6e0f0'/>",
+    "<rect x='888' y='484' width='320' height='140' rx='10' fill='#e3eee0'/>",
+    "<rect x='72' y='648' width='220' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='480' y='648' width='180' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='888' y='648' width='240' height='14' rx='7' fill='#1f2933'/>",
+    "<rect x='72' y='680' width='300' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='480' y='680' width='280' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='888' y='680' width='290' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='72' y='702' width='200' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='480' y='702' width='230' height='10' rx='5' fill='#c3ccd4'/>",
+    "<rect x='888' y='702' width='170' height='10' rx='5' fill='#c3ccd4'/>",
+    "</svg>"
+);
 
 /// The icon font's address in the shared style, which the gallery
 /// replaces with the font itself.
@@ -802,6 +857,35 @@ mod tests {
         let all = all();
         for k in CardKind::ALL {
             assert!(all.iter().any(|f| f.kind == k), "no fixture for {k:?}");
+        }
+    }
+
+    #[test]
+    fn the_live_view_is_photographed_with_a_page_in_it() {
+        // The browser is the live view's point: its screenshot shows a
+        // still of a page in the picture's place, embedded (no network);
+        // waiting for the first frame, the empty picture's frame.
+        let html = |state| {
+            page(
+                &live()
+                    .into_iter()
+                    .find(|f| f.state == state)
+                    .expect("a live fixture"),
+            )
+        };
+        let live = html(None);
+        assert_eq!(live.matches("<img").count(), 1, "{live}");
+        assert!(
+            live.contains("<img id=live alt=\"\" src=\"data:image/svg+xml;base64,"),
+            "{live}"
+        );
+        let waiting = html(Some("waiting"));
+        assert!(waiting.contains("<img id=live alt=\"\">"), "{waiting}");
+        assert!(!waiting.contains("src="), "{waiting}");
+        // The still is shapes only: no text, script, link or image of
+        // its own.
+        for no in ["<text", "<script", "href", "<image", "<foreignObject"] {
+            assert!(!STILL.contains(no), "{no}");
         }
     }
 

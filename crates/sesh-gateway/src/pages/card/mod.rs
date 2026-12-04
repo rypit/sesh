@@ -527,6 +527,20 @@ mod tests {
         (csp, String::from_utf8(body.to_vec()).unwrap())
     }
 
+    #[test]
+    fn the_live_view_has_its_frame_before_its_first_picture() {
+        // specs/010: the agent's browser is the live card's point; its
+        // place is a 16:10 frame from the start, not nothing until the
+        // first picture comes.
+        for rule in [
+            ".live{",
+            ".live img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain}",
+            ".live img[src]{aspect-ratio:auto}",
+        ] {
+            assert!(STYLE.contains(rule), "{rule}");
+        }
+    }
+
     #[tokio::test]
     async fn an_approval_shell_holds_an_empty_icon_until_its_card_is_drawn() {
         // specs/035 FR-031: an approval's icon is its connector's, which
