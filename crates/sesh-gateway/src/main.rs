@@ -92,7 +92,10 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("schema") {
         println!(
             "{}",
-            sesh_gateway::core::declare::schema_json(sesh_gateway::features::REGISTRY)
+            sesh_gateway::core::declare::schema_json(
+                &sesh_gateway::core::tables::SCHEMA,
+                sesh_gateway::features::REGISTRY
+            )
         );
         return Ok(());
     }

@@ -212,6 +212,34 @@ impl Words {
         Words(Said::Filled(template, slots))
     }
 
+    /// The words as plain text, for an agent's result or the audit log
+    /// (never for a page: that is `html`).
+    pub fn text(&self) -> String {
+        match &self.0 {
+            Said::Fixed(s) => s.to_string(),
+            Said::Filled(t, slots) => {
+                let mut out = String::new();
+                let mut slots = slots.iter();
+                for (i, part) in t.split("{}").enumerate() {
+                    if i > 0
+                        && let Some(s) = slots.next()
+                    {
+                        out.push_str(&match s {
+                            Slot::Num(n) => n.to_string(),
+                            Slot::Time(t) => jiff::Timestamp::from_second(t.at)
+                                .map(|t| t.to_string())
+                                .unwrap_or_default(),
+                            Slot::Host(h) => h.as_str().to_string(),
+                            Slot::Words(w) => w.text(),
+                        });
+                    }
+                    out.push_str(part);
+                }
+                out
+            }
+        }
+    }
+
     pub(crate) fn html(&self) -> String {
         match &self.0 {
             Said::Fixed(s) => escape(s, FieldKind::Other),

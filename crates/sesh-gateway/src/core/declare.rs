@@ -7,7 +7,7 @@
 //! stubs that later phases fill in (T013, T012, T014, T015).
 
 use super::cx::{Cx, Outcome, Refusal};
-use crate::policy::ScopeField;
+use super::policy::ScopeField;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sesh_core::FieldKind;
@@ -115,8 +115,8 @@ pub enum Ask {
     PerCall(Prompt, Gate),
 }
 
-/// Whether this call asks. Placeholder signature until the gates move
-/// onto the kernel (T007).
+/// Whether this call of a change asks, read from its arguments alone. The
+/// kernel calls it only for an agent's call.
 pub type Gate = fn(&Value) -> bool;
 
 /// An approval's words (`approvals::render::WORDS` today).
@@ -159,19 +159,47 @@ pub enum Print {
 }
 
 /// A feature's tables (d25): its numbered SQL steps, which `sesh up`
-/// applies as the database's superuser, and the tables the core puts
-/// under the owner policy and grants to the gateway.
+/// applies as the database's superuser, the tables the core puts under
+/// the owner policy, and exactly what the gateway's role may do to each.
 #[derive(Clone, Copy, Debug)]
 pub struct Schema {
     pub steps: &'static [SchemaStep],
     pub owner_tables: &'static [&'static str],
+    /// The gateway's rights: none unless named here.
+    pub grants: &'static [Rights],
 }
 
 impl Schema {
     pub const NONE: Schema = Schema {
         steps: &[],
         owner_tables: &[],
+        grants: &[],
     };
+}
+
+/// What the gateway's role may do to one object: `GRANT {rights} ON {on}`.
+/// A table granted `INSERT` gets its sequences too.
+#[derive(Clone, Copy, Debug)]
+pub struct Rights {
+    /// `"TABLE notes"`, `"FUNCTION audit_prune(int)"`.
+    pub on: &'static str,
+    /// `"SELECT, INSERT, UPDATE (revoked_at)"`.
+    pub rights: &'static str,
+}
+
+impl Rights {
+    /// The table this grants on, if it is one.
+    pub fn table(&self) -> Option<&'static str> {
+        self.on.strip_prefix("TABLE ")
+    }
+
+    /// The four rights a feature's own table usually needs.
+    pub const fn all(on: &'static str) -> Rights {
+        Rights {
+            on,
+            rights: "SELECT, INSERT, UPDATE, DELETE",
+        }
+    }
 }
 
 /// One step of a feature's schema, applied once, in order.
@@ -220,15 +248,23 @@ pub struct Kind {
 /// The files a feature can provide (contract §9). Stub until T015.
 pub trait FileSource: Sync {}
 
-/// What `sesh-gateway schema` prints: every feature's schema steps and
-/// owner-scoped tables, in `registry` order.
-pub fn schema_json(registry: &[&Feature]) -> Value {
+/// What `sesh-gateway schema` prints: the core's own schema, then every
+/// feature's, in `registry` order: steps, owner-scoped tables, grants.
+pub fn schema_json(core: &Schema, registry: &[&Feature]) -> Value {
+    fn one(s: &Schema) -> Value {
+        json!({
+            "steps": s.steps.iter().map(|s| json!({"n": s.n, "sql": s.sql})).collect::<Vec<_>>(),
+            "owner_tables": s.owner_tables,
+            "grants": s.grants.iter().map(|g| json!({"on": g.on, "rights": g.rights})).collect::<Vec<_>>(),
+        })
+    }
     json!({
-        "features": registry.iter().map(|f| json!({
-            "id": f.id,
-            "steps": f.schema.steps.iter().map(|s| json!({"n": s.n, "sql": s.sql})).collect::<Vec<_>>(),
-            "owner_tables": f.schema.owner_tables,
-        })).collect::<Vec<_>>(),
+        "core": one(core),
+        "features": registry.iter().map(|f| {
+            let mut v = one(&f.schema);
+            v["id"] = json!(f.id);
+            v
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -301,6 +337,7 @@ mod tests {
                 },
             ],
             owner_tables: &["notes"],
+            grants: &[Rights::all("TABLE notes")],
         },
         outside: &[],
         credentials: &[],
@@ -330,19 +367,22 @@ mod tests {
     #[test]
     fn the_schema_json_lists_each_features_steps_and_tables() {
         assert_eq!(
-            schema_json(&[&NOTES]),
-            json!({"features": [{
+            schema_json(&Schema::NONE, &[&NOTES]),
+            json!({"core": {"steps": [], "owner_tables": [], "grants": []}, "features": [{
                 "id": "notes",
                 "steps": [
                     {"n": 1, "sql": "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);"},
                     {"n": 2, "sql": "ALTER TABLE notes ADD COLUMN at bigint;"},
                 ],
                 "owner_tables": ["notes"],
+                "grants": [{"on": "TABLE notes", "rights": "SELECT, INSERT, UPDATE, DELETE"}],
             }]})
         );
+        let all = schema_json(&crate::core::tables::SCHEMA, crate::features::REGISTRY);
+        assert_eq!(all["features"], json!([]));
         assert_eq!(
-            schema_json(crate::features::REGISTRY),
-            json!({"features": []})
+            all["core"]["owner_tables"],
+            json!(["asks", "standing_rules"])
         );
     }
 }

@@ -40,10 +40,12 @@ pub enum Actor {
     Agent { agent: AgentId, run: RunId },
     /// The person, on a card or a page opened by a grant bound to them.
     Person { owner: Owner, via: Grant },
-    /// The operator, with the admin token on the admin port.
-    Operator,
-    /// The core itself: a hook, deferred work, the scheduler.
-    Core,
+    /// The operator, with the admin token on the admin port, acting for
+    /// the owner their command names (checked against the users file).
+    Operator { owner: Owner },
+    /// The core itself, for one owner: a hook, deferred work, the
+    /// scheduler. Work across owners never runs as an action.
+    Core { owner: Owner },
 }
 
 /// All a handler holds (contract §4).
@@ -130,4 +132,12 @@ pub enum Effect {
     // Asking: the work waits. An approval's ask is the kernel's own, at
     // the gate; a handler never returns one.
     NeedCredential(Host),
+    Ask(AskRef),
+}
+
+/// An ask the kernel made at the gate: its id only. Its secret went to
+/// the approval channel and is nowhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskRef {
+    pub id: String,
 }

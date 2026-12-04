@@ -257,15 +257,43 @@ impl Conn {
         Ok(Tx { tx, owner })
     }
 
+    /// One statement outside any owner's transaction, on a table the core
+    /// owns that has no owner policy: the audit log. Only the core.
+    pub(in crate::core) async fn execute_core(
+        &mut self,
+        sql: &str,
+        params: &Params<'_>,
+    ) -> Result<u64, Error> {
+        self.client()
+            .execute(sql, params)
+            .await
+            .map_err(Error::from_pg)
+    }
+
+    /// As [`Conn::execute_core`], returning one row.
+    pub(in crate::core) async fn query_one_core(
+        &mut self,
+        sql: &str,
+        params: &Params<'_>,
+    ) -> Result<Row, Error> {
+        self.client()
+            .query_one(sql, params)
+            .await
+            .map_err(Error::from_pg)
+    }
+
     /// The tables among `declared`, and every table in the current schema
-    /// with an `owner` column, that lack forced row-level security with
-    /// the `sesh_owner` policy (or don't exist), sorted.
-    #[cfg_attr(not(test), allow(dead_code))] // the conformance test's, from phase 2
+    /// with an `owner` column but those in `exempt`, that lack forced
+    /// row-level security with the `sesh_owner` policy (or don't exist),
+    /// sorted.
+    #[cfg_attr(not(test), allow(dead_code))] // the conformance test's
     pub(in crate::core) async fn tables_without_owner_policy(
         &mut self,
         declared: &[&str],
+        exempt: &[&str],
     ) -> Result<Vec<String>, Error> {
         let declared: Vec<String> = declared.iter().map(|s| s.to_string()).collect();
+        let exempt: Vec<String> = exempt.iter().map(|s| s.to_string()).collect();
         let rows = self
             .client()
             .query(
@@ -277,6 +305,7 @@ impl Conn {
                    JOIN pg_attribute a ON a.attrelid = c.oid
                    WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')
                      AND a.attname = 'owner' AND NOT a.attisdropped
+                     AND NOT c.relname::text = ANY($2::text[])
                  )
                  SELECT w.name FROM wanted w
                  LEFT JOIN (pg_class c JOIN pg_namespace n
@@ -286,7 +315,7 @@ impl Conn {
                    OR NOT EXISTS (SELECT 1 FROM pg_policy p
                                   WHERE p.polrelid = c.oid AND p.polname = 'sesh_owner')
                  ORDER BY 1",
-                &[&declared],
+                &[&declared, &exempt],
             )
             .await
             .map_err(Error::from_pg)?;
@@ -657,14 +686,23 @@ mod tests {
         let pool = testing::database(NOTES, &["notes"]).await;
         let mut c = pool.conn().await.unwrap();
         assert_eq!(
-            c.tables_without_owner_policy(&["notes"]).await.unwrap(),
+            c.tables_without_owner_policy(&["notes"], &[])
+                .await
+                .unwrap(),
             ["loose"]
         );
         assert_eq!(
-            c.tables_without_owner_policy(&["notes", "missing"])
+            c.tables_without_owner_policy(&["notes", "missing"], &[])
                 .await
                 .unwrap(),
             ["loose", "missing"]
+        );
+        // A table the core exempts (the audit log) is not asked for.
+        assert!(
+            c.tables_without_owner_policy(&["notes"], &["loose"])
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 
