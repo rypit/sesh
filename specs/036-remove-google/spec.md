@@ -2,7 +2,7 @@
 
 **Feature Branch**: `claude/zealous-pascal-qk9t80`
 **Created**: 2026-12-04
-**Status**: Planned
+**Status**: Built
 **Input**: "The Google feature should be removed for now." (architecture review, 2026-12-04; ADR 0042)
 
 ## Why
