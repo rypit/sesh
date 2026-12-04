@@ -45,6 +45,7 @@ mod tasks;
 
 use admin::*;
 pub use agenda_card::agenda_card;
+use agenda_card::{agenda_card_page, agenda_card_state};
 use approve::*;
 pub use card_grants::CardGrants;
 use credential_card::{
@@ -123,9 +124,16 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules-card/{grant}/act", post(schedules_person_act))
         .route("/schedules-card/{grant}/settings", post(schedules_settings))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/035: the agenda card, in a frame in the chat (sandboxed, as
+    // above).
+    let agenda = Router::new()
+        .route("/agenda-card/{grant}", get(agenda_card_page))
+        .route("/agenda-card/{grant}/state", post(agenda_card_state))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
+        .merge(agenda)
         .merge(memories)
         .merge(credentials)
         .merge(schedules)
