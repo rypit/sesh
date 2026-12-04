@@ -953,4 +953,37 @@ mod tests {
             assert!(html.contains(&icon.html()), "{html}");
         }
     }
+
+    #[test]
+    fn the_evals_sample_is_the_approval_pages_own_markup() {
+        // `sesh eval` reads an approval's fields from its page
+        // (sesh-cli `eval::page_fields`); its test's sample must be what
+        // this page draws today, or the eval reads markup that is gone.
+        use crate::approvals::fields::{Shown, to_json};
+        use sesh_core::FieldKind::{Addresses, Other, Text};
+        let mut r = approvals::Request::pending("r1".into(), "ana-main", "mail", "send", 0);
+        r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send an email.");
+        r.expires_at = 900;
+        r.fields = Some(to_json(&[
+            Shown::gateway("To", "bills@example.org", Addresses),
+            Shown::gateway("Subject", "Meter reading", Other),
+            Shown::gateway("Body", "The reading is 48213 & rising.", Text),
+        ]));
+        r.args = Some(json!({}));
+        let page = super::super::card::render::card(&approval_card(&r, None, 0));
+        let eval = include_str!("../../../sesh-cli/src/eval/mod.rs");
+        let sample = |name: &str| {
+            let head = format!("const {name}: &str = \"");
+            let start = eval.find(&head).expect("the eval's sample") + head.len();
+            eval[start..start + eval[start..].find("\";").unwrap()].replace("\\\"", "\"")
+        };
+        for name in ["PAGE", "SUMMARY"] {
+            let s = sample(name);
+            assert!(
+                page.contains(&s),
+                "the eval's {name} isn't on the page:\n{s}\n\nthe page:\n{page}"
+            );
+        }
+        assert!(sample("PAGE").contains("<dl class=fields><dt>"));
+    }
 }

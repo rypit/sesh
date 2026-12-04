@@ -39,28 +39,6 @@ pub(super) async fn owner_of(
     }
 }
 
-pub(super) fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, String); 3] {
-    // The frame sits in the chat; the page itself is never framed.
-    let ancestors = if framed {
-        ""
-    } else {
-        " frame-ancestors 'none';"
-    };
-    [
-        (
-            axum::http::header::CONTENT_SECURITY_POLICY,
-            format!(
-                "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none';{ancestors}"
-            ),
-        ),
-        (
-            axum::http::header::REFERRER_POLICY,
-            "no-referrer".to_string(),
-        ),
-        (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
-    ]
-}
-
 /// `GET /schedules/{grant}`: the page. It shows nothing by itself: the
 /// card script asks for it with the grant's secret. It takes the card's
 /// blocks (specs/035), so a rule stays in one place.
@@ -512,7 +490,7 @@ async fn task_act(gw: &Gateway, owner: &str, id: &str, action: &str) -> Response
         }
         return match super::credential_card::login_form(gw, owner, &t.waiting_ref).await {
             Some((id, secret)) => {
-                Json(json!({"card": format!("/credential-card/{id}"), "secret": secret}))
+                Json(json!({"card": super::card::address("", CardKind::SiteLogin, &id, ""), "secret": secret}))
                     .into_response()
             }
             None => msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable."),

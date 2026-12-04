@@ -20,22 +20,17 @@ pub const CARD_SECS: u64 = 3600;
 /// The grant's owner, or the one answer every bad grant gets: a wrong
 /// secret, an expired grant and a grant for another page alike.
 async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Response> {
-    let secret = b["secret"].as_str().unwrap_or("");
-    match gw
-        .schedules
-        .grant_owner_for(grant, secret, Page::Memories, approvals::now())
-        .await
-    {
-        Ok(Some(owner)) => Ok(owner),
-        Ok(None) => Err(msg(
-            StatusCode::FORBIDDEN,
+    super::page_owner(
+        gw,
+        grant,
+        b,
+        Page::Memories,
+        (
             "This link has expired. Ask your agent to show your memories again.",
-        )),
-        Err(_) => Err(msg(
-            StatusCode::SERVICE_UNAVAILABLE,
             "Memories are unavailable.",
-        )),
-    }
+        ),
+    )
+    .await
 }
 
 /// "saved 2 memories", "updated 1 memory", "forgot 1 memory": the parts
@@ -69,12 +64,12 @@ pub fn note_url(
     counts: (u64, u64, u64),
 ) -> String {
     let by: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-    format!(
-        "{}/note/{grant}?added={}&updated={}&forgotten={}&by={by}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/'),
-        counts.0,
-        counts.1,
-        counts.2,
+    let (added, updated, forgotten) = counts;
+    super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Note,
+        &format!("{grant}?added={added}&updated={updated}&forgotten={forgotten}&by={by}"),
+        secret,
     )
 }
 
@@ -107,9 +102,11 @@ pub async fn card_for(gw: &Gateway, agent: &str) -> Option<String> {
         .grant_for(&record.owner, Page::Memories, CARD_SECS, approvals::now())
         .await
         .ok()?;
-    Some(format!(
-        "{}/memory-card/{grant}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
+    Some(super::card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Memory,
+        &grant,
+        &secret,
     ))
 }
 

@@ -523,6 +523,28 @@ fn admin_ok(gw: &Gateway, h: &HeaderMap) -> bool {
     }
 }
 
+/// A page grant's owner, the grant's secret in `b`, or the one answer
+/// every bad grant gets: a wrong secret, an expired grant and a grant
+/// for another page alike (`said.0`), and the store down (`said.1`).
+async fn page_owner(
+    gw: &Gateway,
+    grant: &str,
+    b: &Value,
+    page: crate::schedule::store::Page,
+    said: (&str, &str),
+) -> Result<String, Response> {
+    let secret = b["secret"].as_str().unwrap_or("");
+    match gw
+        .schedules
+        .grant_owner_for(grant, secret, page, approvals::now())
+        .await
+    {
+        Ok(Some(owner)) => Ok(owner),
+        Ok(None) => Err(msg(StatusCode::FORBIDDEN, said.0)),
+        Err(_) => Err(msg(StatusCode::SERVICE_UNAVAILABLE, said.1)),
+    }
+}
+
 /// Every owner is a user (specs/016: there is no Household).
 fn known_owner(gw: &Gateway, owner: &str) -> bool {
     gw.users.get(owner).is_some()
@@ -2599,17 +2621,10 @@ See what I remember</button>"
         );
     }
 
-    /// Cards not yet on the model (specs/035 Phase 7), by prefix, with the
-    /// task that moves each: their shells still carry the old style, and
-    /// their `/state` isn't yet drawn with hostile text here. Each task
-    /// removes its rows.
-    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[];
-
-    /// What a card on the model shows when the person's data holds
+    /// What a card shows when the person's data holds
     /// `text` in every outside place it has: each card's arm seeds its
     /// store with `text` as the owner's, makes a grant and returns the
-    /// `html` of its `/state`. A card adds its arm as it moves onto the
-    /// model (specs/035 Phase 7).
+    /// `html` of its `/state`. A new card adds its arm.
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
         // The `html` of `POST {path}/state` with `body`.
         async fn state_of(url: &str, path: &str, query: String, body: Value) -> String {
@@ -2838,14 +2853,6 @@ See what I remember</button>"
                 "{p} is a framed page this test doesn't check"
             );
         }
-        // An exception is a framed prefix, listed once.
-        for (i, (p, _)) in NOT_YET_ON_THE_MODEL.iter().enumerate() {
-            assert!(frames.iter().any(|(q, _)| q == p), "{p} isn't framed");
-            assert!(
-                !NOT_YET_ON_THE_MODEL[i + 1..].iter().any(|(q, _)| q == p),
-                "{p} twice"
-            );
-        }
         // The check itself catches what it must, on every hostile card.
         let texts = card::fixtures::hostile_texts();
         for (f, text) in card::fixtures::hostile().iter().zip(&texts) {
@@ -2861,17 +2868,7 @@ See what I remember</button>"
                 .text()
                 .await
                 .unwrap();
-            if NOT_YET_ON_THE_MODEL.iter().any(|(p, _)| *p == prefix) {
-                assert!(
-                    html.contains(card::LEGACY_STYLE),
-                    "{path}: the shared base\n{html}"
-                );
-                assert_eq!(
-                    html.matches(card::LEGACY_FRAME).count(),
-                    1,
-                    "{path}: the frame rule, once"
-                );
-            } else {
+            {
                 // contracts/card-page.md: the shared style, the colour
                 // scheme, and no script but the nonce'd card script.
                 assert!(html.contains(card::STYLE), "{path}: the style\n{html}");
@@ -3958,5 +3955,118 @@ See what I remember</button>"
         assert_eq!(after.state, "pending");
         let gone = reqwest::get(format!("{url}/status/nope")).await.unwrap();
         assert_eq!(gone.status(), 404);
+    }
+
+    /// What in `code`, outside its comments, writes a script or
+    /// HTML-escapes: a `<script` tag (not one looked for),
+    /// a call of an escape (`escape(`, `escape_value(`, not `unescape(`),
+    /// an entity written by hand (`"&lt;"`, but not one `replace`d back),
+    /// or a script or page pulled in from a file.
+    fn writes_markup(code: &str) -> Vec<&'static str> {
+        let code: String = code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let code = code.as_str();
+        let mut found = vec![];
+        if code.contains("<script>") || code.contains("<script ") {
+            found.push("<script");
+        }
+        let called = |name: &str| {
+            code.match_indices(name).any(|(i, _)| {
+                !code[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+        };
+        if called("escape(") || called("escape_value(") {
+            found.push("an escape");
+        }
+        if code
+            .match_indices("\"&lt;\"")
+            .any(|(i, _)| !code[..i].ends_with("replace("))
+        {
+            found.push("&lt; by hand");
+        }
+        let pulled = code.match_indices("include_str!(").any(|(i, _)| {
+            let arg = code[i..].split(')').next().unwrap_or("");
+            arg.ends_with(".js\"") || arg.ends_with(".html\"")
+        });
+        if pulled {
+            found.push("a script or page from a file");
+        }
+        found
+    }
+
+    #[test]
+    fn only_the_card_model_writes_a_script_or_escapes() {
+        // specs/035 SC-006, FR-008: every card is drawn by `pages/card/`,
+        // with its one script (`card.js`) and its one escape (`words.rs`).
+        // Outside it, only these write their own, and none is a card:
+        // each is a page in a tab of its own, or not HTML.
+        const NOT_CARDS: &[(&str, &str)] = &[
+            (
+                "pages/mod.rs",
+                "the one-time forms' `page` and the approval page's own `strict_page`",
+            ),
+            ("pages/approve.rs", "the one-time credential form's page"),
+            (
+                "pages/google.rs",
+                "the consent page, which goes on to Google",
+            ),
+            ("pages/status.rs", "the status page, which runs no script"),
+            (
+                "browser/live.rs",
+                "the live view's stream (FR-008's one exception) and the window it opens",
+            ),
+            (
+                "browser/session.rs",
+                "the script run in the browsed page, over CDP",
+            ),
+            ("files/make/xlsx.rs", "a spreadsheet's XML"),
+        ];
+        assert!(!writes_markup("let x = escape(s, k);").is_empty());
+        assert!(!writes_markup("include_str!(\"x.js\")").is_empty());
+        assert!(!writes_markup("out.push_str(\"&lt;\")").is_empty());
+        assert!(
+            writes_markup("unescape(s); html_unescape(t); s.replace(\"&lt;\", \"<\")").is_empty()
+        );
+        assert!(writes_markup("// strips <script> blocks\nstarts_with(b, \"<script\")").is_empty());
+        let (mut found, mut seen) = (vec![], vec![]);
+        for (name, code) in crate::limits::tests::sources() {
+            let what = writes_markup(&code);
+            if name.starts_with("pages/card/") || what.is_empty() {
+                continue;
+            }
+            if NOT_CARDS.iter().any(|(n, _)| *n == name) {
+                seen.push(name);
+            } else {
+                found.push(format!("{name}: {what:?}"));
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "a card is drawn by pages/card/ alone (its blocks, `card::page`): {found:?}"
+        );
+        // Inside it, one shell writes the one script tag (`card::shell`);
+        // the fixtures hold hostile text only.
+        let code = |f: &'static str| f.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let tags: Vec<usize> = [
+            include_str!("card/mod.rs"),
+            include_str!("card/render.rs"),
+            include_str!("card/words.rs"),
+        ]
+        .map(|f| code(f).matches("<script ").count() + code(f).matches("<script>").count())
+        .into();
+        assert_eq!(tags, [1, 0, 0], "one card shell, one script tag");
+        for (n, why) in NOT_CARDS {
+            assert!(!n.ends_with("_card.rs"), "{n} is a card");
+            assert!(
+                seen.iter().any(|s| s == n),
+                "{n} ({why}) no longer needs listing"
+            );
+        }
     }
 }

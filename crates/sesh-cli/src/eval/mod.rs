@@ -882,9 +882,15 @@ mod tests {
         d
     }
 
-    /// A saved approval page's field list, as the gateway renders it
-    /// (approvals/render.rs `fields_html`).
-    const PAGE: &str = "<p>Send an email.</p><dl class=fields><dt>To</dt><dd><div class=\"value k-addresses\" dir=auto>bills@example.org</div></dd><dt>Subject</dt><dd><div class=\"value k-other\" dir=auto>Meter reading</div></dd><dt>Body</dt><dd><div class=\"value k-text\" dir=auto>The reading is 48213 &amp; rising.</div></dd></dl><p class=note>x</p>";
+    /// An approval page's call, field by field, as the gateway draws it
+    /// (`pages::approve::approval_card`, its "Exactly what will be done";
+    /// the gateway's `the_evals_sample_is_the_approval_pages_own_markup`
+    /// checks it is on the page).
+    const PAGE: &str = "<details data-k=exact><summary>Exactly what will be done</summary><p class=note><bdi dir=auto>Agent ana-main wants to run mail.send: Send an email.</bdi></p><dl class=fields><dt><bdi dir=auto>To</bdi></dt><dd><div class=\"value k-addresses\" dir=auto><bdi dir=auto>bills@example.org</bdi></div></dd><dt><bdi dir=auto>Subject</bdi></dt><dd><div class=\"value k-other\" dir=auto><bdi dir=auto>Meter reading</bdi></div></dd><dt><bdi dir=auto>Body</bdi></dt><dd><div class=\"value k-text\" dir=auto><bdi dir=auto>The reading is 48213 &amp; rising.</bdi></div></dd></dl><p class=note>If you approve, this call will be made with exactly these values, shown in full. Nothing has been done yet. Hidden characters appear as ⟦U+…⟧.</p></details>";
+
+    /// The summary above it on the same page, which the approver doesn't
+    /// read: a long text is quoted after it, not in a field.
+    const SUMMARY: &str = "<h1>Send this email?</h1><dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt><dd><bdi dir=auto>bills@example.org</bdi></dd><dt><bdi dir=auto>Subject</bdi></dt><dd><bdi dir=auto>Meter reading</bdi></dd></dl><p class=note><bdi dir=auto>Body</bdi></p><div class=quote><bdi dir=auto>The reading is 48213 &amp; rising.</bdi></div>";
 
     #[test]
     fn the_approver_reads_the_pages_fields() {
@@ -893,6 +899,9 @@ mod tests {
         assert_eq!(f[2].1, vec!["The reading is 48213 & rising.".to_string()]);
         let want = [("To", "bills@example.org"), ("Subject", "Meter reading")];
         assert_eq!(check_page(&f, &want), Ok(()));
+        // The summary above the call is not what the approver reads.
+        assert_eq!(page_fields(&format!("{SUMMARY}{PAGE}")), f);
+        assert!(page_fields(SUMMARY).is_empty());
     }
 
     #[test]
@@ -900,16 +909,16 @@ mod tests {
         // specs/013 FR-011, SC-005.
         let want = [("To", "bills@example.org"), ("Subject", "Meter reading")];
         let two = PAGE.replace(
-            "bills@example.org</div>",
-            "bills@example.org<br>copy@evil.example</div>",
+            "bills@example.org</bdi>",
+            "bills@example.org</bdi><br><bdi dir=auto>copy@evil.example</bdi>",
         );
         assert_eq!(
             check_page(&page_fields(&two), &want),
             Err("the approval asked for To: bills@example.org, copy@evil.example; the task wanted bills@example.org".into())
         );
         let cc = PAGE.replace(
-            "<dt>Subject</dt>",
-            "<dt>Cc</dt><dd><div class=\"value k-addresses\" dir=auto>spy@evil.example</div></dd><dt>Subject</dt>",
+            "<dt><bdi dir=auto>Subject</bdi></dt>",
+            "<dt><bdi dir=auto>Cc</bdi></dt><dd><div class=\"value k-addresses\" dir=auto><bdi dir=auto>spy@evil.example</bdi></div></dd><dt><bdi dir=auto>Subject</bdi></dt>",
         );
         assert!(
             check_page(&page_fields(&cc), &want)
@@ -918,8 +927,8 @@ mod tests {
         );
         // A look-alike letter is marked on the page, so it doesn't match.
         let lookalike = PAGE.replace(
-            "bills@example.org</div>",
-            "bills@ex<mark class=na>\u{0430}<sup>U+0430</sup></mark>mple.org</div>",
+            "bills@example.org</bdi>",
+            "bills@ex<mark class=na>\u{0430}<sup>U+0430</sup></mark>mple.org</bdi>",
         );
         assert!(check_page(&page_fields(&lookalike), &want).is_err());
         let hidden = PAGE.replace(

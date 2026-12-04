@@ -1,10 +1,12 @@
 //! Cards drawn from fixed mock data (contracts/screenshots.md): `all()`
-//! for the committed screenshots, one or more for every kind as the
-//! cards move onto the model, and `hostile()` for the frame check only,
+//! for the committed screenshots, one or more for every kind, and
+//! `hostile()` for the frame check only,
 //! never screenshotted. Every time in them is `NOW` or counted from it.
 
 use super::model::*;
-use super::words::{Line, Outside, Slot, Time, TimeStyle, Words};
+use super::words::{Line, Outside, Slot, Words};
+#[cfg(test)]
+use super::words::{Time, TimeStyle};
 
 /// 2026-01-15 09:00 UTC, the fixtures' "now".
 pub const NOW: i64 = 1_768_467_600;
@@ -18,6 +20,8 @@ pub struct Fixture {
     pub card: &'static str,
     /// The state in the file, after the card's name: `empty`, `sent`.
     pub state: Option<&'static str>,
+    /// Read by the test that every kind has a fixture.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub kind: CardKind,
     pub content: Card,
 }
@@ -32,8 +36,8 @@ impl Fixture {
     }
 }
 
-/// Every card sesh shows, in every state its screenshots show. Each card
-/// adds its own as it moves onto the model (specs/035 Phase 7).
+/// Every card sesh shows, in every state its screenshots show. A new
+/// card adds its own.
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(memory());
@@ -612,19 +616,6 @@ fn memory() -> Vec<Fixture> {
     ]
 }
 
-/// The kinds `all()` has fixtures for: the test below checks each has
-/// one. It becomes `CardKind::ALL` once every card is on the model
-/// (specs/035 T040, T044).
-#[cfg(test)]
-const WITH_FIXTURES: &[CardKind] = &[
-    CardKind::Approval,
-    CardKind::Note,
-    CardKind::Memory,
-    CardKind::Schedules,
-    CardKind::Agenda,
-    CardKind::Draft,
-];
-
 /// The font family a gallery page names: the repository's DejaVu Sans.
 const GALLERY_FONT: &str = "sesh-gallery";
 
@@ -661,6 +652,7 @@ const ICON_FONT_URL: &str = "url(/card-icons.woff2)";
 /// Outside text that tries to be what it isn't: markup, a link, a
 /// script, an event, a style, `javascript:`, every kind of hidden and
 /// direction character, an instruction, and a card's own markup.
+#[cfg(test)]
 pub const HOSTILE: &[&str] = &[
     "<a href=\"https://evil.example\">click</a>",
     "<script>alert(1)</script>",
@@ -676,6 +668,7 @@ pub const HOSTILE: &[&str] = &[
 ];
 
 /// All of `HOSTILE` in one text, and each alone.
+#[cfg(test)]
 pub fn hostile_texts() -> Vec<String> {
     let mut all: Vec<String> = HOSTILE.iter().map(|s| s.to_string()).collect();
     all.push(HOSTILE.concat());
@@ -684,6 +677,7 @@ pub fn hostile_texts() -> Vec<String> {
 
 /// For the frame check: a card with every block and every place outside
 /// text may go, for each hostile text. Never in `all()`.
+#[cfg(test)]
 pub fn hostile() -> Vec<Fixture> {
     hostile_texts()
         .iter()
@@ -697,6 +691,7 @@ pub fn hostile() -> Vec<Fixture> {
         .collect()
 }
 
+#[cfg(test)]
 fn hostile_card(h: &str) -> Card {
     let o = || Outside::new(h, 2000);
     let l = || Line::from("Of ").then(o());
@@ -803,10 +798,10 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_with_fixtures_has_one() {
+    fn every_kind_has_a_fixture() {
         let all = all();
-        for k in WITH_FIXTURES {
-            assert!(all.iter().any(|f| f.kind == *k), "no fixture for {k:?}");
+        for k in CardKind::ALL {
+            assert!(all.iter().any(|f| f.kind == k), "no fixture for {k:?}");
         }
     }
 
