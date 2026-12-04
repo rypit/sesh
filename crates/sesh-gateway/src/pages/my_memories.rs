@@ -143,13 +143,13 @@ pub(super) async fn memories_note(
         .filter(|b: &String| !b.trim().is_empty())
         .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
     let text = note_text(&name, n("added"), n("updated"), n("forgotten"));
-    super::card::page(
+    super::card::legacy_page(
         "Memory",
         NOTE_STYLE,
         &format!(
             "<p class=who>Memory</p><div class=row><span>{}.</span>\
 <button class='sm alt' id=open>See what I remember</button></div>",
-            escape(&text)
+            escape(&text, FieldKind::Text)
         ),
         NOTE_JS,
     )
@@ -257,7 +257,7 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
 <title>Memories</title><style>{shared}{MEM_STYLE}{CARD_STYLE}</style>\
 <div id=card><p class=who>Memory</p><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
 <script nonce={nonce}>{PAGE_JS}</script>",
-        shared = super::card::STYLE,
+        shared = super::card::LEGACY_STYLE,
     );
     (headers(&nonce, true), Html(html)).into_response()
 }
@@ -267,7 +267,7 @@ pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
 fn button(act: &str, id: &str, label: &str, class: &str) -> String {
     format!(
         "<button class={class} data-act={act} data-id=\"{}\">{label}</button>",
-        escape(id)
+        escape(id, FieldKind::Text)
     )
 }
 
@@ -276,7 +276,7 @@ fn button(act: &str, id: &str, label: &str, class: &str) -> String {
 fn who(gw: &Gateway, by: &Source) -> String {
     match (&by.agent, by.place) {
         (Some(a), _) => match gw.agents.get(a) {
-            Some(r) => escape(r.shown()),
+            Some(r) => escape(r.shown(), FieldKind::Text),
             None => "An agent that is gone".to_string(),
         },
         (None, "operator") => "The operator".to_string(),
@@ -300,7 +300,10 @@ fn said(gw: &Gateway, e: &Event, with_chat: bool) -> String {
         if e.by.name.is_empty() {
             format!(" in a {what}")
         } else {
-            format!(" in the {what} <bdi>{}</bdi>", escape(&e.by.name))
+            format!(
+                " in the {what} <bdi>{}</bdi>",
+                escape(&e.by.name, FieldKind::Text)
+            )
         }
     };
     let place = match e.by.place {
@@ -378,7 +381,7 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
                             name: String::new()
                         }
                     ),
-                    escape(&f.updated)
+                    escape(&f.updated, FieldKind::Text)
                 ),
             };
             let past = if events.is_empty() {
@@ -393,11 +396,13 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
                 )
             };
             // A fact is content an agent wrote: shown as text, never markup.
-            let text = escape(&f.fact);
+            let text = escape(&f.fact, FieldKind::Text);
+            // The editor holds the text itself, to be kept exactly.
+            let value = super::card::words::escape_value(&f.fact);
             html.push_str(&format!(
                 "<section><div class=shown><div class=req>{text}</div><p class=note>{last}</p>\
 <div class=row>{}{}{}</div></div>\
-<div class=edit hidden><textarea maxlength={} aria-label=\"The memory's text\">{text}</textarea>\
+<div class=edit hidden><textarea maxlength={} aria-label=\"The memory's text\">{value}</textarea>\
 <div class=row><button class=go data-act=edit data-id=\"{id}\">Save</button>{}</div></div>{past}</section>",
                 button("edit_open", &f.id, "Edit", "alt"),
                 if in_profile {
@@ -408,7 +413,7 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
                 button("forget", &f.id, "Forget", "danger"),
                 set.max_chars,
                 button("edit_cancel", &f.id, "Cancel", "alt"),
-                id = escape(&f.id),
+                id = escape(&f.id, FieldKind::Text),
             ));
         }
     }

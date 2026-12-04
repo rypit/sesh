@@ -84,7 +84,7 @@ pub async fn task_login_card(gw: &Gateway, owner: &str, task: &str) -> Option<St
 /// chats, `GET /frame/{grant}`: the card's shell. It holds nothing: its
 /// script asks with the secret in the frame's own address.
 pub(super) async fn schedules_card_page(Path(_grant): Path<String>) -> Response {
-    super::card::shell("Schedules and tasks", STYLE, JS)
+    super::card::legacy_shell("Schedules and tasks", STYLE, JS)
 }
 
 /// The card's own rules, after the shared ones: its control rows, the
@@ -152,6 +152,7 @@ fn shown(gw: &Gateway, agent: &str) -> String {
             .get(agent)
             .map(|a| a.shown().to_string())
             .unwrap_or_else(|| agent.to_string()),
+        FieldKind::Text,
     )
 }
 
@@ -165,7 +166,7 @@ fn whom(gw: &Gateway, owner: &str) -> String {
         .filter(|a| a.owner == owner)
         .collect();
     match theirs.as_slice() {
-        [one] => format!("<bdi>{}</bdi>", escape(one.shown())),
+        [one] => format!("<bdi>{}</bdi>", escape(one.shown(), FieldKind::Text)),
         _ => "your agent".to_string(),
     }
 }
@@ -173,7 +174,7 @@ fn whom(gw: &Gateway, owner: &str) -> String {
 fn small(act: &str, id: &str, label: &str) -> String {
     format!(
         "<button class='sm alt' data-act={act} data-id=\"{}\">{label}</button>",
-        escape(id)
+        escape(id, FieldKind::Text)
     )
 }
 
@@ -189,7 +190,7 @@ fn controls(id: &str, actions: &[(&'static str, &'static str)]) -> (String, Stri
             "login_form" => {
                 sp.push_str(&format!(
                     "<button class='sm alt' data-login data-id=\"{}\">{label}</button>",
-                    escape(id)
+                    escape(id, FieldKind::Text)
                 ));
                 continue;
             }
@@ -204,7 +205,7 @@ fn controls(id: &str, actions: &[(&'static str, &'static str)]) -> (String, Stri
         sure = format!(
             "<small>{question}</small><button class='sm sure-go' data-act={act} data-id=\"{}\">{go}</button>\
 <button class='sm alt' data-keep>Keep</button>",
-            escape(id)
+            escape(id, FieldKind::Text)
         );
     }
     let sure = if sure.is_empty() {
@@ -249,13 +250,16 @@ async fn focus_schedule(gw: &Gateway, s: &Schedule, now: u64) -> String {
         "<h1 dir=auto>{}</h1><p class=note>{} · {}</p>{ctl}\
 <details data-k=details><summary>Details</summary><div class=req dir=auto>{}</div>\
 <p>Asked of <bdi>{}</bdi>. {}</p><p class=note>Ends: {} · Posts to {}.</p>{more}</details>",
-        escape(&s.name),
-        escape(&first_upper(&s.trigger.words())),
+        escape(&s.name, FieldKind::Text),
+        escape(&first_upper(&s.trigger.words()), FieldKind::Text),
         schedule_state(gw, s),
-        escape(&s.request),
+        escape(&s.request, FieldKind::Text),
         shown(gw, &s.agent),
         last_run(gw, s).await,
-        escape(&crate::connectors::schedule::local_time(gw, s.ends_at)),
+        escape(
+            &crate::connectors::schedule::local_time(gw, s.ends_at),
+            FieldKind::Text
+        ),
         posts_to(s),
     )
 }
@@ -269,11 +273,14 @@ async fn focus_task(gw: &Gateway, t: &LongTask) -> String {
         "<h1 dir=auto>{}</h1><p class=note>{}.</p><div class=ctl>{sp}{sure}</div>\
 <details data-k=details><summary>Details</summary><div class=req dir=auto>{}</div>\
 <p class=note>Asked of <bdi>{}</bdi> · started {}</p><ol>{list}</ol></details>",
-        escape(&t.title),
+        escape(&t.title, FieldKind::Text),
         state_and_status(&task_state(gw, t), &headline),
-        escape(&t.request),
+        escape(&t.request, FieldKind::Text),
         shown(gw, &t.agent),
-        escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
+        escape(
+            &crate::connectors::schedule::local_time(gw, t.created_at),
+            FieldKind::Text
+        ),
     )
 }
 
@@ -286,7 +293,7 @@ fn schedule_row(gw: &Gateway, s: &Schedule, now: u64) -> String {
     let (sp, sure) = controls(&s.id, &row);
     format!(
         "<div class=item><div><b><bdi>{}</bdi></b><small>{}</small></div>{sp}{sure}</div>",
-        escape(&s.name),
+        escape(&s.name, FieldKind::Text),
         schedule_state(gw, s),
     )
 }
@@ -296,7 +303,7 @@ fn task_row(gw: &Gateway, t: &LongTask) -> String {
     let (sp, sure) = controls(&t.id, &task_actions(t));
     format!(
         "<div class=item><div><b><bdi>{}</bdi></b><small>{}</small></div>{sp}{sure}</div>",
-        escape(&t.title),
+        escape(&t.title, FieldKind::Text),
         task_state(gw, t),
     )
 }

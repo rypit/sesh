@@ -116,7 +116,7 @@ pub(super) async fn schedules_page(Path(_grant): Path<String>) -> Response {
 fn button(act: &str, id: &str, label: &str) -> String {
     format!(
         "<button data-act={act} data-id=\"{}\">{label}</button>",
-        escape(id)
+        escape(id, FieldKind::Text)
     )
 }
 
@@ -127,7 +127,10 @@ pub(super) fn schedule_state(gw: &Gateway, s: &Schedule) -> String {
     match (s.state, s.paused_why.as_str()) {
         (Sched::Active, _) => format!(
             "Next run: {}",
-            escape(&s.next_run_at.map(local).unwrap_or_default())
+            escape(
+                &s.next_run_at.map(local).unwrap_or_default(),
+                FieldKind::Text
+            )
         ),
         (Sched::Paused, "person") => "Paused by you".to_string(),
         (Sched::Paused, "operator") => "Paused by the operator".to_string(),
@@ -150,7 +153,10 @@ pub(super) async fn last_run(gw: &Gateway, s: &Schedule) -> String {
         None => "It hasn't run yet.".to_string(),
         Some(t) => format!(
             "Last: {} ({}).",
-            escape(&crate::connectors::schedule::local_time(gw, t.due_at)),
+            escape(
+                &crate::connectors::schedule::local_time(gw, t.due_at),
+                FieldKind::Text
+            ),
             match t.status.as_str() {
                 "done" => "a result was posted",
                 "nothing" => "nothing to report",
@@ -217,11 +223,14 @@ async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
     format!(
         "<section><h2>{}</h2><p class=note>Asked of {} · {}</p><div class=req dir=auto>{}</div>\
 <p>{state}. {last}</p><p class=note>Ends: {} · Posts to {}.</p>{buttons}</section>",
-        escape(&s.name),
-        escape(&s.agent),
-        escape(&s.trigger.words()),
-        escape(&s.request),
-        escape(&crate::connectors::schedule::local_time(gw, s.ends_at)),
+        escape(&s.name, FieldKind::Text),
+        escape(&s.agent, FieldKind::Text),
+        escape(&s.trigger.words(), FieldKind::Text),
+        escape(&s.request, FieldKind::Text),
+        escape(
+            &crate::connectors::schedule::local_time(gw, s.ends_at),
+            FieldKind::Text
+        ),
         posts_to(s),
     )
 }
@@ -240,12 +249,12 @@ pub(super) fn step_html(s: &crate::task::store::Step) -> String {
     let summary = if s.outcome == "pending" || s.summary.is_empty() {
         String::new()
     } else {
-        format!(" — {}", escape(&s.summary))
+        format!(" — {}", escape(&s.summary, FieldKind::Text))
     };
     format!(
         "<li>{}.{}: {outcome}{summary}</li>",
-        escape(&s.connector),
-        escape(&s.method)
+        escape(&s.connector, FieldKind::Text),
+        escape(&s.method, FieldKind::Text)
     )
 }
 
@@ -259,12 +268,18 @@ pub(super) fn task_state(gw: &Gateway, t: &crate::task::store::LongTask) -> Stri
         (Task::Running, _) => "Working on it now".to_string(),
         (Task::Waiting, "approval") => format!(
             "Waiting for your approval since {}. Decide on the card in the chat, or from the notification",
-            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
+            escape(
+                &local(t.waiting_since.unwrap_or(t.created_at)),
+                FieldKind::Text
+            )
         ),
         (Task::Waiting, _) => format!(
             "Waiting for a login for {} since {}. Add it below; your agent never sees it",
-            escape(&t.waiting_ref),
-            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
+            escape(&t.waiting_ref, FieldKind::Text),
+            escape(
+                &local(t.waiting_since.unwrap_or(t.created_at)),
+                FieldKind::Text
+            )
         ),
         (Task::Done, _) => "Finished".to_string(),
         (Task::Failed, _) => "Stopped: it failed".to_string(),
@@ -294,7 +309,10 @@ pub(super) async fn task_steps(gw: &Gateway, t: &crate::task::store::LongTask) -
     use crate::task::store::Of;
     let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
     let headline = crate::task::status_line(t.state, &steps);
-    (escape(&headline), steps.iter().map(step_html).collect())
+    (
+        escape(&headline, FieldKind::Text),
+        steps.iter().map(step_html).collect(),
+    )
 }
 
 /// A task's state and its status line, as one sentence's worth: the
@@ -332,9 +350,12 @@ async fn task_html(
     format!(
         "<section><h3>{}</h3><p class=note>Asked of {who} · started {}</p><div class=req dir=auto>{}</div>\
 <p>{said}.</p><ol>{list}</ol>{buttons}</section>",
-        escape(&t.title),
-        escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
-        escape(&t.request),
+        escape(&t.title, FieldKind::Text),
+        escape(
+            &crate::connectors::schedule::local_time(gw, t.created_at),
+            FieldKind::Text
+        ),
+        escape(&t.request, FieldKind::Text),
     )
 }
 
@@ -364,8 +385,11 @@ pub(super) async fn activity(
             let list: String = steps.iter().map(step_html).collect();
             html.push_str(&format!(
                 "<section><h3>{}</h3><p class=note>Scheduled run · {}</p><ol>{list}</ol></section>",
-                escape(&s.name),
-                escape(&crate::connectors::schedule::local_time(gw, run.due_at)),
+                escape(&s.name, FieldKind::Text),
+                escape(
+                    &crate::connectors::schedule::local_time(gw, run.due_at),
+                    FieldKind::Text
+                ),
             ));
         }
     }
@@ -377,7 +401,7 @@ pub(super) const ACTIVITY_NOTE: &str = "What your agents did while you were away
 
 /// The Activity section on the page.
 async fn activity_html(gw: &Gateway, owner: &str) -> String {
-    let items = activity(gw, owner, &|a| escape(a), true).await;
+    let items = activity(gw, owner, &|a| escape(a, FieldKind::Text), true).await;
     format!(
         "<h2>Activity</h2><p class=note>{ACTIVITY_NOTE}</p>{}",
         if items.is_empty() {
@@ -399,8 +423,8 @@ A schedule you let notify during quiet hours still rings.</p>\
 <p><label>At most <input type=number id=daily_max min=0 max=1000 value={}> result notifications a day</label></p>\
 <p><label><input type=checkbox id=results_on{}> Notify me when a result is posted</label></p>\
 <p class=note>Requests for your approval always notify you.</p><button id=save>Save</button>",
-        escape(&set.quiet_from),
-        escape(&set.quiet_to),
+        escape(&set.quiet_from, FieldKind::Text),
+        escape(&set.quiet_to, FieldKind::Text),
         set.daily_max,
         if set.results_on { " checked" } else { "" },
     )

@@ -101,7 +101,7 @@ fn html(body: String) -> Response {
 
 /// The view's page: a card, with the shared card style (specs/034).
 fn view_html() -> String {
-    VIEW_HTML.replace("/*card*/", crate::pages::card::STYLE)
+    VIEW_HTML.replace("/*card*/", crate::pages::card::LEGACY_STYLE)
 }
 
 /// The window the view opens: not a card, but with the cards' buttons.
@@ -367,8 +367,8 @@ mod tests {
     #[test]
     fn the_view_is_a_card_like_the_others() {
         let page = view_html();
-        assert!(page.contains(crate::pages::card::STYLE));
-        assert_eq!(page.matches(crate::pages::card::FRAME).count(), 1);
+        assert!(page.contains(crate::pages::card::LEGACY_STYLE));
+        assert_eq!(page.matches(crate::pages::card::LEGACY_FRAME).count(), 1);
         assert!(!page.contains("/*card*/"), "the marker is replaced");
         assert!(page.contains("<div id=\"card\">") && page.contains("<h1 id=\"head\">"));
         assert!(

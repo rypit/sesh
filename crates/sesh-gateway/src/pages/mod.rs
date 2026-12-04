@@ -15,7 +15,9 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use card::words::escape;
 use serde_json::{Value, json};
+use sesh_core::FieldKind;
 use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -339,14 +341,6 @@ async fn admin_version(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Re
         .into_response()
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 async fn audit(
     gw: &Gateway,
     agent: &str,
@@ -406,7 +400,7 @@ fn page(title: &str, body: &str) -> Html<String> {
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:640px}}pre{{white-space:pre-wrap;background:#f0efec;padding:12px;border-radius:8px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}pre{{background:#222}}}}</style>\
 <h1>{t}</h1>{body}<p id=result></p>{PAGE_JS}",
-        t = escape(title)
+        t = escape(title, FieldKind::Text)
     ))
 }
 
@@ -453,7 +447,7 @@ fn strict_page(title: &str, body: &str) -> Response {
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}{buttons}</style>\
 {body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
-        t = escape(title),
+        t = escape(title, FieldKind::Text),
         css = crate::approvals::render::CSS,
         buttons = crate::approvals::render::PAGE_BUTTONS,
     );
@@ -1154,7 +1148,7 @@ mod tests {
                 "{path}: {csp}"
             );
             let page = r.text().await.unwrap();
-            assert!(page.contains(card::STYLE), "{path}: {page}");
+            assert!(page.contains(card::LEGACY_STYLE), "{path}: {page}");
             assert!(
                 page.contains("<title>Schedules and tasks</title>"),
                 "{page}"
@@ -1678,7 +1672,7 @@ mod tests {
         );
         // specs/031 FR-009, specs/034 FR-012: the note is a card, and
         // its button puts the memory card in its place. No link.
-        assert!(html.contains(card::STYLE), "{html}");
+        assert!(html.contains(card::LEGACY_STYLE), "{html}");
         assert!(html.contains("<p class=who>Memory</p>"), "{html}");
         assert!(
             html.contains("<button class='sm alt' id=open>See what I remember</button>")
@@ -2393,8 +2387,48 @@ mod tests {
         );
     }
 
+    /// Cards not yet on the model (specs/035 Phase 7), by prefix, with the
+    /// task that moves each: their shells still carry the old style, and
+    /// their `/state` isn't yet drawn with hostile text here. Each task
+    /// removes its rows.
+    const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
+        ("/logins-card/", "T030"),
+        ("/google-card/", "T031"),
+        ("/note/", "T032"),
+        ("/credential-card/", "T033"),
+        ("/task-login/", "T033"),
+        ("/schedules-card/", "T034"),
+        ("/frame/", "T034"),
+        ("/memory-card/", "T035"),
+        ("/card/", "T036"),
+        ("/live/", "T037"),
+    ];
+
+    /// What a card on the model shows when the person's data holds
+    /// `text` in every outside place it has: each card's arm seeds its
+    /// store with `text` as the owner's, makes a grant and returns the
+    /// `html` of its `/state`. A card adds its arm as it moves onto the
+    /// model (specs/035 Phase 7).
+    async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
+        let _ = (gw, url, text);
+        panic!("{prefix} is on the model, but its /state isn't drawn with hostile text here")
+    }
+
+    /// specs/035 FR-022: a card drawn with hostile outside text holds no
+    /// link, script, event or style attribute, no tag or attribute the
+    /// renderer doesn't write, no unescaped markup from the text and no
+    /// unmarked hidden character.
+    fn a_safe_card(what: &str, text: &str, html: &str) {
+        card::render::check(html).unwrap_or_else(|e| panic!("{what}: {e}\n{text:?}\n{html}"));
+        if text.contains('<') {
+            assert!(!html.contains(text), "{what}: {text} drawn as markup");
+        }
+    }
+
     /// specs/034 FR-003, US4: every page a frame in the chat may show is
     /// a card: the one frame rule and the shared base, and no link.
+    /// specs/035 FR-022: and every card's `/state`, drawn with hostile
+    /// outside text, is safe.
     #[tokio::test]
     async fn every_frame_in_the_chat_is_a_card() {
         // Each kind of framed page, by its prefix, with an address of it.
@@ -2416,9 +2450,22 @@ mod tests {
                 "{p} is a framed page this test doesn't check"
             );
         }
+        // An exception is a framed prefix, listed once.
+        for (i, (p, _)) in NOT_YET_ON_THE_MODEL.iter().enumerate() {
+            assert!(frames.iter().any(|(q, _)| q == p), "{p} isn't framed");
+            assert!(
+                !NOT_YET_ON_THE_MODEL[i + 1..].iter().any(|(q, _)| q == p),
+                "{p} twice"
+            );
+        }
+        // The check itself catches what it must, on every hostile card.
+        let texts = card::fixtures::hostile_texts();
+        for (f, text) in card::fixtures::hostile().iter().zip(&texts) {
+            a_safe_card("a hostile fixture", text, &card::render::card(&f.content));
+        }
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        let url = serve(gw).await;
-        for (_, path) in frames {
+        let url = serve(gw.clone()).await;
+        for (prefix, path) in frames {
             assert!(framed_page(path.split('?').next().unwrap()), "{path}");
             let html = reqwest::get(format!("{url}{path}"))
                 .await
@@ -2426,15 +2473,34 @@ mod tests {
                 .text()
                 .await
                 .unwrap();
-            assert!(
-                html.contains(card::STYLE),
-                "{path}: the shared base\n{html}"
-            );
-            assert_eq!(
-                html.matches(card::FRAME).count(),
-                1,
-                "{path}: the frame rule, once"
-            );
+            if NOT_YET_ON_THE_MODEL.iter().any(|(p, _)| *p == prefix) {
+                assert!(
+                    html.contains(card::LEGACY_STYLE),
+                    "{path}: the shared base\n{html}"
+                );
+                assert_eq!(
+                    html.matches(card::LEGACY_FRAME).count(),
+                    1,
+                    "{path}: the frame rule, once"
+                );
+            } else {
+                // contracts/card-page.md: the shared style, the colour
+                // scheme, and no script but the nonce'd card script.
+                assert!(html.contains(card::STYLE), "{path}: the style\n{html}");
+                assert!(
+                    html.contains("<meta name=color-scheme content=\"light dark\">"),
+                    "{path}"
+                );
+                assert_eq!(html.matches("<script").count(), 1, "{path}: one script");
+                assert!(
+                    html.contains(&format!(">{}</script>", card::CARD_JS)),
+                    "{path}: the card script"
+                );
+                for text in &texts {
+                    let state = hostile_state(&gw, &url, prefix, text).await;
+                    a_safe_card(path, text, &state);
+                }
+            }
             assert!(
                 !html.to_ascii_lowercase().contains("<a "),
                 "{path}: a link\n{html}"

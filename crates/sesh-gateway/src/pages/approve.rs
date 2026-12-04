@@ -48,7 +48,7 @@ pub(super) fn approval_body(r: &approvals::Request, name: Option<&str>, now: u64
     let (question, yes, no) = render::words(&r.connector, &r.method);
     // The chat names the agent above the card; the details name it too.
     let mut b = format!("<p class=who>Approval Required</p><h1 class=ask>{question}</h1>");
-    let asked = escape(&heading(r, name));
+    let asked = escape(&heading(r, name), FieldKind::Text);
     let shown = r.fields.as_ref().map(fields::from_json);
     if shown.is_none() {
         // Nothing to summarise: the request as it was stored.
@@ -98,13 +98,13 @@ pub(super) fn approval_body(r: &approvals::Request, name: Option<&str>, now: u64
         "pending" | "expired" => b.push_str("<p>This request expired; nothing was done.</p>"),
         "denied" => b.push_str(&format!(
             "<p>Denied ({}); nothing was done.</p>",
-            escape(r.reason.as_deref().unwrap_or("denied by the person"))
+            escape(r.reason.as_deref().unwrap_or("denied by the person"), FieldKind::Text)
         )),
         "running" => b.push_str("<p>Approved, and running now.</p>"),
         "done" => {
             b.push_str(&format!(
                 "<p><b>{}</b></p>",
-                escape(r.outcome_text.as_deref().unwrap_or("Done."))
+                escape(r.outcome_text.as_deref().unwrap_or("Done."), FieldKind::Text)
             ));
             b.push_str(if r.delivered_at.is_some() {
                 "<p class=note>The agent has been told.</p>"
@@ -112,7 +112,7 @@ pub(super) fn approval_body(r: &approvals::Request, name: Option<&str>, now: u64
                 "<p class=note>The agent hasn't collected the outcome yet.</p>"
             });
         }
-        other => b.push_str(&format!("<p>State: {}</p>", escape(other))),
+        other => b.push_str(&format!("<p>State: {}</p>", escape(other, FieldKind::Text))),
     }
     // specs/032 FR-006: the whole call, one tap away. Nothing has
     // happened while it waits, so it is told in the future.
@@ -159,8 +159,8 @@ pub(super) fn standing_html(r: &approvals::Request, name: Option<&str>) -> Strin
     };
     let mut h = format!(
         "<fieldset id=standing data-narrow=\"{}\" data-wide=\"{}\">",
-        escape(&ascii_json(&json!(o.narrow))),
-        escape(&ascii_json(&json!(o.wide))),
+        escape(&ascii_json(&json!(o.narrow)), FieldKind::Text),
+        escape(&ascii_json(&json!(o.wide)), FieldKind::Text),
     );
     for f in row.scope {
         // Shown as the field boxes are: hidden characters marked.
@@ -175,13 +175,13 @@ pub(super) fn standing_html(r: &approvals::Request, name: Option<&str>) -> Strin
                 "none".to_string()
             } else {
                 v.iter()
-                    .map(|x| crate::approvals::render::text_html(x, kind))
+                    .map(|x| super::card::words::escape(x, kind))
                     .collect::<Vec<_>>()
                     .join(", ")
             }
         };
         let (n, w) = (&o.narrow[f.name], &o.wide[f.name]);
-        let label = escape(f.name);
+        let label = escape(f.name, FieldKind::Text);
         if n == w {
             h.push_str(&format!("<p>{label}: <b>{}</b></p>", list(n)));
         } else {
@@ -199,7 +199,7 @@ pub(super) fn standing_html(r: &approvals::Request, name: Option<&str>) -> Strin
 <p>Until: <label><input type=radio name=expires value=never checked> I revoke it</label> \
 <label><input type=radio name=expires value=30d> 30 days</label></p>\
 <button class='sm alt' data-decision=always_allow>Always allow</button><button class='sm alt' data-decision=always_deny>Always deny</button></fieldset>",
-        escape(&approvals::asker(name, &r.agent))
+        escape(&approvals::asker(name, &r.agent), FieldKind::Text)
     ));
     h
 }
@@ -545,13 +545,13 @@ pub(super) async fn form_page(State(gw): State<Arc<Gateway>>, Path(id): Path<Str
                 format!("<p><label>{label}<br><input id={id} type={kind} autocomplete={auto} style='width:100%;font-size:16px;padding:8px'></label></p>")
             };
             page(
-                &format!("Login for {}", escape(&site)),
+                &format!("Login for {}", escape(&site, FieldKind::Text)),
                 &format!(
                     "<p>Your login for <b>{}</b> ({}). It goes straight to sesh's secret store; the agent can use it only on {} and never sees it.</p>{}{}{}\
 <p><button onclick='send({{value: JSON.stringify({{username: document.getElementById(\"u\").value, password: document.getElementById(\"p\").value, totp: document.getElementById(\"t\").value}})}})'>Save</button></p>",
-                    escape(&site),
-                    escape(&owner),
-                    escape(&site),
+                    escape(&site, FieldKind::Text),
+                    escape(&owner, FieldKind::Text),
+                    escape(&site, FieldKind::Text),
                     field("u", "User name or email", "text", "off"),
                     field("p", "Password", "password", "off"),
                     field("t", "Authenticator key (optional, the code shown when setting up two-factor sign-in)", "password", "off"),
@@ -565,8 +565,8 @@ pub(super) async fn form_page(State(gw): State<Arc<Gateway>>, Path(id): Path<Str
                 "<p>Paste the value of <b>{}</b> for <b>{}</b>. It goes straight to sesh's secret store; no agent will see it.</p>\
 <input id=v type=password autocomplete=off style='width:100%;font-size:16px;padding:8px'><p>\
 <button onclick='send({{value: document.getElementById(\"v\").value}})'>Save</button></p>",
-                escape(&f.name),
-                escape(&f.connector)
+                escape(&f.name, FieldKind::Text),
+                escape(&f.connector, FieldKind::Text)
             ),
         )
         .into_response(),
@@ -716,7 +716,7 @@ pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
 <title>Approval</title><style>{shared}{css}\
 .note{{font-size:12px;margin:12px 0}}#standing button{{margin:4px 8px 4px 0}}#result{{margin:14px 0}}</style>\
 <div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
-        shared = super::card::STYLE,
+        shared = super::card::LEGACY_STYLE,
         css = crate::approvals::render::CSS,
     );
     let csp = format!(

@@ -116,7 +116,7 @@ code{display:block;font:13px ui-monospace,monospace;background:#8882;border-radi
 
 /// A credential card: the shared shell with the fields' rules.
 fn shell(title: &str, script: &str) -> Response {
-    super::card::shell(title, FORM_STYLE, script)
+    super::card::legacy_shell(title, FORM_STYLE, script)
 }
 
 /// `GET /credential-card/{id}`: a login card.
@@ -178,7 +178,7 @@ async fn form_of(gw: &Gateway, id: &str, b: &Value) -> Result<(Form, String), Re
 /// The card's words: the gateway's own, with the site's host name as
 /// text, set apart. Nothing an agent wrote is here, and no stored value.
 fn body(f: &Form, site: &str, now: u64, how: How) -> String {
-    let site = format!("<bdi>{}</bdi>", escape(site));
+    let site = format!("<bdi>{}</bdi>", escape(site, FieldKind::Text));
     if how.forgotten {
         return format!(
             "<p class=who>Login forgotten</p><h1>sesh no longer has a login for {site}</h1>\
