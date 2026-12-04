@@ -59,6 +59,9 @@ pub struct RunRequest {
     pub so_far: String,
     /// News since the agent last heard, in the core's words.
     pub notices: Vec<Words>,
+    /// What the features' before-a-turn hooks returned, under the core's
+    /// untrusted header; empty if nothing.
+    pub context: String,
 }
 
 /// The agent's reply: its own words, posted after the core's status line.
@@ -254,6 +257,11 @@ impl Scheduler {
         let Ok(run) = k
             .in_tx(&owner, |rows| {
                 Box::pin(async move {
+                    // Nothing beside a run of the same agent.
+                    super::lock_agent(&rows, &a).await?;
+                    if allowed && super::busy(&rows, &a).await? {
+                        return Ok(None);
+                    }
                     let id = insert(
                         &rows,
                         &NewRun {
@@ -297,9 +305,14 @@ impl Scheduler {
         let k = &self.kernel;
         let now = k.now();
         let id = run.id;
+        let agent = run.agent.0.clone();
         let moved = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
+                    super::lock_agent(&rows, &agent).await?;
+                    if super::busy(&rows, &agent).await? {
+                        return Ok(0);
+                    }
                     rows.execute(
                         "UPDATE runs SET state = 'running', started_at = $2 WHERE id = $1 AND state = 'queued'",
                         &[&id.0, &now],
@@ -439,9 +452,16 @@ impl Scheduler {
             request,
             so_far,
             notices: k.notices(&run.owner, &run.agent).await,
+            context: k
+                .before_turn(&run.owner, run.id, "")
+                .await
+                .unwrap_or_default(),
         };
         let limit = Duration::from_secs(k.settings.run_secs);
-        let (end, why, text) = match tokio::time::timeout(limit, self.runtime.run(&req)).await {
+        let ran = tokio::time::timeout(limit, self.runtime.run(&req)).await;
+        // After the turn, before it ends: the features' hooks.
+        k.after_turn(&run.owner, run.id).await;
+        let (end, why, text) = match ran {
             Err(_) => (End::Limit, None, String::new()),
             Ok(Err(RuntimeFailed)) => (End::Failed, Some(Why::Runtime), String::new()),
             Ok(Ok(reply)) => {

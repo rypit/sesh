@@ -298,7 +298,7 @@ use super::runs::Run;
 use crate::core::cards::model::words::Slot;
 
 /// What became of one delivery.
-enum Added {
+pub(in crate::core) enum Added {
     New,
     Already,
     Full,
@@ -321,6 +321,7 @@ impl Kernel {
         } else {
             words::SHOWN_WITH_RESULT
         };
+        let mut opened: Vec<super::cx::SessionRef> = vec![];
         for e in std::mem::take(&mut o.effects) {
             let (kind, key, limited) = match &e {
                 Effect::Show(c) => {
@@ -370,12 +371,20 @@ impl Kernel {
                 .await
                 .unwrap_or(Added::Gone);
             o.told.push(match (added, &e) {
+                // An ask's card went on the run when it was made.
+                (Added::Already, Effect::Ask(_)) => {
+                    o.effects.push(e);
+                    continue;
+                }
                 (Added::Gone, _) => words::DROPPED,
                 (Added::Already, _) => words::ALREADY_SHOWN,
                 (Added::Full, _) => words::TOO_MANY,
                 (Added::New, Effect::Attach(_)) if run.is_chat() => words::ATTACHED,
                 (Added::New, Effect::Attach(_)) => words::ATTACHED_WITH_RESULT,
-                (Added::New, Effect::OpenSession(_)) => words::SESSION,
+                (Added::New, Effect::OpenSession(s)) => {
+                    opened.push(s.clone());
+                    words::SESSION
+                }
                 (Added::New, Effect::NeedCredential(h)) => {
                     Words::fill(words::ASKED_LOGIN, vec![Slot::Host(h.clone())])
                 }
@@ -388,11 +397,14 @@ impl Kernel {
             });
             o.effects.push(e);
         }
+        for s in opened {
+            self.session_started(run, feature, s).await;
+        }
     }
 
     /// Adds `d` to the run's deliveries: once, and an informing one only
     /// within the per-reply limit; nothing once the run has ended.
-    async fn add_delivery(
+    pub(in crate::core) async fn add_delivery(
         &self,
         run: &Run,
         d: &Delivery,
@@ -428,6 +440,7 @@ impl Kernel {
         )
         .await?;
         tx.commit().await?;
+        self.delivered.notify_waiters();
         Ok(Added::New)
     }
 

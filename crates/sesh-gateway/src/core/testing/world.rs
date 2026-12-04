@@ -7,6 +7,9 @@
 //! - `a2` is ana's, granted nothing.
 //! - `b1` is ben's, granted every feature.
 //!
+//! Each agent has a runtime; each person's Open WebUI account is
+//! `webui-<name>`.
+//!
 //! Each agent has chat runs in progress numbered 1 to 9 ([`World::agent`]
 //! names one): `a1`'s are runs 1 to 9, `a2`'s 101 to 109, `b1`'s 201 to
 //! 209. Runs the core starts are numbered from 1000.
@@ -108,7 +111,7 @@ fn agent(name: &str, owner: &str, features: &[&str]) -> Agent {
         name: name.into(),
         token_sha256: token_hash(&format!("tok-{name}")),
         connectors: features.iter().map(|s| s.to_string()).collect(),
-        runtime: None,
+        runtime: Some("agents-sdk".into()),
         owner: owner.into(),
         display_name: (name == "a1").then(|| "Robin".to_string()),
         persona: None,
@@ -120,7 +123,7 @@ fn user(name: &str) -> User {
         name: name.into(),
         topic: format!("topic-{name}"),
         email: None,
-        webui_id: None,
+        webui_id: Some(format!("webui-{name}")),
         home: None,
         language: None,
         units: None,
@@ -228,6 +231,12 @@ impl World {
         self.kernel
             .agent(&format!("tok-{name}"), run)
             .expect("a known agent")
+    }
+
+    /// Agent `name` as the agents file has it.
+    pub fn dir_agent(&self, name: &str) -> sesh_core::Agent {
+        use crate::core::directory::Directory;
+        self.dir.agent(name).expect("a known agent")
     }
 
     /// The operator, for `owner`.

@@ -263,6 +263,28 @@ pub(in crate::core) async fn busy(rows: &Rows<'_>, agent: &str) -> Result<bool, 
         .is_some())
 }
 
+/// Holds `agent`'s runs for this transaction: whoever starts a run for it
+/// takes this first, then checks what is in progress.
+pub(in crate::core) async fn lock_agent(rows: &Rows<'_>, agent: &str) -> Result<(), Error> {
+    rows.execute(
+        "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)",
+        &[&agent],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Whether `agent` has a background run in progress.
+pub(in crate::core) async fn busy_background(rows: &Rows<'_>, agent: &str) -> Result<bool, Error> {
+    Ok(rows
+        .query_opt(
+            "SELECT 1 FROM runs WHERE agent = $1 AND state = 'running' AND started_by <> 'chat' LIMIT 1",
+            &[&agent],
+        )
+        .await?
+        .is_some())
+}
+
 /// Ends a run in progress (or queued): a compare-and-set, so a run that
 /// was cancelled meanwhile keeps its end. True if it moved.
 pub(in crate::core) async fn end(
@@ -458,6 +480,9 @@ use super::data::Scope;
 use super::declare::Words;
 use super::kernel::{Kernel, Refused};
 
+/// Why a chat's run can't start yet: the agent is doing a background run.
+pub const BUSY: &str = "the agent is busy with a background run";
+
 /// A run just started, and what the agent is to be told first.
 #[derive(Debug)]
 pub struct Started {
@@ -494,6 +519,12 @@ impl Kernel {
         let run = self
             .in_tx(&owner, |rows| {
                 Box::pin(async move {
+                    // One run of an agent at a time: a chat waits for a
+                    // background run to end (the relay asks again).
+                    lock_agent(&rows, &ag).await?;
+                    if busy_background(&rows, &ag).await? {
+                        return Ok(None);
+                    }
                     insert(
                         &rows,
                         &NewRun {
@@ -511,12 +542,17 @@ impl Kernel {
                         },
                     )
                     .await
+                    .map(Some)
                 })
             })
             .await
             .map_err(|_| Refused {
                 status: 503,
                 message: "the database is unavailable; nothing was done".into(),
+            })?
+            .ok_or_else(|| Refused {
+                status: 409,
+                message: BUSY.into(),
             })?;
         let notices = self.notices(&owner, agent).await;
         Ok(Started {
@@ -584,6 +620,32 @@ impl Kernel {
             })
             .await?;
         Ok(moved)
+    }
+
+    /// The run `agent` has in progress, which its calls belong to: the
+    /// core keeps an agent to one run at a time (a chat's run waits for a
+    /// background run to end, the scheduler starts none beside any run,
+    /// and the relay forwards one chat of an agent at a time), so this is
+    /// the one. The newest, should there be more.
+    pub async fn run_in_progress(&self, agent: &AgentId) -> Option<Run> {
+        let a = self.directory.agent(&agent.0)?;
+        let owner = Owner(a.owner);
+        let id = agent.0.clone();
+        self.in_tx(&owner, |rows| {
+            Box::pin(async move {
+                rows.opt(
+                    &format!(
+                        "SELECT {RUN_COLS} FROM runs WHERE agent = $1 AND state = 'running' \
+                         ORDER BY id DESC LIMIT 1"
+                    ),
+                    &[&id],
+                )
+                .await
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// One of `owner`'s runs.

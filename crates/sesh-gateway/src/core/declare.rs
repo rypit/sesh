@@ -2,8 +2,6 @@
 //! d25): one `static Feature` per feature, plain data. Everything the
 //! core does for a feature it learns from here; no other table lists
 //! features.
-//!
-//! [`Hooks`] holds only housekeeping until the relay's hooks (T012).
 
 use super::cx::{Cx, Outcome, Refusal};
 use super::policy::ScopeField;
@@ -281,16 +279,128 @@ pub enum Searches {
     Every,
 }
 
-/// The hooks a feature attaches to (contract §12). Only housekeeping so
-/// far; the turn and call hooks come with the relay (T012).
+/// The hooks a feature attaches to (contract §12; ADR 0043 d6): a closed
+/// list, each with a fixed contract the core enforces. The core calls
+/// each with a `Cx` of the hooking feature as `Actor::Core`, in a
+/// transaction bound to the run's owner, and only for an agent granted
+/// the feature.
+///
+/// - **before a turn**: bounded text, which the core cuts to the hook's
+///   bound and to a total, and puts under the core's untrusted header
+///   ([`sesh_core::CONTEXT_HEADER`]) for the runtime;
+/// - **before a call**: [`Carry::On`] or [`Carry::AlreadyDone`], never
+///   changed arguments (it is not given them: their digest only);
+/// - **after a call**, **session start**, **after a turn**: effects
+///   only, and only informing ones of its own feature (a card, a note, a
+///   file, a notification); anything else is dropped;
+/// - **housekeeping**, on a timer.
 #[derive(Clone, Copy, Default)]
 pub struct Hooks {
+    pub before_turn: Option<BeforeTurn>,
+    pub before_call: Option<BeforeCallFn>,
+    pub after_call: Option<AfterCallFn>,
+    pub session_start: Option<SessionStartFn>,
+    pub after_turn: Option<AfterTurnFn>,
     pub housekeeping: Option<Housekeeping>,
 }
 
 impl Hooks {
-    pub const NONE: Hooks = Hooks { housekeeping: None };
+    pub const NONE: Hooks = Hooks {
+        before_turn: None,
+        before_call: None,
+        after_call: None,
+        session_start: None,
+        after_turn: None,
+        housekeeping: None,
+    };
 }
+
+/// What kind of run a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnKind {
+    /// The person is in the chat.
+    Chat,
+    /// A schedule's, a goal's or an answer's run: nobody is there.
+    Background,
+}
+
+/// What a before-a-turn hook is told: the run, its kind, and the
+/// person's latest message (bounded; empty for a background run). The
+/// message is the person's content: a hook may search with it, never act
+/// on it.
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub message: String,
+}
+
+/// Before a turn: text for the runtime, at most `max_chars` of it (the
+/// core never gives a hook more than [`crate::core::hooks::TURN_MAX`]).
+#[derive(Clone, Copy)]
+pub struct BeforeTurn {
+    pub max_chars: usize,
+    pub run: BeforeTurnFn,
+}
+
+/// `async fn(&mut Cx, Turn) -> Result<Option<String>, Refusal>`.
+pub type BeforeTurnFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Turn) -> BoxFuture<'a, Result<Option<String>, Refusal>>;
+
+/// One agent's call, as a call hook is told it: which action, whether a
+/// change, and a change's digest. Never its arguments.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub feature: &'static str,
+    pub action: &'static str,
+    pub change: bool,
+    pub digest: Option<String>,
+}
+
+/// What a before-a-call hook may answer: nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    On,
+    /// The call is answered as already done and not run.
+    AlreadyDone,
+}
+
+/// `async fn(&mut Cx, Call) -> Result<Carry, Refusal>`.
+pub type BeforeCallFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Call) -> BoxFuture<'a, Result<Carry, Refusal>>;
+
+/// `async fn(&mut Cx, Call, outcome) -> Result<Vec<Effect>, Refusal>`:
+/// after an agent's call, with its run's outcome word (`done`,
+/// `refused`, `failed`, `asked`, `repeated`).
+pub type AfterCallFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    Call,
+    &'static str,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
+
+/// `async fn(&mut Cx, SessionRef) -> Result<Vec<Effect>, Refusal>`: a
+/// session of this feature was first delivered to a run.
+pub type SessionStartFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    super::cx::SessionRef,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
+
+/// What an after-a-turn hook is told: the run, its kind, and this
+/// feature's own entries of the run's record (action and outcome).
+#[derive(Clone, Debug)]
+pub struct TurnEnded {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub mine: Vec<(String, String)>,
+}
+
+/// `async fn(&mut Cx, TurnEnded) -> Result<Vec<Effect>, Refusal>`.
+pub type AfterTurnFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    TurnEnded,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
 
 /// A feature's housekeeping: called on a timer, once per owner, as
 /// `Actor::Core` in a transaction bound to that owner.
@@ -467,7 +577,9 @@ mod tests {
                 "card_grants",
                 "file_refs",
                 "index_items",
-                "index_passages"
+                "index_passages",
+                "main_chats",
+                "notify_prefs"
             ])
         );
     }

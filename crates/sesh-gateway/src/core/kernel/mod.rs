@@ -40,7 +40,7 @@ use super::asks::{self, Ask};
 use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
 use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
 use super::data::{self, Pool, Scope};
-use super::declare::{Action, Ask as AskRule, Change, Does, Feature, ToolIn};
+use super::declare::{Action, Ask as AskRule, Call, Carry, Change, Does, Feature, ToolIn};
 use super::directory::Directory;
 use super::effects::{Notifier, Sessions};
 use super::input;
@@ -94,6 +94,10 @@ pub struct Settings {
     pub ref_ttl_secs: i64,
     /// How long a credential card's one-time form lasts.
     pub login_card_secs: i64,
+    /// The people's listener as the person's browser reaches it (the
+    /// approvals base URL): where a card's address and a notification's
+    /// link point. Empty: nothing is addressed.
+    pub cards_base: String,
 }
 
 impl Default for Settings {
@@ -114,6 +118,7 @@ impl Default for Settings {
             search: sesh_core::SearchSettings::default(),
             ref_ttl_secs: 3600,
             login_card_secs: 900,
+            cards_base: String::new(),
         }
     }
 }
@@ -159,6 +164,12 @@ impl Secret {
     pub fn expose(&self) -> &str {
         &self.0
     }
+}
+
+/// A secret a test makes.
+#[cfg(test)]
+pub(crate) fn tests_secret(s: &str) -> Secret {
+    Secret(s.to_string())
 }
 
 impl std::fmt::Debug for Secret {
@@ -291,6 +302,8 @@ pub struct Kernel {
     decided: Notify,
     /// Woken when an action added deferred work.
     pub(in crate::core) deferred_added: Notify,
+    /// Woken when a run gains a delivery: the relay sends its cards.
+    pub(in crate::core) delivered: Notify,
     /// Sessions given back, for the agents' next notices.
     pub(in crate::core) sessions: Sessions,
     /// The outside services the core reaches.
@@ -312,6 +325,18 @@ pub(in crate::core) struct Rec {
 }
 
 impl Rec {
+    /// This call, as a call hook is told it.
+    fn call(&self) -> Call {
+        Call {
+            run: self.run.id,
+            kind: self.run.turn_kind(),
+            feature: self.feature,
+            action: self.action,
+            change: self.change,
+            digest: self.digest.clone(),
+        }
+    }
+
     /// The entry for this call with `outcome`; a summary only outside a
     /// chat's run.
     fn entry(
@@ -442,6 +467,7 @@ impl Kernel {
             clock,
             decided: Notify::new(),
             deferred_added: Notify::new(),
+            delivered: Notify::new(),
             sessions: Sessions::default(),
             seams: Seams::default(),
         }
@@ -503,6 +529,12 @@ impl Kernel {
         Authorised(Actor::Person { owner, via })
     }
 
+    /// An actor the core has checked by other means (an execution's
+    /// capability).
+    pub(in crate::core) fn authorised(actor: Actor) -> Authorised {
+        Authorised(actor)
+    }
+
     /// The core, for one owner.
     #[cfg_attr(not(test), allow(dead_code))] // hooks and deferred work, from phase 3
     pub(in crate::core) fn core(owner: Owner) -> Authorised {
@@ -531,6 +563,17 @@ impl Kernel {
             .await;
         let r = self.finish(r, entry).await;
         let Some(mut rec) = rec else { return r };
+        // After a call: each granted feature's hook, with the outcome's
+        // word; its informing effects go to the run.
+        let call = rec.call();
+        let word = match &r {
+            Ok(o) if o.effects.iter().any(|e| matches!(e, Effect::Ask(_))) => "asked",
+            Ok(o) if o.result.get("already_done") == Some(&Value::Bool(true)) => "repeated",
+            Ok(_) => "done",
+            Err(e) if e.status == 502 || e.status == 500 => "failed",
+            Err(_) => "refused",
+        };
+        self.after_call(&rec.run, &call, word).await;
         match r {
             Ok(mut o) => {
                 self.deliver(&rec.run, rec.feature, &mut o).await;
@@ -613,6 +656,21 @@ impl Kernel {
                     format!("{}.{} works only in a chat with your owner", f.id, a.id),
                     "only in a chat's run",
                 ));
+            }
+            // Before a call: a hook may say it is already done, and
+            // nothing else.
+            if self.before_call(&r.run, &r.call()).await == Carry::AlreadyDone {
+                let mut row = entry.clone();
+                row.outcome = Logged::Allowed;
+                row.reason = Some("already done, a before-a-call hook said; not run".into());
+                if self.audit.write(&row).await.is_err() {
+                    return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+                }
+                let _ = self.write_rec(r, "repeated", false, None).await;
+                return Ok(Outcome::result(json!({
+                    "already_done": true,
+                    "note": format!("{}.{} was already done; it was not done again.", f.id, a.id),
+                })));
             }
             if let Some(o) = self.repeated(f, a, r, entry).await? {
                 return Ok(o);
@@ -985,6 +1043,14 @@ impl Kernel {
                 .await;
             r.ask = None;
             r.written = true;
+            // The ask's card goes on the run now, not after the hold: in a
+            // chat the person sees it while the call waits.
+            let d = super::effects::Delivery {
+                kind: super::effects::DeliveryKind::Ask,
+                feature: f.id.to_string(),
+                key: id.clone(),
+            };
+            let _ = self.add_delivery(&r.run, &d, false).await;
         }
         self.hold(owner, &name, &id, false, entry).await
     }
