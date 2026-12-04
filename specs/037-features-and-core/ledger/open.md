@@ -567,3 +567,26 @@ says where it came from.
     that runs as owner `sesh` needs it to be.
 
 Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
+
+## Decided while porting memory (T017, T018)
+
+- **31**: no trigger. An action removes a fact's index item through
+  `cx.index` in its own transaction; `mirror_all` and the backfill job
+  are gone, and `sesh memory reindex <owner>` (`Index::held`) brings the
+  index in step when asked (L-IDX-015).
+- **33**: one `[memory]` block, profile first, then recall beyond it;
+  the core's cut drops recall first.
+- **38**: `Surfaces` is the mark: `mark`, `unmark`, `edit`, `list`,
+  `forget_all` and `reindex` are commands (and buttons), never tools;
+  memory's test holds it.
+- **40**: an operator's change tells the agent nothing and the person
+  nothing; memory's history records it as the operator's.
+- **41**: not built yet. The core serves no full page and no command
+  issues a card's grant; `sesh memory link` is gone until the schedule
+  feature (T024) needs the same (L-OPS-007 waits).
+- **16**: by construction: a card's change is audited as the action it
+  runs (`memory.forget`, actor `person`); `memory.page.*` is gone.
+- **66**: a feature declares its settings (`Feature::settings`: numbers
+  with defaults and bounds); the core checks the operator's section and
+  `cx.settings` reads it.
+

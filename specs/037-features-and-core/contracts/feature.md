@@ -1,0 +1,109 @@
+# Guide: adding a feature
+
+specs/037, ADR 0043. What a feature author writes, in order, with
+memory (`crates/sesh-gateway/src/features/memory/`) as the worked
+example. The core's side is `core.md`; a feature writes no route, no
+audit row, no grant, no migration and no list entry but one.
+
+## 1. A folder, and one line
+
+`features/<id>/mod.rs` holds one `pub static <ID>: Feature`, and
+`features/mod.rs` gets `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`.
+That is the only list that names it. The id is what it does (`memory`,
+`news`), never the service behind it, and never `core`.
+
+| File | Holds | Memory's |
+| --- | --- | --- |
+| `mod.rs` | the declaration, its settings' reader | 384 lines |
+| `actions.rs` | one handler per action, the hooks | 480 |
+| `store.rs` | its SQL, through `cx.rows` | 301 |
+| `cards.rs` | each card's drawing and fixtures | 374 |
+| `schema.sql` | its tables, fresh | 34 |
+| `client.rs` | its seam to an outside service, if any | none |
+| `tests.rs` | its feature tier | 934 |
+
+## 2. The schema
+
+Numbered steps of SQL (`SchemaStep`), the owner-scoped tables and
+exactly the rights the gateway's role needs (`Rights::all("TABLE x")`,
+or less). Every table has `owner text NOT NULL`; give it
+`DEFAULT NULLIF(current_setting('sesh.owner', true), '')` and no
+statement of yours ever names an owner: the kernel opens each
+transaction bound to one, and row-level security does the rest. Memory:
+`memories` and `memory_changes` (who changed a fact, never its text,
+`ON DELETE CASCADE`).
+
+## 3. Actions
+
+One `Action` per read or change, whatever surface reaches it:
+
+- `input`: JSON Schema as text. Never `owner`, `agent`, `approved`: the
+  walk refuses them. An argument the audit log keeps as it is (`id`,
+  `ref`, `name` …) must be id-sized.
+- `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
+  repeat_safe, confirms, done })`: none has a default. Memory's changes
+  never ask (`Ask::Never`): one owner's notes, nothing shared.
+- `surfaces`: `tool: Some(ToolIn::AnyRun)` for the agent (a read is
+  never `ChatRun`), `command: Some(Print::Json)` for the operator. A
+  card's button names the action itself. Leaving a surface out is the
+  rule: memory's `unmark` has no tool, so no agent can clear a profile
+  mark, and its test says so.
+- `run`: `fn(&mut Cx, Value) -> BoxFuture<Result<Outcome, Refusal>>`,
+  `Box::pin(async move { … })`.
+
+In a handler: never put `cx.owner` into a statement (the rows are
+already its); read `cx.run` (id and kind of the agent's run),
+`cx.agent` (id and display name), `cx.agent_shown(id)`, `cx.now` and
+`cx.settings`. Return `Outcome::result(json)`, with effects
+(`Outcome::with`) and the person's words on a card (`.saying(Words)`).
+Refuse with `Invalid(Words)` (400), `NotFound` (404), `Conflict(Words)`
+(409), `Unavailable`, `Outside`. Make every model or outside call
+(including `cx.index.search`) before the first write: a debug build
+panics otherwise. Memory's `remember` searches for a restated fact
+first, then writes the fact, its history and its index item in the one
+transaction.
+
+## 4. What it puts in the index, settings, effects
+
+- `searchable: &[Kind { id, ttl, read }]`; then `cx.index.put/remove/
+  remove_all/search/held` for those kinds only. Vectors are the core's
+  deferred work. `Options { min_similarity, margin, without, … }`.
+- `settings: &[Setting { key, about, default, min, max }]`; read with
+  `cx.settings.get(key)` (out of bounds reads as the default;
+  `declare::check_settings` refuses it at start).
+- A show action returns `crate::core::shown::summary(lists, fixed)` and
+  `Effect::Show(CardRef::of("list"))`; the core says where the card went.
+
+## 5. Cards
+
+`CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures }`.
+`draw(cx, about)` builds a `Card` from the person's rows with the card
+model's blocks only; every fact is `Outside`, every other word `Words`.
+`buttons` map a drawn verb to an action (`confirm: true` must be drawn
+`Style::Danger`); `opens` map a verb to another of its cards, drawn
+`Target::Open` (memory's note opens the list). A `Target::Toggle`
+button is the card's own. Fixtures: plain text for screenshots, the
+hostile text in every outside place for the walk.
+
+## 6. Hooks
+
+`Hooks { before_turn, after_turn, … , ..Hooks::NONE }`. Memory's
+`before_turn` returns the profile, then recall for the person's message
+(text alone; the core adds the header and cuts); its `after_turn` reads
+its own `memory_changes` for `cx.run` and returns
+`Effect::Note(CardRef::about("note", "1.0.2"))`.
+
+## 7. Tests
+
+`features/<id>/tests.rs`, `#[cfg(test)] mod tests;` in `mod.rs`.
+`core::testing::world::world(REG, tune)` gives a kernel on a fresh
+Postgres with ana and ben and their agents (`w.agent("a1", 1)`,
+`w.operator("ana")`, `w.person("ana")`); `world_serving` a faked model
+router; `w.card(...)`, `w.draw`, `w.press` drive a card as the person;
+`w.db.admin_rows` reads every owner's rows. Name the ledger lines each
+test checks, and add them to `ledger/checks.md`. The conformance walk
+(`every_registered_feature_conforms`) runs over `REGISTRY` with yours in
+it: it must pass untouched.
+
+Removing a feature is deleting its folder, its registry line, its fake
+and its eval task.

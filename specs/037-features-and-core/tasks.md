@@ -75,12 +75,12 @@ description: "Task list for spec 037: features and a core"
 
 ## Phase 4: Memory, the proof of the shape
 
-- [ ] T017 `features/memory/`: its declaration, actions, store, card,
+- [x] T017 `features/memory/`: its declaration, actions, store, card,
   before-turn hook and schema. Its feature-tier tests from the ledger.
   Delete `connectors/memory.rs`, `pages/memory.rs`,
   `pages/my_memories.rs`, `Gateway.memory`, `Gateway.remembered`,
   `relay::memory_embed`, the backfill job and `sesh-cli/src/memory.rs`.
-- [ ] T018 Review the contract against what memory needed; change the
+- [x] T018 Review the contract against what memory needed; change the
   contract and the core before porting anything else.
 
 ## Phase 5: The other features

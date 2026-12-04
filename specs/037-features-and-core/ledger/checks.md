@@ -17,9 +17,11 @@ model: `mod.rs`, `render.rs`, `words.rs`, `icon.rs`);
 `handles.rs` is `crates/sesh-gateway/src/core/testing/handles.rs`;
 `commands.rs` is `crates/sesh-gateway/src/core/commands.rs`;
 `seams/` is `crates/sesh-gateway/src/core/seams/`;
-`outside.rs` and `credentials.rs` are in `crates/sesh-gateway/src/core/`;
+`outside.rs`, `credentials.rs` and `shown.rs` are in `crates/sesh-gateway/src/core/`;
 so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 (`tests.rs`, `reply.rs`), `ports/tests.rs`, `notify.rs` and `hooks.rs`.
+`memory/tests.rs` is `crates/sesh-gateway/src/features/memory/tests.rs`,
+the first feature's tier (T017).
 
 | Ledger id | Test |
 | --- | --- |
@@ -85,7 +87,7 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-CNT-021 | `runs/tests.rs::every_call_of_a_background_run_is_an_entry_kept_from_the_audit_log` |
 | L-CNT-022 | `runs/tests.rs::old_ended_runs_are_pruned_with_their_records_but_never_one_waiting_to_post` (the core's runs; "after its goal ends": T025) |
 | L-CNT-023 | `runs/tests.rs::only_the_core_posts_a_result_into_the_owners_own_chat` (no error text is kept at all) |
-| L-CNT-027 | `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit`; `relay/tests.rs::every_embeds_event_carries_all_cards_so_far_and_nothing_twice`; `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (the relay's `embeds` events; `memory.show`: T017) |
+| L-CNT-027 | `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit`; `relay/tests.rs::every_embeds_event_carries_all_cards_so_far_and_nothing_twice`; `relay/tests.rs::a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far` (the relay's `embeds` events); `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called` (`memory.show`) |
 | L-CNT-031 | `deferred.rs::tests::deferred_work_runs_after_commit_and_names_its_thing_by_id_only` |
 | L-ISO-025 | `runs/tests.rs::no_notification_names_anything_of_the_call` (only that owner answers: `kernel/tests.rs::a_wrong_secret_decides_nothing_and_an_unknown_ask_is_not_found`; another person's grant on the ask decides nothing: `cards/tests.rs::an_asks_card_shows_the_question_and_the_call_and_answers_it`) |
 | L-ISO-076 | `runs/tests.rs::a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat`; `seams/webui/tests.rs::a_post_goes_into_the_owners_own_chat_linked_to_its_parent_with_its_cards_beside_the_text` |
@@ -111,7 +113,7 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-RUN-030 | `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` (an approval; a site login: T023) |
 | L-RUN-031 | `runs/tests.rs::runs_cut_off_by_a_restart_fail_once_and_never_run_again`; `runs/tests.rs::a_goal_that_asks_waits_and_its_follow_up_is_its_next_run` |
 | L-RUN-032 | `runs/tests.rs::a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat`; `runs/tests.rs::a_declined_or_expired_ask_starts_nothing_and_its_notice_waits`; `runs/tests.rs::an_ask_answered_while_its_run_goes_on_starts_no_other`; `runs/tests.rs::a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started` (a login provided: T023); `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` (end to end, through the ports) |
-| L-RUN-033 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result` |
+| L-RUN-033 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result`; `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called` (`memory.show` in a schedule's run) |
 | L-RUN-034 | `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit` |
 | L-RUN-035 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result`; `runs/tests.rs::an_asks_outcome_and_a_session_given_back_are_each_a_notice_once`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (a credential card's outcome is a notice; its run started by a provided login: T023) |
 | L-RUN-038 | `runs/tests.rs::the_status_line_comes_from_the_record_alone`; `runs/tests.rs::only_the_core_posts_a_result_into_the_owners_own_chat` (a goal's card: T025) |
@@ -135,13 +137,13 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-CRD-016 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page`; `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things` |
 | L-CRD-017 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things` |
 | L-CRD-018 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
-| L-CRD-034 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms` (every button declared `confirm` is drawn with the two-tap confirm) |
+| L-CRD-034 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms` (every button declared `confirm` is drawn with the two-tap confirm); `memory/tests.rs::the_declaration_is_what_it_should_be`; `conformance.rs::tests::every_registered_feature_conforms` (a `confirm` button drawn with the two taps) |
 | L-CRD-035 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
 | L-CRD-037 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the card asks by host with no value; at most three a reply: T012, open question 3) |
 | L-CRD-038 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (every word the core's but the validated host; a goal's title: T025) |
 | L-CRD-039 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (whether it replaces is the store's answer) |
 | L-CRD-041 | `cards/tests.rs::declining_a_login_card_is_audited_first_and_stores_nothing`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` |
-| L-CRD-047 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms` |
+| L-CRD-047 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms`; `conformance.rs::tests::every_registered_feature_conforms` (memory's two cards: their fixtures, plain and hostile) |
 | L-CRD-049 | `model/render.rs::tests::each_block_draws_as_its_html`; `model/render.rs::tests::actions_carry_what_the_card_script_reads`; `model/render.rs::tests::form_fields_draw_as_controls_with_the_gateways_labels`; `model/mod.rs::tests::a_shell_that_cant_know_its_icon_holds_an_empty_slot`; `model/mod.rs::tests::the_live_view_has_its_frame_before_its_first_picture` |
 | L-CRD-050 | `model/mod.rs::tests::the_style_reads_open_webuis_theme_and_stays_small`; `model/mod.rs::tests::the_theme_variables_are_the_ones_the_doctor_checks` (the gateway's half; the doctor's: cli) |
 | L-CRD-053 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
@@ -166,7 +168,7 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-UNT-056 | `model/mod.rs::tests::hostile_text_carries_every_kind_of_trouble_and_draws_safely`; `conformance.rs::tests::the_test_feature_conforms` |
 | L-UNT-022 | `handles.rs::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools` |
 | L-UNT-042 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed` |
-| L-ISO-054 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it` (each card's own lifetime is its declaration's; the operator's link: memory, T017) |
+| L-ISO-054 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it` (each card's own lifetime is its declaration's: memory's an hour); `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` (the note's grant opens that owner's list and nothing else; the operator's link: not built, below) |
 | L-ISO-055 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` (an agent's token on the people's port) |
 | L-ISO-056 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
 | L-ISO-063 | `handles.rs::a_file_reference_is_its_agents_for_its_owner_and_expires` (`docs.upload`: T022) |
@@ -191,7 +193,7 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-IDX-003 | `index/tests.rs::a_feature_puts_only_its_kinds_and_searches_what_it_declares`; `conformance.rs::tests::the_test_feature_conforms` (kinds unique and well named) |
 | L-IDX-005 | `index/tests.rs::the_index_never_returns_one_owners_items_to_another` |
 | L-IDX-007 | `index/tests.rs::vectors_are_deferred_work_one_owners_passages_a_call` |
-| L-IDX-008 | `index/tests.rs::vectors_are_deferred_work_one_owners_passages_a_call`; `index/tests.rs::a_model_unset_embeds_nothing_and_asks_nobody`; `index/tests.rs::words_and_phrases_are_found_before_any_vector` |
+| L-IDX-008 | `index/tests.rs::vectors_are_deferred_work_one_owners_passages_a_call`; `index/tests.rs::a_model_unset_embeds_nothing_and_asks_nobody`; `index/tests.rs::words_and_phrases_are_found_before_any_vector`; `memory/tests.rs::a_restatement_must_be_close_in_meaning_and_share_most_words` (saving a memory works with no vector; it is filled in later) |
 | L-IDX-009 | `index/tests.rs::words_and_phrases_are_found_before_any_vector`; `index/query.rs::tests::reranking_never_puts_a_phrase_match_below_another_passage`; `index/query.rs::tests::found_more_ways_ranks_higher_and_phrases_count_twice` (the fixed question set: `library`, T019) |
 | L-IDX-011 | `index/tests.rs::words_and_phrases_are_found_before_any_vector`; `index/query.rs::tests::words_match_as_written_in_any_language`; `index/passages.rs::tests::a_long_body_is_split_at_paragraphs_with_overlap_and_places`; `index/passages.rs::tests::places_count_characters_not_bytes_and_text_without_spaces_still_splits` |
 | L-MDL-007 | `handles.rs::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools`; `seams/model.rs::tests::a_text_that_cant_fit_its_model_is_refused_before_it_is_sent` |
@@ -207,7 +209,7 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-EGR-050 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed` (the core's one reader; `limits::tests::every_reply_is_read_under_a_limit` scans the code) |
 | L-EGR-051 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed`; `seams/webui/tests.rs::a_reply_over_the_limit_is_refused_unparsed`; `seams/executor.rs::tests::a_script_goes_to_its_agents_executor_and_a_big_reply_is_refused` |
 | L-CNT-004 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk` (an argument kept verbatim must be an id's size) |
-| L-CNT-010 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
+| L-CNT-010 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated`; `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first` |
 | L-CNT-011 | `index/tests.rs::the_index_never_returns_one_owners_items_to_another`; `index/tests.rs::vectors_are_deferred_work_one_owners_passages_a_call` |
 | L-CNT-012 | `index/tests.rs::vectors_are_deferred_work_one_owners_passages_a_call` |
 | L-CNT-036 | `handles.rs::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed`; `handles.rs::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools` (an unconfigured client makes no request) |
@@ -271,6 +273,43 @@ so are `agents/` (`tests.rs`, `caps.rs`, `auth.rs`), `relay/`
 | L-RUN-017 | `notify.rs::tests::quiet_hours_hold_all_but_an_ask_and_one_notification_follows_them` (the core's half; an ask from a background run rings through: open) |
 | L-RUN-018 | `notify.rs::tests::the_results_switch_and_the_daily_limit_silence_results_only`; `notify.rs::tests::quiet_hours_hold_all_but_an_ask_and_one_notification_follows_them` |
 
+| L-OTH-020 | `memory/tests.rs::the_same_text_is_the_same_fact_and_owners_stay_apart`; `memory/tests.rs::a_restatement_must_be_close_in_meaning_and_share_most_words` |
+| L-OTH-021 | `memory/tests.rs::the_profile_is_bounded_and_only_the_person_or_operator_unmark`; `memory/tests.rs::the_declaration_is_what_it_should_be` (no tool marks or unmarks: `Surfaces`) |
+| L-OTH-022 | `memory/tests.rs::the_profile_is_bounded_and_only_the_person_or_operator_unmark`; `memory/tests.rs::the_same_text_is_the_same_fact_and_owners_stay_apart` |
+| L-OTH-023 | `memory/tests.rs::memorys_limits_hold` |
+| L-OTH-024 | `memory/tests.rs::the_declaration_is_what_it_should_be`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-APR-007 | `memory/tests.rs::the_declaration_is_what_it_should_be` (memory's part: none of its changes asks; the rest with the other features) |
+| L-IDX-006 | `memory/tests.rs::a_restatement_must_be_close_in_meaning_and_share_most_words` |
+| L-IDX-013 | `memory/tests.rs::recall_runs_on_the_index_and_never_returns_a_forgotten_fact` (across sessions of the same owner's agents: one owner's rows, whatever run) |
+| L-IDX-014 | `memory/tests.rs::the_same_text_is_the_same_fact_and_owners_stay_apart`; `memory/tests.rs::recall_runs_on_the_index_and_never_returns_a_forgotten_fact`; `memory/tests.rs::reindex_brings_the_index_in_step` |
+| L-IDX-015 | `memory/tests.rs::reindex_brings_the_index_in_step` (`sesh memory reindex`, in place of the backfill job) |
+| L-IDX-017 | `memory/tests.rs::the_profile_is_bounded_and_only_the_person_or_operator_unmark` (the mark in the index); `memory/tests.rs::before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone` |
+| L-ISO-057 | `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-ISO-058 | `memory/tests.rs::the_same_text_is_the_same_fact_and_owners_stay_apart`; `memory/tests.rs::recall_runs_on_the_index_and_never_returns_a_forgotten_fact`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-CNT-009 | `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first`; `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-CNT-024 | `memory/tests.rs::a_memorys_history_says_who_and_where_and_never_its_text` |
+| L-CNT-025 | `memory/tests.rs::before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone` |
+| L-CNT-026 | `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` |
+| L-CNT-028 | `memory/tests.rs::the_profile_is_bounded_and_only_the_person_or_operator_unmark` |
+| L-CNT-034 | `memory/tests.rs::recall_runs_on_the_index_and_never_returns_a_forgotten_fact` |
+| L-CNT-035 | `memory/tests.rs::recall_runs_on_the_index_and_never_returns_a_forgotten_fact` (the item goes in the action's transaction, through `cx.index`) |
+| L-CRD-025 | `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called` (`memory.show`; `schedule.show`, `browser.logins`: T024, T023) |
+| L-CRD-030 | `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` |
+| L-CRD-032 | `memory/tests.rs::memorys_limits_hold`; `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first` |
+| L-CRD-033 | `memory/tests.rs::a_memorys_history_says_who_and_where_and_never_its_text`; `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first`; `memory/tests.rs::the_declaration_is_what_it_should_be` |
+| L-AUD-022 | `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first` |
+| L-AUD-023 | `memory/tests.rs::a_memorys_history_says_who_and_where_and_never_its_text` |
+| L-AUD-024 | `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` (one audited `remember` a saved fact; there is no background extraction to run) |
+| L-UNT-005 | `memory/tests.rs::before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone`; `hooks.rs::tests::a_hooks_text_is_bounded_cleaned_and_never_the_header` |
+| L-UNT-007 | `memory/tests.rs::before_a_turn_the_profile_then_recall_each_fact_once_and_text_alone` (the profile always; recall only for a message that isn't trivial; profile first; no fact twice; the core cuts each block) |
+| L-UNT-027 | `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called`; `shown.rs::tests::a_summary_is_bounded_says_what_it_left_out_and_holds_no_secret_shaped_field` |
+| L-UNT-043 | `memory/tests.rs::a_memorys_history_says_who_and_where_and_never_its_text` (from the actor and `cx.run`) |
+| L-UNT-057 | `memory/tests.rs::the_list_card_edits_marks_and_forgets_as_the_person_audited_first` (forgetting everything is the operator's command only) |
+| L-UNT-059 | `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` (the counts are the grant's, never the address's: nothing to distrust) |
+| L-OPS-006 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (memory's status is the index's: `library`, T019) |
+| L-OTH-042 | `memory/tests.rs::the_operator_lists_forgets_and_marks_one_owners_memories` (the gateway's half: a refusal in its words; the client's: `commands.rs`) |
+| L-CNT-039 | `memory/tests.rs::settings_out_of_bounds_take_the_default_and_are_refused_at_start` (memory's settings and bounds; the shared types' half: cli) |
+
 ## Left by T008, T012 and the ports
 
 Lines of these areas no test above checks yet, and why:
@@ -283,8 +322,6 @@ Lines of these areas no test above checks yet, and why:
   feature (T023), with the egress proxy's port (`:7004`).
 - L-FIL-004, L-FIL-013, L-FIL-014 (files in and out of a chat): the
   files feature (T020); the relay attaches no file yet.
-- L-UNT-005 to L-UNT-007, L-CNT-027's `memory.show`: memory's
-  before-a-turn hook (T017).
 - L-RUN-004 (the note of the chat an ask was asked in): a run keeps its
   chat; the capped list of notes is not rebuilt.
 - L-RUN-017's held ask, L-CRD-023, L-RUN-007, L-RUN-050: the schedule
@@ -293,3 +330,24 @@ Lines of these areas no test above checks yet, and why:
   L-APR-038's Open WebUI account binding: not built.
 - L-AUD-034 (the operator's alert on refusals): not ported.
 - L-EGR-007, L-EGR-008's and L-EGR-009's network halves: stack (T033).
+
+## Left by T017 (memory)
+
+Memory's lines no test above checks yet, and why:
+
+- L-OPS-007 (the operator's link to a person's memories page): the core
+  serves no full page (a card in the larger shell) and has no command
+  that issues a card's grant; both wait for the schedule feature
+  (T024), the second card with a page. `sesh memory link` is gone.
+- L-UNT-006 (one memory heading everywhere): the gateway no longer
+  writes `MEMORY_HEADER`; memory's text is a `[memory]` block under the
+  core's context header. The stub and the eval still read the old
+  heading (T029, T030), and `sesh_core::MEMORY_HEADER` goes with them.
+- L-CRD-031, L-UNT-002, L-IDX-018, L-OPS-021, L-EGR-043: stack (T033).
+- L-CRD-027, L-MDL-032, L-UNT-037's memory parts: eval (T034).
+- L-UNT-041, L-CNT-040, L-CNT-041: the stub's scripted memory steps
+  (T029).
+- L-ISO-079 (the identity block's memory paragraph) and L-OPS-047 (the
+  doctor's `memory` check): the CLI (T031); memory's words are its
+  declaration's `about`.
+- L-UNT-008: gone (the runtime runs nothing before a turn).

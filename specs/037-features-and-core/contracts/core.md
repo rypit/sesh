@@ -34,6 +34,7 @@ gw/
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule
     channel.rs       cx.model: declared purposes on the model channel, one audit row a call
     deferred.rs      deferred work and the supervisor (§10)
+    shown.rs         a show action's summary (§7)
     commands.rs      the operator's generic surface (§11)
     seams/           secrets (Infisical), model (the router), ntfy, webui (Open WebUI as the owner),
                      runtime (the agents' runtimes), executor, keys; db is data.rs
@@ -71,9 +72,18 @@ pub struct Feature {
     pub files: Option<&'static dyn FileSource>, // files it can provide (§9)
     pub deferred: &'static [Deferred], // kinds of deferred work (§10)
     pub runs: Option<&'static dyn RunSource>, // what it makes due for the scheduler (§6)
+    pub settings: &'static [Setting],  // its own settings: key, words, default, bounds
     pub test_only: bool,
 }
 ```
+
+`Setting { key, about, default, min, max }` is a number. The operator's
+section (`[gateway.features.<id>]`, the kernel's `Settings::features`)
+is checked against the declarations by `declare::check_settings`
+(an undeclared key, a value that isn't a number within its bounds);
+`cx.settings.get(key)` reads a value within bounds, else the default.
+
+The guide for a feature's author is `feature.md`.
 
 `Schema { steps: &[SchemaStep { n, sql }], owner_tables: &[&str],
 grants: &[Rights { on, rights }] }`. `grants` is exactly what the
@@ -241,8 +251,11 @@ call's outcome.
 pub struct Cx<'a> {
     pub owner: &'a Owner,
     pub actor: &'a Actor,
+    pub now: i64,                // the kernel's clock when it began
+    pub run: Option<RunOf>,      // an agent's call's or a hook's run: id and kind
+    pub agent: Option<AgentOf>,  // the calling agent, a hook's run's, or the one a card was put up for: id, display name
     pub rows: Rows<'a>,          // the transaction, bound to the owner (§5)
-    pub settings: &'a Settings,  // its own section only
+    pub settings: Section<'a>,   // its own declared settings only
     // each only if the feature declared it:
     pub outside: Http<'a>,       // its declared hosts, replies read under a limit
     pub secrets: Secrets<'a>,    // its declared credentials, for this owner
@@ -254,11 +267,13 @@ pub struct Cx<'a> {
 }
 ```
 
-Built: all but `settings`. Every handle is present and narrowed to the
+`cx.agent_shown(id)` is the display name of one of the owner's agents
+(a card's history names who changed something). Every handle is present and narrowed to the
 declaration: an undeclared host, credential, purpose or kind is refused
 (`Refusal::Invalid` or `Refusal::Outside`), so a feature that declared
 none holds a handle that refuses everything. A handler's refusals are
-`Invalid(Words)`, `NotFound`, `Data(data::Error)`, `Unavailable(Words)`
+`Invalid(Words)`, `NotFound`, `Conflict(Words)` (a bound is reached:
+409), `Data(data::Error)`, `Unavailable(Words)`
 (a service the core owns is down: 503) and `Outside(Words)` (an outside
 service failed or answered over its limit: 502, audited as refused).
 A handler emits effects by returning them in its `Outcome`; there is no
@@ -285,8 +300,10 @@ A handler emits effects by returning them in its `Outcome`; there is no
 
 No handle gives a raw connection, the audit writer, another owner's
 rows, another feature's tables, or an HTTP client for an undeclared
-host. "No model or outside call while holding rows it has changed" is
-not checked yet (it was to be a debug-build check).
+host. No model or outside call (`cx.model`, `cx.outside`, or a search
+by meaning) is made while the handler holds rows it has changed: `Rows`
+marks any statement that may write, and a debug build panics on such a
+call (`cx::not_holding`). Make the call first, then write.
 
 ## 5. Data
 
@@ -308,6 +325,9 @@ not checked yet (it was to be a debug-build check).
   same as `SET LOCAL`, with a parameter) when it opens the transaction.
   A statement that forgets its `WHERE owner =` still sees one owner's
   rows. The gateway's role owns no table and cannot bypass the policy.
+  A feature's `owner` column defaults to
+  `NULLIF(current_setting('sesh.owner', true), '')`, so its statements
+  never name an owner, not even to insert.
 - **What a feature holds** is `Rows`: `query`, `query_opt`,
   `query_one`, `execute`, and `all::<T>` / `opt::<T>` for a feature's
   `FromRow` structs, read by column name (`data::col`). No way to the
@@ -431,6 +451,7 @@ pub enum PostFailed { Gone, KeyRefused, Down }
 ```rust
 pub struct Outcome {
     pub result: Value, pub effects: Vec<Effect>,
+    pub said: Option<Words>,   // a card's words for the person who pressed it (`Outcome::saying`)
     pub told: Vec<Words>,      // the core's: what it did with the effects
     pub notices: Vec<Words>,   // the core's: news since the agent last heard
 }
@@ -439,7 +460,7 @@ pub struct Outcome {
 pub enum Effect {
     // informing: never blocks
     Show(CardRef),          // a card of this feature, for this owner
-    Note(NoteRef),          // a small card under the reply
+    Note(CardRef),          // a small card under the reply; about one thing too
     Attach(FileRef),
     Notify(Notice),
     OpenSession(SessionRef),
@@ -450,7 +471,11 @@ pub enum Effect {
 ```
 
 - A handler returns effects; it never builds a card's address, issues
-  a grant or touches the relay.
+  a grant or touches the relay. A show action's result is
+  `shown::summary(lists, fixed)`: at most `ROWS` rows, each text cut to
+  `TEXT`, all within `CHARS`, what was left out counted, no field whose
+  name could hold a secret, a login or an address. It adds no header:
+  an agent's result is under the untrusted header already (§14).
 - The core delivers them (`gw/core/effects.rs`): each becomes a
   `Delivery { kind, feature, key }` on the run's row (a card's declared
   id, `<card>/<about>` for a card about one thing (`CardRef::about`, an
@@ -515,6 +540,7 @@ pub struct CardDecl {
     pub lifetime: Lifetime,               // of its grant, in seconds
     pub draw: DrawFn,                     // async fn(&mut Cx, about: Option<String>) -> Result<Card, Refusal>
     pub buttons: &'static [Button],       // Button { verb, action, confirm }
+    pub opens: &'static [Opens],          // Opens { verb, card }: another of its cards, in this one's place
     pub fixtures: fn(&Texts) -> Vec<Fixture>, // Texts::Plain for screenshots, Texts::Hostile(h) for the check
 }
 ```
@@ -544,8 +570,16 @@ pub struct CardDecl {
   credential card's is one-use. Every bad grant gets one answer (403).
 - A button names an action of its own feature (`Button::action`); one
   that can't be undone (`confirm`) is drawn `Style::Danger`: the card's
-  two-tap confirm, not a gate. The conformance walk checks both, and
-  that every drawn button is declared.
+  two-tap confirm, not a gate. A button drawn `Target::Open` names one
+  of `opens`: `/act` with its verb audits the person's opening, issues a
+  grant for that card of the same feature, owner and agent, and answers
+  `{replace: {address}}` (the secret in the fragment); the script goes
+  there. A `Target::Toggle` button posts nothing. The conformance walk
+  checks all of it, and that every drawn button is declared. What the
+  action said (`Outcome::said`, else "Done.") is the answer's `message`.
+- A person's full page (the same card in a larger shell) and an
+  operator's command that issues a card's grant are not built: the
+  schedule feature (T024) is the second card with a page.
 - The core's own cards, at `/c/core/ask/<grant>` and
   `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
   under its labels, any other argument marked and in "Exactly what will
@@ -579,9 +613,12 @@ was. No `match` on sources anywhere.
 under the owner policy. A feature declares its kinds (`Kind { id, ttl,
 read }`, unique across the registry); `cx.index.put(Put { kind, ref,
 title, fields, body, ttl })`, `remove(kind, ref)` and `remove_all(kind)`
-take only its own kinds, in the action's transaction; `search(question,
-Options)` reads its own kinds or, with `Searches::Every`, every
-registered one, this owner's only. The gateway parses the question
+take only its own kinds, in the action's transaction; `held(kind)`
+lists this owner's references of a kind with when each was put (to
+bring the index in step); `search(question, Options)` reads its own
+kinds or, with `Searches::Every`, every registered one, this owner's
+only. `Options::min_similarity` and `margin` are a feature's own
+thresholds; none takes the setting's. The gateway parses the question
 (`query::parse`). Words and phrases match at once; vectors are the
 core's deferred work (kind `embed` of the core's own pseudo-feature,
 one item an owner, one owner's passages a model call), never made in the
@@ -653,6 +690,9 @@ pub struct Hooks {
 pub struct Turn { run, kind: TurnKind /* Chat | Background */, message }   // the person's latest, bounded
 pub struct Call { run, kind, feature, action, change, digest }            // never the arguments
 pub struct TurnEnded { run, kind, mine: Vec<(action, outcome)> }          // its own entries of the record
+// A hook's Cx carries the run (`cx.run`) and its agent (`cx.agent`): a
+// feature that needs more than (action, outcome) keys its own rows by the
+// run's id (memory's `memory_changes.run`).
 ```
 
 The core calls each (`core/hooks.rs`) with a `Cx` of its feature as
@@ -704,7 +744,8 @@ owner-scoped tables under the policy and granted to
   chat runs; `core/testing/fakes.rs` fakes the runtime and Open WebUI.
 - **conformance**: one test walks `REGISTRY` and, for every action and
   every surface it is offered on, checks: another owner's actor is
-  refused or sees nothing; a change with an audit log that refuses
+  refused or sees nothing (the other owner's reads run before his
+  changes, which carry the first owner's words); a change with an audit log that refuses
   writes changes nothing; no argument's value is in the audit log;
   every table has row-level security forced and the gateway holds
   exactly the rights declared; no action declares an argument naming
@@ -714,7 +755,9 @@ owner-scoped tables under the policy and granted to
   `core/testing/conformance.rs`, and a feature built to break the rules
   must fail it.
 - **feature**: a feature's own rules, with its outside service faked
-  at its seam.
+  at its seam, in `features/<id>/tests.rs` on the same world
+  (`w.card`, `w.draw`, `w.press` drive a card as the person). Memory's
+  is the first.
 - **stack**, **eval**: as the ledger assigns.
 
 `make check` runs the first three tiers. The ledger
