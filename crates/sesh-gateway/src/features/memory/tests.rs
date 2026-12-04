@@ -13,6 +13,29 @@ use serde_json::{Value, json};
 
 static REG: &[&Feature] = &[&MEMORY];
 
+/// The conformance walk's seed: one fact holding the mark, in the
+/// profile, and its id for `id`.
+pub(super) struct MemorySeed;
+
+pub(super) static SEED: MemorySeed = MemorySeed;
+
+impl crate::core::declare::Seed for MemorySeed {
+    fn seed<'a>(
+        &'a self,
+        cx: &'a mut crate::core::cx::Cx<'_>,
+        mark: &'a str,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<crate::core::declare::Ids, crate::core::cx::Refusal>,
+    > {
+        Box::pin(async move {
+            let id = super::store::insert(&cx.rows, &format!("Seeded fact {mark}"), cx.now).await?;
+            super::store::set_profile(&cx.rows, id, true, 20, 2000).await?;
+            Ok(vec![("id", id.to_string())])
+        })
+    }
+}
+
 fn ana() -> Owner {
     Owner("ana".into())
 }

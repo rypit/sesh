@@ -160,6 +160,8 @@ pub(in crate::core) static WORK: Feature = Feature {
     runs: None,
     settings: &[],
     test_only: false,
+    #[cfg(test)]
+    seed: None,
 };
 
 /// The deferred item that stands for "this owner's passages wait".

@@ -42,7 +42,7 @@ use crate::core::cards::{CORE, Texts};
 use crate::core::credentials::{store_key, valid_name};
 use crate::core::cx::Outcome;
 use crate::core::cx::{AgentId, Owner};
-use crate::core::declare::{Action, Ask, Does, Feature, Schema, ToolIn, Words};
+use crate::core::declare::{Action, Ask, Does, Feature, Ids, Schema, ToolIn, Words};
 use crate::core::declare::{CredentialKind, Whose};
 use crate::core::effects::DeliveryKind;
 use crate::core::input;
@@ -151,10 +151,17 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
     out
 }
 
-/// Every row of `f`'s tables, as the admin sees them, by table.
+/// Every row of `f`'s tables (its owner-scoped ones and any other it is
+/// granted), as the admin sees them, by table.
 async fn snapshot(w: &World, f: &Feature) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
-    for t in f.schema.owner_tables {
+    let mut tables: Vec<&str> = f.schema.owner_tables.to_vec();
+    for g in f.schema.grants.iter().filter_map(|g| g.table()) {
+        if !tables.contains(&g) {
+            tables.push(g);
+        }
+    }
+    for t in tables {
         let rows =
             w.db.admin_rows(&format!(
                 "SELECT row_to_json(t)::text AS r FROM {t} t ORDER BY 1"
@@ -788,6 +795,10 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
                 ));
             }
         }
+
+        // Real ids: each owner's seeded data, and each one's calls made
+        // with the other's ids.
+        problems.extend(ids_are_the_owners(&w, &walk, f, &inputs, &ana_mark, &ben_mark).await);
     }
     problems.extend(hooks_keep_their_contracts(&w, registry).await);
     problems.extend(std::mem::take(
@@ -808,6 +819,202 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
     }
     if notes.contains("plantana") || notes.contains("plantben") {
         problems.push("an argument's value is in a notification".into());
+    }
+    problems
+}
+
+/// The arguments of `schema` that take an id: `id`, or a name ending in
+/// `_id`.
+fn id_args(schema: &Value) -> Vec<String> {
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|p| {
+            p.keys()
+                .filter(|k| *k == "id" || k.ends_with("_id"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `args` with each id the seed named in place of the sample's.
+fn with_ids(mut args: Value, ids: &Ids) -> Value {
+    if let Some(o) = args.as_object_mut() {
+        for (k, id) in ids {
+            if o.contains_key(*k) {
+                o.insert(k.to_string(), json!(id));
+            }
+        }
+    }
+    args
+}
+
+/// `owner`'s data seeded by `f`'s seed, as the core, in that owner's
+/// transaction, committed: the ids it names.
+async fn seed(w: &World, f: &'static Feature, owner: &str, mark: &str) -> Result<Ids, String> {
+    use crate::core::cx::{Actor, Cx};
+    use crate::core::data::Scope;
+    let Some(s) = f.seed else {
+        return Err("no seed".into());
+    };
+    let k = &w.kernel;
+    let owner = Owner(owner.into());
+    let mut conn = k.pool.conn().await.map_err(|e| e.to_string())?;
+    let scope = Scope::owner(owner.as_str()).map_err(|e| e.to_string())?;
+    let tx = conn.begin(scope).await.map_err(|e| e.to_string())?;
+    let actor = Actor::Core {
+        owner: owner.clone(),
+    };
+    let added = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = {
+        let mut cx = Cx::new(k, f, &owner, &actor, tx.rows(), k.now(), added);
+        s.seed(&mut cx, mark).await
+    };
+    match r {
+        Ok(ids) => {
+            tx.commit().await.map_err(|e| e.to_string())?;
+            Ok(ids)
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(format!("{e:?}"))
+        }
+    }
+}
+
+/// `owner`'s rows of `f`'s tables.
+fn rows_of(all: &BTreeMap<String, Vec<String>>, owner: &str) -> BTreeMap<String, Vec<String>> {
+    let tag = format!("\"owner\":\"{owner}\"");
+    all.iter()
+        .map(|(t, rows)| {
+            (
+                t.clone(),
+                rows.iter().filter(|r| r.contains(&tag)).cloned().collect(),
+            )
+        })
+        .collect()
+}
+
+/// The walk with real ids (contract §13): a feature with an action that
+/// takes an id seeds ana's data and ben's; on every surface ben makes
+/// each such call with ana's ids and ana with ben's, and neither's rows
+/// change nor does either's read show the other's data; then each call
+/// made with its owner's own fresh ids finds them on some surface. A
+/// feature with such an action and no seed fails.
+async fn ids_are_the_owners(
+    w: &World,
+    walk: &Walk,
+    f: &'static Feature,
+    inputs: &BTreeMap<&'static str, Value>,
+    ana_mark: &str,
+    ben_mark: &str,
+) -> Vec<String> {
+    let mut problems = vec![];
+    let taking: Vec<(&Action, Vec<String>)> = f
+        .actions
+        .iter()
+        .filter_map(|a| {
+            let ids = id_args(inputs.get(a.id)?);
+            (!ids.is_empty()).then_some((a, ids))
+        })
+        .collect();
+    if taking.is_empty() {
+        return problems;
+    }
+    if f.seed.is_none() {
+        for (a, args) in &taking {
+            problems.push(format!(
+                "{}.{}: takes an id (`{}`), and {} has no seed for the walk",
+                f.id,
+                a.id,
+                args.join("`, `"),
+                f.id
+            ));
+        }
+        return problems;
+    }
+    let (ana_ids, ben_ids) = match (
+        seed(w, f, "ana", ana_mark).await,
+        seed(w, f, "ben", ben_mark).await,
+    ) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            problems.push(format!("{}: its seed failed: {e}", f.id));
+            return problems;
+        }
+    };
+    for (a, args) in &taking {
+        for arg in args {
+            if !ana_ids.iter().any(|(k, _)| k == arg) {
+                problems.push(format!(
+                    "{}.{}: its seed names no id for `{arg}`",
+                    f.id, a.id
+                ));
+            }
+        }
+    }
+    let cross = format!("plantana{}id", sesh_core::util::random_hex(6).unwrap());
+    let before = snapshot(w, f).await;
+    // Reads first: a change made with the other's words would show them.
+    let reads_first = taking
+        .iter()
+        .filter(|(a, _)| matches!(a.does, Does::Read))
+        .chain(taking.iter().filter(|(a, _)| !matches!(a.does, Does::Read)));
+    for (a, _) in reads_first {
+        let schema = &inputs[a.id];
+        for s in surfaces(a) {
+            for (who, ids, theirs, of) in [
+                ("ben", &ana_ids, ana_mark, "ana"),
+                ("ana", &ben_ids, ben_mark, "ben"),
+            ] {
+                let actor = actor(w, s, who).await;
+                let args = with_ids(sample(schema, "", &cross), ids);
+                if let Ok(o) = call(w, walk, &actor, f, a, args).await
+                    && matches!(a.does, Does::Read)
+                    && format!("{} {:?}", o.result, o.effects).contains(theirs)
+                {
+                    problems.push(format!(
+                        "{}.{} on {s}: {who}'s read with {of}'s ids shows {of}'s data",
+                        f.id, a.id
+                    ));
+                }
+            }
+        }
+    }
+    let after = snapshot(w, f).await;
+    for (who, of) in [("ben", "ana"), ("ana", "ben")] {
+        if rows_of(&after, of) != rows_of(&before, of) {
+            problems.push(format!(
+                "{}: {who}'s calls with {of}'s ids changed {of}'s rows",
+                f.id
+            ));
+        }
+    }
+    if json!(w.db.audit_rows().await).to_string().contains(&cross) {
+        problems.push(format!("{}: an argument's value is in the audit log", f.id));
+    }
+    // Each owner's own ids are real: found on some surface.
+    for (a, _) in &taking {
+        let fresh = format!("plantana{}own", sesh_core::util::random_hex(6).unwrap());
+        let Ok(own) = seed(w, f, "ana", &fresh).await else {
+            continue;
+        };
+        let mut found = false;
+        for s in surfaces(a) {
+            let who = actor(w, s, "ana").await;
+            let args = with_ids(sample(&inputs[a.id], "", &cross), &own);
+            match call(w, walk, &who, f, a, args).await {
+                Err(e) if e.status == 404 => {}
+                _ => found = true,
+            }
+        }
+        if !found && !surfaces(a).is_empty() {
+            problems.push(format!(
+                "{}.{}: ana's own seeded ids are not found on any surface",
+                f.id, a.id
+            ));
+        }
     }
     problems
 }
@@ -1123,7 +1330,189 @@ mod tests {
         runs: None,
         settings: &[],
         test_only: true,
+        seed: None,
     };
+
+    /// One thing by its id.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct ById {
+        #[schemars(length(min = 1, max = 20))]
+        id: String,
+    }
+
+    fn drop_kept<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async move {
+            let id: i64 = a.id.parse().map_err(|_| Refusal::NotFound)?;
+            let n = cx
+                .rows
+                .execute("DELETE FROM leaky_notes WHERE id = $1", &[&id])
+                .await?;
+            if n == 0 {
+                return Err(Refusal::NotFound);
+            }
+            Ok(Outcome::result(json!({"dropped": n})))
+        })
+    }
+
+    fn peek<'a>(cx: &'a mut Cx<'_>, a: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async move {
+            let id: i64 = a.id.parse().map_err(|_| Refusal::NotFound)?;
+            let r = cx
+                .rows
+                .query_opt("SELECT text FROM leaky_notes WHERE id = $1", &[&id])
+                .await?
+                .ok_or(Refusal::NotFound)?;
+            Ok(Outcome::result(json!({"text": r.get::<_, String>("text")})))
+        })
+    }
+
+    struct LeakySeed;
+
+    impl crate::core::declare::Seed for LeakySeed {
+        fn seed<'a>(
+            &'a self,
+            cx: &'a mut Cx<'_>,
+            mark: &'a str,
+        ) -> BoxFuture<'a, Result<Ids, Refusal>> {
+            Box::pin(async move {
+                let id: i64 = cx
+                    .rows
+                    .query_one(
+                        "INSERT INTO leaky_notes (owner, text) VALUES ($1, $2) RETURNING id",
+                        &[&cx.owner.as_str(), &format!("note {mark}")],
+                    )
+                    .await?
+                    .get("id");
+                Ok(vec![("id", id.to_string())])
+            })
+        }
+    }
+
+    static LEAKY_SEED: LeakySeed = LeakySeed;
+
+    /// A seed that names an id it didn't write.
+    struct MadeUp;
+
+    impl crate::core::declare::Seed for MadeUp {
+        fn seed<'a>(
+            &'a self,
+            _: &'a mut Cx<'_>,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Ids, Refusal>> {
+            Box::pin(async { Ok(vec![("id", "999999".to_string())]) })
+        }
+    }
+
+    static MADE_UP: MadeUp = MadeUp;
+
+    static MADE_UP_IDS: Feature = Feature {
+        id: "madeup",
+        about: Words::new("Names ids it never wrote."),
+        seed: Some(&MADE_UP),
+        ..LEAKY
+    };
+
+    const BY_ID: Surfaces = Surfaces {
+        tool: Some(ToolIn::AnyRun),
+        command: Some(Print::Json),
+    };
+
+    /// A feature whose actions take an id: `unseeded` has no seed for
+    /// the walk; `leaky` has one, and a table it leaves out of the owner
+    /// policy, so an id of one owner's reaches another's row.
+    static UNSEEDED: Feature = Feature {
+        id: "unseeded",
+        about: Words::new("Takes ids, seeds nothing."),
+        actions: &[Action {
+            id: "peek",
+            about: Words::new("Reads one note."),
+            does: Does::Read,
+            surfaces: BY_ID,
+            run: crate::typed!(peek),
+        }],
+        seed: None,
+        ..LEAKY
+    };
+
+    static LEAKY: Feature = Feature {
+        id: "leaky",
+        about: Words::new("Notes by their ids."),
+        actions: &[
+            Action {
+                id: "peek",
+                about: Words::new("Reads one note."),
+                does: Does::Read,
+                surfaces: BY_ID,
+                run: crate::typed!(peek),
+            },
+            Action {
+                id: "drop",
+                about: Words::new("Drops one note."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Never,
+                    standing: false,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("dropped"),
+                }),
+                surfaces: BY_ID,
+                run: crate::typed!(drop_kept),
+            },
+        ],
+        cards: &[],
+        hooks: Hooks::NONE,
+        schema: Schema {
+            steps: &[SchemaStep {
+                n: 1,
+                sql: "CREATE TABLE leaky_notes (id bigint GENERATED ALWAYS AS IDENTITY, \
+                      owner text NOT NULL, text text NOT NULL);",
+            }],
+            owner_tables: &[],
+            grants: &[Rights::all("TABLE leaky_notes")],
+        },
+        outside: &[],
+        credentials: &[],
+        purposes: &[],
+        searchable: &[],
+        searches: crate::core::declare::Searches::Own,
+        files: None,
+        deferred: &[],
+        runs: None,
+        settings: &[],
+        test_only: true,
+        seed: Some(&LEAKY_SEED),
+    };
+
+    #[tokio::test]
+    async fn an_id_from_another_owner_is_tried_and_an_unseeded_id_fails_the_walk() {
+        // L-ISO-006 (another owner's id, on every surface), L-ISO-003
+        static REG: &[&Feature] = &[&LEAKY];
+        let problems = check(REG).await.join("\n");
+        for want in [
+            "leaky: ben's calls with ana's ids changed ana's rows",
+            "leaky.peek on tool: ben's read with ana's ids shows ana's data",
+            "leaky.peek on command: ana's read with ben's ids shows ben's data",
+        ] {
+            assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
+        }
+        // A seed's ids must be ones the action finds.
+        static MADE_UP_REG: &[&Feature] = &[&MADE_UP_IDS];
+        let problems = check(MADE_UP_REG).await.join("\n");
+        for a in ["peek", "drop"] {
+            let want = format!("madeup.{a}: ana's own seeded ids are not found on any surface");
+            assert!(problems.contains(&want), "missing {want:?} in:\n{problems}");
+        }
+        static UNSEEDED_REG: &[&Feature] = &[&UNSEEDED];
+        let problems = check(UNSEEDED_REG).await.join("\n");
+        assert!(
+            problems.contains(
+                "unseeded.peek: takes an id (`id`), and unseeded has no seed for the walk"
+            ),
+            "{problems}"
+        );
+    }
 
     #[tokio::test]
     async fn a_feature_that_breaks_the_rules_fails_the_walk() {

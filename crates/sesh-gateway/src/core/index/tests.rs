@@ -49,6 +49,7 @@ static LIB: Feature = Feature {
     runs: None,
     settings: &[],
     test_only: true,
+    seed: None,
 };
 
 /// `search`'s arguments.

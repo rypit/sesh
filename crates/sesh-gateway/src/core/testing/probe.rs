@@ -452,6 +452,7 @@ pub(crate) static PROBE: Feature = Feature {
     runs: Some(&SOURCE),
     settings: &[],
     test_only: true,
+    seed: Some(&SEED),
 };
 
 // -- Arguments ---------------------------------------------------------------
@@ -894,6 +895,31 @@ fn mark<'a>(cx: &'a mut Cx<'_>, item: String) -> BoxFuture<'a, Result<(), Refusa
             .await?;
         Ok(())
     })
+}
+
+/// The walk's seed: one item holding the mark, and its id for `id`.
+pub(crate) struct ProbeSeed;
+
+pub(crate) static SEED: ProbeSeed = ProbeSeed;
+
+impl crate::core::declare::Seed for ProbeSeed {
+    fn seed<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        mark: &'a str,
+    ) -> BoxFuture<'a, Result<crate::core::declare::Ids, Refusal>> {
+        Box::pin(async move {
+            let id: i64 = cx
+                .rows
+                .query_one(
+                    "INSERT INTO probe_items (owner, text) VALUES ($1, $2) RETURNING id",
+                    &[&cx.owner.as_str(), &format!("seeded {mark}")],
+                )
+                .await?
+                .get("id");
+            Ok(vec![("id", id.to_string())])
+        })
+    }
 }
 
 /// The test feature's source of runs: the rows of `probe_due` whose state

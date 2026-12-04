@@ -299,6 +299,8 @@ refreshes what is stale, removes what no memory stands behind.",
         },
     ],
     test_only: false,
+    #[cfg(test)]
+    seed: Some(&tests::SEED),
 };
 
 /// Memory's settings, as one handler reads them.

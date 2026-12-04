@@ -99,6 +99,7 @@ static KIT: Feature = Feature {
     runs: None,
     settings: &[],
     test_only: true,
+    seed: None,
 };
 
 fn token<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {

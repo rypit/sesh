@@ -54,7 +54,27 @@ pub struct Feature {
     pub settings: &'static [Setting],
     /// Only test stacks have it.
     pub test_only: bool,
+    /// Test builds only: how the conformance walk seeds one owner's data
+    /// and which ids to use (contract §13). A feature with an action that
+    /// takes an id must have one.
+    #[cfg(test)]
+    pub seed: Option<&'static dyn Seed>,
 }
+
+/// One owner's data for the conformance walk (test builds only): written
+/// through `cx` (the core's, bound to that owner, committed after), its
+/// text holding `mark` where it has text, and for each argument that
+/// takes an id (`id`, `…_id`) one id of what was written. The walk seeds
+/// two owners and makes each one's calls with the other's ids.
+#[cfg(test)]
+pub trait Seed: Sync {
+    fn seed<'a>(&'a self, cx: &'a mut Cx<'_>, mark: &'a str)
+    -> BoxFuture<'a, Result<Ids, Refusal>>;
+}
+
+/// The ids a seed names: an argument's name and one id for it.
+#[cfg(test)]
+pub type Ids = Vec<(&'static str, String)>;
 
 /// One of a feature's settings: a number, its default and its bounds.
 #[derive(Clone, Debug)]
@@ -589,6 +609,7 @@ mod tests {
         runs: None,
         settings: &[],
         test_only: true,
+        seed: None,
     };
 
     #[test]
