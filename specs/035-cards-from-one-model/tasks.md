@@ -153,8 +153,8 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 - [x] T045 [P] `AGENTS.md`: the card model (`pages/card/`, `Words`/`Outside`, one escape, `CARD_JS`), summaries for show methods, `calendar.show` and the draft card, `custom.css` and `/theme.css`, `make screenshots`, the `create-card` skill; replacing the "returns nothing about" sentences.
 - [x] T046 [P] `docs/architecture/solutions-architecture.md`: the same, and the diagram (`diagram.jsx`, `docs/architecture.svg`) if `/theme.css` or the mount changes what talks to what (follow `docs/architecture/README.md`).
 - [x] T047 [P] Amend notes on specs/031, 033, 034 and ADRs 0037, 0039, 0040 pointing at specs/035 for the summaries.
-- [ ] T048 `make check`; stack tests one at a time: memory, schedule, task, browser, secrets, google_docs, files, hardening; screenshots in Open WebUI per quickstart.md (light, dark, a light system, 358 px, an operator theme).
-- [ ] T049 Spec status "Built"; tick tasks.
+- [x] T048 `make check`; stack tests one at a time: memory, schedule, task, browser, secrets, google_docs, files, hardening; screenshots in Open WebUI per quickstart.md (light, dark, a light system, 358 px, an operator theme).
+- [x] T049 Spec status "Built"; tick tasks.
 
 ---
 
