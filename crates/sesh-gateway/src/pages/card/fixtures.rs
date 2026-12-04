@@ -4,7 +4,7 @@
 //! never screenshotted. Every time in them is `NOW` or counted from it.
 
 use super::model::*;
-use super::words::{Line, Outside, Time, TimeStyle, Words};
+use super::words::{Line, Outside, Slot, Time, TimeStyle, Words};
 
 /// 2026-01-15 09:00 UTC, the fixtures' "now".
 pub const NOW: i64 = 1_768_467_600;
@@ -36,6 +36,9 @@ impl Fixture {
 /// adds its own as it moves onto the model (specs/035 Phase 7).
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
+    all.extend(memory());
+    all.extend(approvals());
+    all.extend(schedule());
     all.extend(logins());
     all.extend(google());
     all.extend(site_logins());
@@ -43,6 +46,229 @@ pub fn all() -> Vec<Fixture> {
     all.extend(crate::pages::agenda_card::fixtures());
     all.extend(crate::pages::draft_card::fixtures());
     all
+}
+
+/// The schedules and tasks card (specs/035 T034): everything, a running
+/// task, a paused schedule and a task that waits for a login, each drawn
+/// with the card's own buttons and settings.
+fn schedule() -> Vec<Fixture> {
+    use crate::pages::my_schedules::{action, controls, settings_blocks};
+    let o = |s: &str| Outside::new(s, 300);
+    let at = |s: &str| Outside::new(s, 80);
+    let settings = crate::schedule::store::NotifySettings {
+        quiet_from: "22:00".into(),
+        quiet_to: "07:00".into(),
+        daily_max: 10,
+        results_on: true,
+    };
+    let notify = || Block::Details {
+        key: "notify",
+        summary: "Notifications".into(),
+        open: false,
+        blocks: settings_blocks(&settings),
+    };
+    let activity = || Block::Details {
+        key: "activity",
+        summary: "Activity".into(),
+        open: false,
+        blocks: vec![Block::Note(
+            crate::pages::my_schedules::ACTIVITY_NOTE.into(),
+        )],
+    };
+    let weekly = || Row {
+        title: Line::from(o("Weekly brief")),
+        sub: Some(Line::from("Next run: ").then(at("Friday 16 January 2026, 07:00"))),
+        actions: vec![action(("pause", "Pause")), action(("cancel", "Cancel"))],
+        id: RowId::new("s-weekly"),
+    };
+    let tides = || Row {
+        title: Line::from(o("Tides at the harbour")),
+        sub: Some("Paused by you".into()),
+        actions: vec![
+            action(("resume", "Resume")),
+            action(("extend", "Extend")),
+            action(("cancel", "Cancel")),
+        ],
+        id: RowId::new("s-tides"),
+    };
+    let ferries = || Row {
+        title: Line::from(o("Compare ferry crossings")),
+        sub: Some("Working on it now".into()),
+        actions: vec![action(("cancel_task", "Cancel"))],
+        id: RowId::new("t-ferries"),
+    };
+    let steps = || {
+        Block::Steps(vec![
+            Line::from(o("search.web"))
+                .then(": ")
+                .then(o("ok"))
+                .then(" — ")
+                .then(o("Nordline: 240 kr, 07:15 and 09:40")),
+            Line::from(o("browser.open"))
+                .then(": ")
+                .then(o("ok"))
+                .then(" — ")
+                .then(o("Fjordferry timetable")),
+        ])
+    };
+    let all = Card::new("Schedules and tasks")
+        .with(Block::Heading("Your schedules and tasks".into()))
+        .with(Block::Subheading(Words::fill(
+            "Schedules ({})",
+            vec![Slot::Num(2)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly(), tides()],
+            more: 0,
+        })
+        .with(Block::Subheading(Words::fill(
+            "Tasks ({})",
+            vec![Slot::Num(1)],
+        )))
+        .with(Block::List {
+            rows: vec![ferries()],
+            more: 0,
+        })
+        .with(activity())
+        .with(notify());
+    let mut running = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Compare ferry crossings"))))
+        .with(Block::Note(
+            Line::from("Working on it now. ")
+                .then(o("Looked at 2 pages"))
+                .then("."),
+        ));
+    running
+        .blocks
+        .extend(controls("t-ferries", vec![("cancel_task", "Cancel")]));
+    let running = running
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: true,
+            blocks: vec![
+                Block::Quote(Outside::lines(
+                    "Compare Friday's crossings to the island and tell me the cheapest.",
+                    4000,
+                )),
+                Block::Note(
+                    Line::from("Asked of ")
+                        .then(o("Max"))
+                        .then(" · started ")
+                        .then(at("Thursday 15 January 2026, 08:40")),
+                ),
+                steps(),
+            ],
+        })
+        .with(Block::Subheading(Words::fill(
+            "Schedules ({})",
+            vec![Slot::Num(2)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly(), tides()],
+            more: 0,
+        })
+        .with(notify());
+    let mut paused = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Tides at the harbour"))))
+        .with(Block::Note(
+            Line::from(o("Every day at 06:00"))
+                .then(" · ")
+                .then("Paused by you"),
+        ));
+    paused.blocks.extend(controls(
+        "s-tides",
+        vec![
+            ("resume", "Resume"),
+            ("extend", "Extend"),
+            ("cancel", "Cancel"),
+        ],
+    ));
+    let paused = paused
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: true,
+            blocks: vec![
+                Block::Quote(Outside::lines(
+                    "Tell me the tides at the harbour for today.",
+                    4000,
+                )),
+                Block::Note(
+                    Line::from("Asked of ")
+                        .then(o("Max"))
+                        .then(". Last: ")
+                        .then(at("Wednesday 14 January 2026, 06:00"))
+                        .then(" (a result was posted)."),
+                ),
+                Block::Note(
+                    Line::from("Ends: ")
+                        .then(at("Tuesday 20 January 2026, 06:00"))
+                        .then(" · Posts to ")
+                        .then("your main chat with the agent")
+                        .then("."),
+                ),
+            ],
+        })
+        .with(Block::Subheading(Words::fill(
+            "Other schedules ({})",
+            vec![Slot::Num(1)],
+        )))
+        .with(Block::List {
+            rows: vec![weekly()],
+            more: 0,
+        })
+        .with(notify());
+    let mut waiting = Card::new("Schedules and tasks")
+        .with(Block::Heading(Line::from(o("Book the ferry"))))
+        .with(Block::Note(
+            Line::from("Waiting for a login for ")
+                .then(o("fjordferry.example"))
+                .then(" since ")
+                .then(at("Thursday 15 January 2026, 08:55"))
+                .then(". Add it below; your agent never sees it. ")
+                .then(o("Prepared"))
+                .then("."),
+        ));
+    waiting.blocks.extend(controls(
+        "t-book",
+        vec![("login_form", "Add the login"), ("cancel_task", "Cancel")],
+    ));
+    let waiting = waiting
+        .with(Block::Details {
+            key: "details",
+            summary: "Details".into(),
+            open: false,
+            blocks: vec![Block::Quote(Outside::lines(
+                "Book the 07:15 crossing on Friday.",
+                4000,
+            ))],
+        })
+        .with(notify());
+    vec![
+        fixture("schedule", "schedules-card", None, CardKind::Schedules, all),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("running"),
+            CardKind::Schedules,
+            running,
+        ),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("paused"),
+            CardKind::Schedules,
+            paused,
+        ),
+        fixture(
+            "schedule",
+            "schedules-card",
+            Some("task-waiting"),
+            CardKind::Schedules,
+            waiting,
+        ),
+    ]
 }
 
 /// The live view: an agent's browser, and waiting for its first frame
@@ -141,11 +367,263 @@ fn logins() -> Vec<Fixture> {
     ]
 }
 
+/// One fixture: `connector/card[-state]`, of `kind`.
+fn fixture(
+    connector: &'static str,
+    card: &'static str,
+    state: Option<&'static str>,
+    kind: CardKind,
+    content: Card,
+) -> Fixture {
+    Fixture {
+        connector,
+        card,
+        state,
+        kind,
+        content,
+    }
+}
+
+/// The approval card for one asking action of each connector (specs/035
+/// T036), waiting for the person: Max (max) asks, at `NOW`, for fifteen
+/// minutes.
+fn approvals() -> Vec<Fixture> {
+    use crate::approvals::fields::{Choice, ChoiceKind, Shown, choices_to_json, to_json};
+    use crate::approvals::{Request, shown_text};
+    use sesh_core::FieldKind::{Address, Addresses, Other, Text};
+    let now = u64::try_from(NOW).unwrap_or(0);
+    let ask = |connector: &str,
+               method: &str,
+               description: &str,
+               fields: Vec<Shown>,
+               args: serde_json::Value,
+               choices: Option<serde_json::Value>| {
+        let mut r = Request::pending(format!("r-{method}"), "max", connector, method, now);
+        r.shown_text = shown_text("max", connector, method, description);
+        r.expires_at = now + 15 * 60;
+        r.fields = Some(to_json(&fields));
+        r.args = Some(args);
+        r.choices = choices;
+        crate::pages::approve::approval_card(&r, Some("Max"), now)
+    };
+    let extra = |name: &str, v: serde_json::Value| Shown {
+        label: name.into(),
+        value: v,
+        kind: Other,
+        extra: true,
+        restated: true,
+    };
+    let g = Shown::gateway;
+    let propose = ask(
+        "schedule",
+        "propose",
+        "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.",
+        vec![
+            g("Runs", "every day at 08:00", Other),
+            g("Until", "15 February 2026, 09:00", Other),
+            g("Run by", "Max (max)", Other),
+            g("Name", "Morning brief", Other),
+            g(
+                "Each time, the agent will be asked",
+                "Summarise my unread mail and what is on my calendar today.",
+                Text,
+            ),
+            extra("ends", serde_json::json!("2026-02-15T09:00:00Z")),
+            extra("trigger", serde_json::json!({"daily": "08:00"})),
+        ],
+        serde_json::json!({"title": "Morning brief",
+            "request": "Summarise my unread mail and what is on my calendar today.",
+            "trigger": {"daily": "08:00"}, "ends": "2026-02-15T09:00:00Z"}),
+        Some(choices_to_json(&[
+            Choice {
+                key: "where".into(),
+                label: "Post results in".into(),
+                kind: ChoiceKind::OneOf {
+                    options: vec![
+                        ("chat:c1".into(), "This chat".into()),
+                        ("main".into(), "My main chat with Max".into()),
+                    ],
+                    value: "chat:c1".into(),
+                },
+            },
+            Choice {
+                key: "loud".into(),
+                label: "It may notify me during quiet hours".into(),
+                kind: ChoiceKind::Flag {
+                    value: false,
+                    suggested: false,
+                },
+            },
+        ])),
+    );
+    let submit = ask(
+        "browser",
+        "click",
+        "Submit a form on shop.example by clicking \"Place order\".",
+        vec![
+            g("Site", "shop.example", Address),
+            g("Button", "Place order", Other),
+            Shown::gateway("Element number", serde_json::json!(14), Other),
+        ],
+        serde_json::json!({"n": 14}),
+        None,
+    );
+    let create = ask(
+        "calendar",
+        "create",
+        "Add an event to your calendar.",
+        vec![
+            g("Title", "Dentist", Other),
+            g("Start", "20 January 2026, 14:00", Other),
+            g("End", "20 January 2026, 14:45", Other),
+            g("Location", "Storgata 3, Tromsø", Other),
+        ],
+        serde_json::json!({"title": "Dentist", "start": "2026-01-20T14:00:00+01:00",
+            "end": "2026-01-20T14:45:00+01:00", "location": "Storgata 3, Tromsø"}),
+        None,
+    );
+    let send = ask(
+        "mail",
+        "send",
+        "Send an email.",
+        vec![
+            Shown::gateway("To", serde_json::json!(["kim@example.org"]), Addresses),
+            g("Subject", "Meter reading", Other),
+            g(
+                "Body",
+                "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna",
+                Text,
+            ),
+        ],
+        serde_json::json!({"to": ["kim@example.org"], "subject": "Meter reading",
+            "body": "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna"}),
+        None,
+    );
+    let add = ask(
+        "feeds",
+        "add",
+        "Follow a feed.",
+        vec![
+            g("Address", "https://blog.example.org/feed.xml", Address),
+            g("Name", "Example blog", Other),
+        ],
+        serde_json::json!({"url": "https://blog.example.org/feed.xml", "name": "Example blog"}),
+        None,
+    );
+    let f = |connector, card, content| fixture(connector, card, None, CardKind::Approval, content);
+    vec![
+        f("schedule", "approval-propose", propose),
+        f("browser", "approval-submit", submit),
+        f("calendar", "approval-create", create),
+        f("mail", "approval-send", send),
+        f("feeds", "approval-add", add),
+    ]
+}
+
+/// The memory note and the memory card (specs/035 T032, T035).
+fn memory() -> Vec<Fixture> {
+    use crate::connectors::memory::{Event, Fact, Source};
+    use crate::pages::my_memories::{memories_card_of, note_card};
+    let set = sesh_core::MemorySettings::default();
+    let names = |a: &str| (a == "max").then(|| "Max".to_string());
+    let at = |mins: i64| u64::try_from(NOW - mins * 60).unwrap_or(0);
+    let fact = |id: &str, text: &str, profile: bool| Fact {
+        id: id.into(),
+        owner: "ana".into(),
+        agent: "max".into(),
+        fact: text.into(),
+        updated: "2026-01-15".into(),
+        profile,
+    };
+    let by = |agent: Option<&str>, place: &'static str, name: &str| Source {
+        agent: agent.map(Into::into),
+        place,
+        name: name.into(),
+    };
+    let ev = |memory: &str, kind: &str, by: Source, mins: i64| Event {
+        memory: memory.into(),
+        kind: kind.into(),
+        by,
+        at: at(mins),
+    };
+    let facts = vec![
+        fact(
+            "m1",
+            "Prefers the train to flying when the trip is under six hours.",
+            false,
+        ),
+        fact(
+            "m2",
+            "Has a standing piano lesson on Thursdays at 17:30.",
+            false,
+        ),
+        fact("m3", "Lives in Tromsø, Norway.", true),
+    ];
+    let events = [
+        ev("m1", "added", by(Some("max"), "chat", ""), 30),
+        ev(
+            "m2",
+            "added",
+            by(Some("max"), "schedule", "Weekly brief"),
+            60 * 26,
+        ),
+        ev("m2", "edited", by(None, "card", ""), 60 * 5),
+        ev("m3", "added", by(Some("max"), "chat", ""), 60 * 24 * 9),
+        ev("m3", "profile_on", by(None, "card", ""), 60 * 24 * 2),
+    ];
+    let of = |id: &str| -> Vec<&Event> { events.iter().filter(|e| e.memory == id).collect() };
+    let chars = facts
+        .iter()
+        .filter(|f| f.profile)
+        .map(|f| f.fact.chars().count())
+        .sum();
+    let card = |facts: &[Fact], count, chars| {
+        memories_card_of(&set, &names, facts, &of, (count, chars), true)
+    };
+    vec![
+        fixture(
+            "memory",
+            "note",
+            None,
+            CardKind::Note,
+            note_card("Max", (2, 1, 0)),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            None,
+            CardKind::Memory,
+            card(&facts, 1, chars),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            Some("profile"),
+            CardKind::Memory,
+            card(&facts[2..], 1, chars),
+        ),
+        fixture(
+            "memory",
+            "memory-card",
+            Some("empty"),
+            CardKind::Memory,
+            card(&[], 0, 0),
+        ),
+    ]
+}
+
 /// The kinds `all()` has fixtures for: the test below checks each has
 /// one. It becomes `CardKind::ALL` once every card is on the model
 /// (specs/035 T040, T044).
 #[cfg(test)]
-const WITH_FIXTURES: &[CardKind] = &[];
+const WITH_FIXTURES: &[CardKind] = &[
+    CardKind::Approval,
+    CardKind::Note,
+    CardKind::Memory,
+    CardKind::Schedules,
+    CardKind::Agenda,
+    CardKind::Draft,
+];
 
 /// The font family a gallery page names: the repository's DejaVu Sans.
 const GALLERY_FONT: &str = "sesh-gallery";

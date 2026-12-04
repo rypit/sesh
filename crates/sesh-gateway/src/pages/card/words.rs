@@ -305,6 +305,16 @@ impl Outside {
         }
     }
 
+    /// An approval's value, never cut, as a field of `kind` shows it:
+    /// what the person reads is what runs (specs/012 FR-003). Only the
+    /// approval's stored call uses it.
+    pub fn whole(text: &str, kind: FieldKind) -> Self {
+        Outside {
+            text: text.to_string(),
+            kind,
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -343,6 +353,12 @@ impl Line {
 
     pub fn then(mut self, p: impl Into<Piece>) -> Self {
         self.0.push(p.into());
+        self
+    }
+
+    /// This line, then all of `other`.
+    pub fn and(mut self, other: Line) -> Self {
+        self.0.extend(other.0);
         self
     }
 
@@ -531,5 +547,11 @@ data-style=date>15 January 2026</time>"
             "Asked of <bdi dir=auto>&lt;img src=x onerror=alert(1)&gt;</bdi> today"
         );
         assert_eq!(Line::new().html(), "");
+        assert_eq!(
+            Line::from("A ")
+                .and(Line::from(Outside::new("b", 9)).then("."))
+                .html(),
+            "A <bdi dir=auto>b</bdi>."
+        );
     }
 }

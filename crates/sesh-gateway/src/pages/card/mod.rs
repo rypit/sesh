@@ -69,6 +69,7 @@ pub(crate) const THEME_VARS: &[&str] = &[
 #[allow(dead_code)]
 mod model {
     use super::words::{Line, Outside, Time, Words};
+    use sesh_core::FieldKind;
 
     pub struct Card {
         /// The small grey label above the title: "Memory", "Calendar".
@@ -131,6 +132,16 @@ mod model {
             blocks: Vec<Block>,
         },
         Form(Vec<Field>),
+        /// Blocks that belong to one thing (a schedule's controls, a
+        /// memory): their buttons send its `id`, and a field in it is
+        /// collected before one elsewhere. With `edit`, the group has a
+        /// second face, hidden until a `Target::Toggle` button shows it
+        /// in place of the first.
+        Group {
+            id: Option<RowId>,
+            blocks: Vec<Block>,
+            edit: Vec<Block>,
+        },
         Buttons {
             actions: Vec<Action>,
             expires: Option<Time>,
@@ -142,6 +153,44 @@ mod model {
         Day(Time),
         /// The live view's image stream (the live view only).
         Live,
+        /// An approval's stored call (specs/012 research.md R4, specs/032):
+        /// each label as the gateway stored it when the request was made
+        /// (an extra argument's name is the agent's, so it is marked as
+        /// one), each value whole. `full` is the details' list, every
+        /// value in its box; otherwise the summary, a long text quoted.
+        Call {
+            rows: Vec<CallRow>,
+            full: bool,
+        },
+        /// Choices whose options name things from outside (an approval's
+        /// choices and its standing rule's scope, specs/022 R10, specs/015):
+        /// each control's name and values are the gateway's, never the
+        /// text beside them.
+        Pick(Vec<Pick>),
+    }
+
+    pub struct CallRow {
+        pub label: Outside,
+        /// An argument the method declares no label for.
+        pub extra: bool,
+        pub kind: FieldKind,
+        /// One a line: a list's items, or the one value.
+        pub value: Vec<Outside>,
+    }
+
+    pub struct Pick {
+        /// The control's name, which an action collects.
+        pub name: &'static str,
+        pub label: Line,
+        pub input: PickInput,
+    }
+
+    pub enum PickInput {
+        Tick {
+            checked: bool,
+        },
+        /// One of these: its value, its label, and whether it is chosen.
+        One(Vec<(&'static str, Line, bool)>),
     }
 
     pub enum Value {
@@ -248,6 +297,9 @@ mod model {
         /// must be a card of `kind`, becomes the frame's. An empty `path`
         /// posts nothing: the frame goes to `kind` with the same grant.
         Replace { path: &'static str, kind: CardKind },
+        /// Post nothing: show the other face of the button's `Group`
+        /// (a memory's editor, and back), in place.
+        Toggle,
     }
 
     /// Every kind of card (data-model.md `CardKind`): its framed
@@ -403,6 +455,7 @@ pub(crate) const LEGACY_STYLE: &str = concat!(frame!(), base!(), buttons!());
 /// What every card's script starts with: one way to ask the gateway,
 /// a line for what happened, and the frame's height. The card tells the
 /// chat a number and nothing else, and acts on nothing the chat sends.
+#[allow(dead_code)] // goes with T038
 pub(super) const BASE_JS: &str = r#"async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
   return [r.status, await r.json().catch(() => ({}))];
@@ -415,12 +468,14 @@ new ResizeObserver(tell).observe(document.body);"#;
 /// It holds nothing of the request: its script asks with the secret in
 /// the frame's own address. No cookie, no stored state. `style` is the
 /// card's own rules, after the shared ones.
+#[allow(dead_code)] // goes with T038
 pub(super) fn legacy_shell(title: &str, style: &str, script: &str) -> Response {
     legacy_page(title, style, "Loading…", script)
 }
 
 /// A card with `body` (the gateway's own HTML, escaped where it must
 /// be) in `#body`, then `#result`, and `BASE_JS` before `script`.
+#[allow(dead_code)] // goes with T038
 pub(super) fn legacy_page(title: &str, style: &str, body: &str, script: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
@@ -449,7 +504,14 @@ pub(crate) const CARD_JS: &str = include_str!("card.js");
 /// `kind` decides the policy: only the live view shows images (`blob:`).
 #[allow(dead_code)]
 pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
-    shell(kind, label.into(), "")
+    shell(kind, label.into(), "", false)
+}
+
+/// The same shell as a page of its own, never framed (the memories and
+/// schedules pages, which take the cards' blocks so a rule stays in one
+/// place): the card fills the page, with no frame around it.
+pub(super) fn full_page(kind: CardKind, label: impl Into<words::Words>) -> Response {
+    shell(kind, label.into(), "", true)
 }
 
 /// The live view's shell (spec FR-008's one exception): the card's
@@ -458,15 +520,16 @@ pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
 /// open its stream (`ws:`/`wss:`) and show the frames (`blob:`). The
 /// stream runs only from events, so it may use `CARD_JS`'s `say`.
 pub(crate) fn live_page(label: impl Into<words::Words>, stream: &'static str) -> Response {
-    shell(CardKind::Live, label.into(), stream)
+    shell(CardKind::Live, label.into(), stream, false)
 }
 
-fn shell(kind: CardKind, label: words::Words, stream: &str) -> Response {
+fn shell(kind: CardKind, label: words::Words, stream: &str, full: bool) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let class = if full { " class=page" } else { "" };
     let card =
         render::card(&Card::new(label.clone()).with(Block::Note(words::Line::from("Loading…"))));
     let html = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8>\
+        "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
 <link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
@@ -549,6 +612,12 @@ mod tests {
         assert!(!csp.contains("frame-ancestors"));
         // Two shells never share a nonce.
         let (other, _) = shell(CardKind::Memory).await;
+        // A page of its own is the same shell, filling the page.
+        let r = full_page(CardKind::Memory, "Memory");
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("<!doctype html><html lang=en class=page>"));
+        assert!(STYLE.contains("html.page #card{border:0}"));
         assert_ne!(csp, other);
         // Only the live view shows images, from its own stream.
         let (live, _) = shell(CardKind::Live).await;
@@ -587,6 +656,15 @@ mod tests {
             "details[data-k]",
             "iframe:height",
             "/state",
+            "here === base ? location.search : \"\"",
+            // The schedules card's older address acts at its own.
+            ".replace(/^\\/frame\\//, \"/schedules-card/\")",
+            // A replace inside a row goes to that row's card.
+            "encodeURIComponent(row.dataset.id)",
+            // A field in the button's own row or group comes first.
+            "value(card, row, name)",
+            // A group's second face, shown in place (a memory's editor).
+            "data-toggle",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }

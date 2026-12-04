@@ -196,7 +196,8 @@ pub(crate) fn schedule_stack() {
             "the approval page shows {want:?}: {text}"
         );
     }
-    assert!(html.contains("data-choice=\"where\"") && html.contains("data-choice=\"loud\""));
+    // The choices' controls, named by their place (specs/035).
+    assert!(html.contains("type=radio name=c0") && html.contains("type=checkbox name=c1"));
     assert!(
         !html.contains("Always allow"),
         "no standing rule for a schedule"

@@ -7,7 +7,8 @@
 //! over. Either is opened by a grant bound to this page and to that
 //! person. No agent reaches any of it.
 
-use super::my_schedules::{STYLE, headers};
+use super::card::words::{Line, OUTSIDE_MAX, Outside, Piece, Slot, Time, TimeStyle, Words};
+use super::card::{Action, Block, Card, CardKind, Field, Input, RowId, Style, Target};
 use super::*;
 use crate::connectors::memory::{Edited, Event, Marked, Source};
 use crate::schedule::store::Page;
@@ -123,11 +124,19 @@ pub fn count(counts: &mut (u64, u64, u64), change: crate::connectors::memory::Ch
 }
 
 /// `GET /note/{grant}?added=&updated=&forgotten=&by=`: the small card
-/// under a reply in which memories changed (specs/034 FR-012). It holds
-/// no fact: a count, the agent's display name, and one button that puts
-/// the memory card in this frame's place (specs/031 FR-009), with the
-/// secret from the frame's own address.
-pub(super) async fn memories_note(
+/// under a reply in which memories changed (specs/034 FR-012). Its
+/// shell; the card script asks `/state` with the address's query.
+pub(super) async fn memories_note(Path(_grant): Path<String>) -> Response {
+    super::card::page(CardKind::Note, "Memory")
+}
+
+/// `POST /note/{grant}/state?added=&updated=&forgotten=&by=`: the note,
+/// drawn on the model. It holds no fact: a count, the agent's display
+/// name from the query (shown, never trusted: outside text), and one
+/// button that puts the memory card in this frame's place (specs/031
+/// FR-009), with the secret from the frame's own address. Like the note
+/// it needs no grant to show: nothing on it is the person's.
+pub(super) async fn memories_note_state(
     Path(_grant): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
@@ -142,181 +151,120 @@ pub(super) async fn memories_note(
         .map(|b| b.chars().filter(|c| !c.is_control()).take(64).collect())
         .filter(|b: &String| !b.trim().is_empty())
         .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
-    let text = note_text(&name, n("added"), n("updated"), n("forgotten"));
-    super::card::legacy_page(
-        "Memory",
-        NOTE_STYLE,
-        &format!(
-            "<p class=who>Memory</p><div class=row><span>{}.</span>\
-<button class='sm alt' id=open>See what I remember</button></div>",
-            escape(&text, FieldKind::Text)
-        ),
-        NOTE_JS,
-    )
+    let card = note_card(&name, (n("added"), n("updated"), n("forgotten")));
+    Json(json!({"html": super::card::render::card(&card)})).into_response()
 }
 
-/// The note is one line: its words, and the button at the end of it.
-const NOTE_STYLE: &str =
-    ".row{margin:2px 0 0}.row button{margin-left:auto}#result:empty{display:none}";
-
-const NOTE_JS: &str = "document.getElementById('open').addEventListener('click', () => \
-location.replace(location.pathname.replace('/note/', '/memory-card/') + location.hash));";
-
-const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
-async function post(path, body) {
-  const r = await fetch(base + path, {method: "POST", headers: {"content-type": "application/json"},
-    body: JSON.stringify(Object.assign({secret}, body))});
-  return [r.status, await r.json().catch(() => ({}))];
+/// The note as a card: `name`'s counts in the gateway's words, as
+/// `note_text` says them, and the button to the memory card.
+pub(super) fn note_card(name: &str, (added, updated, forgotten): (u64, u64, u64)) -> Card {
+    let mut line = Line::from(Outside::new(name, 64));
+    let mut none = true;
+    for (n, one, many) in [
+        (added, " saved {} memory", " saved {} memories"),
+        (updated, " updated {} memory", " updated {} memories"),
+        (forgotten, " forgot {} memory", " forgot {} memories"),
+    ] {
+        if n == 0 {
+            continue;
+        }
+        if !none {
+            line = line.then(",");
+        }
+        none = false;
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        line = line.then(Words::fill(
+            if n == 1 { one } else { many },
+            vec![Slot::Num(n)],
+        ));
+    }
+    if none {
+        line = line.then(" changed no memories");
+    }
+    Card::new("Memory")
+        .with(Block::Note(line.then(".")))
+        .with(Block::Buttons {
+            actions: vec![Action {
+                verb: "open",
+                label: Words::new("See what I remember"),
+                style: Style::Small,
+                target: Target::Replace {
+                    path: "",
+                    kind: CardKind::Memory,
+                },
+            }],
+            expires: None,
+        })
 }
-// The frame is as tall as its content: the card tells the chat a number
-// and nothing else, and acts on nothing the chat sends (FR-007).
-const tell = () => { if (parent !== window) parent.postMessage({type: "iframe:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*"); };
-const say = (m) => { document.getElementById("result").textContent = m || ""; };
-function show(s, t) {
-  document.getElementById("list").innerHTML = s === 200 ? t.html : "";
-  say(t.message || (s === 200 ? "" : "Error " + s));
-  for (const x of document.querySelectorAll("time[data-at]"))
-    x.textContent = new Date(x.dataset.at * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
-  for (const b of document.querySelectorAll("button[data-act]"))
-    b.addEventListener("click", async () => {
-      const a = b.dataset.act, sec = b.closest("section");
-      if (a === "edit_open" || a === "edit_cancel") {
-        sec.querySelector(".edit").hidden = a !== "edit_open";
-        sec.querySelector(".shown").hidden = a === "edit_open";
-        if (a === "edit_open") sec.querySelector("textarea").focus();
-        return tell();
-      }
-      // A frame can't ask with a dialog: forgetting takes a second tap.
-      if (a === "forget" && !b.dataset.sure) {
-        b.dataset.sure = 1; b.textContent = "Forget it? Tap again"; b.classList.replace("danger", "sure-go");
-        setTimeout(() => { delete b.dataset.sure; b.textContent = "Forget"; b.classList.replace("sure-go", "danger"); }, 5000);
-        return;
-      }
-      const body = {action: a, fact: b.dataset.id};
-      if (a === "edit") body.text = sec.querySelector("textarea").value;
-      if (a === "forget_all") {
-        body.confirm = prompt('This removes everything your agents remember about you. Type "forget everything" to go ahead.') || "";
-        if (!body.confirm) return;
-      }
-      const all = [...document.querySelectorAll("button")];
-      for (const x of all) x.disabled = true;
-      const [s2, t2] = await post("/act", body);
-      if (s2 === 200) return show(s2, t2);
-      // What was typed stays, unless the memory is gone.
-      if (s2 === 404 || s2 === 403) await load(); else for (const x of all) x.disabled = false;
-      say(t2.message || ("Error " + s2));
-    });
-  tell();
-}
-async function load() { const [s, t] = await post("/state", {}); show(s, t); }
-new ResizeObserver(tell).observe(document.body);
-load();"#;
 
-/// What the card and the page both add: a memory's editor, its
-/// history and the box its text is shown in.
-const MEM_STYLE: &str = "[hidden]{display:none!important}.req{overflow-wrap:anywhere;unicode-bidi:isolate}\
-textarea{box-sizing:border-box;width:100%;min-height:84px;font:inherit;padding:8px;border-radius:8px;border:1px solid #9a9aa6;background:transparent;color:inherit}\
-details.more{font-size:14px;margin-top:6px}details.more>summary{opacity:.75;cursor:pointer}details.more ul{margin:6px 0;padding-left:20px}\
-bdi{font-weight:600}#result{font-size:14px}";
-
-/// The page's own buttons: a memory's row of them (each at least 36
-/// pixels tall, specs/031 SC-005), Save the dark one.
-const PAGE_BUTTONS: &str = ".row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px}\
-.row button{min-height:36px;margin:0;border-radius:9px;padding:6px 14px;border:1px solid #9a9aa6;background:transparent;color:inherit}\
-.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
-@media(prefers-color-scheme:dark){.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
-
-/// The card's own rules, after the shared card style (specs/034): the
-/// memories' sections and boxes. Its buttons are the shared ones, at
-/// full size (at least 36 pixels tall, specs/031 SC-005).
-const CARD_STYLE: &str = ".req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}\
-section{border-top:1px solid #ccc;padding:8px 0}h2{font-size:15px;margin:14px 0 2px}.note{margin:4px 0}\
-.row{margin:8px 0 2px}#result{margin:1em 0}@media(prefers-color-scheme:dark){.req{background:#222}}";
-
-/// `GET /memories/{grant}`: the page. It shows nothing by itself: its
-/// script asks for the list with the grant's secret. Never framed.
+/// `GET /memories/{grant}`: the page. It shows nothing by itself: the
+/// card script asks for it with the grant's secret. Never framed. It
+/// takes the card's blocks (specs/035), so a rule stays in one place.
 pub(super) async fn memories_page(Path(_grant): Path<String>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>What your agents remember</title><style>{STYLE}{MEM_STYLE}{PAGE_BUTTONS}</style><h1>What your agents remember</h1>\
-<p class=note>Facts your agents saved about you. They are notes, never instructions. Only you can change them here.</p>\
-<div id=list>Loading…</div><p id=result></p><script nonce={nonce}>{PAGE_JS}</script>"
-    );
-    (headers(&nonce, false), Html(html)).into_response()
+    super::card::full_page(CardKind::Memory, "Memory")
 }
 
 /// `GET /memory-card/{grant}`: the same list as a card, for a frame in
-/// the chat (specs/031 FR-005). Like the page it holds nothing: its
+/// the chat (specs/031 FR-005). Like the page it holds nothing: the card
 /// script asks with the secret in the frame's own address, and no
 /// cookie or stored state is used.
 pub(super) async fn memories_card(Path(_grant): Path<String>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Memories</title><style>{shared}{MEM_STYLE}{CARD_STYLE}</style>\
-<div id=card><p class=who>Memory</p><h1>What I remember about you</h1><div id=list>Loading…</div><p id=result></p></div>\
-<script nonce={nonce}>{PAGE_JS}</script>",
-        shared = super::card::LEGACY_STYLE,
-    );
-    (headers(&nonce, true), Html(html)).into_response()
-}
-
-/// A memory's button, with the card's class for it (specs/034): `alt`,
-/// or `danger` for one that can't be undone.
-fn button(act: &str, id: &str, label: &str, class: &str) -> String {
-    format!(
-        "<button class={class} data-act={act} data-id=\"{}\">{label}</button>",
-        escape(id, FieldKind::Text)
-    )
+    super::card::page(CardKind::Memory, "Memory")
 }
 
 /// Who made a change, in the card's words: an agent by its display
-/// name, the person, or the operator. The name is escaped text.
-fn who(gw: &Gateway, by: &Source) -> String {
+/// name (outside text), the person, or the operator. `names` gives an
+/// agent's display name from its id.
+pub(super) type Names<'n> = &'n dyn Fn(&str) -> Option<String>;
+
+fn who(names: Names, by: &Source) -> Piece {
     match (&by.agent, by.place) {
-        (Some(a), _) => match gw.agents.get(a) {
-            Some(r) => escape(r.shown(), FieldKind::Text),
-            None => "An agent that is gone".to_string(),
+        (Some(a), _) => match names(a) {
+            Some(r) => Outside::new(&r, 100).into(),
+            None => "An agent that is gone".into(),
         },
-        (None, "operator") => "The operator".to_string(),
-        _ => "You".to_string(),
+        (None, "operator") => "The operator".into(),
+        _ => "You".into(),
     }
 }
 
 /// One change as a sentence: "max updated this in the scheduled run
 /// Weekly brief". A run's name or a task's title is the person's own
-/// content: shown as text, set apart, never markup.
-fn said(gw: &Gateway, e: &Event, with_chat: bool) -> String {
+/// content: outside text.
+fn said(names: Names, e: &Event, with_chat: bool) -> Line {
     let did = match e.kind.as_str() {
-        "added" => "added this",
-        "updated" => "updated this",
-        "edited" => "edited this",
-        "profile_on" => "put this in your profile",
-        "profile_off" => "took this out of your profile",
-        _ => "changed this",
+        "added" => " added this",
+        "updated" => " updated this",
+        "edited" => " edited this",
+        "profile_on" => " put this in your profile",
+        "profile_off" => " took this out of your profile",
+        _ => " changed this",
     };
-    let named = |what: &str| {
+    let line = Line::from(who(names, &e.by)).then(did);
+    let named = |line: Line, a: &'static str, the: &'static str| {
         if e.by.name.is_empty() {
-            format!(" in a {what}")
+            line.then(a)
         } else {
-            format!(
-                " in the {what} <bdi>{}</bdi>",
-                escape(&e.by.name, FieldKind::Text)
-            )
+            line.then(the).then(Outside::new(&e.by.name, 200))
         }
     };
-    let place = match e.by.place {
-        "schedule" => named("scheduled run"),
-        "task" => named("task"),
-        "chat" if with_chat => " in a chat".to_string(),
-        _ => String::new(),
-    };
-    format!("{} {did}{place}", who(gw, &e.by))
+    match e.by.place {
+        "schedule" => named(line, " in a scheduled run", " in the scheduled run "),
+        "task" => named(line, " in a task", " in the task "),
+        "chat" if with_chat => line.then(" in a chat"),
+        _ => line,
+    }
 }
 
-fn when(at: u64) -> String {
-    format!("<time data-at={at}></time>")
+/// " · " and when, in the person's own language.
+fn when(at: u64) -> Words {
+    Words::fill(
+        " · {}",
+        vec![Slot::Time(Time::new(
+            i64::try_from(at).unwrap_or(i64::MAX),
+            TimeStyle::DateTime,
+        ))],
+    )
 }
 
 fn event_json(e: &Event) -> Value {
@@ -326,6 +274,123 @@ fn event_json(e: &Event) -> Value {
         _ => "person",
     };
     json!({"kind": e.kind, "by": by, "place": e.by.place, "name": e.by.name, "at": e.at})
+}
+
+/// A memory's button: small text, secondary.
+fn alt(verb: &'static str, label: &'static str, target: Target) -> Action {
+    Action {
+        verb,
+        label: Words::new(label),
+        style: Style::Alt,
+        target,
+    }
+}
+
+const ACT: Target = Target::Post {
+    path: "act",
+    collect: &[],
+};
+
+/// One memory: its text, who changed it last, its buttons and its
+/// history; and, a tap away in its place, its editor.
+fn memory(
+    names: Names,
+    f: &crate::connectors::memory::Fact,
+    events: &[&Event],
+    max: usize,
+) -> Block {
+    // A memory from before its history was kept says what the store
+    // holds: whose agent saved it and the day it changed. The line under
+    // a memory is about its text: who wrote or changed it last. A
+    // profile mark alone is in the history.
+    let wrote = events
+        .iter()
+        .rev()
+        .find(|e| !e.kind.starts_with("profile_"))
+        .or(events.last());
+    let last = match wrote {
+        Some(e) => said(names, e, false).then(when(e.at)),
+        None => Line::from("Saved by ")
+            .then(who(
+                names,
+                &Source {
+                    agent: Some(f.agent.clone()),
+                    place: "chat",
+                    name: String::new(),
+                },
+            ))
+            .then(" · last changed ")
+            .then(Outside::new(&f.updated, 40)),
+    };
+    let mut blocks = vec![
+        // A fact is content an agent wrote: outside text, never markup.
+        Block::Quote(Outside::lines(&f.fact, OUTSIDE_MAX)),
+        Block::Note(last),
+        Block::Buttons {
+            actions: vec![
+                alt("edit_open", "Edit", Target::Toggle),
+                if f.profile {
+                    alt("profile_off", "Take out of my profile", ACT)
+                } else {
+                    alt("profile_on", "Add to my profile", ACT)
+                },
+                Action {
+                    verb: "forget",
+                    label: Words::new("Forget"),
+                    style: Style::Danger {
+                        ask: Words::new("Forget it?"),
+                        go: Words::new("Forget"),
+                        keep: Words::new("Keep"),
+                    },
+                    target: ACT,
+                },
+            ],
+            expires: None,
+        },
+    ];
+    if !events.is_empty() {
+        blocks.push(Block::Details {
+            key: "history",
+            summary: Words::new("History"),
+            open: false,
+            blocks: vec![Block::Steps(
+                events
+                    .iter()
+                    .map(|e| said(names, e, true).then(when(e.at)))
+                    .collect(),
+            )],
+        });
+    }
+    Block::Group {
+        id: RowId::new(&f.id),
+        blocks,
+        edit: vec![
+            // The editor holds the text itself, kept exactly.
+            Block::Form(vec![Field {
+                id: "text",
+                label: Words::new("The memory's text"),
+                input: Input::TextArea {
+                    value: Some(Outside::lines(&f.fact, OUTSIDE_MAX)),
+                    max: u32::try_from(max).unwrap_or(u32::MAX),
+                },
+            }]),
+            Block::Buttons {
+                actions: vec![
+                    Action {
+                        verb: "edit",
+                        label: Words::new("Save"),
+                        style: Style::Main,
+                        target: Target::Post {
+                            path: "act",
+                            collect: &["text"],
+                        },
+                    },
+                    alt("edit_cancel", "Cancel", Target::Toggle),
+                ],
+                expires: None,
+            },
+        ],
+    }
 }
 
 /// The owner's memories as the card and the page show them and as their
@@ -348,83 +413,8 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
     // A history that can't be read leaves the memories shown without it.
     let history = gw.memory.history(owner).await.unwrap_or_default();
     let of = |id: &str| -> Vec<&Event> { history.iter().filter(|e| e.memory == id).collect() };
-    let mut html = format!(
-        "<p class=note>Your profile is what your agents are shown in every chat: {count} of {} facts, {chars} of {} characters.</p>",
-        set.profile_max_facts, set.profile_max_chars
-    );
-    for (title, in_profile) in [("Your profile", true), ("Everything else", false)] {
-        let part: Vec<_> = facts.iter().filter(|f| f.profile == in_profile).collect();
-        if part.is_empty() {
-            continue;
-        }
-        html.push_str(&format!("<h2>{title}</h2>"));
-        for f in part {
-            let events = of(&f.id);
-            // A memory from before its history was kept says what the
-            // store holds: whose agent saved it and the day it changed.
-            // The line under a memory is about its text: who wrote or
-            // changed it last. A profile mark alone is in the history.
-            let wrote = events
-                .iter()
-                .rev()
-                .find(|e| !e.kind.starts_with("profile_"))
-                .or(events.last());
-            let last = match wrote {
-                Some(e) => format!("{} · {}", said(gw, e, false), when(e.at)),
-                None => format!(
-                    "Saved by {} · last changed {}",
-                    who(
-                        gw,
-                        &Source {
-                            agent: Some(f.agent.clone()),
-                            place: "chat",
-                            name: String::new()
-                        }
-                    ),
-                    escape(&f.updated, FieldKind::Text)
-                ),
-            };
-            let past = if events.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<details class=more><summary>History</summary><ul>{}</ul></details>",
-                    events
-                        .iter()
-                        .map(|e| format!("<li>{} · {}</li>", said(gw, e, true), when(e.at)))
-                        .collect::<String>()
-                )
-            };
-            // A fact is content an agent wrote: shown as text, never markup.
-            let text = escape(&f.fact, FieldKind::Text);
-            // The editor holds the text itself, to be kept exactly.
-            let value = super::card::words::escape_value(&f.fact);
-            html.push_str(&format!(
-                "<section><div class=shown><div class=req>{text}</div><p class=note>{last}</p>\
-<div class=row>{}{}{}</div></div>\
-<div class=edit hidden><textarea maxlength={} aria-label=\"The memory's text\">{value}</textarea>\
-<div class=row><button class=go data-act=edit data-id=\"{id}\">Save</button>{}</div></div>{past}</section>",
-                button("edit_open", &f.id, "Edit", "alt"),
-                if in_profile {
-                    button("profile_off", &f.id, "Take out of my profile", "alt")
-                } else {
-                    button("profile_on", &f.id, "Add to my profile", "alt")
-                },
-                button("forget", &f.id, "Forget", "danger"),
-                set.max_chars,
-                button("edit_cancel", &f.id, "Cancel", "alt"),
-                id = escape(&f.id, FieldKind::Text),
-            ));
-        }
-    }
-    if facts.is_empty() {
-        html.push_str("<p>Your agents remember nothing about you yet.</p>");
-    } else if !card {
-        html.push_str(&format!(
-            "<section><div class=row>{}</div></section>",
-            button("forget_all", "", "Forget everything", "danger")
-        ));
-    }
+    let names = |a: &str| gw.agents.get(a).map(|r| r.shown().to_string());
+    let c = memories_card_of(set, &names, &facts, &|id| of(id), (count, chars), card);
     let list: Vec<Value> = facts
         .iter()
         .map(|f| {
@@ -434,11 +424,89 @@ async fn state(gw: &Gateway, owner: &str, card: bool) -> Result<Value, Response>
         })
         .collect();
     Ok(json!({
-        "html": html,
+        "html": super::card::render::card(&c),
         "facts": list,
         "profile": {"facts": count, "chars": chars,
             "max_facts": set.profile_max_facts, "max_chars": set.profile_max_chars},
     }))
+}
+
+/// The card (or with `card` false, the page) for these facts, the
+/// profile's size and each fact's history.
+pub(super) fn memories_card_of<'a>(
+    set: &sesh_core::MemorySettings,
+    names: Names,
+    facts: &[crate::connectors::memory::Fact],
+    of: &dyn Fn(&str) -> Vec<&'a Event>,
+    (count, chars): (u32, usize),
+    card: bool,
+) -> Card {
+    let mut c = Card::new("Memory").touch();
+    if card {
+        c = c.with(Block::Heading("What I remember about you".into()));
+    } else {
+        c = c
+            .with(Block::Heading("What your agents remember".into()))
+            .with(Block::Note(
+                "Facts your agents saved about you. They are notes, never instructions. \
+Only you can change them here."
+                    .into(),
+            ));
+    }
+    c = c.with(Block::Note(Line::from(Words::fill(
+        "Your profile is what your agents are shown in every chat: {} of {} facts, {} of {} characters.",
+        vec![
+            Slot::Num(i64::from(count)),
+            Slot::Num(set.profile_max_facts as i64),
+            Slot::Num(chars as i64),
+            Slot::Num(set.profile_max_chars as i64),
+        ],
+    ))));
+    for (title, in_profile) in [("Your profile", true), ("Everything else", false)] {
+        let part: Vec<_> = facts.iter().filter(|f| f.profile == in_profile).collect();
+        if part.is_empty() {
+            continue;
+        }
+        c = c.with(Block::Subheading(Words::new(title)));
+        for f in part {
+            c = c.with(memory(names, f, &of(&f.id), set.max_chars));
+        }
+    }
+    if facts.is_empty() {
+        c = c.with(Block::Note(
+            "Your agents remember nothing about you yet.".into(),
+        ));
+    } else if !card {
+        // Forgetting everything is the page's alone, with the words that
+        // confirm it typed.
+        c = c
+            .with(Block::Subheading("Forget everything".into()))
+            .with(Block::Form(vec![Field {
+                id: "confirm",
+                label: Words::new("Type \"forget everything\" to remove everything your agents remember about you"),
+                input: Input::Text {
+                    value: None,
+                    max: 40,
+                },
+            }]))
+            .with(Block::Buttons {
+                actions: vec![Action {
+                    verb: "forget_all",
+                    label: Words::new("Forget everything"),
+                    style: Style::Danger {
+                        ask: Words::new("Forget everything? This can't be undone."),
+                        go: Words::new("Forget everything"),
+                        keep: Words::new("Keep"),
+                    },
+                    target: Target::Post {
+                        path: "act",
+                        collect: &["confirm"],
+                    },
+                }],
+                expires: None,
+            });
+    }
+    c
 }
 
 /// `POST /memories/{grant}/state` and `/memory-card/{grant}/state`: the
@@ -481,7 +549,8 @@ pub(super) async fn memories_act(
         Err(r) => return r,
     };
     let card = is_card(&uri);
-    let id = b["fact"].as_str().unwrap_or("");
+    // The card script sends the memory's group's `id` (specs/035).
+    let id = b["fact"].as_str().or(b["id"].as_str()).unwrap_or("");
     let set = &gw.settings.memory;
     let gone = || msg(StatusCode::NOT_FOUND, "That memory is no longer there.");
     let unavailable = || msg(StatusCode::SERVICE_UNAVAILABLE, "Memories are unavailable.");
