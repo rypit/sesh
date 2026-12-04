@@ -8,6 +8,11 @@
 //! - `POST /admin/commands/<feature>/<action>` with `{owner, args}`: runs
 //!   one, by the kernel, as `Actor::Operator` for the owner named (checked
 //!   against the users file): audited before a change and after.
+//! - `POST /admin/cards/<feature>/<card>` with `{owner, about?}`: a grant
+//!   for one declared card of one feature, bound to the owner named and
+//!   that card, and the address of the person's own page that opens it,
+//!   its secret in the fragment only (`sesh card`). Audited as the
+//!   operator's before it is issued; never one of the core's own cards.
 //! - `GET /admin/supervisor`: the supervisor's report, for `sesh doctor`.
 //! - `GET /admin/model/check`: the model channel's self-checks.
 //! - `GET /admin/secret-store`: whether the gateway can sign in to the
@@ -38,6 +43,7 @@ pub fn router(admin: Admin) -> Router {
     Router::new()
         .route("/admin/commands", get(list))
         .route("/admin/commands/{feature}/{action}", post(run))
+        .route("/admin/cards/{feature}/{card}", post(card))
         .route("/admin/supervisor", get(report))
         .route("/admin/model/check", get(model_check))
         .route("/admin/secret-store", get(secret_store))
@@ -94,6 +100,11 @@ impl Kernel {
             .registry
             .iter()
             .filter_map(|f| {
+                let cards: Vec<Value> = f
+                    .cards
+                    .iter()
+                    .map(|c| json!({"id": c.id, "label": c.label.text()}))
+                    .collect();
                 let actions: Vec<Value> = f
                     .actions
                     .iter()
@@ -108,11 +119,110 @@ impl Kernel {
                         }))
                     })
                     .collect();
-                (!actions.is_empty())
-                    .then(|| json!({"id": f.id, "about": f.about.text(), "actions": actions}))
+                (!actions.is_empty() || !cards.is_empty()).then(|| {
+                    json!({"id": f.id, "about": f.about.text(), "actions": actions, "cards": cards})
+                })
             })
             .collect();
         json!({"features": features})
+    }
+}
+
+/// A person's own page of one card, for the operator to hand them.
+pub struct PageLink {
+    /// `/p/<feature>/<card>/<grant>`, on the people's listener.
+    pub path: String,
+    /// For the address's fragment only.
+    pub secret: String,
+    pub expires_at: i64,
+}
+
+impl Kernel {
+    /// Issues a grant for `owner`'s card `card` of `feature` (about
+    /// `about`, if the card is about one thing): bound to that owner and
+    /// that card, lasting the card's lifetime, audited as the operator's
+    /// before it is issued. The core's own cards are never issued here.
+    pub async fn issue_card(
+        &self,
+        who: &super::kernel::Authorised,
+        feature: &str,
+        card: &str,
+        about: Option<&str>,
+    ) -> Result<PageLink, Refused> {
+        let super::cx::Actor::Operator { owner } = who.actor() else {
+            return Err(Refused {
+                status: 403,
+                message: "only the operator issues a card's grant".into(),
+            });
+        };
+        let Some((f, c)) = self.card_decl(feature, card) else {
+            return Err(Refused {
+                status: 404,
+                message: "no such card".into(),
+            });
+        };
+        if about.is_some_and(|a| a.is_empty() || a.len() > 128 || a.contains('/')) {
+            return Err(Refused {
+                status: 400,
+                message: "what the card is about must be one id".into(),
+            });
+        }
+        let mut e = Entry::new(Who::Operator, Logged::Allowed);
+        e.owner = Some(owner.0.clone());
+        e.feature = Some(f.id.into());
+        e.action = Some(c.id.into());
+        e.reason = Some("card grant issued".into());
+        if self.audit.write(&e).await.is_err() {
+            return Err(Refused {
+                status: 503,
+                message: "audit log unavailable; no grant was issued".into(),
+            });
+        }
+        let link = self
+            .grant_card(owner, f.id, c.id, about, None, c.lifetime.0, false)
+            .await
+            .map_err(|_| Refused {
+                status: 503,
+                message: "the database is unavailable; no grant was issued".into(),
+            })?;
+        Ok(PageLink {
+            path: link.path.replacen("/c/", "/p/", 1),
+            secret: link.secret,
+            expires_at: self.now() + c.lifetime.0,
+        })
+    }
+}
+
+/// `POST /admin/cards/<feature>/<card>` with `{owner, about?}`.
+async fn card(
+    State(a): State<Arc<Admin>>,
+    Path((feature, card)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    let owner = b["owner"].as_str().unwrap_or("");
+    let who = match a.kernel.operator(bearer(&h), owner).await {
+        Ok(w) => w,
+        Err(r) => return refused(r),
+    };
+    match a
+        .kernel
+        .issue_card(&who, &feature, &card, b["about"].as_str())
+        .await
+    {
+        Ok(l) => Json(json!({
+            "path": l.path,
+            "secret": l.secret,
+            "address": format!(
+                "{}{}#{}",
+                a.kernel.settings.cards_base.trim_end_matches('/'),
+                l.path,
+                l.secret
+            ),
+            "expires_at": l.expires_at,
+        }))
+        .into_response(),
+        Err(r) => refused(r),
     }
 }
 

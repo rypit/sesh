@@ -746,6 +746,123 @@ async fn declining_a_login_card_is_audited_first_and_stores_nothing() {
     assert!(w.kernel.card_address(&ana(), None, &token).await.is_none());
 }
 
+#[tokio::test]
+async fn the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_and_card() {
+    // L-CRD-035 (a page is the same card in a larger shell, ADR 0043 d3),
+    // L-CRD-016 (a full page shows nothing without its secret), L-CRD-002
+    // (a full page refuses every frame); the operator's command issues its
+    // grant, bound to one owner and one card.
+    use crate::core::commands::{Admin, router as admin_router};
+    use crate::core::testing::world::ADMIN;
+    let w = world(REG, |s| s.cards_base = "https://cards.example".into()).await;
+    let base = serve(&w, &["https://chat.example.net"], None).await;
+    let app = admin_router(Admin {
+        kernel: w.kernel.clone(),
+        supervisor: None,
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    add_item(&w, "ana", "Buy milk").await;
+    add_item(&w, "ben", "Ben's secret plan").await;
+    let issue = |token: &'static str, body: Value, card: &'static str| {
+        let admin = admin.clone();
+        async move {
+            let r = http()
+                .post(format!("{admin}/admin/cards/probe/{card}"))
+                .bearer_auth(token)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            (
+                r.status().as_u16(),
+                r.json::<Value>().await.unwrap_or(Value::Null),
+            )
+        }
+    };
+    // Only with the admin token, for a person, of a declared card.
+    assert_eq!(
+        issue("wrong", json!({"owner": "ana"}), "items").await.0,
+        401
+    );
+    assert_eq!(
+        issue("tok-a1", json!({"owner": "ana"}), "items").await.0,
+        403
+    );
+    assert_eq!(issue(ADMIN, json!({"owner": "zed"}), "items").await.0, 404);
+    assert_eq!(issue(ADMIN, json!({"owner": "ana"}), "nope").await.0, 404);
+    let (s, b) = issue(ADMIN, json!({"owner": "ana"}), "items").await;
+    assert_eq!(s, 200, "{b}");
+    let (path, secret) = (b["path"].as_str().unwrap(), b["secret"].as_str().unwrap());
+    assert!(path.starts_with("/p/probe/items/"), "{path}");
+    // The secret is in the address's fragment only.
+    assert!(!path.contains(secret));
+    assert_eq!(
+        b["address"],
+        format!("https://cards.example{path}#{secret}")
+    );
+    // The grant: bound to ana and to that card, its secret kept hashed.
+    let grant = path.rsplit('/').next().unwrap();
+    let rows =
+        w.db.admin_rows(&format!(
+            "SELECT owner, feature, card, secret_sha256 FROM card_grants WHERE id = '{grant}'"
+        ))
+        .await;
+    assert_eq!(rows[0].get::<_, String>("owner"), "ana");
+    assert_eq!(rows[0].get::<_, String>("card"), "items");
+    assert_ne!(rows[0].get::<_, String>("secret_sha256"), secret);
+    // Audited as the operator's, before it was issued, with no secret.
+    let audit = w.db.audit_rows().await;
+    assert!(audit.iter().any(|r| r["actor"] == "operator"
+        && r["owner"] == "ana"
+        && r["action"] == "items"
+        && r["reason"] == "card grant issued"));
+    assert!(!json!(audit).to_string().contains(secret));
+    // The page: the card's shell in a page of its own, framed by nobody.
+    let r = http().get(format!("{base}{path}")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()[header::X_FRAME_OPTIONS], "DENY");
+    let html = r.text().await.unwrap();
+    assert!(html.contains("<html lang=en class=page>"), "{html}");
+    assert!(!html.contains("Buy milk") && !html.contains(secret));
+    // It draws the same card as the chat's card of the same grant.
+    let (s, page) = post(&format!("{base}{path}/state"), json!({"secret": secret})).await;
+    assert_eq!(s, 200);
+    let (s, framed) = post(
+        &format!("{base}{}/state", path.replacen("/p/", "/c/", 1)),
+        json!({"secret": secret}),
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(page["html"], framed["html"]);
+    let html = page["html"].as_str().unwrap();
+    assert!(html.contains("Buy milk") && !html.contains("Ben's secret plan"));
+    // Bound to that card: another card's address with it opens nothing.
+    let (s, _) = post(
+        &format!("{base}/p/probe/other/{grant}/state"),
+        json!({"secret": secret}),
+    )
+    .await;
+    assert_eq!(s, 403);
+    // And its buttons act for ana alone, from the page.
+    let id =
+        w.db.admin_rows("SELECT id FROM probe_items WHERE owner = 'ana'")
+            .await[0]
+            .get::<_, i64>("id");
+    let (s, b) = post(
+        &format!("{base}{path}/act"),
+        json!({"secret": secret, "action": "seen", "id": id.to_string()}),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    assert!(
+        w.db.admin_rows("SELECT seen FROM probe_items WHERE owner = 'ana'")
+            .await[0]
+            .get::<_, bool>("seen")
+    );
+}
+
 #[test]
 fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
     // L-CRD-048 (a gallery page needs no script, link or network): the

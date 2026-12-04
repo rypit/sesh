@@ -4,7 +4,11 @@
 //!
 //! - `GET /c/<feature>/<card>/<grant>`: the shell, which holds nothing of
 //!   the card and not its secret;
-//! - `POST …/state` with `{secret}`: the card, drawn for the grant's owner;
+//! - `GET /p/<feature>/<card>/<grant>`: the person's own page, the same
+//!   card in a larger shell (ADR 0043 d3), opened by the same kind of
+//!   grant (the operator's `sesh card` issues one); never framed;
+//! - `POST …/state` with `{secret}`: the card, drawn for the grant's owner
+//!   (under either address);
 //! - `POST …/act` with `{secret, action, …}`: the button pressed;
 //! - `/theme.css` (the operator's stylesheet, read fresh, never written)
 //!   and `/card-icons.woff2` (compiled in).
@@ -68,6 +72,9 @@ pub fn router(site: Site) -> Router {
     });
     Router::new()
         .route("/c/{feature}/{card}/{grant}", get(card_shell))
+        .route("/p/{feature}/{card}/{grant}", get(page_shell))
+        .route("/p/{feature}/{card}/{grant}/state", post(card_state))
+        .route("/p/{feature}/{card}/{grant}/act", post(card_act))
         .merge(
             Router::new()
                 .route("/c/{feature}/{card}/{grant}/state", post(card_state))
@@ -178,17 +185,30 @@ async fn card_shell(
     State(site): State<Arc<Site>>,
     Path((feature, card, _grant)): Path<(String, String, String)>,
 ) -> Response {
-    match (feature.as_str(), card.as_str()) {
-        (CORE, ASK) => shell(None, Words::new("Approval"), "", false, false),
+    shell_of(&site.kernel, &feature, &card, false)
+}
+
+/// `GET /p/<feature>/<card>/<grant>`: the person's own page, the same
+/// card's shell filling a page of its own. Who may frame it: nobody.
+async fn page_shell(
+    State(site): State<Arc<Site>>,
+    Path((feature, card, _grant)): Path<(String, String, String)>,
+) -> Response {
+    shell_of(&site.kernel, &feature, &card, true)
+}
+
+fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
+    match (feature, card) {
+        (CORE, ASK) => shell(None, Words::new("Approval"), "", full, false),
         (CORE, LOGIN) => shell(
             Some(Icon::Password),
             Words::new("Login needed"),
             "",
-            false,
+            full,
             false,
         ),
-        _ => match site.kernel.card_decl(&feature, &card) {
-            Some((_, c)) => shell(Some(c.icon), c.label.clone(), "", false, false),
+        _ => match k.card_decl(feature, card) {
+            Some((_, c)) => shell(Some(c.icon), c.label.clone(), "", full, false),
             None => StatusCode::NOT_FOUND.into_response(),
         },
     }

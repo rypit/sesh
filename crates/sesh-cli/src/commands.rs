@@ -85,6 +85,43 @@ pub fn run(dir: &Path, http: &dyn Http, words: &[String]) -> Result<Vec<String>>
     ))
 }
 
+/// `sesh card <feature> <card> <owner> [--about <id>]`: a link that opens
+/// one card of one feature as the person's own page, for the owner named,
+/// as the gateway issues it (its grant bound to that owner and that card).
+/// The link holds its secret in its fragment: whoever has the link can
+/// open the card until it expires, so it is printed for the operator to
+/// hand to that person only. Generic: it names no feature or card.
+pub fn card(
+    dir: &Path,
+    http: &dyn Http,
+    feature: &str,
+    card: &str,
+    owner: &str,
+    about: Option<&str>,
+) -> Result<Vec<String>> {
+    let mut body = json!({"owner": owner});
+    if let Some(a) = about {
+        body["about"] = json!(a);
+    }
+    let r = admin_post(dir, http, &format!("/cards/{feature}/{card}"), &body)?;
+    let said = r.body["message"].as_str().unwrap_or("").to_string();
+    match r.status {
+        200 => {}
+        404 if said == "no such user" => bail!("no user named {owner}; see `sesh user list`"),
+        404 => bail!("{feature} has no card named {card}"),
+        401 | 403 => bail!("the gateway refused the admin token; run `sesh up`"),
+        s if said.is_empty() => bail!("the gateway answered {s}"),
+        _ => bail!("{said}"),
+    }
+    let Some(address) = r.body["address"].as_str() else {
+        bail!("no link in the gateway's reply");
+    };
+    Ok(vec![
+        format!("Give this link to {owner} only: it opens their {feature} {card} card."),
+        address.to_string(),
+    ])
+}
+
 /// One command's arguments, from its declared input.
 fn action_help(feature: &str, a: &Value) -> Vec<String> {
     let id = a["id"].as_str().unwrap_or("?");
@@ -374,6 +411,35 @@ mod tests {
             out.iter()
                 .any(|l| l.contains("--pinned") && l.contains("boolean"))
         );
+    }
+
+    #[test]
+    fn it_prints_a_cards_link_for_one_owner_as_the_gateway_issues_it() {
+        let d = dir("card");
+        let asked: Ran = Rc::new(RefCell::new(vec![]));
+        let a = asked.clone();
+        let http = FakeHttp::new(move |_, url, body| {
+            a.borrow_mut()
+                .push((url.to_string(), body.cloned().unwrap_or(Value::Null)));
+            if url.ends_with("/admin/cards/notes/nope") {
+                return (404, json!({"message": "no such card"}));
+            }
+            (
+                200,
+                json!({"path": "/p/notes/list/g1", "secret": "s3cret",
+                    "address": "https://cards.example/p/notes/list/g1#s3cret"}),
+            )
+        });
+        let out = card(&d, &http, "notes", "list", "ana", None).unwrap();
+        assert_eq!(out[1], "https://cards.example/p/notes/list/g1#s3cret");
+        assert!(out[0].contains("ana"));
+        let (url, body) = asked.borrow()[0].clone();
+        assert!(url.ends_with("/admin/cards/notes/list"), "{url}");
+        assert_eq!(body, json!({"owner": "ana"}));
+        card(&d, &http, "notes", "list", "ana", Some("7")).unwrap();
+        assert_eq!(asked.borrow()[1].1, json!({"owner": "ana", "about": "7"}));
+        let e = card(&d, &http, "notes", "nope", "ana", None).unwrap_err();
+        assert_eq!(e.to_string(), "notes has no card named nope");
     }
 
     #[test]

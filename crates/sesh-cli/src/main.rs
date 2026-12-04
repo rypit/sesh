@@ -218,6 +218,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print a link that opens one feature's card as a person's own page.
+    Card {
+        /// The feature, as the gateway lists it (`sesh <feature>`).
+        feature: String,
+        /// The card, as the gateway lists it.
+        card: String,
+        /// The person it is for: the link opens their card only.
+        owner: String,
+        /// The one thing the card is about, for a card about one thing.
+        #[arg(long)]
+        about: Option<String>,
+    },
     /// A feature's command, as the gateway lists them:
     /// `sesh <feature> <action> <owner> [--argument value]...`.
     #[command(external_subcommand)]
@@ -880,6 +892,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         },
+        Command::Card {
+            feature,
+            card,
+            owner,
+            about,
+        } => {
+            let http = UreqHttp::new(Duration::from_secs(30));
+            for line in commands::card(&dir, &http, &feature, &card, &owner, about.as_deref())? {
+                println!("{line}");
+            }
+        }
         Command::Feature(words) => {
             let http = UreqHttp::new(Duration::from_secs(120));
             for line in commands::run(&dir, &http, &words)? {
