@@ -27,12 +27,14 @@ pub const DATABASES: [&str; 6] = [
 ];
 /// sesh's files in its data directory: everything else there is generated
 /// by `sesh up`, downloaded, or a backup itself.
-pub const FILES: [&str; 5] = [
+pub const FILES: [&str; 6] = [
     "sesh.toml",
     "secrets.env",
     "secrets-meta.toml",
     "gateway",
     "agents",
+    // The operator's stylesheet (specs/035).
+    sesh_core::THEME_FILE,
 ];
 /// Automatic archives made before a schema step that are kept.
 pub const KEEP_PRE_UPGRADE: usize = 5;

@@ -46,6 +46,40 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".local/share/sesh"))
 }
 
+/// The default operator stylesheet (specs/035, ADR 0041): the rule that
+/// gives the cards Open WebUI's light or dark setting, and a note on the
+/// theme variables.
+pub const DEFAULT_THEME: &str = include_str!("../../../deploy/webui/custom.css");
+
+/// Writes [`DEFAULT_THEME`] to the data directory if there is no
+/// `custom.css` there yet, and returns its path if it did. Once written it
+/// is the operator's file: never overwritten, even emptied (specs/035
+/// FR-014). Readable by the containers that mount it.
+pub fn ensure_theme(dir: &Path) -> Result<Option<PathBuf>> {
+    use std::io::Write;
+    let path = dir.join(sesh_core::THEME_FILE);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o644);
+    }
+    let mut file = match open.open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    file.write_all(DEFAULT_THEME.as_bytes())?;
+    #[cfg(unix)]
+    {
+        // Whatever the umask took away.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(Some(path))
+}
+
 pub fn is_stub(config: &Config) -> bool {
     config.inference.base_url == STUB_URL
 }
@@ -150,6 +184,10 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
             "wrote {} (mode 0600; values not shown)",
             dir.join(secrets::FILE_NAME).display()
         ));
+    }
+
+    if let Some(path) = ensure_theme(dir)? {
+        report.push(format!("wrote {}", path.display()));
     }
 
     let rendered = render::litellm_config(&config);
@@ -286,6 +324,48 @@ pub(crate) mod tests {
             vec!["nothing to change".to_string()]
         );
         assert_eq!(Secrets::load(&dir).unwrap(), secrets);
+    }
+
+    #[test]
+    fn the_theme_is_written_once_and_never_overwritten() {
+        // specs/035 FR-011, FR-014: the default once, then the operator's.
+        let dir = tempdir("theme");
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = InitOptions {
+            stub: true,
+            ..Default::default()
+        };
+        let first = run(&dir, &opts).unwrap();
+        let path = dir.join(sesh_core::THEME_FILE);
+        assert!(
+            first
+                .iter()
+                .any(|l| l == &format!("wrote {}", path.display())),
+            "{first:?}"
+        );
+        let css = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(css, DEFAULT_THEME);
+        assert!(crate::webui::holds_colour_scheme_rule(&css));
+        assert!(css.contains(crate::webui::COLOUR_SCHEME_RULE));
+        // Readable by the containers that mount it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o644);
+        }
+        // The operator's edit stays, through init and `sesh up`'s files.
+        std::fs::write(&path, ":root{--app-bg:#102030}").unwrap();
+        assert_eq!(run(&dir, &opts).unwrap(), vec!["nothing to change"]);
+        assert_eq!(ensure_theme(&dir).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            ":root{--app-bg:#102030}"
+        );
+        // An emptied file is the operator's too.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(ensure_theme(&dir).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
     }
 
     #[test]

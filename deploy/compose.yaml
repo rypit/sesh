@@ -214,6 +214,10 @@ services:
       ANONYMIZED_TELEMETRY: "False"
     volumes:
       - open-webui-data:/app/backend/data
+      # The operator's stylesheet (specs/035, ADR 0041): Open WebUI copies
+      # it to /static/custom.css at start-up; the gateway serves the same
+      # file to the cards. `sesh init` writes the default once.
+      - ${SESH_DATA_DIR:?}/custom.css:/app/build/static/custom.css:ro
     ports:
       - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
     networks: [openwebui-db, models, chat, openwebui-redis, webui-edge]
@@ -244,6 +248,7 @@ services:
     environment:
       SESH_GATEWAY_CONFIG: /etc/sesh/gateway.toml
       SESH_AGENTS_FILE: /etc/sesh/agents.toml
+      SESH_THEME_FILE: /etc/sesh-theme/custom.css
       SESH_AUDIT_DATABASE_URL: postgresql://sesh_gateway:${GATEWAY_DB_PASSWORD:?run sesh init}@postgres:5432/gateway
       SESH_GATEWAY_TEST_CONNECTORS: ${SESH_GATEWAY_TEST_CONNECTORS:-0}
       # Approvals and credentials (specs/004, ADR 0007).
@@ -271,6 +276,8 @@ services:
       SESH_WEBUI_JWT_SECRET: ${WEBUI_JWT_SECRET:-}
     volumes:
       - ${SESH_DATA_DIR:?}/gateway:/etc/sesh:ro
+      # The operator's stylesheet, served to cards at /theme.css (specs/035).
+      - ${SESH_DATA_DIR:?}/custom.css:/etc/sesh-theme/custom.css:ro
     ports:
       - "127.0.0.1:${SESH_GATEWAY_PORT:-7000}:7000"
       # Approval pages, cards and one-time forms; reach them from a phone

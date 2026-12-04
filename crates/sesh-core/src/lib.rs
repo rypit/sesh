@@ -12,6 +12,12 @@ pub mod util;
 
 pub const AGENTS_FILE: &str = "agents.toml";
 
+/// The operator's stylesheet for Open WebUI and the cards (specs/035,
+/// ADR 0041): its name in the data directory, and where Compose mounts
+/// it read-only into the gateway, which serves it at `/theme.css`.
+pub const THEME_FILE: &str = "custom.css";
+pub const THEME_MOUNT: &str = "/etc/sesh-theme/custom.css";
+
 /// The version of sesh's own stored data (the gateway's database): the
 /// CLI applies steps up to it, and the gateway refuses anything newer
 /// (specs/017 research.md R6, ADR 0024). Step N is

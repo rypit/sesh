@@ -614,6 +614,8 @@ pub struct Features {
     /// The admin's settings ([`ADMIN_CONFIG_PATH`]), for the key
     /// restriction (specs/022).
     pub admin: Option<Value>,
+    /// What its page loads for its look (specs/035 FR-016).
+    pub theme: Theme,
 }
 
 /// Reads [`Features`] from the running Open WebUI.
@@ -643,6 +645,7 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
         entries.push((m.clone(), meta));
     }
     let page = http.get(&format!("{base}/"), None)?;
+    let theme = theme(http, base, &page);
     Ok(Features {
         config,
         permissions,
@@ -651,6 +654,7 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
         models: entries,
         policy: page.header("content-security-policy").map(String::from),
         admin: get(ADMIN_CONFIG_PATH).ok(),
+        theme,
     })
 }
 
@@ -677,8 +681,224 @@ pub fn content_security_policy(approvals_base_url: &str) -> String {
 /// `deploy/compose.yaml` holds the same text.
 pub const IFRAME_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; img-src data: blob:; media-src data: blob:; font-src data:";
 
+/// Open WebUI's theme variables that sesh's cards rely on (specs/035
+/// FR-010, FR-016, research R6), from v0.13.5's `tailwind.css`: its
+/// colour scale (`--color-base-*` reads `--app-base-*`), the two colours
+/// a two-colour theme mixes it from, and the font. The cards declare the
+/// same names with Open WebUI's defaults, so an operator's values in
+/// `custom.css` reach both. `webui/switches.txt` notes them; `sesh
+/// doctor`'s `webui-features` fails if Open WebUI no longer uses one.
+pub const THEME_VARS: &[&str] = &[
+    "--app-base-0",
+    "--app-base-50",
+    "--app-base-100",
+    "--app-base-200",
+    "--app-base-300",
+    "--app-base-400",
+    "--app-base-500",
+    "--app-base-600",
+    "--app-base-700",
+    "--app-base-800",
+    "--app-base-850",
+    "--app-base-900",
+    "--app-base-950",
+    "--app-base-1000",
+    "--app-bg",
+    "--app-fg",
+    "--app-font-family",
+];
+
+/// Where Open WebUI serves its custom stylesheet, the operator's file
+/// sesh mounts (specs/035 FR-011).
+pub const CUSTOM_CSS: &str = "/static/custom.css";
+
+/// The rule in `custom.css` that gives every frame Open WebUI's light or
+/// dark setting (specs/035 research R7): a card's `prefers-color-scheme`
+/// follows its frame's `color-scheme`.
+pub const COLOUR_SCHEME_RULE: &str =
+    "html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}";
+
+/// What Open WebUI's page loads for its look: the text of its own
+/// stylesheets (never `custom.css`), and `custom.css`. `None` for what
+/// couldn't be read.
+#[derive(Debug, Clone, Default)]
+pub struct Theme {
+    pub sheets: Option<String>,
+    pub custom_css: Option<String>,
+}
+
+/// At most this many of Open WebUI's scripts, and as many of its
+/// stylesheets, are read: two budgets, so reading scripts never leaves
+/// none for the stylesheets (v0.13.5's page preloads 78 scripts).
+const THEME_FETCHES: usize = 40;
+
+/// Reads [`Theme`] from Open WebUI's `page` (its `/`): the stylesheets it
+/// links, and those its preloaded scripts name (its build loads its own
+/// stylesheet from a script). Only Open WebUI's own addresses are read.
+pub fn theme(http: &dyn Http, base: &str, page: &crate::host::http::Reply) -> Theme {
+    let text = |url: &str| -> Option<String> {
+        let r = http.get(url, None).ok()?;
+        (r.status == 200).then(|| match r.body {
+            Value::String(s) => s,
+            other => other.to_string(),
+        })
+    };
+    let custom_url = format!("{base}{CUSTOM_CSS}");
+    let mut sheets = vec![];
+    let mut scripts = vec![];
+    if let Some(html) = page.body.as_str().filter(|_| page.status == 200) {
+        for tag in html.split("<link").skip(1) {
+            let tag = tag.split('>').next().unwrap_or_default();
+            let (Some(rel), Some(href)) = (attr(tag, "rel"), attr(tag, "href")) else {
+                continue;
+            };
+            let Some(url) = same_origin(base, &format!("{base}/"), href) else {
+                continue;
+            };
+            let rels: Vec<String> = rel.split_whitespace().map(str::to_lowercase).collect();
+            if rels.iter().any(|r| r == "stylesheet") {
+                sheets.push(url);
+            } else if rels.iter().any(|r| r == "modulepreload") {
+                scripts.push(url);
+            }
+        }
+    }
+    for script in scripts.iter().take(THEME_FETCHES) {
+        let Some(js) = text(script) else { continue };
+        for quoted in js.split(['"', '\'', '`']).skip(1).step_by(2) {
+            if quoted.ends_with(".css")
+                && !quoted.contains(char::is_whitespace)
+                && let Some(url) = same_origin(base, script, quoted)
+                && !sheets.contains(&url)
+            {
+                sheets.push(url);
+            }
+        }
+    }
+    let mut own: Vec<String> = vec![];
+    let mut custom_css = None;
+    let mut sheet_fetches = 0;
+    for url in sheets {
+        if url == custom_url {
+            custom_css = text(&url);
+            continue;
+        }
+        let found_all = || {
+            let all = own.concat();
+            THEME_VARS.iter().all(|v| mentions(&all, v))
+        };
+        if sheet_fetches >= THEME_FETCHES || found_all() {
+            continue;
+        }
+        sheet_fetches += 1;
+        if let Some(css) = text(&url) {
+            own.push(css);
+        }
+    }
+    Theme {
+        sheets: (!own.is_empty()).then(|| own.concat()),
+        custom_css,
+    }
+}
+
+/// An attribute's value in a tag's text, quoted or not.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(name) {
+        let at = from + i;
+        from = at + name.len();
+        if lower[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace())
+        {
+            continue;
+        }
+        let Some(rest) = tag[from..].trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        return Some(match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or_default(),
+            _ => rest
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap_or_default(),
+        });
+    }
+    None
+}
+
+/// `href` as an address on `base` (Open WebUI's own), resolved against
+/// `from`; `None` for any other site.
+fn same_origin(base: &str, from: &str, href: &str) -> Option<String> {
+    let href = href.split(['?', '#']).next().unwrap_or_default();
+    if href.is_empty() || href.starts_with("//") {
+        return None;
+    }
+    if href.contains("://") {
+        return href
+            .strip_prefix(base)
+            .filter(|p| p.starts_with('/'))
+            .map(|_| href.to_string());
+    }
+    if href.starts_with('/') {
+        return Some(format!("{base}{href}"));
+    }
+    // `./` and `../` are from the referring file; a bare name in a
+    // build's list is from the site's root.
+    let mut parts: Vec<&str> = vec![];
+    if href.starts_with("./") || href.starts_with("../") {
+        let dir = from.strip_prefix(base)?;
+        let dir = &dir[..dir.rfind('/').map_or(0, |i| i + 1)];
+        parts = dir.split('/').filter(|p| !p.is_empty()).collect();
+    }
+    for p in href.split('/') {
+        match p {
+            "." | "" => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(format!("{base}/{}", parts.join("/")))
+}
+
+/// Whether `css` uses the variable `name` itself, not a longer one.
+pub fn mentions(css: &str, name: &str) -> bool {
+    css.match_indices(name).any(|(i, _)| {
+        !css[i + name.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+/// Whether `css` carries [`COLOUR_SCHEME_RULE`] outside comments,
+/// however it is spaced.
+pub fn holds_colour_scheme_rule(css: &str) -> bool {
+    let mut plain = String::new();
+    let mut rest = css;
+    while let Some(i) = rest.find("/*") {
+        plain.push_str(&rest[..i]);
+        rest = rest[i + 2..].split_once("*/").map_or("", |(_, r)| r);
+    }
+    plain.push_str(rest);
+    let squeeze = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && *c != ';')
+            .collect()
+    };
+    let plain = squeeze(&plain);
+    COLOUR_SCHEME_RULE
+        .split_inclusive('}')
+        .all(|rule| plain.contains(&squeeze(rule)))
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::host::fake::FakeHttp;
 
@@ -1120,6 +1340,126 @@ mod tests {
         assert_eq!(CHAT_KEY_SETTINGS.len(), 4);
     }
 
+    /// Open WebUI's page as v0.13.5 builds it: `custom.css` linked, and
+    /// its own stylesheet named only in a script it preloads.
+    pub(crate) const PAGE: &str = r#"<!doctype html><html><head>
+<link rel="stylesheet" href="/static/custom.css" crossorigin="use-credentials" />
+<link rel="modulepreload" href="/_app/immutable/entry/start.js">
+<link rel="modulepreload" href="https://elsewhere.example/x.js">
+<link rel=stylesheet href="https://elsewhere.example/evil.css">
+</head></html>"#;
+
+    /// A stylesheet that names every variable, as Open WebUI's does.
+    pub(crate) fn theme_sheet() -> String {
+        THEME_VARS
+            .iter()
+            .map(|v| format!("a{{color:var({v},#fff)}}"))
+            .collect()
+    }
+
+    /// An Open WebUI serving [`PAGE`], its stylesheet and `custom.css`.
+    pub(crate) fn themed(path: &str) -> Option<Value> {
+        Some(Value::String(match path {
+            "/" => PAGE.into(),
+            "/_app/immutable/entry/start.js" => {
+                r#"const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["../nodes/0.js","../assets/0.Bx1.css"])))=>i.map(i=>d[i]);"#.into()
+            }
+            "/_app/immutable/assets/0.Bx1.css" => theme_sheet(),
+            CUSTOM_CSS => format!("/* the operator's */\n{COLOUR_SCHEME_RULE}\n"),
+            _ => return None,
+        }))
+    }
+
+    #[test]
+    fn the_theme_is_read_from_open_webuis_own_stylesheets() {
+        // specs/035 FR-016, research R10.
+        let http = FakeHttp::new(
+            |_, url, _| match themed(url.strip_prefix("http://w").unwrap()) {
+                Some(v) => (200, v),
+                None => (404, json!({})),
+            },
+        );
+        let page = http.get("http://w/", None).unwrap();
+        let t = theme(&http, "http://w", &page);
+        assert_eq!(t.sheets.as_deref(), Some(theme_sheet().as_str()));
+        assert!(t.custom_css.unwrap().contains(COLOUR_SCHEME_RULE));
+        let calls = http.calls.borrow().join("\n");
+        assert!(
+            !calls.contains("elsewhere"),
+            "only Open WebUI's own: {calls}"
+        );
+        // `custom.css` is the operator's: its text never counts as Open
+        // WebUI's own (a comment naming the variables would pass).
+        assert!(!t.sheets.unwrap().contains("operator"));
+    }
+
+    #[test]
+    fn a_page_with_more_preloads_than_the_limit_still_finds_the_stylesheet() {
+        // Open WebUI v0.13.5's page preloads 78 scripts; its stylesheet is
+        // named by the seventh (`entry/app`). Reading scripts must not use
+        // up what is left for reading the stylesheets.
+        let mut page = String::from("<html><head>");
+        for i in 0..78 {
+            page.push_str(&format!(
+                "<link href=\"/_app/immutable/chunks/c{i}.js\" rel=\"modulepreload\">"
+            ));
+        }
+        page.push_str("</head></html>");
+        let http = FakeHttp::new(
+            move |_, url, _| match url.strip_prefix("http://w").unwrap() {
+                "/" => (200, json!(page.clone())),
+                "/_app/immutable/chunks/c6.js" => (
+                    200,
+                    json!(r#"m=["../assets/0.Bx1.css","../assets/Chat.x.css"]"#),
+                ),
+                "/_app/immutable/assets/0.Bx1.css" => (200, json!(theme_sheet())),
+                _ => (200, json!("")),
+            },
+        );
+        let page = http.get("http://w/", None).unwrap();
+        let t = theme(&http, "http://w", &page);
+        assert!(
+            t.sheets
+                .is_some_and(|s| THEME_VARS.iter().all(|v| mentions(&s, v)))
+        );
+        let calls = http.calls.borrow().len();
+        assert!(calls <= 1 + 2 * THEME_FETCHES, "bounded: {calls}");
+    }
+
+    #[test]
+    fn a_page_without_stylesheets_reads_as_none() {
+        let http = FakeHttp::new(|_, url, _| match url {
+            "http://w/" => (200, json!("<html></html>")),
+            _ => (404, json!({})),
+        });
+        let page = http.get("http://w/", None).unwrap();
+        let t = theme(&http, "http://w", &page);
+        assert_eq!((t.sheets, t.custom_css), (None, None));
+    }
+
+    #[test]
+    fn a_variable_is_found_only_by_its_whole_name() {
+        assert!(mentions("var(--app-base-50,x)", "--app-base-50"));
+        assert!(!mentions("var(--app-base-500,x)", "--app-base-50"));
+        assert!(!mentions("--app-base-0x", "--app-base-0"));
+        assert!(mentions("--app-bg:red;", "--app-bg"));
+    }
+
+    #[test]
+    fn the_colour_scheme_rule_is_found_however_it_is_spaced_but_not_in_a_comment() {
+        assert!(holds_colour_scheme_rule(COLOUR_SCHEME_RULE));
+        assert!(holds_colour_scheme_rule(
+            "html.dark iframe {\n  color-scheme: dark;\n}\nhtml.light iframe { color-scheme: light }"
+        ));
+        assert!(!holds_colour_scheme_rule(""));
+        assert!(!holds_colour_scheme_rule(
+            "html.dark iframe{color-scheme:dark}"
+        ));
+        assert!(!holds_colour_scheme_rule(&format!(
+            "/* {COLOUR_SCHEME_RULE} */"
+        )));
+    }
+
     #[test]
     fn every_switch_read_in_open_webui_is_pinned_or_left_with_a_reason() {
         let list = include_str!("webui/switches.txt");
@@ -1142,9 +1482,17 @@ mod tests {
                     CHAT_KEY_SETTINGS.iter().any(|s| s.env == env),
                     "{env} is listed as set"
                 ),
+                "theme" => assert!(
+                    THEME_VARS.contains(&env),
+                    "{env} is listed as a theme variable"
+                ),
                 other => panic!("{env}: unknown status {other:?}"),
             }
             seen.push(env);
+        }
+        // specs/035 FR-016: the theme variables cards rely on.
+        for v in THEME_VARS {
+            assert!(seen.contains(v), "{v} isn't in webui/switches.txt");
         }
         for s in CHAT_KEY_SETTINGS {
             assert!(

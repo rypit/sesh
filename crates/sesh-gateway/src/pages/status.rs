@@ -33,15 +33,15 @@ pub(super) fn status_body(r: &approvals::Request, owner: &str, now: u64) -> Stri
         "denied" => "Denied; nothing was done.".into(),
         "running" | "approved" => "Approved, and running now.".into(),
         "done" => "Approved and done.".into(),
-        other => escape(other),
+        other => escape(other, FieldKind::Text),
     };
     format!(
         "<p><b>{call}</b>, asked by the agent <b>{agent}</b>.</p><p>{state}</p>\
 <p class=note>{owner} decides on the card in their chat, or with the link on their phone. This page can't decide.</p>",
-        call = escape(&format!("{}.{}", r.connector, r.method)),
-        agent = escape(&r.agent),
-        state = escape(&state),
-        owner = escape(owner),
+        call = escape(&format!("{}.{}", r.connector, r.method), FieldKind::Text),
+        agent = escape(&r.agent, FieldKind::Text),
+        state = escape(&state, FieldKind::Text),
+        owner = escape(owner, FieldKind::Text),
     )
 }
 
@@ -51,7 +51,7 @@ fn plain_page(title: &str, body: &str) -> Response {
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}.note{{font-size:14px;opacity:.8}}\
 @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}</style><h1>{t}</h1>{body}",
-        t = escape(title),
+        t = escape(title, FieldKind::Text),
     );
     (
         [

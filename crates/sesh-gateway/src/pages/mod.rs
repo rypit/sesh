@@ -15,16 +15,21 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use card::words::escape;
 use serde_json::{Value, json};
+use sesh_core::FieldKind;
 use sesh_core::util::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 mod admin;
+mod agenda_card;
 mod approve;
 pub(crate) mod card;
+mod card_grants;
 mod credential_card;
 mod credentials;
+mod draft_card;
 mod feeds;
 mod files;
 mod google;
@@ -40,25 +45,32 @@ mod status;
 mod tasks;
 
 use admin::*;
+pub use agenda_card::agenda_card;
+use agenda_card::{agenda_card_page, agenda_card_state};
 use approve::*;
+pub use card_grants::CardGrants;
 use credential_card::{
-    credential_card, credential_card_decline, credential_card_forget, credential_card_save,
-    credential_card_state, google_card_decline, google_card_page, google_card_state,
-    task_login_frame,
+    credential_card, credential_card_cancel, credential_card_decline, credential_card_forget,
+    credential_card_save, credential_card_state, google_card_decline, google_card_page,
+    google_card_state, task_login_frame, task_login_state,
 };
 pub use credential_card::{google_card, login_card};
 use credentials::*;
+pub use draft_card::draft_card;
+use draft_card::{draft_card_act, draft_card_page, draft_card_state};
 use feeds::*;
 use google::*;
 pub use logins_card::logins_card;
 use logins_card::{logins_card_act, logins_card_page, logins_card_state};
 use memory::*;
 pub use my_memories::{CARD_SECS, card_for, count, note_for, note_text, note_url};
-use my_memories::{memories_act, memories_card, memories_note, memories_page, memories_state};
+use my_memories::{
+    memories_act, memories_card, memories_note, memories_note_state, memories_page, memories_state,
+};
 use my_schedules::*;
 use policy::*;
 use schedules::*;
-pub use schedules_card::{Focus, schedules_card, task_login_card};
+pub use schedules_card::{Focus, TASKS_SHOWN, schedules_card, task_login_card};
 use schedules_card::{schedules_card_page, schedules_card_state};
 use search::*;
 use status::*;
@@ -80,6 +92,7 @@ pub fn router(gw: Arc<Gateway>) -> Router {
     // the note that opens the card.
     let memories = Router::new()
         .route("/note/{grant}", get(memories_note))
+        .route("/note/{grant}/state", post(memories_note_state))
         .route("/memories/{grant}", get(memories_page))
         .route("/memories/{grant}/state", post(memories_state))
         .route("/memories/{grant}/act", post(memories_act))
@@ -99,6 +112,9 @@ pub fn router(gw: Arc<Gateway>) -> Router {
             post(credential_card_decline),
         )
         .route("/credential-card/{id}/forget", post(credential_card_forget))
+        .route("/credential-card/{id}/cancel", post(credential_card_cancel))
+        // specs/035: a waiting task's login card asks for its form here.
+        .route("/task-login/{grant}/{task}/state", post(task_login_state))
         .route("/logins-card/{grant}", get(logins_card_page))
         .route("/logins-card/{grant}/state", post(logins_card_state))
         .route("/logins-card/{grant}/act", post(logins_card_act))
@@ -117,9 +133,19 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         .route("/schedules-card/{grant}/act", post(schedules_person_act))
         .route("/schedules-card/{grant}/settings", post(schedules_settings))
         .layer(axum::middleware::from_fn(framed_calls));
+    // specs/035: the agenda card, in a frame in the chat (sandboxed, as
+    // above).
+    let agenda = Router::new()
+        .route("/agenda-card/{grant}", get(agenda_card_page))
+        .route("/agenda-card/{grant}/state", post(agenda_card_state))
+        .route("/draft-card/{grant}", get(draft_card_page))
+        .route("/draft-card/{grant}/state", post(draft_card_state))
+        .route("/draft-card/{grant}/act", post(draft_card_act))
+        .layer(axum::middleware::from_fn(framed_calls));
     Router::new()
         .route("/approve/{id}", get(approve_page).post(approve))
         .merge(card)
+        .merge(agenda)
         .merge(memories)
         .merge(credentials)
         .merge(schedules)
@@ -138,6 +164,15 @@ pub fn router(gw: Arc<Gateway>) -> Router {
         )
         .route("/google/callback", get(google_callback))
         .route("/health", get(|| async { "ok" }))
+        // specs/035: the operator's stylesheet, for the cards.
+        .route("/theme.css", get(theme_css))
+        // specs/035: the cards' icon font, compiled in. A font is fetched
+        // in CORS mode, and a card's frame has no origin of its own.
+        .merge(
+            Router::new()
+                .route("/card-icons.woff2", get(card_icons))
+                .layer(axum::middleware::from_fn(framed_calls)),
+        )
         .merge(crate::browser::live::router())
         .layer(axum::middleware::from_fn_with_state(
             gw.clone(),
@@ -161,6 +196,8 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/google-card/",
     "/logins-card/",
     "/schedules-card/",
+    "/agenda-card/",
+    "/draft-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
@@ -215,6 +252,42 @@ async fn who_may_frame(State(gw): State<Arc<Gateway>>, req: Request, next: Next)
     resp
 }
 
+/// The operator's stylesheet (specs/035 FR-012, contracts/card-page.md):
+/// the bytes of the `custom.css` Compose mounts read-only, which Open
+/// WebUI loads too, so an install-wide theme reaches the cards; an empty
+/// stylesheet if none is mounted. One file at one address: the gateway
+/// never writes it, and no request names another.
+async fn theme_css(State(gw): State<Arc<Gateway>>) -> Response {
+    use axum::http::header;
+    let css = tokio::fs::read(&gw.theme_file).await.unwrap_or_default();
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        css,
+    )
+        .into_response()
+}
+
+/// The cards' icon font (specs/035 FR-032, contracts/card-page.md): the
+/// committed subset of Material Symbols, compiled in, so nothing fetches
+/// it from anywhere else. Cached a year: its bytes change only with a
+/// release.
+async fn card_icons() -> Response {
+    use axum::http::header;
+    (
+        [
+            (header::CONTENT_TYPE, "font/woff2"),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        card::icon::FONT,
+    )
+        .into_response()
+}
+
 /// Lets a page of sesh's that runs in a sandboxed frame call back to the
 /// gateway. Such a frame's origin is `null`, so the browser treats the
 /// call as cross-origin: it asks first (a preflight) for a JSON POST,
@@ -223,7 +296,7 @@ async fn who_may_frame(State(gw): State<Arc<Gateway>>, req: Request, next: Next)
 /// cookie and no stored login, only the one-time secret in the body,
 /// which a caller either has or hasn't. Only `null` is named, and only on
 /// the routes this wraps.
-async fn framed_calls(req: Request, next: Next) -> Response {
+pub(crate) async fn framed_calls(req: Request, next: Next) -> Response {
     use axum::http::{HeaderValue, Method, header};
     let framed = req
         .headers()
@@ -318,14 +391,6 @@ async fn admin_version(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Re
         .into_response()
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 async fn audit(
     gw: &Gateway,
     agent: &str,
@@ -385,59 +450,57 @@ fn page(title: &str, body: &str) -> Html<String> {
 <title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:640px}}pre{{white-space:pre-wrap;background:#f0efec;padding:12px;border-radius:8px}}\
 button{{font-size:18px;padding:10px 20px;margin-right:12px}}@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}pre{{background:#222}}}}</style>\
 <h1>{t}</h1>{body}<p id=result></p>{PAGE_JS}",
-        t = escape(title)
+        t = escape(title, FieldKind::Text)
     ))
 }
 
-/// The approval page's script: the same `send`, with its buttons wired up
-/// here, since the page's policy allows no inline handlers.
-const STRICT_JS: &str = r#"const secret = location.hash.slice(1);
-async function send(body) {
-  for (const b of document.querySelectorAll("button")) b.disabled = true;
-  document.getElementById("result").textContent = "Working…";
-  const r = await fetch(location.pathname, {method: "POST", headers: {"content-type": "application/json"},
-    body: JSON.stringify(Object.assign({secret}, body))});
-  const t = await r.json().catch(() => ({}));
-  document.getElementById("result").textContent = t.message || ("Error " + r.status);
+/// The approval page's script (specs/035): the card's buttons, wired by
+/// their data attributes as the card script wires them, posting to the
+/// page's own address with the request's secret; times in the person's
+/// own language. The page's policy allows no inline handlers.
+const STRICT_JS: &str = r##"const secret = location.hash.slice(1);
+function value(name) {
+  const els = [...document.querySelectorAll("#card input")].filter(e => e.name === name);
+  if (!els.length) return undefined;
+  if (els[0].type === "radio") { const c = els.find(x => x.checked); return c ? c.value : null; }
+  return els[0].type === "checkbox" ? els[0].checked : els[0].value;
 }
-const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
-// What only the person chooses (specs/022): each control's own answer.
-function choices() {
-  const out = {};
-  for (const e of document.querySelectorAll("[data-choice]")) {
-    if (e.type === "checkbox") out[e.dataset.choice] = e.checked;
-    else if (e.checked) out[e.dataset.choice] = e.value;
-  }
-  return out;
+const rel = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
+for (const t of document.querySelectorAll("time[data-at]")) {
+  const d = new Date(t.dataset.at), m = Math.round((d - Date.now()) / 60000);
+  if (isNaN(d)) continue;
+  t.textContent = t.dataset.style === "relative" ? (Math.abs(m) < 60 ? rel.format(m, "minute") : rel.format(Math.round(m / 60), "hour"))
+    : d.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
 }
-for (const b of document.querySelectorAll("button[data-decision]"))
-  b.addEventListener("click", () => {
-    const decision = b.dataset.decision, fs = document.getElementById("standing");
-    if (decision === "approve" && document.getElementById("choices")) return send({decision, choices: choices()});
-    if (!decision.startsWith("always") || !fs) return send({decision});
-    const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
-    for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
-    send({decision, scope, agents: pick("agents", "this"), expires: pick("expires", "never")});
-  });"#;
+for (const b of document.querySelectorAll("#card button[data-act]"))
+  b.addEventListener("click", async () => {
+    const body = {secret, action: b.dataset.act};
+    for (const n of (b.dataset.collect || "").split(" ").filter(Boolean)) body[n] = value(n);
+    for (const x of document.querySelectorAll("button")) x.disabled = true;
+    const out = document.getElementById("result");
+    out.textContent = "Working…";
+    const r = await fetch(location.pathname, {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify(body)});
+    const t = await r.json().catch(() => ({}));
+    out.textContent = t.message || ("Error " + r.status);
+  });"##;
 
 /// A page that shows values an agent wrote (specs/012 research.md R4): a
 /// policy that allows only its own script, no framing, no other origin.
-/// `title` names the tab; the body brings its own heading (the
-/// approval's question: specs/032).
-fn strict_page(title: &str, body: &str) -> Response {
+/// `title` names the tab; `card` is the drawn card (the approval's, the
+/// same as in the chat: specs/035), laid out as a page.
+fn strict_page(title: &str, card: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
     let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>{t}</title><style>body{{font:16px system-ui;margin:24px;max-width:720px}}\
-button{{font-size:18px;padding:10px 20px;margin-right:12px}}.note{{font-size:14px;opacity:.8}}\
-@media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}}}{css}{buttons}</style>\
-{body}<p id=result></p><script nonce={nonce}>{STRICT_JS}</script>",
-        t = escape(title),
-        css = crate::approvals::render::CSS,
-        buttons = crate::approvals::render::PAGE_BUTTONS,
+        "<!doctype html><html lang=en class=page><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{t}</title><style>{style}</style>\
+{card}<script nonce={nonce}>{STRICT_JS}</script>",
+        t = escape(title, FieldKind::Text),
+        style = card::STYLE,
     );
     let csp = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     (
         [
@@ -460,9 +523,41 @@ fn admin_ok(gw: &Gateway, h: &HeaderMap) -> bool {
     }
 }
 
+/// A page grant's owner, the grant's secret in `b`, or the one answer
+/// every bad grant gets: a wrong secret, an expired grant and a grant
+/// for another page alike (`said.0`), and the store down (`said.1`).
+async fn page_owner(
+    gw: &Gateway,
+    grant: &str,
+    b: &Value,
+    page: crate::schedule::store::Page,
+    said: (&str, &str),
+) -> Result<String, Response> {
+    let secret = b["secret"].as_str().unwrap_or("");
+    match gw
+        .schedules
+        .grant_owner_for(grant, secret, page, approvals::now())
+        .await
+    {
+        Ok(Some(owner)) => Ok(owner),
+        Ok(None) => Err(msg(StatusCode::FORBIDDEN, said.0)),
+        Err(_) => Err(msg(StatusCode::SERVICE_UNAVAILABLE, said.1)),
+    }
+}
+
 /// Every owner is a user (specs/016: there is no Household).
 fn known_owner(gw: &Gateway, owner: &str) -> bool {
     gw.users.get(owner).is_some()
+}
+
+/// Every card fixture as `(<connector>/<card>[-<state>], page)`, for
+/// `examples/card-gallery.rs` (specs/035 research.md R11): the one way
+/// the fixtures leave the crate, so they stay beside their cards.
+pub fn card_gallery() -> Vec<(String, String)> {
+    card::fixtures::all()
+        .iter()
+        .map(|f| (f.stem(), card::fixtures::page(f)))
+        .collect()
 }
 
 fn owners(gw: &Gateway) -> Vec<String> {
@@ -483,6 +578,134 @@ mod tests {
         let app = router(gw.clone()).merge(admin_router(gw));
         tokio::spawn(async move { axum::serve(l, app).await });
         url
+    }
+
+    #[tokio::test]
+    async fn the_operators_stylesheet_is_served_as_it_is_and_nothing_else() {
+        // specs/035 FR-012, FR-013, FR-014; contracts/card-page.md.
+        let dir = std::env::temp_dir().join(format!("sesh-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("custom.css");
+        let css = "html.dark iframe{color-scheme:dark}\n:root{--app-bg:#0b1020}\n";
+        std::fs::write(&file, css).unwrap();
+        std::fs::write(dir.join("other.css"), "secret{}").unwrap();
+        let gw = Arc::new(Gateway {
+            theme_file: file.clone(),
+            ..gateway(Audit::memory(), GatewaySettings::default())
+        });
+        let url = serve(gw).await;
+        let http = reqwest::Client::new();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let h = r.headers().clone();
+        assert_eq!(h["content-type"], "text/css; charset=utf-8");
+        assert_eq!(h["cache-control"], "no-cache");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        // Who may frame it is unchanged: nobody, like every page that
+        // isn't a card.
+        assert_eq!(h["x-frame-options"], "DENY");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert_eq!(csp.matches("frame-ancestors").count(), 1, "{csp}");
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), css.as_bytes());
+        assert!(!framed_page("/theme.css"));
+        // An operator's change is served at once; nothing here writes it.
+        std::fs::write(&file, ":root{--app-fg:#fff}").unwrap();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.text().await.unwrap(), ":root{--app-fg:#fff}");
+        // Only that one address: nothing under it or beside it, and no
+        // way to name another file.
+        for path in [
+            "/theme.css/",
+            "/theme.css/other.css",
+            "/theme.css?f=other.css",
+            "/other.css",
+            "/theme.css/../other.css",
+            "/%2e%2e/other.css",
+        ] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            let (s, body) = (r.status().as_u16(), r.text().await.unwrap());
+            assert!(!body.contains("secret"), "{path}: {body}");
+            if path.starts_with("/theme.css?") {
+                assert_eq!(s, 200, "{path}");
+            } else {
+                assert_eq!(s, 404, "{path}");
+            }
+        }
+        let r = http
+            .post(format!("{url}/theme.css"))
+            .body("x")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 405);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            ":root{--app-fg:#fff}"
+        );
+        // None mounted: an empty stylesheet, not an error.
+        std::fs::remove_file(&file).unwrap();
+        let r = http.get(format!("{url}/theme.css")).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
+        assert_eq!(r.text().await.unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_icon_font_is_served_as_compiled_in_and_nothing_else() {
+        // specs/035 FR-032, contracts/card-page.md `/card-icons.woff2`.
+        let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+        let url = serve(gw).await;
+        let http = reqwest::Client::new();
+        let r = http
+            .get(format!("{url}/card-icons.woff2"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let h = r.headers().clone();
+        assert_eq!(h["content-type"], "font/woff2");
+        assert_eq!(h["cache-control"], "public, max-age=31536000, immutable");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        // Who may frame it is unchanged: nobody, like every page that
+        // isn't a card.
+        assert_eq!(h["x-frame-options"], "DENY");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert_eq!(csp.matches("frame-ancestors").count(), 1, "{csp}");
+        assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
+        assert!(!framed_page("/card-icons.woff2"));
+        assert_eq!(r.bytes().await.unwrap().as_ref(), card::icon::FONT);
+        // A card's frame is sandboxed, with no origin of its own, and a
+        // font is fetched in CORS mode: it may read it, as it may call.
+        let r = http
+            .get(format!("{url}/card-icons.woff2"))
+            .header("origin", "null")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["access-control-allow-origin"], "null");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), card::icon::FONT);
+        // Only that one address, and only to read.
+        for path in [
+            "/card-icons.woff2/",
+            "/card-icons.woff2/x",
+            "/card-icons.woff",
+            "/card-icons.ttf",
+            "/assets/card-icons.woff2",
+            "/DejaVuSans.ttf",
+        ] {
+            let r = http.get(format!("{url}{path}")).send().await.unwrap();
+            assert_eq!(r.status(), 404, "{path}");
+        }
+        let r = http
+            .post(format!("{url}/card-icons.woff2"))
+            .body("x")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 405);
     }
 
     #[tokio::test]
@@ -773,10 +996,41 @@ mod tests {
             html.contains("&lt;img src=x onerror=alert(1)&gt;") && !html.contains("<img"),
             "{html}"
         );
-        assert!(html.contains("sesh added this · <time data-at="), "{html}");
-        assert!(html.contains("<li>sesh added this in a chat · "), "{html}");
+        assert!(
+            html.contains("<bdi dir=auto>sesh</bdi> added this · <time "),
+            "{html}"
+        );
+        assert!(
+            html.contains("<li><bdi dir=auto>sesh</bdi> added this in a chat · "),
+            "{html}"
+        );
         // One from before its history was kept says what the store holds.
-        assert!(html.contains("Saved by sesh · last changed "), "{html}");
+        assert!(
+            html.contains("Saved by <bdi dir=auto>sesh</bdi> · last changed "),
+            "{html}"
+        );
+        // specs/035: each memory is a group with its id; its editor, a tap
+        // away in its place, holds the text exactly, as a value; Forget
+        // takes a second tap; its buttons are 36 pixels (specs/031 SC-005).
+        card::render::check(html).unwrap();
+        assert!(html.starts_with("<div id=card class=touch>"), "{html}");
+        assert!(
+            html.contains(&format!("<div class=group data-id={home}><div class=view>")),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<textarea id=text name=text maxlength=500>Lives in &lt;img src=x \
+onerror=alert(1)&gt; Tromsø</textarea>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-act=edit_open data-toggle")
+                && html.contains("data-act=edit data-collect=\"text\" data-path=act>Save")
+                && html.contains("data-act=forget data-path=act class=danger data-danger"),
+            "{html}"
+        );
         // A frame can't ask for the words: no forgetting everything here.
         assert!(!html.contains("forget_all"), "{html}");
         let fact = |v: &Value, id: &str| {
@@ -843,7 +1097,7 @@ mod tests {
             v["html"]
                 .as_str()
                 .unwrap()
-                .contains("<p class=note>sesh added this · ")
+                .contains("<p class=note><bdi dir=auto>sesh</bdi> added this · ")
         );
         let (s, v) = act(json!({"action": "forget", "fact": home})).await;
         assert_eq!(s, 200);
@@ -855,6 +1109,11 @@ mod tests {
         // An id that isn't one never reaches the audit log.
         let (s, _) = act(json!({"action": "forget", "fact": "Tromsø is home"})).await;
         assert_eq!(s, 404);
+        // The card script sends the group's id as `id` (specs/035).
+        let (s, v) = act(json!({"action": "profile_on", "id": milk})).await;
+        assert_eq!((s, fact(&v, &milk)["profile"].as_bool()), (200, Some(true)));
+        let (s, _) = act(json!({"action": "profile_off", "id": milk})).await;
+        assert_eq!(s, 200);
 
         // Audited as hers, with ids and no text; the operator's mark says so.
         let e = format!("{:?}", gw.audit.entries());
@@ -1090,26 +1349,26 @@ mod tests {
             .unwrap();
         assert_eq!(ask.status(), 204);
         assert_eq!(ask.headers()["access-control-allow-origin"], "null");
-        // So a task's login card asks there too, not at the page's.
-        let login = http
-            .get(format!("{url}/task-login/{g}/t-cross"))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(
-            login.contains(r#"post("/schedules-card/" + grant + "/act""#),
-            "{login}"
-        );
+        // So a task's login card asks as the card does, not as the page:
+        // its grant is the card's, and an expired one gets the card's
+        // words (specs/035: the gateway asks for it, at the card's own
+        // address).
+        let (s, v) = post(format!("/task-login/{g}/t-cross/state"), json!({})).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["message"], "This task isn't waiting for a login.");
+        let (_, v) = post(
+            format!("/task-login/{g}/t-cross/state"),
+            json!({"secret": "wrong"}),
+        )
+        .await;
+        assert_eq!(v["message"], schedules_card::GONE, "{v}");
 
         // No focus: everything of hers, nothing of ben's (FR-007).
         let (s, v) = state(json!({})).await;
         assert_eq!(s, 200, "{v}");
         let all = html(&v);
         assert!(
-            all.contains("<p class=who>Schedules and tasks</p>"),
+            all.contains("<p class=who><span class=\"ico ico-event_repeat\" aria-hidden=true></span>Schedules and tasks</p>"),
             "{all}"
         );
         assert!(all.contains("<h1>Your schedules and tasks</h1>"), "{all}");
@@ -1119,73 +1378,81 @@ mod tests {
         }
         // What an agent or a person wrote is text, set apart (FR-008).
         assert!(
-            all.contains("<bdi>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
-                && all.contains("<bdi>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
+            all.contains("<bdi dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi>")
+                && all.contains("<bdi dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</bdi>")
                 && !all.contains("<b>Weekly")
                 && !all.contains("<i>Crossings"),
             "{all}"
         );
-        // The buttons the page offers, small; a cancel takes a second tap.
+        // A row's buttons, by its id: the page's, small; a cancel or a
+        // delete takes a second tap, with its question (specs/035).
+        let row = |id: &str| -> String {
+            let from = format!("<div class=item data-id={id}>");
+            let at = all.find(&from).unwrap_or_else(|| panic!("{id}: {all}"));
+            let rest = &all[at + from.len()..];
+            rest[..rest.find("<div class=item").unwrap_or(rest.len())].to_string()
+        };
+        let small = |act: &str, label: &str| {
+            format!("<button type=button data-act={act} data-path=act class=sm>{label}</button>")
+        };
+        assert!(row("s-weekly").contains(&small("pause", "Pause")), "{all}");
+        assert!(row("s-tides").contains(&small("resume", "Resume")), "{all}");
+        assert!(row("s-tides").contains(&small("extend", "Extend")), "{all}");
         assert!(
-            all.contains(
-                "<button class='sm alt' data-act=pause data-id=\"s-weekly\">Pause</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            all.contains(
-                "<button class='sm alt' data-act=resume data-id=\"s-tides\">Resume</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            all.contains(
-                "<button class='sm alt' data-act=extend data-id=\"s-tides\">Extend</button>"
-            ),
-            "{all}"
-        );
-        assert!(
-            !all.contains("data-act=extend data-id=\"s-weekly\""),
+            !row("s-weekly").contains("data-act=extend"),
             "not in its last week"
         );
         assert!(
-            all.contains("<button class='sm danger' data-ask>Cancel</button>"),
+            row("s-weekly").contains(
+                "<button type=button data-act=cancel data-path=act class=danger data-danger \
+data-ask=\"Cancel this schedule? It won&#39;t run again.\" data-go=\"Cancel it\" \
+data-keep=\"Keep\">Cancel</button>"
+            ),
             "{all}"
         );
-        assert!(all.contains("<button class='sm sure-go' data-act=cancel data-id=\"s-weekly\">Cancel it</button><button class='sm alt' data-keep>Keep</button>"), "{all}");
         assert!(
-            all.contains("data-act=cancel_task data-id=\"t-cross\">Cancel it</button>"),
+            row("t-cross").contains(
+                "data-act=cancel_task data-path=act class=danger data-danger \
+data-ask=\"Cancel this task? It does nothing more.\" data-go=\"Cancel it\""
+            ),
             "{all}"
         );
         assert!(
-            all.contains("data-act=delete_task data-id=\"t-done\">Delete it</button>"),
+            row("t-done").contains(
+                "data-act=delete_task data-path=act class=danger data-danger \
+data-ask=\"Delete this task&#39;s record and its steps?\" data-go=\"Delete it\" \
+data-keep=\"Keep\">Delete this record</button>"
+            ),
             "{all}"
         );
-        assert!(all.contains("<button class='sm danger' data-ask>Delete this record</button>"));
         // Activity and the notification settings, folded.
         assert!(
             all.contains("<summary>Activity</summary>")
-                && all.contains("search.web: ok — &lt;b&gt;Nordline&lt;/b&gt; 240 kr"),
+                && all.contains(
+                    "<bdi dir=auto>search.web</bdi>: <bdi dir=auto>ok</bdi> — \
+<bdi dir=auto>&lt;b&gt;Nordline&lt;/b&gt; 240 kr</bdi>"
+                ),
             "{all}"
         );
         assert!(all.contains("<summary>Notifications</summary>") && all.contains("id=daily_max"));
         assert!(!all.contains("<a ") && !all.contains("<script"), "{all}");
+        card::render::check(&all).unwrap();
 
         // A schedule first: its name, its state and its details (FR-011).
         let (_, v) = state(json!({"schedule": "s-weekly"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<h1 dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</h1>"),
+            one.contains("<h1><bdi dir=auto>&lt;b&gt;Weekly&lt;/b&gt; brief</bdi></h1>"),
             "{one}"
         );
         assert!(one.contains("Next run: "), "{one}");
-        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=req dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</div>"), "{one}");
+        assert!(one.contains("<summary>Details</summary>") && one.contains("<div class=quote><bdi dir=auto>Sum up my &lt;script&gt;week&lt;/script&gt; &amp; mail</bdi></div>"), "{one}");
         assert!(
-            one.contains("Asked of <bdi>Max</bdi>"),
+            one.contains("Asked of <bdi dir=auto>Max</bdi>"),
             "the display name: {one}"
         );
         assert!(
-            one.contains("data-act=loud_on data-id=\"s-weekly\""),
+            one.contains("<div class=group data-id=s-weekly><div class=row><button type=button data-act=loud_on"),
             "{one}"
         );
         assert!(
@@ -1196,7 +1463,7 @@ mod tests {
         let (_, v) = state(json!({"task": "t-cross"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<h1 dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</h1>"),
+            one.contains("<h1><bdi dir=auto>&lt;i&gt;Crossings&lt;/i&gt;</bdi></h1>"),
             "{one}"
         );
         assert!(
@@ -1207,13 +1474,28 @@ mod tests {
         let (_, v) = state(json!({"task": "t-done"})).await;
         let one = html(&v);
         assert!(
-            one.contains("<p class=note>Finished, nothing was changed.</p>"),
+            one.contains("<p class=note><bdi dir=auto>Finished, nothing was changed</bdi>.</p>"),
             "{one}"
         );
         let (_, v) = post(format!("/schedules/{g}/state"), json!({})).await;
         for h in [one.as_str(), all.as_str(), html(&v).as_str()] {
             assert!(!h.contains("Finished. Finished"), "said twice: {h}");
         }
+        // The card script sends the focus in the frame's query (specs/035).
+        let (_, v) = post(format!("/schedules-card/{g}/state?s=s-weekly"), json!({})).await;
+        assert!(html(&v).contains("<h2>Other schedules (1)</h2>"), "{v}");
+        let (_, v) = post(format!("/schedules-card/{g}/state?t=t-cross"), json!({})).await;
+        assert!(html(&v).contains("<h2>Other tasks (1)</h2>"), "{v}");
+        let (_, v) = post(format!("/schedules-card/{g}/state?s=s-bens"), json!({})).await;
+        assert_eq!(html(&v), all, "not hers: no focus");
+        // A row's id, as the card script sends it, is the schedule's or
+        // the task's (specs/035).
+        let (s, _) = post(
+            format!("/schedules-card/{g}/act"),
+            json!({"id": "s-bens", "action": "pause"}),
+        )
+        .await;
+        assert_eq!(s, 404, "not hers");
         // Ben's ids are no focus: her own card, nothing of his.
         for focus in [
             json!({"schedule": "s-bens"}),
@@ -1480,7 +1762,9 @@ mod tests {
             let at = h.find(from).unwrap_or_else(|| panic!("{from} in {h}")) + from.len();
             let rest = &h[at..];
             let rest = &rest[rest.find(open).unwrap() + open.len()..];
-            rest[..rest.find("</p>").unwrap()].to_string()
+            rest[..rest.find("</p>").unwrap()]
+                .replace("<bdi dir=auto>", "")
+                .replace("</bdi>", "")
         };
         let agrees = |got: &str, want: &str| match want.strip_prefix('…') {
             Some(end) => got.starts_with("Waiting for your approval since ") && got.ends_with(end),
@@ -1489,14 +1773,22 @@ mod tests {
         let page = html(format!("/schedules/{g}/state"), json!({})).await;
         for (i, (state, by, _, want)) in table.iter().enumerate() {
             let want = format!("{want}.");
-            let on_page = between(&page, &format!("<section><h3>K{i}</h3>"), "</div><p>");
+            let on_page = between(
+                &page,
+                &format!("<b><bdi dir=auto>K{i}</bdi></b>"),
+                "</div><p class=note>",
+            );
             assert!(
                 agrees(&on_page, &want),
                 "page, {state:?} by {by:?}: {on_page:?}, not {want:?}"
             );
             let focus = json!({"task": format!("t-k{i}")});
             let card = html(format!("/schedules-card/{g}/state"), focus).await;
-            let on_card = between(&card, &format!("<h1 dir=auto>K{i}</h1>"), "<p class=note>");
+            let on_card = between(
+                &card,
+                &format!("<h1><bdi dir=auto>K{i}</bdi></h1>"),
+                "<p class=note>",
+            );
             assert!(
                 agrees(&on_card, &want),
                 "card, {state:?} by {by:?}: {on_card:?}, not {want:?}"
@@ -1520,7 +1812,7 @@ mod tests {
         for (owner, want) in [
             (
                 "cy",
-                "You have no schedules or tasks. Ask <bdi>Juno</bdi> to set one up.",
+                "You have no schedules or tasks. Ask <bdi dir=auto>Juno</bdi> to set one up.",
             ),
             (
                 "dee",
@@ -1579,35 +1871,64 @@ mod tests {
         // here, nobody may frame it (specs/031).
         assert!(csp.ends_with("frame-ancestors 'none'"), "{csp}");
         let html = r.text().await.unwrap();
-        assert!(
-            html.contains("&lt;b&gt;max saved 2 memories, forgot 1 memory."),
-            "{html}"
-        );
-        // specs/031 FR-009, specs/034 FR-012: the note is a card, and
-        // its button puts the memory card in its place. No link.
+        // specs/035: the note is a card on the model: its shell, then
+        // its /state with the counts and the name from the address's
+        // query, which are shown, never trusted.
         assert!(html.contains(card::STYLE), "{html}");
-        assert!(html.contains("<p class=who>Memory</p>"), "{html}");
         assert!(
-            html.contains("<button class='sm alt' id=open>See what I remember</button>")
-                && html.contains("'/memory-card/'")
-                && html.contains("location.replace("),
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
             "{html}"
         );
         assert!(
-            !html.contains("<a ") && !html.contains("target=_blank"),
+            !html.contains("&lt;b&gt;max") && !html.contains("Tromsø"),
             "{html}"
         );
+        let state = |q: &'static str| {
+            let (http, url) = (http.clone(), url.clone());
+            async move {
+                let v: Value = http
+                    .post(format!("{url}/note/g1/state{q}"))
+                    .header("origin", "null")
+                    .json(&json!({"secret": "anything"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                v["html"].as_str().unwrap_or_default().to_string()
+            }
+        };
+        let html = state("?added=2&updated=0&forgotten=1&by=%3Cb%3Emax").await;
+        assert!(
+            html.contains("<bdi dir=auto>&lt;b&gt;max</bdi> saved 2 memories, forgot 1 memory."),
+            "{html}"
+        );
+        // specs/031 FR-009, specs/034 FR-012: its button puts the memory
+        // card in its place, with the same grant. No link.
+        assert!(
+            html.contains(
+                "<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<button type=button data-act=open data-replace=/memory-card/ class=sm>\
+See what I remember</button>"
+            ),
+            "{html}"
+        );
+        card::render::check(&html).unwrap();
         assert!(!html.contains("Tromsø"), "the note holds no fact");
         // No name given: the default; counts that aren't numbers: none.
-        let html = http
-            .get(format!("{url}/note/g1?added=x"))
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        assert!(html.contains("sesh changed no memories."), "{html}");
+        let html = state("?added=x").await;
+        assert!(
+            html.contains("<bdi dir=auto>sesh</bdi> changed no memories."),
+            "{html}"
+        );
         // The page itself is never framed, and shows nothing without the secret.
         let r = http.get(format!("{url}/memories/g1")).send().await.unwrap();
         let csp = r.headers()["content-security-policy"]
@@ -2300,8 +2621,215 @@ mod tests {
         );
     }
 
+    /// What a card shows when the person's data holds
+    /// `text` in every outside place it has: each card's arm seeds its
+    /// store with `text` as the owner's, makes a grant and returns the
+    /// `html` of its `/state`. A new card adds its arm.
+    async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
+        // The `html` of `POST {path}/state` with `body`.
+        async fn state_of(url: &str, path: &str, query: String, body: Value) -> String {
+            let v: Value = reqwest::Client::new()
+                .post(format!("{url}{path}/state{query}"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            v["html"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: no html: {v}"))
+                .to_string()
+        }
+        // A card's address on the test listener: its path and its secret.
+        fn at(card: &str) -> (String, String) {
+            let (path, secret) = card.split_once('#').unwrap();
+            let path = path.split_once("://").map_or(path, |(_, p)| p);
+            (path[path.find('/').unwrap()..].to_string(), secret.into())
+        }
+        match prefix {
+            // Its own gateway, whose Google is a fake with `text` in every
+            // event's title and place.
+            "/agenda-card/" => agenda_card::hostile_state(text).await,
+            // Its own gateway, whose Google is a fake with `text` in each
+            // of a draft's fields.
+            "/draft-card/" => draft_card::hostile_state(text).await,
+            "/logins-card/" => {
+                // A site is a validated host name when it is saved; one
+                // that isn't is still drawn as outside text.
+                gw.logins.saved("ana", text, "person", 1).await.unwrap();
+                let (path, secret) = at(&logins_card(gw, "ana").await.unwrap());
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/google-card/" => {
+                // Nothing on it is from outside: every word is the
+                // gateway's, in each of its states.
+                let _ = text;
+                let (path, secret) = at(&google_card(gw, "ana"));
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/credential-card/" => {
+                // A card is made only for a validated host name; one that
+                // isn't is still drawn as outside text.
+                let (path, secret) = at(&login_card(gw, "ana", text, true).await.unwrap());
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/task-login/" => {
+                // A task waiting on a "site" that is hostile text: its card
+                // is the site login card made for it.
+                use crate::task::store::{LongTask, State as T};
+                let now = approvals::now();
+                let id = format!("t-{}", &approvals::sha256_hex(text)[..12]);
+                let mut t = LongTask::new(&id, "ana", "alice", "", "Errand", "Do it", now, 24);
+                gw.tasks.insert(&t, 100).await.unwrap();
+                t.state = T::Running;
+                gw.tasks.save(&t, T::Due).await.unwrap();
+                t.wait("login", text, now);
+                gw.tasks.save(&t, T::Running).await.unwrap();
+                let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+                let html = state_of(
+                    url,
+                    &format!("/task-login/{g}/{id}"),
+                    String::new(),
+                    json!({"secret": secret}),
+                )
+                .await;
+                assert!(html.contains("a task is waiting"), "{html}");
+                html
+            }
+            "/live/" => {
+                // Nothing on it is from outside: the agent's display name
+                // is the operator's, and the stream's words are written as
+                // text by its script.
+                let _ = text;
+                let ttl = std::time::Duration::from_secs(60);
+                let (id, secret) = gw.browser.live.issue("alice", "u1", ttl);
+                let html = state_of(
+                    url,
+                    &format!("/live/{id}"),
+                    String::new(),
+                    json!({"secret": secret}),
+                )
+                .await;
+                assert!(html.contains("<div class=live><img id=live"), "{html}");
+                html
+            }
+            // The name in the address's query is shown, never trusted.
+            // A request's argument and an extra argument's name and
+            // value; its summary, its details and its standing rule's
+            // scope all show them.
+            "/card/" => {
+                // Its own gateway: a few pending requests are all one
+                // agent may have.
+                let gw = &Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
+                let url = &serve(gw.clone()).await;
+                let mut args = serde_json::Map::new();
+                args.insert("note".into(), json!(text));
+                args.insert(text.into(), json!(text));
+                let r = ask_act(gw, Value::Object(args)).await;
+                let ttl = std::time::Duration::from_secs(60);
+                let (card, secret) = gw.cards.issue(&r.id, "alice", "id-ana", ttl);
+                let path = format!("/card/{card}");
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            "/note/" => {
+                let by: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
+                state_of(url, "/note/g1", "?added=1&by=".to_string() + &by, json!({})).await
+            }
+            // A memory's text, hers; and the history's name of a run.
+            "/memory-card/" => {
+                use crate::connectors::memory::Source;
+                let id = gw.memory.insert("ana", "alice", text).await.unwrap();
+                let by = Source {
+                    agent: Some("alice".into()),
+                    place: "schedule",
+                    name: text.into(),
+                };
+                crate::connectors::memory::set_profile(gw, "ana", &id, true, &by)
+                    .await
+                    .unwrap();
+                let now = approvals::now();
+                let (g, secret) = gw
+                    .schedules
+                    .grant_for("ana", crate::schedule::store::Page::Memories, 3600, now)
+                    .await
+                    .unwrap();
+                let path = format!("/memory-card/{g}");
+                state_of(url, &path, String::new(), json!({"secret": secret})).await
+            }
+            // A schedule's name and request, a task's title, request,
+            // what it waits for and a step's summary, all hers.
+            "/schedules-card/" | "/frame/" => {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static N: AtomicUsize = AtomicUsize::new(0);
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                let now = approvals::now();
+                let mut s = crate::schedule::store::tests::sample("ana", &format!("s-h{n}"));
+                // A name is at most 60 characters; the request holds all of it.
+                let name: String = text.chars().take(60).collect();
+                (s.agent, s.name, s.request) = ("alice".into(), name.clone(), text.into());
+                gw.schedules.insert(&s, 1000).await.unwrap();
+                let mut t = crate::task::store::LongTask::new(
+                    &format!("t-h{n}"),
+                    "ana",
+                    "alice",
+                    "",
+                    &name,
+                    text,
+                    now,
+                    24,
+                );
+                gw.tasks.insert(&t, 1000).await.unwrap();
+                {
+                    use crate::task::store::State as T;
+                    t.state = T::Running;
+                    gw.tasks.save(&t, T::Due).await.unwrap();
+                    t.wait("login", text, now);
+                    gw.tasks.save(&t, T::Running).await.unwrap();
+                }
+                gw.tasks
+                    .add_step(&crate::task::store::Step {
+                        long_task: Some(t.id.clone()),
+                        connector: text.into(),
+                        method: "web".into(),
+                        effect: "read".into(),
+                        outcome: text.into(),
+                        summary: text.into(),
+                        at: now,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let (g, secret) = gw.schedules.grant("ana", now).await.unwrap();
+                let mut all = String::new();
+                for q in [String::new(), format!("?s=s-h{n}"), format!("?t=t-h{n}")] {
+                    let path = format!("/schedules-card/{g}");
+                    all.push_str(&state_of(url, &path, q, json!({"secret": secret})).await);
+                }
+                all
+            }
+            _ => panic!(
+                "{prefix} is on the model, but its /state isn't drawn with hostile text here"
+            ),
+        }
+    }
+
+    /// specs/035 FR-022: a card drawn with hostile outside text holds no
+    /// link, script, event or style attribute, no tag or attribute the
+    /// renderer doesn't write, no unescaped markup from the text and no
+    /// unmarked hidden character.
+    fn a_safe_card(what: &str, text: &str, html: &str) {
+        card::render::check(html).unwrap_or_else(|e| panic!("{what}: {e}\n{text:?}\n{html}"));
+        if text.contains('<') {
+            assert!(!html.contains(text), "{what}: {text} drawn as markup");
+        }
+    }
+
     /// specs/034 FR-003, US4: every page a frame in the chat may show is
     /// a card: the one frame rule and the shared base, and no link.
+    /// specs/035 FR-022: and every card's `/state`, drawn with hostile
+    /// outside text, is safe.
     #[tokio::test]
     async fn every_frame_in_the_chat_is_a_card() {
         // Each kind of framed page, by its prefix, with an address of it.
@@ -2316,6 +2844,8 @@ mod tests {
             ("/google-card/", "/google-card/c1"),
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
+            ("/agenda-card/", "/agenda-card/g1"),
+            ("/draft-card/", "/draft-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(
@@ -2323,9 +2853,14 @@ mod tests {
                 "{p} is a framed page this test doesn't check"
             );
         }
+        // The check itself catches what it must, on every hostile card.
+        let texts = card::fixtures::hostile_texts();
+        for (f, text) in card::fixtures::hostile().iter().zip(&texts) {
+            a_safe_card("a hostile fixture", text, &card::render::card(&f.content));
+        }
         let gw = Arc::new(gateway(Audit::memory(), GatewaySettings::default()));
-        let url = serve(gw).await;
-        for (_, path) in frames {
+        let url = serve(gw.clone()).await;
+        for (prefix, path) in frames {
             assert!(framed_page(path.split('?').next().unwrap()), "{path}");
             let html = reqwest::get(format!("{url}{path}"))
                 .await
@@ -2333,15 +2868,31 @@ mod tests {
                 .text()
                 .await
                 .unwrap();
-            assert!(
-                html.contains(card::STYLE),
-                "{path}: the shared base\n{html}"
-            );
-            assert_eq!(
-                html.matches(card::FRAME).count(),
-                1,
-                "{path}: the frame rule, once"
-            );
+            {
+                // contracts/card-page.md: the shared style, the colour
+                // scheme, and no script but the nonce'd card script.
+                assert!(html.contains(card::STYLE), "{path}: the style\n{html}");
+                assert!(
+                    html.contains("<meta name=color-scheme content=\"light dark\">"),
+                    "{path}"
+                );
+                assert_eq!(html.matches("<script").count(), 1, "{path}: one script");
+                // The live view's stream is the one script of a card's
+                // own (spec FR-008), before the card script in its tag.
+                let own = if prefix == "/live/" {
+                    crate::browser::live::STREAM_JS
+                } else {
+                    ""
+                };
+                assert!(
+                    html.contains(&format!(">{own}{}</script>", card::CARD_JS)),
+                    "{path}: the card script"
+                );
+                for text in &texts {
+                    let state = hostile_state(&gw, &url, prefix, text).await;
+                    a_safe_card(path, text, &state);
+                }
+            }
             assert!(
                 !html.to_ascii_lowercase().contains("<a "),
                 "{path}: a link\n{html}"
@@ -2349,7 +2900,7 @@ mod tests {
             // Every card says what it is above its title (specs/034).
             if path.starts_with("/memory-card/") {
                 assert!(
-                    html.contains("<p class=who>Memory</p><h1>"),
+                    html.contains("<p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p>"),
                     "{path}: its label\n{html}"
                 );
             }
@@ -2399,8 +2950,8 @@ mod tests {
         let card = state["html"].as_str().unwrap();
         for html in [page.as_str(), card] {
             assert!(
-                html.contains("<p>max (alice) wants to run testgate.act")
-                    && html.contains("only max (alice)</label>")
+                html.contains("<p class=note><bdi dir=auto>max (alice) wants to run testgate.act")
+                    && html.contains("only <bdi dir=auto>max (alice)</bdi></label>")
                     && !html.contains("Agent alice")
                     && !html.contains("only alice"),
                 "{html}"
@@ -2495,12 +3046,15 @@ mod tests {
             .unwrap();
         assert_eq!(st["state"], "pending");
         let html = st["html"].as_str().unwrap();
-        assert!(
-            html.contains("order the groceries") && html.contains("data-decision=always_allow")
-        );
+        assert!(html.contains("order the groceries") && html.contains("data-act=always_allow"));
+        // The card model's own body (specs/035): the action, and the
+        // controls by name; the page takes the same. It reloads itself
+        // while it waits, and is drawn as every card is.
+        card::render::check(html).unwrap();
+        assert!(html.starts_with("<div id=card data-poll=3>"), "{html}");
         let ok: Value = post(
             format!("/card/{card}"),
-            json!({"secret": secret, "decision": "approve"}),
+            json!({"secret": secret, "action": "approve"}),
         )
         .await
         .unwrap()
@@ -2553,11 +3107,13 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            html.contains("data-decision=always_allow")
-                && html.contains("data-decision=always_deny"),
+            html.contains("data-act=always_allow") && html.contains("data-act=always_deny"),
             "{html}"
         );
-        assert!(html.contains("water the plants") && html.contains("only sesh (alice)"));
+        assert!(
+            html.contains("water the plants")
+                && html.contains("only <bdi dir=auto>sesh (alice)</bdi>")
+        );
         let secret = last_secret(&gw);
         let http = reqwest::Client::new();
         let post =
@@ -2626,6 +3182,34 @@ mod tests {
             !format!("{e:?}").contains("water the plants"),
             "no scope values in the audit log"
         );
+        // The card model's controls (specs/035): the scope is the
+        // request's own offer, whatever else is sent.
+        let r3 = ask_act(&gw, json!({"note": "feed the cat"})).await;
+        let ok: Value = post(
+            r3.id.clone(),
+            json!({"secret": last_secret(&gw), "action": "always_deny", "f0": "wide",
+                "scope": {"note": ["something else"]}, "agents": "all", "expires": "never"}),
+        )
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(ok["state"], "denied", "{ok}");
+        let denied = gw
+            .rules
+            .active("ana", "testgate.act", approvals::now())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|x| x.effect == crate::policy::Effect::Deny)
+            .unwrap();
+        assert_eq!(
+            (denied.agent.as_deref(), denied.expires_at),
+            (None, None),
+            "{denied:?}"
+        );
+        assert_eq!(json!(denied.scope), json!({"note": ["feed the cat"]}));
         // When rules can't be saved, nothing is decided.
         let mut g2 = gateway(Audit::memory(), GatewaySettings::default());
         g2.rules = crate::policy::Rules::broken();
@@ -2664,6 +3248,8 @@ mod tests {
             csp.contains("default-src 'none'") && csp.contains("script-src 'nonce-"),
             "{csp}"
         );
+        // The card's icon font, from this origin only (specs/035 FR-032).
+        assert!(csp.contains("font-src 'self';"), "{csp}");
         assert_eq!(page.headers()["x-frame-options"], "DENY");
         let html = page.text().await.unwrap();
         let nonce = csp
@@ -2689,30 +3275,35 @@ mod tests {
             1,
             "only the page's own heading"
         );
-        assert!(html.contains("<dt>Note</dt>"));
+        assert!(html.contains("<dt><bdi dir=auto>Note</bdi></dt>"));
         // specs/032: the question and the buttons are the action's own
         // words; the summary quotes the note whole, marked the same way;
         // a hidden character opens the details and says why.
         assert!(
-            html.contains(
-                "<p class=who>Approval Required</p><h1 class=ask>Carry out this test action?</h1>"
-            ),
+            html.contains("<p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>Approval Required</p><h1>Carry out this test action?</h1>"),
             "{html}"
         );
-        assert!(html.contains("<button class=go data-decision=approve>Approve</button>"));
-        assert!(html.contains("<span class=exp>Expires in "));
-        let quote = &html[html.find("<div class=q dir=auto>").expect("the quotation")..];
+        assert!(html.contains(
+            "<button type=button data-act=approve data-collect=\"c0 c1 c2 c3 c4 c5 c6 c7\">Approve</button>"
+        ));
+        assert!(html.contains("<span class=exp>Expires <time "));
+        // The page is the card, drawn as one (specs/035).
+        let drawn = &html[html.find("<div id=card").unwrap()..html.find("<script").unwrap()];
+        card::render::check(drawn).unwrap();
+        let quote = &html[html.find("<div class=quote>").expect("the quotation")..];
         let quote = &quote[..quote.find("</div>").unwrap()];
         assert!(
             quote.contains("To: boss@example.org") && quote.contains("⟦U+202E⟧"),
             "{quote}"
         );
-        assert!(html.contains("<p class=warn>Look at this one closely: it contains hidden"));
+        assert!(html.contains("<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Look at this one closely: it contains hidden"));
         assert!(
-            html.contains("<details class=more open><summary>Exactly what will be done</summary>")
+            html.contains(
+                "<details data-k=exact open><summary>Exactly what will be done</summary>"
+            )
         );
         assert!(
-            html.find("class=warn").unwrap() < html.find("data-decision=approve").unwrap(),
+            html.find("class=warn").unwrap() < html.find("data-act=approve").unwrap(),
             "the notice comes before the buttons"
         );
         let secret = last_secret(&gw);
@@ -2765,8 +3356,8 @@ mod tests {
             .unwrap();
         assert!(
             html.contains("Done: done.")
-                && html.contains("hasn't collected")
-                && !html.contains("<button data-decision")
+                && html.contains("hasn&#39;t collected")
+                && !html.contains("data-act=approve")
         );
         // specs/032: once it has run, the details say so in the past.
         assert!(
@@ -2876,9 +3467,27 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert!(html.contains("<fieldset id=choices>"), "{html}");
-        assert!(html.contains(r#"data-choice="where" value="this" checked"#));
-        assert!(html.contains(r#"<input type=checkbox data-choice="loud">"#));
+        // Each control is named by its place, never by the stored key.
+        assert!(
+            html.contains("<input type=radio name=c0 value=o0 checked> <bdi dir=auto>This chat"),
+            "{html}"
+        );
+        assert!(html.contains("<input type=checkbox name=c1> <bdi dir=auto>It may notify"));
+        assert!(!html.contains("=\"where") && !html.contains("=where") && !html.contains("=loud"));
+
+        // The card model's controls (specs/035): an option that isn't one
+        // of the request's is refused, and nothing is decided.
+        for bad in [
+            json!({"c0": "o7"}),
+            json!({"c0": "main"}),
+            json!({"c1": "yes"}),
+        ] {
+            let mut body = bad.clone();
+            body["secret"] = json!(secret);
+            body["action"] = json!("approve");
+            assert_eq!(post(r.id.clone(), body).await, 400, "{bad}");
+            assert_eq!(state(r.id.clone()).await.state, "pending");
+        }
 
         // An answer to a choice the request doesn't offer, or one that
         // isn't among its options: refused, and nothing is decided.
@@ -2904,6 +3513,16 @@ mod tests {
         assert_eq!(done.state, "done");
         assert_eq!(
             done.result.unwrap()["chosen"],
+            json!({"where": "main", "loud": true})
+        );
+
+        // The same answers from the controls, by their names.
+        let r = ask_with_choices(&gw, "controls").await;
+        let body = json!({"secret": last_secret(&gw), "action": "approve",
+            "c0": "o1", "c1": true, "c2": null});
+        assert_eq!(post(r.id.clone(), body).await, 200);
+        assert_eq!(
+            state(r.id.clone()).await.result.unwrap()["chosen"],
             json!({"where": "main", "loud": true})
         );
 
@@ -3336,5 +3955,118 @@ mod tests {
         assert_eq!(after.state, "pending");
         let gone = reqwest::get(format!("{url}/status/nope")).await.unwrap();
         assert_eq!(gone.status(), 404);
+    }
+
+    /// What in `code`, outside its comments, writes a script or
+    /// HTML-escapes: a `<script` tag (not one looked for),
+    /// a call of an escape (`escape(`, `escape_value(`, not `unescape(`),
+    /// an entity written by hand (`"&lt;"`, but not one `replace`d back),
+    /// or a script or page pulled in from a file.
+    fn writes_markup(code: &str) -> Vec<&'static str> {
+        let code: String = code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let code = code.as_str();
+        let mut found = vec![];
+        if code.contains("<script>") || code.contains("<script ") {
+            found.push("<script");
+        }
+        let called = |name: &str| {
+            code.match_indices(name).any(|(i, _)| {
+                !code[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+        };
+        if called("escape(") || called("escape_value(") {
+            found.push("an escape");
+        }
+        if code
+            .match_indices("\"&lt;\"")
+            .any(|(i, _)| !code[..i].ends_with("replace("))
+        {
+            found.push("&lt; by hand");
+        }
+        let pulled = code.match_indices("include_str!(").any(|(i, _)| {
+            let arg = code[i..].split(')').next().unwrap_or("");
+            arg.ends_with(".js\"") || arg.ends_with(".html\"")
+        });
+        if pulled {
+            found.push("a script or page from a file");
+        }
+        found
+    }
+
+    #[test]
+    fn only_the_card_model_writes_a_script_or_escapes() {
+        // specs/035 SC-006, FR-008: every card is drawn by `pages/card/`,
+        // with its one script (`card.js`) and its one escape (`words.rs`).
+        // Outside it, only these write their own, and none is a card:
+        // each is a page in a tab of its own, or not HTML.
+        const NOT_CARDS: &[(&str, &str)] = &[
+            (
+                "pages/mod.rs",
+                "the one-time forms' `page` and the approval page's own `strict_page`",
+            ),
+            ("pages/approve.rs", "the one-time credential form's page"),
+            (
+                "pages/google.rs",
+                "the consent page, which goes on to Google",
+            ),
+            ("pages/status.rs", "the status page, which runs no script"),
+            (
+                "browser/live.rs",
+                "the live view's stream (FR-008's one exception) and the window it opens",
+            ),
+            (
+                "browser/session.rs",
+                "the script run in the browsed page, over CDP",
+            ),
+            ("files/make/xlsx.rs", "a spreadsheet's XML"),
+        ];
+        assert!(!writes_markup("let x = escape(s, k);").is_empty());
+        assert!(!writes_markup("include_str!(\"x.js\")").is_empty());
+        assert!(!writes_markup("out.push_str(\"&lt;\")").is_empty());
+        assert!(
+            writes_markup("unescape(s); html_unescape(t); s.replace(\"&lt;\", \"<\")").is_empty()
+        );
+        assert!(writes_markup("// strips <script> blocks\nstarts_with(b, \"<script\")").is_empty());
+        let (mut found, mut seen) = (vec![], vec![]);
+        for (name, code) in crate::limits::tests::sources() {
+            let what = writes_markup(&code);
+            if name.starts_with("pages/card/") || what.is_empty() {
+                continue;
+            }
+            if NOT_CARDS.iter().any(|(n, _)| *n == name) {
+                seen.push(name);
+            } else {
+                found.push(format!("{name}: {what:?}"));
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "a card is drawn by pages/card/ alone (its blocks, `card::page`): {found:?}"
+        );
+        // Inside it, one shell writes the one script tag (`card::shell`);
+        // the fixtures hold hostile text only.
+        let code = |f: &'static str| f.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let tags: Vec<usize> = [
+            include_str!("card/mod.rs"),
+            include_str!("card/render.rs"),
+            include_str!("card/words.rs"),
+        ]
+        .map(|f| code(f).matches("<script ").count() + code(f).matches("<script>").count())
+        .into();
+        assert_eq!(tags, [1, 0, 0], "one card shell, one script tag");
+        for (n, why) in NOT_CARDS {
+            assert!(!n.ends_with("_card.rs"), "{n} is a card");
+            assert!(
+                seen.iter().any(|s| s == n),
+                "{n} ({why}) no longer needs listing"
+            );
+        }
     }
 }

@@ -222,9 +222,9 @@ pub(crate) fn task_stack() {
     let shown = v["html"].as_str().unwrap_or("").to_string();
     assert_eq!(s, 200, "{v}");
     for want in [
-        "<h1 dir=auto>Crossings</h1>",
+        "<h1><bdi dir=auto>Crossings</bdi></h1>",
         "<summary>Activity</summary>",
-        "search.web: ok",
+        "<bdi dir=auto>search.web</bdi>: <bdi dir=auto>ok</bdi>",
         "Finished",
     ] {
         assert!(shown.contains(want), "the card shows {want:?}: {shown}");
@@ -347,8 +347,7 @@ pub(crate) fn task_stack() {
     assert_eq!(s, 200, "{v}");
     let words = v["html"].as_str().unwrap_or_default();
     assert!(
-        words.contains("Add your login for <bdi>fake-bank.test</bdi>?")
-            && !words.contains("value="),
+        words.contains("Add your login for fake-bank.test?") && !words.contains("value="),
         "{words}"
     );
     let (s, _) = call(
@@ -495,7 +494,7 @@ pub(crate) fn task_stack() {
     assert_eq!(s, 200, "{v}");
     let words = v["html"].as_str().unwrap_or_default();
     assert!(
-        words.contains("<bdi>fake-bank.test</bdi>") && !words.contains("hunter2"),
+        words.contains("<b>fake-bank.test</b>") && !words.contains("hunter2"),
         "{words}"
     );
     let (s, v) = call(

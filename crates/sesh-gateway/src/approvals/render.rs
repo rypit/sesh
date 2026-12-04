@@ -10,41 +10,16 @@
 //!
 //! Each box isolates its text direction, so an override can't flip text
 //! outside it. The page's own labels and wording never come from here.
+//! The page and the card are one `Card` (specs/035): these are its
+//! approval's blocks.
 
 use super::fields::Shown;
+use crate::pages::card::words::{Line, Outside};
+#[cfg(test)]
+use crate::pages::card::words::{escape, hidden};
+use crate::pages::card::{Block, CallRow, Pick, PickInput};
 use serde_json::Value;
 use sesh_core::FieldKind;
-
-/// The page's and the card's styles: the summary a person reads
-/// (specs/032), and the boxes and markers of the details. The buttons
-/// are the card's shared ones on the card (`pages::card`), and the
-/// page's own on the page.
-pub const CSS: &str = "dl.fields{margin:10px 0}dl.fields dt{opacity:.75;margin-top:8px}\
-dl.fields dt code{font-weight:400;opacity:.8}dl.fields dt .extra{font-weight:400;font-size:13px;opacity:.7}\
-dl.fields dd{margin:4px 0 0}\
-.value{border-radius:6px;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
-unicode-bidi:isolate;overflow:auto;max-height:60vh;background:#f3f3f6;color:#111;font:13px ui-monospace,monospace}\
-.mk{background:#ffd84d;color:#000;font:12px ui-monospace,monospace;border-radius:3px;padding:0 2px}\
-mark.na{background:#ffb4a8;color:#000}mark.na sup{font:10px ui-monospace,monospace}\
-.who{font-size:13px;opacity:.7;margin:0 0 2px}h1.ask{font-size:20px;margin:0 0 10px}\
-dl.sum{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0}dl.sum dt{opacity:.7}\
-dl.sum dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}\
-.lbl{font-size:14px;opacity:.7;margin:10px 0 4px}.head{margin:0 0 6px;overflow-wrap:anywhere}\
-.q{background:#f3f3f6;color:#111;border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;\
-unicode-bidi:isolate;overflow:auto;max-height:50vh;margin:0 0 8px}\
-.warn{background:#fff3d6;color:#6b4700;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:14px}\
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}\
-.exp{font-size:13px;opacity:.7;margin-left:auto}\
-details.more{margin-top:10px;font-size:14px}details.more>summary{opacity:.75;cursor:pointer}\
-fieldset#choices{border:0;padding:0;margin:10px 0}\
-@media(prefers-color-scheme:dark){.value{background:#222229;color:#eee}.q{background:#222229;color:#eee}\
-.warn{background:#2c2513;color:#f0c869}}";
-
-/// The full approval page's buttons, after `CSS`: Approve is the dark
-/// one. The card has the shared card buttons instead (specs/034).
-pub const PAGE_BUTTONS: &str = ".row button{min-height:40px;border-radius:9px;padding:8px 18px;margin:0;border:1px solid #9a9aa6;background:transparent;color:inherit}\
-.row button.go{background:#1b1b1f;color:#fff;border-color:#1b1b1f;font-weight:600}\
-@media(prefers-color-scheme:dark){.row button.go{background:#ececf1;color:#171717;border-color:#ececf1}}";
 
 /// What each asking action is called when the person is asked
 /// (specs/032 FR-001): the question, and the words on its two buttons.
@@ -130,13 +105,13 @@ pub struct Look {
 /// then each long text as a quotation. Every value is whole. An
 /// argument with no label of the gateway's isn't shown here; `Look`
 /// says so, and the details hold it.
-pub fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String, Look) {
+pub fn summary(connector: &str, method: &str, fields: &[Shown]) -> (Vec<Block>, Look) {
     let mut look = Look::default();
-    let (mut rows, mut quotes) = (String::new(), String::new());
     let (head, used) = headline(connector, method, fields);
+    let mut rows = vec![];
     for f in fields {
-        let value = value_html(&f.value, f.kind);
-        look.hidden |= value.contains("class=mk") || value.contains("class=na");
+        let row = call_row(f);
+        look.hidden |= row.value.iter().any(marked);
         if f.extra {
             look.unplaced |= !f.restated;
             continue;
@@ -144,187 +119,161 @@ pub fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String,
         if DETAIL_ONLY.contains(&f.label.as_str()) || used.contains(&f.label.as_str()) {
             continue;
         }
-        let label = text_html(&f.label, FieldKind::Other);
-        if f.kind == FieldKind::Text {
-            quotes.push_str(&format!(
-                "<p class=lbl>{label}</p><div class=q dir=auto>{value}</div>"
-            ));
-        } else {
-            rows.push_str(&format!("<dt>{label}</dt><dd dir=auto>{value}</dd>"));
-        }
+        rows.push(row);
     }
-    let rows = if rows.is_empty() {
-        rows
-    } else {
-        format!("<dl class=sum>{rows}</dl>")
-    };
-    (format!("{head}{rows}{quotes}"), look)
+    let mut out: Vec<Block> = head.into_iter().map(Block::Note).collect();
+    if !rows.is_empty() {
+        out.push(Block::Call { rows, full: false });
+    }
+    (out, look)
+}
+
+/// Whether a value shows a marked hidden or look-alike character.
+fn marked(o: &Outside) -> bool {
+    let h = o.html();
+    h.contains("class=mk") || h.contains("class=na")
 }
 
 /// One line for an action whose labelled values read better together,
-/// and the labels it used: a schedule is "<b>name</b> · every 4 hours,
-/// until …". The name is the agent's text, so it is the bold part and
-/// nothing else is; every value is whole and marked as in a row. If a
-/// part is missing there is no line, and the rows show what there is.
-fn headline(connector: &str, method: &str, fields: &[Shown]) -> (String, Vec<&'static str>) {
+/// and the labels it used: a schedule is "name · every 4 hours, until
+/// …". Every value is whole and marked as in a row. If a part is
+/// missing there is no line, and the rows show what there is.
+fn headline(connector: &str, method: &str, fields: &[Shown]) -> (Option<Line>, Vec<&'static str>) {
     if (connector, method) != ("schedule", "propose") {
-        return (String::new(), vec![]);
+        return (None, vec![]);
     }
     let find = |label: &str| {
         fields
             .iter()
             .find(|f| !f.extra && f.label == label)
-            .map(|f| value_html(&f.value, f.kind))
+            .map(|f| Line::new().and(value_line(&f.value, f.kind)))
     };
     match (find("Name"), find("Runs"), find("Until")) {
         (Some(name), Some(runs), Some(until)) => (
-            format!("<p class=head dir=auto><b>{name}</b> · {runs}, until {until}</p>"),
+            Some(name.then(" · ").and(runs).then(", until ").and(until)),
             vec!["Name", "Runs", "Until"],
         ),
-        _ => (String::new(), vec![]),
+        _ => (None, vec![]),
     }
 }
 
-/// Characters shown as a marker wherever they appear: C0 and C1 controls
-/// and DEL, bidirectional controls, and invisible or format characters.
-fn hidden(c: char) -> bool {
-    let u = c as u32;
-    u < 0x20
-        || (0x7f..=0x9f).contains(&u)
-        || matches!(
-            u,
-            0x00AD
-                | 0x034F
-                | 0x061C
-                | 0x115F
-                | 0x1160
-                | 0x180E
-                | 0x200B..=0x200F
-                | 0x202A..=0x202E
-                | 0x2060..=0x2064
-                | 0x2066..=0x206F
-                | 0x3164
-                | 0xFEFF
-                | 0xFFA0
-                | 0xFFF9..=0xFFFB
-                | 0xE0000..=0xE007F
-        )
-}
-
-fn marker(c: char) -> String {
-    format!("<span class=mk>⟦U+{:04X}⟧</span>", c as u32)
-}
-
-fn entity(c: char) -> Option<&'static str> {
-    Some(match c {
-        '&' => "&amp;",
-        '<' => "&lt;",
-        '>' => "&gt;",
-        '"' => "&quot;",
-        '\'' => "&#39;",
-        _ => return None,
-    })
-}
-
-/// One string, escaped and marked for a field of `kind`.
-pub fn text_html(s: &str, kind: FieldKind) -> String {
-    let mut out = String::with_capacity(s.len() + s.len() / 8);
-    let address = matches!(kind, FieldKind::Address | FieldKind::Addresses);
-    for c in s.chars() {
-        if let Some(e) = entity(c) {
-            out.push_str(e);
-        } else if (c == '\n' || c == '\t') && kind == FieldKind::Text {
-            out.push(c);
-        } else if hidden(c) {
-            out.push_str(&marker(c));
-        } else if address && !c.is_ascii() {
-            out.push_str(&format!(
-                "<mark class=na>{c}<sup>U+{:04X}</sup></mark>",
-                c as u32
-            ));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// A field's value: a string as text, a list of strings one per line,
-/// anything else as its JSON text.
-pub fn value_html(v: &Value, kind: FieldKind) -> String {
+/// A field's value as lines: a string as it is, a list of strings one
+/// a line, anything else as its JSON text. Whole: never cut.
+pub fn value_lines(v: &Value, kind: FieldKind) -> Vec<Outside> {
     match v {
-        Value::String(s) => text_html(s, kind),
+        Value::String(s) => vec![Outside::whole(s, kind)],
         Value::Array(a) if a.iter().all(Value::is_string) => a
             .iter()
-            .map(|x| text_html(x.as_str().unwrap_or(""), kind))
-            .collect::<Vec<_>>()
-            .join("<br>"),
-        other => text_html(
+            .map(|x| Outside::whole(x.as_str().unwrap_or(""), kind))
+            .collect(),
+        other => vec![Outside::whole(
             &serde_json::to_string_pretty(other).unwrap_or_default(),
             FieldKind::Text,
-        ),
+        )],
     }
 }
 
-/// The page's field list: the gateway's label, then the value's box.
-pub fn fields_html(fields: &[Shown]) -> String {
-    let mut out = String::from("<dl class=fields>");
-    for f in fields {
-        let label = if f.extra {
-            format!(
-                "<code>{}</code> <span class=extra>(another argument)</span>",
-                text_html(&f.label, FieldKind::Other)
-            )
-        } else {
-            text_html(&f.label, FieldKind::Other)
-        };
-        out.push_str(&format!(
-            "<dt>{label}</dt><dd><div class=\"value k-{}\" dir=auto>{}</div></dd>",
-            f.kind.as_str(),
-            value_html(&f.value, f.kind)
-        ));
+/// A value on one line: a list's items joined by ", ".
+fn value_line(v: &Value, kind: FieldKind) -> Line {
+    let mut line = Line::new();
+    for (i, o) in value_lines(v, kind).into_iter().enumerate() {
+        if i > 0 {
+            line = line.then(", ");
+        }
+        line = line.then(o);
     }
-    out.push_str("</dl>");
-    out
+    line
 }
+
+fn call_row(f: &Shown) -> CallRow {
+    CallRow {
+        // The gateway's label as stored, or an extra argument's name:
+        // drawn as outside text either way, never as the gateway's words.
+        label: Outside::new(&f.label, 200),
+        extra: f.extra,
+        kind: f.kind,
+        value: value_lines(&f.value, f.kind),
+    }
+}
+
+/// The details' field list: every field, the gateway's label or the
+/// argument's name, then the value in its box.
+pub fn call(fields: &[Shown]) -> Block {
+    Block::Call {
+        rows: fields.iter().map(call_row).collect(),
+        full: true,
+    }
+}
+
+/// The names a choice's control has, by its place in the request (a
+/// stored key never names a control), and its options' values.
+pub const CHOICE_NAMES: &[&str] = &["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+pub const OPTION_VALUES: &[&str] = &[
+    "o0", "o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8", "o9", "o10", "o11", "o12", "o13", "o14",
+    "o15",
+];
 
 /// The choices the person makes on this request (specs/022 research
-/// R10), as form controls the page's script reads by `data-choice`.
-pub fn choices_html(choices: &[super::fields::Choice]) -> String {
+/// R10), as controls named by their place; `answers` reads them back.
+/// The labels were the gateway's when stored, and an option may name
+/// the agent: outside text.
+pub fn choices(choices: &[super::fields::Choice]) -> Vec<Pick> {
     use super::fields::ChoiceKind;
-    if choices.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("<fieldset id=choices>");
-    for c in choices {
-        let key = text_html(&c.key, FieldKind::Other);
-        let label = text_html(&c.label, FieldKind::Other);
-        match &c.kind {
-            ChoiceKind::Flag { value, suggested } => out.push_str(&format!(
-                "<p><label><input type=checkbox data-choice=\"{key}\"{}> {label}</label>{}</p>",
-                if *value { " checked" } else { "" },
-                if *suggested {
-                    " <span class=note>(the agent suggested this)</span>"
-                } else {
-                    ""
-                }
-            )),
-            ChoiceKind::OneOf { options, value } => {
-                out.push_str(&format!("<p>{label}<br>"));
-                for (v, l) in options {
-                    out.push_str(&format!(
-                        "<label><input type=radio name=\"c-{key}\" data-choice=\"{key}\" value=\"{}\"{}> {}</label><br>",
-                        text_html(v, FieldKind::Other),
-                        if v == value { " checked" } else { "" },
-                        text_html(l, FieldKind::Other)
-                    ));
-                }
-                out.push_str("</p>");
+    choices
+        .iter()
+        .zip(CHOICE_NAMES)
+        .map(|(c, name)| {
+            let label = Line::new().then(Outside::new(&c.label, 200));
+            match &c.kind {
+                ChoiceKind::Flag { value, suggested } => Pick {
+                    name,
+                    label: if *suggested {
+                        label.then(" (the agent suggested this)")
+                    } else {
+                        label
+                    },
+                    input: PickInput::Tick { checked: *value },
+                },
+                ChoiceKind::OneOf { options, value } => Pick {
+                    name,
+                    label,
+                    input: PickInput::One(
+                        options
+                            .iter()
+                            .zip(OPTION_VALUES)
+                            .map(|((v, l), o)| {
+                                (*o, Line::new().then(Outside::new(l, 200)), v == value)
+                            })
+                            .collect(),
+                    ),
+                },
             }
-        }
+        })
+        .collect()
+}
+
+/// The person's answers as the card's controls sent them (`c0: true`,
+/// `c1: "o1"`), in the stored choices' own keys and values, for
+/// `fields::accept` to check. A control that wasn't sent is left out.
+pub fn answers(offered: &[super::fields::Choice], b: &Value) -> Value {
+    use super::fields::ChoiceKind;
+    let mut out = serde_json::Map::new();
+    for (c, name) in offered.iter().zip(CHOICE_NAMES) {
+        let v = match (&c.kind, &b[*name]) {
+            (_, Value::Null) => continue,
+            (ChoiceKind::Flag { .. }, Value::Bool(t)) => Value::Bool(*t),
+            (ChoiceKind::OneOf { options, .. }, Value::String(o)) => {
+                match OPTION_VALUES.iter().position(|x| x == o) {
+                    Some(i) if i < options.len() => Value::String(options[i].0.clone()),
+                    // Not one of the options: `accept` refuses it.
+                    _ => Value::Null,
+                }
+            }
+            _ => Value::Null,
+        };
+        out.insert(c.key.clone(), v);
     }
-    out.push_str("</fieldset>");
-    out
+    Value::Object(out)
 }
 
 #[cfg(test)]
@@ -354,11 +303,15 @@ mod tests {
         let (html, look) = summary_html("mail", "send", &plain);
         assert_eq!(look, Look::default());
         assert!(
-            html.starts_with("<dl class=sum><dt>To</dt><dd dir=auto>"),
+            html.starts_with(
+                "<dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt><dd><bdi dir=auto>"
+            ),
             "{html}"
         );
         // A long text is a quotation, whole and escaped.
-        assert!(html.contains("<p class=lbl>Message</p><div class=q dir=auto>"));
+        assert!(html.contains(
+            "<p class=note><bdi dir=auto>Message</bdi></p><div class=quote><bdi dir=auto>"
+        ));
         assert!(
             html.contains("See &lt;b&gt;you&lt;/b&gt; at 5.\nBring cake."),
             "{html}"
@@ -450,33 +403,65 @@ mod tests {
                 },
             },
         ]);
-        assert!(html.starts_with("<fieldset id=choices>") && html.ends_with("</fieldset>"));
+        // Each control is named by its place, never by a stored key.
+        assert!(html.starts_with("<div class=form>") && !html.contains("where"));
         assert!(
-            html.contains(
-                r#"<input type=radio name="c-where" data-choice="where" value="this"> This chat"#
-            ),
+            html.contains("<input type=radio name=c0 value=o0> <bdi dir=auto>This chat</bdi>"),
             "{html}"
         );
         assert!(
-            html.contains(r#"data-choice="where" value="main" checked>"#),
+            html.contains("<input type=radio name=c0 value=o1 checked>"),
             "{html}"
         );
         assert!(html.contains("&lt;b&gt;anabot&lt;/b&gt;") && !html.contains("<b>anabot"));
         assert!(
-            html.contains(r#"<input type=checkbox data-choice="loud"> It may notify"#),
+            html.contains("<input type=checkbox name=c1> <bdi dir=auto>It may notify"),
             "{html}"
         );
         assert!(html.contains("(the agent suggested this)"));
     }
 
     use super::*;
+    use crate::pages::card::render::blocks;
     use serde_json::json;
+
+    // The blocks as the card draws them (specs/035).
+    fn summary_html(connector: &str, method: &str, fields: &[Shown]) -> (String, Look) {
+        let (b, look) = summary(connector, method, fields);
+        (blocks(&b), look)
+    }
+
+    fn choices_html(c: &[super::super::fields::Choice]) -> String {
+        let picks = choices(c);
+        if picks.is_empty() {
+            return String::new();
+        }
+        let html = blocks(&[Block::Pick(picks)]);
+        crate::pages::card::render::check(&html).unwrap();
+        html
+    }
+
+    fn value_html(v: &Value, kind: FieldKind) -> String {
+        value_lines(v, kind)
+            .iter()
+            .map(Outside::html)
+            .collect::<Vec<_>>()
+            .join("<br>")
+    }
+
+    fn fields_html(f: &[Shown]) -> String {
+        let html = blocks(&[call(f)]);
+        crate::pages::card::render::check(&html).unwrap();
+        html
+    }
 
     /// What the renderer may emit itself; anything else with `<` came
     /// from a value.
     fn strip_own_markup(h: &str) -> String {
         let mut s = h.to_string();
         for t in [
+            "<bdi dir=auto>",
+            "</bdi>",
             "<span class=mk>",
             "</span>",
             "<br>",
@@ -586,7 +571,7 @@ mod tests {
         let all = corpus();
         assert!(all.len() >= 20, "SC-002 wants at least 20");
         for (what, v, kind) in &all {
-            let h = text_html(v, *kind);
+            let h = escape(v, *kind);
             let bare = strip_own_markup(&h);
             assert!(
                 !bare.contains('<') && !bare.contains('>'),
@@ -613,21 +598,21 @@ mod tests {
 
     #[test]
     fn line_breaks_stay_only_in_free_text() {
-        assert_eq!(text_html("a\nb\tc", FieldKind::Text), "a\nb\tc");
-        let one_line = text_html("a\nb", FieldKind::Other);
+        assert_eq!(escape("a\nb\tc", FieldKind::Text), "a\nb\tc");
+        let one_line = escape("a\nb", FieldKind::Other);
         assert!(!one_line.contains('\n') && one_line.contains("⟦U+000A⟧"));
-        assert!(text_html("a\rb", FieldKind::Text).contains("⟦U+000D⟧"));
+        assert!(escape("a\rb", FieldKind::Text).contains("⟦U+000D⟧"));
     }
 
     #[test]
     fn addresses_flag_every_non_ascii_character() {
-        let h = text_html("p\u{0430}ypal@example.org", FieldKind::Address);
+        let h = escape("p\u{0430}ypal@example.org", FieldKind::Address);
         assert!(
             h.contains("<mark class=na>\u{0430}<sup>U+0430</sup></mark>"),
             "{h}"
         );
         assert_eq!(
-            text_html("café", FieldKind::Text),
+            escape("café", FieldKind::Text),
             "café",
             "free text isn't flagged"
         );
@@ -636,20 +621,25 @@ mod tests {
     #[test]
     fn a_long_body_is_shown_whole() {
         let body = "word ".repeat(2_000);
-        assert_eq!(
-            text_html(&body, FieldKind::Text),
-            body,
-            "FR-003: nothing cut"
-        );
+        assert_eq!(escape(&body, FieldKind::Text), body, "FR-003: nothing cut");
     }
 
     #[test]
     fn lists_go_one_per_line_and_other_values_as_text() {
         let h = value_html(&json!(["a@x.org", "<b@x.org>"]), FieldKind::Addresses);
-        assert_eq!(h, "a@x.org<br>&lt;b@x.org&gt;");
+        assert_eq!(
+            h,
+            "<bdi dir=auto>a@x.org</bdi><br><bdi dir=auto>&lt;b@x.org&gt;</bdi>"
+        );
         let h = value_html(&json!({"k": "<v>"}), FieldKind::Other);
         assert!(h.contains("&lt;v&gt;") && !strip_own_markup(&h).contains('<'));
-        assert_eq!(value_html(&json!(7), FieldKind::Other), "7");
+        assert_eq!(
+            value_html(&json!(7), FieldKind::Other),
+            "<bdi dir=auto>7</bdi>"
+        );
+        // Whole: a long body is never cut.
+        let body = "word ".repeat(10_000);
+        assert_eq!(value_lines(&json!(body), FieldKind::Text)[0].text(), body);
     }
 
     #[test]
@@ -665,9 +655,12 @@ mod tests {
             },
         ];
         let h = fields_html(&f);
-        assert!(h.starts_with("<dl class=fields><dt>To</dt>"), "{h}");
         assert!(
-            h.contains("<code>To&lt;/dt&gt;&lt;dt&gt;Body</code> <span class=extra>(another argument)</span>"),
+            h.starts_with("<dl class=fields><dt><bdi dir=auto>To</bdi></dt>"),
+            "{h}"
+        );
+        assert!(
+            h.contains("<code><bdi dir=auto>To&lt;/dt&gt;&lt;dt&gt;Body</bdi></code> <span class=note>(another argument)</span>"),
             "an extra argument's name is escaped and marked: {h}"
         );
         assert!(h.contains("class=\"value k-addresses\" dir=auto"));

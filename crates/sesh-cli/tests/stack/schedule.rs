@@ -196,7 +196,8 @@ pub(crate) fn schedule_stack() {
             "the approval page shows {want:?}: {text}"
         );
     }
-    assert!(html.contains("data-choice=\"where\"") && html.contains("data-choice=\"loud\""));
+    // The choices' controls, named by their place (specs/035).
+    assert!(html.contains("type=radio name=c0") && html.contains("type=checkbox name=c1"));
     assert!(
         !html.contains("Always allow"),
         "no standing rule for a schedule"
@@ -422,9 +423,28 @@ pub(crate) fn schedule_stack() {
     // specs/034 FR-019: the card alone, no text of the gateway's, and
     // the agent's own short reply (FR-021).
     assert_eq!(said, "There you are.", "{shown}");
+    // specs/035 FR-001, SC-002: the agent is now given the schedules'
+    // names, states and next runs with the card, and its reply still
+    // names none of them nor pastes the summary.
     assert!(
-        !shown.contains("Ferry") && !shown.contains("Harbour"),
+        !shown.contains("Ferry")
+            && !shown.contains("Harbour")
+            && !shown.contains("Untrusted data")
+            && !shown.contains("next_run"),
         "{shown}"
+    );
+    assert!(
+        stack.audit_count(&format!(
+            "agent = '{RT_AGENT}' AND connector = 'schedule' AND method = 'show' AND outcome = 'allowed'"
+        )) >= 1,
+        "the show is a read the audit log keeps"
+    );
+    assert_eq!(
+        stack.audit_count(
+            "connector = 'schedule' AND method = 'show' AND audit::text LIKE '%Ferry%'"
+        ),
+        0,
+        "no schedule's name in the audit log"
     );
     let (card, card_secret) = cards[0].split_once('#').unwrap();
     assert!(!card.contains('?'), "no focus: {card}");

@@ -1041,7 +1041,12 @@ async fn a_person_sees_what_their_agents_did_and_stops_a_task_from_their_page() 
     let state = |g: &str, s: &str| post(format!("/schedules/{g}/state"), json!({"secret": s}));
     let (s, v) = state(&grant, &secret).await;
     assert_eq!(s, 200);
-    let html = v["html"].as_str().unwrap();
+    // specs/035: outside text sits in its own <bdi>; read past it.
+    let html = &v["html"]
+        .as_str()
+        .unwrap()
+        .replace("<bdi dir=auto>", "")
+        .replace("</bdi>", "");
     for want in [
         "<h2>Activity</h2>",
         "Crossings",
@@ -1333,7 +1338,7 @@ async fn a_task_waits_for_a_login_and_resumes_once_it_is_stored() {
     let words = shown["html"].as_str().unwrap();
     assert!(
         words.contains("a task is waiting")
-            && words.contains("<bdi>fake-bank.test</bdi>")
+            && words.contains("<h1>Add your login for fake-bank.test?</h1>")
             && words.contains("Cancel the task")
             && !words.contains("Crossings")
             && !words.contains("evil"),

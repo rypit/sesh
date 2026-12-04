@@ -426,8 +426,20 @@ pub(crate) fn memory_stack() {
         !note.contains("vegetarian") && !note.contains("Troms"),
         "the note holds no fact: {note}"
     );
-    let frame = page_text(note.split('#').next().unwrap());
-    assert!(frame.contains("sesh saved 2 memories."), "{frame}");
+    // specs/035: the note is drawn by its /state, with its query.
+    let address = note.split('#').next().unwrap();
+    let (path, query) = address.split_once('?').unwrap();
+    let (_, v) = call(
+        "POST",
+        &format!("{path}/state?{query}"),
+        None,
+        Some(json!({})),
+    );
+    let frame = v["html"].as_str().unwrap_or_default().to_string();
+    assert!(
+        frame.contains("<bdi dir=auto>sesh</bdi> saved 2 memories."),
+        "{frame}"
+    );
     assert!(frame.contains("See what I remember"), "{frame}");
     let listed = stack.sesh_ok(&["memory", "list", "sam", "--limit", "100"]);
     for fact in ["Is vegetarian", "Lives in Tromsø"] {
@@ -532,7 +544,7 @@ pub(crate) fn memory_stack() {
         v["html"]
             .as_str()
             .unwrap()
-            .contains("sesh added this in a chat"),
+            .contains("<bdi dir=auto>sesh</bdi> added this in a chat"),
         "{v}"
     );
     // Her own edit: what the agent is sent next is the new text, and
@@ -754,6 +766,66 @@ pub(crate) fn memory_stack() {
         );
     }
     assert!(stack.audit_count("reason LIKE 'memory.page.%'") >= 2);
+
+    // ---- specs/035 US1: the agent is given what the card shows ----
+
+    // Asked to forget one of what the card shows, the agent does it in
+    // one call, with the id the show's summary gave (SC-001): the stub's
+    // step looks nothing else up, so the right memory going proves the
+    // summary carried it. The reply names none of them (SC-002).
+    let out = remember(&mut house, "Sam's dentist appointment is on Tuesday");
+    assert!(out.contains("\"added\""), "{out}");
+    let forgets = || {
+        stack.audit_count(&format!(
+        "agent = '{MEM_AGENT}' AND connector = 'memory' AND method = 'forget' AND outcome = 'allowed'"
+    ))
+    };
+    let shows = || {
+        stack.audit_count(&format!(
+        "agent = '{MEM_AGENT}' AND connector = 'memory' AND method = 'show' AND outcome = 'allowed'"
+    ))
+    };
+    let (forgot_before, shown_before) = (forgets(), shows());
+    let stream = relay_stream(
+        &stack,
+        MEM_AGENT,
+        &sam_id,
+        "[agent:forget-shown] forget the one about the dentist",
+    );
+    let said: String = stream
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|v| {
+            v["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
+    assert_eq!(said, "Done, I've forgotten that.", "{stream}");
+    assert_eq!(
+        embeds_in(&stream, "/memory-card/").len(),
+        1,
+        "the card, once: {stream}"
+    );
+    for text in ["dentist", "Tromsø", "Untrusted data"] {
+        assert!(!stream.contains(text), "{text} in the reply: {stream}");
+    }
+    assert_eq!(shows(), shown_before + 1, "one show");
+    assert!(forgets() > forgot_before, "one forget");
+    let listed = stack.sesh_ok(&["memory", "list", "sam", "--limit", "100"]);
+    assert!(!listed.contains("dentist"), "forgotten: {listed}");
+    assert!(
+        listed.contains("Lives in Tromsø"),
+        "only that one: {listed}"
+    );
+    let anas = stack.sesh_ok(&["memory", "list", "ana", "--limit", "100"]);
+    assert!(anas.contains("oat milk"), "never another person's: {anas}");
+    assert_eq!(
+        stack.audit_count("audit::text LIKE '%dentist appointment%'"),
+        0,
+        "no memory's text in the audit log"
+    );
 }
 
 /// The gateway's approvals listener, as the person's phone reaches it.

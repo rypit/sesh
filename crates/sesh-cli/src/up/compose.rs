@@ -385,6 +385,9 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     if !hba.exists() {
         write_readable(&hba, &crate::pg_hba::initial())?;
     }
+    // The operator's stylesheet (specs/035): the default if an older
+    // install has none, so Compose mounts a file; never overwritten.
+    crate::init::ensure_theme(dir)?;
     let gdir = agent::gateway_dir(dir);
     std::fs::create_dir_all(&gdir)?;
     let agents = agent::load(dir)?;

@@ -1,0 +1,29 @@
+Material Symbols Outlined, subset for sesh's cards (specs/035 FR-031 to FR-033).
+Licence: Apache-2.0 (card-icons.LICENSE, the upstream repository's LICENSE).
+Upstream: https://github.com/google/material-design-icons
+Commit: 10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7
+File: variablefont/MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf
+URL: https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont/MaterialSymbolsOutlined%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf
+SHA-256: f7837ba8573d9a7a74931618ced8307bc81f96d49af296bf6c8052c772ed5282
+Axes: FILL 0, wght 400, GRAD 0, opsz 20
+Kept: only the codepoints below; no ligatures (GSUB, GPOS and GDEF removed); WOFF2.
+Command: pip install fonttools brotli && scripts/subset-icons.py
+Output SHA-256: ac36fd51035d0dc62527db5702d15454f6fdf828064080016ac3424e777beb5f
+Codepoints:
+mail e159
+calendar_month ebcc
+language ea07
+event_repeat eb7b
+rss_feed e0e5
+verified_user f013
+psychology ea4a
+key e73c
+password f042
+lock_open e898
+add_link e178
+edit_note e745
+warning f083
+schedule efd6
+check_circle f0be
+cancel e888
+pause_circle e1a2

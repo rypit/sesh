@@ -1,5 +1,7 @@
 # Feature Specification: Memory cards in the chat
 
+> **Amended by specs/035 (ADR 0041)**: `memory.show()` returns a summary of the memories the card shows (FR-008 no longer holds that it returns nothing about them); the memory card and the note are built from the one card model in `pages/card/` and follow Open WebUI's light or dark setting.
+
 **Feature Branch**: `claude/inspiring-mccarthy-0cn860`
 
 **Created**: 2026-12-03

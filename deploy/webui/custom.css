@@ -1,0 +1,16 @@
+/*
+  sesh's default for Open WebUI's custom stylesheet (specs/035, ADR 0041).
+  `sesh init` copies it to custom.css in the data directory once; from then
+  on that copy is the operator's file, and sesh never writes it again.
+  Open WebUI loads it on every page, and the gateway serves the same file
+  to sesh's cards, so an install-wide theme set here reaches both.
+
+  Theme with Open WebUI's variables, on `html` (light) and `html.dark`:
+  --app-base-0 ... --app-base-1000 (its colour scale: 0, 50, 100 ... 900
+  in hundreds, 850, 950, 1000), --app-bg and --app-fg (a two-colour theme
+  the scale is mixed from), and --app-font-family.
+
+  Keep the rule below: it gives every card Open WebUI's light or dark
+  setting. `sesh doctor`'s webui-features fails without it.
+*/
+html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}

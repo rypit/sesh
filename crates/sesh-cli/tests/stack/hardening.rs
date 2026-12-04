@@ -64,6 +64,52 @@ pub(crate) fn hardening_stack() {
         String::from_utf8_lossy(&up.stderr)
     );
     let mut outputs = vec![init];
+
+    // specs/035 T029 (FR-011, FR-012): the operator's stylesheet, written
+    // once by `sesh init`, is what Open WebUI serves and what the gateway
+    // serves to the cards, byte for byte.
+    let theme = stack.dir.join(sesh_core::THEME_FILE);
+    let css = std::fs::read_to_string(&theme).expect("sesh init wrote custom.css");
+    let rule = "html.dark iframe{color-scheme:dark} html.light iframe{color-scheme:light}";
+    assert!(css.contains(rule), "{css}");
+    let fetch = |url: &str| {
+        let mut r = agent().get(url).call().unwrap();
+        let status = r.status().as_u16();
+        let header = |n: &str| {
+            r.headers()
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (kind, cache) = (header("content-type"), header("cache-control"));
+        (status, kind, cache, r.body_mut().read_to_string().unwrap())
+    };
+    let (s, _, _, served) = fetch(&format!("{WEBUI}/static/custom.css"));
+    assert_eq!((s, served.as_str()), (200, css.as_str()), "Open WebUI's");
+    let theme_url = "http://127.0.0.1:7002/theme.css";
+    let (s, kind, cache, served) = fetch(theme_url);
+    assert_eq!((s, served.as_str()), (200, css.as_str()), "the gateway's");
+    assert!(kind.starts_with("text/css"), "{kind}");
+    assert_eq!(cache, "no-cache");
+    // An operator's edit reaches the cards at once (Open WebUI copies it
+    // at start-up); the mounts are read-only, so neither container
+    // changes it.
+    let edited = format!("{css}:root{{--app-bg:#0b1020}}\n");
+    std::fs::write(&theme, &edited).unwrap();
+    assert_eq!(fetch(theme_url).3, edited);
+    std::fs::write(&theme, &css).unwrap();
+    for service in ["gateway", "open-webui"] {
+        let path = if service == "gateway" {
+            sesh_core::THEME_MOUNT
+        } else {
+            "/app/build/static/custom.css"
+        };
+        let (ok, out) = stack.bash_in(service, &format!("echo x >> {path}"));
+        assert!(!ok, "{service} could write {path}: {out}");
+    }
+    assert_eq!(std::fs::read_to_string(&theme).unwrap(), css);
+
     let mut bot = Mcp::connect(&stack.token(BOT)).expect("the agent connects");
 
     // US1 (T007, SC-001): a reply over its limit is refused, never cut,

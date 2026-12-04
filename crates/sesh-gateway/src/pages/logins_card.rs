@@ -4,7 +4,10 @@
 //! a grant bound to that person and this page. No agent reaches it, and
 //! it never shows a stored value.
 
+use super::card::words::{Host, Line, Outside, Slot, Time, TimeStyle, Words};
+use super::card::{Action, Block, Card, CardKind, Row, RowId, Style, Target};
 use super::*;
+use crate::browser::logins::SiteLogin;
 use crate::schedule::store::Page;
 
 /// How long the card's grant lasts: a page with buttons, shown in the
@@ -19,61 +22,135 @@ pub async fn logins_card(gw: &Gateway, owner: &str) -> Option<String> {
         .grant_for(owner, Page::Logins, LOGINS_SECS, approvals::now())
         .await
         .ok()?;
-    Some(format!(
-        "{}/logins-card/{grant}#{secret}",
-        gw.settings.approvals_base_url.trim_end_matches('/')
+    Some(card::address(
+        &gw.settings.approvals_base_url,
+        CardKind::Logins,
+        &grant,
+        &secret,
     ))
 }
 
 async fn owner_of(gw: &Gateway, grant: &str, b: &Value) -> Result<String, Response> {
-    let secret = b["secret"].as_str().unwrap_or("");
-    match gw
-        .schedules
-        .grant_owner_for(grant, secret, Page::Logins, approvals::now())
-        .await
-    {
-        Ok(Some(owner)) => Ok(owner),
-        Ok(None) => Err(msg(
-            StatusCode::FORBIDDEN,
+    super::page_owner(
+        gw,
+        grant,
+        b,
+        Page::Logins,
+        (
             "This card expired. Ask your agent to show your logins again.",
-        )),
-        Err(_) => Err(msg(
-            StatusCode::SERVICE_UNAVAILABLE,
             "Your logins are unavailable.",
-        )),
-    }
+        ),
+    )
+    .await
 }
 
 /// `GET /logins-card/{grant}`: the card's shell.
 pub(super) async fn logins_card_page(Path(_grant): Path<String>) -> Response {
-    super::card::shell("Your logins", "", LIST_JS)
+    card::page(CardKind::Logins, LABEL)
 }
 
-/// Forgetting takes a second tap, in place: a frame can't ask with a
-/// dialog. Replacing turns the frame into that site's login card.
-const LIST_JS: &str = r##"const secret = location.hash.slice(1), base = location.pathname;
-function show(s, t) {
-  document.getElementById("body").innerHTML = t.html || "";
-  say(t.html ? (t.message || "") : (t.message || ("Error " + s)));
-  // The day it was saved, in the reader's own calendar.
-  for (const t of document.querySelectorAll("time[data-at]"))
-    t.textContent = new Date(Number(t.dataset.at) * 1000).toLocaleDateString(undefined, {day: "numeric", month: "long", year: "numeric"});
-  for (const b of document.querySelectorAll("button[data-act]")) b.addEventListener("click", async () => {
-    const row = b.closest(".item"), act = b.dataset.act, site = b.dataset.site || "";
-    if (act === "ask") {
-      row.querySelector(".sp").hidden = true; row.querySelector(".sure").hidden = false; return tell();
+const LABEL: Words = Words::new("Your logins");
+
+/// The card (specs/035 Phase 7): each stored login by its site's host
+/// name, which was validated when it was saved, when and by whom; a way
+/// to replace it (the frame becomes that site's login card) or forget it
+/// (a second tap, in place); and Google, if it is connected. Nothing of
+/// a login is on it.
+pub(crate) fn card_of(sites: &[SiteLogin], google: bool) -> Card {
+    if sites.is_empty() && !google {
+        return Card::new(CardKind::Logins, LABEL)
+            .with(Block::Heading(Line::from("sesh keeps no login for you")))
+            .with(Block::Note(Line::from(
+                "When your agent needs one, it asks you on a card in the chat.",
+            )));
     }
-    if (act === "keep") {
-      row.querySelector(".sp").hidden = false; row.querySelector(".sure").hidden = true; return tell();
+    let mut rows: Vec<Row> = sites.iter().map(site_row).collect();
+    if google {
+        rows.push(Row {
+            title: Line::from("Google"),
+            sub: Some(Line::from(
+                "Connected: mail, calendar, contacts and documents, as you allowed",
+            )),
+            actions: vec![Action {
+                verb: "disconnect",
+                label: Words::new("Disconnect"),
+                style: Style::Danger {
+                    ask: Words::new(
+                        "Disconnect Google? Your agent can't use it until you connect it again.",
+                    ),
+                    go: Words::new("Disconnect"),
+                    keep: Words::new("Keep"),
+                },
+                target: Target::Post {
+                    path: "act",
+                    collect: &[],
+                },
+            }],
+            id: None,
+        });
     }
-    for (const x of document.querySelectorAll("button")) x.disabled = true;
-    const [s2, t2] = await post(base + "/act", {secret, action: act, site});
-    if (t2.card) { location.replace(t2.card + "#" + t2.secret); return; }
-    show(s2, t2);
-  });
-  tell();
+    Card::new(CardKind::Logins, LABEL)
+        .with(Block::Heading(Line::from("What sesh keeps for you")))
+        .with(Block::Note(Line::from(
+            "Your agent can use each only on its own site, and never sees it.",
+        )))
+        .with(Block::List { rows, more: 0 })
 }
-post(base + "/state", {secret}).then(([s, t]) => show(s, t));"##;
+
+fn site_row(l: &SiteLogin) -> Row {
+    let saved = Time::new(l.saved_at as i64, TimeStyle::Date);
+    let sub = if l.saved_by == "person" {
+        Words::fill("Saved {} by you", vec![Slot::Time(saved)])
+    } else {
+        Words::fill("Saved {} by the operator", vec![Slot::Time(saved)])
+    };
+    // A site is a host name the gateway validated; anything else, which
+    // the store never holds, is shown as outside text and can't be acted
+    // on.
+    let (title, id) = match Host::new(&l.site) {
+        Some(h) => (
+            Line::from(Words::fill("{}", vec![Slot::Host(h)])),
+            RowId::new(&l.site),
+        ),
+        None => (Line::from(Outside::new(&l.site, 253)), None),
+    };
+    let actions = if id.is_some() {
+        vec![
+            Action {
+                verb: "replace",
+                label: Words::new("Replace"),
+                style: Style::Small,
+                target: Target::Replace {
+                    path: "act",
+                    kind: CardKind::SiteLogin,
+                },
+            },
+            Action {
+                verb: "forget",
+                label: Words::new("Forget"),
+                style: Style::Danger {
+                    ask: Words::new(
+                        "Forget this login? Your agent can't log in there until you add one again.",
+                    ),
+                    go: Words::new("Forget it"),
+                    keep: Words::new("Keep"),
+                },
+                target: Target::Post {
+                    path: "act",
+                    collect: &[],
+                },
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    Row {
+        title,
+        sub: Some(Line::from(sub)),
+        actions,
+        id,
+    }
+}
 
 /// The list, in the gateway's words: host names it validated when they
 /// were saved, and nothing of a login.
@@ -89,44 +166,7 @@ async fn list(gw: &Gateway, owner: &str) -> Result<String, Response> {
         gw.google.status(&gw.secrets, owner).await.as_deref(),
         Ok("connected")
     );
-    let mut rows = String::new();
-    for l in &sites {
-        let site = escape(&l.site);
-        let by = if l.saved_by == "person" {
-            " by you"
-        } else {
-            " by the operator"
-        };
-        rows.push_str(&format!(
-            "<div class=item><div><b><bdi>{site}</bdi></b><small>Saved <time data-at={}></time>{by}</small></div>\
-<div class=sp><button class='sm alt' data-act=replace data-site='{site}'>Replace</button>\
-<button class='sm danger' data-act=ask>Forget</button></div>\
-<div class=sure hidden><small>Forget this login? Your agent can't log in there until you add one again.</small>\
-<button class='sm sure-go' data-act=forget data-site='{site}'>Forget it</button>\
-<button class='sm alt' data-act=keep>Keep</button></div></div>",
-            l.saved_at
-        ));
-    }
-    if google {
-        rows.push_str(
-            "<div class=item><div><b>Google</b><small>Connected: mail, calendar, contacts and documents, as you allowed</small></div>\
-<div class=sp><button class='sm danger' data-act=ask>Disconnect</button></div>\
-<div class=sure hidden><small>Disconnect Google? Your agent can't use it until you connect it again.</small>\
-<button class='sm sure-go' data-act=disconnect>Disconnect</button>\
-<button class='sm alt' data-act=keep>Keep</button></div></div>",
-        );
-    }
-    if rows.is_empty() {
-        return Ok(
-            "<p class=who>Your logins</p><h1>sesh keeps no login for you</h1>\
-<p class=note>When your agent needs one, it asks you on a card in the chat.</p>"
-                .into(),
-        );
-    }
-    Ok(format!(
-        "<p class=who>Your logins</p><h1>What sesh keeps for you</h1>\
-<p class=note>Your agent can use each only on its own site, and never sees it.</p>{rows}"
-    ))
+    Ok(card::render::card(&card_of(&sites, google)))
 }
 
 /// `POST /logins-card/{grant}/state`: the list now.
@@ -193,7 +233,8 @@ pub(super) async fn logins_card_act(
         Ok(o) => o,
         Err(r) => return r,
     };
-    let site = b["site"].as_str().unwrap_or("");
+    // The card sends the row's id; an older caller, `site`.
+    let site = b["site"].as_str().or(b["id"].as_str()).unwrap_or("");
     let action = b["action"].as_str().unwrap_or("");
     if matches!(action, "forget" | "replace")
         && !matches!(gw.logins.has(&owner, site).await, Ok(true))
@@ -210,8 +251,14 @@ pub(super) async fn logins_card_act(
         "replace" => {
             return match super::credential_card::replace_form(&gw, &owner, site).await {
                 Some((id, secret)) => {
-                    Json(json!({"card": format!("/credential-card/{id}"), "secret": secret}))
-                        .into_response()
+                    let card = card::address("", CardKind::SiteLogin, &id, "");
+                    let address = card::address("", CardKind::SiteLogin, &id, &secret);
+                    Json(json!({
+                        "card": card,
+                        "secret": secret,
+                        "replace": {"kind": "credential-card", "address": address},
+                    }))
+                    .into_response()
                 }
                 None => msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable."),
             };

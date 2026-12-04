@@ -7,6 +7,8 @@
 //! tasks card (`schedules_card.rs`, specs/034), and its handlers for a
 //! change serve the card too.
 
+use super::card::words::{Line, Outside, Piece, Words};
+use super::card::{Action, Block, Card, CardKind, Field, Input, Row, RowId, Style, Target};
 use super::*;
 use crate::schedule::store::{Change, EndedBy, PausedWhy, Schedule, State as Sched, StoreError};
 
@@ -37,109 +39,43 @@ pub(super) async fn owner_of(
     }
 }
 
-pub(super) fn headers(nonce: &str, framed: bool) -> [(axum::http::HeaderName, String); 3] {
-    // The frame sits in the chat; the page itself is never framed.
-    let ancestors = if framed {
-        ""
-    } else {
-        " frame-ancestors 'none';"
-    };
-    [
-        (
-            axum::http::header::CONTENT_SECURITY_POLICY,
-            format!(
-                "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none';{ancestors}"
-            ),
-        ),
-        (
-            axum::http::header::REFERRER_POLICY,
-            "no-referrer".to_string(),
-        ),
-        (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
-    ]
-}
-
-pub(super) const STYLE: &str = "body{font:16px system-ui;margin:24px;max-width:720px}h2{font-size:18px;margin:24px 0 4px}\
-button{font-size:15px;padding:6px 14px;margin:4px 8px 4px 0}.note{font-size:14px;opacity:.8}\
-.req{white-space:pre-wrap;background:#f0efec;padding:10px;border-radius:8px}section{border-top:1px solid #ccc;padding:8px 0}\
-@media(prefers-color-scheme:dark){body{background:#111;color:#eee}.req{background:#222}}";
-
-const PAGE_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
-async function post(path, body) {
-  const r = await fetch(base + path, {method: "POST", headers: {"content-type": "application/json"},
-    body: JSON.stringify(Object.assign({secret}, body))});
-  return [r.status, await r.json().catch(() => ({}))];
-}
-function wire() {
-  for (const b of document.querySelectorAll("button[data-act]"))
-    b.addEventListener("click", async () => {
-      for (const x of document.querySelectorAll("button")) x.disabled = true;
-      const [s, t] = await post("/act", {schedule: b.dataset.id, task: b.dataset.id, action: b.dataset.act});
-      const result = document.getElementById("result");
-      if (t.url) {
-        const a = document.createElement("a");
-        a.href = t.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the one-time login form";
-        result.replaceChildren(a);
-      } else result.textContent = t.message || ("Error " + s);
-      load();
-    });
-  const save = document.getElementById("save");
-  if (save) save.addEventListener("click", async () => {
-    const v = id => document.getElementById(id);
-    const [s, t] = await post("/settings", {quiet_from: v("quiet_from").value, quiet_to: v("quiet_to").value,
-      daily_max: Number(v("daily_max").value), results_on: v("results_on").checked});
-    document.getElementById("result").textContent = t.message || ("Error " + s);
-    load();
-  });
-}
-async function load() {
-  const [s, t] = await post("/state", {});
-  document.getElementById("list").innerHTML = s === 200 ? t.html : "";
-  if (s !== 200) document.getElementById("result").textContent = t.message || ("Error " + s);
-  wire();
-}
-load();"#;
-
-/// `GET /schedules/{grant}`: the page. It shows nothing by itself: its
-/// script asks for the list with the grant's secret.
+/// `GET /schedules/{grant}`: the page. It shows nothing by itself: the
+/// card script asks for it with the grant's secret. It takes the card's
+/// blocks (specs/035), so a rule stays in one place.
 pub(super) async fn schedules_page(Path(_grant): Path<String>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Your schedules</title><style>{STYLE}</style><h1>Your schedules</h1>\
-<p class=note>What your agents are asked again while you are away. Only you can pause, extend or cancel one here.</p>\
-<div id=list>Loading…</div><p id=result></p><script nonce={nonce}>{PAGE_JS}</script>"
-    );
-    (headers(&nonce, false), Html(html)).into_response()
+    super::card::full_page(CardKind::Schedules, "Schedules")
 }
 
-fn button(act: &str, id: &str, label: &str) -> String {
-    format!(
-        "<button data-act={act} data-id=\"{}\">{label}</button>",
-        escape(id)
-    )
+/// Outside text of at most `n` characters, on one line.
+pub(super) fn out(text: &str, n: usize) -> Outside {
+    Outside::new(text, n)
+}
+
+/// A time in the gateway's time zone, as the page and the card say it.
+fn local(gw: &Gateway, at: u64) -> Outside {
+    out(&crate::connectors::schedule::local_time(gw, at), 80)
 }
 
 /// What a schedule's state is called, with its next run when it has
 /// one: the gateway's words.
-pub(super) fn schedule_state(gw: &Gateway, s: &Schedule) -> String {
-    let local = |t: u64| crate::connectors::schedule::local_time(gw, t);
+pub(super) fn schedule_state(gw: &Gateway, s: &Schedule) -> Line {
     match (s.state, s.paused_why.as_str()) {
-        (Sched::Active, _) => format!(
-            "Next run: {}",
-            escape(&s.next_run_at.map(local).unwrap_or_default())
+        (Sched::Active, _) => Line::from("Next run: ").then(
+            s.next_run_at
+                .map(|t| local(gw, t))
+                .unwrap_or_else(|| out("", 1)),
         ),
-        (Sched::Paused, "person") => "Paused by you".to_string(),
-        (Sched::Paused, "operator") => "Paused by the operator".to_string(),
-        (Sched::Paused, "failures") => "Paused: it kept failing".to_string(),
-        (Sched::Paused, _) => "Paused: it can't run right now".to_string(),
-        (Sched::Cancelled, _) => "Cancelled".to_string(),
-        (Sched::Ended, _) => "Ended".to_string(),
+        (Sched::Paused, "person") => "Paused by you".into(),
+        (Sched::Paused, "operator") => "Paused by the operator".into(),
+        (Sched::Paused, "failures") => "Paused: it kept failing".into(),
+        (Sched::Paused, _) => "Paused: it can't run right now".into(),
+        (Sched::Cancelled, _) => "Cancelled".into(),
+        (Sched::Ended, _) => "Ended".into(),
     }
 }
 
 /// How its last run went, in the gateway's words.
-pub(super) async fn last_run(gw: &Gateway, s: &Schedule) -> String {
+pub(super) async fn last_run(gw: &Gateway, s: &Schedule) -> Line {
     let last = gw
         .schedules
         .tasks(&s.id, 1)
@@ -147,19 +83,17 @@ pub(super) async fn last_run(gw: &Gateway, s: &Schedule) -> String {
         .ok()
         .and_then(|t| t.into_iter().next());
     match last {
-        None => "It hasn't run yet.".to_string(),
-        Some(t) => format!(
-            "Last: {} ({}).",
-            escape(&crate::connectors::schedule::local_time(gw, t.due_at)),
-            match t.status.as_str() {
-                "done" => "a result was posted",
-                "nothing" => "nothing to report",
-                "cut_short" => "cut short at its time limit",
-                "skipped" => "skipped, a chat was in progress",
-                "failed" => "it failed",
-                _ => "in progress",
-            }
-        ),
+        None => "It hasn't run yet.".into(),
+        Some(t) => Line::from("Last: ")
+            .then(local(gw, t.due_at))
+            .then(match t.status.as_str() {
+                "done" => " (a result was posted).",
+                "nothing" => " (nothing to report).",
+                "cut_short" => " (cut short at its time limit).",
+                "skipped" => " (skipped, a chat was in progress).",
+                "failed" => " (it failed).",
+                _ => " (in progress).",
+            }),
     }
 }
 
@@ -205,74 +139,141 @@ pub(super) fn schedule_actions(s: &Schedule, now: u64) -> Vec<(&'static str, &'s
     out
 }
 
-/// One schedule as its owner sees it. Every value an agent wrote is
-/// escaped; the labels and buttons are the gateway's.
-async fn schedule_html(gw: &Gateway, s: &Schedule, now: u64) -> String {
-    let state = schedule_state(gw, s);
-    let last = last_run(gw, s).await;
-    let buttons: String = schedule_actions(s, now)
-        .into_iter()
-        .map(|(act, label)| button(act, &s.id, label))
-        .collect();
-    format!(
-        "<section><h2>{}</h2><p class=note>Asked of {} · {}</p><div class=req dir=auto>{}</div>\
-<p>{state}. {last}</p><p class=note>Ends: {} · Posts to {}.</p>{buttons}</section>",
-        escape(&s.name),
-        escape(&s.agent),
-        escape(&s.trigger.words()),
-        escape(&s.request),
-        escape(&crate::connectors::schedule::local_time(gw, s.ends_at)),
-        posts_to(s),
-    )
+/// A schedule's or a task's button, by the page's and the card's one
+/// rule: what can't be undone takes a second tap with its question, a
+/// login puts the task's login card in the frame's place (the page's
+/// too), and the rest are small. All words are the gateway's.
+pub(super) fn action((verb, label): (&'static str, &'static str)) -> Action {
+    let danger = |ask: &'static str, go: &'static str| Style::Danger {
+        ask: Words::new(ask),
+        go: Words::new(go),
+        keep: Words::new("Keep"),
+    };
+    let style = match verb {
+        "cancel" => danger("Cancel this schedule? It won't run again.", "Cancel it"),
+        "cancel_task" => danger("Cancel this task? It does nothing more.", "Cancel it"),
+        "delete_task" => danger("Delete this task's record and its steps?", "Delete it"),
+        _ => Style::Small,
+    };
+    let target = if verb == "login_form" {
+        Target::Replace {
+            path: "",
+            kind: CardKind::TaskLogin,
+        }
+    } else {
+        Target::Post {
+            path: "act",
+            collect: &[],
+        }
+    };
+    Action {
+        verb,
+        label: Words::new(label),
+        style,
+        target,
+    }
 }
 
-pub(super) fn step_html(s: &crate::task::store::Step) -> String {
-    let outcome = match s.outcome.as_str() {
-        "pending" => "waiting for you",
-        "approved" => "done, with your approval",
-        "denied" => "you said no",
-        "expired" => "the request expired",
-        "repeated" => "already done, not done again",
-        "error" => "failed",
-        other => other,
+/// `actions` as buttons in a group whose id is `id`; nothing without
+/// any.
+pub(super) fn controls(id: &str, actions: Vec<(&'static str, &'static str)>) -> Option<Block> {
+    (!actions.is_empty()).then(|| Block::Group {
+        id: RowId::new(id),
+        blocks: vec![Block::Buttons {
+            actions: actions.into_iter().map(action).collect(),
+            expires: None,
+        }],
+        edit: vec![],
+    })
+}
+
+/// One schedule as its owner sees it on the page. Every value an agent
+/// wrote is outside text; the labels and buttons are the gateway's.
+async fn schedule_blocks(gw: &Gateway, s: &Schedule, now: u64) -> Vec<Block> {
+    let mut b = vec![
+        Block::List {
+            rows: vec![Row {
+                title: Line::from(out(&s.name, 300)),
+                sub: Some(
+                    Line::from("Asked of ")
+                        .then(out(&s.agent, 100))
+                        .then(" · ")
+                        .then(out(&s.trigger.words(), 200)),
+                ),
+                actions: vec![],
+                id: RowId::new(&s.id),
+            }],
+            more: 0,
+        },
+        Block::Quote(Outside::lines(&s.request, 4000)),
+        Block::Note(schedule_state(gw, s).then(". ").and(last_run(gw, s).await)),
+        Block::Note(
+            Line::from("Ends: ")
+                .then(local(gw, s.ends_at))
+                .then(" · Posts to ")
+                .then(Words::new(posts_to(s)))
+                .then("."),
+        ),
+    ];
+    b.extend(controls(&s.id, schedule_actions(s, now)));
+    b
+}
+
+/// A step as its owner reads it: the call, what became of it and, once
+/// done, its summary (outside text).
+pub(super) fn step_line(s: &crate::task::store::Step) -> Line {
+    let outcome: Piece = match s.outcome.as_str() {
+        "pending" => "waiting for you".into(),
+        "approved" => "done, with your approval".into(),
+        "denied" => "you said no".into(),
+        "expired" => "the request expired".into(),
+        "repeated" => "already done, not done again".into(),
+        "error" => "failed".into(),
+        other => out(other, 40).into(),
     };
+    let mut l = Line::from(out(&format!("{}.{}", s.connector, s.method), 120))
+        .then(": ")
+        .then(outcome);
     // A pending step's summary is only the request's id.
-    let summary = if s.outcome == "pending" || s.summary.is_empty() {
-        String::new()
-    } else {
-        format!(" — {}", escape(&s.summary))
-    };
-    format!(
-        "<li>{}.{}: {outcome}{summary}</li>",
-        escape(&s.connector),
-        escape(&s.method)
-    )
+    if s.outcome != "pending" && !s.summary.is_empty() {
+        l = l.then(" — ").then(out(&s.summary, 500));
+    }
+    l
 }
 
 /// What a long task's state is called (specs/023 US4): the gateway's
-/// words, with what it waits for escaped.
-pub(super) fn task_state(gw: &Gateway, t: &crate::task::store::LongTask) -> String {
+/// words, with what it waits for as outside text.
+pub(super) fn task_state(gw: &Gateway, t: &crate::task::store::LongTask) -> Line {
     use crate::task::store::State as Task;
-    let local = |at: u64| crate::connectors::schedule::local_time(gw, at);
+    let since = || local(gw, t.waiting_since.unwrap_or(t.created_at));
     match (t.state, t.waiting_for.as_str()) {
-        (Task::Due, _) => "In progress".to_string(),
-        (Task::Running, _) => "Working on it now".to_string(),
-        (Task::Waiting, "approval") => format!(
-            "Waiting for your approval since {}. Decide on the card in the chat, or from the notification",
-            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
-        ),
-        (Task::Waiting, _) => format!(
-            "Waiting for a login for {} since {}. Add it below; your agent never sees it",
-            escape(&t.waiting_ref),
-            escape(&local(t.waiting_since.unwrap_or(t.created_at)))
-        ),
-        (Task::Done, _) => "Finished".to_string(),
-        (Task::Failed, _) => "Stopped: it failed".to_string(),
-        (Task::Cancelled, _) => match t.ended_by.as_str() {
-            "operator" => "Cancelled by the operator".to_string(),
-            _ => "Cancelled by you".to_string(),
+        (Task::Waiting, "approval") => Line::from("Waiting for your approval since ")
+            .then(since())
+            .then(". Decide on the card in the chat, or from the notification"),
+        (Task::Waiting, _) => Line::from("Waiting for a login for ")
+            .then(out(&t.waiting_ref, 200))
+            .then(" since ")
+            .then(since())
+            .then(". Add it below; your agent never sees it"),
+        _ => task_state_head(t).into(),
+    }
+}
+
+/// The first words of a task's state, which a status line may already
+/// start with.
+pub(super) fn task_state_head(t: &crate::task::store::LongTask) -> &'static str {
+    use crate::task::store::State as Task;
+    match t.state {
+        Task::Due => "In progress",
+        Task::Running => "Working on it now",
+        Task::Waiting => "Waiting for",
+        Task::Done => "Finished",
+        Task::Failed => "Stopped: it failed",
+        Task::Cancelled => match t.ended_by.as_str() {
+            "operator" => "Cancelled by the operator",
+            _ => "Cancelled by you",
         },
-        (Task::Expired, _) => "Stopped at its limit".to_string(),
+        Task::Expired => "Stopped at its limit",
     }
 }
 
@@ -288,13 +289,17 @@ pub(super) fn task_actions(t: &crate::task::store::LongTask) -> Vec<(&'static st
     }
 }
 
-/// A long task's status line, from its steps alone (escaped), and its
-/// steps as list items.
-pub(super) async fn task_steps(gw: &Gateway, t: &crate::task::store::LongTask) -> (String, String) {
+/// A long task's status line, from its steps alone, and its steps.
+pub(super) async fn task_steps(
+    gw: &Gateway,
+    t: &crate::task::store::LongTask,
+) -> (String, Vec<Line>) {
     use crate::task::store::Of;
     let steps = gw.tasks.steps(Of::Task(&t.id)).await.unwrap_or_default();
-    let headline = crate::task::status_line(t.state, &steps);
-    (escape(&headline), steps.iter().map(step_html).collect())
+    (
+        crate::task::status_line(t.state, &steps),
+        steps.iter().map(step_line).collect(),
+    )
 }
 
 /// A task's state and its status line, as one sentence's worth: the
@@ -308,51 +313,70 @@ pub(super) fn state_and_status(state: &str, headline: &str) -> String {
     }
 }
 
+/// `state_and_status` as a line: the status line is the steps' text.
+pub(super) fn task_said(gw: &Gateway, t: &crate::task::store::LongTask, headline: &str) -> Line {
+    let head = task_state_head(t);
+    if state_and_status(head, headline) == headline {
+        Line::from(out(headline, 500))
+    } else {
+        task_state(gw, t).then(". ").then(out(headline, 500))
+    }
+}
+
 /// One long task as its owner sees it (specs/023 US4). Everything an
-/// agent or a page wrote is escaped; the words around it are the
+/// agent or a page wrote is outside text; the words around it are the
 /// gateway's. `who` names its agent; `buttons` adds the person's
 /// controls.
-async fn task_html(
+async fn task_blocks(
     gw: &Gateway,
     t: &crate::task::store::LongTask,
     who: &str,
     buttons: bool,
-) -> String {
-    let state = task_state(gw, t);
-    let (headline, list) = task_steps(gw, t).await;
-    let said = state_and_status(&state, &headline);
-    let buttons: String = if buttons {
-        task_actions(t)
-            .into_iter()
-            .map(|(act, label)| button(act, &t.id, label))
-            .collect()
-    } else {
-        String::new()
-    };
-    format!(
-        "<section><h3>{}</h3><p class=note>Asked of {who} · started {}</p><div class=req dir=auto>{}</div>\
-<p>{said}.</p><ol>{list}</ol>{buttons}</section>",
-        escape(&t.title),
-        escape(&crate::connectors::schedule::local_time(gw, t.created_at)),
-        escape(&t.request),
-    )
+) -> Vec<Block> {
+    let (headline, steps) = task_steps(gw, t).await;
+    let mut b = vec![
+        Block::List {
+            rows: vec![Row {
+                title: Line::from(out(&t.title, 300)),
+                sub: Some(
+                    Line::from("Asked of ")
+                        .then(out(who, 100))
+                        .then(" · started ")
+                        .then(local(gw, t.created_at)),
+                ),
+                actions: if buttons {
+                    task_actions(t).into_iter().map(action).collect()
+                } else {
+                    vec![]
+                },
+                id: RowId::new(&t.id),
+            }],
+            more: 0,
+        },
+        Block::Quote(Outside::lines(&t.request, 4000)),
+        Block::Note(task_said(gw, t, &headline).then(".")),
+    ];
+    if !steps.is_empty() {
+        b.push(Block::Steps(steps));
+    }
+    b
 }
 
 /// What the owner's agents did: their long tasks, newest first, and
 /// their schedules' latest runs, each with its steps. Empty when there
-/// is nothing. `who` names an agent (escaped); `buttons` adds the
-/// person's controls to each task.
+/// is nothing. `who` names an agent; `buttons` adds the person's
+/// controls to each task.
 pub(super) async fn activity(
     gw: &Gateway,
     owner: &str,
     who: &(dyn Fn(&str) -> String + Sync),
     buttons: bool,
-) -> String {
+) -> Vec<Block> {
     use crate::task::store::Of;
-    let mut html = String::new();
+    let mut out_ = Vec::new();
     let tasks = gw.tasks.list(owner, true).await.unwrap_or_default();
     for t in tasks.iter().take(20) {
-        html.push_str(&task_html(gw, t, &who(&t.agent), buttons).await);
+        out_.extend(task_blocks(gw, t, &who(&t.agent), buttons).await);
     }
     // The latest run of each schedule that recorded steps.
     for s in gw.schedules.list(owner, true).await.unwrap_or_default() {
@@ -361,49 +385,92 @@ pub(super) async fn activity(
             if steps.is_empty() {
                 continue;
             }
-            let list: String = steps.iter().map(step_html).collect();
-            html.push_str(&format!(
-                "<section><h3>{}</h3><p class=note>Scheduled run · {}</p><ol>{list}</ol></section>",
-                escape(&s.name),
-                escape(&crate::connectors::schedule::local_time(gw, run.due_at)),
-            ));
+            out_.push(Block::List {
+                rows: vec![Row {
+                    title: Line::from(out(&s.name, 300)),
+                    sub: Some(Line::from("Scheduled run · ").then(local(gw, run.due_at))),
+                    actions: vec![],
+                    id: None,
+                }],
+                more: 0,
+            });
+            out_.push(Block::Steps(steps.iter().map(step_line).collect()));
         }
     }
-    html
+    out_
 }
 
 /// What the Activity section says it is.
 pub(super) const ACTIVITY_NOTE: &str = "What your agents did while you were away. Steps are kept here for a while after a task ends, and only you can see them.";
 
-/// The Activity section on the page.
-async fn activity_html(gw: &Gateway, owner: &str) -> String {
-    let items = activity(gw, owner, &|a| escape(a), true).await;
-    format!(
-        "<h2>Activity</h2><p class=note>{ACTIVITY_NOTE}</p>{}",
-        if items.is_empty() {
-            "<p>Nothing yet.</p>"
-        } else {
-            &items
-        }
-    )
+/// `HH:MM` as hours and minutes, or nothing.
+fn hm(s: &str) -> Option<(u8, u8)> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m) = (h.parse::<u8>().ok()?, m.parse::<u8>().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
 }
 
-/// The person's own notification settings (FR-025), as a form the page
-/// and the card both show; its button is `#save`.
-pub(super) fn settings_html(set: &crate::schedule::store::NotifySettings) -> String {
-    format!(
-        "<p><label>Quiet hours from <input type=time id=quiet_from value=\"{}\"></label> \
-<label>to <input type=time id=quiet_to value=\"{}\"></label> <span class=note>(leave both empty for none)</span></p>\
-<p class=note>During quiet hours your schedules post without ringing, and you get one notification when they end. \
-A schedule you let notify during quiet hours still rings.</p>\
-<p><label>At most <input type=number id=daily_max min=0 max=1000 value={}> result notifications a day</label></p>\
-<p><label><input type=checkbox id=results_on{}> Notify me when a result is posted</label></p>\
-<p class=note>Requests for your approval always notify you.</p><button id=save>Save</button>",
-        escape(&set.quiet_from),
-        escape(&set.quiet_to),
-        set.daily_max,
-        if set.results_on { " checked" } else { "" },
-    )
+/// The person's own notification settings (FR-025), as the form the
+/// page and the card both show, and its Save.
+pub(super) fn settings_blocks(set: &crate::schedule::store::NotifySettings) -> Vec<Block> {
+    let field = |id, label: &'static str, input| Field {
+        id,
+        label: Words::new(label),
+        input,
+    };
+    vec![
+        Block::Form(vec![
+            field(
+                "quiet_from",
+                "Quiet hours from",
+                Input::Time {
+                    value: hm(&set.quiet_from),
+                },
+            ),
+            field(
+                "quiet_to",
+                "to",
+                Input::Time {
+                    value: hm(&set.quiet_to),
+                },
+            ),
+        ]),
+        Block::Note(Line::from(
+            "Leave both empty for none. During quiet hours your schedules post without ringing, \
+and you get one notification when they end. A schedule you let notify during quiet hours still rings.",
+        )),
+        Block::Form(vec![
+            field(
+                "daily_max",
+                "At most this many result notifications a day",
+                Input::Number {
+                    value: i64::from(set.daily_max),
+                    min: 0,
+                    max: 1000,
+                },
+            ),
+            field(
+                "results_on",
+                "Notify me when a result is posted",
+                Input::Checkbox {
+                    checked: set.results_on,
+                },
+            ),
+        ]),
+        Block::Note(Line::from("Requests for your approval always notify you.")),
+        Block::Buttons {
+            actions: vec![Action {
+                verb: "save",
+                label: Words::new("Save"),
+                style: Style::Main,
+                target: Target::Post {
+                    path: "settings",
+                    collect: &["quiet_from", "quiet_to", "daily_max", "results_on"],
+                },
+            }],
+            expires: None,
+        },
+    ]
 }
 
 /// `cancel_task`, `delete_task`, `login_form` or `login_card` on one of the owner's
@@ -423,7 +490,7 @@ async fn task_act(gw: &Gateway, owner: &str, id: &str, action: &str) -> Response
         }
         return match super::credential_card::login_form(gw, owner, &t.waiting_ref).await {
             Some((id, secret)) => {
-                Json(json!({"card": format!("/credential-card/{id}"), "secret": secret}))
+                Json(json!({"card": super::card::address("", CardKind::SiteLogin, &id, ""), "secret": secret}))
                     .into_response()
             }
             None => msg(StatusCode::SERVICE_UNAVAILABLE, "Forms are unavailable."),
@@ -509,25 +576,38 @@ pub(super) async fn schedules_state(
             );
         }
     };
-    let mut html = String::new();
+    let mut card = Card::new(CardKind::Schedules, "Schedules")
+        .with(Block::Heading("Your schedules".into()))
+        .with(Block::Note(
+            "What your agents are asked again while you are away. Only you can pause, extend or cancel one here."
+                .into(),
+        ));
     for s in &list {
-        html.push_str(&schedule_html(&gw, s, now).await);
+        card.blocks.extend(schedule_blocks(&gw, s, now).await);
     }
     if list.is_empty() {
-        html.push_str("<p>You have no schedules. Ask one of your agents to set one up.</p>");
+        card = card.with(Block::Note(
+            "You have no schedules. Ask one of your agents to set one up.".into(),
+        ));
     }
     // specs/023: what their agents did while they were away.
-    html.push_str(&activity_html(&gw, &owner).await);
+    let items = activity(&gw, &owner, &|a| a.to_string(), true).await;
+    card = card
+        .with(Block::Subheading("Activity".into()))
+        .with(Block::Note(ACTIVITY_NOTE.into()));
+    if items.is_empty() {
+        card = card.with(Block::Note("Nothing yet.".into()));
+    }
+    card.blocks.extend(items);
     // The person's own notification settings (FR-025): theirs alone.
     let set = gw
         .schedules
         .notify_settings(&owner)
         .await
         .unwrap_or_default();
-    html.push_str(&format!(
-        "<section id=settings><h2>Notifications</h2>{}</section>",
-        settings_html(&set)
-    ));
+    card = card.with(Block::Subheading("Notifications".into()));
+    card.blocks.extend(settings_blocks(&set));
+    let html = super::card::render::card(&card);
     Json(json!({"html": html, "count": list.len()})).into_response()
 }
 
@@ -550,8 +630,10 @@ pub(super) async fn schedules_person_act(
         Ok(o) => o,
         Err(r) => return r,
     };
+    // The card script sends a row's or a group's `id` (specs/035); the
+    // older pages named it by what it is.
     let (id, action) = (
-        b["schedule"].as_str().unwrap_or(""),
+        b["schedule"].as_str().or(b["id"].as_str()).unwrap_or(""),
         b["action"].as_str().unwrap_or(""),
     );
     // specs/023: the person's own long tasks, by the same grant.
@@ -559,7 +641,8 @@ pub(super) async fn schedules_person_act(
         action,
         "cancel_task" | "delete_task" | "login_form" | "login_card"
     ) {
-        return task_act(&gw, &owner, b["task"].as_str().unwrap_or(""), action).await;
+        let task = b["task"].as_str().or(b["id"].as_str()).unwrap_or("");
+        return task_act(&gw, &owner, task, action).await;
     }
     let now = approvals::now();
     let done: Result<(Schedule, &str), StoreError> = match action {

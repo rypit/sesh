@@ -96,7 +96,7 @@ sesh has 20 components across six zones. Three are custom builds (marked
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
-| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
+| Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
 | Telegram | Channels | Convenience chat channel (deferred 2026-12-03) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
@@ -253,9 +253,9 @@ and the audit log.
   served by the approvals listener: the gateway adds it under a run's
   result and its own notes on a schedule (showing that schedule
   first), under a task's result (that task first) and on a reply that
-  started a task, and when the agent calls `schedule.show()` (a read
-  that returns nothing about any schedule, only in the owner's chat
-  turn). It is opened with a grant: a secret in the address's
+  started a task, and when the agent calls `schedule.show()` (a read,
+  only in the owner's chat turn, that returns a summary of what the
+  card shows, ADR 0041). It is opened with a grant: a secret in the address's
   fragment, kept only as a hash, bound to that person, for 30 days,
   because a result is read long after it is posted. There the person
   pauses, resumes, extends or cancels a schedule (a cancel takes a
@@ -315,7 +315,8 @@ and the audit log.
   reply waits for the card, so the agent carries on once the person
   has answered. A key the install shares stays the operator's. A
   person sees which logins sesh keeps for them, by site name only, on
-  a card of their own, and forgets them there.
+  a card of their own, and forgets them there; the agent that put the
+  card up gets the same host names and nothing more (ADR 0041).
 - A result is posted into the task's chat under a status line the
   gateway writes from its steps, never from the agent's reply: nothing
   changed, prepared, submitted or confirmed. "Confirmed" is said only
@@ -521,9 +522,9 @@ Each store has one job:
   every fact of theirs, as a card in a frame in the chat and as a page
   of its own. They can edit one, forget one and move one in or out of
   the profile; forgetting everything is on the page alone. The card is
-  added by the gateway when the agent calls `memory.show()` (a read
-  that returns nothing about the memories, only in the owner's chat
-  turn) or from the note. Either is opened by a grant bound to that
+  added by the gateway when the agent calls `memory.show()` (a read,
+  only in the owner's chat turn, that returns the memories the card
+  shows, ADR 0041) or from the note. Either is opened by a grant bound to that
   page and that person, an hour for the card; no agent reaches it, and
   each change is audited first, with the fact's id and never its text.
 - **Who changed what** (`memory_changes`, schema 9): each change to a
@@ -780,9 +781,11 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   alias there (`gateway-exec-<agent>`), and still refuses every call that
   isn't from the calling agent's own executor (ADR 0017).
 - The approvals listener (`:7002`) is the phone's port: it serves only
-  approval pages, cards, forms, the Google consent and the live view.
-  Every page it serves for a frame in the chat is a card with one look,
-  from one module (`pages/card.rs`), and holds no link (ADR 0040).
+  approval pages, cards, forms, the Google consent and the live view,
+  and two files every card loads from its own origin: the operator's
+  stylesheet (`/theme.css`) and the icon font (`/card-icons.woff2`).
+  Every page it serves for a frame in the chat is a card built from one
+  model (`pages/card/`, ADR 0040, ADR 0041) and holds no link.
   A reply's cards stay on its message one under another: each
   `embeds` event the relay adds carries all of them so far, in order,
   because Open WebUI's page shows only the latest event's list.
@@ -827,15 +830,15 @@ Everything else is configuration.
 
 | Connector | Methods | Side effects → approval |
 | --- | --- | --- |
-| `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.create`, `contacts.search` | send, create |
-| `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)` | none (the owner's own memory) |
+| `mail`, `calendar`, `contacts` (Google, ADR 0008) | `mail.search`, `mail.read`, `mail.draft`, `mail.send`, `calendar.list`, `calendar.show({days})`, `calendar.create`, `contacts.search` | send, create; in the owner's chat turn `mail.draft` adds the draft card, whose Send is the person's approval of that draft (ADR 0041) |
+| `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)`, `show()` | none (the owner's own memory) |
 | `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
 | `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.make({filename, …})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
 | `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
 | `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
 | `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |
 | `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
-| `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID | purchases, form submits, first login per site |
+| `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID, `logins()` | purchases, form submits, first login per site |
 | `secrets` | `request_credential(site)` | the user fills the form |
 | `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `show()`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
 | `task` (ADR 0030) | `start({title, request})`, `checkpoint({next})`, `status({id?})` | none: `start` and `checkpoint` change only the gateway's own record |
@@ -890,6 +893,39 @@ Everything else is configuration.
     numbers.
   - Each call is audited without its content. Calls take turns, and
     background ones wait for chat turns.
+- **Cards (ADR 0040, ADR 0041):** every page sesh shows in a frame in
+  the chat is a card built from one model in `pages/card/`: a closed
+  set of blocks, rendered by one module, run by one script (`CARD_JS`)
+  with the page's nonce. The gateway's words are fixed in code
+  (`Words`); anything an agent wrote or the gateway read from outside
+  (`Outside`) is shown only through the one escape (HTML escaped,
+  hidden and direction characters marked, isolated) and is never a
+  label, button, attribute or link. No template library is adopted:
+  the escape has to be sesh's own and the renderer is small (ADR 0041).
+  - A method that puts up a card of the person's data (`memory.show`,
+    `schedule.show`, `browser.logins`, `calendar.show`) returns a
+    bounded summary of what the card shows, as untrusted data, with no
+    secret or login, and a note: use it, but don't repeat it; a short
+    reply is enough. Cards that ask or act return their call's result.
+  - The agenda card (`calendar.show`) shows the person's next days. The
+    draft card (`mail.draft` in the owner's chat turn) shows the draft
+    as read from Gmail; its Send carries a digest of what was shown, and
+    the gateway re-reads the draft, refuses if it changed, writes the
+    row an approved `mail.send` writes before acting, and sends it once.
+    No standing rule is offered; Discard is audited first.
+  - Cards look like Open WebUI and follow its light or dark setting:
+    their style reads Open WebUI's theme variables, and the operator's
+    `custom.css` is mounted read-only into Open WebUI and into the
+    gateway, which serves the same bytes to cards at `/theme.css`.
+    `sesh init` writes the default once; from then on it is the
+    operator's file, never written by sesh at run time, an agent or a
+    card. `sesh doctor` fails if Open WebUI lacks a variable the cards
+    use or the file lacks its colour-scheme rule.
+  - Each card shows an icon of its kind, from a subset of Material
+    Symbols the gateway serves itself; never one an agent chooses.
+  - Each kind of card has mock fixtures; `make screenshots` draws them
+    without the stack into `docs/screenshots/cards/`, the person
+    commits the images, and CI fails if they differ.
 - **Audit writer:** an insert-only Postgres table.
 - **Egress guard:** blocks private, LAN, Tailscale and localhost targets
   for `read(url)` and browser navigation.

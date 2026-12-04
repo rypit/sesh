@@ -374,8 +374,8 @@ pub(crate) fn browser_stack() {
     assert!(!out.contains("\"notices\""), "once: {out}");
     let shown = page_text(&stack.newest_link().0);
     assert!(
-        shown.contains("<dt>Site</dt>")
-            && shown.contains("<dt>Button</dt>")
+        shown.contains("<dt><bdi dir=auto>Site</bdi></dt>")
+            && shown.contains("<dt><bdi dir=auto>Button</bdi></dt>")
             && shown.contains("Place order"),
         "FR-004: {shown}"
     );

@@ -989,11 +989,37 @@ async fn show_adds_the_schedules_card_only_in_a_chat_with_the_person() {
     assert!(show().await.is_err());
     w.gw.runs.end("anabot");
     assert!(w.gw.turns.take_cards("anabot").is_empty());
+    // A task of ana's, and one of another person's.
+    let task = crate::task::store::tests::sample("ana", "task-1");
+    w.gw.tasks.insert(&task, 10).await.unwrap();
+    let other = crate::task::store::tests::sample("ben", "task-2");
+    w.gw.tasks.insert(&other, 10).await.unwrap();
     let out = show().await.unwrap();
-    // specs/034 FR-020: the person was told; nothing of the schedules.
-    let shown = json!({"shown": true, "note": crate::relay::lines::SHOWN});
-    assert_eq!(out, shown, "nothing of the schedules");
-    assert_eq!(show().await.unwrap(), shown);
+    // specs/035 FR-001: the agent is given what the card shows: each
+    // schedule's id, name, state and next run, each task's id, title and
+    // state, the owner's alone, as data.
+    assert_eq!(out["shown"], true);
+    assert_eq!(out["note"], crate::relay::lines::SHOWN);
+    assert_eq!(out["left_out"], 0);
+    let rows = crate::connectors::summary_rows(&out);
+    let s = &rows["schedules"][0];
+    assert_eq!(rows["schedules"].as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(
+        (&s["id"], &s["name"], &s["state"]),
+        (&json!(id), &json!("Ferry sailings"), &json!("active"))
+    );
+    assert!(s["next_run"].as_str().is_some_and(|t| !t.is_empty()), "{s}");
+    assert_eq!(
+        rows["tasks"],
+        json!([{"id": "task-1", "title": "Crossings", "state": task.state.as_str()}])
+    );
+    let text = out["summary"].as_str().unwrap();
+    assert!(text.starts_with(crate::mcp::UNTRUSTED_HEADER));
+    assert!(
+        !text.contains("first three sailings") && !text.contains("Compare them"),
+        "the card's rows show no request: {text}"
+    );
+    assert_eq!(show().await.unwrap(), out);
     let cards = w.gw.turns.take_cards("anabot");
     assert_eq!(cards.len(), 1, "once a turn: {cards:?}");
     let (path, secret) = cards[0].split_once('#').unwrap();
@@ -1701,15 +1727,22 @@ async fn a_person_sees_and_stops_their_own_schedules_from_their_chat() {
     )
     .await;
     assert_eq!((s, v["count"].as_u64()), (200, Some(1)));
-    let html = v["html"].as_str().unwrap();
-    assert!(html.contains("<h2>Ferry sailings</h2>"), "{html}");
+    // specs/035: outside text sits in its own <bdi>; read past it.
+    let html = &v["html"]
+        .as_str()
+        .unwrap()
+        .replace("<bdi dir=auto>", "")
+        .replace("</bdi>", "");
+    assert!(html.contains("<b>Ferry sailings</b>"), "{html}");
     assert!(
         html.contains("Tell me &lt;b&gt;today&#39;s&lt;/b&gt; sailings &amp; nothing else."),
         "{html}"
     );
     assert!(!html.contains("<b>today"));
     assert!(html.contains("every day at 07:00") && html.contains("Next run:"));
-    assert!(html.contains(&format!("data-act=pause data-id=\"{id}\"")));
+    assert!(html.contains(&format!(
+        "<div class=group data-id={id}><div class=row><button type=button data-act=pause"
+    )));
     assert!(
         html.contains("data-act=cancel") && !html.contains("data-act=extend"),
         "{html}"
@@ -1993,12 +2026,14 @@ async fn an_extension_is_offered_once_in_the_last_week_and_only_the_person_takes
         .json()
         .await
         .unwrap();
-    assert!(
-        state["html"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("data-act=extend data-id=\"{id2}\""))
-    );
+    // specs/035: the schedule's buttons are in its group.
+    let html = state["html"].as_str().unwrap();
+    let group = html
+        .split(&format!("<div class=group data-id={id2}>"))
+        .nth(1)
+        .and_then(|g| g.split("</div></div>").next())
+        .unwrap_or_default();
+    assert!(group.contains("data-act=extend"), "{html}");
     let r = http
         .post(format!("{url}/schedules/{grant}/act"))
         .json(&json!({"secret": secret, "schedule": id2, "action": "extend"}))
@@ -2323,10 +2358,11 @@ async fn only_the_person_sets_their_own_notification_settings() {
     assert_eq!(s, 200);
     let html = v["html"].as_str().unwrap();
     assert!(
-        html.contains("<section id=settings>")
-            && html.contains("id=daily_max min=0 max=1000 value=10")
+        html.contains("<h2>Notifications</h2>")
+            && html.contains("id=daily_max name=daily_max min=0 max=1000 value=10"),
+        "{html}"
     );
-    assert!(html.contains("id=results_on checked"));
+    assert!(html.contains("id=results_on name=results_on checked"));
     assert!(html.contains("data-act=loud_on"), "{html}");
     let save = |body: Value| post("settings", body);
     let good = json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "07:00", "daily_max": 5, "results_on": false});
@@ -2346,7 +2382,8 @@ async fn only_the_person_sets_their_own_notification_settings() {
         .unwrap()
         .to_string();
     assert!(
-        html.contains("id=quiet_from value=\"22:00\"") && !html.contains("id=results_on checked")
+        html.contains("id=quiet_from name=quiet_from value=\"22:00\"")
+            && !html.contains("id=results_on name=results_on checked")
     );
     for bad in [
         json!({"secret": secret, "quiet_from": "22:00", "quiet_to": "", "daily_max": 5, "results_on": true}),

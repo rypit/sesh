@@ -1,5 +1,7 @@
 # Feature Specification: Cards in place of links
 
+> **Amended by specs/035 (ADR 0041)**: a card's look, markup and script are the one card model in `pages/card/` (FR-001–FR-003: `card::STYLE` on Open WebUI's theme variables, `render::card`, `CARD_JS`, the two-tap confirm as `Style::Danger`), in place of `pages/card.rs`; `schedule.show()` returns a summary of the schedules and tasks the card shows (FR-013), with the note FR-020 asks for.
+
 **Feature Branch**: `claude/focused-dijkstra-pmsg4i`
 
 **Created**: 2026-12-03
