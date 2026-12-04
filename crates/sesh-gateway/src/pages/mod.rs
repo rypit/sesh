@@ -23,8 +23,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod admin;
+mod agenda_card;
 mod approve;
 pub(crate) mod card;
+mod card_grants;
 mod credential_card;
 mod credentials;
 mod feeds;
@@ -42,7 +44,9 @@ mod status;
 mod tasks;
 
 use admin::*;
+pub use agenda_card::agenda_card;
 use approve::*;
+pub use card_grants::CardGrants;
 use credential_card::{
     credential_card, credential_card_decline, credential_card_forget, credential_card_save,
     credential_card_state, google_card_decline, google_card_page, google_card_state,
