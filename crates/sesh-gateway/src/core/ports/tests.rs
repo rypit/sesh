@@ -382,7 +382,18 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
             .contains("Your owner approved probe.remove, and it was done."),
         "{messages}"
     );
-    assert!(w.channel.sent().iter().any(|n| matches!(n, crate::core::effects::Notification::Posted { chat, .. } if chat == "ana-chat")));
+    // The person is notified once the result is posted and its row marked:
+    // after the post lands, so it is waited for as the post was.
+    let notified = || {
+        w.channel.sent().iter().any(|n| matches!(n, crate::core::effects::Notification::Posted { chat, .. } if chat == "ana-chat"))
+    };
+    for _ in 0..100 {
+        if notified() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(notified(), "the person was notified of the post");
 
     // Each port with its own routes only.
     let status =
