@@ -46,15 +46,15 @@ description: "Task list for spec 037: features and a core"
 
 ## Phase 2: The kernel, on the test feature
 
-- [ ] T005 `core/testing`'s test feature (contract §13).
-- [ ] T006 Kernel tests first, from the ledger's `kernel` lines for
+- [x] T005 `core/testing`'s test feature (contract §13).
+- [x] T006 Kernel tests first, from the ledger's `kernel` lines for
   isolation, approvals, audit and secrets; then `kernel::act`
   (contract §4) with `Actor::Agent`, `Person`, `Operator`, `Core`.
-- [ ] T007 Gates and asks on the kernel: standing rules, the approval
+- [x] T007 Gates and asks on the kernel: standing rules, the approval
   store, the hold, the stored call run on the answer.
 - [ ] T008 The agent's surface: the MCP tools and the executor's
   `/call` on the kernel, listing tools from `REGISTRY`.
-- [ ] T009 The conformance test (contract §13), walking `REGISTRY`.
+- [x] T009 The conformance test (contract §13), walking `REGISTRY`.
 
 ## Phase 3: Runs, effects, cards, deferred work
 

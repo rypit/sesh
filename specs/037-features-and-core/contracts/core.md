@@ -15,8 +15,12 @@ gw/
     declare.rs       Feature, Action, Card, Hook … (§2, §3)
     cx.rs            Cx, Actor, Outcome, Effect (§4, §7)
     data.rs          the pool, the transaction, the owner-bound handle (§5)
-    audit.rs         the only writer of the audit log
-    policy/ approvals/   gates, standing rules, asks
+    audit.rs         the only writer of the audit log, and its summaries
+    policy.rs        standing rules: matching and their store
+    asks.rs          the asks an agent's changes wait on
+    input.rs         an action's arguments, checked
+    directory.rs     who the people and agents are
+    tables.rs        the core's own schema
     runs/            runs, their record, the scheduler, posting (§6)
     relay/           the chat listener: starts a chat's run
     effects.rs       effects and notices (§7)
@@ -27,7 +31,7 @@ gw/
     commands.rs      the operator's generic surface (§11)
     seams/           db, secrets, notify, model, webui, executor
     ports.rs         the listeners
-    testing.rs       the Postgres harness; the test feature joins it (§13)
+    testing/         the Postgres harness, the test feature, the conformance walk (§13)
   features/
     mod.rs           REGISTRY: the one list of features
     <id>/            one folder each: mod.rs is its declaration
@@ -61,7 +65,13 @@ pub struct Feature {
 }
 ```
 
-`Schema { steps: &[SchemaStep { n, sql }], owner_tables: &[&str] }`.
+`Schema { steps: &[SchemaStep { n, sql }], owner_tables: &[&str],
+grants: &[Rights { on, rights }] }`. `grants` is exactly what the
+gateway's role may do to each object (`"TABLE notes"`,
+`"SELECT, INSERT, UPDATE, DELETE"`); nothing is granted unless named, so
+a declaration may ask for less than DELETE (the core's own `asks` and
+`standing_rules` have none, and `audit` only INSERT). The core's own
+tables are a `Schema` too (`core/tables.rs`), applied the same way.
 `Outside { component }` names the outside service by its component
 name. `CardDecl`, `Hooks`, `Deferred`, `Kind` and `FileSource` exist as
 stubs until the phases that build them.
@@ -105,8 +115,12 @@ pub struct Prompt {
 ```
 
 `Input` is JSON text because a `static` cannot hold a `Value`; the
-kernel parses it. `Gate` is `fn(&Value) -> bool` until the gates move
-onto the kernel (T007).
+kernel parses it. `Gate` is `fn(&Value) -> bool`: it reads the
+arguments alone, and the kernel calls it only for an agent's call.
+`ScopeField { name, kind, source }` is the core's (`core/policy.rs`):
+a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
+`Exact`; a source is an argument, a URL argument's host, or a bare host
+argument. There is no address kind (d29).
 
 A `Change` cannot be declared without its scope, its ask and whether
 it confirms. That replaces `effects()`, `policies()`, `CONFIRMS`,
@@ -125,13 +139,20 @@ action by id (§8). One handler serves all three.
 pub enum Actor {
     Agent { agent: AgentId, run: RunId },
     Person { owner: Owner, via: Grant },  // a card or a page
-    Operator,                             // the admin token
-    Core,                                 // a hook, deferred work, the scheduler
+    Operator { owner: Owner },            // the admin token, for the owner named
+    Core { owner: Owner },                // a hook, deferred work, the scheduler
 }
 ```
 
-`kernel::act(actor, feature, action, args)` is the only way an action
-runs. In order:
+`Kernel::act(&Authorised, feature, action, args) -> Result<Outcome,
+Refused>` is the only way an action runs. An `Authorised` wraps an
+`Actor` and is made only by the kernel: `Kernel::agent(token, run)`
+(through the `Directory` the kernel is given, the agents and users
+files), `Kernel::operator(admin_token, owner)` (an agent's token in its
+place is refused and audited against that agent), and, inside the core
+only, `Kernel::person` (once a grant is checked) and `Kernel::core`.
+`Refused { status, message }` is the kernel's answer to a surface. In
+order:
 
 1. **Authorise the actor.** An agent: its execution's capability and
    its executor's address. A person: the grant, bound to that owner and
@@ -142,9 +163,18 @@ runs. In order:
 3. **Find the action; validate `args`** against its schema. An unknown
    argument is refused.
 4. **Gate**, only when the actor is an agent and the action is a
-   change (d5): a standing rule, or the action's `ask`. An ask is an
-   effect (§7); the stored call runs later, on the answer, as today
-   (ADR 0018).
+   change (d5) that asks for these arguments: an earlier identical ask
+   (still waiting, running, or its outcome collected once), then the
+   owner's standing rules (deny, then the most specific allow; asks if
+   they can't be read), then a new ask, within the agent's limits. The
+   new ask is audited first, stored with the exact call and the hash of
+   its secret, and handed to the approval channel (`AskChannel`, the
+   only holder of the secret; delivering it as a card and a
+   notification is §7's). The call then holds up to `Settings::hold`:
+   answered in that time it returns the outcome; not, its result says
+   the person is being asked and carries `Effect::Ask`. A call's
+   identity is the agent, the action and the canonical arguments, not
+   the run.
 5. **Record the intent** of a change in the audit log, on the audit's
    own connection, not the action's transaction. If that write fails,
    stop: nothing has happened.
@@ -156,7 +186,22 @@ runs. In order:
    (§6). A summary of the arguments, never content.
 
 The audit rows are the core's for every actor. A handler cannot write
-one, skip one, or run without one.
+one, skip one, or run without one. Every refusal is one row with a
+fixed reason.
+
+The person answers an ask with `Kernel::answer(id, secret, Answer)`:
+`Yes`, `No`, or `AlwaysAllow`/`AlwaysDeny` with a scope taken from the
+ask's own offer. The answer is an `Actor::Person` of the ask's owner and
+audited as theirs; a standing rule is saved and audited before the
+decision; the decision is a compare-and-set held open until its row is
+written, so only one wins and none stands unaudited. A yes runs the
+stored call at once through steps 2 to 8 as the agent that asked, in
+its run, under the ask's id; it runs only if the agent's owner is still
+the ask's. Standing rules are otherwise made, revoked and listed only
+by a person or the operator (`Kernel::make_rule`, `revoke_rule`,
+`rules`); a rule is never changed but to be revoked.
+`Kernel::sweep` expires asks and erases uncollected outcomes;
+`Kernel::recover` ends an interrupted run as unknown.
 
 `Cx` is all a handler holds:
 
@@ -213,13 +258,16 @@ has changed: the core checks the order in debug builds.
   all owners (`Scope::all_owners`, `pub(in crate::core)`), which the
   policy's second clause admits. No feature handler
   receives one; a hook or deferred handler is called once per owner.
-- **Schema.** A feature's `schema` is its numbered steps of SQL, in
+- **Schema.** `sesh-gateway schema` prints the core's own schema under
+  `core` and each feature's under `features`, each with its steps, its
+  owner tables and its grants. A feature's `schema` is its numbered steps of SQL, in
   its folder. It is one fresh definition: there is no earlier
   schema to step from (d30). The gateway cannot change its own schema (its grants are
   narrow on purpose), so `sesh up` still applies it, as the database's
   superuser: it asks the gateway image for the steps
   (`sesh-gateway schema`, printed from the declarations as JSON:
-  `{"features": [{"id", "steps": [{"n", "sql"}], "owner_tables"}]}`) and adds the
+  `{"core": {…}, "features": [{"id", "steps": [{"n", "sql"}], "owner_tables",
+  "grants": [{"on", "rights"}]}]}`) and adds the
   row-level-security statements and the grants itself. The CLI holds no
   feature's SQL.
 - **No in-memory twins.** Every store is written once. The eval
@@ -270,7 +318,8 @@ pub enum Effect {
     Notify(Notice),
     OpenSession(SessionRef),
     // asking: the work waits
-    NeedCredential(Host),   // the kernel adds an approval's ask itself, at the gate
+    NeedCredential(Host),
+    Ask(AskRef),            // the kernel's own, at the gate; never a handler's
 }
 ```
 
@@ -376,15 +425,23 @@ owner-scoped tables under the policy and granted to
 `sesh_test_gateway`, a login that is not a superuser and has
 `NOBYPASSRLS`.
 
-- **kernel / core**: on `core/testing`'s test feature, which has a
-  read, a change that never asks, one that always asks, one that asks
-  per call, a card, each hook and a deferred kind.
+- **kernel / core**: on `core/testing`'s test feature, `probe`, which
+  has a read, a change that never asks, one that always asks, one that
+  asks per call (with a standing rule's scope) and one safe to repeat,
+  each a tool and a command; its card, hooks and deferred kind come
+  with the phases that build them. `core/testing/world.rs` gives a
+  kernel on a fresh database with two people and their agents.
 - **conformance**: one test walks `REGISTRY` and, for every action and
   every surface it is offered on, checks: another owner's actor is
   refused or sees nothing; a change with an audit log that refuses
   writes changes nothing; no argument's value is in the audit log;
-  every table has row-level security forced; every word is `Words`;
-  every card draws safely with hostile text in every outside place.
+  every table has row-level security forced and the gateway holds
+  exactly the rights declared; no action declares an argument naming
+  who it is for or what was decided; every word is `Words`, none empty,
+  printed for review; every card draws safely with hostile text in
+  every outside place (with the cards, T013). The walk is
+  `core/testing/conformance.rs`, and a feature built to break the rules
+  must fail it.
 - **feature**: a feature's own rules, with its outside service faked
   at its seam.
 - **stack**, **eval**: as the ledger assigns.
