@@ -86,6 +86,16 @@ async fn main() -> anyhow::Result<()> {
         );
         return Ok(());
     }
+    // `sesh up` asks the image for every feature's schema steps and
+    // owner-scoped tables (specs/037, ADR 0043 d25), before any
+    // configuration is read.
+    if std::env::args().nth(1).as_deref() == Some("schema") {
+        println!(
+            "{}",
+            sesh_gateway::core::declare::schema_json(sesh_gateway::features::REGISTRY)
+        );
+        return Ok(());
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let settings: GatewaySettings = match env("SESH_GATEWAY_CONFIG") {
         Some(p) => toml::from_str(&std::fs::read_to_string(&p)?)?,

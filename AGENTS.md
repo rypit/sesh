@@ -30,6 +30,15 @@ Hard rules:
 - The project name is always lowercase, **sesh**, even at the start of a
   sentence or in a title.
 
+The gateway is being rewritten into two parts (ADR 0043): the **core**
+(`crates/sesh-gateway/src/core/`), which names no feature and owns
+exactly what a feature declares into, and the **features**
+(`crates/sesh-gateway/src/features/`), each one folder with one
+declaration, listed once in `features::REGISTRY`. The vocabulary, the
+contract, the tasks and the ledger are in `specs/037-features-and-core/`.
+The rewrite is in progress: the old paths described below still exist
+until each is ported.
+
 Every new connector comes with (feature 013, ADR 0020; feature 015, ADR 0023):
 
 - its methods' effects, read or change, in `Connector::effects()`, so a

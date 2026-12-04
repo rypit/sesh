@@ -4,7 +4,7 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
 
 check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
@@ -19,6 +19,25 @@ test:
 
 deny:
 	cargo deny check
+
+# specs/037 (ADR 0043 d23): a Postgres for the kernel, conformance and
+# feature tests: the stack's own pinned pgvector image (read from
+# deploy/compose.yaml, never pinned twice) on 127.0.0.1:55432, its data
+# on tmpfs. `sesh-test` is a fixed local test password, not a secret.
+# Each test takes a fresh database from it (core/testing.rs).
+TEST_DB_IMAGE := $(shell sed -n 's|^ *image: *\(pgvector/pgvector:[^ ]*\).*|\1|p' deploy/compose.yaml | head -n 1)
+test-db:
+	@test -n "$(TEST_DB_IMAGE)" || { echo "no pgvector image in deploy/compose.yaml" >&2; exit 1; }
+	-@docker container rm --force sesh-test-db >/dev/null 2>&1
+	docker run -d --name sesh-test-db -e POSTGRES_PASSWORD=sesh-test \
+	  -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data $(TEST_DB_IMAGE) >/dev/null
+	@for i in $$(seq 1 60); do \
+	  if docker exec sesh-test-db pg_isready -q -h 127.0.0.1 -U postgres; then echo "sesh-test-db is ready on 127.0.0.1:55432"; exit 0; fi; \
+	  sleep 1; \
+	done; docker logs sesh-test-db >&2; echo "sesh-test-db did not start" >&2; exit 1
+
+test-db-stop:
+	-docker container rm --force sesh-test-db
 
 # The executor's and the agent runtime's npm packages: licences, the Node
 # version, advisories and the runtime's imports,

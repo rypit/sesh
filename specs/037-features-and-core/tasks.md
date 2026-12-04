@@ -28,18 +28,19 @@ description: "Task list for spec 037: features and a core"
 
 ## Phase 1: The ground
 
-- [ ] T001 `gw/core/` and `gw/features/mod.rs` (an empty `REGISTRY`),
+- [x] T001 `gw/core/` and `gw/features/mod.rs` (an empty `REGISTRY`),
   declared in `gw/lib.rs`. `AGENTS.md`: the two parts, the vocabulary,
-  and "spec NNN" in place of "feature NNN".
-- [ ] T002 `make test-db`: the stack's pinned `pgvector` image on a
+  and "spec NNN" in place of "feature NNN" (that wording waits for
+  T036).
+- [x] T002 `make test-db`: the stack's pinned `pgvector` image on a
   local port; `core/testing`'s harness gives each test a fresh
   database with the schema applied. CI's `check` job gets a Postgres
   service. `make check` runs the kernel, conformance and feature tiers.
-- [ ] T003 `core/data` (contract §5): the pool, the transaction, `Rows`
+- [x] T003 `core/data` (contract §5): the pool, the transaction, `Rows`
   bound to an owner, forced row-level security. Tests: a statement
   with no owner clause sees only its owner's rows; a handler cannot
   open a transaction across owners.
-- [ ] T004 `core/declare.rs` (contract §2, §3): `Feature`, `Action`,
+- [x] T004 `core/declare.rs` (contract §2, §3): `Feature`, `Action`,
   `Effect`, `Change`, `Prompt`, `Surfaces`, `Words`, `Schema`.
   `sesh-gateway schema` prints the steps.
 

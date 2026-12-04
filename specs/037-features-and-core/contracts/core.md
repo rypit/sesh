@@ -13,7 +13,8 @@ gw/
   core/
     kernel/          the one path an action takes (§4)
     declare.rs       Feature, Action, Card, Hook … (§2, §3)
-    data/            the pool, the transaction, the owner-bound handle (§5)
+    cx.rs            Cx, Actor, Outcome, Effect (§4, §7)
+    data.rs          the pool, the transaction, the owner-bound handle (§5)
     audit.rs         the only writer of the audit log
     policy/ approvals/   gates, standing rules, asks
     runs/            runs, their record, the scheduler, posting (§6)
@@ -26,7 +27,7 @@ gw/
     commands.rs      the operator's generic surface (§11)
     seams/           db, secrets, notify, model, webui, executor
     ports.rs         the listeners
-    testing/         the test feature and the Postgres harness (§13)
+    testing.rs       the Postgres harness; the test feature joins it (§13)
   features/
     mod.rs           REGISTRY: the one list of features
     <id>/            one folder each: mod.rs is its declaration
@@ -50,7 +51,7 @@ pub struct Feature {
     pub actions: &'static [Action],
     pub cards: &'static [CardDecl],
     pub hooks: Hooks,
-    pub schema: &'static [SchemaStep], // its tables (§5)
+    pub schema: Schema,                // its SQL steps and owner-scoped tables (§5)
     pub outside: &'static [Outside],   // each outside service it reaches (its seam)
     pub credentials: &'static [&'static str],
     pub searchable: &'static [Kind],   // what it puts in the index
@@ -59,6 +60,11 @@ pub struct Feature {
     pub test_only: bool,
 }
 ```
+
+`Schema { steps: &[SchemaStep { n, sql }], owner_tables: &[&str] }`.
+`Outside { component }` names the outside service by its component
+name. `CardDecl`, `Hooks`, `Deferred`, `Kind` and `FileSource` exist as
+stubs until the phases that build them.
 
 `Words` is fixed text (`&'static str`, or a fixed template with typed
 slots), as in ADR 0041. Every word a person or an agent reads that a
@@ -72,20 +78,20 @@ them all, feature by feature, for review.
 pub struct Action {
     pub id: &'static str,              // "forget"
     pub about: Words,
-    pub input: Schema,                 // the JSON Schema subset of today
-    pub effect: Effect,
+    pub input: Input,                  // the JSON Schema subset of today, as JSON text
+    pub does: Does,
     pub surfaces: Surfaces,            // tool, command; cards name actions themselves
     pub run: Handler,                  // async fn(&mut Cx, Args) -> Result<Outcome, Refusal>
 }
 
-pub enum Effect {
+pub enum Does {                        // not `Effect`: that is §7's
     Read,
     Change(Change),
 }
 
 pub struct Change {
-    pub scope: &'static [ScopeField],  // standing rules' fields
-    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, gate fn)
+    pub scope: &'static [ScopeField],  // standing rules' fields (policy::ScopeField)
+    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, Gate)
     pub standing: bool,                // Always allow / Always deny offered
     pub repeat_safe: bool,
     pub confirms: bool,                // its reply shows it took effect
@@ -98,6 +104,10 @@ pub struct Prompt {
 }
 ```
 
+`Input` is JSON text because a `static` cannot hold a `Value`; the
+kernel parses it. `Gate` is `fn(&Value) -> bool` until the gates move
+onto the kernel (T007).
+
 A `Change` cannot be declared without its scope, its ask and whether
 it confirms. That replaces `effects()`, `policies()`, `CONFIRMS`,
 `APPROVAL_DISPLAY`, `WORDS` and `may_ask()` and the tests that held
@@ -105,7 +115,8 @@ them together.
 
 `Surfaces` says where an action is offered: as a tool (and in which
 kinds of run: any, or a chat's run only), and as a command (its
-arguments and how its result is printed). A card's button names an
+arguments and how its result is printed):
+`Surfaces { tool: Option<ToolIn>, command: Option<Print> }`. A card's button names an
 action by id (§8). One handler serves all three.
 
 ## 4. The kernel
@@ -180,19 +191,34 @@ has changed: the core checks the order in debug builds.
 - **One transaction per action**, opened by the kernel.
 - **The owner is enforced by Postgres.** Every feature table has an
   `owner` column and row-level security, forced, with one policy the
-  core writes: `owner = current_setting('sesh.owner')`. The kernel
-  sets `sesh.owner` with `SET LOCAL` when it opens the transaction. A
-  statement that forgets its `WHERE owner =` still sees one owner's
+  core writes (`data::owner_policy_sql`), `sesh_owner`, for all
+  commands, `USING` and `WITH CHECK` both:
+  `owner = NULLIF(current_setting('sesh.owner', true), '') OR
+  current_setting('sesh.all_owners', true) = 'on'`. The `NULLIF`
+  matters: once a session has set `sesh.owner`, Postgres reads it back
+  as `''` after the transaction, so a transaction with no owner would
+  otherwise see rows whose owner is `''`; with it, no owner admits
+  nothing. Beginning a transaction takes a `Scope`: the kernel sets
+  `sesh.owner` with `set_config(..., true)` (transaction-local, the
+  same as `SET LOCAL`, with a parameter) when it opens the transaction.
+  A statement that forgets its `WHERE owner =` still sees one owner's
   rows. The gateway's role owns no table and cannot bypass the policy.
+- **What a feature holds** is `Rows`: `query`, `query_opt`,
+  `query_one`, `execute`, and `all::<T>` / `opt::<T>` for a feature's
+  `FromRow` structs, read by column name (`data::col`). No way to the
+  client or the transaction. `data::Error` keeps only the SQLSTATE and
+  a fixed word for its class, never the database's message or detail.
 - **Work across owners** (a sweep, the scheduler finding what is due)
   is the core's only: `Actor::Core` may open a transaction marked for
-  all owners, which a second policy admits. No feature handler
+  all owners (`Scope::all_owners`, `pub(in crate::core)`), which the
+  policy's second clause admits. No feature handler
   receives one; a hook or deferred handler is called once per owner.
 - **Schema.** A feature's `schema` is its numbered steps of SQL, in
   its folder. The gateway cannot change its own schema (its grants are
   narrow on purpose), so `sesh up` still applies it, as the database's
   superuser: it asks the gateway image for the steps
-  (`sesh-gateway schema`, printed from the declarations) and adds the
+  (`sesh-gateway schema`, printed from the declarations as JSON:
+  `{"features": [{"id", "steps": [{"n", "sql"}], "owner_tables"}]}`) and adds the
   row-level-security statements and the grants itself. The CLI holds no
   feature's SQL.
 - **No in-memory twins.** Every store is written once. The eval
@@ -233,6 +259,7 @@ pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
 
 ```rust
 pub struct Outcome { pub result: Value, pub effects: Vec<Effect> }
+// A handler's error: Refusal::{Invalid(Words), NotFound, Data(data::Error)}.
 
 pub enum Effect {
     // informing: never blocks
@@ -343,7 +370,11 @@ returned, each block bounded and under the core's untrusted header.
 
 Five tiers (d23). The first three need a Postgres and no other
 container: `make test-db` starts the pinned `pgvector` image the stack
-uses; a test takes a fresh database from it.
+uses (on `127.0.0.1:55432`; `SESH_TEST_PG` overrides the admin URL); a
+test takes a fresh database from it (`testing::database`), with its
+owner-scoped tables under the policy and granted to
+`sesh_test_gateway`, a login that is not a superuser and has
+`NOBYPASSRLS`.
 
 - **kernel / core**: on `core/testing`'s test feature, which has a
   read, a change that never asks, one that always asks, one that asks

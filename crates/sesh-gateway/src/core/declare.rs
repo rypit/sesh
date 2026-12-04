@@ -1,0 +1,348 @@
+//! A feature's declaration (specs/037 contract §2, §3; ADR 0043 d10,
+//! d25): one `static Feature` per feature, plain data. Everything the
+//! core does for a feature it learns from here; no other table lists
+//! features.
+//!
+//! [`CardDecl`], [`Hooks`], [`Deferred`], [`Kind`] and [`FileSource`] are
+//! stubs that later phases fill in (T013, T012, T014, T015).
+
+use super::cx::{Cx, Outcome, Refusal};
+use crate::policy::ScopeField;
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use sesh_core::FieldKind;
+
+/// Fixed text: a `&'static str`, or a fixed template with typed slots
+/// (ADR 0041). Every word a person or an agent reads that a feature
+/// supplies is `Words`. (It lives in the card model until that moves
+/// into the core.)
+pub use crate::pages::card::words::Words;
+
+/// One feature: one folder, one declaration.
+pub struct Feature {
+    /// Its folder, its tools' namespace and its command: `"memory"`.
+    pub id: &'static str,
+    /// What agents are told its tools are for.
+    pub about: Words,
+    pub actions: &'static [Action],
+    pub cards: &'static [CardDecl],
+    pub hooks: Hooks,
+    /// Its tables: numbered SQL steps and the owner-scoped tables.
+    pub schema: Schema,
+    /// Each outside service it reaches, through its own seam.
+    pub outside: &'static [Outside],
+    /// The credentials it needs, by name (`[A-Z][A-Z0-9_]*`).
+    pub credentials: &'static [&'static str],
+    /// What it puts in the index.
+    pub searchable: &'static [Kind],
+    /// The files it can provide (contract §9).
+    pub files: Option<&'static dyn FileSource>,
+    /// Its kinds of deferred work (contract §10).
+    pub deferred: &'static [Deferred],
+    /// Only test stacks have it.
+    pub test_only: bool,
+}
+
+/// One read or change a feature offers, declared once, reachable from
+/// any surface, always run by the kernel.
+pub struct Action {
+    /// `"forget"`: the tool is `<feature>.<id>`.
+    pub id: &'static str,
+    pub about: Words,
+    /// Its arguments.
+    pub input: Input,
+    /// A read, or a change with its rules.
+    pub does: Does,
+    pub surfaces: Surfaces,
+    /// The one handler behind every surface.
+    pub run: Handler,
+}
+
+/// An action's handler: `async fn(&mut Cx, args) -> Result<Outcome, Refusal>`.
+pub type Handler = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Outcome, Refusal>>;
+
+/// An action's arguments: the JSON Schema subset the gateway's `schema`
+/// module validates, as JSON text (a `static` can't hold a `Value`). The
+/// kernel parses it; an action whose input doesn't parse is a bug the
+/// conformance test catches.
+#[derive(Clone, Copy, Debug)]
+pub struct Input(pub &'static str);
+
+impl Input {
+    /// No arguments.
+    pub const NONE: Input = Input(r#"{"type":"object","properties":{}}"#);
+
+    pub fn parse(&self) -> Result<Value, serde_json::Error> {
+        serde_json::from_str(self.0)
+    }
+}
+
+/// What an action does: read, or change. (The contract first called this
+/// `Effect`; that word is kept for what sesh does toward a person,
+/// `cx::Effect`.)
+// Declarations are statics, never moved: the size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+pub enum Does {
+    /// Audited once, never gated.
+    Read,
+    /// Audited before it acts and after; gated when an agent calls it.
+    Change(Change),
+}
+
+/// A change's rules. None has a default: a change can't be declared
+/// without its scope, its ask, whether standing rules are offered and
+/// whether its reply confirms it.
+pub struct Change {
+    /// The fields a standing rule matches on.
+    pub scope: &'static [ScopeField],
+    /// Whether an agent's call asks the person.
+    pub ask: Ask,
+    /// Always allow and Always deny are offered.
+    pub standing: bool,
+    /// Running it twice does no harm.
+    pub repeat_safe: bool,
+    /// Its reply shows it took effect.
+    pub confirms: bool,
+    /// The word an approved run's outcome uses: `"added"`.
+    pub done: Words,
+}
+
+/// Whether an agent's call of a change asks the person.
+pub enum Ask {
+    Never,
+    Always(Prompt),
+    /// Asks when `Gate` says so for these arguments.
+    PerCall(Prompt, Gate),
+}
+
+/// Whether this call asks. Placeholder signature until the gates move
+/// onto the kernel (T007).
+pub type Gate = fn(&Value) -> bool;
+
+/// An approval's words (`approvals::render::WORDS` today).
+pub struct Prompt {
+    pub question: Words,
+    pub yes: Words,
+    pub no: Words,
+    /// Shown first, under the core's labels.
+    pub fields: &'static [KeyField],
+}
+
+/// One argument an approval shows first.
+pub struct KeyField {
+    pub arg: &'static str,
+    pub label: Words,
+    pub kind: FieldKind,
+}
+
+/// Where an action is offered. A card's button names an action itself.
+pub struct Surfaces {
+    /// As a tool, and in which runs.
+    pub tool: Option<ToolIn>,
+    /// As an operator's command, and how its result is printed.
+    pub command: Option<Print>,
+}
+
+/// The runs a tool is offered in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolIn {
+    AnyRun,
+    /// Only a chat's run, during the owner's turn (`memory.show`).
+    ChatRun,
+}
+
+/// How a command's result is printed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Print {
+    Json,
+    Lines,
+}
+
+/// A feature's tables (d25): its numbered SQL steps, which `sesh up`
+/// applies as the database's superuser, and the tables the core puts
+/// under the owner policy and grants to the gateway.
+#[derive(Clone, Copy, Debug)]
+pub struct Schema {
+    pub steps: &'static [SchemaStep],
+    pub owner_tables: &'static [&'static str],
+}
+
+impl Schema {
+    pub const NONE: Schema = Schema {
+        steps: &[],
+        owner_tables: &[],
+    };
+}
+
+/// One step of a feature's schema, applied once, in order.
+#[derive(Clone, Copy, Debug)]
+pub struct SchemaStep {
+    /// From 1, without gaps.
+    pub n: u32,
+    pub sql: &'static str,
+}
+
+/// An outside service a feature reaches, through the one module that is
+/// its seam (constitution VIII): `"miniflux"`.
+#[derive(Clone, Copy, Debug)]
+pub struct Outside {
+    pub component: &'static str,
+}
+
+/// A card a feature declares (contract §8). Stub until T013.
+pub struct CardDecl {
+    pub id: &'static str,
+    pub label: Words,
+}
+
+/// The hooks a feature attaches to (contract §12). Stub until T012.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hooks {}
+
+impl Hooks {
+    pub const NONE: Hooks = Hooks {};
+}
+
+/// A kind of deferred work (contract §10). Stub until T014.
+#[derive(Clone, Copy, Debug)]
+pub struct Deferred {
+    pub kind: &'static str,
+    /// At most this many run at once.
+    pub at_most: u32,
+}
+
+/// A kind of thing a feature puts in the index. Stub until T015.
+#[derive(Clone, Copy, Debug)]
+pub struct Kind {
+    pub id: &'static str,
+}
+
+/// The files a feature can provide (contract §9). Stub until T015.
+pub trait FileSource: Sync {}
+
+/// What `sesh-gateway schema` prints: every feature's schema steps and
+/// owner-scoped tables, in `registry` order.
+pub fn schema_json(registry: &[&Feature]) -> Value {
+    json!({
+        "features": registry.iter().map(|f| json!({
+            "id": f.id,
+            "steps": f.schema.steps.iter().map(|s| json!({"n": s.n, "sql": s.sql})).collect::<Vec<_>>(),
+            "owner_tables": f.schema.owner_tables,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read<'a>(_: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async { Ok(Outcome::result(json!([]))) })
+    }
+
+    static NOTES: Feature = Feature {
+        id: "notes",
+        about: Words::new("Notes the person keeps."),
+        actions: &[
+            Action {
+                id: "list",
+                about: Words::new("Lists the notes."),
+                input: Input::NONE,
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: Some(Print::Lines),
+                },
+                run: read,
+            },
+            Action {
+                id: "add",
+                about: Words::new("Adds a note."),
+                input: Input(
+                    r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#,
+                ),
+                // Every field of a change is required: leave one out and
+                // this doesn't compile.
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(Prompt {
+                        question: Words::new("Add this note?"),
+                        yes: Words::new("Add"),
+                        no: Words::new("Don't add"),
+                        fields: &[KeyField {
+                            arg: "text",
+                            label: Words::new("Note"),
+                            kind: FieldKind::Text,
+                        }],
+                    }),
+                    standing: true,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("added"),
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: read,
+            },
+        ],
+        cards: &[],
+        hooks: Hooks::NONE,
+        schema: Schema {
+            steps: &[
+                SchemaStep {
+                    n: 1,
+                    sql: "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);",
+                },
+                SchemaStep {
+                    n: 2,
+                    sql: "ALTER TABLE notes ADD COLUMN at bigint;",
+                },
+            ],
+            owner_tables: &["notes"],
+        },
+        outside: &[],
+        credentials: &[],
+        searchable: &[],
+        files: None,
+        deferred: &[],
+        test_only: true,
+    };
+
+    #[test]
+    fn a_change_cannot_be_declared_without_its_rules() {
+        let [list, add] = NOTES.actions else {
+            panic!("two actions")
+        };
+        assert!(matches!(list.does, Does::Read));
+        let Does::Change(change) = &add.does else {
+            panic!("add is a change")
+        };
+        assert!(matches!(change.ask, Ask::Always(_)));
+        assert!(change.standing && change.confirms && !change.repeat_safe);
+        assert!(change.scope.is_empty());
+        for a in NOTES.actions {
+            assert!(a.input.parse().is_ok(), "{}'s input parses", a.id);
+        }
+    }
+
+    #[test]
+    fn the_schema_json_lists_each_features_steps_and_tables() {
+        assert_eq!(
+            schema_json(&[&NOTES]),
+            json!({"features": [{
+                "id": "notes",
+                "steps": [
+                    {"n": 1, "sql": "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);"},
+                    {"n": 2, "sql": "ALTER TABLE notes ADD COLUMN at bigint;"},
+                ],
+                "owner_tables": ["notes"],
+            }]})
+        );
+        assert_eq!(
+            schema_json(crate::features::REGISTRY),
+            json!({"features": []})
+        );
+    }
+}

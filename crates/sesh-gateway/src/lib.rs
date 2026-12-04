@@ -13,8 +13,12 @@ pub mod browser;
 pub mod calls;
 pub mod capability;
 pub mod connectors;
+// The core and the features (specs/037, ADR 0043): the rewrite's two
+// parts, which replace the modules around them as each is ported.
+pub mod core;
 pub mod db;
 pub mod executor;
+pub mod features;
 pub mod files;
 pub mod index;
 pub mod limits;

@@ -80,6 +80,9 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: cargo-deny@0.22.1
+      # The kernel, conformance and feature tests' Postgres (specs/037).
+      - name: make test-db
+        run: make test-db
       - name: make check
         run: make check
 
