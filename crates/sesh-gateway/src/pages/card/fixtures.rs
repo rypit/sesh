@@ -35,7 +35,9 @@ impl Fixture {
 /// Every card sesh shows, in every state its screenshots show. Each card
 /// adds its own as it moves onto the model (specs/035 Phase 7).
 pub fn all() -> Vec<Fixture> {
-    Vec::new()
+    let mut all = Vec::new();
+    all.extend(crate::pages::agenda_card::fixtures());
+    all
 }
 
 /// Outside text that tries to be what it isn't: markup, a link, a

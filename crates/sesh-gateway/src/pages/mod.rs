@@ -177,6 +177,7 @@ pub(crate) const FRAMED_CARDS: &[&str] = &[
     "/google-card/",
     "/logins-card/",
     "/schedules-card/",
+    "/agenda-card/",
 ];
 
 /// The framed pages whose address starts with the prefix: the approval
@@ -2422,8 +2423,17 @@ mod tests {
     /// `html` of its `/state`. A card adds its arm as it moves onto the
     /// model (specs/035 Phase 7).
     async fn hostile_state(gw: &Arc<Gateway>, url: &str, prefix: &str, text: &str) -> String {
-        let _ = (gw, url, text);
-        panic!("{prefix} is on the model, but its /state isn't drawn with hostile text here")
+        match prefix {
+            // Its own gateway, whose Google is a fake with `text` in every
+            // event's title and place.
+            "/agenda-card/" => agenda_card::hostile_state(text).await,
+            _ => {
+                let _ = (gw, url, text);
+                panic!(
+                    "{prefix} is on the model, but its /state isn't drawn with hostile text here"
+                )
+            }
+        }
     }
 
     /// specs/035 FR-022: a card drawn with hostile outside text holds no
@@ -2455,6 +2465,7 @@ mod tests {
             ("/google-card/", "/google-card/c1"),
             ("/logins-card/", "/logins-card/g1"),
             ("/schedules-card/", "/schedules-card/g1"),
+            ("/agenda-card/", "/agenda-card/g1"),
         ];
         for p in FRAMED_CARDS.iter().chain(FRAMED_TREES) {
             assert!(

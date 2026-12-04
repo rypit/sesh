@@ -29,6 +29,8 @@ pub enum Card {
     SiteLogin,
     /// A card asking to connect Google (`/google-card/`).
     Google,
+    /// The agenda card, from `calendar.show()` (`/agenda-card/`).
+    Agenda,
 }
 
 /// What stands in Google's line for the consent link: the gateway's own
@@ -47,6 +49,7 @@ pub const LINES: &[(Card, Option<&str>)] = &[
     (Card::Schedules, None),
     (Card::Live, None),
     (Card::SiteLogin, None),
+    (Card::Agenda, None),
     // An ordinary link: a tab opened from a card is sandboxed, and
     // Google's page doesn't work in one (specs/033 FR-017).
     (
@@ -70,6 +73,7 @@ const PATHS: &[(&str, Card)] = &[
     ("/live/", Card::Live),
     ("/credential-card/", Card::SiteLogin),
     ("/google-card/", Card::Google),
+    ("/agenda-card/", Card::Agenda),
 ];
 
 impl Card {
@@ -107,7 +111,7 @@ pub fn line(kind: Card, address: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Card; 8] = [
+    const ALL: [Card; 9] = [
         Card::Approval,
         Card::MemoryNote,
         Card::MemoryCard,
@@ -116,6 +120,7 @@ mod tests {
         Card::Live,
         Card::SiteLogin,
         Card::Google,
+        Card::Agenda,
     ];
 
     #[test]
@@ -130,7 +135,8 @@ mod tests {
                 | Card::Schedules
                 | Card::Live
                 | Card::SiteLogin
-                | Card::Google => {}
+                | Card::Google
+                | Card::Agenda => {}
             }
             assert_eq!(
                 LINES.iter().filter(|(k, _)| *k == c).count(),

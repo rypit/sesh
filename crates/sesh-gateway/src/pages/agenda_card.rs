@@ -169,13 +169,70 @@ pub(super) async fn agenda_card_state(
     }
 }
 
+/// The card's fixtures (contracts/screenshots.md): a week with events,
+/// and one with none, from fixed mock data at `fixtures::NOW`.
+pub(crate) fn fixtures() -> Vec<card::fixtures::Fixture> {
+    use card::fixtures::{Fixture, NOW};
+    let at = |s: i64| {
+        jiff::Timestamp::from_second(NOW + s)
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+            .to_string()
+    };
+    let h = 3600;
+    let week = vec![
+        json!({"id": "f1", "summary": "Bins out", "start": {"date": "2026-01-15"}, "end": {"date": "2026-01-16"}}),
+        json!({"id": "f2", "summary": "Dentist", "location": "Harbour Clinic, 2nd floor",
+            "start": {"dateTime": at(h + 2400)}, "end": {"dateTime": at(2 * h + 600)}}),
+        json!({"id": "f3", "summary": "Choir rehearsal", "location": "Fennick Hall",
+            "start": {"dateTime": at(33 * h)}, "end": {"dateTime": at(34 * h + 1800)}}),
+        json!({"id": "f4", "summary": "Parents' evening",
+            "start": {"dateTime": at(56 * h)}, "end": {"dateTime": at(57 * h)}}),
+    ];
+    let utc = jiff::tz::TimeZone::UTC;
+    vec![
+        Fixture {
+            connector: "calendar",
+            card: "agenda",
+            state: None,
+            kind: CardKind::Agenda,
+            content: card_of(&Agenda::of(&week, 7, NOW, utc.clone())),
+        },
+        Fixture {
+            connector: "calendar",
+            card: "agenda",
+            state: Some("empty"),
+            kind: CardKind::Agenda,
+            content: card_of(&Agenda::of(&[], 7, NOW, utc)),
+        },
+    ]
+}
+
+/// For the frame check (`pages::tests::every_frame_in_the_chat_is_a_card`):
+/// the card's `/state` when every event's title and place is `text`.
+#[cfg(test)]
+pub(crate) async fn hostile_state(text: &str) -> String {
+    use crate::connectors::google::fake;
+    let f = fake::start().await;
+    let gw = Arc::new(crate::calls::tests::gateway(
+        crate::audit::Audit::memory(),
+        fake::settings(&f.url),
+    ));
+    fake::connect(&gw, "ana").await;
+    let now = approvals::now() as i64;
+    f.set_events("ana", tests::events(now, text));
+    let url = tests::serve(gw.clone()).await;
+    let (grant, secret) = tests::parts(&agenda_card(&gw, "ana", 7).await.unwrap_or_default());
+    let (_, v) = tests::state(&url, &grant, &secret).await;
+    v["html"].as_str().unwrap_or_default().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audit::Audit;
     use crate::connectors::google::fake;
 
-    async fn serve(gw: Arc<Gateway>) -> String {
+    pub(super) async fn serve(gw: Arc<Gateway>) -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let app = router(gw);
@@ -183,13 +240,13 @@ mod tests {
         url
     }
 
-    fn parts(address: &str) -> (String, String) {
+    pub(super) fn parts(address: &str) -> (String, String) {
         let (a, secret) = address.split_once('#').unwrap();
         let grant = a.rsplit('/').next().unwrap();
         (grant.to_string(), secret.to_string())
     }
 
-    async fn state(url: &str, grant: &str, secret: &str) -> (u16, Value) {
+    pub(super) async fn state(url: &str, grant: &str, secret: &str) -> (u16, Value) {
         let r = reqwest::Client::new()
             .post(format!("{url}/agenda-card/{grant}/state"))
             .json(&json!({"secret": secret}))
@@ -199,7 +256,7 @@ mod tests {
         (r.status().as_u16(), r.json().await.unwrap_or(json!({})))
     }
 
-    fn events(now: i64, title: &str) -> Vec<Value> {
+    pub(super) fn events(now: i64, title: &str) -> Vec<Value> {
         let at = |s: i64| jiff::Timestamp::from_second(now + s).unwrap().to_string();
         vec![
             json!({"id": "e1", "summary": title, "location": title,
