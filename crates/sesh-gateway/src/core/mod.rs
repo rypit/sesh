@@ -7,8 +7,15 @@
 //! stays in that feature's folder (`features/<id>/`). The shape to build
 //! is `specs/037-features-and-core/contracts/core.md`.
 
+pub mod asks;
+pub mod audit;
 pub mod cx;
 pub mod data;
 pub mod declare;
+pub mod directory;
+pub mod input;
+pub mod kernel;
+pub mod policy;
+pub mod tables;
 #[cfg(test)]
 pub(crate) mod testing;

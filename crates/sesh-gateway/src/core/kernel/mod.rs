@@ -1,0 +1,1418 @@
+//! The kernel (specs/037 contract §4; ADR 0043 d4, d5, d17): the one path
+//! every action takes, from every surface, for every actor.
+//!
+//! [`Kernel::act`] runs an action, in order:
+//!
+//! 1. **Authorise the actor.** An [`Authorised`] is made only here: an
+//!    agent from its token, the operator from the admin token and the
+//!    owner their command names, a person from a grant the core checked.
+//! 2. **Derive the owner**, again at every call, from the directory: the
+//!    agent's owner, or the person or owner the actor names. Never from
+//!    the arguments.
+//! 3. **Find the action and check the arguments** against its input. An
+//!    argument the input doesn't name is refused, so nothing an agent
+//!    adds (`approved`, `chosen`, `owner`) is read by anyone.
+//! 4. **Gate** an agent's change, and only that (d5): an earlier identical
+//!    ask, the person's standing rules, or a new ask, held briefly.
+//! 5. **Record the intent** of a change on the audit's own connection; if
+//!    that fails, stop: nothing has happened.
+//! 6. **Open the owner's transaction** and run the handler with its `Cx`.
+//! 7. **Commit**; a handler's error rolls back, and its effects are
+//!    dropped.
+//! 8. **Record the outcome.** If that fails after a change acted, the
+//!    caller is told it was done and not to repeat it, and gets no result.
+//!
+//! Every refusal along the way is one audit row with a fixed reason. A
+//! person answers an ask through [`Kernel::answer`], with its secret: the
+//! answer is the person's, audited as theirs, and a yes runs the stored
+//! call through steps 2 to 8 as the agent that asked. Standing rules are
+//! made only by a person or the operator ([`Kernel::make_rule`]).
+
+use super::asks::{self, Ask};
+use super::audit::{Audit, Entry, Outcome as Logged, Who, summarize};
+use super::cx::{Actor, AgentId, AskRef, Cx, Effect, Grant, Outcome, Owner, Refusal, RunId};
+use super::data::{self, Pool, Scope};
+use super::declare::{Action, Ask as AskRule, Change, Does, Feature};
+use super::directory::Directory;
+use super::input;
+use super::policy::{self, Decision, Effect as RuleEffect, MadeBy, NewRule, Rule};
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+use tokio::sync::Notify;
+
+#[cfg(test)]
+mod tests;
+
+// ---------------------------------------------------------------------------
+// What the kernel is given
+
+/// The kernel's settings.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// How long an ask waits for the person.
+    pub ask_ttl_secs: i64,
+    /// Asks one agent may have pending at once.
+    pub pending_max: i64,
+    /// Asks one agent may make in an hour.
+    pub per_hour: i64,
+    /// How long a call that asked holds for the answer before it returns.
+    pub hold: Duration,
+    /// How long an approved call's outcome waits to be collected.
+    pub outcome_hold_secs: i64,
+    /// The operator's token; none refuses every operator.
+    pub admin_token: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            ask_ttl_secs: 900,
+            pending_max: 10,
+            per_hour: 30,
+            hold: Duration::from_secs(60),
+            outcome_hold_secs: 3600,
+            admin_token: None,
+        }
+    }
+}
+
+/// The kernel's clock, in seconds; a test may set it.
+#[derive(Clone, Default)]
+pub struct Clock(Option<Arc<AtomicI64>>);
+
+impl Clock {
+    pub fn system() -> Clock {
+        Clock(None)
+    }
+
+    /// A clock that stands at `at` until it is set.
+    pub fn at(at: i64) -> Clock {
+        Clock(Some(Arc::new(AtomicI64::new(at))))
+    }
+
+    pub fn set(&self, at: i64) {
+        self.0
+            .as_ref()
+            .expect("only a test's clock is set")
+            .store(at, Ordering::SeqCst);
+    }
+
+    pub fn now(&self) -> i64 {
+        match &self.0 {
+            Some(t) => t.load(Ordering::SeqCst),
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+        }
+    }
+}
+
+/// An ask's secret. It goes to the approval channel and nowhere else; its
+/// debug form shows nothing of it.
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// What the approval channel is told of a new ask: who asks whom for
+/// which action, and the secret that answers it. No argument.
+#[derive(Debug)]
+pub struct AskNote {
+    pub id: String,
+    pub owner: Owner,
+    pub agent: AgentId,
+    pub feature: &'static str,
+    pub action: &'static str,
+    pub secret: Secret,
+}
+
+/// The approval channel could not take an ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelDown;
+
+/// Where a new ask goes to reach its owner (a card and a notification, in
+/// a later phase). The only holder of an ask's secret.
+pub trait AskChannel: Send + Sync {
+    fn ask<'a>(&'a self, note: &'a AskNote) -> BoxFuture<'a, Result<(), ChannelDown>>;
+}
+
+// ---------------------------------------------------------------------------
+// What the kernel answers
+
+/// An actor the kernel has authorised. Only the kernel makes one.
+#[derive(Clone, Debug)]
+pub struct Authorised(Actor);
+
+impl Authorised {
+    pub fn actor(&self) -> &Actor {
+        &self.0
+    }
+}
+
+/// Why an action did not run or return: a status for the surface and the
+/// message its caller reads, in the core's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub status: u16,
+    pub message: String,
+}
+
+fn refused(status: u16, message: impl Into<String>) -> Refused {
+    Refused {
+        status,
+        message: message.into(),
+    }
+}
+
+/// What the person answers an ask with.
+#[derive(Debug, Clone)]
+pub enum Answer {
+    Yes,
+    No,
+    /// Yes, and a standing rule for calls like it within `scope`.
+    AlwaysAllow(Standing),
+    /// No, and a standing rule refusing calls like it within `scope`.
+    AlwaysDeny(Standing),
+}
+
+/// A standing rule chosen while answering an ask.
+#[derive(Debug, Clone)]
+pub struct Standing {
+    /// `{"site": ["*.shop.example"]}`: from the ask's own offer.
+    pub scope: Value,
+    /// Only the agent that asked, or all the owner's agents.
+    pub this_agent_only: bool,
+    pub expires_at: Option<i64>,
+}
+
+/// What came of a person's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answered {
+    /// The stored call ran: `done`, `refused`, `failed` or `unknown`.
+    Ran(&'static str),
+    Denied,
+}
+
+/// A standing rule the operator asks for.
+#[derive(Debug, Clone)]
+pub struct RuleRequest {
+    pub agent: Option<String>,
+    /// `<feature>.<action>`.
+    pub action: String,
+    pub scope: Value,
+    pub effect: String,
+    pub expires_at: Option<i64>,
+}
+
+// ---------------------------------------------------------------------------
+// The kernel
+
+pub struct Kernel {
+    pool: Pool,
+    audit: Audit,
+    directory: Arc<dyn Directory>,
+    registry: &'static [&'static Feature],
+    channel: Arc<dyn AskChannel>,
+    settings: Settings,
+    clock: Clock,
+    /// Woken whenever an ask is decided or its call has run.
+    decided: Notify,
+}
+
+/// Why a step stopped. `Audit` still needs its refusal row; `Recorded`
+/// has had its rows written (or the audit log is down).
+enum Stop {
+    Audit {
+        outcome: Logged,
+        status: u16,
+        message: String,
+        reason: String,
+    },
+    Recorded(Refused),
+}
+
+fn stop(status: u16, message: impl Into<String>, reason: impl Into<String>) -> Stop {
+    Stop::Audit {
+        outcome: Logged::Refused,
+        status,
+        message: message.into(),
+        reason: reason.into(),
+    }
+}
+
+/// A refusal whose reason the caller and the audit log share.
+fn stop_same(status: u16, reason: &str) -> Stop {
+    stop(status, reason, reason)
+}
+
+const DB_DOWN: &str = "the database is unavailable; nothing was done";
+const APPROVALS_DOWN: &str = "approvals unavailable; nothing was run";
+const AUDIT_DOWN: &str = "audit log unavailable; call not completed";
+
+/// What the gate lets through.
+enum Pass {
+    /// Run it now; the note says why, for its audit row (a rule).
+    Run(Option<String>),
+    /// Answered without running: an ask, or an outcome collected.
+    Answer(Outcome),
+}
+
+/// What derive found of the actor.
+struct Derived {
+    owner: Owner,
+    /// The features the agent is granted; `None` for any other actor.
+    granted: Option<Vec<String>>,
+}
+
+fn who_of(actor: &Actor) -> Who {
+    match actor {
+        Actor::Agent { agent, .. } => Who::Agent(agent.0.clone()),
+        Actor::Person { .. } => Who::Person,
+        Actor::Operator { .. } => Who::Operator,
+        Actor::Core { .. } => Who::Core,
+    }
+}
+
+fn scope(owner: &Owner) -> Result<Scope, Stop> {
+    Scope::owner(owner.as_str()).map_err(|_| stop_same(403, "no owner"))
+}
+
+fn db(_: data::Error) -> Stop {
+    stop(503, DB_DOWN, "database unavailable")
+}
+
+impl Kernel {
+    pub fn new(
+        pool: Pool,
+        audit: Audit,
+        directory: Arc<dyn Directory>,
+        registry: &'static [&'static Feature],
+        channel: Arc<dyn AskChannel>,
+        settings: Settings,
+        clock: Clock,
+    ) -> Kernel {
+        Kernel {
+            pool,
+            audit,
+            directory,
+            registry,
+            channel,
+            settings,
+            clock,
+            decided: Notify::new(),
+        }
+    }
+
+    fn now(&self) -> i64 {
+        self.clock.now()
+    }
+
+    // -- 1. Authorise the actor ---------------------------------------------
+
+    /// The agent whose token this is, in `run`.
+    pub fn agent(&self, token: &str, run: RunId) -> Result<Authorised, Refused> {
+        match self.directory.agent_by_token(token) {
+            Some(a) => Ok(Authorised(Actor::Agent {
+                agent: AgentId(a.name),
+                run,
+            })),
+            None => Err(refused(401, "unknown agent token")),
+        }
+    }
+
+    /// The operator, with the admin token, acting for `owner`. An agent's
+    /// token in its place is refused and audited against that agent.
+    pub async fn operator(&self, token: &str, owner: &str) -> Result<Authorised, Refused> {
+        let ok = self
+            .settings
+            .admin_token
+            .as_deref()
+            .is_some_and(|t| !t.is_empty() && asks::ct_eq(t, token));
+        if !ok {
+            if let Some(a) = self.directory.agent_by_token(token) {
+                let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+                e.reason = Some("an agent's token used as the operator's".into());
+                return Err(match self.audit.write(&e).await {
+                    Ok(()) => refused(403, "an agent's token is not the operator's"),
+                    Err(_) => refused(503, AUDIT_DOWN),
+                });
+            }
+            return Err(refused(401, "the admin token is missing or wrong"));
+        }
+        if self.directory.user(owner).is_none() {
+            return Err(refused(404, "no such user"));
+        }
+        Ok(Authorised(Actor::Operator {
+            owner: Owner(owner.to_string()),
+        }))
+    }
+
+    /// The person `owner`, through a grant the core has checked.
+    #[cfg_attr(not(test), allow(dead_code))] // cards' grants, from phase 3
+    pub(in crate::core) fn person(owner: Owner, via: Grant) -> Authorised {
+        Authorised(Actor::Person { owner, via })
+    }
+
+    /// The core, for one owner.
+    #[cfg_attr(not(test), allow(dead_code))] // hooks and deferred work, from phase 3
+    pub(in crate::core) fn core(owner: Owner) -> Authorised {
+        Authorised(Actor::Core { owner })
+    }
+
+    // -- The one path ---------------------------------------------------------
+
+    /// Runs `feature.action` with `args` for `who`.
+    pub async fn act(
+        &self,
+        who: &Authorised,
+        feature: &str,
+        action: &str,
+        args: Value,
+    ) -> Result<Outcome, Refused> {
+        let actor = &who.0;
+        let mut entry = Entry::new(who_of(actor), Logged::Refused);
+        entry.args = summarize(&args);
+        if let Actor::Agent { run, .. } = actor {
+            entry.run = Some(run.0);
+        }
+        let r = self.path(actor, feature, action, args, &mut entry).await;
+        self.finish(r, entry).await
+    }
+
+    /// Writes a stop's refusal row, if it needs one.
+    async fn finish<T>(&self, r: Result<T, Stop>, mut entry: Entry) -> Result<T, Refused> {
+        match r {
+            Ok(v) => Ok(v),
+            Err(Stop::Recorded(r)) => Err(r),
+            Err(Stop::Audit {
+                outcome,
+                status,
+                message,
+                reason,
+            }) => {
+                entry.outcome = outcome;
+                entry.reason = Some(reason);
+                match self.audit.write(&entry).await {
+                    Ok(()) => Err(refused(status, message)),
+                    Err(_) => Err(refused(503, AUDIT_DOWN)),
+                }
+            }
+        }
+    }
+
+    async fn path(
+        &self,
+        actor: &Actor,
+        feature: &str,
+        action: &str,
+        args: Value,
+        entry: &mut Entry,
+    ) -> Result<Outcome, Stop> {
+        let d = self.derive(actor)?;
+        entry.owner = Some(d.owner.0.clone());
+        let (f, a) = self.find(actor, &d, feature, action)?;
+        entry.feature = Some(f.id.into());
+        entry.action = Some(a.id.into());
+        check_args(a, &args)?;
+        let mut note = None;
+        if let (Actor::Agent { agent, run }, Does::Change(change)) = (actor, &a.does) {
+            match self
+                .gate(agent, *run, &d.owner, f, a, change, &args, entry)
+                .await?
+            {
+                Pass::Run(n) => note = n,
+                Pass::Answer(o) => return Ok(o),
+            }
+        }
+        self.run(actor, &d.owner, f, a, args, None, note, entry)
+            .await
+    }
+
+    // -- 2. Derive the owner --------------------------------------------------
+
+    fn derive(&self, actor: &Actor) -> Result<Derived, Stop> {
+        let person = |owner: &Owner, missing: &str| match self.directory.user(owner.as_str()) {
+            Some(u) => Ok(Derived {
+                owner: Owner(u.name),
+                granted: None,
+            }),
+            None => Err(stop_same(403, missing)),
+        };
+        match actor {
+            Actor::Agent { agent, .. } => {
+                let Some(a) = self.directory.agent(&agent.0) else {
+                    return Err(stop_same(403, "agent no longer exists"));
+                };
+                match self.directory.user(&a.owner) {
+                    Some(u) => Ok(Derived {
+                        owner: Owner(u.name),
+                        granted: Some(a.connectors),
+                    }),
+                    None => Err(stop_same(403, "this agent's owner was removed")),
+                }
+            }
+            Actor::Person { owner, .. } => person(owner, "this person was removed"),
+            Actor::Operator { owner } | Actor::Core { owner } => person(owner, "no such user"),
+        }
+    }
+
+    // -- 3. Find the action ---------------------------------------------------
+
+    fn find(
+        &self,
+        actor: &Actor,
+        d: &Derived,
+        feature: &str,
+        action: &str,
+    ) -> Result<(&'static Feature, &'static Action), Stop> {
+        if let Some(granted) = &d.granted
+            && !granted.iter().any(|g| g == feature)
+        {
+            return Err(stop_same(403, "feature not granted to this agent"));
+        }
+        let none = || stop_same(404, "no such action");
+        let f = self
+            .registry
+            .iter()
+            .copied()
+            .find(|f| f.id == feature)
+            .ok_or_else(none)?;
+        let a = f.actions.iter().find(|a| a.id == action).ok_or_else(none)?;
+        // Offered on the actor's surface: a tool to an agent, a command to
+        // the operator; a person's card and the core may name any.
+        let offered = match actor {
+            Actor::Agent { .. } => a.surfaces.tool.is_some(),
+            Actor::Operator { .. } => a.surfaces.command.is_some(),
+            Actor::Person { .. } | Actor::Core { .. } => true,
+        };
+        if !offered {
+            return Err(none());
+        }
+        Ok((f, a))
+    }
+
+    // -- 4. Gate ----------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    async fn gate(
+        &self,
+        agent: &AgentId,
+        run: RunId,
+        owner: &Owner,
+        f: &'static Feature,
+        a: &'static Action,
+        change: &Change,
+        args: &Value,
+        entry: &mut Entry,
+    ) -> Result<Pass, Stop> {
+        let asks_now = match &change.ask {
+            AskRule::Never => false,
+            AskRule::Always(_) => true,
+            AskRule::PerCall(_, gate) => gate(args),
+        };
+        if !asks_now {
+            return Ok(Pass::Run(None));
+        }
+        let name = format!("{}.{}", f.id, a.id);
+        let identity = asks::identity(&agent.0, f.id, a.id, args);
+        let now = self.now();
+        let unavailable = |_| stop(503, APPROVALS_DOWN, "approvals unavailable");
+
+        let mut conn = self.pool.conn().await.map_err(unavailable)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
+        // An earlier identical ask answers first.
+        if let Some(earlier) = asks::latest(&tx.rows(), &agent.0, &identity)
+            .await
+            .map_err(unavailable)?
+        {
+            let id = earlier.id.clone();
+            match earlier.state.as_str() {
+                "pending" if earlier.expires_at > now => {
+                    tx.commit().await.map_err(unavailable)?;
+                    drop(conn);
+                    return self.hold(owner, &name, &id, true, entry).await;
+                }
+                "pending" => {
+                    asks::close(&tx.rows(), &id, "expired", None, now)
+                        .await
+                        .map_err(unavailable)?;
+                    tx.commit().await.map_err(unavailable)?;
+                    entry.call = Some(id.clone());
+                    return Err(stop(
+                        403,
+                        format!("the ask for {name} expired; making the call again asks again"),
+                        format!("ask {id} expired"),
+                    ));
+                }
+                "running" => {
+                    tx.commit().await.map_err(unavailable)?;
+                    drop(conn);
+                    return self.hold(owner, &name, &id, true, entry).await;
+                }
+                "done"
+                    if earlier.delivered_at.is_none()
+                        && earlier.hold_until.is_some_and(|h| h > now) =>
+                {
+                    let won = asks::deliver(&tx.rows(), &id, now)
+                        .await
+                        .map_err(unavailable)?;
+                    tx.commit().await.map_err(unavailable)?;
+                    if won {
+                        return self.collected(&earlier, &name, entry).await;
+                    }
+                    // Another call collected it: this one is a new call.
+                    return Box::pin(self.gate(agent, run, owner, f, a, change, args, entry)).await;
+                }
+                "denied"
+                    if earlier.decided_at.unwrap_or(earlier.created_at)
+                        + self.settings.ask_ttl_secs
+                        > now =>
+                {
+                    tx.commit().await.map_err(unavailable)?;
+                    entry.call = Some(id.clone());
+                    return Err(stop(
+                        403,
+                        format!("{name} was denied by the person; don't retry it"),
+                        format!("ask {id} denied"),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        tx.commit().await.map_err(unavailable)?;
+        // Then the person's standing rules, in a transaction of their own:
+        // if they can't be read, the call asks.
+        let call_scope = policy::scope_of(change.scope, args);
+        let decision = {
+            let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
+            let d = policy::decide(
+                &tx.rows(),
+                &agent.0,
+                &name,
+                change.scope,
+                change.standing,
+                &call_scope,
+                now,
+            )
+            .await;
+            // Noting when it last matched may fail; the decision stands.
+            let _ = tx.commit().await;
+            d
+        };
+        match decision {
+            Decision::Allow(r) => {
+                return Ok(Pass::Run(Some(format!(
+                    "allowed by rule {} (v{})",
+                    r.id, r.version
+                ))));
+            }
+            Decision::Deny(r) => {
+                return Err(stop(
+                    403,
+                    format!("{name} is refused by the person's rule; don't retry it"),
+                    format!("denied by rule {} (v{})", r.id, r.version),
+                ));
+            }
+            Decision::Ask => {}
+        }
+        let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
+        let (pending, hour) = asks::counts(&tx.rows(), &agent.0, now)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        drop(conn);
+        if pending >= self.settings.pending_max || hour >= self.settings.per_hour {
+            return Err(stop_same(429, "too many approval requests"));
+        }
+
+        // A new ask: audited before anyone is asked.
+        let id = asks::new_id();
+        let secret = asks::new_secret();
+        entry.call = Some(id.clone());
+        let mut asked = entry.clone();
+        asked.outcome = Logged::Asked;
+        asked.reason = Some(format!("ask {id}"));
+        if self.audit.write(&asked).await.is_err() {
+            return Err(Stop::Recorded(refused(
+                503,
+                "the audit log is unavailable; nothing was asked",
+            )));
+        }
+        let ask = Ask {
+            id: id.clone(),
+            owner: owner.0.clone(),
+            agent: agent.0.clone(),
+            run: run.0,
+            feature: f.id.into(),
+            action: a.id.into(),
+            identity,
+            secret_sha256: asks::sha256_hex(&secret),
+            created_at: now,
+            expires_at: now + self.settings.ask_ttl_secs,
+            state: "pending".into(),
+            reason: None,
+            decided_at: None,
+            args: Some(args.clone()),
+            outcome: None,
+            result: None,
+            hold_until: None,
+            delivered_at: None,
+        };
+        self.in_tx(owner, |rows| {
+            Box::pin(async move { asks::insert(&rows, &ask).await })
+        })
+        .await
+        .map_err(unavailable)?;
+        let note = AskNote {
+            id: id.clone(),
+            owner: owner.clone(),
+            agent: agent.clone(),
+            feature: f.id,
+            action: a.id,
+            secret: Secret(secret),
+        };
+        if self.channel.ask(&note).await.is_err() {
+            let at = self.now();
+            let close_id = id.clone();
+            let _ = self
+                .in_tx(owner, |rows| {
+                    Box::pin(async move {
+                        asks::close(
+                            &rows,
+                            &close_id,
+                            "denied",
+                            Some("approval channel unavailable"),
+                            at,
+                        )
+                        .await
+                    })
+                })
+                .await;
+            return Err(stop(
+                503,
+                "approval channel unavailable; nothing was run",
+                "approval channel unavailable",
+            ));
+        }
+        self.hold(owner, &name, &id, false, entry).await
+    }
+
+    /// The brief hold (d19): waits up to the setting for the person to
+    /// answer ask `id`. Answered, the call gets its outcome now; not, it is
+    /// told the person is being asked.
+    async fn hold(
+        &self,
+        owner: &Owner,
+        name: &str,
+        id: &str,
+        again: bool,
+        entry: &mut Entry,
+    ) -> Result<Pass, Stop> {
+        entry.call = Some(id.to_string());
+        let deadline = tokio::time::Instant::now() + self.settings.hold;
+        loop {
+            // Registered before the read, so an answer between the read and
+            // the wait still wakes it.
+            let woken = self.decided.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            let read_id = id.to_string();
+            let ask = self
+                .in_tx(owner, |rows| {
+                    Box::pin(async move { asks::get(&rows, &read_id).await })
+                })
+                .await
+                .map_err(|_| stop(503, APPROVALS_DOWN, "approvals unavailable"))?;
+            let Some(ask) = ask else {
+                return Err(stop(503, APPROVALS_DOWN, "the ask is gone"));
+            };
+            match ask.state.as_str() {
+                "done" | "denied" | "expired" => {
+                    let at = self.now();
+                    let deliver_id = id.to_string();
+                    let won = self
+                        .in_tx(owner, |rows| {
+                            Box::pin(async move { asks::deliver(&rows, &deliver_id, at).await })
+                        })
+                        .await
+                        .map_err(|_| stop(503, APPROVALS_DOWN, "approvals unavailable"))?;
+                    if !won {
+                        return Err(stop(
+                            409,
+                            format!("the outcome of {name} was already delivered"),
+                            format!("ask {id} already delivered"),
+                        ));
+                    }
+                    return match ask.state.as_str() {
+                        "done" => self.collected(&ask, name, entry).await,
+                        "denied" => Err(stop(
+                            403,
+                            format!("{name} was denied by the person; don't retry it"),
+                            format!("ask {id} denied"),
+                        )),
+                        _ => Err(stop(
+                            403,
+                            format!("the ask for {name} expired; making the call again asks again"),
+                            format!("ask {id} expired"),
+                        )),
+                    };
+                }
+                _ => {}
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::select! {
+                _ = &mut woken => {}
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                _ = tokio::time::sleep_until(deadline) => {}
+            }
+        }
+        // Not answered yet: the call says so, and the ask stays open.
+        if again {
+            let mut waiting = entry.clone();
+            waiting.outcome = Logged::Asked;
+            waiting.reason = Some(format!("ask {id} still waiting"));
+            if self.audit.write(&waiting).await.is_err() {
+                return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+            }
+        }
+        let note = if again {
+            "This is still waiting for the person's answer. Don't make the call again, and don't describe what they are shown."
+        } else {
+            "The person has been asked. Don't make the call again, and don't describe what they are shown."
+        };
+        Ok(Pass::Answer(Outcome {
+            result: json!({"asked": true, "ask": id, "note": note}),
+            effects: vec![Effect::Ask(AskRef { id: id.to_string() })],
+        }))
+    }
+
+    /// An approved call's outcome, collected once: audited as delivered,
+    /// never run again.
+    async fn collected(&self, ask: &Ask, name: &str, entry: &mut Entry) -> Result<Pass, Stop> {
+        let mut row = entry.clone();
+        row.outcome = Logged::Delivered;
+        row.call = Some(ask.id.clone());
+        row.reason = Some(format!(
+            "outcome of ask {} delivered; not run again",
+            ask.id
+        ));
+        if self.audit.write(&row).await.is_err() {
+            return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+        }
+        let why = match ask.outcome.as_deref() {
+            Some("done") => {
+                return Ok(Pass::Answer(Outcome::result(
+                    ask.result.clone().unwrap_or(Value::Null),
+                )));
+            }
+            Some("refused") => "it was refused when it was to run",
+            Some("failed") => "it failed when it ran",
+            _ => "whether it was done is unknown; check before trying again",
+        };
+        Err(Stop::Recorded(refused(
+            409,
+            format!(
+                "{name} was approved, but {why} (ask {}). Making the call again asks again.",
+                ask.id
+            ),
+        )))
+    }
+
+    // -- 5 to 8. Record, run, commit, record --------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run(
+        &self,
+        actor: &Actor,
+        owner: &Owner,
+        f: &'static Feature,
+        a: &'static Action,
+        args: Value,
+        call: Option<String>,
+        note: Option<String>,
+        entry: &mut Entry,
+    ) -> Result<Outcome, Stop> {
+        let name = format!("{}.{}", f.id, a.id);
+        let change = matches!(a.does, Does::Change(_));
+        if change {
+            let id = call.unwrap_or_else(asks::new_id);
+            let mut intent = entry.clone();
+            intent.outcome = Logged::Attempted;
+            intent.reason = Some("attempt".into());
+            intent.call = Some(id.clone());
+            if self.audit.write(&intent).await.is_err() {
+                return Err(Stop::Recorded(refused(
+                    503,
+                    "the audit log is unavailable; nothing was done",
+                )));
+            }
+            entry.call = Some(id);
+        }
+        let ran = self.handler(actor, owner, a, args).await;
+        let with_note = |why: String| match &note {
+            Some(n) => format!("{n}; {why}"),
+            None => why,
+        };
+        match ran {
+            Ok(o) => {
+                entry.outcome = Logged::Allowed;
+                entry.reason = note.clone();
+                if self.audit.write(entry).await.is_err() {
+                    return Err(Stop::Recorded(if change {
+                        refused(
+                            500,
+                            format!(
+                                "{name} was done, but the audit log couldn't record it; don't do it again"
+                            ),
+                        )
+                    } else {
+                        refused(503, AUDIT_DOWN)
+                    }));
+                }
+                Ok(o)
+            }
+            Err(fail) => {
+                entry.outcome = fail.logged;
+                entry.reason = Some(with_note(fail.reason));
+                if self.audit.write(entry).await.is_err() {
+                    return Err(Stop::Recorded(if change {
+                        refused(
+                            500,
+                            format!("{name} failed, and the audit log couldn't record it"),
+                        )
+                    } else {
+                        refused(503, AUDIT_DOWN)
+                    }));
+                }
+                Err(Stop::Recorded(fail.refused))
+            }
+        }
+    }
+
+    /// The handler, in one transaction bound to the owner: committed if it
+    /// returns its outcome, rolled back if it refuses.
+    async fn handler(
+        &self,
+        actor: &Actor,
+        owner: &Owner,
+        a: &'static Action,
+        args: Value,
+    ) -> Result<Outcome, Failure> {
+        let down = || Failure {
+            logged: Logged::Failed,
+            reason: "database unavailable".into(),
+            refused: refused(503, DB_DOWN),
+        };
+        let mut conn = self.pool.conn().await.map_err(|_| down())?;
+        let scope = Scope::owner(owner.as_str()).map_err(|_| down())?;
+        let tx = conn.begin(scope).await.map_err(|_| down())?;
+        let r = {
+            let mut cx = Cx {
+                owner,
+                actor,
+                rows: tx.rows(),
+            };
+            (a.run)(&mut cx, args).await
+        };
+        match r {
+            Ok(o) => match tx.commit().await {
+                Ok(()) => Ok(o),
+                Err(e) => Err(Failure {
+                    logged: Logged::Failed,
+                    reason: e.to_string(),
+                    refused: refused(500, "the database failed; nothing was changed"),
+                }),
+            },
+            Err(why) => {
+                let _ = tx.rollback().await;
+                Err(match why {
+                    Refusal::Invalid(w) => Failure {
+                        logged: Logged::Refused,
+                        reason: w.text(),
+                        refused: refused(400, w.text()),
+                    },
+                    Refusal::NotFound => Failure {
+                        logged: Logged::Refused,
+                        reason: "not found".into(),
+                        refused: refused(404, "not found"),
+                    },
+                    Refusal::Data(e) => Failure {
+                        logged: Logged::Failed,
+                        reason: e.to_string(),
+                        refused: refused(500, "the database failed; nothing was changed"),
+                    },
+                })
+            }
+        }
+    }
+
+    /// `f` in a transaction bound to `owner`, committed if it succeeds.
+    async fn in_tx<T: Send>(
+        &self,
+        owner: &Owner,
+        f: impl for<'r> FnOnce(data::Rows<'r>) -> BoxFuture<'r, Result<T, data::Error>> + Send,
+    ) -> Result<T, data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::owner(owner.as_str())?).await?;
+        let v = f(tx.rows()).await?;
+        tx.commit().await?;
+        Ok(v)
+    }
+
+    // -- The person's answer ----------------------------------------------------
+
+    /// The person answers ask `id` with its `secret`. The answer is theirs
+    /// (an `Actor::Person` of the ask's owner) and audited as theirs; a
+    /// yes runs the stored call at once, as the agent that asked.
+    pub async fn answer(
+        &self,
+        id: &str,
+        secret: &str,
+        answer: Answer,
+    ) -> Result<Answered, Refused> {
+        let mut entry = Entry::new(Who::Person, Logged::Refused);
+        entry.call = Some(id.to_string()).filter(|i| i.len() <= 64);
+        let r = self.answer_path(id, secret, answer, &mut entry).await;
+        self.finish(r, entry).await
+    }
+
+    async fn answer_path(
+        &self,
+        id: &str,
+        secret: &str,
+        answer: Answer,
+        entry: &mut Entry,
+    ) -> Result<Answered, Stop> {
+        // Which owner's ask this is: the core's read across owners.
+        let read_id = id.to_string();
+        let found = async {
+            let mut conn = self.pool.conn().await?;
+            let tx = conn.begin(Scope::all_owners()).await?;
+            asks::get(&tx.rows(), &read_id).await
+        }
+        .await
+        .map_err(|_| stop(503, APPROVALS_DOWN, "approvals unavailable"))?;
+        let Some(ask) = found else {
+            entry.call = None;
+            return Err(stop_same(404, "no such ask"));
+        };
+        entry.owner = Some(ask.owner.clone());
+        entry.agent = Some(ask.agent.clone());
+        entry.run = Some(ask.run);
+        entry.feature = Some(ask.feature.clone());
+        entry.action = Some(ask.action.clone());
+        if !asks::ct_eq(&asks::sha256_hex(secret), &ask.secret_sha256) {
+            return Err(stop(403, "forbidden", "wrong ask secret"));
+        }
+        let owner = Owner(ask.owner.clone());
+        let now = self.now();
+        if ask.state == "pending" && ask.expires_at <= now {
+            let close_id = ask.id.clone();
+            let _ = self
+                .in_tx(&owner, |rows| {
+                    Box::pin(
+                        async move { asks::close(&rows, &close_id, "expired", None, now).await },
+                    )
+                })
+                .await;
+            self.decided.notify_waiters();
+            return Err(stop(410, "this ask has expired", "answer after expiry"));
+        }
+        if ask.state != "pending" {
+            return Err(stop(
+                409,
+                "this ask was already answered",
+                format!("already {}", ask.state),
+            ));
+        }
+        entry.args = summarize(ask.args.as_ref().unwrap_or(&Value::Null));
+
+        // A standing rule is saved, and audited, before the decision.
+        let yes = match answer {
+            Answer::Yes => true,
+            Answer::No => false,
+            Answer::AlwaysAllow(s) => {
+                self.rule_from_answer(&ask, &owner, s, RuleEffect::Allow, entry)
+                    .await?;
+                true
+            }
+            Answer::AlwaysDeny(s) => {
+                self.rule_from_answer(&ask, &owner, s, RuleEffect::Deny, entry)
+                    .await?;
+                false
+            }
+        };
+
+        // The decision: a compare-and-set held open while its row is
+        // written, so it stands only if it is audited, and only one wins.
+        let mut conn = self.pool.conn().await.map_err(db)?;
+        let tx = conn.begin(scope(&owner)?).await.map_err(db)?;
+        let moved = if yes {
+            asks::start(&tx.rows(), &ask.id, now).await
+        } else {
+            asks::close(
+                &tx.rows(),
+                &ask.id,
+                "denied",
+                Some("denied by the person"),
+                now,
+            )
+            .await
+        }
+        .map_err(db)?;
+        if !moved {
+            return Err(stop(
+                409,
+                "this ask was already answered",
+                "answered meanwhile",
+            ));
+        }
+        let mut decision = entry.clone();
+        decision.outcome = if yes {
+            Logged::Approved
+        } else {
+            Logged::Denied
+        };
+        decision.reason = Some(format!(
+            "ask {} {}",
+            ask.id,
+            if yes { "approved" } else { "denied" }
+        ));
+        if self.audit.write(&decision).await.is_err() {
+            // Rolled back: the ask stays pending.
+            return Err(Stop::Recorded(refused(
+                503,
+                "the audit log is unavailable; nothing was decided",
+            )));
+        }
+        tx.commit().await.map_err(db)?;
+        drop(conn);
+        if !yes {
+            self.decided.notify_waiters();
+            return Ok(Answered::Denied);
+        }
+
+        // The stored call runs now, as the agent that asked.
+        let (kind, result) = self.run_stored(&ask).await;
+        let hold_until = self.now() + self.settings.outcome_hold_secs;
+        let finish_id = ask.id.clone();
+        let _ = self
+            .in_tx(&owner, |rows| {
+                Box::pin(async move {
+                    asks::finish(&rows, &finish_id, kind, result.as_ref(), hold_until).await
+                })
+            })
+            .await;
+        self.decided.notify_waiters();
+        Ok(Answered::Ran(kind))
+    }
+
+    /// Runs an approved ask's stored call through the same checks as a
+    /// direct call, as the agent that asked, under the ask's id. Its
+    /// outcome's kind, and the result if it was done.
+    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>) {
+        let actor = Actor::Agent {
+            agent: AgentId(ask.agent.clone()),
+            run: RunId(ask.run),
+        };
+        let args = ask.args.clone().unwrap_or(Value::Null);
+        let mut entry = Entry::new(who_of(&actor), Logged::Refused);
+        entry.run = Some(ask.run);
+        entry.owner = Some(ask.owner.clone());
+        entry.feature = Some(ask.feature.clone());
+        entry.action = Some(ask.action.clone());
+        entry.args = summarize(&args);
+        entry.call = Some(ask.id.clone());
+        let checked = async {
+            let d = self.derive(&actor)?;
+            // The agent's owner now must be the ask's: an ask never runs
+            // under another owner.
+            if d.owner.0 != ask.owner {
+                return Err(stop_same(403, "the agent's owner changed"));
+            }
+            let (f, a) = self.find(&actor, &d, &ask.feature, &ask.action)?;
+            if !matches!(a.does, Does::Change(_)) {
+                return Err(stop_same(404, "no such action"));
+            }
+            check_args(a, &args)?;
+            Ok((d.owner, f, a))
+        }
+        .await;
+        let (owner, f, a) = match checked {
+            Ok(c) => c,
+            Err(Stop::Audit { reason, .. }) => {
+                entry.reason = Some(format!("approved {}, not run: {reason}", ask.id));
+                let _ = self.audit.write(&entry).await;
+                return ("refused", None);
+            }
+            Err(Stop::Recorded(_)) => return ("refused", None),
+        };
+        let note = Some(format!("approved {}", ask.id));
+        match self
+            .run(
+                &actor,
+                &owner,
+                f,
+                a,
+                args,
+                Some(ask.id.clone()),
+                note,
+                &mut entry,
+            )
+            .await
+        {
+            Ok(o) => ("done", Some(o.result)),
+            // It acted but couldn't be recorded: never reported as done.
+            Err(_) if entry.outcome == Logged::Allowed => ("unknown", None),
+            Err(_) if entry.outcome == Logged::Failed => ("failed", None),
+            Err(_) => ("refused", None),
+        }
+    }
+
+    /// Saves the standing rule a person chose while answering, audited
+    /// with its id and no scope value; nothing is decided if it can't be.
+    async fn rule_from_answer(
+        &self,
+        ask: &Ask,
+        owner: &Owner,
+        s: Standing,
+        effect: RuleEffect,
+        entry: &Entry,
+    ) -> Result<(), Stop> {
+        let Some(change) = self.change_of(&ask.feature, &ask.action) else {
+            return Err(stop_same(400, "this action offers no standing rule"));
+        };
+        if !change.standing {
+            return Err(stop_same(400, "this action offers no standing rule"));
+        }
+        let call = policy::scope_of(change.scope, ask.args.as_ref().unwrap_or(&Value::Null));
+        let chosen = policy::chosen_from_answer(change.scope, &call, &s.scope)
+            .map_err(|why| stop_same(400, why))?;
+        let action = format!("{}.{}", ask.feature, ask.action);
+        let new = NewRule {
+            agent: s.this_agent_only.then_some(ask.agent.as_str()),
+            action: &action,
+            scope: &chosen,
+            effect,
+            expires_at: s.expires_at,
+            made_by: MadeBy::Person,
+        };
+        self.save_rule(owner, &new, entry.clone()).await.map(|_| ())
+    }
+
+    fn change_of(&self, feature: &str, action: &str) -> Option<&'static Change> {
+        let f = self.registry.iter().find(|f| f.id == feature)?;
+        let a = f.actions.iter().find(|a| a.id == action)?;
+        match &a.does {
+            Does::Change(c) => Some(c),
+            Does::Read => None,
+        }
+    }
+
+    /// Inserts a rule and writes its audit row, the row first to stand:
+    /// if the row can't be written, the rule is rolled back.
+    async fn save_rule(
+        &self,
+        owner: &Owner,
+        new: &NewRule<'_>,
+        mut row: Entry,
+    ) -> Result<Rule, Stop> {
+        let now = self.now();
+        let mut conn = self.pool.conn().await.map_err(db)?;
+        let tx = conn.begin(scope(owner)?).await.map_err(db)?;
+        let rule = policy::insert(&tx.rows(), owner.as_str(), new, now)
+            .await
+            .map_err(|_| {
+                stop(
+                    503,
+                    "standing rules unavailable; nothing was decided",
+                    "rules unavailable",
+                )
+            })?;
+        row.outcome = Logged::Allowed;
+        row.args = rule.summary();
+        row.reason = Some(format!(
+            "rule {} (v{}) made: {}",
+            rule.id,
+            rule.version,
+            rule.effect.as_str()
+        ));
+        if self.audit.write(&row).await.is_err() {
+            return Err(Stop::Recorded(refused(
+                503,
+                "the audit log is unavailable; nothing was saved",
+            )));
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(rule)
+    }
+
+    // -- Standing rules, by the person or the operator --------------------------
+
+    /// A standing rule, made by the operator (or a person) for the owner
+    /// the actor is for. Every value is checked; an agent can't make one.
+    pub async fn make_rule(&self, who: &Authorised, req: RuleRequest) -> Result<Rule, Refused> {
+        let mut entry = Entry::new(who_of(&who.0), Logged::Refused);
+        entry.feature = Some("rules".into());
+        entry.action = Some("make".into());
+        let r = async {
+            let (owner, made_by) = self.rule_maker(&who.0)?;
+            entry.owner = Some(owner.0.clone());
+            let (feature, action) = req
+                .action
+                .split_once('.')
+                .ok_or_else(|| stop_same(400, "no such action"))?;
+            let change = self
+                .change_of(feature, action)
+                .ok_or_else(|| stop_same(400, "no such change"))?;
+            if !change.standing {
+                return Err(stop_same(400, "this action offers no standing rule"));
+            }
+            let effect = RuleEffect::parse(&req.effect)
+                .ok_or_else(|| stop_same(400, "the effect is allow or deny"))?;
+            let scope = policy::chosen_by_operator(change.scope, &req.scope)
+                .map_err(|why| stop_same(400, why))?;
+            if let Some(a) = &req.agent
+                && self.directory.agent(a).is_none_or(|a| a.owner != owner.0)
+            {
+                return Err(stop_same(400, "that agent is not this person's"));
+            }
+            let action = format!("{feature}.{action}");
+            let new = NewRule {
+                agent: req.agent.as_deref(),
+                action: &action,
+                scope: &scope,
+                effect,
+                expires_at: req.expires_at,
+                made_by,
+            };
+            self.save_rule(&owner, &new, entry.clone()).await
+        }
+        .await;
+        self.finish(r, entry).await
+    }
+
+    /// Revokes one of the owner's rules: a timestamp, never a change of
+    /// what the rule says. `false` when the owner has no such rule.
+    pub async fn revoke_rule(&self, who: &Authorised, id: &str) -> Result<bool, Refused> {
+        let mut entry = Entry::new(who_of(&who.0), Logged::Refused);
+        entry.feature = Some("rules".into());
+        entry.action = Some("revoke".into());
+        entry.args = summarize(&json!({ "id": id }));
+        let r = async {
+            let (owner, _) = self.rule_maker(&who.0)?;
+            entry.owner = Some(owner.0.clone());
+            let now = self.now();
+            let mut conn = self.pool.conn().await.map_err(db)?;
+            let tx = conn.begin(scope(&owner)?).await.map_err(db)?;
+            let found = policy::revoke(&tx.rows(), id, now).await.map_err(db)?;
+            let mut row = entry.clone();
+            row.outcome = Logged::Allowed;
+            row.reason = Some(
+                if found {
+                    "rule revoked"
+                } else {
+                    "no such rule"
+                }
+                .into(),
+            );
+            if self.audit.write(&row).await.is_err() {
+                return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+            }
+            tx.commit().await.map_err(db)?;
+            Ok(found)
+        }
+        .await;
+        self.finish(r, entry).await
+    }
+
+    /// The owner's rules, newest first; only active ones unless `all`.
+    pub async fn rules(&self, who: &Authorised, all: bool) -> Result<Vec<Rule>, Refused> {
+        let mut entry = Entry::new(who_of(&who.0), Logged::Refused);
+        entry.feature = Some("rules".into());
+        entry.action = Some("list".into());
+        let r = async {
+            let (owner, _) = self.rule_maker(&who.0)?;
+            entry.owner = Some(owner.0.clone());
+            let now = self.now();
+            let mut conn = self.pool.conn().await.map_err(db)?;
+            let tx = conn.begin(scope(&owner)?).await.map_err(db)?;
+            let rules = policy::list(&tx.rows(), all, now).await.map_err(db)?;
+            let mut row = entry.clone();
+            row.outcome = Logged::Allowed;
+            if self.audit.write(&row).await.is_err() {
+                return Err(Stop::Recorded(refused(503, AUDIT_DOWN)));
+            }
+            Ok(rules)
+        }
+        .await;
+        self.finish(r, entry).await
+    }
+
+    /// Who may handle standing rules: the person, or the operator. Never
+    /// an agent, never the core.
+    fn rule_maker(&self, actor: &Actor) -> Result<(Owner, MadeBy), Stop> {
+        let made_by = match actor {
+            Actor::Person { .. } => MadeBy::Person,
+            Actor::Operator { .. } => MadeBy::Operator,
+            Actor::Agent { .. } | Actor::Core { .. } => {
+                return Err(stop_same(403, "standing rules are the person's"));
+            }
+        };
+        let d = self.derive(actor)?;
+        Ok((d.owner, made_by))
+    }
+
+    // -- Housekeeping -------------------------------------------------------
+
+    /// Expires asks past their time and erases outcomes nobody collected.
+    pub async fn sweep(&self) -> Result<(), data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        asks::sweep(&tx.rows(), self.now()).await?;
+        tx.commit().await?;
+        self.decided.notify_waiters();
+        Ok(())
+    }
+
+    /// At start: an approved call cut off by a restart is recorded as done
+    /// with an unknown outcome, and never started again.
+    pub async fn recover(&self) -> Result<u64, data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        let n = asks::recover(&tx.rows(), self.now()).await?;
+        tx.commit().await?;
+        Ok(n)
+    }
+}
+
+/// A handler's failure, as the audit and the caller see it.
+struct Failure {
+    logged: Logged,
+    reason: String,
+    refused: Refused,
+}
+
+/// Step 3's check of the arguments.
+fn check_args(a: &Action, args: &Value) -> Result<(), Stop> {
+    let schema = a
+        .input
+        .parse()
+        .map_err(|_| stop_same(500, "the action's input does not parse"))?;
+    input::validate(&schema, args).map_err(|p| stop(400, p.to_string(), p.what))
+}
