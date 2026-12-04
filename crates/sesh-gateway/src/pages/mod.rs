@@ -2392,7 +2392,6 @@ mod tests {
     /// their `/state` isn't yet drawn with hostile text here. Each task
     /// removes its rows.
     const NOT_YET_ON_THE_MODEL: &[(&str, &str)] = &[
-        ("/google-card/", "T031"),
         ("/note/", "T032"),
         ("/credential-card/", "T033"),
         ("/task-login/", "T033"),
@@ -2437,6 +2436,13 @@ mod tests {
                 // that isn't is still drawn as outside text.
                 gw.logins.saved("ana", text, "person", 1).await.unwrap();
                 let (path, secret) = at(&logins_card(gw, "ana").await.unwrap());
+                state_of(url, &path, json!({"secret": secret})).await
+            }
+            "/google-card/" => {
+                // Nothing on it is from outside: every word is the
+                // gateway's, in each of its states.
+                let _ = text;
+                let (path, secret) = at(&google_card(gw, "ana"));
                 state_of(url, &path, json!({"secret": secret})).await
             }
             _ => panic!(

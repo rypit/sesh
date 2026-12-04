@@ -37,7 +37,26 @@ impl Fixture {
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(logins());
+    all.extend(google());
     all
+}
+
+/// The Google card: the install not set up, and waiting on Google's page.
+fn google() -> Vec<Fixture> {
+    use crate::pages::credential_card::{GoogleShown, google_card_of};
+    [
+        ("not-set-up", GoogleShown::NotSetUp),
+        ("started", GoogleShown::Started),
+    ]
+    .into_iter()
+    .map(|(state, shown)| Fixture {
+        connector: "google",
+        card: "google-card",
+        state: Some(state),
+        kind: CardKind::Google,
+        content: google_card_of(shown),
+    })
+    .collect()
 }
 
 /// "Your logins": two sites and Google, and none at all.

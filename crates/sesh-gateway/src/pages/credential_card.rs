@@ -6,6 +6,8 @@
 //! Every word on a card is the gateway's, except the site's host name.
 //! No agent reaches any of it.
 
+use super::card::words::{Line, Time, TimeStyle, Words};
+use super::card::{Action, Block, Card, CardKind, Style, Target};
 use super::*;
 use crate::approvals::Form;
 
@@ -412,29 +414,95 @@ pub(super) async fn credential_card_decline(
 
 /// `GET /google-card/{id}`: the card that connects Google.
 pub(super) async fn google_card_page(Path(_id): Path<String>) -> Response {
-    shell("Google needed", GOOGLE_JS)
+    super::card::page(CardKind::Google, "Google needed")
 }
 
-/// The card asks again while it waits, so it shows "connected" once the
-/// person has finished on Google's page in the other tab.
-const GOOGLE_JS: &str = r#"let last = "";
-async function load() {
-  const [s, t] = await post(location.pathname + "/state", {secret: location.hash.slice(1)});
-  if (t.html !== last) {
-    last = t.html;
-    document.getElementById("body").innerHTML = t.html || "";
-    say(t.html ? "" : (t.message || ("Error " + s)));
-    const no = document.getElementById("no");
-    if (no) no.addEventListener("click", async () => {
-      no.disabled = true;
-      await post(location.pathname + "/decline", {secret: location.hash.slice(1)});
-      load();
-    });
-    tell();
-  }
-  if (t.state === "open" || t.state === "started") setTimeout(load, 4000);
+/// Where connecting Google stands, as the Google card shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GoogleShown {
+    Expired,
+    Declined,
+    Connected,
+    /// The install's Google client isn't stored: the operator's to add.
+    NotSetUp,
+    /// The consent link was opened, in another tab.
+    Started,
+    /// Not yet opened; it lasts until `until` (Unix seconds).
+    Open {
+        until: u64,
+    },
 }
-load();"#;
+
+impl GoogleShown {
+    fn state(self) -> &'static str {
+        match self {
+            GoogleShown::Expired => "expired",
+            GoogleShown::Declined => "declined",
+            GoogleShown::Connected => "connected",
+            GoogleShown::NotSetUp => "not_set_up",
+            GoogleShown::Started => "started",
+            GoogleShown::Open { .. } => "open",
+        }
+    }
+}
+
+/// The Google card in the gateway's words (specs/035 Phase 7). It asks
+/// again every few seconds while it waits, so it shows "connected" once
+/// the person has finished on Google's page in the other tab. It types
+/// nothing and opens nothing: the link is in the reply.
+pub(crate) fn google_card_of(shown: GoogleShown) -> Card {
+    let card = |label: &'static str, heading: &'static str, note: &'static str| {
+        Card::new(label)
+            .with(Block::Heading(Line::from(heading)))
+            .with(Block::Note(Line::from(note)))
+    };
+    match shown {
+        GoogleShown::Expired => card("Google needed", "This card expired", GONE),
+        GoogleShown::Declined => card(
+            "Google not connected",
+            "Google isn't connected",
+            "Your agent carries on without it. Ask it again if you change your mind.",
+        ),
+        GoogleShown::Connected => card(
+            "Google connected",
+            "Your Google account is connected",
+            "Ask again and your agent can use it.",
+        ),
+        GoogleShown::NotSetUp => card(
+            "Not set up",
+            "Google isn't set up on this sesh yet",
+            "It needs a key that the whole install shares. Ask whoever runs sesh to add it:",
+        )
+        .with(Block::Code(Words::new(
+            "sesh credential request google CLIENT_ID",
+        ))),
+        GoogleShown::Started => card(
+            "Google needed",
+            "Finish on Google's page",
+            "It opened in another tab. If you closed it, ask your agent again and a new card appears.",
+        )
+        .poll(4),
+        GoogleShown::Open { until } => card(
+            "Google needed",
+            "Connect your Google account?",
+            "Your agent asked for your mail, calendar, contacts or documents. Use the Connect Google link \
+in this reply: Google asks you what sesh may do, on its own page in a new tab. Your agent never sees your Google password.",
+        )
+        .with(Block::Buttons {
+            actions: vec![Action {
+                verb: "decline",
+                label: Words::new("Not now"),
+                style: Style::Alt,
+                target: Target::Post {
+                    path: "decline",
+                    collect: &[],
+                },
+            }],
+            expires: Some(Time::new(until as i64, TimeStyle::Relative)),
+        })
+        .poll(4),
+    }
+}
 
 /// `POST /google-card/{id}/state`: what the card shows now. Every word
 /// is the gateway's.
@@ -444,59 +512,32 @@ pub(super) async fn google_card_state(
     Json(b): Json<Value>,
 ) -> Response {
     let secret = b["secret"].as_str().unwrap_or("");
-    let Some(link) = gw.google.consent(&id, secret) else {
-        return Json(json!({"state": "expired", "html":
-            format!("<p class=who>Google needed</p><h1>This card expired</h1><p class=note>{GONE}</p>")}))
-        .into_response();
+    let shown = match gw.google.consent(&id, secret) {
+        None => GoogleShown::Expired,
+        Some(link) if link.end == Some(crate::google::LinkEnd::Declined) => GoogleShown::Declined,
+        Some(link) => {
+            let connected = matches!(
+                gw.google.status(&gw.secrets, &link.owner).await.as_deref(),
+                Ok("connected")
+            );
+            if connected {
+                GoogleShown::Connected
+            } else if !gw.google.set_up(&gw.secrets).await {
+                GoogleShown::NotSetUp
+            } else if link.used {
+                GoogleShown::Started
+            } else {
+                GoogleShown::Open {
+                    until: approvals::now() + link.left.max(1),
+                }
+            }
+        }
     };
-    let (used, left) = (link.used, link.left);
-    if link.end == Some(crate::google::LinkEnd::Declined) {
-        return Json(json!({"state": "declined", "kind": "google", "html":
-            "<p class=who>Google not connected</p><h1>Google isn't connected</h1>\
-<p class=note>Your agent carries on without it. Ask it again if you change your mind.</p>"}))
-        .into_response();
+    let html = super::card::render::card(&google_card_of(shown));
+    if shown == GoogleShown::Expired {
+        return Json(json!({"state": shown.state(), "html": html})).into_response();
     }
-    let connected = matches!(
-        gw.google.status(&gw.secrets, &link.owner).await.as_deref(),
-        Ok("connected")
-    );
-    let (state, html) = if connected {
-        (
-            "connected",
-            "<p class=who>Google connected</p><h1>Your Google account is connected</h1>\
-<p class=note>Ask again and your agent can use it.</p>"
-                .to_string(),
-        )
-    } else if !gw.google.set_up(&gw.secrets).await {
-        (
-            "not_set_up",
-            "<p class=who>Not set up</p><h1>Google isn't set up on this sesh yet</h1>\
-<p class=note>It needs a key that the whole install shares. Ask whoever runs sesh to add it:</p>\
-<code>sesh credential request google CLIENT_ID</code>"
-                .to_string(),
-        )
-    } else if used {
-        (
-            "started",
-            "<p class=who>Google needed</p><h1>Finish on Google's page</h1>\
-<p class=note>It opened in another tab. If you closed it, ask your agent again and a new card appears.</p>"
-                .to_string(),
-        )
-    } else {
-        let mins = left.div_ceil(60).max(1);
-        (
-            "open",
-            format!(
-                "<p class=who>Google needed</p><h1>Connect your Google account?</h1>\
-<p class=note>Your agent asked for your mail, calendar, contacts or documents. Use the <b>Connect Google</b> link \
-in this reply: Google asks you what sesh may do, on its own page in a new tab. Your agent never sees your Google password.</p>\
-<div class=row><button id=no class=alt>Not now</button>\
-<span class=exp>Expires in {mins} minute{}</span></div>",
-                if mins == 1 { "" } else { "s" }
-            ),
-        )
-    };
-    Json(json!({"state": state, "kind": "google", "html": html})).into_response()
+    Json(json!({"state": shown.state(), "kind": "google", "html": html})).into_response()
 }
 
 /// `POST /credential-card/{id}/forget`: on the card of a login the
@@ -887,6 +928,26 @@ mod tests {
                 && !words.contains("cid"),
             "{words}"
         );
+        // specs/035: on the card model. The card script declines by the
+        // button's verb, asks again every four seconds while it waits,
+        // and shows the expiry in the person's words.
+        assert!(
+            words.contains(
+                "<button type=button data-act=decline data-path=decline class=alt>Not now</button>"
+            ) && words.starts_with("<div id=card data-poll=4><p class=who>Google needed</p>")
+                && words.contains("data-style=relative"),
+            "{words}"
+        );
+        let html = |s| super::super::card::render::card(&google_card_of(s));
+        for done in [
+            GoogleShown::Expired,
+            GoogleShown::Declined,
+            GoogleShown::Connected,
+            GoogleShown::NotSetUp,
+        ] {
+            assert!(!html(done).contains("data-poll"), "{done:?}");
+        }
+        assert!(html(GoogleShown::Started).contains("data-poll=4"));
     }
 
     #[tokio::test]
