@@ -2018,6 +2018,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_operators_stylesheet_is_mounted_read_only_and_never_overwritten() {
+        // specs/035 FR-011, FR-012, FR-014.
+        let dir = ready("theme");
+        let path = dir.join(sesh_core::THEME_FILE);
+        // An install from before specs/035 gets the default from `sesh up`
+        // (Compose would otherwise mount a directory in its place)...
+        std::fs::remove_file(&path).unwrap();
+        let config = Config::load(&dir).unwrap();
+        write_compose_files(&dir, &config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            crate::init::DEFAULT_THEME
+        );
+        // ...and an operator's file is left as it is.
+        std::fs::write(&path, ":root{--app-fg:#eee}").unwrap();
+        write_compose_files(&dir, &config).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            ":root{--app-fg:#eee}"
+        );
+        let source = "${SESH_DATA_DIR:?}/custom.css:";
+        let webui = block(COMPOSE_YAML, "open-webui");
+        assert!(
+            webui.contains(&format!("- {source}/app/build/static/custom.css:ro\n")),
+            "{webui}"
+        );
+        let gw = block(COMPOSE_YAML, "gateway");
+        assert!(
+            gw.contains(&format!("- {source}{}:ro\n", sesh_core::THEME_MOUNT)),
+            "{gw}"
+        );
+        assert!(
+            gw.contains(&format!("SESH_THEME_FILE: {}\n", sesh_core::THEME_MOUNT)),
+            "{gw}"
+        );
+        // Mounted nowhere else, and never writable.
+        assert_eq!(COMPOSE_YAML.matches(source).count(), 2);
+        for y in [COMPOSE_STUB_YAML, COMPOSE_RELAX_YAML] {
+            assert!(!y.contains("custom.css"), "{y}");
+        }
+    }
+
     /// A fake whose gateway database answers `version` (None: none yet).
     fn schema_fake(gateway_db: bool, version: Option<u32>) -> FakeCompose {
         let f = fake();
