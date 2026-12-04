@@ -170,6 +170,11 @@ impl FakeStore {
         v
     }
 
+    /// Forgets every value.
+    pub fn clear(&self) {
+        self.values.lock().unwrap().clear();
+    }
+
     /// Sets a value, as the operator would.
     pub fn set(&self, key: &str, value: &str) {
         self.values

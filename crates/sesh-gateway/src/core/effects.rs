@@ -185,6 +185,13 @@ pub enum Notification {
         agent: Option<AgentId>,
         words: Words,
     },
+    /// A feature's note was posted in this chat (`Cx::tell`): who it is
+    /// about, and where; never what it says.
+    Noted {
+        owner: Owner,
+        agent: AgentId,
+        chat: String,
+    },
 }
 
 impl Notification {
@@ -193,7 +200,8 @@ impl Notification {
         match self {
             Notification::Ask { owner, .. }
             | Notification::Posted { owner, .. }
-            | Notification::Said { owner, .. } => owner,
+            | Notification::Said { owner, .. }
+            | Notification::Noted { owner, .. } => owner,
         }
     }
 }
@@ -299,7 +307,7 @@ use crate::core::cards::model::words::Slot;
 
 /// A card's delivery key: its id, and `/<about>` when it is about one
 /// thing (an id, or nothing).
-fn card_key(c: &super::cx::CardRef) -> String {
+pub(in crate::core) fn card_key(c: &super::cx::CardRef) -> String {
     let about = c
         .about
         .as_deref()

@@ -1476,3 +1476,93 @@ async fn old_ended_runs_are_pruned_with_their_records_but_never_one_waiting_to_p
         "the pruned runs' records went with them"
     );
 }
+
+#[tokio::test]
+async fn a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided() {
+    // L-RUN-030 (a site login, the core's half), L-RUN-032 (a login
+    // provided starts the follow-up; declined, nothing), L-CRD-038 (the
+    // login card on a posted result)
+    let s = s().await;
+    let w = &s.w;
+    due(w, "ana", "g1", "a1", "goal", "Log in and look.", None, true).await;
+    let out = results();
+    s.rt.then(
+        "a1",
+        script(
+            &w.kernel,
+            "a1",
+            vec![("login_at", json!({"site": "bank.example"}))],
+            "waiting for the login",
+            &out,
+        ),
+    );
+    s.sched.tick().await;
+    let first = runs(w).await[0].0;
+    assert_eq!(runs(w).await[0].3.as_deref(), Some("waiting"));
+    assert_eq!(due_state(w, "g1").await.0, "waiting");
+    let on: String =
+        w.db.admin_rows(&format!("SELECT waiting_on FROM runs WHERE id = {first}"))
+            .await[0]
+            .get("waiting_on");
+    assert_eq!(on, "login:probe/bank.example");
+    // The login card rides on the posted result; nothing runs meanwhile.
+    let posts = s.chats.posts();
+    let login = posts[0]
+        .0
+        .effects
+        .iter()
+        .find(|d| d.kind == DeliveryKind::Login)
+        .cloned()
+        .expect("the login card");
+    assert_eq!(s.sched.tick().await.started, 0);
+    // Provided: the follow-up starts, once.
+    let card = w.delivered("ana", "a1", &login).await.unwrap();
+    w.press(
+        &card,
+        "save",
+        json!({"username": "ana", "password": "hunter2"}),
+    )
+    .await
+    .unwrap();
+    s.rt.reply("a1", "Logged in.");
+    assert_eq!(s.sched.tick().await.started, 1);
+    let r = runs(w).await;
+    assert_eq!(r[1].1, "answer");
+    assert_eq!(r[1].5, Some(first));
+    assert_eq!(s.rt.seen()[1].request, "Log in and look.");
+    assert_eq!(s.sched.tick().await.started, 0);
+    // Declined: nothing follows, and the run waits on nothing any more.
+    w.db.admin("UPDATE probe_due SET state = 'due'").await;
+    w.store.clear();
+    s.rt.then(
+        "a1",
+        script(
+            &w.kernel,
+            "a1",
+            vec![("login_at", json!({"site": "bank.example"}))],
+            "",
+            &out,
+        ),
+    );
+    s.sched.tick().await;
+    let waiting = runs(w).await.last().unwrap().0;
+    let login = s
+        .chats
+        .posts()
+        .last()
+        .unwrap()
+        .0
+        .effects
+        .iter()
+        .find(|d| d.kind == DeliveryKind::Login)
+        .cloned()
+        .unwrap();
+    let card = w.delivered("ana", "a1", &login).await.unwrap();
+    w.press(&card, "decline", json!({})).await.unwrap();
+    assert_eq!(s.sched.tick().await.started, 0);
+    let on: String =
+        w.db.admin_rows(&format!("SELECT waiting_on FROM runs WHERE id = {waiting}"))
+            .await[0]
+            .get("waiting_on");
+    assert_eq!(on, "declined");
+}

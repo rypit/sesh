@@ -155,7 +155,6 @@ pub fn run_with(
     checks.push(credentials_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
-    checks.extend(schedules_checks(secrets, http));
     checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
     checks.push(versions_check(secrets, http));
@@ -924,61 +923,6 @@ mod tests {
         fresh["waiting_to_post"] = json!(1);
         fresh["oldest_waiting_secs"] = json!(30);
         assert_eq!(tasks_check(&s, &reply(fresh)).status, Status::Pass);
-    }
-
-    #[test]
-    fn schedules_and_chat_keys_are_reported_by_what_the_gateway_says() {
-        // specs/022 contracts/pages-and-cli.md, `sesh doctor`.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/schedules/status"));
-                (200, body.clone())
-            })
-        };
-        let ok = json!({"live": 2, "paused": [], "waiting_to_post": 0, "oldest_waiting_secs": null,
-            "chat_keys": [{"owner": "ana", "state": "ok"}], "time_zone": "Europe/Oslo"});
-        let c = schedules_checks(&s, &reply(ok.clone()));
-        assert_eq!((c[0].id, c[0].status), ("schedules", Status::Pass));
-        assert_eq!((c[1].id, c[1].status), ("webui-chat-keys", Status::Pass));
-        // Nothing set up yet: both pass.
-        let c = schedules_checks(&s, &reply(json!({})));
-        assert!(c.iter().all(|c| c.status == Status::Pass), "{c:?}");
-        // Paused because it can't run, results stuck, no time zone.
-        let mut stuck = ok.clone();
-        stuck["paused"] = json!([{"owner": "ana", "id": "s1", "why": "failures"}]);
-        stuck["waiting_to_post"] = json!(3);
-        stuck["oldest_waiting_secs"] = json!(7200);
-        stuck["time_zone"] = Value::Null;
-        let c = schedules_checks(&s, &reply(stuck));
-        assert_eq!(c[0].status, Status::Warn);
-        for want in [
-            "s1 of ana (failures)",
-            "3 results have waited over an hour",
-            "times of day are in UTC",
-        ] {
-            assert!(c[0].detail.contains(want), "{}", c[0].detail);
-        }
-        // A result that only just arrived isn't stuck.
-        let mut fresh = ok.clone();
-        fresh["waiting_to_post"] = json!(1);
-        fresh["oldest_waiting_secs"] = json!(30);
-        assert_eq!(schedules_checks(&s, &reply(fresh))[0].status, Status::Pass);
-        // A refused key fails: that person's results can't be posted.
-        let mut refused = ok.clone();
-        refused["chat_keys"] =
-            json!([{"owner": "ana", "state": "refused"}, {"owner": "ben", "state": "ok"}]);
-        let c = schedules_checks(&s, &reply(refused));
-        assert_eq!(c[1].status, Status::Fail);
-        assert!(c[1].detail.contains("ana (refused)") && !c[1].detail.contains("ben"));
-        assert!(c[1].fix.as_deref().unwrap().contains("sesh up"));
-        let mut down = ok;
-        down["chat_keys"] = json!([{"owner": "ana", "state": "unavailable"}]);
-        assert_eq!(schedules_checks(&s, &reply(down))[1].status, Status::Warn);
-        // No admin token yet: one warning, as for the other gateway checks.
-        let c = schedules_checks(&Secrets::default(), &reply(json!({})));
-        assert_eq!((c.len(), c[0].status), (1, Status::Warn));
     }
 
     #[test]

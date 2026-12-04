@@ -644,9 +644,10 @@ impl Kernel {
         entry.feature = Some(f.id.into());
         entry.action = Some(a.id.into());
         if let Some(run) = run {
+            // A change to sesh's own record of the run is entered as a read.
             let (change, confirms) = match &a.does {
-                Does::Change(c) => (true, c.confirms),
-                Does::Read => (false, false),
+                Does::Change(c) if c.counts => (true, c.confirms),
+                Does::Change(_) | Does::Read => (false, false),
             };
             *rec = Some(Rec {
                 run,
@@ -663,7 +664,10 @@ impl Kernel {
         if let Some(r) = rec.as_mut() {
             // A change offered in a chat's run only is refused in any
             // other; a read never is (d20).
-            if r.change && a.surfaces.tool == Some(ToolIn::ChatRun) && !r.run.is_chat() {
+            if matches!(a.does, Does::Change(_))
+                && a.surfaces.tool == Some(ToolIn::ChatRun)
+                && !r.run.is_chat()
+            {
                 return Err(stop(
                     403,
                     format!("{}.{} works only in a chat with your owner", f.id, a.id),
@@ -703,8 +707,19 @@ impl Kernel {
                 Pass::Answer(o) => return Ok(o),
             }
         }
-        self.run(actor, &d.owner, f, a, args, None, note, entry, rec.as_mut())
-            .await
+        self.run(
+            actor,
+            &d.owner,
+            f,
+            a,
+            args,
+            None,
+            note,
+            entry,
+            rec.as_mut(),
+            None,
+        )
+        .await
     }
 
     /// The run an agent's call is in: the agent's own, of its owner, and
@@ -741,7 +756,7 @@ impl Kernel {
         let Does::Change(change) = &a.does else {
             return Ok(None);
         };
-        if change.repeat_safe || rec.run.source_kind != SourceKind::Goal {
+        if change.repeat_safe || !change.counts || rec.run.source_kind != SourceKind::Goal {
             return Ok(None);
         }
         let (goal, digest, run) = (
@@ -1009,6 +1024,7 @@ impl Kernel {
             result: None,
             hold_until: None,
             delivered_at: None,
+            chosen: None,
         };
         self.in_tx(owner, |rows| {
             Box::pin(async move { asks::insert(&rows, &ask).await })
@@ -1209,6 +1225,7 @@ impl Kernel {
         note: Option<String>,
         entry: &mut Entry,
         rec: Option<&mut Rec>,
+        chosen: Option<super::cx::Chosen>,
     ) -> Result<Outcome, Stop> {
         let name = format!("{}.{}", f.id, a.id);
         let change = matches!(a.does, Does::Change(_));
@@ -1226,7 +1243,7 @@ impl Kernel {
             }
             entry.call = Some(id);
         }
-        let ran = self.handler(actor, owner, f, a, args, rec).await;
+        let ran = self.handler(actor, owner, f, a, args, rec, chosen).await;
         let with_note = |why: String| match &note {
             Some(n) => format!("{n}; {why}"),
             None => why,
@@ -1271,6 +1288,7 @@ impl Kernel {
     /// returns its outcome, rolled back if it refuses. An agent's call in
     /// a run has its entry written in the same transaction when it went
     /// through, and in one of its own when it didn't.
+    #[allow(clippy::too_many_arguments)]
     async fn handler(
         &self,
         actor: &Actor,
@@ -1279,6 +1297,7 @@ impl Kernel {
         a: &'static Action,
         args: Value,
         rec: Option<&mut Rec>,
+        chosen: Option<super::cx::Chosen>,
     ) -> Result<Outcome, Failure> {
         let down = || Failure {
             logged: Logged::Failed,
@@ -1295,6 +1314,7 @@ impl Kernel {
             if let Some(rec) = &rec {
                 cx = cx.in_run(&rec.run);
             }
+            cx.chosen = chosen;
             (a.run.handler)(&mut cx, args).await
         };
         let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
@@ -1405,18 +1425,22 @@ impl Kernel {
         secret: &str,
         answer: Answer,
     ) -> Result<Answered, Refused> {
-        self.answer_with(id, Proof::Secret(secret), answer).await
+        self.answer_with(id, Proof::Secret(secret), answer, &Value::Null)
+            .await
     }
 
-    /// The person answers ask `id` on its card: the grant the core checked
-    /// is bound to that ask and its owner.
-    pub(in crate::core) async fn answer_on_card(
+    /// As [`Kernel::answer`], with what the person chose on the ask's
+    /// card (`Prompt::choices`), as the card sent it: each value is
+    /// checked against the prompt; one left out or not offered takes its
+    /// default.
+    pub(in crate::core) async fn answer_choosing(
         &self,
         id: &str,
-        owner: &Owner,
+        proof: Proof<'_>,
         answer: Answer,
+        sent: &Value,
     ) -> Result<Answered, Refused> {
-        self.answer_with(id, Proof::Card(owner), answer).await
+        self.answer_with(id, proof, answer, sent).await
     }
 
     async fn answer_with(
@@ -1424,10 +1448,11 @@ impl Kernel {
         id: &str,
         proof: Proof<'_>,
         answer: Answer,
+        sent: &Value,
     ) -> Result<Answered, Refused> {
         let mut entry = Entry::new(Who::Person, Logged::Refused);
         entry.call = Some(id.to_string()).filter(|i| i.len() <= 64);
-        let r = self.answer_path(id, proof, answer, &mut entry).await;
+        let r = self.answer_path(id, proof, answer, sent, &mut entry).await;
         self.finish(r, entry).await
     }
 
@@ -1436,6 +1461,7 @@ impl Kernel {
         id: &str,
         proof: Proof<'_>,
         answer: Answer,
+        sent: &Value,
         entry: &mut Entry,
     ) -> Result<Answered, Stop> {
         // Which owner's ask this is: the core's read across owners.
@@ -1502,12 +1528,18 @@ impl Kernel {
             }
         };
 
+        // What the person chose, checked against the prompt.
+        let chosen = if yes {
+            self.chosen_of(&ask, sent).await
+        } else {
+            Value::Null
+        };
         // The decision: a compare-and-set held open while its row is
         // written, so it stands only if it is audited, and only one wins.
         let mut conn = self.pool.conn().await.map_err(db)?;
         let tx = conn.begin(scope(&owner)?).await.map_err(db)?;
         let moved = if yes {
-            asks::start(&tx.rows(), &ask.id, now).await
+            asks::start(&tx.rows(), &ask.id, now, &chosen).await
         } else {
             asks::close(
                 &tx.rows(),
@@ -1552,7 +1584,10 @@ impl Kernel {
             return Ok(Answered::Denied);
         }
 
-        // The stored call runs now, as the agent that asked.
+        // The stored call runs now, as the agent that asked, with what the
+        // person chose.
+        let mut ask = ask;
+        ask.chosen = Some(chosen);
         let (kind, result) = self.run_stored(&ask).await;
         let hold_until = self.now() + self.settings.outcome_hold_secs;
         let finish_id = ask.id.clone();
@@ -1652,6 +1687,7 @@ impl Kernel {
                 note,
                 &mut entry,
                 rec.as_mut(),
+                ask.chosen.clone().map(super::cx::Chosen),
             )
             .await;
         let written = rec.as_ref().is_none_or(|r| r.written);
@@ -1915,7 +1951,7 @@ impl Kernel {
 
 /// What proves the person may answer an ask: its secret (the
 /// notification's link), or a card's grant bound to the ask's owner.
-enum Proof<'p> {
+pub(in crate::core) enum Proof<'p> {
     Secret(&'p str),
     Card(&'p Owner),
 }

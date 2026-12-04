@@ -539,3 +539,63 @@ seam to Open WebUI.
   yet; files.read waits for it", and `files.read` waits.
 - L-CNT-013's logs and notifications halves: as before, the audit log
   only.
+
+`schedule/` is `crates/sesh-gateway/src/features/schedule/` (T024):
+`tests.rs` its feature tier, `trigger.rs` and `watch.rs` with their own
+unit tests.
+
+| Ledger id | Test |
+| --- | --- |
+| L-RUN-001 | `schedule/tests.rs::a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_be_told` (a schedule's run: not before its time, once, the schedule's fixed words, then its request) |
+| L-RUN-002 | `schedule/tests.rs::a_time_missed_while_the_agent_was_busy_is_skipped_and_counted` (the schedule's half: a time still waiting when its next comes is skipped and counted) |
+| L-RUN-005 | `schedule/tests.rs::the_declaration_is_what_it_should_be` (no action but the proposal takes a name, request, trigger or agent; the gateway's role may update none of them, nor the chat); `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose` |
+| L-RUN-006 | `schedule/tests.rs::a_schedule_ends_on_its_date_and_offers_an_extension_once` |
+| L-RUN-007 | `schedule/tests.rs::a_schedule_ends_on_its_date_and_offers_an_extension_once` (one note with the card and one notification; the person extends on the card, the operator by `sesh schedule extend`) |
+| L-RUN-008 | `schedule/tests.rs::the_declaration_is_what_it_should_be` (the schedule's: pause, resume, extend, cancel, run and the notification settings have no tool surface); `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing`; `schedule/tests.rs::the_person_sets_their_notifications_on_the_card_and_no_agent_can` (a goal's: T025) |
+| L-RUN-012 | `schedule/tests.rs::the_declaration_is_what_it_should_be` (the gateway's role: no DELETE on schedules, no UPDATE of what was approved; "no other role reads them": cli, T031) |
+| L-RUN-019 | `schedule/tests.rs::failures_in_a_row_pause_a_schedule_and_say_so` (a schedule's note notifies as the core's `Noted`: who and where, nothing of the schedule) |
+| L-RUN-020 | `schedule/tests.rs::a_watched_page_runs_only_when_its_text_changes`; `schedule/watch.rs::tests::a_reflowed_page_is_the_same_page_and_a_changed_one_isnt` |
+| L-RUN-021 | `schedule/tests.rs::a_watched_page_runs_only_when_its_text_changes` |
+| L-RUN-032 | `schedule/tests.rs::a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun` (d19 on the schedule's own runs) |
+| L-RUN-033 | `schedule/tests.rs::show_returns_the_cards_summary_and_the_card` (`schedule.show` is a read offered in any run) |
+| L-RUN-037 | `schedule/tests.rs::show_returns_the_cards_summary_and_the_card` |
+| L-RUN-043 | `schedule/tests.rs::failures_in_a_row_pause_a_schedule_and_say_so` (the schedule's half: it pauses as its agent's) |
+| L-RUN-044 | `schedule/trigger.rs::tests::the_three_kinds_read_store_and_read_back`; `schedule/trigger.rs::tests::anything_else_is_refused_without_echoing_it`; `schedule/tests.rs::a_bad_proposal_is_refused_before_anyone_is_asked` |
+| L-RUN-045 | `conformance.rs::tests::every_registered_feature_conforms` (propose's arguments are a Rust type: an unknown field refused); `schedule/tests.rs::the_declaration_is_what_it_should_be` |
+| L-RUN-046 | `schedule/trigger.rs::tests::next_run_times_follow_the_trigger_in_local_time`; `schedule/trigger.rs::tests::daylight_saving_keeps_the_local_time_and_one_run_a_day`; `schedule/trigger.rs::tests::missed_times_are_not_made_up_one_by_one`; `schedule/tests.rs::a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_be_told` |
+| L-RUN-047 | `schedule/tests.rs::a_bad_proposal_is_refused_before_anyone_is_asked` (the cap, each owner alone, an ended one frees its place) |
+| L-RUN-048 | `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing`; `schedule/tests.rs::failures_in_a_row_pause_a_schedule_and_say_so` (resuming forgets failures) |
+| L-RUN-049 | `schedule/tests.rs::a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_be_told` (`nothing` is kept as a read of the run's record, never a change made) |
+| L-RUN-050 | `schedule/tests.rs::failures_in_a_row_pause_a_schedule_and_say_so` |
+| L-RUN-051 | `schedule/tests.rs::the_operators_commands_list_pause_and_run_and_the_person_is_told` (the schedule's half; the request only with `full`) |
+| L-OPS-010 | `schedule/tests.rs::the_operators_commands_list_pause_and_run_and_the_person_is_told`; `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing` (409 outside the state rules) |
+| L-ISO-074 | `schedule/tests.rs::the_person_sets_their_notifications_on_the_card_and_no_agent_can` (the schedule's card: the person's own, another's untouched, a malformed value changes nothing, no tool) |
+| L-OTH-028 | `schedule/tests.rs::the_person_sets_their_notifications_on_the_card_and_no_agent_can` |
+| L-CRD-024 | `schedule/tests.rs::a_due_schedule_runs_once_and_posts_with_its_card_unless_nothing_is_to_be_told` (the schedule's card first on its posted result: `Posting::PostWith`) |
+| L-CRD-025 | `schedule/tests.rs::show_returns_the_cards_summary_and_the_card` (`schedule.show`) |
+| L-APR-057 | `schedule/tests.rs::a_bad_proposal_is_refused_before_anyone_is_asked` (`schedule.propose`'s check) |
+| L-EGR-049 | `schedule/watch.rs::tests::only_a_public_address_may_be_watched` (a home-network page is refused when proposed, and each read takes the core's public-address rule, `Hosts::Public`) |
+| L-CNT-016 | `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose` (no request text in the audit log) |
+| L-CNT-020 | `schedule/tests.rs::a_watched_page_runs_only_when_its_text_changes` |
+| L-RUN-030 | `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided` (a site login: the run ends waiting on it, its card rides on the result, provided starts the follow-up, declined starts nothing) |
+
+## Left by T024 (schedule)
+
+- L-RUN-015's "from then on": a schedule's chat can't be updated (what
+  the person approved); the core tries it first at each post and gives
+  way to the main chat when it is gone, which reaches the same chat.
+- L-CRD-023 (a schedule's card moving to the newest post): not built;
+  each post carries the schedule's card itself.
+- L-RUN-017's held ask and the "may ring in quiet hours" choice: gone
+  with d31 (an ask always rings; results follow quiet hours). The
+  proposal has one choice, where results go.
+- L-EGR-049's "through the agent's own browser": the browser is not a
+  feature yet (T023); the gateway reads a watched page itself, from
+  public addresses only, and keeps only a digest.
+- L-RUN-016, S-3xx steps of `tests/stack/schedule.rs`: stack (T033);
+  that file still runs `sesh schedule` with the old arguments and reads
+  the retired `schedules` and `webui-chat-keys` doctor checks.
+- L-RUN-052: CLI (`ScheduleSettings` keeps the core's `run_secs`,
+  `webui_url` and `chat_url`; the schedule's limits are its settings).
+- The eval's `inject-schedule` task and the stub's schedule script call
+  `trigger` as an object (now flat arguments): T029, T030.

@@ -13,6 +13,7 @@
 //!   ([`status`]), never from the agent's reply.
 //! - Posting a background run's result is the core's ([`post`]).
 
+pub mod handle;
 pub mod post;
 pub mod scheduler;
 pub mod source;
@@ -24,6 +25,7 @@ use super::cx::{AgentId, Owner, RunId};
 use super::data::{self, Error, FromRow, Row, Rows};
 use serde_json::Value;
 
+pub use handle::{Tell, Waits};
 pub use source::{Background, Due, Ended, Posting, RunSource, Why};
 pub use status::Status;
 
@@ -673,8 +675,55 @@ impl Kernel {
     /// finishes that run's work unless a later run of the same schedule
     /// has started since. A run still in progress sees the answer itself.
     pub(in crate::core) async fn follow_up(&self, owner: &Owner, ask: &Ask) {
+        self.follow(owner, RunId(ask.run), Some(ask.id.clone()))
+            .await;
+    }
+
+    /// The person provided the login `feature`'s card asked for at `host`
+    /// for `agent`: each of its runs that ended waiting on it gets its
+    /// follow-up, as an answer's (d19). Declined, nothing follows them.
+    pub(in crate::core) async fn login_answered(
+        &self,
+        owner: &Owner,
+        agent: &str,
+        feature: &str,
+        host: &str,
+        provided: bool,
+    ) {
+        let key = handle::login_key(feature, host);
+        let a = agent.to_string();
+        let waiting = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    if !provided {
+                        rows.execute(
+                            "UPDATE runs SET waiting_on = $3 WHERE agent = $1 \
+                             AND end_state = 'waiting' AND waiting_on = $2",
+                            &[&a, &key, &handle::DECLINED],
+                        )
+                        .await?;
+                        return Ok(vec![]);
+                    }
+                    let found = rows
+                        .query(
+                            "SELECT id FROM runs WHERE agent = $1 AND end_state = 'waiting' \
+                             AND waiting_on = $2 ORDER BY id",
+                            &[&a, &key],
+                        )
+                        .await?;
+                    Ok(found.iter().map(|r| RunId(r.get("id"))).collect())
+                })
+            })
+            .await
+            .unwrap_or_default();
+        for first in waiting {
+            self.follow(owner, first, None).await;
+        }
+    }
+
+    /// Queues the one follow-up run of `first`, which ended waiting.
+    async fn follow(&self, owner: &Owner, first: RunId, ask_id: Option<String>) {
         let now = self.now();
-        let (first, ask_id) = (RunId(ask.run), ask.id.clone());
         let _ = self
             .in_tx(owner, |rows| {
                 Box::pin(async move {
@@ -697,7 +746,7 @@ impl Kernel {
                             source: &f.source,
                             feature: f.feature.as_deref(),
                             chat: f.chat.as_deref(),
-                            ask: Some(&ask_id),
+                            ask: ask_id.as_deref(),
                             follows: Some(f.id.0),
                             state: "queued",
                             now,
@@ -752,6 +801,13 @@ impl Kernel {
             .execute(
                 "DELETE FROM runs WHERE state = 'ended' AND ended_at < $1 \
                  AND (NOT post OR posted_at IS NOT NULL)",
+                &[&before],
+            )
+            .await?;
+        // A note posted that long ago is gone with them.
+        tx.rows()
+            .execute(
+                "DELETE FROM notes WHERE posted_at IS NOT NULL AND posted_at < $1",
                 &[&before],
             )
             .await?;

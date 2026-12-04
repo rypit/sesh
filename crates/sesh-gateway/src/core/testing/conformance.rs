@@ -147,6 +147,9 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
                 for k in p.fields {
                     out.push((format!("{}.{}: field {}", f.id, a.id, k.arg), &k.label));
                 }
+                for c in p.choices {
+                    out.push((format!("{}.{}: choice {}", f.id, a.id, c.key), &c.label));
+                }
             }
         }
     }
@@ -410,6 +413,35 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                         problems.push(format!("{}: card {} with hostile text: {e}", f.id, c.id));
                     }
                 }
+            }
+        }
+        // An ask's choices are the person's alone: a few, plainly named,
+        // and never on an action a standing rule could allow unasked.
+        for a in f.actions {
+            let Does::Change(c) = &a.does else { continue };
+            let (Ask::Always(p) | Ask::PerCall(p, _)) = &c.ask else {
+                continue;
+            };
+            if p.choices.is_empty() {
+                continue;
+            }
+            let mut keys = std::collections::BTreeSet::new();
+            let plain = p.choices.iter().all(|ch| {
+                !ch.key.is_empty()
+                    && ch.key.chars().all(|x| x.is_ascii_lowercase() || x == '_')
+                    && keys.insert(ch.key)
+            });
+            if p.choices.len() > crate::core::declare::CHOICES_MAX || !plain {
+                problems.push(format!(
+                    "{}.{}: its choices are too many, or badly or twice named",
+                    f.id, a.id
+                ));
+            }
+            if c.standing {
+                problems.push(format!(
+                    "{}.{}: offers choices and standing rules, which would allow it with none chosen",
+                    f.id, a.id
+                ));
             }
         }
         for c in f.credentials {
@@ -1318,10 +1350,40 @@ mod tests {
                     confirms: true,
                     done: Words::new("kept"),
                     check: None,
+                    counts: true,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
                     command: Some(Print::Json),
+                },
+                run: crate::typed!(keep),
+            },
+            Action {
+                id: "pick",
+                about: Words::new("Keeps something, as the person chooses."),
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(crate::core::declare::Prompt {
+                        question: Words::new("Keep it?"),
+                        yes: Words::new("Keep"),
+                        no: Words::new("Don't"),
+                        fields: &[],
+                        choices: &[crate::core::declare::Choice {
+                            key: "where",
+                            label: Words::new("Where"),
+                            kind: crate::core::declare::ChoiceKind::PostIn,
+                        }],
+                    }),
+                    standing: true,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("kept"),
+                    check: None,
+                    counts: true,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
                 },
                 run: crate::typed!(keep),
             },
@@ -1524,6 +1586,7 @@ mod tests {
                     confirms: true,
                     done: Words::new("dropped"),
                     check: None,
+                    counts: true,
                 }),
                 surfaces: BY_ID,
                 run: crate::typed!(drop_kept),
@@ -1601,6 +1664,7 @@ mod tests {
             "broken: outside service twice is badly named or another feature's",
             "broken: outside service twice's address is not one",
             "broken: outside service twice has no reply limit or no time",
+            "broken.pick: offers choices and standing rules, which would allow it with none chosen",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

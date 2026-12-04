@@ -15,6 +15,7 @@ pub mod library;
 pub mod memory;
 pub mod news;
 pub mod places;
+pub mod schedule;
 pub mod weather;
 pub mod web;
 pub mod wiki;
@@ -31,4 +32,5 @@ pub static REGISTRY: &[&Feature] = &[
     &news::NEWS,
     &docs::DOCS,
     &files::FILES,
+    &schedule::SCHEDULE,
 ];

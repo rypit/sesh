@@ -473,9 +473,20 @@ impl Scheduler {
                     .await
                     .ok()
                     .flatten();
-                match pending {
-                    Some(ask) => (End::Waiting(ask), None, reply.text),
-                    None => (End::Finished, None, reply.text),
+                // Else a login it asked for and nobody has provided.
+                let login = match pending {
+                    Some(_) => None,
+                    None => k
+                        .deliveries(&run.owner, run.id)
+                        .await
+                        .into_iter()
+                        .find(|d| d.kind == crate::core::effects::DeliveryKind::Login)
+                        .map(|d| super::handle::login_key(&d.feature, &d.key)),
+                };
+                match (pending, login) {
+                    (Some(ask), _) => (End::Waiting(ask), None, reply.text),
+                    (None, Some(login)) => (End::Waiting(login), None, reply.text),
+                    (None, None) => (End::Finished, None, reply.text),
                 }
             }
         };
@@ -527,14 +538,32 @@ impl Scheduler {
             "" => status.text(&end),
             r => format!("{}\n\n{r}", status.text(&end)),
         };
-        let post = posting == Posting::Post;
+        let post = posting != Posting::Nothing;
+        // A card the source puts first among what rides on the result.
+        let first = match (&posting, run.feature.as_deref()) {
+            (Posting::PostWith(c), Some(feature)) => k
+                .card_decl(feature, c.card)
+                .map(|_| {
+                    let d = crate::core::effects::Delivery {
+                        kind: crate::core::effects::DeliveryKind::Show,
+                        feature: feature.to_string(),
+                        key: crate::core::effects::card_key(c),
+                    };
+                    serde_json::json!([d.to_json()]).to_string()
+                })
+                .unwrap_or_else(|| "[]".into()),
+            _ => "[]".into(),
+        };
         let _ = k
             .in_tx(&run.owner, |rows| {
                 Box::pin(async move {
                     if post {
                         rows.execute(
-                            "UPDATE runs SET post = true, result = $2 WHERE id = $1",
-                            &[&id.0, &text],
+                            "UPDATE runs SET post = true, result = $2, \
+                             effects = $3::text::jsonb || (SELECT coalesce(jsonb_agg(e ORDER BY n), \
+                             '[]'::jsonb) FROM jsonb_array_elements(effects) WITH ORDINALITY AS x(e, n) \
+                             WHERE NOT $3::text::jsonb @> jsonb_build_array(e)) WHERE id = $1",
+                            &[&id.0, &text, &first],
                         )
                         .await
                     } else {

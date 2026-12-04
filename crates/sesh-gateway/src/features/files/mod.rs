@@ -63,6 +63,7 @@ const fn change(confirms: bool, done: &'static str) -> Does {
         confirms,
         done: Words::new(done),
         check: None,
+        counts: true,
     })
 }
 

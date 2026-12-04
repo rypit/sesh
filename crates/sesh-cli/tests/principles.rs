@@ -555,19 +555,36 @@ fn feature_ids(srcs: &Sources) -> Vec<String> {
     ids
 }
 
-/// Strings of the core's that are also a feature's id, where they are the
-/// chat app's own words and not the feature: Open WebUI names a message's
-/// attached files, and the event that shows them, `files`. Each may
-/// appear, as a string only, in the files listed: the seam to Open WebUI
-/// and the chat relay (which sends that event).
-const CHAT_APP_WORDS: &[(&str, &[&str])] = &[(
-    "\"files\"",
-    &[
-        "core/relay/mod.rs",
-        "core/seams/webui.rs",
-        "core/seams/webui/fake.rs",
-    ],
-)];
+/// Strings of the core's that are also a feature's id, where they are not
+/// the feature:
+///
+/// - the chat app's own words: Open WebUI names a message's attached
+///   files, and the event that shows them, `files` (the seam to Open WebUI
+///   and the chat relay, which sends that event);
+/// - what starts a run (ADR 0043 d7: a chat, a schedule or a goal), the
+///   core's own vocabulary for its runs, in `core/runs/`;
+/// - the icon font's own name for an icon (`schedule`, a clock).
+///
+/// Each may appear, as a string only, in the files listed.
+const CHAT_APP_WORDS: &[(&str, &[&str])] = &[
+    (
+        "\"files\"",
+        &[
+            "core/relay/mod.rs",
+            "core/seams/webui.rs",
+            "core/seams/webui/fake.rs",
+        ],
+    ),
+    (
+        "\"schedule\"",
+        &[
+            "core/runs/mod.rs",
+            "core/runs/source.rs",
+            "core/cards/model/icon.rs",
+        ],
+    ),
+    ("\"goal\"", &["core/runs/mod.rs", "core/runs/source.rs"]),
+];
 
 /// Every break of the gateway's layers (ADR 0043 d1, d17):
 ///
@@ -577,7 +594,7 @@ const CHAT_APP_WORDS: &[(&str, &[&str])] = &[(
 /// - a file outside `core/data.rs` that connects to Postgres;
 /// - a file outside `core/audit.rs` that writes the audit log.
 ///
-/// A string in `CHAT_APP_WORDS` is the chat app's, in the files it lists.
+/// A string in `CHAT_APP_WORDS` is not the feature's, in the files it lists.
 fn layer_breaks(srcs: &Sources) -> Vec<String> {
     let ids = feature_ids(srcs);
     let mut out = vec![];

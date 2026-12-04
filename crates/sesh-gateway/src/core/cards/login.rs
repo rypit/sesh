@@ -262,6 +262,9 @@ impl Kernel {
         let agent = o.agent.clone();
         let Some(login) = login else {
             if let Some(a) = &agent {
+                // A run that ended waiting on it gets no follow-up.
+                self.login_answered(&o.owner, a, f.id, host.as_str(), false)
+                    .await;
                 self.sessions.say(
                     a,
                     Words::fill(
@@ -290,9 +293,12 @@ impl Kernel {
                 a,
                 Words::fill(
                     "Your owner provided the login for {}.",
-                    vec![Slot::Host(host)],
+                    vec![Slot::Host(host.clone())],
                 ),
             );
+            // A run that ended waiting on it carries on (d19).
+            self.login_answered(&o.owner, a, f.id, host.as_str(), true)
+                .await;
         }
         Ok("Saved.".into())
     }

@@ -132,6 +132,27 @@ component to the map in `crates/sesh-cli/tests/principles.rs` with a
 marker only your `client.rs` holds (its default address or its API's
 path).
 
+## 4b. Runs it starts, and what only the person chooses
+
+A feature whose work is done later by an agent declares a source of
+runs (`runs: Some(&source::SOURCE)`, an `impl RunSource`): `due(cx,
+now)` says, once per owner and pass, what is due (`Due { kind, id,
+agent, words, request, chat }`: its fixed words and the stored request,
+which reaches the agent as untrusted content); `ended(cx, Ended)` moves
+it on and says whether the core posts the result (`Posting::Post`,
+`PostWith(card)` with its own card first, `Nothing`); `resume` gives a
+follow-up run its request again (d19). It never starts, posts or
+cancels a run itself: `cx.cancel_runs(kind, id)` asks the core to end
+its runs of one schedule or goal, `cx.waiting(run)` says what a run that
+ended waiting waits on now, and `cx.tell(Tell { … })` leaves the person
+a note in its own fixed words with one of its cards. `schedule` is the
+first (a watched page read in `due`, before any write); `goal` (T025)
+the second. An action that runs only on the person's yes and needs
+their decision (where results go) declares `Prompt::choices` and reads
+`cx.chosen`, never an argument; such an action offers no standing rule.
+A change to the run's own record (`schedule.nothing`) declares
+`counts: false`.
+
 ## 5. Cards
 
 `CardDecl { id, icon, label, lifetime, draw, buttons, opens, fixtures }`.

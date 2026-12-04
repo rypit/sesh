@@ -20,13 +20,23 @@ use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Time, TimeStyle, Words};
 use super::model::{Action, Block, CallRow, Card, Pick, PickInput, Style, Target};
 use super::{Opened, bad};
-use crate::core::declare::{Ask as AskRule, Does, Prompt};
+use crate::core::declare::{Ask as AskRule, CHOICES_MAX, ChoiceKind, Does, Prompt};
 use crate::core::kernel::{Answer, Answered, Kernel, Refused, Standing};
 use crate::core::policy;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
+
+/// The names an ask's choices go by on its card, in the prompt's order.
+const CHOICE_NAMES: [&str; CHOICES_MAX] = ["choice_0", "choice_1", "choice_2"];
+
+/// A flag's first value: the argument it is read from, if that is `true`.
+fn flag_from(args: &Value, from: Option<&str>) -> bool {
+    from.and_then(|k| args.get(k))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
 
 /// A field's value as lines: a string as it is, a list of strings one a
 /// line, anything else as its JSON text. Whole: never cut.
@@ -108,6 +118,8 @@ pub(in crate::core) struct AskView<'a> {
     pub args: Value,
     pub expires_at: i64,
     pub state: Settled,
+    /// The ask was made in a stored chat, which a `PostIn` choice offers.
+    pub here: bool,
 }
 
 /// An ask's card, drawn from the ask alone (and so from a fixture).
@@ -196,9 +208,43 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
             full: true,
         }],
     });
+    // What only the person chooses, sent with their yes.
+    let n = prompt.choices.len().min(CHOICES_MAX);
+    if n > 0 {
+        let asker = match &v.who {
+            Who::Agent { shown, .. } => Outside::new(shown, 100),
+            Who::Gone(id) => Outside::new(id, 100),
+        };
+        let picks = prompt.choices[..n]
+            .iter()
+            .zip(CHOICE_NAMES)
+            .map(|(c, name)| Pick {
+                name,
+                label: Line::from(c.label.clone()),
+                input: match c.kind {
+                    ChoiceKind::PostIn => {
+                        let mut options = vec![];
+                        if v.here {
+                            options.push(("chat", Line::from("This chat"), true));
+                        }
+                        options.push((
+                            "main",
+                            Line::from("My main chat with ").then(asker.clone()),
+                            !v.here,
+                        ));
+                        PickInput::One(options)
+                    }
+                    ChoiceKind::Flag { from } => PickInput::Tick {
+                        checked: flag_from(args, from),
+                    },
+                },
+            })
+            .collect();
+        card = card.with(Block::Pick(picks));
+    }
     card = card.with(Block::Buttons {
         actions: vec![
-            button("yes", prompt.yes.clone(), Style::Main, &[]),
+            button("yes", prompt.yes.clone(), Style::Main, &CHOICE_NAMES[..n]),
             button("no", prompt.no.clone(), Style::Alt, &[]),
         ],
         expires: Some(Time::new(v.expires_at, TimeStyle::DateTime)),
@@ -303,6 +349,7 @@ impl Kernel {
             },
             None => Who::Gone(ask.agent.clone()),
         };
+        let here = !prompt.choices.is_empty() && self.chat_of_ask(&ask).await.is_some();
         Ok(draw(&AskView {
             prompt,
             change,
@@ -311,7 +358,64 @@ impl Kernel {
             args: ask.args.clone().unwrap_or(Value::Null),
             expires_at: ask.expires_at,
             state,
+            here,
         }))
+    }
+
+    /// The stored chat ask `ask` was made in, if it was made in one: its
+    /// run's, when that run is about a chat.
+    async fn chat_of_ask(&self, ask: &crate::core::asks::Ask) -> Option<String> {
+        let (owner, run) = (crate::core::cx::Owner(ask.owner.clone()), ask.run);
+        let r = self
+            .in_tx(&owner, |rows| {
+                Box::pin(
+                    async move { crate::core::runs::get(&rows, crate::core::cx::RunId(run)).await },
+                )
+            })
+            .await
+            .ok()
+            .flatten()?;
+        (r.source_kind == crate::core::runs::SourceKind::Chat)
+            .then_some(r.chat)
+            .flatten()
+            .filter(|c| !c.is_empty())
+    }
+
+    /// What the person chose with their yes to `ask`, from what its card
+    /// sent: each of the prompt's choices, checked; one not sent, or not
+    /// offered, takes its default (this chat if there is one; a flag from
+    /// its argument). Never anything the prompt doesn't offer.
+    pub(in crate::core) async fn chosen_of(
+        &self,
+        ask: &crate::core::asks::Ask,
+        sent: &Value,
+    ) -> Value {
+        let Some((prompt, _, _)) = self.prompt_of(&ask.feature, &ask.action) else {
+            return Value::Null;
+        };
+        if prompt.choices.is_empty() {
+            return Value::Null;
+        }
+        let here = self.chat_of_ask(ask).await;
+        let args = ask.args.clone().unwrap_or(Value::Null);
+        let mut out = serde_json::Map::new();
+        for (c, name) in prompt.choices.iter().zip(CHOICE_NAMES) {
+            let got = &sent[name];
+            let v = match c.kind {
+                ChoiceKind::PostIn => {
+                    let chat = match got.as_str() {
+                        Some("main") => None,
+                        _ => here.clone(),
+                    };
+                    serde_json::json!({ "chat": chat })
+                }
+                ChoiceKind::Flag { from } => {
+                    Value::Bool(got.as_bool().unwrap_or_else(|| flag_from(&args, from)))
+                }
+            };
+            out.insert(c.key.to_string(), v);
+        }
+        Value::Object(out)
     }
 
     /// The person's answer on an ask's card.
@@ -365,10 +469,12 @@ impl Kernel {
                 });
             }
         };
-        let r = match &o.ask_secret {
-            Some(secret) => self.answer(&id, secret, answer).await?,
-            None => self.answer_on_card(&id, &o.owner, answer).await?,
+        use crate::core::kernel::Proof;
+        let proof = match &o.ask_secret {
+            Some(secret) => Proof::Secret(secret),
+            None => Proof::Card(&o.owner),
         };
+        let r = self.answer_choosing(&id, proof, answer, sent).await?;
         Ok(match r {
             Answered::Ran("done") => "Approved, and done.",
             Answered::Ran(_) => "Approved, but it could not be done.",

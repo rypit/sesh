@@ -64,6 +64,17 @@ pub trait Chats: Send + Sync {
     fn post<'a>(&'a self, post: &'a Post) -> BoxFuture<'a, Result<Posted, PostFailed>>;
 }
 
+struct Note {
+    id: i64,
+    owner: Owner,
+    agent: AgentId,
+    feature: String,
+    chat: Option<String>,
+    text: String,
+    card: Option<String>,
+    notify: bool,
+}
+
 struct Waiting {
     run: RunId,
     owner: Owner,
@@ -160,7 +171,129 @@ impl Scheduler {
                 })
                 .await;
         }
+        posted + self.post_notes(&mut blocked).await
+    }
+
+    /// Posts the features' notes that wait (`Cx::tell`), oldest first,
+    /// after the results: the same chats, the same order kept for a person
+    /// whose chat can't be reached. How many were posted.
+    async fn post_notes(&self, blocked: &mut HashSet<String>) -> usize {
+        let Ok(notes) = self.notes().await else {
+            return 0;
+        };
+        let k = &self.kernel;
+        let mut posted = 0;
+        for n in notes {
+            if blocked.contains(n.owner.as_str()) {
+                continue;
+            }
+            let effects: Vec<Delivery> = n
+                .card
+                .iter()
+                .map(|key| Delivery {
+                    kind: crate::core::effects::DeliveryKind::Show,
+                    feature: n.feature.clone(),
+                    key: key.clone(),
+                })
+                .collect();
+            let mut embeds = vec![];
+            for d in &effects {
+                if let Some(link) = k.card_address(&n.owner, Some(&n.agent), d).await
+                    && !k.settings.cards_base.is_empty()
+                {
+                    embeds.push(link.address(&k.settings.cards_base));
+                }
+            }
+            let title = k
+                .directory
+                .agent(&n.agent.0)
+                .map(|a| a.shown().to_string())
+                .unwrap_or_else(|| "sesh".into());
+            let main = self.main_chat(&n.owner, &n.agent).await;
+            let mut post = Post {
+                owner: n.owner.clone(),
+                agent: n.agent.clone(),
+                chat: n.chat.clone().or(main.clone()),
+                text: n.text,
+                effects,
+                embeds,
+                files: vec![],
+                title,
+            };
+            let mut r = self.chats.post(&post).await;
+            if r == Err(PostFailed::Gone) && n.chat.is_some() && main.is_some() {
+                post.chat = main.clone();
+                r = self.chats.post(&post).await;
+            }
+            if r == Err(PostFailed::Gone) && post.chat.is_some() {
+                post.chat = None;
+                r = self.chats.post(&post).await;
+            }
+            let Ok(to) = r else {
+                blocked.insert(n.owner.0.clone());
+                continue;
+            };
+            if post.chat.is_none() {
+                self.set_main_chat(&n.owner, &n.agent, &to.chat).await;
+            }
+            let (id, now) = (n.id, k.now());
+            let marked = k
+                .in_tx(&n.owner, |rows| {
+                    Box::pin(async move {
+                        rows.execute(
+                            "UPDATE notes SET posted_at = $2, text = NULL \
+                             WHERE id = $1 AND posted_at IS NULL",
+                            &[&id, &now],
+                        )
+                        .await
+                    })
+                })
+                .await;
+            if marked.is_err() {
+                continue;
+            }
+            posted += 1;
+            if n.notify {
+                let _ = k
+                    .notifier
+                    .send(&Notification::Noted {
+                        owner: n.owner,
+                        agent: n.agent,
+                        chat: to.chat,
+                    })
+                    .await;
+            }
+        }
         posted
+    }
+
+    /// Every note waiting to be posted, oldest first: the core's read
+    /// across owners.
+    async fn notes(&self) -> Result<Vec<Note>, data::Error> {
+        let mut conn = self.kernel.pool.conn().await?;
+        let tx = conn.begin(Scope::all_owners()).await?;
+        let rows = tx
+            .rows()
+            .query(
+                "SELECT id, owner, agent, feature, chat, text, card, notify FROM notes \
+                 WHERE posted_at IS NULL ORDER BY id",
+                &[],
+            )
+            .await?;
+        rows.iter()
+            .map(|r| {
+                Ok(Note {
+                    id: data::col(r, "id")?,
+                    owner: Owner(data::col(r, "owner")?),
+                    agent: AgentId(data::col(r, "agent")?),
+                    feature: data::col(r, "feature")?,
+                    chat: data::col(r, "chat")?,
+                    text: data::col::<Option<String>>(r, "text")?.unwrap_or_default(),
+                    card: data::col(r, "card")?,
+                    notify: data::col(r, "notify")?,
+                })
+            })
+            .collect()
     }
 
     /// `owner`'s main chat with `agent`, if one was made.

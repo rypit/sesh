@@ -83,16 +83,50 @@ pub struct Cx<'a> {
     pub index: Index<'a>,
     /// File references: issued for its own files, resolved for the agent.
     pub files: Files<'a>,
+    /// What the person chose while answering the ask whose stored call
+    /// this is (`Prompt::choices`); `None` for any other call. Never from
+    /// the arguments.
+    pub chosen: Option<Chosen>,
+    feature: &'static Feature,
     k: &'a Kernel,
 }
 
+/// What the person chose on an ask's card (contract §3): the core checked
+/// each value against the prompt's choices when they answered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chosen(pub(in crate::core) Value);
+
+impl Chosen {
+    /// A `Flag` choice: whether it was ticked.
+    pub fn flag(&self, key: &str) -> bool {
+        self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// A `PostIn` choice: the chat chosen, or `None` for the person's main
+    /// chat with the agent.
+    pub fn post_in(&self, key: &str) -> Option<String> {
+        self.0
+            .get(key)?
+            .get("chat")?
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(String::from)
+    }
+}
+
 /// The run a call or a hook is in, as a handler may know it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOf {
     pub id: RunId,
     /// A chat's, a schedule's or a goal's (an answer's run has its first
     /// run's kind).
     pub kind: super::runs::SourceKind,
+    /// Whether the person started it with a message: a chat's run, not an
+    /// answer's run that follows one.
+    pub by_chat: bool,
+    /// The stored chat it is in or posts to, if it has one: a chat's own,
+    /// or the one a background run's result goes to.
+    pub chat: Option<String>,
 }
 
 /// An agent of the owner: its id and its display name.
@@ -199,8 +233,20 @@ impl<'a> Cx<'a> {
             model: Model::new(k, f, owner, rows),
             index: Index::new(k, f, rows, now, added.clone()),
             files: Files::new(k, f, owner, actor, rows, now, added),
+            chosen: None,
+            feature: f,
             k,
         }
+    }
+
+    /// The kernel, for the core's own handles that build on a `Cx`.
+    pub(in crate::core) fn kernel(&self) -> &'a Kernel {
+        self.k
+    }
+
+    /// The feature this `Cx` is for.
+    pub(in crate::core) fn feature(&self) -> &'static Feature {
+        self.feature
     }
 
     /// This `Cx`, in `run`.
@@ -208,6 +254,8 @@ impl<'a> Cx<'a> {
         self.run = Some(RunOf {
             id: run.id,
             kind: run.source_kind,
+            by_chat: run.is_chat(),
+            chat: run.chat.clone().filter(|c| !c.is_empty()),
         });
         if self.agent.is_none() {
             self.agent = self.k.agent_of(self.owner, &run.agent.0);
@@ -221,6 +269,17 @@ impl<'a> Cx<'a> {
             self.agent = self.k.agent_of(self.owner, id);
         }
         self
+    }
+
+    /// The household's time zone (`[gateway] time_zone`), UTC if unset or
+    /// unknown: where a time of day is read.
+    pub fn time_zone(&self) -> jiff::tz::TimeZone {
+        self.k
+            .settings
+            .zone
+            .as_deref()
+            .and_then(|z| jiff::tz::TimeZone::get(z).ok())
+            .unwrap_or(jiff::tz::TimeZone::UTC)
     }
 
     /// The name the person knows their agent `id` by; `None` if it is not

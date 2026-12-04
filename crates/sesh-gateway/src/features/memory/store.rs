@@ -244,7 +244,7 @@ fn source(cx: &Cx<'_>) -> (Option<String>, &'static str) {
     match cx.actor {
         Actor::Agent { agent, .. } => (
             Some(agent.0.clone()),
-            match cx.run.map(|r| r.kind) {
+            match cx.run.as_ref().map(|r| r.kind) {
                 Some(SourceKind::Schedule) => "schedule",
                 Some(SourceKind::Goal) => "goal",
                 _ => "chat",
@@ -258,7 +258,7 @@ fn source(cx: &Cx<'_>) -> (Option<String>, &'static str) {
 /// Records one change to fact `id`, keeping its newest [`HISTORY_MAX`].
 pub async fn record(cx: &Cx<'_>, id: i64, kind: &str) -> Result<(), Refusal> {
     let (agent, place) = source(cx);
-    let run = cx.run.map(|r| r.id.0);
+    let run = cx.run.as_ref().map(|r| r.id.0);
     cx.rows
         .execute(
             "INSERT INTO memory_changes (memory, kind, agent, place, run, at) \

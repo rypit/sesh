@@ -148,13 +148,28 @@ pub struct Change {
     pub confirms: bool,                // its reply shows it took effect
     pub done: Words,                   // "added"
     pub check: Option<Check>,          // checked!(f): before the gate, read-only
+    pub counts: bool,                  // a change made; false: sesh's own record of the run
 }
 
 pub struct Prompt {
     pub question: Words, pub yes: Words, pub no: Words,
     pub fields: &'static [KeyField],   // shown first, under the core's labels
+    pub choices: &'static [Choice],    // only the person's: Choice { key, label, kind: PostIn | Flag { from } }
 }
 ```
+
+An ask's **choices** (at most three) are what only the person decides
+while answering: the ask's card draws them, the yes sends them, the
+core checks each against the prompt (a `PostIn` offers "this chat",
+when the ask was made in a stored chat, and the main chat; a `Flag`
+starts from a boolean argument) and stores them with the ask, and the
+stored call's handler reads them as `cx.chosen` (`Chosen::post_in`,
+`flag`), never from its arguments. An action with choices offers no
+standing rule (the walk refuses it): a rule would allow it with nothing
+chosen. `schedule.propose` is the first. `counts: false` marks a change
+to sesh's own record of the run it is called in (`goal.checkpoint`,
+`schedule.nothing`): its entry is kept as a read, so a status line never
+lists it as a change made and it is never "already made".
 
 An action's arguments are a Rust type (`core::input::Args`:
 `Deserialize + JsonSchema`, `#[serde(deny_unknown_fields)]`, each
@@ -430,8 +445,13 @@ pub enum End { Finished, Waiting(AskId), Limit, Failed, Cancelled }
 pub trait RunSource: Sync {      // a feature's, in its declaration (`Feature::runs`)
     fn due(&self, cx, now) -> Vec<Due>;                     // what is due for cx.owner
     fn resume(&self, cx, kind, id) -> Option<Due>;          // a follow-up's request again
-    fn ended(&self, cx, Ended) -> Posting;                  // Post | Nothing
+    fn ended(&self, cx, Ended) -> Posting;                  // Post | PostWith(CardRef) | Nothing
 }
+// What a source may ask of the core through its Cx (never an agent's):
+//   cx.waiting(run) -> Waits { No, Pending, Answered, Settled }  // what a run that ended waiting waits on now
+//   cx.cancel_runs(kind, id)        // its runs of that schedule or goal end cancelled, their asks withdrawn
+//   cx.tell(Tell { agent, chat, words, card, notify })  // a note in the person's chat, posted by the core
+//   cx.owner_linked(), cx.time_zone()
 pub struct Due { kind: Background, id, agent, words: Words, request: String, chat: Option<String> }
 
 pub trait Runtime { fn run(&self, &RunRequest) -> Result<Reply, RuntimeFailed>; } // the agent's runtime
@@ -480,6 +500,21 @@ pub enum PostFailed { Gone, KeyRefused, Down }
   goal's next run and an answer's run are told what was done so far,
   from the record (`status::so_far`), bounded, under the core's
   untrusted header.
+- A background run that ends with an unanswered ask ends
+  `Waiting(ask)`; with no ask but a login card it delivered (a
+  `NeedCredential`), `Waiting("login:<feature>/<host>")`. The person
+  saving that login on its card queues the run's follow-up as a yes
+  does (d19); declining it settles the run (`waiting_on = 'declined'`)
+  and starts nothing. A source learns which with `cx.waiting(run)`: a
+  goal waiting on a declined or expired ask carries on by itself.
+- A source's notes (`cx.tell`): its fixed words and one of its cards, in
+  the core's `notes` table, posted after the results by the same path
+  (the chat, else the main chat; in order; held while the chat can't be
+  reached), the text erased once posted, and `Notification::Noted` (who
+  and where, nothing else) when asked. A schedule's end, its extension's
+  offer and its pause are notes; a goal stopped at a limit is one.
+- `Posting::PostWith(card)` puts the source's card first among what
+  rides on the result (a schedule's card about that schedule).
 - A run's end state and its status line (`Status`: what was made,
   confirmed or submitted, what waits, what was not made and why) come
   from the record alone, never from the agent's reply.
@@ -568,7 +603,9 @@ pub enum Effect {
   rings through quiet hours (held, it would expire unanswered). Only the
   person or the operator reads or sets the settings
   (`Kernel::notify_settings`, `set_notify_settings`, audited with no
-  value); the card that sets them is the schedule feature's (T024). The
+  value); the card that sets them is the schedule feature's, through
+  `cx.notify_settings()` and `cx.set_notify_settings()`, which refuse an
+  agent (and a set from anyone but the person or the operator). The
   seam to ntfy (`seams/ntfy.rs`, `Publish`) sends one message with at
   most one `view` action.
 - **An ask** is delivered as a card and a notification

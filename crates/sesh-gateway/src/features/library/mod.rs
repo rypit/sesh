@@ -52,6 +52,7 @@ const fn change(done: &'static str) -> Does {
         confirms: true,
         done: Words::new(done),
         check: None,
+        counts: true,
     })
 }
 

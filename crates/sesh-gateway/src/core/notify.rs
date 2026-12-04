@@ -212,6 +212,22 @@ impl Limited {
                     },
                 },
             ),
+            Notification::Noted { agent, chat, .. } => (
+                "noted",
+                Message {
+                    topic: String::new(),
+                    title: "A note in your chat".into(),
+                    message: format!(
+                        "sesh left a note in your chat with {}. Tap to read.",
+                        self.asker(agent)
+                    ),
+                    link: if self.links.chats_base.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}/c/{chat}", base(&self.links.chats_base))
+                    },
+                },
+            ),
             Notification::Said { words, .. } => (
                 "said",
                 Message {
@@ -469,6 +485,69 @@ fn settings_owner(who: &Authorised) -> Result<Owner, Refused> {
         }),
     }
 }
+
+// ---------------------------------------------------------------------------
+// A feature's card that shows and sets them
+
+impl crate::core::cx::Cx<'_> {
+    /// The person's notification settings, for a card or the operator's
+    /// command that shows them (open question 32): never an agent's.
+    pub async fn notify_settings(&self) -> Result<NotifySettings, crate::core::cx::Refusal> {
+        if matches!(self.actor, Actor::Agent { .. }) {
+            return Err(crate::core::cx::Refusal::Invalid(NOT_YOURS));
+        }
+        let r = self
+            .rows
+            .query_opt(
+                "SELECT quiet_from, quiet_to, daily_max, results_on FROM notify_prefs",
+                &[],
+            )
+            .await?;
+        Ok(r.map(|r| NotifySettings {
+            quiet_from: r.get("quiet_from"),
+            quiet_to: r.get("quiet_to"),
+            daily_max: r.get("daily_max"),
+            results_on: r.get("results_on"),
+        })
+        .unwrap_or_default())
+    }
+
+    /// Sets them, in the action's own transaction (the kernel audited the
+    /// action first): only the person or the operator; a malformed value
+    /// changes nothing.
+    pub async fn set_notify_settings(
+        &self,
+        s: &NotifySettings,
+    ) -> Result<(), crate::core::cx::Refusal> {
+        if !matches!(self.actor, Actor::Person { .. } | Actor::Operator { .. }) {
+            return Err(crate::core::cx::Refusal::Invalid(NOT_YOURS));
+        }
+        if !s.valid() {
+            return Err(crate::core::cx::Refusal::Invalid(BAD_SETTINGS));
+        }
+        self.rows
+            .execute(
+                "INSERT INTO notify_prefs (owner, quiet_from, quiet_to, daily_max, results_on) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner) DO UPDATE SET \
+                 quiet_from = $2, quiet_to = $3, daily_max = $4, results_on = $5",
+                &[
+                    &self.owner.as_str(),
+                    &s.quiet_from,
+                    &s.quiet_to,
+                    &s.daily_max,
+                    &s.results_on,
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+const NOT_YOURS: crate::core::declare::Words =
+    crate::core::declare::Words::new("Only the person or the operator sets their notifications.");
+const BAD_SETTINGS: crate::core::declare::Words = crate::core::declare::Words::new(
+    "Quiet hours are two times like 22:00 and 07:00, or none; the daily limit is 0 to 1000. Nothing was changed.",
+);
 
 #[cfg(test)]
 mod tests {

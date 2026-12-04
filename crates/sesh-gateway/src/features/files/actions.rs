@@ -161,7 +161,7 @@ async fn live(cx: &Cx<'_>, id: &str) -> Result<(Entry, bool), Refusal> {
 /// new file, the person's bound.
 async fn room(cx: &Cx<'_>, new_file: bool) -> Result<(), Refusal> {
     let l = limits(cx);
-    if let Some(run) = cx.run
+    if let Some(run) = &cx.run
         && store::uses(&cx.rows, run.id.0).await? >= l.per_run
     {
         return Err(Refusal::Conflict(Words::fill(
@@ -176,7 +176,7 @@ async fn room(cx: &Cx<'_>, new_file: bool) -> Result<(), Refusal> {
 }
 
 async fn used(cx: &Cx<'_>) -> Result<(), Refusal> {
-    if let Some(run) = cx.run {
+    if let Some(run) = &cx.run {
         store::used(&cx.rows, run.id.0, cx.now).await?;
     }
     Ok(())

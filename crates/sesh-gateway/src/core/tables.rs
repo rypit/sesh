@@ -26,6 +26,9 @@
 //! - `main_chats` holds each person's main chat with each agent, where
 //!   the core posts a result that has no chat of its own; one a person
 //!   and agent, replaced when Open WebUI says it is gone.
+//! - `notes` holds a feature's notes to a person (`Cx::tell`): its fixed
+//!   words, posted by the core into their chat with an agent and then
+//!   erased (a check constraint), with the card it carries by id.
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -50,6 +53,7 @@ pub static SCHEMA: Schema = Schema {
         "index_items",
         "index_passages",
         "main_chats",
+        "notes",
         "notify_prefs",
     ],
     grants: &[
@@ -90,6 +94,7 @@ pub static SCHEMA: Schema = Schema {
             on: "TABLE main_chats",
             rights: "SELECT, INSERT, UPDATE",
         },
+        Rights::all("TABLE notes"),
         Rights {
             on: "TABLE notify_prefs",
             rights: "SELECT, INSERT, UPDATE",
@@ -154,7 +159,9 @@ CREATE TABLE asks (
   outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown')),
   result        jsonb,
   hold_until    bigint,
-  delivered_at  bigint
+  delivered_at  bigint,
+  -- What the person chose with their yes (an ask's choices): never content.
+  chosen        jsonb
 );
 CREATE INDEX asks_identity ON asks (agent, identity, seq);
 REVOKE ALL ON asks FROM PUBLIC;
@@ -331,6 +338,22 @@ CREATE TABLE main_chats (
   PRIMARY KEY (owner, agent)
 );
 REVOKE ALL ON main_chats FROM PUBLIC;
+
+CREATE TABLE notes (
+  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner     text NOT NULL,
+  agent     text NOT NULL,
+  feature   text NOT NULL,
+  chat      text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
+  text      text CHECK (text IS NULL OR char_length(text) <= 2000),
+  card      text CHECK (card IS NULL OR card ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
+  notify    boolean NOT NULL DEFAULT false,
+  made_at   bigint NOT NULL,
+  posted_at bigint,
+  CHECK (posted_at IS NULL OR text IS NULL)
+);
+CREATE INDEX notes_waiting ON notes (id) WHERE posted_at IS NULL;
+REVOKE ALL ON notes FROM PUBLIC;
 
 CREATE TABLE notify_prefs (
   owner       text PRIMARY KEY,

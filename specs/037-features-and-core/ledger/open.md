@@ -622,3 +622,30 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   The relay and the core's Open WebUI seam use Open WebUI's own word
   `files` as a string; the principles test lists where
   (`CHAT_APP_WORDS`).
+
+## Decided while porting schedule (T024)
+
+- **32**: the core owns quiet hours and the limits and applies them;
+  the schedule's card and `sesh schedule notifications|set_notifications
+  <owner>` show and set them through `cx.notify_settings()` and
+  `cx.set_notify_settings()`, which no agent's call may use. With d31
+  the proposal's "may notify me in quiet hours" choice is gone: an ask
+  always rings, results always wait for quiet hours to end.
+- **38**: `Surfaces` is the mark: `pause`, `resume`, `extend`,
+  `cancel`, `run`, `notifications` and `set_notifications` are commands
+  (and card buttons), never tools; `schedule.cancel` is no longer an
+  agent's tool. The schedule's test holds it.
+- **40**: an operator's change to a person's schedule is told to the
+  person, as a note in the schedule's chat with its card (L-OPS-010);
+  the agent is told nothing. A person's own change on the card is no
+  note.
+- **57**: `schedule.show` is a read offered in any run (d20), whatever
+  the older "only in the owner's chat turn" says.
+- **62**: until the browser is a feature (T023), the gateway reads a
+  watched page itself, through the core's public-address rule
+  (`Hosts::Public`), as plain text, keeping only its digest.
+- **The approval's choices**: the core's (`Prompt::choices`,
+  `cx.chosen`); `schedule.propose`'s one choice is where results go.
+- **Notes**: a feature's own fixed words in the person's chat
+  (`cx.tell`), the core posting them like a result; a schedule's end,
+  extension offer and pauses are notes.

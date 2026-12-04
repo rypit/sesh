@@ -773,8 +773,7 @@ mod tests {
         // specs/022 data-model.md, "Outside the database".
         let s = GatewaySettings::default();
         let d = &s.schedules;
-        assert_eq!((d.min_minutes, d.max_per_owner, d.max_days), (30, 20, 90));
-        assert_eq!((d.run_secs, d.pause_after), (300, 5));
+        assert_eq!(d.run_secs, 300);
         assert_eq!(s.time_zone, None, "unset means UTC, and the doctor warns");
         assert!(s.validate().is_ok());
         let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
@@ -798,12 +797,7 @@ mod tests {
                 time_zone: Some("Mars/Olympus".into()),
                 ..GatewaySettings::default()
             },
-            sched(|s| s.min_minutes = 0),
-            sched(|s| s.max_per_owner = 0),
-            sched(|s| s.max_days = 0),
-            sched(|s| s.max_days = 366),
             sched(|s| s.run_secs = 5),
-            sched(|s| s.pause_after = 0),
             sched(|s| s.webui_url = "open-webui:8080".into()),
             sched(|s| s.chat_url = String::new()),
         ] {
@@ -996,21 +990,15 @@ pub struct GatewaySettings {
     pub identity: IdentitySettings,
 }
 
-/// Schedules' limits (specs/022 data-model.md, "Outside the database").
+/// Background runs and posting their results (specs/022, specs/037
+/// contract §6). A schedule's own limits are the schedule feature's
+/// settings (`[gateway.features.schedule]`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ScheduleSettings {
-    /// The shortest interval a schedule may have.
-    pub min_minutes: u32,
-    /// Active and paused schedules one person may have.
-    pub max_per_owner: u32,
-    /// How long a schedule runs before it ends or is extended.
-    pub max_days: u32,
     /// A run's time limit. The gateway can't count an untrusted
     /// runtime's steps, so time is the limit it enforces (ADR 0029).
     pub run_secs: u64,
-    /// Failed runs or checks in a row before a schedule pauses.
-    pub pause_after: u32,
     /// Open WebUI as the gateway reaches it, to post results (specs/022
     /// contracts/webui-chats.md).
     pub webui_url: String,
@@ -1022,11 +1010,7 @@ pub struct ScheduleSettings {
 impl Default for ScheduleSettings {
     fn default() -> Self {
         ScheduleSettings {
-            min_minutes: 30,
-            max_per_owner: 20,
-            max_days: 90,
             run_secs: 300,
-            pause_after: 5,
             webui_url: "http://open-webui:8080".into(),
             chat_url: "http://127.0.0.1:3000".into(),
         }
@@ -1586,20 +1570,8 @@ impl GatewaySettings {
             bail!("audit.operator_topic can't be empty");
         }
         let d = &self.schedules;
-        if !(1..=7 * 24 * 60).contains(&d.min_minutes) {
-            bail!("gateway.schedules.min_minutes must be 1 minute-1 week");
-        }
-        if !(1..=1000).contains(&d.max_per_owner) {
-            bail!("gateway.schedules.max_per_owner must be 1-1000");
-        }
-        if !(1..=365).contains(&d.max_days) {
-            bail!("gateway.schedules.max_days must be 1-365");
-        }
         if !(10..=3600).contains(&d.run_secs) {
             bail!("gateway.schedules.run_secs must be 10 s-1 hour");
-        }
-        if !(1..=100).contains(&d.pause_after) {
-            bail!("gateway.schedules.pause_after must be 1-100");
         }
         for (name, url) in [("webui_url", &d.webui_url), ("chat_url", &d.chat_url)] {
             if !(url.starts_with("http://") || url.starts_with("https://")) {

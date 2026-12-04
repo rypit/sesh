@@ -90,10 +90,13 @@ pub struct Ended {
 }
 
 /// Whether the core posts a run's result into the owner's chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Posting {
     /// Post the status line, the reply and the run's effects.
     Post,
+    /// As `Post`, with this card of the source's feature first among
+    /// them (a schedule's card about that schedule).
+    PostWith(crate::core::cx::CardRef),
     /// Post nothing; the run's effects are dropped (d20).
     Nothing,
 }

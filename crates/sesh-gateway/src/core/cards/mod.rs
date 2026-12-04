@@ -585,6 +585,7 @@ static SAMPLE_CHANGE: super::declare::Change = super::declare::Change {
     confirms: true,
     done: Words::new("sent"),
     check: None,
+    counts: true,
 };
 
 static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {
@@ -603,6 +604,7 @@ static SAMPLE_PROMPT: super::declare::Prompt = super::declare::Prompt {
             kind: sesh_core::FieldKind::Text,
         },
     ],
+    choices: &[],
 };
 
 /// The core's own cards (an ask's and the credential card), each by its
@@ -620,6 +622,7 @@ pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
         args: json!({"url": t.t("https://shop.example/basket"), "text": t.t("Milk, bread, apples")}),
         expires_at: 1_768_471_200,
         state,
+        here: false,
     };
     vec![
         (

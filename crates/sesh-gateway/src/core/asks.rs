@@ -40,14 +40,17 @@ pub struct Ask {
     pub result: Option<Value>,
     pub hold_until: Option<i64>,
     pub delivered_at: Option<i64>,
+    /// What the person chose with their yes (`Prompt::choices`), for the
+    /// stored call's handler: checked values, never the agent's.
+    pub chosen: Option<Value>,
 }
 
 const COLS: &str = "id, owner, agent, run, feature, action, identity, secret_sha256, created_at, \
      expires_at, state, reason, decided_at, args::text AS args, outcome, result::text AS result, \
-     hold_until, delivered_at";
+     hold_until, delivered_at, chosen::text AS chosen";
 
 /// What an ask keeps of its call, cleared once it is no longer needed.
-const ERASE: &str = "args = NULL, result = NULL";
+const ERASE: &str = "args = NULL, result = NULL, chosen = NULL";
 
 fn json(r: &Row, name: &str) -> Result<Option<Value>, Error> {
     let t: Option<String> = data::col(r, name)?;
@@ -75,6 +78,7 @@ impl FromRow for Ask {
             result: json(r, "result")?,
             hold_until: data::col(r, "hold_until")?,
             delivered_at: data::col(r, "delivered_at")?,
+            chosen: json(r, "chosen")?,
         })
     }
 }
@@ -194,13 +198,20 @@ pub(in crate::core) async fn counts(
     Ok((data::col(&r, "pending")?, data::col(&r, "hour")?))
 }
 
-/// The one yes: `pending → running`, as a compare-and-set. True only for
-/// the decision that wins.
-pub(in crate::core) async fn start(rows: &Rows<'_>, id: &str, now: i64) -> Result<bool, Error> {
+/// The one yes: `pending → running`, as a compare-and-set, keeping what
+/// the person chose. True only for the decision that wins.
+pub(in crate::core) async fn start(
+    rows: &Rows<'_>,
+    id: &str,
+    now: i64,
+    chosen: &Value,
+) -> Result<bool, Error> {
+    let chosen = chosen.to_string();
     Ok(rows
         .execute(
-            "UPDATE asks SET state = 'running', decided_at = $2 WHERE id = $1 AND state = 'pending'",
-            &[&id, &now],
+            "UPDATE asks SET state = 'running', decided_at = $2, chosen = $3::text::jsonb \
+             WHERE id = $1 AND state = 'pending'",
+            &[&id, &now, &chosen],
         )
         .await?
         == 1)

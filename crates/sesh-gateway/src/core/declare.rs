@@ -16,6 +16,7 @@ pub use crate::core::cards::model::words::Words;
 
 pub use super::cards::model::icon::Icon;
 pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Opens, Texts};
+pub use super::cx::Chosen;
 pub use super::index::Kind;
 pub use super::refs::FileSource;
 pub use super::seams::model::Purpose;
@@ -220,6 +221,12 @@ pub struct Change {
     /// (L-APR-057): `checked!(check_add)`. Read-only: it writes nothing
     /// and is rolled back. The handler checks again when it runs.
     pub check: Option<Check>,
+    /// Counted as a change made in a run's record and status line
+    /// (contract §6). False only for a change to sesh's own record of the
+    /// run it is called in (a goal's checkpoint, a schedule's "nothing to
+    /// report"): its entry is kept as a read, and it is never "already
+    /// made".
+    pub counts: bool,
 }
 
 /// A change's check, its arguments erased: made by
@@ -246,6 +253,35 @@ pub struct Prompt {
     pub no: Words,
     /// Shown first, under the core's labels.
     pub fields: &'static [KeyField],
+    /// What only the person chooses while answering (at most
+    /// [`CHOICES_MAX`]): drawn on the ask's card, stored with the ask and
+    /// given to the handler as `cx.chosen` when the stored call runs;
+    /// never an argument. An action with choices offers no standing rule:
+    /// a rule would allow it with nothing chosen.
+    pub choices: &'static [Choice],
+}
+
+/// The most choices one ask offers.
+pub const CHOICES_MAX: usize = 3;
+
+/// One choice an ask offers the person.
+pub struct Choice {
+    /// What the handler reads it by (`cx.chosen`): `[a-z_]`.
+    pub key: &'static str,
+    pub label: Words,
+    pub kind: ChoiceKind,
+}
+
+/// What a choice chooses between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceKind {
+    /// Where the results of what the change sets up are posted: the chat
+    /// the ask was made in, when it was made in a stored chat, or the
+    /// person's main chat with the agent. The core offers only those two;
+    /// the handler gets the chat's id, or none for the main chat.
+    PostIn,
+    /// Yes or no; ticked at first when the argument `from` is `true`.
+    Flag { from: Option<&'static str> },
 }
 
 /// One argument an approval shows first.
@@ -623,12 +659,14 @@ mod tests {
                             label: Words::new("Note"),
                             kind: FieldKind::Text,
                         }],
+                        choices: &[],
                     }),
                     standing: true,
                     repeat_safe: false,
                     confirms: true,
                     done: Words::new("added"),
                     check: None,
+                    counts: true,
                 }),
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
@@ -730,6 +768,7 @@ mod tests {
                 "index_items",
                 "index_passages",
                 "main_chats",
+                "notes",
                 "notify_prefs"
             ])
         );
