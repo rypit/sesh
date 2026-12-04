@@ -9,6 +9,8 @@ code, so their supply chain matters. The card screenshots' tool
   deny.toml's allow-list (read from the lockfile, offline);
 - node: each package.json's `engines.node` names the Node major the
   images build with (deploy/sesh.Dockerfile);
+- playwright (card-gallery only): the Makefile's Playwright image is
+  the version the lockfile pins, so the browser and its driver match;
 - imports (runtime only): every module runtime/src imports is on an
   allowlist, so none of the Agents SDK's optional tool modules (browser,
   web fetch, skills, channels...) can be used (specs/019 research.md R5);
@@ -105,6 +107,16 @@ def check_node(package: dict, name: str) -> list[str]:
     return []
 
 
+def check_playwright_image(lock: dict) -> list[str]:
+    pinned = lock["packages"].get("node_modules/playwright", {}).get("version")
+    m = re.search(r"^PLAYWRIGHT_IMAGE\s*:?=\s*mcr\.microsoft\.com/playwright:v([^-@\s]+)-noble@sha256:[0-9a-f]{64}$", (ROOT / "Makefile").read_text(), re.M)
+    if not m:
+        return ["the Makefile has no PLAYWRIGHT_IMAGE pinned by digest"]
+    if m.group(1) != pinned:
+        return [f"the Makefile's Playwright image is v{m.group(1)}; the lockfile pins playwright {pinned}"]
+    return []
+
+
 def waivers(pkg: Path, today: datetime.date) -> tuple[dict[str, str], list[str]]:
     path = pkg / "audit-ignore.toml"
     if not path.exists():
@@ -159,6 +171,8 @@ def main() -> int:
         package = json.loads((pkg / "package.json").read_text())
         problems += [f"{pkg.name}: {p}" for p in check_licences(lock)]
         problems += check_node(package, pkg.name)
+        if pkg.name == "card-gallery":
+            problems += [f"{pkg.name}: {p}" for p in check_playwright_image(lock)]
         if not offline:
             problems += check_advisories(pkg)
         n += len(lock["packages"]) - 1

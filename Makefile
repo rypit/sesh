@@ -4,7 +4,7 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images
+.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
 
 check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
@@ -68,6 +68,41 @@ no-instance-data:
 IMAGES ?=
 images:
 	scripts/dev-images.sh $(IMAGES)
+
+# Card screenshots (specs/035 US6, contracts/screenshots.md): the
+# gateway's example writes every card fixture as a page into target/,
+# then scripts/card-gallery/shoot.mjs shoots them in Chromium inside the
+# Playwright image, pinned by digest at the version the lockfile pins
+# (scripts/npm-check.py checks they match). No stack, no Open WebUI.
+# Behind an HTTPS proxy (a cloud session), npm ci reaches the registry
+# through it, trusting its CA.
+PLAYWRIGHT_IMAGE := mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+GALLERY := target/card-gallery
+GALLERY_HTTPS_PROXY := $(or $(HTTPS_PROXY),$(https_proxy))
+GALLERY_PROXY_CA := $(firstword $(wildcard $(SSL_CERT_FILE) /root/.ccr/ca-bundle.crt))
+GALLERY_NET := $(if $(GALLERY_HTTPS_PROXY),--network host -e HTTPS_PROXY=$(GALLERY_HTTPS_PROXY) \
+  $(if $(GALLERY_PROXY_CA),-v $(GALLERY_PROXY_CA):/tmp/proxy-ca.crt:ro -e NODE_EXTRA_CA_CERTS=/tmp/proxy-ca.crt))
+screenshots:
+	rm -rf $(GALLERY)
+	mkdir -p $(GALLERY)/pages docs/screenshots/cards
+	cargo run --locked -q -p sesh-gateway --example card-gallery -- $(GALLERY)/pages
+	docker run --rm --init --ipc=host --user "$$(id -u):$$(id -g)" -e HOME=/tmp $(GALLERY_NET) \
+	  -v "$(CURDIR):/repo" -w /tmp $(PLAYWRIGHT_IMAGE) sh -euc '\
+	    cp /repo/scripts/card-gallery/package.json /repo/scripts/card-gallery/package-lock.json /repo/scripts/card-gallery/shoot.mjs /tmp/; \
+	    npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error; \
+	    node shoot.mjs /repo/$(GALLERY)/pages /repo/docs/screenshots/cards'
+
+# Twice, byte for byte (FR-028), then against what is committed (FR-029):
+# a changed, missing or extra screenshot fails.
+screenshots-check:
+	$(MAKE) screenshots
+	rm -rf $(GALLERY)-first
+	cp -a docs/screenshots/cards $(GALLERY)-first
+	$(MAKE) screenshots
+	diff -r $(GALLERY)-first docs/screenshots/cards
+	@if [ -n "$$(git status --porcelain --untracked-files=all -- docs/screenshots/cards)" ]; then \
+	  git status --short --untracked-files=all -- docs/screenshots/cards; \
+	  echo "docs/screenshots/cards differs from what the cards draw: run make screenshots and commit it (specs/035 FR-029)" >&2; exit 1; fi
 
 # STACK_TESTS picks stack tests by name, space-separated (CI runs one per
 # job), e.g.
