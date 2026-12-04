@@ -7,7 +7,8 @@
 //! attribute.
 
 use super::model::*;
-use super::words::{Slot, Time, TimeStyle, Words, escape_value};
+use super::words::{Outside, Slot, Time, TimeStyle, Words, escape_value};
+use sesh_core::FieldKind;
 
 /// The whole card: `#card`, its label, its blocks and the line that
 /// says what happened (`#result`).
@@ -24,7 +25,7 @@ pub fn card(c: &Card) -> String {
     )
 }
 
-fn blocks(bs: &[Block]) -> String {
+pub(crate) fn blocks(bs: &[Block]) -> String {
     bs.iter().map(block).collect()
 }
 
@@ -124,6 +125,83 @@ fn block(b: &Block) -> String {
             Time::new(t.at, TimeStyle::Day).html()
         ),
         Block::Live => "<div class=live><img id=live alt=\"\"></div>".into(),
+        Block::Call { rows, full: false } => {
+            // The summary: short values in rows, long texts quoted after.
+            let (mut dl, mut quotes) = (String::new(), String::new());
+            for r in rows {
+                if r.kind == FieldKind::Text {
+                    quotes.push_str(&format!(
+                        "<p class=note>{}</p><div class=quote>{}</div>",
+                        r.label.html(),
+                        lines(&r.value)
+                    ));
+                } else {
+                    dl.push_str(&format!(
+                        "<dt>{}</dt><dd>{}</dd>",
+                        r.label.html(),
+                        lines(&r.value)
+                    ));
+                }
+            }
+            if dl.is_empty() {
+                quotes
+            } else {
+                format!("<dl class=\"fields sum\">{dl}</dl>{quotes}")
+            }
+        }
+        Block::Call { rows, full: true } => {
+            let mut out = String::from("<dl class=fields>");
+            for r in rows {
+                let label = if r.extra {
+                    format!(
+                        "<code>{}</code> <span class=note>{}</span>",
+                        r.label.html(),
+                        Words::new("(another argument)").html()
+                    )
+                } else {
+                    r.label.html()
+                };
+                out.push_str(&format!(
+                    "<dt>{label}</dt><dd><div class=\"value k-{}\" dir=auto>{}</div></dd>",
+                    r.kind.as_str(),
+                    lines(&r.value)
+                ));
+            }
+            out.push_str("</dl>");
+            out
+        }
+        Block::Pick(ps) => format!(
+            "<div class=form>{}</div>",
+            ps.iter().map(pick).collect::<String>()
+        ),
+    }
+}
+
+/// A value's lines, each outside text.
+fn lines(v: &[Outside]) -> String {
+    v.iter().map(Outside::html).collect::<Vec<_>>().join("<br>")
+}
+
+fn pick(p: &Pick) -> String {
+    let name = escape_value(p.name);
+    match &p.input {
+        PickInput::Tick { checked } => format!(
+            "<label class=check><input type=checkbox name={name}{}> {}</label>",
+            if *checked { " checked" } else { "" },
+            p.label.html()
+        ),
+        PickInput::One(options) => {
+            let mut out = format!("<p>{}</p>", p.label.html());
+            for (value, label, checked) in options {
+                out.push_str(&format!(
+                    "<label class=check><input type=radio name={name} value={}{}> {}</label>",
+                    escape_value(value),
+                    if *checked { " checked" } else { "" },
+                    label.html()
+                ));
+            }
+            out
+        }
     }
 }
 
@@ -478,6 +556,70 @@ data-style=day>Thursday 15 January</time></h2>"
             one(Block::Live),
             "<div class=live><img id=live alt=\"\"></div>"
         );
+        // An approval's call: its labels and values are outside text; an
+        // extra argument says so; the summary quotes a long text.
+        let row = |label: &str, extra, kind, v: &[&str]| CallRow {
+            label: Outside::new(label, 100),
+            extra,
+            kind,
+            value: v.iter().map(|x| Outside::whole(x, kind)).collect(),
+        };
+        let rows = || {
+            vec![
+                row("To", false, FieldKind::Addresses, &["a@x.org", "<b@x.org>"]),
+                row("To</dt>", true, FieldKind::Other, &["x"]),
+                row("Body", false, FieldKind::Text, &["hi\nthere"]),
+            ]
+        };
+        assert_eq!(
+            one(Block::Call {
+                rows: rows(),
+                full: true
+            }),
+            "<dl class=fields><dt><bdi dir=auto>To</bdi></dt><dd><div class=\"value k-addresses\" dir=auto>\
+<bdi dir=auto>a@x.org</bdi><br><bdi dir=auto>&lt;b@x.org&gt;</bdi></div></dd>\
+<dt><code><bdi dir=auto>To&lt;/dt&gt;</bdi></code> <span class=note>(another argument)</span></dt>\
+<dd><div class=\"value k-other\" dir=auto><bdi dir=auto>x</bdi></div></dd>\
+<dt><bdi dir=auto>Body</bdi></dt><dd><div class=\"value k-text\" dir=auto><bdi dir=auto>hi\nthere</bdi></div></dd></dl>"
+        );
+        let sum = one(Block::Call {
+            rows: rows(),
+            full: false,
+        });
+        assert!(
+            sum.starts_with("<dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt>")
+                && sum.ends_with(
+                    "</dl><p class=note><bdi dir=auto>Body</bdi></p>\
+<div class=quote><bdi dir=auto>hi\nthere</bdi></div>"
+                ),
+            "{sum}"
+        );
+        check(&sum).unwrap();
+        // A choice's controls are named by the gateway; the text beside
+        // them is outside text.
+        let picked = one(Block::Pick(vec![
+            Pick {
+                name: "c0",
+                label: Line::from("Post results in"),
+                input: PickInput::One(vec![
+                    ("o0", Line::from("This chat"), true),
+                    ("o1", Line::from("With ").then(o("<b>max")), false),
+                ]),
+            },
+            Pick {
+                name: "c1",
+                label: Line::from("Loud"),
+                input: PickInput::Tick { checked: false },
+            },
+        ]));
+        assert_eq!(
+            picked,
+            "<div class=form><p>Post results in</p>\
+<label class=check><input type=radio name=c0 value=o0 checked> This chat</label>\
+<label class=check><input type=radio name=c0 value=o1> With <bdi dir=auto>&lt;b&gt;max</bdi></label>\
+<label class=check><input type=checkbox name=c1> Loud</label></div>"
+        );
+        check(&picked).unwrap();
         // A button that shows a group's other face posts nothing.
         assert_eq!(
             action(&Action {

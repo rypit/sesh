@@ -1,6 +1,8 @@
 //! The person's approval page and one-time credential form (contracts/approvals.md
 //! and credentials.md).
 
+use super::card::words::{Line, Outside, Time, TimeStyle};
+use super::card::{Action, Block, Card, CardKind, Pick, PickInput, Style, Target};
 use super::*;
 
 /// The request's heading as the person reads it: the gateway's stored
@@ -29,194 +31,306 @@ pub(super) async fn approve_page(
     match gw.approvals.get(&id).await {
         Ok(Some(r)) => strict_page(
             "Approval",
-            &approval_body(&r, shown_name(&gw, &r).as_deref(), approvals::now()),
+            &super::card::render::card(&approval_card(
+                &r,
+                shown_name(&gw, &r).as_deref(),
+                approvals::now(),
+            )),
         ),
         Ok(None) => (StatusCode::NOT_FOUND, "no such request").into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "approvals unavailable").into_response(),
     }
 }
 
-/// The page for one request (specs/012 contracts/approvals.md, specs/032):
-/// the gateway's question, a summary of the stored call, the buttons
-/// while it waits or what became of it, and the call field by field.
+/// One request as the person reads it, on its page and on its card
+/// (specs/012 contracts/approvals.md, specs/032, specs/035): the
+/// gateway's question, a summary of the stored call, the buttons while
+/// it waits or what became of it, and the call field by field.
 ///
-/// `shown` is the agent's display name, when the agent still exists: the
+/// `name` is the agent's display name, when the agent still exists: the
 /// person sees it with the id in brackets (specs/024 FR-003). The stored
 /// request is unchanged and names the id only.
-pub(super) fn approval_body(r: &approvals::Request, name: Option<&str>, now: u64) -> String {
+pub(super) fn approval_card(r: &approvals::Request, name: Option<&str>, now: u64) -> Card {
     use crate::approvals::{fields, render};
     let (question, yes, no) = render::words(&r.connector, &r.method);
-    // The chat names the agent above the card; the details name it too.
-    let mut b = format!("<p class=who>Approval Required</p><h1 class=ask>{question}</h1>");
-    let asked = escape(&heading(r, name), FieldKind::Text);
-    let shown = r.fields.as_ref().map(fields::from_json);
-    if shown.is_none() {
-        // Nothing to summarise: the request as it was stored.
-        b.push_str(&format!("<p>{asked}</p>"));
+    let open = r.state == "pending" && r.expires_at > now;
+    let mut c = Card::new("Approval Required").with(Block::Heading(question.into()));
+    if open || r.state == "running" {
+        c = c.poll(3);
     }
+    // The request as stored: its heading names the agent, and its
+    // description is the agent's.
+    let asked = || Block::Note(Line::new().then(Outside::lines(&heading(r, name), 2_000)));
+    let shown = r.fields.as_ref().map(fields::from_json);
     let mut look = render::Look::default();
-    if let Some(f) = &shown {
-        let (summary, l) = render::summary_html(&r.connector, &r.method, f);
-        b.push_str(&summary);
-        look = l;
+    match &shown {
+        // Nothing to summarise: the request as it was stored.
+        None => c = c.with(asked()),
+        Some(f) => {
+            let (summary, l) = render::summary(&r.connector, &r.method, f);
+            c.blocks.extend(summary);
+            look = l;
+        }
     }
     // specs/032 FR-007: what needs a second look says so, above the buttons.
-    let mut notes = vec![];
-    if look.hidden {
-        notes.push("it contains hidden or look-alike characters, marked where they stand");
-    }
-    if look.unplaced {
-        notes.push("there is more to it than this summary shows");
-    }
-    if !notes.is_empty() {
-        b.push_str(&format!(
-            "<p class=warn>Look at this one closely: {}. The details are open below.</p>",
-            notes.join(", and ")
-        ));
-    }
-    match r.state.as_str() {
-        "pending" if r.expires_at > now && shown.is_some() => {
-            // What only the person chooses on this request (specs/022).
-            if let Some(c) = &r.choices {
-                b.push_str(&render::choices_html(&fields::choices_from_json(c)));
-            }
-            b.push_str(&format!(
-                "<div class=row><button class=go data-decision=approve>{yes}</button>\
-<button class=alt data-decision=deny>{no}</button><span class=exp>Expires in {} minutes</span></div>",
-                r.expires_at.saturating_sub(now).div_ceil(60)
-            ));
-            let standing = standing_html(r, name);
-            if !standing.is_empty() {
-                b.push_str(&format!(
-                    "<details class=more><summary>Always allow or deny requests like this</summary>{standing}</details>"
-                ));
-            }
-        }
-        "pending" if shown.is_none() => b.push_str(
-            "<p>This request was made before an update, and can't be approved here. Ask the agent to try again.</p>",
+    let warn = match (look.hidden, look.unplaced) {
+        (true, true) => Some(
+            "Look at this one closely: it contains hidden or look-alike characters, marked where they stand, and there is more to it than this summary shows. The details are open below.",
         ),
-        "pending" | "expired" => b.push_str("<p>This request expired; nothing was done.</p>"),
-        "denied" => b.push_str(&format!(
-            "<p>Denied ({}); nothing was done.</p>",
-            escape(r.reason.as_deref().unwrap_or("denied by the person"), FieldKind::Text)
-        )),
-        "running" => b.push_str("<p>Approved, and running now.</p>"),
-        "done" => {
-            b.push_str(&format!(
-                "<p><b>{}</b></p>",
-                escape(r.outcome_text.as_deref().unwrap_or("Done."), FieldKind::Text)
-            ));
-            b.push_str(if r.delivered_at.is_some() {
-                "<p class=note>The agent has been told.</p>"
-            } else {
-                "<p class=note>The agent hasn't collected the outcome yet.</p>"
+        (true, false) => Some(
+            "Look at this one closely: it contains hidden or look-alike characters, marked where they stand. The details are open below.",
+        ),
+        (false, true) => Some(
+            "Look at this one closely: there is more to it than this summary shows. The details are open below.",
+        ),
+        (false, false) => None,
+    };
+    if let Some(w) = warn {
+        c = c.with(Block::Warn(w.into()));
+    }
+    let note = |w: &'static str| Block::Note(w.into());
+    match r.state.as_str() {
+        "pending" if open && shown.is_some() => {
+            // What only the person chooses on this request (specs/022).
+            let picks = r
+                .choices
+                .as_ref()
+                .map(|c| render::choices(&fields::choices_from_json(c)))
+                .unwrap_or_default();
+            if !picks.is_empty() {
+                c = c.with(Block::Pick(picks));
+            }
+            let expires = Time::new(
+                i64::try_from(r.expires_at).unwrap_or(i64::MAX),
+                TimeStyle::Relative,
+            );
+            c = c.with(Block::Buttons {
+                actions: vec![
+                    Action {
+                        verb: "approve",
+                        label: yes.into(),
+                        style: Style::Main,
+                        target: Target::Post {
+                            path: "",
+                            collect: render::CHOICE_NAMES,
+                        },
+                    },
+                    Action {
+                        verb: "deny",
+                        label: no.into(),
+                        style: Style::Alt,
+                        target: Target::Post {
+                            path: "",
+                            collect: &[],
+                        },
+                    },
+                ],
+                expires: Some(expires),
             });
+            if let Some(blocks) = standing(r, name) {
+                c = c.with(Block::Details {
+                    key: "standing",
+                    summary: "Always allow or deny requests like this".into(),
+                    open: false,
+                    blocks,
+                });
+            }
         }
-        other => b.push_str(&format!("<p>State: {}</p>", escape(other, FieldKind::Text))),
+        "pending" if shown.is_none() => {
+            c = c.with(note(
+                "This request was made before an update, and can't be approved here. Ask the agent to try again.",
+            ));
+        }
+        "pending" | "expired" => c = c.with(note("This request expired; nothing was done.")),
+        "denied" => {
+            c = c.with(Block::Note(
+                Line::from("Denied (")
+                    .then(Outside::new(
+                        r.reason.as_deref().unwrap_or("denied by the person"),
+                        500,
+                    ))
+                    .then("); nothing was done."),
+            ));
+        }
+        "running" => c = c.with(note("Approved, and running now.")),
+        "done" => {
+            c = c
+                .with(Block::Quote(Outside::lines(
+                    r.outcome_text.as_deref().unwrap_or("Done."),
+                    2_000,
+                )))
+                .with(note(if r.delivered_at.is_some() {
+                    "The agent has been told."
+                } else {
+                    "The agent hasn't collected the outcome yet."
+                }));
+        }
+        other => {
+            c = c.with(Block::Note(
+                Line::from("State: ").then(Outside::new(other, 40)),
+            ));
+        }
     }
     // specs/032 FR-006: the whole call, one tap away. Nothing has
     // happened while it waits, so it is told in the future.
     if let Some(f) = &shown {
-        let (title, note) = match r.state.as_str() {
-            "pending" if r.expires_at > now => (
+        let (summary, said) = match r.state.as_str() {
+            "pending" if open => (
                 "Exactly what will be done",
-                "If you approve, this call will be made with exactly these values, shown in full. Nothing has been done yet.",
+                "If you approve, this call will be made with exactly these values, shown in full. Nothing has been done yet. Hidden characters appear as ⟦U+…⟧.",
             ),
             "running" | "done" => (
                 "Exactly what was done",
-                "The call was made with exactly these values, shown in full.",
+                "The call was made with exactly these values, shown in full. Hidden characters appear as ⟦U+…⟧.",
             ),
             _ => (
                 "Exactly what was asked",
-                "The call would have been made with exactly these values, shown in full. Nothing was done.",
+                "The call would have been made with exactly these values, shown in full. Nothing was done. Hidden characters appear as ⟦U+…⟧.",
             ),
         };
-        b.push_str(&format!(
-            "<details class=more{}><summary>{title}</summary><p>{asked}</p>{}\
-<p class=note>{note} Hidden characters appear as ⟦U+…⟧.</p></details>",
-            if notes.is_empty() { "" } else { " open" },
-            render::fields_html(f)
-        ));
+        c = c.with(Block::Details {
+            key: "exact",
+            summary: summary.into(),
+            open: warn.is_some(),
+            blocks: vec![asked(), render::call(f), note(said)],
+        });
     }
-    b
+    c
+}
+
+/// The names of a standing rule's scope fields' controls, by their place
+/// in the action's policy row.
+const SCOPE_NAMES: &[&str] = &["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"];
+
+/// What Always allow and Always deny collect.
+const ALWAYS: &[&str] = &[
+    "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "agents", "expires",
+];
+
+/// The standing rule's offer for a request whose action has one.
+fn offer_for(
+    r: &approvals::Request,
+) -> Option<(&'static crate::policy::Policy, crate::policy::Offer)> {
+    let args = r.args.as_ref()?;
+    let (row, call) = crate::policy::for_request(&r.connector, &r.method, args, r.target.as_ref())?;
+    let o = crate::policy::offer(row, &call)?;
+    Some((row, o))
 }
 
 /// The standing choices for a request whose action offers them (specs/015
 /// contracts/approvals.md): the narrowest scope, preselected, each field's
 /// widening, which agents, and until when. `name` is the agent's display
 /// name, shown with its id as on the rest of the page.
-pub(super) fn standing_html(r: &approvals::Request, name: Option<&str>) -> String {
-    let Some(args) = &r.args else {
-        return String::new();
-    };
-    let Some((row, call)) =
-        crate::policy::for_request(&r.connector, &r.method, args, r.target.as_ref())
-    else {
-        return String::new();
-    };
-    let Some(o) = crate::policy::offer(row, &call) else {
-        return String::new();
-    };
-    let mut h = format!(
-        "<fieldset id=standing data-narrow=\"{}\" data-wide=\"{}\">",
-        escape(&ascii_json(&json!(o.narrow)), FieldKind::Text),
-        escape(&ascii_json(&json!(o.wide)), FieldKind::Text),
-    );
-    for f in row.scope {
+fn standing(r: &approvals::Request, name: Option<&str>) -> Option<Vec<Block>> {
+    let (row, o) = offer_for(r)?;
+    let mut blocks = vec![];
+    let mut picks = vec![];
+    for (f, control) in row.scope.iter().zip(SCOPE_NAMES) {
         // Shown as the field boxes are: hidden characters marked.
-        let kind = match f.kind {
-            crate::policy::Kind::Address | crate::policy::Kind::Host => {
-                sesh_core::FieldKind::Address
-            }
-            crate::policy::Kind::Exact => sesh_core::FieldKind::Other,
-        };
-        let list = |v: &[String]| {
+        let list = |v: &[String]| -> Line {
             if v.is_empty() {
-                "none".to_string()
-            } else {
-                v.iter()
-                    .map(|x| super::card::words::escape(x, kind))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                return Line::from("none");
             }
+            let mut line = Line::new();
+            for (i, x) in v.iter().enumerate() {
+                if i > 0 {
+                    line = line.then(", ");
+                }
+                line = line.then(match f.kind {
+                    crate::policy::Kind::Address | crate::policy::Kind::Host => {
+                        Outside::address(x, 500)
+                    }
+                    crate::policy::Kind::Exact => Outside::new(x, 2_000),
+                });
+            }
+            line
         };
         let (n, w) = (&o.narrow[f.name], &o.wide[f.name]);
-        let label = escape(f.name, FieldKind::Text);
         if n == w {
-            h.push_str(&format!("<p>{label}: <b>{}</b></p>", list(n)));
+            blocks.push(Block::Note(Line::from(f.name).then(": ").and(list(n))));
         } else {
-            h.push_str(&format!(
-                "<p>{label}: <label><input type=radio name=f-{label} value=narrow checked> {}</label> \
-<label><input type=radio name=f-{label} value=wide> {}</label></p>",
-                list(n),
-                list(w)
-            ));
+            picks.push(Pick {
+                name: control,
+                label: Line::from(f.name).then(":"),
+                input: PickInput::One(vec![("narrow", list(n), true), ("wide", list(w), false)]),
+            });
         }
     }
-    h.push_str(&format!(
-        "<p>For: <label><input type=radio name=agents value=this checked> only {}</label> \
-<label><input type=radio name=agents value=all> all my agents</label></p>\
-<p>Until: <label><input type=radio name=expires value=never checked> I revoke it</label> \
-<label><input type=radio name=expires value=30d> 30 days</label></p>\
-<button class='sm alt' data-decision=always_allow>Always allow</button><button class='sm alt' data-decision=always_deny>Always deny</button></fieldset>",
-        escape(&approvals::asker(name, &r.agent), FieldKind::Text)
-    ));
-    h
+    picks.push(Pick {
+        name: "agents",
+        label: "For:".into(),
+        input: PickInput::One(vec![
+            (
+                "this",
+                Line::from("only ").then(Outside::new(&approvals::asker(name, &r.agent), 200)),
+                true,
+            ),
+            ("all", "all my agents".into(), false),
+        ]),
+    });
+    picks.push(Pick {
+        name: "expires",
+        label: "Until:".into(),
+        input: PickInput::One(vec![
+            ("never", "I revoke it".into(), true),
+            ("30d", "30 days".into(), false),
+        ]),
+    });
+    blocks.push(Block::Pick(picks));
+    let always = |verb, label: &'static str| Action {
+        verb,
+        label: label.into(),
+        style: Style::Small,
+        target: Target::Post {
+            path: "",
+            collect: ALWAYS,
+        },
+    };
+    blocks.push(Block::Buttons {
+        actions: vec![
+            always("always_allow", "Always allow"),
+            always("always_deny", "Always deny"),
+        ],
+        expires: None,
+    });
+    Some(blocks)
 }
 
-/// JSON with every non-ASCII character escaped, so a data attribute never
-/// carries a hidden character.
-fn ascii_json(v: &Value) -> String {
-    let mut out = String::new();
-    for c in v.to_string().chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut buf = [0u16; 2];
-            for u in c.encode_utf16(&mut buf) {
-                out.push_str(&format!("\\u{u:04x}"));
+/// A decision as the card model's controls send it (`action`, and each
+/// control by its name: specs/035) in the words the deciding code reads
+/// (`decision`, `choices`, `scope`, `agents`, `expires`). The scope is
+/// rebuilt here from the request's own offer, so only a narrow or a
+/// wide value it offered can be chosen. A body with `decision` is taken
+/// as it is.
+fn decision_body(r: Option<&approvals::Request>, b: &Value) -> Value {
+    let Some(action) = b["action"].as_str().filter(|_| b["decision"].is_null()) else {
+        return b.clone();
+    };
+    let mut out = json!({"secret": b["secret"], "decision": action});
+    match action {
+        "approve" => {
+            if let Some(c) = r.and_then(|r| r.choices.as_ref()) {
+                let offered = crate::approvals::fields::choices_from_json(c);
+                out["choices"] = crate::approvals::render::answers(&offered, b);
             }
         }
+        "always_allow" | "always_deny" => {
+            if let Some((row, o)) = r.and_then(offer_for) {
+                let mut scope = serde_json::Map::new();
+                for (f, control) in row.scope.iter().zip(SCOPE_NAMES) {
+                    let from = if b[*control] == "wide" {
+                        &o.wide
+                    } else {
+                        &o.narrow
+                    };
+                    scope.insert(f.name.to_string(), json!(from[f.name]));
+                }
+                out["scope"] = Value::Object(scope);
+            }
+            out["agents"] = b["agents"].clone();
+            out["expires"] = b["expires"].clone();
+        }
+        _ => {}
     }
     out
 }
@@ -325,6 +439,8 @@ pub(super) async fn approve(
     Path(id): Path<String>,
     Json(b): Json<Value>,
 ) -> Response {
+    let req = gw.approvals.get(&id).await.ok().flatten();
+    let b = decision_body(req.as_ref(), &b);
     let secret = b["secret"].as_str().unwrap_or("");
     let (approve, effect) = match b["decision"].as_str() {
         Some("approve") => (true, None),
@@ -338,7 +454,6 @@ pub(super) async fn approve(
             );
         }
     };
-    let req = gw.approvals.get(&id).await.ok().flatten();
     let mut rule = None;
     if let Some(effect) = effect {
         let Some(r) = &req else {
@@ -706,84 +821,14 @@ pub(super) async fn fill(
     (StatusCode::OK, "Saved. You can close this page.")
 }
 
-/// The card's shell (specs/015 contracts/approvals.md): it shows nothing
-/// until its script proves the card's secret, then the request's page in a
-/// compact layout. Framed in the Open WebUI message, like the live view.
+/// The card's shell (specs/015 contracts/approvals.md, specs/035): it
+/// shows nothing until the card script proves the card's secret, then
+/// the request's card. Framed in the Open WebUI message.
 pub(super) async fn card_page(Path(_id): Path<String>) -> Response {
-    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
-<title>Approval</title><style>{shared}{css}\
-.note{{font-size:12px;margin:12px 0}}#standing button{{margin:4px 8px 4px 0}}#result{{margin:14px 0}}</style>\
-<div id=card>Loading…</div><p id=result></p><script nonce={nonce}>{CARD_JS}</script>",
-        shared = super::card::LEGACY_STYLE,
-        css = crate::approvals::render::CSS,
-    );
-    let csp = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'"
-    );
-    (
-        [
-            (axum::http::header::CONTENT_SECURITY_POLICY, csp),
-            (
-                axum::http::header::REFERRER_POLICY,
-                "no-referrer".to_string(),
-            ),
-            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
-        ],
-        Html(html),
-    )
-        .into_response()
+    super::card::page(CardKind::Approval, "Approval Required")
 }
 
-const CARD_JS: &str = r#"const secret = location.hash.slice(1), base = location.pathname;
-let last = "";
-async function post(path, body) {
-  const r = await fetch(path, {method: "POST", headers: {"content-type": "application/json"},
-    body: JSON.stringify(Object.assign({secret}, body))});
-  return [r.status, await r.json().catch(() => ({}))];
-}
-const pick = (n, d) => { const e = document.querySelector('input[name="' + n + '"]:checked'); return e ? e.value : d; };
-function wire() {
-  for (const b of document.querySelectorAll("button[data-decision]"))
-    b.addEventListener("click", async () => {
-      const decision = b.dataset.decision, fs = document.getElementById("standing");
-      let body = {decision};
-      if (decision === "approve" && document.getElementById("choices")) {
-        const choices = {};
-        for (const e of document.querySelectorAll("[data-choice]")) {
-          if (e.type === "checkbox") choices[e.dataset.choice] = e.checked;
-          else if (e.checked) choices[e.dataset.choice] = e.value;
-        }
-        body = {decision, choices};
-      }
-      if (decision.startsWith("always") && fs) {
-        const narrow = JSON.parse(fs.dataset.narrow), wide = JSON.parse(fs.dataset.wide), scope = {};
-        for (const k of Object.keys(narrow)) scope[k] = pick("f-" + k, "narrow") === "wide" ? wide[k] : narrow[k];
-        body = {decision, scope, agents: pick("agents", "this"), expires: pick("expires", "never")};
-      }
-      for (const x of document.querySelectorAll("button")) x.disabled = true;
-      document.getElementById("result").textContent = "Working…";
-      const [s, t] = await post(base, body);
-      // The card's own text says what happened; only a failure is added.
-      document.getElementById("result").textContent = s === 200 ? "" : (t.message || ("Error " + s));
-      load();
-    });
-}
-async function load() {
-  const [s, t] = await post(base + "/state", {});
-  if (s !== 200) { document.getElementById("card").textContent = t.message || "This card expired. The request is still on your phone."; return; }
-  if (t.state !== last) { last = t.state; document.getElementById("card").innerHTML = t.html; wire(); }
-  if (t.state === "pending" || t.state === "running") setTimeout(load, 3000);
-}
-// The chat sizes the frame to the height the card tells it (a number,
-// and nothing else); the card acts on nothing the chat sends.
-// The body's own height, so the frame shrinks again when the card does.
-const tell = () => parent.postMessage({type: "iframe:height", height: Math.ceil(document.body.getBoundingClientRect().height) + 16}, "*");
-new ResizeObserver(tell).observe(document.body);
-load();"#;
-
-/// The card's request, rendered as its page is, for the card's script.
+/// The card's request, drawn as its page is, for the card script.
 pub(super) async fn card_state(
     State(gw): State<Arc<Gateway>>,
     Path(id): Path<String>,
@@ -797,8 +842,10 @@ pub(super) async fn card_state(
         );
     };
     match gw.approvals.get(&card.request).await {
-        Ok(Some(r)) => Json(json!({"state": r.state, "html": approval_body(&r, shown_name(&gw, &r).as_deref(), approvals::now())}))
-            .into_response(),
+        Ok(Some(r)) => {
+            let c = approval_card(&r, shown_name(&gw, &r).as_deref(), approvals::now());
+            Json(json!({"state": r.state, "html": super::card::render::card(&c)})).into_response()
+        }
         Ok(None) => msg(StatusCode::NOT_FOUND, "This request is gone."),
         Err(_) => msg(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -821,6 +868,8 @@ pub(super) async fn card_decide(
             "This card expired. The request is still on your phone.",
         );
     };
+    let req = gw.approvals.get(&card.request).await.ok().flatten();
+    let b = decision_body(req.as_ref(), &b);
     let (approve, effect) = match b["decision"].as_str() {
         Some("approve") => (true, None),
         Some("deny") => (false, None),
@@ -828,7 +877,6 @@ pub(super) async fn card_decide(
         Some("always_deny") => (false, Some(crate::policy::Effect::Deny)),
         _ => return msg(StatusCode::BAD_REQUEST, "unknown decision"),
     };
-    let req = gw.approvals.get(&card.request).await.ok().flatten();
     if req.as_ref().is_some_and(|r| r.agent != card.agent) {
         return msg(StatusCode::FORBIDDEN, "This card isn't for that request.");
     }
@@ -873,7 +921,7 @@ mod tests {
         assert_eq!(heading(&r, Some("sesh")), r.shown_text);
         // The name is the operator's text, and still escaped on the page.
         r.shown_text = approvals::shown_text("ana-main", "mail", "send", "Send.");
-        let page = approval_body(&r, Some("<b>max"), 0);
+        let page = super::super::card::render::card(&approval_card(&r, Some("<b>max"), 0));
         assert!(
             page.contains("&lt;b&gt;max (ana-main) wants to run"),
             "{page}"

@@ -69,6 +69,7 @@ pub(crate) const THEME_VARS: &[&str] = &[
 #[allow(dead_code)]
 mod model {
     use super::words::{Line, Outside, Time, Words};
+    use sesh_core::FieldKind;
 
     pub struct Card {
         /// The small grey label above the title: "Memory", "Calendar".
@@ -152,6 +153,44 @@ mod model {
         Day(Time),
         /// The live view's image stream (the live view only).
         Live,
+        /// An approval's stored call (specs/012 research.md R4, specs/032):
+        /// each label as the gateway stored it when the request was made
+        /// (an extra argument's name is the agent's, so it is marked as
+        /// one), each value whole. `full` is the details' list, every
+        /// value in its box; otherwise the summary, a long text quoted.
+        Call {
+            rows: Vec<CallRow>,
+            full: bool,
+        },
+        /// Choices whose options name things from outside (an approval's
+        /// choices and its standing rule's scope, specs/022 R10, specs/015):
+        /// each control's name and values are the gateway's, never the
+        /// text beside them.
+        Pick(Vec<Pick>),
+    }
+
+    pub struct CallRow {
+        pub label: Outside,
+        /// An argument the method declares no label for.
+        pub extra: bool,
+        pub kind: FieldKind,
+        /// One a line: a list's items, or the one value.
+        pub value: Vec<Outside>,
+    }
+
+    pub struct Pick {
+        /// The control's name, which an action collects.
+        pub name: &'static str,
+        pub label: Line,
+        pub input: PickInput,
+    }
+
+    pub enum PickInput {
+        Tick {
+            checked: bool,
+        },
+        /// One of these: its value, its label, and whether it is chosen.
+        One(Vec<(&'static str, Line, bool)>),
     }
 
     pub enum Value {

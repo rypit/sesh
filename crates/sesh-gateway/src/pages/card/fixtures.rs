@@ -37,6 +37,7 @@ impl Fixture {
 pub fn all() -> Vec<Fixture> {
     let mut all = Vec::new();
     all.extend(memory());
+    all.extend(approvals());
     all.extend(schedule());
     all.extend(logins());
     all.extend(google());
@@ -383,6 +384,142 @@ fn fixture(
     }
 }
 
+/// The approval card for one asking action of each connector (specs/035
+/// T036), waiting for the person: Max (max) asks, at `NOW`, for fifteen
+/// minutes.
+fn approvals() -> Vec<Fixture> {
+    use crate::approvals::fields::{Choice, ChoiceKind, Shown, choices_to_json, to_json};
+    use crate::approvals::{Request, shown_text};
+    use sesh_core::FieldKind::{Address, Addresses, Other, Text};
+    let now = u64::try_from(NOW).unwrap_or(0);
+    let ask = |connector: &str,
+               method: &str,
+               description: &str,
+               fields: Vec<Shown>,
+               args: serde_json::Value,
+               choices: Option<serde_json::Value>| {
+        let mut r = Request::pending(format!("r-{method}"), "max", connector, method, now);
+        r.shown_text = shown_text("max", connector, method, description);
+        r.expires_at = now + 15 * 60;
+        r.fields = Some(to_json(&fields));
+        r.args = Some(args);
+        r.choices = choices;
+        crate::pages::approve::approval_card(&r, Some("Max"), now)
+    };
+    let extra = |name: &str, v: serde_json::Value| Shown {
+        label: name.into(),
+        value: v,
+        kind: Other,
+        extra: true,
+        restated: true,
+    };
+    let g = Shown::gateway;
+    let propose = ask(
+        "schedule",
+        "propose",
+        "Start a schedule: the agent is asked this again each time, while you are away, until it ends or you cancel it.",
+        vec![
+            g("Runs", "every day at 08:00", Other),
+            g("Until", "15 February 2026, 09:00", Other),
+            g("Run by", "Max (max)", Other),
+            g("Name", "Morning brief", Other),
+            g(
+                "Each time, the agent will be asked",
+                "Summarise my unread mail and what is on my calendar today.",
+                Text,
+            ),
+            extra("ends", serde_json::json!("2026-02-15T09:00:00Z")),
+            extra("trigger", serde_json::json!({"daily": "08:00"})),
+        ],
+        serde_json::json!({"title": "Morning brief",
+            "request": "Summarise my unread mail and what is on my calendar today.",
+            "trigger": {"daily": "08:00"}, "ends": "2026-02-15T09:00:00Z"}),
+        Some(choices_to_json(&[
+            Choice {
+                key: "where".into(),
+                label: "Post results in".into(),
+                kind: ChoiceKind::OneOf {
+                    options: vec![
+                        ("chat:c1".into(), "This chat".into()),
+                        ("main".into(), "My main chat with Max".into()),
+                    ],
+                    value: "chat:c1".into(),
+                },
+            },
+            Choice {
+                key: "loud".into(),
+                label: "It may notify me during quiet hours".into(),
+                kind: ChoiceKind::Flag {
+                    value: false,
+                    suggested: false,
+                },
+            },
+        ])),
+    );
+    let submit = ask(
+        "browser",
+        "click",
+        "Submit a form on shop.example by clicking \"Place order\".",
+        vec![
+            g("Site", "shop.example", Address),
+            g("Button", "Place order", Other),
+            Shown::gateway("Element number", serde_json::json!(14), Other),
+        ],
+        serde_json::json!({"n": 14}),
+        None,
+    );
+    let create = ask(
+        "calendar",
+        "create",
+        "Add an event to your calendar.",
+        vec![
+            g("Title", "Dentist", Other),
+            g("Start", "20 January 2026, 14:00", Other),
+            g("End", "20 January 2026, 14:45", Other),
+            g("Location", "Storgata 3, Tromsø", Other),
+        ],
+        serde_json::json!({"title": "Dentist", "start": "2026-01-20T14:00:00+01:00",
+            "end": "2026-01-20T14:45:00+01:00", "location": "Storgata 3, Tromsø"}),
+        None,
+    );
+    let send = ask(
+        "mail",
+        "send",
+        "Send an email.",
+        vec![
+            Shown::gateway("To", serde_json::json!(["kim@example.org"]), Addresses),
+            g("Subject", "Meter reading", Other),
+            g(
+                "Body",
+                "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna",
+                Text,
+            ),
+        ],
+        serde_json::json!({"to": ["kim@example.org"], "subject": "Meter reading",
+            "body": "Hi Kim,\n\nThe meter read 48213 this morning.\n\nAna"}),
+        None,
+    );
+    let add = ask(
+        "feeds",
+        "add",
+        "Follow a feed.",
+        vec![
+            g("Address", "https://blog.example.org/feed.xml", Address),
+            g("Name", "Example blog", Other),
+        ],
+        serde_json::json!({"url": "https://blog.example.org/feed.xml", "name": "Example blog"}),
+        None,
+    );
+    let f = |connector, card, content| fixture(connector, card, None, CardKind::Approval, content);
+    vec![
+        f("schedule", "approval-propose", propose),
+        f("browser", "approval-submit", submit),
+        f("calendar", "approval-create", create),
+        f("mail", "approval-send", send),
+        f("feeds", "approval-add", add),
+    ]
+}
+
 /// The memory note and the memory card (specs/035 T032, T035).
 fn memory() -> Vec<Fixture> {
     use crate::connectors::memory::{Event, Fact, Source};
@@ -480,6 +617,7 @@ fn memory() -> Vec<Fixture> {
 /// (specs/035 T040, T044).
 #[cfg(test)]
 const WITH_FIXTURES: &[CardKind] = &[
+    CardKind::Approval,
     CardKind::Note,
     CardKind::Memory,
     CardKind::Schedules,

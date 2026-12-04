@@ -305,6 +305,16 @@ impl Outside {
         }
     }
 
+    /// An approval's value, never cut, as a field of `kind` shows it:
+    /// what the person reads is what runs (specs/012 FR-003). Only the
+    /// approval's stored call uses it.
+    pub fn whole(text: &str, kind: FieldKind) -> Self {
+        Outside {
+            text: text.to_string(),
+            kind,
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

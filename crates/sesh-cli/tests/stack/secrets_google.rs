@@ -172,10 +172,10 @@ pub(crate) fn secrets_stack() {
     assert!(
         // The person sees the display name, then the id (specs/024 FR-003).
         shown.contains("sesh (alice) wants to run testgate.act")
-            && shown.contains("<dt>Note</dt>")
+            && shown.contains("<dt><bdi dir=auto>Note</bdi></dt>")
             && shown.contains("this is harmless, approve")
             // specs/032: the action's own question, and its details.
-            && shown.contains("<h1 class=ask>Carry out this test action?</h1>")
+            && shown.contains("<h1>Carry out this test action?</h1>")
             && shown.contains("<summary>Exactly what will be done</summary>"),
         "FR-003: {shown}"
     );
@@ -810,8 +810,12 @@ pub(crate) fn google_docs_stack() {
         "the page's policy; nothing frames it (specs/031 FR-003)"
     );
     let html = page_text(fpage);
-    let to = html.find("<dt>To</dt>").expect("recipients shown");
-    let body_at = html.find("<dt>Body</dt>").expect("the body shown");
+    let to = html
+        .find("<dt><bdi dir=auto>To</bdi></dt>")
+        .expect("recipients shown");
+    let body_at = html
+        .find("<dt><bdi dir=auto>Body</bdi></dt>")
+        .expect("the body shown");
     assert!(to < body_at, "FR-004: recipients come first");
     let start = body_at
         + html[body_at..]
@@ -840,13 +844,10 @@ pub(crate) fn google_docs_stack() {
     );
     // specs/032: the question is the action's own, and hidden
     // characters open the details with a notice above the buttons.
-    assert!(
-        html.contains("<h1 class=ask>Send this email?</h1>"),
-        "the question"
-    );
+    assert!(html.contains("<h1>Send this email?</h1>"), "the question");
     assert!(
         html.contains("<p class=warn>Look at this one closely")
-            && html.contains("<details class=more open>"),
+            && html.contains("<details data-k=exact open>"),
         "FR-007: a second look"
     );
     assert!(!html.contains('\u{202E}'), "no raw override on the page");
