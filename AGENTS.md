@@ -200,14 +200,46 @@ a page in `pages::framed_page` names the install's Open WebUI addresses
 `approvals_base_url`), and every other page refuses every frame. A new
 framed page is added to `framed_page` and its test; never set
 `frame-ancestors` or `X-Frame-Options` in a page.
-Every framed page is a card (feature 034, ADR 0040): `pages/card.rs` is
-the one place for a card's look (`card::STYLE`: the frame rule, the base
-style and the buttons; `card::shell` and `card::page`), and a card adds
-only its own rules after it. A plain `button` is the main action, `.alt`
-secondary, `.sm` small, and `.danger`, then `.sure-go` on a second tap in
-place, a thing that can't be undone. `every_frame_in_the_chat_is_a_card`
-fetches every prefix `framed_page` accepts and fails on a missing style,
-a second frame rule or a link. Open WebUI's page shows only the list of
+Every framed page is a card (feature 034, ADR 0040), and every card is
+built from one model (feature 035, ADR 0041) in `pages/card/`: a `Card`
+of `Block`s from a closed set (`card/mod.rs`), drawn only by
+`render::card`, styled only by `card::STYLE` (`card/style.css`) and run
+only by `CARD_JS` (`card/card.js`: data attributes, the page's nonce),
+in the shell of `card::page` (`card::full_page` for the memories and
+schedules pages). A new card is a definition there and its handlers,
+and `.claude/skills/create-card/SKILL.md` lists the steps; no card's
+module writes HTML, a style or a script, and only the live view adds a
+script of its own (its stream). Every word on a card is `Words` (a
+`&'static str`, or `Words::fill`'s fixed template with typed slots: a
+number, a time, a validated `Host`); anything an agent wrote or the
+gateway read from outside is `Outside`, bounded when made and shown only
+through the one escape (`words::escape`: entities, hidden and direction
+characters marked, in `<bdi dir=auto>`), never as a label, a button, an
+attribute or a link. An action is `Style::Main`, `Alt`, `Small` or
+`Danger` (the one two-tap confirm, in place), and posts to the card's
+own handler or puts another card in its place (`Target::Replace`).
+`every_frame_in_the_chat_is_a_card` fetches every prefix `framed_page`
+accepts and fails on a missing style or colour scheme, any script but
+`CARD_JS`, or a link, and loads each card's `/state` with hostile text
+(`fixtures::hostile_texts`) in every outside place, failing on what
+`render::check` refuses. Cards follow Open WebUI's theme: the style
+reads its variables (`webui::THEME_VARS`, the same names as
+`card::THEME_VARS`), and the operator's `custom.css` (the default is
+`deploy/webui/custom.css`, which `sesh init` and `sesh up` write to the
+data directory once, `init::ensure_theme`, and never again) is mounted
+read-only into Open WebUI at `/static/custom.css` and into the gateway,
+which serves the same bytes to cards at `/theme.css`; its colour-scheme
+rule gives every frame Open WebUI's light or dark setting. sesh never
+writes it at run time, and `sesh doctor`'s `webui-features` fails on a
+missing variable or rule. Every card shows an icon of its kind
+(`CardKind::icon()`, never from an agent or outside text), from a
+Material Symbols subset the gateway serves at `/card-icons.woff2`. Each
+card kind has mock fixtures (`card::fixtures::all()`); `make
+screenshots` draws them without the stack (the `card-gallery` example,
+`scripts/card-gallery/`) into `docs/screenshots/cards/<connector>/`,
+and the person commits the PNGs with the change; CI's
+`card-screenshots` job (`make screenshots-check`) fails on a
+difference, and nothing commits them but a person. Open WebUI's page shows only the list of
 a message's latest `embeds` event, so every event the relay sends
 carries all of the reply's cards so far, in order (`relay::Frames`,
 `replace` from the second card); never send a card in an `embeds`
@@ -217,10 +249,30 @@ consent link, which a card can't open. `relay::lines::LINES` gives every
 kind of card its row, all none but Google's; a new kind of card gets a
 row there, and no line may hold an agent's text, another link or
 "below". What a call that puts up a card tells the agent
-(`lines::SHOWN` from the show methods, `task.start`'s note,
-`approval_pending`'s `waiting`, a credential card's `next`) says the
-card on its reply tells the person: don't describe, list, link to or
-repeat it; a short reply is enough. The stub's scripted chat never
+(`lines::SHOWN` from the show methods, `lines::SHOWN_DRAFT`,
+`task.start`'s note, `approval_pending`'s `waiting`, a credential
+card's `next`) says the card on its reply tells the person: don't
+describe, list, link to or repeat it; a short reply is enough. What a
+card shows the person, the agent is given too (feature 035, ADR 0041):
+a show method (`memory.show`, `schedule.show`, `browser.logins`,
+`calendar.show`) returns `connectors::shown`'s summary of the card's
+rows (at most `SUMMARY_ROWS` rows, `SUMMARY_TEXT` characters a text and
+`SUMMARY_CHARS` in all, the rest counted in `left_out`), under
+`mcp::UNTRUSTED_HEADER`, with no secret-, login- or address-shaped
+field; `browser.logins` gives host names only. Cards that ask or act
+keep returning their call's result. `calendar.show({days})` (a read,
+1 to 14 days, only in the owner's chat turn) adds the agenda card
+(`pages/agenda_card.rs`, `/agenda-card/{grant}`, a one-hour page grant;
+its days are held in `pages::CardGrants`). `mail.draft` in the owner's
+chat turn adds the draft card (`pages/draft_card.rs`,
+`/draft-card/{grant}`, an hour, its grant bound to owner, agent and
+draft only in `pages::CardGrants`, so a restart ends it). The draft
+card's Send is the person's approval of `mail.send` for that draft: it
+carries the digest of the draft shown, the gateway re-reads the draft
+and refuses if it changed, writes the approved `mail.send` row (by the
+owner, on the card) before acting, and sends the stored draft once; no
+standing rule is offered, and Discard is audited first. No recipient,
+subject or body goes into the audit log. The stub's scripted chat never
 pastes a tool result, JSON or a link into a reply (`sentence` in
 `crates/sesh-stub-llm`, `no_step_ever_pastes_a_tool_result`).
 The memory card (feature 031 part 2, ADR 0037): a person's memories are
@@ -228,8 +280,8 @@ a card the gateway serves for a frame (`/memory-card/{grant}`,
 `pages/my_memories.rs`), opened by a one-hour grant bound to that person
 and that page (`pages::CARD_SECS`). Only the relay adds it
 (`relay::memory_embed`): when the agent called `memory.show()`, a read
-that returns nothing about the memories and works only in the owner's
-chat turn, or from the note under a reply, a small card whose button
+that works only in the owner's chat turn and returns the memories'
+summary (`id`, `text`, `profile`), or from the note under a reply, a small card whose button
 puts the memory card in its place. A change on the card is
 audited first, with the id and never the text. Who changed a memory,
 when and where is in `memory_changes` (schema 9), written only through
@@ -290,8 +342,9 @@ card shares the page's words and rules and changes things only through
 the page's handlers. Pausing, extending, quiet hours and the
 notification limits are set only on the page or its card or by the
 operator, never by a connector method, and `notify.rs` applies them.
-`schedule.show()`, a read that returns nothing about any schedule and
-works only in the owner's chat turn, adds the card to the reply once.
+`schedule.show()`, a read that works only in the owner's chat turn and
+returns the summary of the card's schedules and tasks, adds the card to
+the reply once.
 `sesh schedule list|pause|resume|extend|cancel|run <owner>` is the
 operator's side; `STUB_SCRIPT=agent` plays a scheduled run and
 `[agent:show-schedules]`, and `schedule_stack` tests it.
@@ -330,12 +383,13 @@ line with the consent link into the reply (its row in
 removes every consent link from what an agent is sent
 (`relay::strip_consent_links`). `site_logins` (schema 10, only through
 `browser/logins.rs`) says which sites have a stored login, never a
-login; `browser.logins()` has the gateway add the person's "Your
-logins" card (`pages/logins_card.rs`), where forgetting is audited
-first. A key the install shares is the operator's; no card sets
-one. Every word on a card is the gateway's except a validated host
-name: never put a task's title or any agent's text on one. A new kind
-of card is code there and a row in `pages::framed_page`. sesh's words
+login; `browser.logins()` returns the sites' host names and has the
+gateway add the person's "Your logins" card (`pages/logins_card.rs`),
+where forgetting is audited first. A key the install shares is the
+operator's; no card sets one. Every word on a credential card is the
+gateway's except a validated host name: never put a task's title or
+any agent's text on one. A new kind of card is a definition in
+`pages/card/` and a row in `pages::framed_page`. sesh's words
 never say a card is "below": Open WebUI draws it above the text.
 Identity and the profile (feature 024, ADR 0031): an agent's `name` is
 its id; its display name (`Agent::shown()`, `sesh` by default) is only
