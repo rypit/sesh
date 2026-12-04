@@ -251,7 +251,7 @@ terms below are used as defined there.
     feature's SQL, tables or names. The CLI and the eval learn the
     list of features from the gateway.
 26. **Everything of a feature carries its name.** Its fake, its eval
-    task and its command are named for the feature: `sesh feeds`, not
+    task and its command are named for the feature: `sesh news`, not
     `sesh feed`; `sesh library`, not `sesh search`.
 
 27. **Feeds are `news`.** The feature, its tools and its command are
