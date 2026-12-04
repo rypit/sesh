@@ -116,11 +116,11 @@ F fixes/skill/docs, G screenshots). Paths are from the repository root;
 
 - [x] T030 [US5] Logins card (`gw/pages/logins_card.rs`) on the model; fixtures `logins-card`, `logins-card-empty`; remove its frame-check exception.
 - [x] T031 [US5] Google card (`gw/pages/credential_card.rs`) on the model; fixtures `google-card-not-set-up`, `google-card-started`; exception removed.
-- [ ] T032 [US5] Memory note (`gw/pages/my_memories.rs`) on the model; fixture `note`; exception removed.
+- [x] T032 [US5] Memory note (`gw/pages/my_memories.rs`) on the model; fixture `note`; exception removed.
 - [x] T033 [US5] Site login and task login cards (`gw/pages/credential_card.rs`) on the model (`Form` with Text and Password, `Details` two-factor); fixtures `site-login`, `site-login-saved`, `task-login`; exceptions removed; `FORM_STYLE` goes.
-- [ ] T034 [US5] Schedules card and page (`gw/pages/schedules_card.rs`, `my_schedules.rs`) on the model, the page taking the same blocks; fixtures `schedules-card`, `-running`, `-paused`, `-task-waiting`; exception removed.
-- [ ] T035 [US5] Memory card and page (`gw/pages/my_memories.rs`) on the model (inline edit as a `Form` TextArea behind a `Replace`-free toggle in `CARD_JS`); fixtures `memory-card`, `-profile`, `-empty`; exception removed.
-- [ ] T036 [US5] Approval card (`gw/pages/approve.rs`, `approvals/render.rs`) on the model; the full page shares the blocks and keeps its layout; fixtures `approval-propose`, `-submit`, `-create`, `-send`, `-add` under their connectors; exception removed.
+- [x] T034 [US5] Schedules card and page (`gw/pages/schedules_card.rs`, `my_schedules.rs`) on the model, the page taking the same blocks; fixtures `schedules-card`, `-running`, `-paused`, `-task-waiting`; exception removed.
+- [x] T035 [US5] Memory card and page (`gw/pages/my_memories.rs`) on the model (inline edit as a `Form` TextArea behind a `Replace`-free toggle in `CARD_JS`); fixtures `memory-card`, `-profile`, `-empty`; exception removed.
+- [x] T036 [US5] Approval card (`gw/pages/approve.rs`, `approvals/render.rs`) on the model; the full page shares the blocks and keeps its layout; fixtures `approval-propose`, `-submit`, `-create`, `-send`, `-add` under their connectors; exception removed.
 - [x] T037 [US5] Live view (`gw/browser/live_view.js` (was `live_view.html`), `live.rs`): the shared style and `CARD_JS`'s height telling, its stream script kept; fixture `live`, `live-waiting` (a still image); exception removed.
 - [ ] T038 [US5] Remove what's left: the per-card scripts, `BASE_JS`, the four two-tap confirms, the seven address builders (now `card::address`), the copied `owner_of`; a test in `gw/pages/mod.rs` that no source file under `pages/` but `card/` writes `<script` or calls an escape (SC-006).
 - [ ] T039 [US5] `.claude/skills/create-card/SKILL.md` (frontmatter like the speckit skills, `user-invocable: true`): the steps of spec FR-024, each naming its file and check; verified by walking it for the agenda and draft cards and fixing what was missing.
