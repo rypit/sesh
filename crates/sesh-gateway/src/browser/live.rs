@@ -5,12 +5,14 @@
 //! secret travels in the URL fragment and is stored hashed.
 
 use crate::Gateway;
+use crate::pages::card::words::{Line, Outside, Words};
+use crate::pages::card::{Action, Block, Card, Style, Target};
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use sesh_core::util::Locked;
 use std::collections::HashMap;
@@ -76,6 +78,13 @@ pub fn router() -> Router<Arc<Gateway>> {
         .route("/live/{id}", get(view_page))
         .route("/live/{id}/control", get(control_page))
         .route("/live/{id}/ws", get(ws))
+        // The view is a card in a sandboxed frame: its calls back here
+        // are cross-origin, as every card's (`pages::framed_calls`).
+        .merge(
+            Router::new()
+                .route("/live/{id}/state", post(view_state))
+                .layer(axum::middleware::from_fn(crate::pages::framed_calls)),
+        )
 }
 
 /// A live page with the cards' policy (specs/035 FR-023): its one
@@ -99,18 +108,67 @@ fn html(body: String) -> Response {
         .into_response()
 }
 
-/// The view's page: a card, with the shared card style (specs/034).
-fn view_html() -> String {
-    VIEW_HTML.replace("/*card*/", crate::pages::card::LEGACY_STYLE)
-}
-
 /// The window the view opens: not a card, but with the cards' buttons.
 fn control_html() -> String {
     CONTROL_HTML.replace("/*buttons*/", crate::pages::card::BUTTONS)
 }
 
+/// `GET /live/{id}`: the view's shell, a card (specs/035 Phase 7) with
+/// its stream script.
 async fn view_page(Path(_id): Path<String>) -> Response {
-    html(view_html())
+    crate::pages::card::live_page(LABEL, STREAM_JS)
+}
+
+const LABEL: Words = Words::new("Browser");
+
+/// The view, as a card: whose browser it is, the picture the stream
+/// fills, and "Open" for the larger window. `name` is the agent's display
+/// name, which the operator set; until it is known, "the agent".
+pub(crate) fn view_card(name: Option<&str>) -> Card {
+    let head = match name {
+        Some(n) => Line::from(Outside::new(n, 64)).then("'s browser"),
+        None => Line::from("The agent's browser"),
+    };
+    Card::new(LABEL)
+        .with(Block::Heading(head))
+        .with(Block::Live)
+        .with(Block::Note(Line::from(
+            "Open it to watch closely or take over.",
+        )))
+        .with(Block::Buttons {
+            actions: vec![Action {
+                verb: "open",
+                label: Words::new("Open"),
+                style: Style::Main,
+                // The stream script opens the window; nothing is posted.
+                target: Target::Post {
+                    path: "",
+                    collect: &[],
+                },
+            }],
+            expires: None,
+        })
+}
+
+/// `POST /live/{id}/state` with the grant's secret: the view's card. A
+/// wrong or expired grant gets the gateway's words and nothing else.
+async fn view_state(
+    State(gw): State<Arc<Gateway>>,
+    Path(id): Path<String>,
+    axum::Json(b): axum::Json<Value>,
+) -> Response {
+    let ttl = Duration::from_secs(gw.settings.browser.live_ttl_secs);
+    let secret = b["secret"].as_str().unwrap_or("");
+    let Some(grant) = gw.browser.live.check(&id, secret, ttl) else {
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({"message": "This live view has expired"})),
+        )
+            .into_response();
+    };
+    let name = gw.agents.get(&grant.agent).map(|a| a.shown().to_string());
+    let html = crate::pages::card::render::card(&view_card(name.as_deref()));
+    axum::Json(json!({"html": html, "message": "Connecting…"})).into_response()
 }
 
 async fn control_page(Path(_id): Path<String>) -> Response {
@@ -328,7 +386,8 @@ pub fn not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-const VIEW_HTML: &str = include_str!("live_view.html");
+/// The view's own script: its stream, and the window it opens.
+pub(crate) const STREAM_JS: &str = include_str!("live_view.js");
 const CONTROL_HTML: &str = include_str!("live_control.html");
 
 #[cfg(test)]
@@ -360,25 +419,37 @@ mod tests {
         assert_eq!(special_key("F12"), None);
     }
 
-    /// specs/031 T015, specs/034 T006: the live view is a card like the
-    /// others: the shared card style (frame, base, buttons), with "Open"
-    /// the plain main button, and the same height report. Its window has
-    /// the cards' buttons.
-    #[test]
-    fn the_view_is_a_card_like_the_others() {
-        let page = view_html();
-        assert!(page.contains(crate::pages::card::LEGACY_STYLE));
-        assert_eq!(page.matches(crate::pages::card::LEGACY_FRAME).count(), 1);
-        assert!(!page.contains("/*card*/"), "the marker is replaced");
-        assert!(page.contains("<div id=\"card\">") && page.contains("<h1 id=\"head\">"));
+    /// specs/031 T015, specs/034 T006, specs/035 T037: the live view is
+    /// a card like the others: the card's shell and script, its stream
+    /// script before it, and its card drawn from blocks with "Open" the
+    /// plain main button. Its window has the cards' buttons.
+    #[tokio::test]
+    async fn the_view_is_a_card_like_the_others() {
+        use crate::pages::card::{CARD_JS, STYLE, render};
+        let r = view_page(Path("abc".to_string())).await;
+        let body = axum::body::to_bytes(r.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let page = String::from_utf8(body.to_vec()).unwrap();
+        assert!(page.contains(STYLE) && page.contains("<title>Browser</title>"));
+        assert_eq!(page.matches("<script").count(), 1);
+        assert!(page.contains(&format!("{STREAM_JS}{CARD_JS}</script>")));
+        let card = render::card(&view_card(Some("max")));
         assert!(
-            page.contains("<p class=\"who\">Browser</p>\n  <h1 id=\"head\">"),
-            "its label above its title, as the other cards"
+            card.starts_with("<div id=card><p class=who>Browser</p><h1><bdi dir=auto>max</bdi>&#39;s browser</h1>"),
+            "its label above its title, as the other cards: {card}"
         );
         assert!(
-            page.contains("<button id=\"open\">Open</button>") && !page.contains("button.go"),
-            "the cards' main button"
+            card.contains("<div class=live><img id=live alt=\"\"></div>")
+                && card.contains("<button type=button data-act=open>Open</button>"),
+            "{card}"
         );
+        render::check(&card).unwrap();
+        assert!(render::card(&view_card(None)).contains("<h1>The agent&#39;s browser</h1>"));
+        // The stream opens the window itself, before the card script can
+        // post for "Open", and tells the chat the height as cards do.
+        assert!(STREAM_JS.contains("button[data-act=open]") && STREAM_JS.contains(", true)"));
+        assert!(STREAM_JS.contains("stopPropagation") && STREAM_JS.contains("tell()"));
         let window = control_html();
         assert!(window.contains(crate::pages::card::BUTTONS) && !window.contains("/*buttons*/"));
         assert!(
@@ -390,15 +461,41 @@ mod tests {
             !window.contains("button.go") && !window.contains("class=\"go\""),
             "no button style of its own"
         );
-        assert!(
-            page.contains("getBoundingClientRect().height) + 16"),
-            "the height is reported as the other cards report it"
-        );
-        assert!(page.contains("body{background:#111;color:#eee}"), "dark");
-        assert!(
-            !page.contains(".box{") && page.contains("img.got{aspect-ratio:auto}"),
-            "the card is as wide as the others; a frame keeps its own shape"
-        );
+    }
+
+    /// The view's card is the grant's alone: its secret, or nothing.
+    #[tokio::test]
+    async fn the_views_card_needs_its_grant() {
+        let gw = Arc::new(crate::calls::tests::gateway(
+            crate::audit::Audit::memory(),
+            sesh_core::GatewaySettings::default(),
+        ));
+        let (id, secret) = gw
+            .browser
+            .live
+            .issue("alice", "u1", Duration::from_secs(60));
+        let ask = |id: String, secret: &str| {
+            view_state(
+                State(gw.clone()),
+                Path(id),
+                axum::Json(json!({"secret": secret})),
+            )
+        };
+        let got = |r: Response| async move {
+            let status = r.status();
+            let body = axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        };
+        let (status, v) = got(ask(id.clone(), "wrong").await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(v, json!({"message": "This live view has expired"}));
+        let (status, v) = got(ask(id, &secret).await).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let html = v["html"].as_str().unwrap();
+        assert!(html.contains("<p class=who>Browser</p>") && html.contains("class=live"));
+        assert_eq!(v["message"], "Connecting…");
     }
 
     /// specs/031 T017: the windows say the agent's display name, which
@@ -410,12 +507,15 @@ mod tests {
         let long = name_message(&"x".repeat(500));
         assert_eq!(long["name"].as_str().unwrap().len(), 64);
         assert_eq!(name_message("a\u{0}b\nc")["name"], "abc");
-        for p in [view_html(), CONTROL_HTML.to_string()] {
+        for p in [STREAM_JS, CONTROL_HTML] {
             assert!(p.contains("m.type === 'name'"), "the name is read");
-            assert!(p.contains("textContent") && !p.contains("innerHTML"));
+            assert!(!p.contains("innerHTML") && !p.contains("outerHTML"));
             assert!(p.contains("'the agent'"), "the words until it comes");
             assert!(!p.contains("the agent is browsing"), "no fixed name");
         }
+        // The view writes through the card script's `say`, as text.
+        assert!(STREAM_JS.contains("say(") && !STREAM_JS.contains("textContent"));
+        assert!(CONTROL_HTML.contains("textContent"));
     }
 
     /// specs/035 FR-023: the live view's page (and its window) carry the
@@ -444,6 +544,8 @@ mod tests {
                 .await
             };
             let (csp, body) = page_of().await;
+            // The view is a card (its shell writes the nonce unquoted).
+            let quote = if page == "view" { "" } else { "\"" };
             let script = csp
                 .split(';')
                 .map(str::trim)
@@ -464,7 +566,7 @@ mod tests {
             }
             assert_eq!(body.matches("<script").count(), 1, "{page}");
             assert!(
-                body.contains(&format!("<script nonce=\"{nonce}\">")),
+                body.contains(&format!("<script nonce={quote}{nonce}{quote}>")),
                 "{page}"
             );
             assert!(!body.contains("{nonce}"), "{page}: the marker is replaced");
@@ -479,7 +581,7 @@ mod tests {
 
     #[test]
     fn pages_carry_no_secret_and_a_strict_policy() {
-        for p in [VIEW_HTML, CONTROL_HTML] {
+        for p in [STREAM_JS, CONTROL_HTML] {
             assert!(
                 p.contains("location.hash"),
                 "the secret comes from the fragment"

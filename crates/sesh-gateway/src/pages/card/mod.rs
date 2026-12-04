@@ -446,25 +446,37 @@ pub(crate) const CARD_JS: &str = include_str!("card.js");
 /// `kind` decides the policy: only the live view shows images (`blob:`).
 #[allow(dead_code)]
 pub(super) fn page(kind: CardKind, label: impl Into<words::Words>) -> Response {
+    shell(kind, label.into(), "")
+}
+
+/// The live view's shell (spec FR-008's one exception): the card's
+/// shell, with the view's own stream script (`stream`, a fixed file)
+/// before `CARD_JS` in the same nonce'd script, and a policy that lets it
+/// open its stream (`ws:`/`wss:`) and show the frames (`blob:`). The
+/// stream runs only from events, so it may use `CARD_JS`'s `say`.
+pub(crate) fn live_page(label: impl Into<words::Words>, stream: &'static str) -> Response {
+    shell(CardKind::Live, label.into(), stream)
+}
+
+fn shell(kind: CardKind, label: words::Words, stream: &str) -> Response {
     let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
-    let label = label.into();
     let card =
         render::card(&Card::new(label.clone()).with(Block::Note(words::Line::from("Loading…"))));
     let html = format!(
         "<!doctype html><html lang=en><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
 <meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
-<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{CARD_JS}</script>",
+<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
         label.html()
     );
-    let images = if kind == CardKind::Live {
-        " img-src blob:;"
+    let (connect, images) = if kind == CardKind::Live {
+        (" ws: wss:", " img-src blob:;")
     } else {
-        ""
+        ("", "")
     };
     let policy = format!(
         "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
-connect-src 'self';{images} base-uri 'none'; form-action 'none'"
+connect-src 'self'{connect};{images} base-uri 'none'; form-action 'none'"
     );
     (
         [
@@ -594,6 +606,26 @@ mod tests {
         }
         assert_eq!(CARD_JS.matches("outerHTML").count(), 1);
         assert_eq!(CARD_JS.matches("postMessage").count(), 1);
+    }
+
+    #[test]
+    fn a_card_can_hand_the_script_on_to_the_card_it_shows() {
+        // specs/035 T033: a task's login card is opened with the task's
+        // grant, and shows a site login card made for it. Its answer
+        // names that card's address and secret (`at`), and the script
+        // asks there from then on: same origin, a path, never another
+        // host or a scheme.
+        for a in [
+            "t.at",
+            "typeof t.at.path === \"string\"",
+            "typeof t.at.secret === \"string\"",
+            "/^\\/[a-z]/.test(t.at.path)",
+            "here + \"/state\"",
+            "{secret: key}",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        assert!(!CARD_JS.contains("base + \"/state\""));
     }
 
     #[test]

@@ -35,7 +35,108 @@ impl Fixture {
 /// Every card sesh shows, in every state its screenshots show. Each card
 /// adds its own as it moves onto the model (specs/035 Phase 7).
 pub fn all() -> Vec<Fixture> {
-    Vec::new()
+    let mut all = Vec::new();
+    all.extend(logins());
+    all.extend(google());
+    all.extend(site_logins());
+    all.extend(live());
+    all
+}
+
+/// The live view: an agent's browser, and waiting for its first frame
+/// (the screenshot shows a still image in its place).
+fn live() -> Vec<Fixture> {
+    use crate::browser::live::view_card;
+    let f = |state, name| Fixture {
+        connector: "browser",
+        card: "live",
+        state,
+        kind: CardKind::Live,
+        content: view_card(name),
+    };
+    vec![f(None, Some("max")), f(Some("waiting"), None)]
+}
+
+/// A site login card: asked, saved, and a waiting task's.
+fn site_logins() -> Vec<Fixture> {
+    use crate::pages::credential_card::{How, login_card_of};
+    let now = NOW as u64;
+    let form = |used: bool| crate::approvals::Form {
+        id: "f1".into(),
+        connector: "browser".into(),
+        name: "fixture".into(),
+        secret_sha256: String::new(),
+        created_at: now,
+        expires_at: now + 900,
+        used_at: used.then_some(now + 60),
+    };
+    let site = "fake-bank.example";
+    let f = |card, state, how: How, used| Fixture {
+        connector: "browser",
+        card,
+        state,
+        kind: if card == "task-login" {
+            CardKind::TaskLogin
+        } else {
+            CardKind::SiteLogin
+        },
+        content: login_card_of(&form(used), site, now, how),
+    };
+    let task = How {
+        task: true,
+        ..How::default()
+    };
+    vec![
+        f("site-login", None, How::default(), false),
+        f("site-login", Some("saved"), How::default(), true),
+        f("task-login", None, task, false),
+    ]
+}
+
+/// The Google card: the install not set up, and waiting on Google's page.
+fn google() -> Vec<Fixture> {
+    use crate::pages::credential_card::{GoogleShown, google_card_of};
+    [
+        ("not-set-up", GoogleShown::NotSetUp),
+        ("started", GoogleShown::Started),
+    ]
+    .into_iter()
+    .map(|(state, shown)| Fixture {
+        connector: "google",
+        card: "google-card",
+        state: Some(state),
+        kind: CardKind::Google,
+        content: google_card_of(shown),
+    })
+    .collect()
+}
+
+/// "Your logins": two sites and Google, and none at all.
+fn logins() -> Vec<Fixture> {
+    use crate::browser::logins::SiteLogin;
+    let login = |site: &str, days: i64, by: &str| SiteLogin {
+        site: site.into(),
+        saved_at: (NOW - days * 86_400) as u64,
+        saved_by: by.into(),
+    };
+    let sites = [
+        login("fake-bank.example", 3, "person"),
+        login("ferries.example", 40, "operator"),
+    ];
+    let f = |state, content| Fixture {
+        connector: "browser",
+        card: "logins-card",
+        state,
+        kind: CardKind::Logins,
+        content,
+    };
+    vec![
+        f(None, crate::pages::logins_card::card_of(&sites, true)),
+        f(
+            Some("empty"),
+            crate::pages::logins_card::card_of(&[], false),
+        ),
+    ]
 }
 
 /// The kinds `all()` has fixtures for: the test below checks each has
