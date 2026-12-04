@@ -101,6 +101,7 @@ const AGENT_STEPS: &[&str] = &[
     "forget-shown",
     "show-logins",
     "show-schedules",
+    "show-calendar",
     "schedule",
     "schedule-quiet",
     "schedule-watch",
@@ -825,6 +826,16 @@ fn agent_scripted(req: &Value) -> Option<Value> {
                 },
             ));
         }
+        // specs/035: the agenda card shows the days; the reply names none.
+        if step == "show-calendar" {
+            return Some(say(
+                if r.contains("shown") && !r.contains("\"isError\":true") {
+                    "There you are."
+                } else {
+                    "I can't show your calendar here."
+                },
+            ));
+        }
         // specs/031: the card says it; the reply holds no memory.
         if step == "show-memories" {
             return Some(say(
@@ -863,6 +874,7 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "show-memories" => "async () => await memory.show()",
         "show-logins" => "async () => await browser.logins()",
         "show-schedules" => "async () => await schedule.show()",
+        "show-calendar" => "async () => await calendar.show({ days: 7 })",
         "login" => TASK_LOGIN[0],
         "schedule" => SCHEDULE,
         "schedule-quiet" => SCHEDULE_QUIET,
@@ -2096,6 +2108,9 @@ mod tests {
                                "state": "active", "next_run": "Mon 07:00"}],
                 "tasks": [{"id": "t1", "title": "Compare {crossings} http://x.org", "state": "due"}]})),
             shown_result(json!({"sites": ["x.org", "bank.example.net"], "google": true})),
+            shown_result(json!({"from": "2026-12-04", "days": 7, "events": [
+                {"id": "e1", "date": "2026-12-04", "start": "10:40", "end": "11:10",
+                 "title": "Fair <b>x</b> http://evil.example {y}", "place": "[here](http://x.org) www.evil.example"}]})),
         ];
         for step in AGENT_STEPS {
             // Each result as a string and in parts, as a runtime sends it.
@@ -2169,6 +2184,7 @@ mod tests {
             ("show-schedules", shown),
             ("show-memories", shown),
             ("show-logins", shown),
+            ("show-calendar", shown),
             (
                 "login",
                 r#"{"result":"no login is stored","cards":[{"outcome":"waiting"}]}"#,

@@ -599,6 +599,19 @@ pub(crate) fn google_docs_stack() {
         "--owner",
         "ana",
     ]);
+    // specs/035: a runtime agent of ana's, for the agenda and draft
+    // cards in a chat with her.
+    stack.sesh_ok(&[
+        "agent",
+        "add",
+        "anachat",
+        "--connectors",
+        "mail,calendar",
+        "--runtime",
+        "agents-sdk",
+        "--owner",
+        "ana",
+    ]);
     let bad = stack.sesh(&[
         "agent",
         "add",
@@ -624,7 +637,14 @@ pub(crate) fn google_docs_stack() {
     );
     assert!(stack.sesh_ok(&["agent", "list"]).contains("anabot"));
     assert!(stack.sesh_ok(&["user", "list"]).contains("ben"));
-    stack.sesh_ok(&["up"]);
+    // The stub plays the runtime's scripted chat (specs/035's cards).
+    let env = [("STUB_SCRIPT", "agent")];
+    let up = stack.sesh_env(&env, &["up"]);
+    assert!(
+        up.status.success(),
+        "sesh up: {}",
+        String::from_utf8_lossy(&up.stderr)
+    );
 
     let mut anabot = Mcp::connect(&stack.token("anabot")).expect("anabot connects");
     let mut benbot = Mcp::connect(&stack.token("benbot")).expect("benbot connects");
@@ -992,6 +1012,58 @@ pub(crate) fn google_docs_stack() {
         "SC-007: the Cc asks: {out}"
     );
     assert_eq!(sent(), before + 1, "nothing more was sent");
+
+    // specs/035 US2 (FR-018): calendar.show only in a chat with ana,
+    // where the agenda card goes on the reply; never from a script alone.
+    let out = anabot.execute("async () => await calendar.show({})");
+    assert!(
+        out.contains("works only in a chat with the person"),
+        "{out}"
+    );
+    stack.chat_user("ana", &env);
+    let ana_id = stack.webui_id("ana");
+    let shown = relay_stream(
+        &stack,
+        "anachat",
+        &ana_id,
+        "[agent:show-calendar] what's on this week?",
+    );
+    let cards = super::memory::embeds_in(&shown, "/agenda-card/");
+    assert_eq!(cards.len(), 1, "one agenda card: {shown}");
+    assert!(
+        !shown.contains("standing meeting"),
+        "the reply lists nothing: {shown}"
+    );
+    let card = |kind: &str, address: &str, path: &str, body: Value| {
+        let (page, secret) = address.split_once('#').unwrap();
+        let grant = page.rsplit('/').next().unwrap();
+        let mut body = body;
+        body["secret"] = json!(secret);
+        call(
+            "POST",
+            &format!("http://127.0.0.1:7002/{kind}/{grant}/{path}"),
+            None,
+            Some(body),
+        )
+    };
+    let (s, v) = card("agenda-card", &cards[0], "state", json!({}));
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        v["html"].as_str().unwrap().contains("ana standing meeting"),
+        "the card reads ana's calendar: {v}"
+    );
+    assert_eq!(
+        stack.audit_count(
+            "agent = 'anachat' AND connector = 'calendar' AND method = 'show' AND outcome = 'allowed'"
+        ),
+        1
+    );
+    assert!(stack.audit_count("agent = 'person' AND connector = 'calendar'") >= 1);
+    assert_eq!(
+        stack.audit_count("audit::text LIKE '%standing meeting%'"),
+        0,
+        "no event in the audit log"
+    );
 
     stack.sesh_ok(&["google", "disconnect", "ana"]);
     let out = anabot.execute("async () => await mail.search({ query: \"dentist\" })");
