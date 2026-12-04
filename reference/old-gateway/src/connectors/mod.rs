@@ -5,7 +5,6 @@
 //! owner's data. `calls.rs` reaches every connector only through this
 //! trait, never by its name. One module per upstream family.
 
-pub mod docs;
 pub mod files;
 pub mod library;
 pub mod schedule;
@@ -122,7 +121,6 @@ pub trait Connector: Send + Sync {
 
 /// Every connector, in the order agents see them.
 static REGISTRY: &[&dyn Connector] = &[
-    &docs::Docs,
     &crate::browser::Browser,
     &library::Library,
     &files::Files,
@@ -136,8 +134,6 @@ static REGISTRY: &[&dyn Connector] = &[
 /// "Confirmed" only for a `true` here; every other change that ran is
 /// "Submitted".
 pub const CONFIRMS: &[(&str, &str, bool)] = &[
-    // Paperless takes the file and files it later.
-    ("docs", "upload", false),
     // The gateway can't tell what a web page's answer means.
     ("browser", "open", false),
     ("browser", "click", false),
@@ -185,7 +181,8 @@ pub async fn file_bytes(
     a: &crate::refs::Attachment,
 ) -> Result<Vec<u8>, String> {
     match &a.source {
-        crate::refs::Source::Document { id } => docs::document_bytes(gw, &a.owner, *id).await,
+        // Ported: features/docs/ is the source of a document's bytes.
+        crate::refs::Source::Document { .. } => Err("ported".into()),
         crate::refs::Source::Download { bytes } => Ok(bytes.as_ref().clone()),
         crate::refs::Source::File { webui_id } => {
             crate::files::out::bytes_of(gw, &a.owner, webui_id).await

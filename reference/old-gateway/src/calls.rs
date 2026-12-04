@@ -759,7 +759,6 @@ pub mod tests {
             rules: crate::policy::Rules::memory(),
             asked: tokio::sync::broadcast::channel(64).0,
             cards: Default::default(),
-            paperless: crate::connectors::docs::Paperless::new("", ""),
             pending: Default::default(),
             decided: Default::default(),
             channel: crate::model::Channel::none(),

@@ -236,24 +236,6 @@ pub(super) fn credentials_check(secrets: &Secrets, http: &dyn Http) -> Check {
     }
 }
 
-/// The gateway reaches Paperless (specs/005); not a safety component.
-pub(super) fn paperless_check(secrets: &Secrets, http: &dyn Http) -> Check {
-    match admin_status("paperless", secrets, http, "/paperless") {
-        Ok(b) if b["state"] == "ok" => {
-            Check::pass("paperless", "the gateway can reach the document service")
-        }
-        Ok(b) => Check::warn(
-            "paperless",
-            format!(
-                "the document service: {}",
-                b["message"].as_str().unwrap_or("unavailable")
-            ),
-            "check `docker compose logs paperless`, then `sesh up`",
-        ),
-        Err(c) => c,
-    }
-}
-
 /// Schedules (specs/022 contracts/pages-and-cli.md): `schedules` warns
 /// about ones paused because they can't run, results waiting to be
 /// posted for more than an hour, and an unset time zone; `webui-chat-keys`

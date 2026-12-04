@@ -153,7 +153,6 @@ pub fn run_with(
     checks.extend(stack_checks(config, agents, compose));
     checks.push(gateway_check(http));
     checks.push(credentials_check(secrets, http));
-    checks.push(paperless_check(secrets, http));
     checks.push(memory_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
     checks.push(search_check(secrets, http));

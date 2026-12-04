@@ -48,8 +48,8 @@ services:
       # specs/028: the fake Open WebUI checks no key; the gateway only
       # needs one to be set for the eval user. A dummy, not a secret.
       SESH_CHAT_KEY_SAM: eval
-      SESH_PAPERLESS_USER: eval
-      SESH_PAPERLESS_PASSWORD: eval
+      # The docs feature's credential for the fake Paperless: a dummy.
+      SESH_CREDENTIAL_DOCS__ADMIN_PASSWORD: eval
       # The news feature's credential for the fake Miniflux: a dummy.
       SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD: eval
     volumes:

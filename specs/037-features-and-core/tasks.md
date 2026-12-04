@@ -87,7 +87,7 @@ description: "Task list for spec 037: features and a core"
 
 One at a time, each with its feature-tier tests and its old code
 deleted: [ ] T019 `library` · [ ] T020 `files` · [x] T021 `news` (was `feeds`) ·
-[ ] T022 `docs` · [ ] T023 `browser` (the first session) ·
+[x] T022 `docs` · [ ] T023 `browser` (the first session) ·
 [ ] T024 `schedule` · [ ] T025 `goal` (was `task`) ·
 [x] T026 `web`, `wiki`, `weather`, `places` (were `search`, `geo`) ·
 [ ] T027 the test features (were `testgate`, `testcred`).

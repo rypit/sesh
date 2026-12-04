@@ -181,7 +181,6 @@ pub struct Gateway {
     pub asked: tokio::sync::broadcast::Sender<(String, String)>,
     /// Approval cards' grants.
     pub cards: approvals::cards::Cards,
-    pub paperless: connectors::docs::Paperless,
     /// The feed service (specs/006): one Miniflux user per owner.
     /// Approvals a running execution is waiting for, by execution id.
     pub pending: Mutex<std::collections::HashMap<String, Vec<approvals::Request>>>,

@@ -285,11 +285,6 @@ pub fn admin_router(gw: Arc<Gateway>) -> Router {
         .route("/admin/forms", post(admin_form))
         .route("/admin/browser/login-form", post(admin_site_login_form))
         .route("/admin/credentials", get(admin_credentials))
-        .route("/admin/paperless", get(paperless_status))
-        .route(
-            "/admin/paperless/admin-password",
-            post(paperless_admin_password),
-        )
         .route("/admin/secret-store", get(secret_store_status))
         .route("/admin/files", get(files::files_list))
         .route("/admin/files/remove", post(files::files_remove))

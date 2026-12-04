@@ -110,7 +110,13 @@ service sends is made plain with `crate::core::text::strip_tags` (and
 `cut`). A service's admin password that `sesh up` generates is a
 `Credential { whose: Whose::Install, kind: CredentialKind::Key }` read
 with `cx.secrets.get`; `sesh up` gives it as
-`SESH_CREDENTIAL_<FEATURE>__<NAME>`. A setting without a
+`SESH_CREDENTIAL_<FEATURE>__<NAME>`. `docs` is the first to provide
+files from its service (a `FileSource` that reads a document's original
+as the reference's owner, checking the owner again), to take a
+reference (`cx.files.resolve`, its type and size checked, then
+`cx.files.bytes`), and to finish work its call couldn't
+(`cx.later.add("file", id)` for an upload Paperless hadn't read, its
+row in `docs_uploads`). A setting without a
 meaningful default (the household's home) is read with
 `cx.settings.given`. Tests: `FakeService::start(answer)` and
 `s.outside.insert(component, svc.url)` in the world's `tune` (its

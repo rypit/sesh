@@ -330,14 +330,6 @@ fn build(settings: GatewaySettings) -> anyhow::Result<Arc<Gateway>> {
         rules,
         asked: tokio::sync::broadcast::channel(64).0,
         cards: Default::default(),
-        paperless: sesh_gateway::connectors::docs::Paperless::new(
-            &env("SESH_PAPERLESS_USER").unwrap_or_default(),
-            &env("SESH_PAPERLESS_PASSWORD").unwrap_or_default(),
-        )
-        .with_reply_limits(
-            settings.reply_limits.docs_bytes,
-            settings.upload_max_bytes as usize,
-        ),
         upstream: connectors::Upstream::new(settings.clone())?,
         settings,
         executor_url: env("SESH_EXECUTOR_URL")

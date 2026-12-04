@@ -261,10 +261,10 @@ services:
       SESH_INFISICAL_CLIENT_ID: ${INFISICAL_GATEWAY_CLIENT_ID:-}
       SESH_INFISICAL_CLIENT_SECRET: ${INFISICAL_GATEWAY_CLIENT_SECRET:-}
       SESH_INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
-      # Documents (specs/005 research.md R6): the gateway is Paperless's
-      # admin and enforces owners itself.
-      SESH_PAPERLESS_USER: sesh-gateway
-      SESH_PAPERLESS_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
+      # Documents (ADR 0008): the install's credential of the docs
+      # feature, Paperless's admin (`sesh-gateway`) password; the gateway
+      # enforces owners itself.
+      SESH_CREDENTIAL_DOCS__ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
       # News (ADR 0009, ADR 0043 d27): the install's credential of the
       # news feature, Miniflux's admin (`sesh-gateway`) password; the
       # gateway enforces owners itself.

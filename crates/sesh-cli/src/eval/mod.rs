@@ -109,13 +109,11 @@ pub fn eval_gateway() -> GatewaySettings {
     let mut g = GatewaySettings::default();
     for c in crate::up::compose::FAKED_SERVICES
         .iter()
-        .chain(&["miniflux"])
+        .chain(&["miniflux", "paperless"])
     {
         g.outside.insert(c.to_string(), FAKES.into());
     }
-    for u in [&mut g.upstreams.test, &mut g.upstreams.paperless] {
-        *u = FAKES.into();
-    }
+    g.upstreams.test = FAKES.into();
     // Memory and the index (specs/013 R6, specs/027): the eval gateway's
     // in-memory stores, found by phrase and words (it has no model
     // channel); the browser reaches only the fake sites.
@@ -890,7 +888,7 @@ mod tests {
         assert_eq!(g.outside["searxng"], FAKES);
         assert_eq!(g.outside["open-meteo"], FAKES);
         // specs/005: Paperless is a fake too; nothing real.
-        assert_eq!(g.upstreams.paperless, FAKES);
+        assert_eq!(g.outside["paperless"], FAKES);
         assert_eq!(g.outside["miniflux"], FAKES, "fake Miniflux");
         assert_eq!(audit, rdir.join("audit/audit.jsonl"));
         assert!(rdir.join("compose.yaml").exists());

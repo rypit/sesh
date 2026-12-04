@@ -174,7 +174,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-ISO-054 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `cards/tests.rs::a_card_about_one_thing_is_bound_to_it` (each card's own lifetime is its declaration's: memory's an hour); `memory/tests.rs::a_turn_that_changed_memories_carries_a_note_with_counts_and_no_fact` (the note's grant opens that owner's list and nothing else; the operator's link: not built, below) |
 | L-ISO-055 | `cards/tests.rs::a_cards_state_needs_its_grant_and_shows_only_its_owners_things`; `ports/tests.rs::one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_posted` (an agent's token on the people's port) |
 | L-ISO-056 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
-| L-ISO-063 | `handles.rs::a_file_reference_is_its_agents_for_its_owner_and_expires` (`docs.upload`: T022) |
+| L-ISO-063 | `handles.rs::a_file_reference_is_its_agents_for_its_owner_and_expires`; `docs/tests.rs::an_upload_takes_only_the_callers_live_reference_of_an_allowed_type` (`docs.upload`: another agent's, an expired or an unknown reference reads as unknown; only a PDF or an image, within docs' `max_mb`) |
 | L-ISO-065 | `handles.rs::a_file_reference_is_its_agents_for_its_owner_and_expires` (the core's half; the files feature's: T020) |
 | L-ISO-067 | `index/tests.rs::the_index_never_returns_one_owners_items_to_another` |
 | L-ISO-068 | `index/tests.rs::the_index_never_returns_one_owners_items_to_another`; `index/tests.rs::a_feature_puts_only_its_kinds_and_searches_what_it_declares` (the core's half; `library.search`: T019) |
@@ -361,6 +361,33 @@ Lines of these areas no test above checks yet, and why:
 | L-CNT-039 | `news/tests.rs::dates_and_names_are_read_as_they_should_be` (a feed's name); `news/tests.rs::the_declaration_is_what_it_should_be` (the limit is news' `max_feeds`, 1 to 1000, 50) |
 | L-EGR-030 | `news/tests.rs::the_declaration_is_what_it_should_be` (the feeds half: `private_feeds` is 0 by default) |
 | L-SEC-031 | `seams/secrets.rs::given_tests::an_installs_credential_given_by_sesh_up_is_read_before_the_store` (an install's credential `sesh up` gives: `SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD` is the store's `NEWS__ADMIN_PASSWORD`; a person's key is never taken from the environment) |
+
+| L-ISO-060 | `docs/tests.rs::a_person_sees_their_own_documents_only`; `docs/tests.rs::the_persons_account_is_matched_exactly_or_made_and_no_password_leaks`; `docs/tests.rs::a_file_reference_is_filed_under_its_owner_with_its_title_and_tags` (every upload given the caller's owner) |
+| L-ISO-061 | `docs/tests.rs::a_documents_bytes_go_only_to_an_owner_who_may_read_it` (the core asks docs' `FileSource` for the bytes, which checks the owner again) |
+| L-ISO-062 | `docs/tests.rs::a_nameless_finished_upload_is_found_among_unassigned_only` |
+| L-OTH-018 | `docs/tests.rs::text_is_cut_and_task_state_is_read_from_each_shape` |
+| L-FIL-026 | `docs/tests.rs::a_file_reference_is_filed_under_its_owner_with_its_title_and_tags`; `docs/tests.rs::a_file_not_read_in_time_is_given_its_owner_later` (the feature half; Paperless's own reading is the stack's) |
+| L-FIL-027 | `docs/tests.rs::the_declaration_is_what_it_should_be` (docs.upload's own approval behaviour: it never asks and takes no standing rule, as it did); `docs/tests.rs::a_file_reference_is_filed_under_its_owner_with_its_title_and_tags` (nobody asked; audited before it acts). `browser.upload`'s half: T023 |
+| L-EGR-030 | `docs/tests.rs::the_declaration_is_what_it_should_be` (the documents half: Paperless's replies, its originals too, at most 16 MiB) |
+| L-CNT-036 | `docs/tests.rs::without_its_service_or_its_password_nothing_is_done` (feature) |
+
+## Left by T022 (docs)
+
+- L-OPS-013's Paperless half: as news' (an install-wide command is not
+  built). `reference/old-gateway/src/pages/admin.rs` keeps the old
+  route as its reference.
+- L-OPS-047's `paperless` check: retired; T031.
+- L-IDX-023, L-OPS-021, L-OPS-042, L-UNT-002, and Paperless's own
+  per-user scoping (open question 7): stack (T033). `docs_stack`
+  covered owners bound to agents at `sesh agent add`, `docs.search` on
+  a real Paperless finding ana's filed document for ana alone and
+  refusing an `owner` argument, the doctor's `paperless` check, and
+  (with `feeds.add` and the test action) an ask on the owner's topic
+  only, approved once, collected once, and its page.
+- L-OTH-034: the stub's `fake_paperless.rs` (T029); its routes still
+  fit the seam (it checks no login).
+- L-UNT-037's document part: eval (T030, T034); T040 files a document
+  by reference.
 
 ## Left by T021 (news)
 

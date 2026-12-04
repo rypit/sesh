@@ -90,8 +90,8 @@ const COMPONENTS: &[Component] = &[
             "/api/users/",
             "/api/groups",
         ],
-        // Until `docs` is ported (T022): then `features/docs/client.rs`.
-        gateway: &[],
+        // The docs feature's own seam (ADR 0043 d9).
+        gateway: &["features/docs/client.rs"],
         cli: &[],
     },
     Component {

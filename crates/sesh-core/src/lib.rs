@@ -847,7 +847,6 @@ mod tests {
         // specs/020 data-model.md.
         let s = GatewaySettings::default();
         assert_eq!(s.reply_limits.default_bytes, 2 << 20);
-        assert_eq!(s.reply_limits.docs_bytes, 16 << 20);
         assert_eq!(s.login_failures_per_minute, 20);
         assert_eq!(s.audit.retention_days, 365);
         assert_eq!(
@@ -881,10 +880,7 @@ mod tests {
                 ..GatewaySettings::default()
             },
             GatewaySettings {
-                reply_limits: ReplyLimits {
-                    default_bytes: 0,
-                    ..ReplyLimits::default()
-                },
+                reply_limits: ReplyLimits { default_bytes: 0 },
                 ..GatewaySettings::default()
             },
             GatewaySettings {
@@ -1081,15 +1077,12 @@ pub const OPERATOR_TOPIC: &str = "sesh_operator";
 #[serde(deny_unknown_fields, default)]
 pub struct ReplyLimits {
     pub default_bytes: usize,
-    /// Paperless's JSON, which carries a document's text.
-    pub docs_bytes: usize,
 }
 
 impl Default for ReplyLimits {
     fn default() -> Self {
         ReplyLimits {
             default_bytes: 2 << 20,
-            docs_bytes: 16 << 20,
         }
     }
 }
@@ -1479,8 +1472,6 @@ pub struct Upstreams {
     /// The test connectors' upstream (stub mode only).
     #[serde(default = "d_test")]
     pub test: String,
-    #[serde(default = "d_paperless")]
-    pub paperless: String,
 }
 
 fn d_deadline() -> u64 {
@@ -1494,9 +1485,6 @@ fn d_result() -> usize {
 }
 fn d_test() -> String {
     "http://stub-llm:8000".into()
-}
-fn d_paperless() -> String {
-    "http://paperless:8000".into()
 }
 fn d_approvals_base() -> String {
     "http://127.0.0.1:7002".into()
@@ -1531,10 +1519,7 @@ fn d_ref_ttl() -> u64 {
 
 impl Default for Upstreams {
     fn default() -> Self {
-        Upstreams {
-            test: d_test(),
-            paperless: d_paperless(),
-        }
+        Upstreams { test: d_test() }
     }
 }
 
@@ -1650,10 +1635,7 @@ impl GatewaySettings {
             bail!("gateway approval limits must be at least 1");
         }
         let r = &self.reply_limits;
-        if [r.default_bytes, r.docs_bytes]
-            .iter()
-            .any(|b| !(1024..=(1usize << 30)).contains(b))
-        {
+        if !(1024..=(1usize << 30)).contains(&r.default_bytes) {
             bail!("gateway.reply_limits must be 1 KiB-1 GiB each");
         }
         if !(1..=10_000).contains(&self.login_failures_per_minute) {
