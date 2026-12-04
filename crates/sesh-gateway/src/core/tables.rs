@@ -22,6 +22,13 @@
 //! - `index_items` and `index_passages` hold the index. The vector column
 //!   names no size (`sesh up` may size it from the setting); a passage
 //!   records which model its vector came from.
+//! - `main_chats` holds each person's main chat with each agent, where
+//!   the core posts a result that has no chat of its own; one a person
+//!   and agent, replaced when Open WebUI says it is gone.
+//! - `notify_prefs` holds each person's notification settings (quiet
+//!   hours, the daily limit for results, results on or off), today's
+//!   count and what waits for their quiet hours to end: kinds, never
+//!   content.
 
 use super::declare::{Rights, Schema, SchemaStep};
 
@@ -41,6 +48,8 @@ pub static SCHEMA: Schema = Schema {
         "file_refs",
         "index_items",
         "index_passages",
+        "main_chats",
+        "notify_prefs",
     ],
     grants: &[
         Rights {
@@ -76,6 +85,14 @@ pub static SCHEMA: Schema = Schema {
         },
         Rights::all("TABLE index_items"),
         Rights::all("TABLE index_passages"),
+        Rights {
+            on: "TABLE main_chats",
+            rights: "SELECT, INSERT, UPDATE",
+        },
+        Rights {
+            on: "TABLE notify_prefs",
+            rights: "SELECT, INSERT, UPDATE",
+        },
     ],
 };
 
@@ -302,4 +319,25 @@ CREATE TABLE index_passages (
 CREATE INDEX index_passages_tsv ON index_passages USING gin (tsv);
 CREATE INDEX index_passages_owner_kind ON index_passages (owner, kind);
 REVOKE ALL ON index_items, index_passages FROM PUBLIC;
+
+CREATE TABLE main_chats (
+  owner text NOT NULL,
+  agent text NOT NULL,
+  chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 64),
+  PRIMARY KEY (owner, agent)
+);
+REVOKE ALL ON main_chats FROM PUBLIC;
+
+CREATE TABLE notify_prefs (
+  owner       text PRIMARY KEY,
+  quiet_from  text NOT NULL DEFAULT '' CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR quiet_from = ''),
+  quiet_to    text NOT NULL DEFAULT '' CHECK (quiet_to ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR quiet_to = ''),
+  daily_max   int NOT NULL DEFAULT 10 CHECK (daily_max BETWEEN 0 AND 1000),
+  results_on  boolean NOT NULL DEFAULT true,
+  day         text NOT NULL DEFAULT '',
+  sent_today  int NOT NULL DEFAULT 0,
+  held        text[] NOT NULL DEFAULT '{}',
+  CHECK ((quiet_from = '') = (quiet_to = ''))
+);
+REVOKE ALL ON notify_prefs FROM PUBLIC;
 "#;

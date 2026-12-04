@@ -31,6 +31,12 @@ pub struct Post {
     pub text: String,
     /// What rides on the message: the run's cards, files and asks.
     pub effects: Vec<Delivery>,
+    /// The cards among them, as addresses with a grant issued for each
+    /// (the secret in the fragment): Open WebUI shows them in frames
+    /// under the message. Never in `text`.
+    pub embeds: Vec<String>,
+    /// The title a new chat gets: the agent's display name.
+    pub title: String,
 }
 
 /// Where a post went.
@@ -78,14 +84,37 @@ impl Scheduler {
             if blocked.contains(w.owner.as_str()) {
                 continue;
             }
+            let k = &self.kernel;
+            let mut embeds = vec![];
+            for d in &w.effects {
+                if let Some(link) = k.card_address(&w.owner, Some(&w.agent), d).await
+                    && !k.settings.cards_base.is_empty()
+                {
+                    embeds.push(link.address(&k.settings.cards_base));
+                }
+            }
+            let title = k
+                .directory
+                .agent(&w.agent.0)
+                .map(|a| a.shown().to_string())
+                .unwrap_or_else(|| "sesh".into());
+            let main = self.main_chat(&w.owner, &w.agent).await;
             let mut post = Post {
                 owner: w.owner.clone(),
                 agent: w.agent.clone(),
-                chat: w.chat.clone(),
+                chat: w.chat.clone().or(main.clone()),
                 text: w.text,
                 effects: w.effects,
+                embeds,
+                title,
             };
             let mut r = self.chats.post(&post).await;
+            // A chat that is gone or not the owner's gives way to the main
+            // chat, and a main chat that is gone is made again.
+            if r == Err(PostFailed::Gone) && w.chat.is_some() && main.is_some() {
+                post.chat = main.clone();
+                r = self.chats.post(&post).await;
+            }
             if r == Err(PostFailed::Gone) && post.chat.is_some() {
                 post.chat = None;
                 r = self.chats.post(&post).await;
@@ -94,6 +123,9 @@ impl Scheduler {
                 blocked.insert(w.owner.0.clone());
                 continue;
             };
+            if post.chat.is_none() {
+                self.set_main_chat(&w.owner, &w.agent, &to.chat).await;
+            }
             let now = self.kernel.now();
             let (run, chat) = (w.run, to.chat.clone());
             let marked = self
@@ -124,6 +156,40 @@ impl Scheduler {
                 .await;
         }
         posted
+    }
+
+    /// `owner`'s main chat with `agent`, if one was made.
+    async fn main_chat(&self, owner: &Owner, agent: &AgentId) -> Option<String> {
+        let a = agent.0.clone();
+        self.kernel
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    rows.query_opt("SELECT chat FROM main_chats WHERE agent = $1", &[&a])
+                        .await
+                })
+            })
+            .await
+            .ok()
+            .flatten()
+            .map(|r| r.get::<_, String>("chat"))
+    }
+
+    /// Remembers `chat` as `owner`'s main chat with `agent`.
+    async fn set_main_chat(&self, owner: &Owner, agent: &AgentId, chat: &str) {
+        let (o, a, c) = (owner.0.clone(), agent.0.clone(), chat.to_string());
+        let _ = self
+            .kernel
+            .in_tx(owner, |rows| {
+                Box::pin(async move {
+                    rows.execute(
+                        "INSERT INTO main_chats (owner, agent, chat) VALUES ($1, $2, $3) \
+                         ON CONFLICT (owner, agent) DO UPDATE SET chat = EXCLUDED.chat",
+                        &[&o, &a, &c],
+                    )
+                    .await
+                })
+            })
+            .await;
     }
 
     /// Every result waiting to be posted, oldest first: the core's read

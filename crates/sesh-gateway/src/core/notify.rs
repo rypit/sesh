@@ -1,0 +1,707 @@
+//! Notifications as the person receives them (specs/037 contract §7;
+//! L-RUN-017, L-RUN-018, L-CNT-007, L-CNT-017, L-CNT-018): the core's
+//! [`Notifier`], which writes every word, applies each person's own
+//! settings and hands the result to the ntfy seam ([`Publish`]).
+//!
+//! - Every word is the core's: who asks (the agent's display name with its
+//!   id), which action, that a result was posted; a feature's `Notify` is
+//!   its fixed `Words`. No argument, request, result, title or site can be
+//!   in one: a [`Notification`] holds none.
+//! - An ask's link is its card's address, the ask's own id with its secret
+//!   in the fragment; a posted result's is the chat's address.
+//! - Quiet hours (local time, maybe past midnight) hold everything but an
+//!   ask: when they end, one notification says how many updates waited,
+//!   and nothing of what they are ([`Limited::release`]). An ask rings
+//!   through them: held, it would expire unanswered.
+//! - The results switch and the daily limit silence a posted result's
+//!   notification only.
+
+use super::cx::Owner;
+use super::data::{self, Pool, Scope};
+use super::directory::Directory;
+use super::effects::{Notification, Notifier, NotifyDown};
+use super::kernel::{Authorised, Clock, Kernel, Refused};
+use super::seams::ntfy::{Message, Publish};
+use crate::core::cx::{Actor, AgentId};
+use futures_util::future::BoxFuture;
+use std::sync::Arc;
+
+/// Where a notification's link points.
+#[derive(Clone, Debug, Default)]
+pub struct Links {
+    /// The people's listener, as the phone reaches it.
+    pub cards_base: String,
+    /// Open WebUI, as the phone reaches it.
+    pub chats_base: String,
+}
+
+/// One person's notification settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotifySettings {
+    /// `HH:MM`, or both empty for none.
+    pub quiet_from: String,
+    pub quiet_to: String,
+    /// The most result notifications a day.
+    pub daily_max: i32,
+    pub results_on: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> NotifySettings {
+        NotifySettings {
+            quiet_from: String::new(),
+            quiet_to: String::new(),
+            daily_max: 10,
+            results_on: true,
+        }
+    }
+}
+
+/// `HH:MM` as hour and minute.
+pub fn clock(s: &str) -> Option<(i8, i8)> {
+    let (h, m) = s
+        .split_once(':')
+        .filter(|(h, m)| h.len() == 2 && m.len() == 2)?;
+    let (h, m) = (h.parse::<i8>().ok()?, m.parse::<i8>().ok()?);
+    ((0..24).contains(&h) && (0..60).contains(&m)).then_some((h, m))
+}
+
+impl NotifySettings {
+    /// Quiet hours are two times or none; the limit is 0 to 1000
+    /// (L-OTH-028).
+    pub fn valid(&self) -> bool {
+        let none = self.quiet_from.is_empty() && self.quiet_to.is_empty();
+        let both = clock(&self.quiet_from).is_some() && clock(&self.quiet_to).is_some();
+        (none || both) && (0..=1000).contains(&self.daily_max)
+    }
+}
+
+fn zone(name: Option<&str>) -> jiff::tz::TimeZone {
+    name.and_then(|z| jiff::tz::TimeZone::get(z).ok())
+        .unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// When `set`'s quiet hours end, if `now` is inside them: both times are
+/// local to `tz`, and a window may run past midnight.
+pub fn quiet_until(set: &NotifySettings, now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
+    let (from, to) = (clock(&set.quiet_from)?, clock(&set.quiet_to)?);
+    if from == to {
+        return None;
+    }
+    let local = jiff::Timestamp::from_second(now)
+        .ok()?
+        .to_zoned_datetime(tz.clone());
+    let today = local.date();
+    let at = |d: jiff::civil::Date, (h, m): (i8, i8)| {
+        d.at(h, m, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .ok()
+            .map(|z| z.timestamp().as_second())
+    };
+    let (start, end) = (at(today, from)?, at(today, to)?);
+    if from < to {
+        (start <= now && now < end).then_some(end)
+    } else if now >= start {
+        at(today.tomorrow().ok()?, to)
+    } else {
+        (now < end).then_some(end)
+    }
+}
+
+fn local_day(now: i64, tz: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_second(now)
+        .map(|t| {
+            t.to_zoned_datetime(tz.clone())
+                .strftime("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// The core's notifier: its words, each person's settings, then ntfy.
+pub struct Limited {
+    pool: Pool,
+    publish: Arc<dyn Publish>,
+    directory: Arc<dyn Directory>,
+    clock: Clock,
+    zone: Option<String>,
+    links: Links,
+}
+
+/// A person's row as read.
+struct Prefs {
+    set: NotifySettings,
+    day: String,
+    sent_today: i32,
+    held: Vec<String>,
+}
+
+impl Limited {
+    pub fn new(
+        pool: Pool,
+        publish: Arc<dyn Publish>,
+        directory: Arc<dyn Directory>,
+        clock: Clock,
+        zone: Option<String>,
+        links: Links,
+    ) -> Limited {
+        Limited {
+            pool,
+            publish,
+            directory,
+            clock,
+            zone,
+            links,
+        }
+    }
+
+    /// The agent as a notification names it: its display name with its
+    /// id, or "Agent <id>" for one no longer in the agents file.
+    fn asker(&self, agent: &AgentId) -> String {
+        match self.directory.agent(&agent.0) {
+            Some(a) if a.shown() != a.name => format!("{} ({})", a.shown(), a.name),
+            Some(a) => a.name,
+            None => format!("Agent {}", agent.0),
+        }
+    }
+
+    /// The core's words for `n`, and its kind for quiet hours.
+    fn words(&self, n: &Notification) -> (&'static str, Message) {
+        let base = |b: &str| b.trim_end_matches('/').to_string();
+        match n {
+            Notification::Ask {
+                agent,
+                feature,
+                action,
+                ask,
+                secret,
+                ..
+            } => (
+                "ask",
+                Message {
+                    topic: String::new(),
+                    title: "Your agent asks for your approval".into(),
+                    message: format!(
+                        "{} asks to use {feature}.{action}. Tap to decide.",
+                        self.asker(agent)
+                    ),
+                    link: if self.links.cards_base.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "{}/c/core/ask/{ask}#{}",
+                            base(&self.links.cards_base),
+                            secret.expose()
+                        )
+                    },
+                },
+            ),
+            Notification::Posted { agent, chat, .. } => (
+                "posted",
+                Message {
+                    topic: String::new(),
+                    title: "Your agent posted a result".into(),
+                    message: format!(
+                        "{} posted a result in your chat. Tap to read.",
+                        self.asker(agent)
+                    ),
+                    link: if self.links.chats_base.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}/c/{chat}", base(&self.links.chats_base))
+                    },
+                },
+            ),
+            Notification::Said { words, .. } => (
+                "said",
+                Message {
+                    topic: String::new(),
+                    title: "From your agent".into(),
+                    message: words.text(),
+                    link: base(&self.links.chats_base),
+                },
+            ),
+        }
+    }
+
+    async fn prefs(&self, owner: &Owner) -> Result<Prefs, data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::owner(owner.as_str())?).await?;
+        let r = tx
+            .rows()
+            .query_opt(
+                "SELECT quiet_from, quiet_to, daily_max, results_on, day, sent_today, held \
+                 FROM notify_prefs",
+                &[],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(match r {
+            Some(r) => Prefs {
+                set: NotifySettings {
+                    quiet_from: r.get("quiet_from"),
+                    quiet_to: r.get("quiet_to"),
+                    daily_max: r.get("daily_max"),
+                    results_on: r.get("results_on"),
+                },
+                day: r.get("day"),
+                sent_today: r.get("sent_today"),
+                held: r.get("held"),
+            },
+            None => Prefs {
+                set: NotifySettings::default(),
+                day: String::new(),
+                sent_today: 0,
+                held: vec![],
+            },
+        })
+    }
+
+    /// Writes `owner`'s day, count and what waits.
+    async fn keep(
+        &self,
+        owner: &Owner,
+        day: &str,
+        sent: i32,
+        held: &[String],
+    ) -> Result<(), data::Error> {
+        let mut conn = self.pool.conn().await?;
+        let tx = conn.begin(Scope::owner(owner.as_str())?).await?;
+        tx.rows()
+            .execute(
+                "INSERT INTO notify_prefs (owner, day, sent_today, held) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (owner) DO UPDATE SET day = $2, sent_today = $3, held = $4",
+                &[&owner.0, &day, &sent, &held],
+            )
+            .await?;
+        tx.commit().await
+    }
+
+    async fn send_one(&self, n: &Notification) -> Result<(), NotifyDown> {
+        let owner = n.owner();
+        let Some(user) = self.directory.user(owner.as_str()) else {
+            return Ok(());
+        };
+        let (kind, mut m) = self.words(n);
+        m.topic = user.topic;
+        let now = self.clock.now();
+        let tz = zone(self.zone.as_deref());
+        let p = self.prefs(owner).await.map_err(|_| NotifyDown)?;
+        let result = kind == "posted";
+        if result && !p.set.results_on {
+            return Ok(());
+        }
+        // An ask rings through quiet hours: held, it would expire.
+        if kind != "ask" && quiet_until(&p.set, now, &tz).is_some() {
+            let mut held = p.held.clone();
+            held.push(kind.to_string());
+            return self
+                .keep(owner, &p.day, p.sent_today, &held)
+                .await
+                .map_err(|_| NotifyDown);
+        }
+        if result {
+            let today = local_day(now, &tz);
+            let sent = if p.day == today { p.sent_today } else { 0 };
+            if sent >= p.set.daily_max {
+                return Ok(());
+            }
+            self.publish.publish(&m).await?;
+            let _ = self.keep(owner, &today, sent + 1, &p.held).await;
+            return Ok(());
+        }
+        self.publish.publish(&m).await
+    }
+
+    /// Tells each person whose quiet hours have ended that things waited:
+    /// one notification for all of them, saying how many and nothing of
+    /// what. How many people were told.
+    pub async fn release(&self) -> usize {
+        let waiting: Vec<String> = async {
+            let mut conn = self.pool.conn().await?;
+            let tx = conn.begin(Scope::all_owners()).await?;
+            let rows = tx
+                .rows()
+                .query("SELECT owner FROM notify_prefs WHERE held <> '{}'", &[])
+                .await?;
+            tx.commit().await?;
+            Ok::<_, data::Error>(rows.iter().map(|r| r.get::<_, String>("owner")).collect())
+        }
+        .await
+        .unwrap_or_default();
+        let now = self.clock.now();
+        let tz = zone(self.zone.as_deref());
+        let mut told = 0;
+        for name in waiting {
+            let owner = Owner(name);
+            let Ok(p) = self.prefs(&owner).await else {
+                continue;
+            };
+            if quiet_until(&p.set, now, &tz).is_some() || p.held.is_empty() {
+                continue;
+            }
+            let Some(user) = self.directory.user(owner.as_str()) else {
+                let _ = self.keep(&owner, &p.day, p.sent_today, &[]).await;
+                continue;
+            };
+            let message = match p.held.len() {
+                1 => "One update from your agents is waiting in your chats.".to_string(),
+                n => format!("{n} updates from your agents are waiting in your chats."),
+            };
+            let m = Message {
+                topic: user.topic,
+                title: "While your notifications were quiet".into(),
+                message,
+                link: self.links.chats_base.trim_end_matches('/').to_string(),
+            };
+            // Kept for the next pass if ntfy is down.
+            if self.publish.publish(&m).await.is_ok() {
+                let _ = self.keep(&owner, &p.day, p.sent_today, &[]).await;
+                told += 1;
+            }
+        }
+        told
+    }
+}
+
+impl Notifier for Limited {
+    fn send<'a>(&'a self, n: &'a Notification) -> BoxFuture<'a, Result<(), NotifyDown>> {
+        Box::pin(self.send_one(n))
+    }
+}
+
+impl Kernel {
+    /// The person's notification settings, for the person or the
+    /// operator; no agent reads them.
+    pub async fn notify_settings(&self, who: &Authorised) -> Result<NotifySettings, Refused> {
+        let owner = settings_owner(who)?;
+        let r = self
+            .in_tx(&owner, |rows| {
+                Box::pin(async move {
+                    rows.query_opt(
+                        "SELECT quiet_from, quiet_to, daily_max, results_on FROM notify_prefs",
+                        &[],
+                    )
+                    .await
+                })
+            })
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(r.map(|r| NotifySettings {
+            quiet_from: r.get("quiet_from"),
+            quiet_to: r.get("quiet_to"),
+            daily_max: r.get("daily_max"),
+            results_on: r.get("results_on"),
+        })
+        .unwrap_or_default())
+    }
+
+    /// Sets the person's notification settings: only the person or the
+    /// operator; a malformed value changes nothing; audited before and
+    /// after, with no value.
+    pub async fn set_notify_settings(
+        &self,
+        who: &Authorised,
+        s: NotifySettings,
+    ) -> Result<(), Refused> {
+        let owner = settings_owner(who)?;
+        if !s.valid() {
+            return Err(Refused {
+                status: 400,
+                message: "quiet hours are two times like 22:00 and 07:00, or none; the daily limit is 0 to 1000".into(),
+            });
+        }
+        let mut e = super::audit::Entry::new(
+            match who.actor() {
+                Actor::Operator { .. } => super::audit::Who::Operator,
+                _ => super::audit::Who::Person,
+            },
+            super::audit::Outcome::Attempted,
+        );
+        e.owner = Some(owner.0.clone());
+        e.feature = Some(super::cards::CORE.into());
+        e.action = Some("notify_settings".into());
+        if self.audit.write(&e).await.is_err() {
+            return Err(Refused {
+                status: 503,
+                message: "the audit log is unavailable; nothing was changed".into(),
+            });
+        }
+        let o = owner.0.clone();
+        let r = self
+            .in_tx(&owner, |rows| {
+                Box::pin(async move {
+                    rows.execute(
+                        "INSERT INTO notify_prefs (owner, quiet_from, quiet_to, daily_max, results_on) \
+                         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner) DO UPDATE SET \
+                         quiet_from = $2, quiet_to = $3, daily_max = $4, results_on = $5",
+                        &[&o, &s.quiet_from, &s.quiet_to, &s.daily_max, &s.results_on],
+                    )
+                    .await
+                })
+            })
+            .await;
+        e.outcome = if r.is_ok() {
+            super::audit::Outcome::Allowed
+        } else {
+            super::audit::Outcome::Failed
+        };
+        let _ = self.audit.write(&e).await;
+        r.map(|_| ()).map_err(|_| unavailable())
+    }
+}
+
+fn unavailable() -> Refused {
+    Refused {
+        status: 503,
+        message: "the database is unavailable; nothing was done".into(),
+    }
+}
+
+/// Whose settings `who` may read or set: a person's own, or the owner
+/// the operator named; never an agent's or the core's.
+fn settings_owner(who: &Authorised) -> Result<Owner, Refused> {
+    match who.actor() {
+        Actor::Person { owner, .. } | Actor::Operator { owner } => Ok(owner.clone()),
+        _ => Err(Refused {
+            status: 403,
+            message: "only the person or the operator sets notifications".into(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::testing::probe::PROBE;
+    use crate::core::testing::world::{START, World, world};
+    use std::sync::Mutex;
+
+    static REG: &[&crate::core::declare::Feature] = &[&PROBE];
+
+    #[derive(Default)]
+    struct Sent(Mutex<Vec<Message>>);
+
+    impl Publish for Sent {
+        fn publish<'a>(&'a self, m: &'a Message) -> BoxFuture<'a, Result<(), NotifyDown>> {
+            self.0.lock().unwrap().push(m.clone());
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn limited(w: &World) -> (Limited, Arc<Sent>) {
+        let sent = Arc::new(Sent::default());
+        let l = Limited::new(
+            w.db.pool.clone(),
+            sent.clone(),
+            w.dir.clone(),
+            w.clock.clone(),
+            Some("Europe/Oslo".into()),
+            Links {
+                cards_base: "http://people.test".into(),
+                chats_base: "http://chat.test".into(),
+            },
+        );
+        (l, sent)
+    }
+
+    fn ask(owner: &str) -> Notification {
+        Notification::Ask {
+            owner: Owner(owner.into()),
+            agent: AgentId("a1".into()),
+            feature: "probe",
+            action: "remove",
+            ask: "ask1".into(),
+            secret: crate::core::kernel::tests_secret("s3cret"),
+        }
+    }
+
+    fn posted(owner: &str) -> Notification {
+        Notification::Posted {
+            owner: Owner(owner.into()),
+            agent: AgentId("a1".into()),
+            chat: "chat-1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_word_is_the_cores_and_the_link_is_the_ask_cards_with_its_secret_in_the_fragment()
+    {
+        // L-CNT-007, L-CNT-017, L-APR-020, L-ISO-025, L-APR-034 (the link)
+        let w = world(REG, |_| {}).await;
+        let (l, sent) = limited(&w);
+        l.send(&ask("ana")).await.unwrap();
+        l.send(&posted("ana")).await.unwrap();
+        w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+        l.send(&posted("ben")).await.unwrap();
+        let m = sent.0.lock().unwrap().clone();
+        assert_eq!(m[0].topic, "topic-ana");
+        assert_eq!(
+            m[0].message,
+            "Robin (a1) asks to use probe.remove. Tap to decide."
+        );
+        assert_eq!(m[0].link, "http://people.test/c/core/ask/ask1#s3cret");
+        assert_eq!(
+            m[1].message,
+            "Robin (a1) posted a result in your chat. Tap to read."
+        );
+        assert_eq!(m[1].link, "http://chat.test/c/chat-1");
+        assert_eq!(m[2].topic, "topic-ben", "to its owner's topic only");
+        assert!(m[2].message.starts_with("Agent a1 "));
+    }
+
+    #[tokio::test]
+    async fn quiet_hours_hold_all_but_an_ask_and_one_notification_follows_them() {
+        // L-RUN-017 (the core's half), L-CNT-018, L-RUN-018 (each person's
+        // own)
+        let w = world(REG, |_| {}).await;
+        let (l, sent) = limited(&w);
+        let quiet = NotifySettings {
+            quiet_from: "22:00".into(),
+            quiet_to: "07:00".into(),
+            ..NotifySettings::default()
+        };
+        w.kernel
+            .set_notify_settings(&w.person("ana"), quiet)
+            .await
+            .unwrap();
+        // 23:00 in Oslo.
+        w.clock.set(START + 14 * 3600);
+        l.send(&posted("ana")).await.unwrap();
+        l.send(&Notification::Said {
+            owner: Owner("ana".into()),
+            agent: None,
+            words: crate::core::declare::Words::new("Something changed."),
+        })
+        .await
+        .unwrap();
+        l.send(&ask("ana")).await.unwrap();
+        l.send(&posted("ben")).await.unwrap();
+        let topics: Vec<String> = sent
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m.topic.clone())
+            .collect();
+        assert_eq!(
+            topics,
+            vec!["topic-ana", "topic-ben"],
+            "only the ask, and ben's"
+        );
+        assert_eq!(l.release().await, 0, "still quiet");
+        // 08:00 the next day: one notification for both, saying how many.
+        w.clock.set(START + 23 * 3600);
+        assert_eq!(l.release().await, 1);
+        assert_eq!(l.release().await, 0, "once");
+        let last = sent.0.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last.topic, "topic-ana");
+        assert_eq!(
+            last.message,
+            "2 updates from your agents are waiting in your chats."
+        );
+    }
+
+    #[tokio::test]
+    async fn the_results_switch_and_the_daily_limit_silence_results_only() {
+        // L-RUN-018
+        let w = world(REG, |_| {}).await;
+        let (l, sent) = limited(&w);
+        let one = NotifySettings {
+            daily_max: 1,
+            ..NotifySettings::default()
+        };
+        w.kernel
+            .set_notify_settings(&w.person("ana"), one)
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            l.send(&posted("ana")).await.unwrap();
+        }
+        l.send(&ask("ana")).await.unwrap();
+        assert_eq!(sent.0.lock().unwrap().len(), 2, "one result, and the ask");
+        // A new day counts afresh.
+        w.clock.set(START + 86_400);
+        l.send(&posted("ana")).await.unwrap();
+        assert_eq!(sent.0.lock().unwrap().len(), 3);
+        let off = NotifySettings {
+            results_on: false,
+            ..NotifySettings::default()
+        };
+        w.kernel
+            .set_notify_settings(&w.operator("ana").await, off)
+            .await
+            .unwrap();
+        l.send(&posted("ana")).await.unwrap();
+        l.send(&ask("ana")).await.unwrap();
+        assert_eq!(sent.0.lock().unwrap().len(), 4, "the ask only");
+    }
+
+    #[tokio::test]
+    async fn only_the_person_or_the_operator_sets_them_and_a_malformed_value_changes_nothing() {
+        // L-OTH-028, L-ISO-074 (the core's half), L-RUN-008 (no agent)
+        let w = world(REG, |_| {}).await;
+        let bad = NotifySettings {
+            quiet_from: "22:00".into(),
+            ..NotifySettings::default()
+        };
+        let r = w.kernel.set_notify_settings(&w.person("ana"), bad).await;
+        assert_eq!(r.unwrap_err().status, 400);
+        let r = w
+            .kernel
+            .set_notify_settings(&w.agent("a1", 1), NotifySettings::default())
+            .await;
+        assert_eq!(r.unwrap_err().status, 403);
+        assert_eq!(
+            w.kernel
+                .notify_settings(&w.agent("a1", 1))
+                .await
+                .unwrap_err()
+                .status,
+            403
+        );
+        let s = NotifySettings {
+            quiet_from: "21:30".into(),
+            quiet_to: "06:15".into(),
+            daily_max: 3,
+            results_on: true,
+        };
+        w.kernel
+            .set_notify_settings(&w.person("ana"), s.clone())
+            .await
+            .unwrap();
+        assert_eq!(w.kernel.notify_settings(&w.person("ana")).await.unwrap(), s);
+        assert_eq!(
+            w.kernel.notify_settings(&w.person("ben")).await.unwrap(),
+            NotifySettings::default()
+        );
+        let rows = w.db.audit_rows().await;
+        assert!(
+            rows.iter()
+                .any(|r| r["action"] == "notify_settings" && r["outcome"] == "attempted")
+        );
+        assert!(
+            !json_text(&rows).contains("21:30"),
+            "no value in the audit log"
+        );
+    }
+
+    fn json_text(v: &[serde_json::Value]) -> String {
+        serde_json::Value::Array(v.to_vec()).to_string()
+    }
+
+    #[test]
+    fn quiet_hours_are_local_and_may_run_past_midnight() {
+        let tz = zone(Some("Europe/Oslo"));
+        let s = NotifySettings {
+            quiet_from: "22:00".into(),
+            quiet_to: "07:00".into(),
+            ..NotifySettings::default()
+        };
+        // 23:00 and 06:00 in Oslo are quiet; 12:00 isn't.
+        assert!(quiet_until(&s, START + 14 * 3600, &tz).is_some());
+        assert!(quiet_until(&s, START + 21 * 3600, &tz).is_some());
+        assert!(quiet_until(&s, START + 3 * 3600, &tz).is_none());
+        assert!(quiet_until(&NotifySettings::default(), START, &tz).is_none());
+    }
+}

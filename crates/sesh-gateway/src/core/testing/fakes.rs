@@ -122,7 +122,14 @@ impl Chats for FakeChats {
                 Some(c) if chats.get(c) == Some(&post.owner.0) => c.clone(),
                 Some(_) => return Err(PostFailed::Gone),
                 None => {
-                    let main = format!("main-{}-{}", post.owner.0, post.agent.0);
+                    // A new chat each time one is made.
+                    let base = format!("main-{}-{}", post.owner.0, post.agent.0);
+                    let mut main = base.clone();
+                    let mut n = 1;
+                    while chats.contains_key(&main) {
+                        n += 1;
+                        main = format!("{base}-{n}");
+                    }
                     chats.insert(main.clone(), post.owner.0.clone());
                     main
                 }
