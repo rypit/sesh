@@ -511,7 +511,7 @@ impl Kernel {
                 status: 400,
                 message: "This card has no such button.".into(),
             })?;
-        let schema = a.input.parse().unwrap_or(Value::Null);
+        let schema = a.run.input().unwrap_or(Value::Null);
         let declared = schema["properties"]
             .as_object()
             .cloned()

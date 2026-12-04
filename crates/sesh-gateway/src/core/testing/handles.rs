@@ -7,10 +7,18 @@ use super::probe::{PROBE, SERVICE_BASE};
 use super::world::{START, World, world, world_serving};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::{
-    Action, Does, Feature, Hooks, Hosts, Input, Outside, Print, Purpose, Schema, Searches,
-    Surfaces, ToolIn, Words,
+    Action, Does, Feature, Hooks, Hosts, Outside, Print, Purpose, Schema, Searches, Surfaces,
+    ToolIn, Words,
 };
+use crate::core::input::NoArgs;
 use crate::core::outside::Req;
+
+/// `get`'s arguments.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Url {
+    url: String,
+}
 use crate::core::seams::model::{Content, Failure, Kind, Untrusted};
 use crate::core::testing::fakes::says;
 use futures_util::future::BoxFuture;
@@ -47,36 +55,30 @@ static KIT: Feature = Feature {
         Action {
             id: "token",
             about: Words::new("Reads probe's token."),
-            input: Input::NONE,
             does: Does::Read,
             surfaces: BOTH,
-            run: token,
+            run: crate::typed!(token),
         },
         Action {
             id: "get",
             about: Words::new("Gets an address."),
-            input: Input(
-                r#"{"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: get,
+            run: crate::typed!(get),
         },
         Action {
             id: "later",
             about: Words::new("Runs its background purpose."),
-            input: Input::NONE,
             does: Does::Read,
             surfaces: BOTH,
-            run: later,
+            run: crate::typed!(later),
         },
         Action {
             id: "issue",
             about: Words::new("Issues a file reference it has no source for."),
-            input: Input::NONE,
             does: Does::Read,
             surfaces: BOTH,
-            run: issue,
+            run: crate::typed!(issue),
         },
     ],
     cards: &[],
@@ -99,24 +101,21 @@ static KIT: Feature = Feature {
     test_only: true,
 };
 
-fn token<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn token<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let v = cx.secrets.get("TOKEN").await?;
         Ok(Outcome::result(json!({"found": v.is_some()})))
     })
 }
 
-fn get<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn get<'a>(cx: &'a mut Cx<'_>, args: Url) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let r = cx
-            .outside
-            .get(args["url"].as_str().unwrap_or(""), Req::default())
-            .await?;
+        let r = cx.outside.get(&args.url, Req::default()).await?;
         Ok(Outcome::result(json!({"status": r.status})))
     })
 }
 
-fn later<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn later<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let r = cx
             .model
@@ -133,7 +132,7 @@ fn later<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refu
     })
 }
 
-fn issue<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn issue<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let r = cx
             .files

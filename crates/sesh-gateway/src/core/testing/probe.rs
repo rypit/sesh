@@ -42,16 +42,19 @@ use crate::core::cx::{
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
     CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
-    Input, KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose,
-    Rights, Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
+    KeyField, Kind as IndexKind, Lifetime, Outside as Service, Print, Prompt, Purpose, Rights,
+    Schema, SchemaStep, Searches, Surfaces, Texts, ToolIn, Turn, TurnEnded, Whose, Words,
 };
 use crate::core::files::NewFile;
 use crate::core::index::{Options, Put};
+use crate::core::input::NoArgs;
 use crate::core::outside::Req;
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::runs::{Background, Due, End, Ended, Posting, RunSource};
 use crate::core::seams::model::{Content, Kind as ModelKind, RERANK, Reply};
 use futures_util::future::BoxFuture;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sesh_core::FieldKind;
 use std::collections::HashMap;
@@ -75,19 +78,13 @@ pub(crate) static PROBE: Feature = Feature {
         Action {
             id: "list",
             about: Words::new("Lists the items."),
-            input: Input::NONE,
             does: Does::Read,
             surfaces: BOTH,
-            run: list,
+            run: crate::typed!(list),
         },
         Action {
             id: "add",
             about: Words::new("Adds an item."),
-            input: Input(
-                r#"{"type":"object","required":["text"],"properties":{
-                    "text":{"type":"string","minLength":1,"maxLength":200},
-                    "fail":{"type":"boolean"}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -97,15 +94,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
             }),
             surfaces: BOTH,
-            run: add,
+            run: crate::typed!(add),
         },
         Action {
             id: "remove",
             about: Words::new("Removes the items with this text."),
-            input: Input(
-                r#"{"type":"object","required":["text"],"properties":{
-                    "text":{"type":"string","minLength":1,"maxLength":200}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Always(Prompt {
@@ -124,17 +117,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
             }),
             surfaces: BOTH,
-            run: remove,
+            run: crate::typed!(remove),
         },
         Action {
             id: "send",
             about: Words::new("Sends an item to a site."),
-            input: Input(
-                r#"{"type":"object","required":["url","text"],"properties":{
-                    "url":{"type":"string","minLength":1,"maxLength":500},
-                    "text":{"type":"string","minLength":1,"maxLength":200},
-                    "quiet":{"type":"boolean"}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[SITE],
                 ask: Ask::PerCall(
@@ -163,15 +150,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("sent"),
             }),
             surfaces: BOTH,
-            run: send,
+            run: crate::typed!(send),
         },
         Action {
             id: "touch",
             about: Words::new("Marks the items with this text as seen."),
-            input: Input(
-                r#"{"type":"object","required":["text"],"properties":{
-                    "text":{"type":"string","minLength":1,"maxLength":200}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -181,16 +164,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
             }),
             surfaces: BOTH,
-            run: touch,
+            run: crate::typed!(touch),
         },
         Action {
             id: "later",
             about: Words::new("Adds an item and marks it later."),
-            input: Input(
-                r#"{"type":"object","required":["item"],"properties":{
-                    "item":{"type":"string","minLength":1,"maxLength":100},
-                    "fail":{"type":"boolean"}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -200,30 +178,18 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("added"),
             }),
             surfaces: BOTH,
-            run: later,
+            run: crate::typed!(later),
         },
         Action {
             id: "show",
             about: Words::new("Shows the items to the person."),
-            input: Input(
-                r#"{"type":"object","properties":{
-                    "card":{"type":"string","maxLength":20},
-                    "note":{"type":"boolean"},
-                    "file":{"type":"string","maxLength":40},
-                    "session":{"type":"boolean"},
-                    "notify":{"type":"boolean"}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: show,
+            run: crate::typed!(show),
         },
         Action {
             id: "pin",
             about: Words::new("Pins an item, in a chat only."),
-            input: Input(
-                r#"{"type":"object","required":["text"],"properties":{
-                    "text":{"type":"string","minLength":1,"maxLength":200}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -236,15 +202,11 @@ pub(crate) static PROBE: Feature = Feature {
                 tool: Some(ToolIn::ChatRun),
                 command: Some(Print::Json),
             },
-            run: add,
+            run: crate::typed!(pin),
         },
         Action {
             id: "forget",
             about: Words::new("Forgets one item, by its id."),
-            input: Input(
-                r#"{"type":"object","required":["id"],"properties":{
-                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Always(Prompt {
@@ -263,15 +225,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("forgotten"),
             }),
             surfaces: BOTH,
-            run: forget,
+            run: crate::typed!(forget),
         },
         Action {
             id: "seen",
             about: Words::new("Marks one item as seen, by its id."),
-            input: Input(
-                r#"{"type":"object","required":["id"],"properties":{
-                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -281,55 +239,32 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("marked"),
             }),
             surfaces: BOTH,
-            run: seen,
+            run: crate::typed!(seen),
         },
         Action {
             id: "fetch",
             about: Words::new("Fetches a page from the probe's service."),
-            input: Input(
-                r#"{"type":"object","required":["path"],"properties":{
-                    "path":{"type":"string","minLength":1,"maxLength":100},
-                    "public":{"type":"boolean"}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: fetch,
+            run: crate::typed!(fetch),
         },
         Action {
             id: "login_at",
             about: Words::new("Says whether a site's login is stored, and asks for one."),
-            input: Input(
-                r#"{"type":"object","required":["site"],"properties":{
-                    "site":{"type":"string","minLength":1,"maxLength":200}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: login_at,
+            run: crate::typed!(login_at),
         },
         Action {
             id: "summarise",
             about: Words::new("Summarises a text on the model channel."),
-            input: Input(
-                r#"{"type":"object","required":["text"],"properties":{
-                    "text":{"type":"string","minLength":1,"maxLength":200},
-                    "rogue":{"type":"boolean"},
-                    "write_first":{"type":"boolean"}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: summarise,
+            run: crate::typed!(summarise),
         },
         Action {
             id: "note",
             about: Words::new("Keeps a note in the index."),
-            input: Input(
-                r#"{"type":"object","required":["ref","body"],"properties":{
-                    "ref":{"type":"string","minLength":1,"maxLength":200},
-                    "title":{"type":"string","maxLength":200},
-                    "body":{"type":"string","minLength":1,"maxLength":20000},
-                    "kind":{"type":"string","enum":["note","scrap"]},
-                    "ttl":{"type":"integer","minimum":1,"maximum":100000}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -339,16 +274,11 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("kept"),
             }),
             surfaces: BOTH,
-            run: note,
+            run: crate::typed!(note),
         },
         Action {
             id: "unnote",
             about: Words::new("Removes a note from the index."),
-            input: Input(
-                r#"{"type":"object","required":["ref"],"properties":{
-                    "ref":{"type":"string","minLength":1,"maxLength":200},
-                    "kind":{"type":"string","enum":["note","scrap"]}}}"#,
-            ),
             does: Does::Change(Change {
                 scope: &[],
                 ask: Ask::Never,
@@ -358,43 +288,28 @@ pub(crate) static PROBE: Feature = Feature {
                 done: Words::new("removed"),
             }),
             surfaces: BOTH,
-            run: unnote,
+            run: crate::typed!(unnote),
         },
         Action {
             id: "find",
             about: Words::new("Searches the notes."),
-            input: Input(
-                r#"{"type":"object","required":["q"],"properties":{
-                    "q":{"type":"string","minLength":1,"maxLength":500},
-                    "kind":{"type":"string","maxLength":20},
-                    "rerank":{"type":"boolean"},
-                    "limit":{"type":"integer","minimum":1,"maximum":20}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: find,
+            run: crate::typed!(find),
         },
         Action {
             id: "share",
             about: Words::new("Gives the agent a reference to an item's text."),
-            input: Input(
-                r#"{"type":"object","required":["id"],"properties":{
-                    "id":{"type":"string","minLength":1,"maxLength":40}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: share,
+            run: crate::typed!(share),
         },
         Action {
             id: "open",
             about: Words::new("Reads the file a reference names."),
-            input: Input(
-                r#"{"type":"object","required":["ref"],"properties":{
-                    "ref":{"type":"string","minLength":1,"maxLength":64}}}"#,
-            ),
             does: Does::Read,
             surfaces: BOTH,
-            run: open,
+            run: crate::typed!(open),
         },
     ],
     cards: &[
@@ -539,6 +454,155 @@ pub(crate) static PROBE: Feature = Feature {
     test_only: true,
 };
 
+// -- Arguments ---------------------------------------------------------------
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Text {
+    #[schemars(length(min = 1, max = 200))]
+    text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Add {
+    #[schemars(length(min = 1, max = 200))]
+    text: String,
+    /// Refuse after the write.
+    #[serde(default)]
+    fail: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Send {
+    #[schemars(length(min = 1, max = 500))]
+    url: String,
+    #[schemars(length(min = 1, max = 200))]
+    text: String,
+    /// Read by the gate, from the arguments, never by the handler.
+    #[serde(default)]
+    #[allow(dead_code)]
+    quiet: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Later {
+    #[schemars(length(min = 1, max = 100))]
+    item: String,
+    #[serde(default)]
+    fail: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Show {
+    #[schemars(length(max = 20))]
+    card: Option<String>,
+    #[serde(default)]
+    note: bool,
+    #[schemars(length(max = 40))]
+    file: Option<String>,
+    #[serde(default)]
+    session: bool,
+    #[serde(default)]
+    notify: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ById {
+    #[schemars(length(min = 1, max = 40))]
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Fetch {
+    #[schemars(length(min = 1, max = 100))]
+    path: String,
+    #[serde(default)]
+    public: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Site {
+    #[schemars(length(min = 1, max = 200))]
+    site: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Summarise {
+    #[schemars(length(min = 1, max = 200))]
+    text: String,
+    #[serde(default)]
+    rogue: bool,
+    #[serde(default)]
+    write_first: bool,
+}
+
+/// The probe's two kinds in the index.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NoteKind {
+    Note,
+    Scrap,
+}
+
+impl NoteKind {
+    fn id(k: Option<NoteKind>) -> &'static str {
+        match k {
+            Some(NoteKind::Scrap) => "scrap",
+            _ => "note",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Note {
+    #[schemars(length(min = 1, max = 200))]
+    r#ref: String,
+    #[schemars(length(max = 200))]
+    title: Option<String>,
+    #[schemars(length(min = 1, max = 20000))]
+    body: String,
+    kind: Option<NoteKind>,
+    #[schemars(range(min = 1, max = 100000))]
+    ttl: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Unnote {
+    #[schemars(length(min = 1, max = 200))]
+    r#ref: String,
+    kind: Option<NoteKind>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Find {
+    #[schemars(length(min = 1, max = 500))]
+    q: String,
+    #[schemars(length(max = 20))]
+    kind: Option<String>,
+    #[serde(default)]
+    rerank: bool,
+    #[schemars(range(min = 1, max = 20))]
+    limit: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Open {
+    #[schemars(length(min = 1, max = 64))]
+    r#ref: String,
+}
+
 // -- Hooks -------------------------------------------------------------------
 
 /// Before a turn: how many items the person keeps, and how long the
@@ -647,11 +711,7 @@ fn asks_unless_quiet(args: &Value) -> bool {
     !args["quiet"].as_bool().unwrap_or(false)
 }
 
-fn text(args: &Value) -> String {
-    args["text"].as_str().unwrap_or_default().to_string()
-}
-
-fn list<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         // No owner clause: the policy shows only the owner's rows.
         let rows = cx
@@ -672,16 +732,16 @@ fn list<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refus
     })
 }
 
-fn add<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn add<'a>(cx: &'a mut Cx<'_>, args: Add) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let row = cx
             .rows
             .query_one(
                 "INSERT INTO probe_items (owner, text) VALUES ($1, $2) RETURNING id",
-                &[&cx.owner.as_str(), &text(&args)],
+                &[&cx.owner.as_str(), &args.text],
             )
             .await?;
-        if args["fail"].as_bool() == Some(true) {
+        if args.fail {
             // Refuses after it wrote: the kernel rolls the write back.
             return Err(Refusal::Invalid(Words::new("The item was not added.")));
         }
@@ -689,45 +749,56 @@ fn add<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Ref
     })
 }
 
-fn remove<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+/// `pin`: `add` for a chat's run, with no way to fail.
+fn pin<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    add(
+        cx,
+        Add {
+            text: args.text,
+            fail: false,
+        },
+    )
+}
+
+fn remove<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let n = cx
             .rows
-            .execute("DELETE FROM probe_items WHERE text = $1", &[&text(&args)])
+            .execute("DELETE FROM probe_items WHERE text = $1", &[&args.text])
             .await?;
         Ok(Outcome::result(json!({"removed": n})))
     })
 }
 
-fn send<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn send<'a>(cx: &'a mut Cx<'_>, args: Send) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let url = args["url"].as_str().unwrap_or_default().to_string();
+        let url = args.url;
         cx.rows
             .execute(
                 "INSERT INTO probe_items (owner, text, sent_to) VALUES ($1, $2, $3)",
-                &[&cx.owner.as_str(), &text(&args), &url],
+                &[&cx.owner.as_str(), &args.text, &url],
             )
             .await?;
         Ok(Outcome::result(json!({"sent": true})))
     })
 }
 
-fn touch<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn touch<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let n = cx
             .rows
             .execute(
                 "UPDATE probe_items SET seen = true WHERE text = $1",
-                &[&text(&args)],
+                &[&args.text],
             )
             .await?;
         Ok(Outcome::result(json!({"marked": n})))
     })
 }
 
-fn later<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn later<'a>(cx: &'a mut Cx<'_>, args: Later) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let item = args["item"].as_str().unwrap_or_default().to_string();
+        let item = args.item;
         cx.rows
             .execute(
                 "INSERT INTO probe_items (owner, text) VALUES ($1, $2)",
@@ -735,31 +806,31 @@ fn later<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, R
             )
             .await?;
         cx.later.add("mark", &item).await?;
-        if args["fail"].as_bool() == Some(true) {
+        if args.fail {
             return Err(Refusal::Invalid(Words::new("The item was not added.")));
         }
         Ok(Outcome::result(json!({"added": true})))
     })
 }
 
-fn show<'a>(_: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn show<'a>(_: &'a mut Cx<'_>, args: Show) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let card = match args["card"].as_str() {
+        let card = match args.card.as_deref() {
             None | Some("items") => "items",
             Some("other") => "other",
             Some(_) => "nope",
         };
         let mut effects = vec![Effect::Show(CardRef::of(card))];
-        if args["note"].as_bool() == Some(true) {
+        if args.note {
             effects.push(Effect::Note(CardRef::of("items")));
         }
-        if let Some(f) = args["file"].as_str() {
-            effects.push(Effect::Attach(FileRef(f.to_string())));
+        if let Some(f) = args.file {
+            effects.push(Effect::Attach(FileRef(f)));
         }
-        if args["session"].as_bool() == Some(true) {
+        if args.session {
             effects.push(Effect::OpenSession(SessionRef("view-1".into())));
         }
-        if args["notify"].as_bool() == Some(true) {
+        if args.notify {
             effects.push(Effect::Notify(Notice {
                 words: Words::new("Your items changed."),
             }));
@@ -947,14 +1018,11 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-fn item_id(args: &Value) -> i64 {
-    args["id"]
-        .as_str()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(-1)
+fn item_id(args: &ById) -> i64 {
+    args.id.parse().unwrap_or(-1)
 }
 
-fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let n = cx
             .rows
@@ -964,7 +1032,7 @@ fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, 
     })
 }
 
-fn seen<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn seen<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let n = cx
             .rows
@@ -980,11 +1048,11 @@ fn seen<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Re
     })
 }
 
-fn fetch<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn fetch<'a>(cx: &'a mut Cx<'_>, args: Fetch) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let path = args["path"].as_str().unwrap_or_default().to_string();
+        let path = args.path;
         let base = SERVICE_BASE.with(|b| b.borrow().clone());
-        let url = if args["public"].as_bool() == Some(true) {
+        let url = if args.public {
             let port = base
                 .as_deref()
                 .and_then(|b| b.rsplit(':').next())
@@ -1016,9 +1084,9 @@ fn fetch<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, R
     })
 }
 
-fn login_at<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn login_at<'a>(cx: &'a mut Cx<'_>, args: Site) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let Some(host) = Host::new(args["site"].as_str().unwrap_or_default()) else {
+        let Some(host) = Host::new(&args.site) else {
             return Err(Refusal::Invalid(Words::new("That isn't a site's name.")));
         };
         match cx.secrets.login("LOGIN", &host).await? {
@@ -1031,10 +1099,10 @@ fn login_at<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome
     })
 }
 
-fn summarise<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn summarise<'a>(cx: &'a mut Cx<'_>, args: Summarise) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let text = text(&args);
-        if args["write_first"].as_bool() == Some(true) {
+        let text = args.text;
+        if args.write_first {
             // Breaks the rule the debug build checks: a model call while
             // holding rows it changed.
             cx.rows
@@ -1044,11 +1112,7 @@ fn summarise<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcom
                 )
                 .await?;
         }
-        let purpose = if args["rogue"].as_bool() == Some(true) {
-            &RERANK
-        } else {
-            &SUMMARISE
-        };
+        let purpose = if args.rogue { &RERANK } else { &SUMMARISE };
         let r = cx
             .model
             .call(
@@ -1067,47 +1131,41 @@ fn summarise<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcom
     })
 }
 
-fn note<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn note<'a>(cx: &'a mut Cx<'_>, args: Note) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         cx.index
             .put(Put {
-                kind: args["kind"].as_str().unwrap_or("note"),
-                r#ref: args["ref"].as_str().unwrap_or_default(),
-                title: args["title"].as_str().unwrap_or_default(),
+                kind: NoteKind::id(args.kind),
+                r#ref: &args.r#ref,
+                title: args.title.as_deref().unwrap_or_default(),
                 fields: json!({}),
-                body: args["body"].as_str().unwrap_or_default(),
-                ttl: args["ttl"].as_u64(),
+                body: &args.body,
+                ttl: args.ttl,
             })
             .await?;
         Ok(Outcome::result(json!({"kept": true})))
     })
 }
 
-fn unnote<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn unnote<'a>(cx: &'a mut Cx<'_>, args: Unnote) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let gone = cx
             .index
-            .remove(
-                args["kind"].as_str().unwrap_or("note"),
-                args["ref"].as_str().unwrap_or_default(),
-            )
+            .remove(NoteKind::id(args.kind), &args.r#ref)
             .await?;
         Ok(Outcome::result(json!({"removed": gone})))
     })
 }
 
-fn find<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn find<'a>(cx: &'a mut Cx<'_>, args: Find) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let o = Options {
-            kind: args["kind"].as_str(),
-            limit: args["limit"].as_u64().unwrap_or(0) as usize,
-            rerank: args["rerank"].as_bool().unwrap_or(false),
+            kind: args.kind.as_deref(),
+            limit: args.limit.unwrap_or(0) as usize,
+            rerank: args.rerank,
             ..Options::default()
         };
-        let f = cx
-            .index
-            .search(args["q"].as_str().unwrap_or_default(), &o)
-            .await?;
+        let f = cx.index.search(&args.q, &o).await?;
         let hits: Vec<Value> = f
             .hits
             .iter()
@@ -1122,7 +1180,7 @@ fn find<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Re
     })
 }
 
-fn share<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn share<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         let id = item_id(&args);
         let r = cx
@@ -1144,9 +1202,9 @@ fn share<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, R
     })
 }
 
-fn open<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn open<'a>(cx: &'a mut Cx<'_>, args: Open) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let r = args["ref"].as_str().unwrap_or_default();
+        let r = args.r#ref.as_str();
         let info = cx.files.resolve(r).await?;
         let bytes = cx.files.bytes(r).await?;
         Ok(Outcome::result(json!({

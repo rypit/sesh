@@ -1,5 +1,10 @@
-//! An action's arguments, checked against its declared input (specs/037
-//! contract §3, §4 step 3): the JSON Schema subset sesh declares.
+//! An action's arguments (specs/037 contract §3, §4 step 3): a Rust type
+//! the action declares ([`Args`]), its JSON Schema derived from that type
+//! ([`schema_of`], in the subset below), the arguments checked against the
+//! schema and then deserialised into the type, both by the kernel before
+//! the handler runs. One type, so what the agent is shown and what the
+//! handler reads cannot disagree; a type whose schema uses anything the
+//! gateway doesn't check is refused ([`subset`]), by the conformance walk.
 //!
 //! Supported: `type` object (properties, required, no other keys), string
 //! (minLength, maxLength), integer and number (minimum, maximum), boolean,
@@ -7,7 +12,175 @@
 //! name is refused: nothing an agent adds (`owner`, `approved`, `chosen`)
 //! reaches a handler or the gate.
 
-use serde_json::Value;
+use super::cx::{Cx, Outcome, Refusal};
+use futures_util::future::BoxFuture;
+use serde_json::{Map, Value};
+
+/// An action's argument type: deserialised from its checked arguments,
+/// its schema derived from it. Derive both, with
+/// `#[serde(deny_unknown_fields)]`, and bound each string, number and
+/// list with `#[schemars(length(..))]`, `range(..)`.
+pub trait Args: serde::de::DeserializeOwned + schemars::JsonSchema {}
+impl<T: serde::de::DeserializeOwned + schemars::JsonSchema> Args for T {}
+
+/// No arguments.
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArgs {}
+
+/// A typed handler, as a feature writes it.
+pub type TypedFn<T> = for<'a, 'c> fn(&'a mut Cx<'c>, T) -> BoxFuture<'a, Result<Outcome, Refusal>>;
+
+/// The keywords sesh's subset holds, beside `type` and `enum`.
+const KEPT: &[&str] = &[
+    "properties",
+    "required",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "items",
+    "maxItems",
+    "description",
+];
+/// The keywords a derived schema carries that check nothing here: what a
+/// value may be is said by the rest, and the type's own deserialising.
+const DROPPED: &[&str] = &[
+    "$schema",
+    "title",
+    "format",
+    "default",
+    "additionalProperties",
+];
+
+/// `T`'s schema in sesh's subset: derived, every sub-schema inline.
+pub fn schema_of<T: schemars::JsonSchema>() -> Result<Value, String> {
+    let schema = schemars::generate::SchemaSettings::draft07()
+        .with(|s| {
+            s.inline_subschemas = true;
+            s.meta_schema = None;
+        })
+        .into_generator()
+        .into_root_schema_for::<T>();
+    let mut v = subset(schema.to_value(), "input")?;
+    // The type's own doc comment is the author's, not the agent's: an
+    // action's words are its `about`.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("description");
+    }
+    Ok(v)
+}
+
+/// A derived schema in sesh's subset: what checks nothing dropped, an
+/// optional value's `null` dropped (an argument is left out, never null),
+/// and anything the gateway can't check refused, naming where.
+pub fn subset(v: Value, at: &str) -> Result<Value, String> {
+    let Value::Object(o) = v else {
+        return Err(format!("{at} is not a schema"));
+    };
+    let mut out = Map::new();
+    for (k, v) in o {
+        match k.as_str() {
+            k if DROPPED.contains(&k) => {}
+            "type" => {
+                let t = match v {
+                    Value::String(t) => t,
+                    Value::Array(ts) => {
+                        let ts: Vec<&str> = ts
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|t| *t != "null")
+                            .collect();
+                        match ts.as_slice() {
+                            [one] => one.to_string(),
+                            _ => return Err(format!("{at} may be of several types")),
+                        }
+                    }
+                    _ => return Err(format!("{at}'s type is not a name")),
+                };
+                out.insert("type".into(), Value::String(t));
+            }
+            "enum" => {
+                let opts: Vec<Value> = v
+                    .as_array()
+                    .ok_or_else(|| format!("{at}'s enum is not a list"))?
+                    .iter()
+                    .filter(|x| !x.is_null())
+                    .cloned()
+                    .collect();
+                out.insert("enum".into(), Value::Array(opts));
+            }
+            "properties" => {
+                let mut props = Map::new();
+                for (name, p) in v.as_object().cloned().unwrap_or_default() {
+                    props.insert(name.clone(), subset(p, &format!("{at}.{name}"))?);
+                }
+                out.insert(k, Value::Object(props));
+            }
+            "items" => {
+                out.insert(k, subset(v, &format!("{at}[]"))?);
+            }
+            k if KEPT.contains(&k) => {
+                out.insert(k.to_string(), v);
+            }
+            other => {
+                return Err(format!(
+                    "{at} uses `{other}`, which the gateway doesn't check"
+                ));
+            }
+        }
+    }
+    if out.contains_key("enum") {
+        out.remove("type");
+    }
+    Ok(Value::Object(out))
+}
+
+/// The schema of a typed handler's arguments.
+pub fn schema_from<T: Args>(_: TypedFn<T>) -> Result<Value, String> {
+    schema_of::<T>()
+}
+
+/// Whether `args` deserialise into a typed handler's arguments: the fixed
+/// word for what went wrong, never a value.
+pub fn take_from<T: Args>(_: TypedFn<T>, args: &Value) -> Result<(), Problem> {
+    serde_json::from_value::<T>(args.clone())
+        .map(|_| ())
+        .map_err(|_| Problem {
+            at: "input".into(),
+            what: "doesn't fit the action's arguments",
+        })
+}
+
+/// A typed handler's arguments, deserialised (the kernel has checked them).
+pub fn args_for<T: Args>(_: TypedFn<T>, args: Value) -> Result<T, Refusal> {
+    serde_json::from_value(args).map_err(|_| {
+        Refusal::Invalid(crate::core::declare::Words::new(
+            "The arguments don't fit this action.",
+        ))
+    })
+}
+
+/// A typed handler as the declaration holds it: its schema, the check
+/// that arguments fit its type, and the handler behind every surface,
+/// all from the one function, so they cannot disagree.
+///
+/// `run: typed!(actions::remember)`, where `remember` is
+/// `fn(&mut Cx, Remember) -> BoxFuture<…>` and `Remember: Args`.
+#[macro_export]
+macro_rules! typed {
+    ($f:path) => {
+        $crate::core::declare::Run {
+            schema: || $crate::core::input::schema_from($f),
+            take: |args| $crate::core::input::take_from($f, args),
+            handler: |cx, args| match $crate::core::input::args_for($f, args) {
+                Ok(a) => $f(cx, a),
+                Err(r) => Box::pin(async move { Err(r) }),
+            },
+        }
+    };
+}
+pub use crate::typed;
 
 /// The first problem found: where (for the caller, which wrote it) and a
 /// fixed word for what (for the audit log, which keeps no argument).
@@ -182,6 +355,84 @@ mod tests {
             "tags": {"type": "array", "maxItems": 2, "items": {"type": "string"}},
             "flag": {"type": "boolean"}
         }})
+    }
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Find {
+        /// The question.
+        #[schemars(length(min = 1, max = 5))]
+        query: String,
+        #[schemars(range(min = 1, max = 20))]
+        limit: Option<u32>,
+        units: Option<Units>,
+        #[schemars(length(max = 2))]
+        tags: Vec<String>,
+        #[serde(default)]
+        flag: bool,
+    }
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    #[allow(dead_code)]
+    enum Units {
+        C,
+        F,
+    }
+
+    #[test]
+    fn an_actions_schema_is_derived_from_its_type_in_the_subset() {
+        let s = schema_of::<Find>().unwrap();
+        assert_eq!(
+            s,
+            json!({"type": "object", "required": ["query", "tags"], "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 5, "description": "The question."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "units": {"enum": ["c", "f"]},
+                "tags": {"type": "array", "maxItems": 2, "items": {"type": "string"}},
+                "flag": {"type": "boolean"}
+            }})
+        );
+        // What the schema lets through, the type takes; what it refuses
+        // never reaches the type.
+        let ok = json!({"query": "rain", "limit": 3, "units": "c", "tags": ["a"]});
+        validate(&s, &ok).unwrap();
+        serde_json::from_value::<Find>(ok).unwrap();
+        for bad in [
+            json!({"query": "rain", "tags": [], "limit": null}),
+            json!({"query": "rain", "tags": [], "units": "k"}),
+            json!({"query": "rain", "tags": [], "owner": "ben"}),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_type_the_gateway_cant_check_is_refused_naming_where() {
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        #[allow(dead_code)]
+        struct Loose {
+            #[schemars(regex(pattern = "^a"))]
+            name: String,
+        }
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        #[allow(dead_code)]
+        #[serde(untagged)]
+        enum Either {
+            A(String),
+            B(u32),
+        }
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        #[allow(dead_code)]
+        struct Holds {
+            either: Either,
+        }
+        let e = schema_of::<Loose>().unwrap_err();
+        assert!(e.contains("input.name uses `pattern`"), "{e}");
+        let e = schema_of::<Holds>().unwrap_err();
+        assert!(e.contains("input.either uses `anyOf`"), "{e}");
+        assert_eq!(schema_of::<NoArgs>().unwrap(), json!({"type": "object"}));
     }
 
     #[test]

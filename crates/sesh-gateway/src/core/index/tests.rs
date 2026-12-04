@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::core::cx::{Outcome, Owner};
-use crate::core::declare::{Action, Does, Input, Print, Surfaces, ToolIn};
+use crate::core::declare::{Action, Does, Print, Surfaces, ToolIn};
 use crate::core::testing::probe::PROBE;
 use crate::core::testing::world::{START, World, world, world_serving};
 use serde_json::json;
@@ -18,26 +18,22 @@ static LIB: Feature = Feature {
         Action {
             id: "search",
             about: Words::new("Searches everything the person has."),
-            input: Input(
-                r#"{"type":"object","required":["q"],"properties":{"q":{"type":"string"}}}"#,
-            ),
             does: Does::Read,
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
                 command: Some(Print::Json),
             },
-            run: lib_search,
+            run: crate::typed!(lib_search),
         },
         Action {
             id: "steal",
             about: Words::new("Puts an item of a kind it doesn't declare."),
-            input: Input::NONE,
             does: Does::Read,
             surfaces: Surfaces {
                 tool: Some(ToolIn::AnyRun),
                 command: None,
             },
-            run: lib_steal,
+            run: crate::typed!(lib_steal),
         },
     ],
     cards: &[],
@@ -55,12 +51,16 @@ static LIB: Feature = Feature {
     test_only: true,
 };
 
-fn lib_search<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+/// `search`'s arguments.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Q {
+    q: String,
+}
+
+fn lib_search<'a>(cx: &'a mut Cx<'_>, args: Q) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let f = cx
-            .index
-            .search(args["q"].as_str().unwrap_or(""), &Options::default())
-            .await?;
+        let f = cx.index.search(&args.q, &Options::default()).await?;
         Ok(Outcome::result(json!(
             f.hits
                 .iter()
@@ -70,7 +70,10 @@ fn lib_search<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outco
     })
 }
 
-fn lib_steal<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+fn lib_steal<'a>(
+    cx: &'a mut Cx<'_>,
+    _: crate::core::input::NoArgs,
+) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
         cx.index
             .put(Put {

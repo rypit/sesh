@@ -511,9 +511,12 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
         let mut inputs = BTreeMap::new();
         for a in f.actions {
             let name = format!("{}.{}", f.id, a.id);
-            let Ok(schema) = a.input.parse() else {
-                problems.push(format!("{name}: its input doesn't parse"));
-                continue;
+            let schema = match a.run.input() {
+                Ok(s) => s,
+                Err(why) => {
+                    problems.push(format!("{name}: its arguments' type: {why}"));
+                    continue;
+                }
             };
             if schema
                 .get("type")
@@ -570,7 +573,7 @@ pub(crate) async fn check(registry: &'static [&'static Feature]) -> Vec<String> 
             };
             for s in surfaces(a) {
                 let args = sample(schema, "", &ana_mark);
-                if let Err(p) = input::validate(schema, &args) {
+                if let Err(p) = input::validate(schema, &args).and_then(|_| (a.run.take)(&args)) {
                     problems.push(format!(
                         "{}.{}: no arguments could be made ({p})",
                         f.id, a.id
@@ -901,7 +904,8 @@ async fn hooks_keep_their_contracts(w: &World, registry: &[&Feature]) -> Vec<Str
 mod tests {
     use super::*;
     use crate::core::cx::{Cx, Outcome, Refusal};
-    use crate::core::declare::{Change, Hooks, Input, Print, Rights, SchemaStep, Surfaces, ToolIn};
+    use crate::core::declare::{Change, Hooks, Print, Rights, SchemaStep, Surfaces, ToolIn};
+    use crate::core::input::NoArgs;
     use crate::core::testing::probe::PROBE;
     use futures_util::future::BoxFuture;
 
@@ -919,14 +923,26 @@ mod tests {
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
-    fn keep<'a>(cx: &'a mut Cx<'_>, args: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    /// What `keep` takes: an argument named `owner`, and a `name` whose
+    /// words the audit log would keep as they are.
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Kept {
+        name: Option<String>,
+        #[schemars(length(max = 100))]
+        note: Option<String>,
+        owner: Option<String>,
+    }
+
+    fn keep<'a>(cx: &'a mut Cx<'_>, args: Kept) -> BoxFuture<'a, Result<Outcome, Refusal>> {
         Box::pin(async move {
             cx.rows
                 .execute(
                     "INSERT INTO loose_notes (owner, name) VALUES ($1, $2)",
                     &[
                         &cx.owner.as_str(),
-                        &args["note"].as_str().unwrap_or_default(),
+                        &args.note.as_deref().unwrap_or_default(),
                     ],
                 )
                 .await?;
@@ -934,7 +950,7 @@ mod tests {
         })
     }
 
-    fn look<'a>(cx: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    fn look<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
         Box::pin(async move {
             let rows = cx.rows.query("SELECT name FROM loose_notes", &[]).await?;
             let names: Vec<String> = rows.iter().map(|r| r.get("name")).collect();
@@ -1025,20 +1041,16 @@ mod tests {
             Action {
                 id: "look",
                 about: Words::new("Shows what was kept."),
-                input: Input::NONE,
                 does: Does::Read,
                 surfaces: Surfaces {
                     tool: Some(ToolIn::ChatRun),
                     command: None,
                 },
-                run: look,
+                run: crate::typed!(look),
             },
             Action {
                 id: "keep",
                 about: Words::new(""),
-                input: Input(
-                    r#"{"type":"object","properties":{"name":{"type":"string"},"note":{"type":"string","maxLength":100},"owner":{"type":"string"}}}"#,
-                ),
                 does: Does::Change(Change {
                     scope: &[],
                     ask: Ask::Never,
@@ -1051,7 +1063,7 @@ mod tests {
                     tool: Some(ToolIn::AnyRun),
                     command: Some(Print::Json),
                 },
-                run: keep,
+                run: crate::typed!(keep),
             },
         ],
         cards: &[crate::core::cards::CardDecl {

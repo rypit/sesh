@@ -1282,7 +1282,7 @@ impl Kernel {
             if let Some(rec) = &rec {
                 cx = cx.in_run(&rec.run);
             }
-            (a.run)(&mut cx, args).await
+            (a.run.handler)(&mut cx, args).await
         };
         let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
             (Ok(o), Some(rec)) => {
@@ -1917,11 +1917,13 @@ struct Failure {
     refused: Refused,
 }
 
-/// Step 3's check of the arguments.
+/// Step 3's check of the arguments: against the schema derived from the
+/// action's type, then deserialised into that type.
 fn check_args(a: &Action, args: &Value) -> Result<(), Stop> {
     let schema = a
-        .input
-        .parse()
-        .map_err(|_| stop_same(500, "the action's input does not parse"))?;
-    input::validate(&schema, args).map_err(|p| stop(400, p.to_string(), p.what))
+        .run
+        .input()
+        .map_err(|_| stop_same(500, "the action's input is not one the gateway checks"))?;
+    input::validate(&schema, args).map_err(|p| stop(400, p.to_string(), p.what))?;
+    (a.run.take)(args).map_err(|p| stop(400, p.to_string(), p.what))
 }

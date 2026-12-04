@@ -103,31 +103,36 @@ pub struct Action {
     /// `"forget"`: the tool is `<feature>.<id>`.
     pub id: &'static str,
     pub about: Words,
-    /// Its arguments.
-    pub input: Input,
     /// A read, or a change with its rules.
     pub does: Does,
     pub surfaces: Surfaces,
-    /// The one handler behind every surface.
-    pub run: Handler,
+    /// The one handler behind every surface, with its arguments' type:
+    /// `typed!(actions::forget)`.
+    pub run: Run,
 }
 
-/// An action's handler: `async fn(&mut Cx, args) -> Result<Outcome, Refusal>`.
+/// An action's handler as the kernel calls it, its arguments erased.
 pub type Handler = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Outcome, Refusal>>;
 
-/// An action's arguments: the JSON Schema subset the gateway's `schema`
-/// module validates, as JSON text (a `static` can't hold a `Value`). The
-/// kernel parses it; an action whose input doesn't parse is a bug the
-/// conformance test catches.
-#[derive(Clone, Copy, Debug)]
-pub struct Input(pub &'static str);
+/// An action's handler and its arguments' type, made by
+/// [`typed!`](crate::typed) from one typed function, so the schema the
+/// agent sees, the check the kernel makes and what the handler reads come
+/// from the same Rust type ([`super::input::Args`]).
+#[derive(Clone, Copy)]
+pub struct Run {
+    /// The arguments' JSON Schema, derived from the type, in the subset
+    /// the gateway checks; an error names what it can't check.
+    pub schema: fn() -> Result<Value, String>,
+    /// Whether checked arguments deserialise into the type.
+    pub take: fn(&Value) -> Result<(), super::input::Problem>,
+    /// The handler: deserialises, then runs the typed function.
+    pub handler: Handler,
+}
 
-impl Input {
-    /// No arguments.
-    pub const NONE: Input = Input(r#"{"type":"object","properties":{}}"#);
-
-    pub fn parse(&self) -> Result<Value, serde_json::Error> {
-        serde_json::from_str(self.0)
+impl Run {
+    /// The arguments' schema (the input the agent and the operator see).
+    pub fn input(&self) -> Result<Value, String> {
+        (self.schema)()
     }
 }
 
@@ -498,9 +503,21 @@ pub fn schema_json(core: &Schema, registry: &[&Feature]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::input::NoArgs;
 
-    fn read<'a>(_: &'a mut Cx<'_>, _: Value) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+    fn read<'a>(_: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
         Box::pin(async { Ok(Outcome::result(json!([]))) })
+    }
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Note {
+        text: String,
+    }
+
+    fn add<'a>(_: &'a mut Cx<'_>, _: Note) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async { Ok(Outcome::result(json!({}))) })
     }
 
     static NOTES: Feature = Feature {
@@ -510,20 +527,16 @@ mod tests {
             Action {
                 id: "list",
                 about: Words::new("Lists the notes."),
-                input: Input::NONE,
                 does: Does::Read,
                 surfaces: Surfaces {
                     tool: Some(ToolIn::AnyRun),
                     command: Some(Print::Lines),
                 },
-                run: read,
+                run: crate::typed!(read),
             },
             Action {
                 id: "add",
                 about: Words::new("Adds a note."),
-                input: Input(
-                    r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#,
-                ),
                 // Every field of a change is required: leave one out and
                 // this doesn't compile.
                 does: Does::Change(Change {
@@ -547,7 +560,7 @@ mod tests {
                     tool: Some(ToolIn::AnyRun),
                     command: None,
                 },
-                run: read,
+                run: crate::typed!(add),
             },
         ],
         cards: &[],
@@ -591,8 +604,13 @@ mod tests {
         assert!(change.standing && change.confirms && !change.repeat_safe);
         assert!(change.scope.is_empty());
         for a in NOTES.actions {
-            assert!(a.input.parse().is_ok(), "{}'s input parses", a.id);
+            assert!(a.run.input().is_ok(), "{}'s input is in the subset", a.id);
         }
+        assert_eq!(
+            add.run.input().unwrap(),
+            json!({"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}})
+        );
+        assert_eq!(list.run.input().unwrap(), json!({"type": "object"}));
     }
 
     #[test]

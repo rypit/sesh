@@ -113,7 +113,7 @@ impl Kernel {
                         Some(json!({
                             "id": a.id,
                             "about": a.about.text(),
-                            "input": a.input.parse().unwrap_or(Value::Null),
+                            "input": a.run.input().unwrap_or(Value::Null),
                             "change": matches!(a.does, Does::Change(_)),
                             "print": match print { Print::Json => "json", Print::Lines => "lines" },
                         }))

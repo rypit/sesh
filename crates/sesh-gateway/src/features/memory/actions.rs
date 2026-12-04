@@ -14,14 +14,61 @@ use crate::core::cards::model::words::Slot;
 use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::Words;
 use crate::core::index::{Options, Put};
+use crate::core::input::NoArgs;
 use futures_util::future::BoxFuture;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The handler type, as the declaration holds it.
 type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
 
-fn str_arg<'v>(args: &'v Value, key: &str) -> &'v str {
-    args[key].as_str().unwrap_or_default()
+// -- Arguments: each action's own type, its schema derived from it -----------
+
+/// `remember`'s arguments.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Remember {
+    /// The fact, in a sentence.
+    #[schemars(length(min = 1, max = 2000))]
+    pub fact: String,
+    /// Ask for it to be part of the person's profile.
+    #[serde(default)]
+    pub profile: bool,
+}
+
+/// `recall`'s arguments.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Recall {
+    /// The question.
+    #[schemars(length(min = 1, max = 500))]
+    pub query: String,
+    /// At most this many facts (5 if left out).
+    #[schemars(range(min = 1, max = 20))]
+    pub limit: Option<u64>,
+    /// Leave out the profile's facts.
+    #[serde(default)]
+    pub beyond_profile: bool,
+}
+
+/// One fact, by the id recall or show gave.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ById {
+    #[schemars(length(min = 1, max = 20))]
+    pub id: String,
+}
+
+/// `edit`'s arguments.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    #[schemars(length(min = 1, max = 20))]
+    pub id: String,
+    /// The fact's new text.
+    #[schemars(length(min = 1, max = 2000))]
+    pub text: String,
 }
 
 fn too_long(l: &Limits) -> Refusal {
@@ -124,14 +171,14 @@ async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Re
 /// The profile mark: asked for, it is set if the profile has room; an
 /// update keeps the one the fact has. Nothing here takes a mark away,
 /// unless a longer restatement no longer fits the profile.
-pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
-        let text = str_arg(&args, "fact").trim().to_string();
+        let text = args.fact.trim().to_string();
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
-        let want = args["profile"].as_bool().unwrap_or(false);
+        let want = args.profile;
         // The only model call, before any write.
         let old = restated(cx, &l, &text).await?;
         let (id, status) = match old {
@@ -181,15 +228,15 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
 /// `memory.recall`: the facts most related to a question, by words and
 /// meaning, without the reranker. The facts come from memory's own table:
 /// one forgotten is never recalled, whatever the index still holds.
-pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn recall<'a>(cx: &'a mut Cx<'_>, args: Recall) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
         let found = find(
             cx,
             &l,
-            str_arg(&args, "query"),
-            args["limit"].as_u64().unwrap_or(5) as usize,
-            args["beyond_profile"].as_bool().unwrap_or(false),
+            &args.query,
+            args.limit.unwrap_or(5) as usize,
+            args.beyond_profile,
         )
         .await?;
         Ok(Outcome::result(json!(
@@ -229,7 +276,7 @@ pub async fn find(
 }
 
 /// `memory.profile`: the facts given on every turn, oldest first.
-pub fn profile<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+pub fn profile<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         let p = store::profile(&cx.rows).await?;
         Ok(Outcome::result(json!(
@@ -243,7 +290,7 @@ pub fn profile<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
 /// `memory.show`: the person's list card, and what it shows (the profile,
 /// then everything else; each fact's id, text and mark). A read, never
 /// refused for where it is made: the core says where the card went.
-pub fn show<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+pub fn show<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
         let facts = store::newest(&cx.rows, l.max_facts).await?;
@@ -260,7 +307,7 @@ pub fn show<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
 }
 
 /// `memory.list`: the operator's list, newest first.
-pub fn list<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
         let facts = store::newest(&cx.rows, l.max_facts).await?;
@@ -271,9 +318,9 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
 }
 
 /// `memory.forget`: one fact, with its history and its index entry.
-pub fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
     Box::pin(async move {
-        let id = store::id_of(str_arg(&args, "id"))?;
+        let id = store::id_of(&args.id)?;
         if !store::delete(&cx.rows, id).await? {
             return Err(Refusal::NotFound);
         }
@@ -283,7 +330,7 @@ pub fn forget<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
 }
 
 /// `memory.forget_all`: every fact of the owner's (the operator's).
-pub fn forget_all<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+pub fn forget_all<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         let n = store::delete_all(&cx.rows).await?;
         cx.index.remove_all(Some(KIND)).await?;
@@ -295,11 +342,11 @@ pub fn forget_all<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
 /// The limits and the duplicate rule hold: a text another fact already
 /// says makes the two one (the other is kept, and takes this one's place
 /// in the profile if there is room). The history says who.
-pub fn edit<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn edit<'a>(cx: &'a mut Cx<'_>, args: Edit) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
-        let id = store::id_of(str_arg(&args, "id"))?;
-        let text = str_arg(&args, "text").trim().to_string();
+        let id = store::id_of(&args.id)?;
+        let text = args.text.trim().to_string();
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
@@ -348,9 +395,9 @@ pub fn edit<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
 /// `memory.mark` and `memory.unmark`: the profile mark, set within the
 /// bound or cleared. Never an agent's tool: an agent sets a mark only
 /// through `remember`, and never clears one.
-async fn set_mark(cx: &Cx<'_>, args: &Value, on: bool) -> Result<Outcome, Refusal> {
+async fn set_mark(cx: &Cx<'_>, args: &ById, on: bool) -> Result<Outcome, Refusal> {
     let l = limits(cx);
-    let id = store::id_of(str_arg(args, "id"))?;
+    let id = store::id_of(&args.id)?;
     match store::set_profile(&cx.rows, id, on, l.profile_facts, l.profile_chars).await? {
         Marked::NoSuchFact => Err(Refusal::NotFound),
         Marked::Full => Err(Refusal::Conflict(full(&l))),
@@ -364,17 +411,17 @@ async fn set_mark(cx: &Cx<'_>, args: &Value, on: bool) -> Result<Outcome, Refusa
     }
 }
 
-pub fn mark<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn mark<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
     Box::pin(async move { set_mark(cx, &args, true).await })
 }
 
-pub fn unmark<'a>(cx: &'a mut Cx<'_>, args: Value) -> Run<'a> {
+pub fn unmark<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
     Box::pin(async move { set_mark(cx, &args, false).await })
 }
 
 /// `memory.reindex`: brings the index in step with the facts: missing or
 /// stale items put again, orphans removed. How many it changed.
-pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: Value) -> Run<'a> {
+pub fn reindex<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
     Box::pin(async move {
         let l = limits(cx);
         let facts = store::newest(&cx.rows, l.max_facts.max(1) * 2).await?;

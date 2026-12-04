@@ -113,7 +113,7 @@ pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<Connecto
                         a.id.to_string(),
                         MethodDescriptor {
                             description: a.about.text(),
-                            input: a.input.parse().unwrap_or(Value::Null),
+                            input: a.run.input().unwrap_or(Value::Null),
                             requires_approval: asks,
                             key_fields: vec![],
                             done_word: None,
