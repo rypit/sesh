@@ -4,7 +4,9 @@
 
 **Created**: 2026-12-04
 
-**Status**: Proposed (the household has not read it yet)
+**Status**: Implemented, in one pull request (ADR 0043, decisions 1 to
+33). Where this document and the ADR or `contracts/core.md` differ, the
+ADR and the contract are what was built; see "As built" at the end.
 
 **Input**: the architecture review of 2026-12-04, agreed in
 conversation with the repository's owner: the gateway is two parts, a
@@ -469,3 +471,37 @@ Each is a follow-up.
   CLI's sources name no feature (FR-012).
 - **SC-006**: Every stack test passes at each step, unchanged except
   for the names of FR-049.
+
+## As built
+
+What was built differs from the text above in these ways; each is a
+decision in ADR 0043:
+
+- **One pull request, built toward the destination** (d21), not a
+  layer test that lets a list of violations shrink: the old gateway was
+  deleted feature by feature, and the layer test
+  (`the_core_names_no_feature_and_a_feature_names_no_other`) holds the
+  end state.
+- **Built as if fresh** (d30): no migration, alias or compatibility; the
+  gateway's schema is one fresh definition from the declarations
+  (`sesh-gateway schema`, applied by `sesh up`, d25).
+- **The owner is enforced by Postgres** (d24): every feature table has
+  forced row-level security; one transaction per action (d17).
+- **Feeds are `news`** (d27) and everything of a feature carries its
+  name (d26): `sesh news`, `sesh library`, the fakes in
+  `crates/sesh-stub-llm/src/fakes/<feature>.rs`, the `inject-<feature>`
+  eval tasks.
+- **Runs started by an answer** (d19), **informing effects never refuse**
+  (d20), an ask's notification is not held for quiet hours (d31).
+- **Nothing of Google** (d29); **minimum versions** checked by `sesh
+  doctor` and `sesh up` (d28).
+- **The tests follow the architecture** (d23): kernel, conformance,
+  feature, stack and eval tiers; the stack tier is five groups
+  (`household_stack`, `strict_stack`, `lifecycle_stack`,
+  `inference_stack`, `browser_chrome_stack`), and a test stack's gateway
+  has a chat route for the eval (d32). A pull request rotates one secret
+  per way of applying a value; main rotates them all (d33).
+- The ledger (`ledger.md`, `ledger/`) names each guarantee's check in
+  `ledger/checks.md`; open questions and follow-ups are in
+  `ledger/open.md`.
+

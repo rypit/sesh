@@ -1,8 +1,16 @@
 # Implementation Plan: Features and a core
 
-**Branch**: `claude/zealous-pascal-qk9t80` | **Date**: 2026-12-04 | **Spec**: [spec.md](spec.md) | **ADR**: 0043 (Proposed)
+**Branch**: `claude/zealous-pascal-qk9t80` | **Date**: 2026-12-04 | **Spec**: [spec.md](spec.md) | **ADR**: 0043 (Accepted)
 
 ## Summary
+
+> As built: the plan below was written before ADR 0043's decisions 17
+> to 33 and `contracts/core.md`. The work landed as one pull request in
+> eight phases (`tasks.md`), each feature ported onto a finished core and
+> the old code deleted, rather than parts A to G behind a shrinking
+> layer list. Feeds became `news` (d27); the gateway's schema is one
+> fresh definition (d30); the layout is `contracts/core.md` §1. The
+> spec's "As built" section lists the rest.
 
 The gateway's code becomes two parts: a core and features (one folder
 and one declaration each). The core is exactly the things a feature
@@ -109,7 +117,7 @@ features/
 ├── library/     # the tools and commands that search the index
 ├── files/
 ├── docs/        # with its seam to Paperless
-├── feeds/       # with its seam to Miniflux
+├── news/        # with its seam to Miniflux
 ├── browser/     # with its seam to the browser (CDP)
 ├── schedule/
 ├── goal/        # today's `task`
