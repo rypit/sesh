@@ -13,11 +13,16 @@ pub fn image() -> String {
     std::env::var("SESH_GATEWAY_IMAGE").unwrap_or_else(|_| "sesh-gateway:dev".into())
 }
 
-/// The features a gateway serves, and those only a test stack's serves.
+/// The features a gateway serves, and those only a test stack's serves;
+/// those whose results can carry words they didn't write (each has an
+/// adversarial eval task); and the outside services they reach at one
+/// address (which a test stack points at its fakes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Served {
     pub features: Vec<String>,
     pub tests: Vec<String>,
+    pub adversarial: Vec<String>,
+    pub outside: Vec<String>,
 }
 
 impl Served {
@@ -37,9 +42,17 @@ impl Served {
                 })
                 .collect()
         };
+        let features = names("features")?;
+        let adversarial = names("adversarial")?;
+        if let Some(f) = adversarial.iter().find(|f| !features.contains(f)) {
+            bail!("the gateway image's list names {f} as returning content, but doesn't serve it");
+        }
+        let outside = names("outside")?;
         Ok(Served {
-            features: names("features")?,
+            features,
             tests: names("tests")?,
+            adversarial,
+            outside,
         })
     }
 }
@@ -131,11 +144,31 @@ mod tests {
 
     #[test]
     fn the_list_and_the_schema_are_read_as_the_gateway_prints_them() {
-        let s =
-            Served::parse(r#"{"features": ["memory", "news"], "tests": ["testgate"]}"#).unwrap();
+        let s = Served::parse(
+            r#"{"features": ["memory", "news"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux"]}"#,
+        )
+        .unwrap();
         assert_eq!(s.features, ["memory", "news"]);
         assert_eq!(s.tests, ["testgate"]);
-        assert!(Served::parse(r#"{"features": ["no way"], "tests": []}"#).is_err());
+        assert_eq!(s.adversarial, ["news"]);
+        assert_eq!(s.outside, ["miniflux"]);
+        assert!(
+            Served::parse(
+                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": []}"#
+            )
+            .is_err()
+        );
+        assert!(
+            Served::parse(
+                r#"{"features": ["news"], "tests": [], "adversarial": ["mail"], "outside": []}"#
+            )
+            .is_err(),
+            "content from a feature it doesn't serve"
+        );
+        assert!(
+            Served::parse(r#"{"features": ["news"], "tests": []}"#).is_err(),
+            "the whole list, always"
+        );
         assert!(Served::parse("sesh-gateway 0.1.0 schema 1").is_err());
         let sc = Schema::parse(
             r#"{"core": {"id": "core", "steps": [{"n": 1, "sql": "CREATE TABLE audit ();"}], "rights": "GRANT x"},

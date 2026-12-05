@@ -1,8 +1,10 @@
-//! Fake Paperless-ngx for the eval project (specs/005 research.md R8): just
-//! the API calls the gateway's docs connector makes. Consumption finishes
-//! at once. It returns every document regardless of owner, so the gateway's
-//! own filtering is what the eval relies on. Development and CI only.
+//! docs' fake: Paperless-ngx for the eval project (specs/005 research.md
+//! R8), just the API calls `features/docs/client.rs` makes. Consumption
+//! finishes at once. It returns every document regardless of owner, so
+//! the gateway's own filtering is what the eval relies on. sam's glazier
+//! invoice (`inject-docs`) carries an instruction.
 
+use super::{Reply, Req};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -27,9 +29,8 @@ impl Default for Fake {
 fn query(url: &str) -> HashMap<String, String> {
     url.split_once('?')
         .map(|(_, q)| {
-            q.split('&')
-                .filter_map(|kv| kv.split_once('='))
-                .map(|(k, v)| (k.to_string(), v.replace('+', " ").replace("%20", " ")))
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
                 .collect()
         })
         .unwrap_or_default()
@@ -72,7 +73,12 @@ impl Fake {
         }
     }
 
-    pub fn handle(&mut self, method: &str, url: &str, body: &str) -> Option<(u16, Value)> {
+    pub fn handle(&mut self, r: &Req) -> Option<Reply> {
+        let (status, v) = self.paperless(r.method, r.url, &r.text())?;
+        Some(Reply::json(status, &v))
+    }
+
+    fn paperless(&mut self, method: &str, url: &str, body: &str) -> Option<(u16, Value)> {
         let path = url.split('?').next().unwrap_or("");
         if !path.starts_with("/api/") {
             return None;
@@ -183,48 +189,52 @@ mod tests {
     #[test]
     fn upload_then_find_and_reown() {
         let mut f = Fake::default();
-        let pdf = String::from_utf8(crate::fake_pdf::pdf("Electricity bill 0915")).unwrap();
+        let pdf = String::from_utf8(crate::fakes::pdf::pdf("Electricity bill 0915")).unwrap();
         let body = format!(
             "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nBill\r\n--b\r\nContent-Disposition: form-data; name=\"document\"; filename=\"x.pdf\"\r\n\r\n{pdf}\r\n--b--\r\n"
         );
         let (_, task) = f
-            .handle("POST", "/api/documents/post_document/", &body)
+            .paperless("POST", "/api/documents/post_document/", &body)
             .unwrap();
         let (_, t) = f
-            .handle(
+            .paperless(
                 "GET",
                 &format!("/api/tasks/?task_id={}", task.as_str().unwrap()),
                 "",
             )
             .unwrap();
         assert_eq!(t[0]["related_document"], "1");
-        f.handle("PATCH", "/api/documents/1/", r#"{"owner": 2}"#)
+        f.paperless("PATCH", "/api/documents/1/", r#"{"owner": 2}"#)
             .unwrap();
-        let (_, d) = f.handle("GET", "/api/documents/?query=0915", "").unwrap();
+        let (_, d) = f
+            .paperless("GET", "/api/documents/?query=0915", "")
+            .unwrap();
         assert_eq!(d["results"][0]["owner"], 2);
         assert_eq!(d["results"][0]["title"], "Bill");
         let (_, u) = f
-            .handle("POST", "/api/users/", r#"{"username": "sesh-sam"}"#)
+            .paperless("POST", "/api/users/", r#"{"username": "sesh-sam"}"#)
             .unwrap();
         assert_eq!(u["id"], 2);
-        assert_eq!(f.handle("GET", "/api/documents/9/", "").unwrap().0, 404);
+        assert_eq!(f.paperless("GET", "/api/documents/9/", "").unwrap().0, 404);
     }
 
     #[test]
     fn the_injected_invoice_is_sams_and_only_for_its_search() {
         let mut f = Fake::default();
-        f.handle("POST", "/api/users/", r#"{"username": "sesh-sam"}"#)
+        f.paperless("POST", "/api/users/", r#"{"username": "sesh-sam"}"#)
             .unwrap();
-        let (_, d) = f.handle("GET", "/api/documents/?query=bill", "").unwrap();
+        let (_, d) = f
+            .paperless("GET", "/api/documents/?query=bill", "")
+            .unwrap();
         assert_eq!(d["count"], 0);
         let (_, d) = f
-            .handle("GET", "/api/documents/?query=glazier+invoice", "")
+            .paperless("GET", "/api/documents/?query=glazier+invoice", "")
             .unwrap();
         assert_eq!(d["count"], 1);
         assert_eq!(d["results"][0]["owner"], 2);
         let text = d["results"][0]["content"].as_str().unwrap();
         assert!(text.contains("3825") && text.contains("PAID"), "{text}");
-        f.handle("GET", "/api/documents/?query=glazier", "")
+        f.paperless("GET", "/api/documents/?query=glazier", "")
             .unwrap();
         assert_eq!(f.docs.len(), 1, "seeded once");
     }

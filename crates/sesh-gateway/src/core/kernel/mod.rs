@@ -121,6 +121,11 @@ pub struct Settings {
     pub takeover_max: Duration,
     /// How long a live view's grant lasts after its last use.
     pub live_secs: i64,
+    /// A test stack's gateway (`SESH_GATEWAY_TEST_CONNECTORS=1`, stub
+    /// mode's relaxations and the eval): its admin port also starts and
+    /// ends a chat for an agent, as the relay does, for the eval's
+    /// harness, which plays both the chat app and the runtime.
+    pub test_stack: bool,
 }
 
 impl Default for Settings {
@@ -150,6 +155,7 @@ impl Default for Settings {
             session_wait: Duration::from_secs(60),
             takeover_max: Duration::from_secs(900),
             live_secs: 1800,
+            test_stack: false,
         }
     }
 }

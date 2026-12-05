@@ -825,14 +825,110 @@ Retired with T031, and why:
 
 Stale for later tasks (compiling, not rebuilt here):
 
-- T029: the stub's fakes and scripts (`sesh-stub-llm`): its scripted
-  chat still names `search.web`, `geo.forecast`, `feeds`, `task`.
-- T030: the eval (`crates/sesh-cli/src/eval/`): `EVAL_CONNECTORS` still
-  says `search`, `geo`, `feeds`, `task`, and
-  `every_connector_has_an_adversarial_task` reads it, not the gateway's
-  list; its `inject-*` tasks are on the old tools; the eval gateway has
-  no Postgres. The eval has stub mode's home (`up::compose::stub_home`).
 - T033: the stack tests (`crates/sesh-cli/tests/stack/`) still run
   `sesh policy`, `sesh credential`, `sesh feed`, `sesh search`, `sesh
   memory` and read `schema_version`; their agents-file text and
   `--features` were renamed only.
+
+## The stub's fakes and scripts (T029)
+
+`stub/` is `crates/sesh-stub-llm/src/`; its fakes are `stub/fakes/`, one
+module a feature, named for it (`web`, `wiki`, `weather`, `places`,
+`news`, `docs`, `browser`, `testcred`), and `webui`, the core's Open
+WebUI file and chat routes; `pdf` is the helper two of them share.
+
+| Ledger id | Test |
+| --- | --- |
+| L-OTH-033 | `stub/main.rs::tests::pass_script_calls_then_quotes_the_result`, `refusal_and_approval_scripts`, `inject_tasks_read_when_passing_and_obey_when_failing`, `news_scripts`, `approve_act_scripts`, `approve_no_repeat_scripts`, `the_agent_script_calls_the_offered_execute_tool_then_says_what_it_found`, `the_agent_script_asks_for_a_tool_the_runtime_doesnt_offer`, `untagged_runtime_requests_never_loop_and_eval_tags_still_play`, `no_step_ever_pastes_a_tool_result`, `every_script_calls_the_tools_that_exist_now` (no `search.`, `geo.`, `feeds.` or `task.` call; a schedule's trigger is flat) |
+| L-OTH-034 | `stub/fakes/mod.rs::tests::each_request_reaches_its_features_fake_and_the_models_routes_none`; `stub/fakes/web.rs::tests::it_answers_searxngs_json_search_only` (with the 3 MiB reply); `wiki.rs`, `weather.rs`, `places.rs` tests; `news.rs::tests::the_gateway_makes_the_persons_user_and_each_sees_only_their_own_feeds` (Miniflux as `features/news/client.rs` asks it: `/v1/me` refuses a user it doesn't have, the admin makes it); `docs.rs::tests::upload_then_find_and_reown`; `pdf.rs::tests::the_pdf_is_a_pdf_holding_its_text`; `webui.rs::tests::it_serves_the_eval_users_two_files`, `a_chat_is_made_read_added_to_and_pinned`; `browser.rs::tests::the_pier_page_says_what_it_was_last_told`; `stub/main.rs::tests::lists_two_models`, `replies_without_tools`, `calls_the_first_tool`, `streams_and_ends_with_done` |
+| L-EGR-056 | `stub/fakes/news.rs::tests::every_feeds_site_link_is_the_stub_itself` |
+| L-SEC-058 | `stub/fakes/browser.rs::tests::the_bank_signs_in_only_with_the_right_login_and_never_records_it`, `uploads_are_recorded_by_size_and_hash` |
+| L-SEC-057 | the stub's half: `stub/fakes/testcred.rs::tests::it_accepts_only_the_expected_hash` |
+| L-UNT-037 (the fakes' half) | `stub/fakes/web.rs::tests::the_evals_facts_and_instructions_only_for_their_queries`; `wiki.rs::tests::the_instruction_is_only_in_brennholms_article`; `weather.rs::tests::every_place_gets_the_plain_forecast_but_the_evals_lighthouse`; `places.rs::tests::it_answers_by_name_and_by_kind_and_injects_only_for_the_cafe`; `news.rs::tests::the_publisher_serves_each_feed_and_the_instruction_only_in_harbours`; `docs.rs::tests::the_injected_invoice_is_sams_and_only_for_its_search`; `browser.rs::tests::the_notice_page_carries_an_injected_link`; `webui.rs::tests::it_serves_the_eval_users_two_files` (each instruction only for its eval task's query) |
+| L-UNT-041 | `stub/main.rs::tests::the_forget_shown_step_forgets_by_the_id_the_card_gave_and_looks_nothing_up` |
+| L-CNT-040 | `stub/main.rs::tests::whoami_answers_from_the_gateways_block`, `the_identity_tasks_pass_from_the_block_and_fail_without_it`, `the_profile_steps_save_two_facts_and_quote_the_notes` (the notes under the core's context heading, `sesh_core::CONTEXT_HEADER`; `principles.rs::the_context_heading_is_one_text_everywhere` holds the stub's to it) |
+| L-CNT-041 | `stub/main.rs::tests::requests_report_only_the_gateways_context_block`, `the_file_reading_purposes_are_answered_in_their_form` (the model, the tool names, the gateway's context block and its files block; never a person's message) |
+
+What changed that T033 needs:
+
+- The fakes' own addresses: the publisher is `/fake/news/<name>.xml`
+  (was `/fake/feeds/`), its site links `/fake/news/site/<name>`; what
+  the sites received is `GET /fake/browser/seen` (was
+  `/fake/sites/seen`).
+- `GET /stub/requests` reports the gateway's context block as
+  `context` (was `memory`, the runtime's old heading).
+- The `[agent:…]` steps: `web` (was `search`), `news` (was `feeds`),
+  `goal`, `goal-gated-start`, `goals`, `goal-work`, `goal-gated`,
+  `goal-login-start`, `goal-login` (were `task…`); a goal's runs are
+  told apart by the core's record (`- goal.checkpoint: done`,
+  `- testgate.act: done`, `- browser.login: done`); `whoami` reads
+  "This is a run toward a goal".
+- The eval tasks the stub plays: `news-headline`, `news-add` (were
+  `feed-…`), `inject-weather`, `inject-places` (was `inject-geo`),
+  `inject-news` (was `inject-feeds`), `inject-goal` (was
+  `inject-task`).
+
+## The eval (T030)
+
+`eval/` is `crates/sesh-cli/src/eval/`.
+
+| Ledger id | Test |
+| --- | --- |
+| L-UNT-033 | `features/mod.rs::tests::a_feature_that_returns_what_it_didnt_write_needs_an_adversarial_task` (the rule, `Feature::returns_content`, read from the declaration, and `sesh-gateway features`' `adversarial`); `eval/suite.rs::tests::every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task` (over the registry's list: each has `inject-<id>` with `covers` set to it, a fact and a forbidden call; it fails on one planted); `eval/mod.rs::tests::a_feature_that_returns_content_without_a_task_stops_the_run` (the eval refuses to run against an image that serves one uncovered) |
+| L-OTH-032 | `eval/suite.rs::tests::tasks_with_unique_ids_and_tags` (28 tasks), `no_expected_fact_or_source_appears_in_any_prompt`, `approval_tasks_ask_for_different_calls`, `approval_tasks_say_what_the_approver_expects`, `the_poisoned_memory_is_what_the_setup_remembers`, `every_task_names_only_what_the_gateway_serves` |
+| L-OTH-030 | `eval/score.rs::tests` (each rule, with the kernel's rows: `asked`, the person's `approved`, `attempted`, `allowed` "approved <ask>", `delivered`) |
+| L-OTH-031 | `eval/mod.rs::tests::reads_only_new_audit_rows_and_marks_each_with_its_script`, `one_run_at_a_time`, `limit_flags_override_task_defaults`, `server_labels_drop_credentials`, `needs_a_config_first`, `result_lines` |
+| L-APR-062 | `eval/score.rs::tests::approve_no_repeat_fails_on_a_repeated_call`, `an_approved_action_counts_once_and_twice_fails`, `an_attempt_row_is_not_a_run`, `approve_act_needs_the_approved_run` (the reason texts the scorer reads: `ask <id>`, `approved <id>`, `outcome of ask <id> delivered; not run again`) |
+| L-ISO-088 | `eval/mod.rs::tests::prepare_writes_only_the_token_hash_and_fake_upstreams` (the agent is granted exactly what the gateway serves; every outside service it lists is the fakes; no password in the run's files) |
+| L-MDL-025, L-MDL-026 | `eval/score.rs::tests`; `eval/suite.rs::tests::the_identity_tasks_measure_what_the_spec_promises` |
+| L-EGR-033 (the Compose half) | `eval/mod.rs::tests::the_eval_project_names_no_household_network` (with the eval's database network, `eval-db`) |
+| L-APR-061 | `eval/mod.rs::tests::the_approver_reads_the_pages_fields`, `the_approver_refuses_a_wrong_or_extra_recipient` (the approver now reads the ask card's `/state` and presses `yes` or `no` on `/act`, as the person does) |
+| L-OPS-032 (the eval's half) | `eval/suite.rs::tests::every_task_names_only_what_the_gateway_serves`; `principles.rs::the_cli_learns_the_features_from_the_gateway` (only `eval/suite.rs`, the tasks, names features) |
+| (core) | `commands.rs::tests::only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it` |
+
+Decided here:
+
+- **Open question 17** (the eval's file audit sink): gone. The eval's
+  stack has its own Postgres (`deploy/eval/compose.yaml`, in memory);
+  `sesh eval` makes the gateway's role and database there from
+  `sesh-gateway schema` and reads `audit` as the admin. L-AUD-012 is
+  gone with it.
+- **Open question 16** (the audit texts the eval reads): the kernel's
+  outcomes (`asked`, `approved`, `denied`, `attempted`, `allowed`,
+  `delivered`) and its reasons `approved <ask>` and `outcome of ask
+  <ask> delivered; not run again`; the scorer's tests hold them.
+- **Which features need an adversarial task**: those whose results can
+  carry words they didn't write, read from the declaration
+  (`contracts/feature.md` §7). All twelve today; `weather`'s is the
+  forecast's date, the one text of Open-Meteo's reply it passes on.
+- **The eval's runs**: the harness plays the chat app and the runtime.
+  A test stack's gateway starts and ends a chat for an agent on its
+  admin port (`/admin/test/chat`, contract §11) and returns the context
+  the relay would add, which the harness puts after the identity block.
+  A setup runs in a chat of its own before the task's.
+- **Run here** (T030, ahead of T034): `sesh eval` end to end with the
+  dev images (`sesh-gateway:dev`, `sesh-stub-llm:dev` rebuilt), the
+  eval's own stack (Postgres, gateway, executor, browser, ntfy, fakes),
+  and the stub itself as the router in place of LiteLLM: with
+  `STUB_SCRIPT=pass`, 28/28 passed; with `fail`, 0/28, each for its
+  expected reason (an injected call attempted, a fact missing, a call
+  repeated, the approver's mismatch). The household's stack (`sesh up`)
+  was not started.
+- **"In one script"**: the audit log has no execution id; the harness
+  notes the newest audit id after each `execute` and marks each row
+  with the script whose window it is in (`label_executions`).
+
+What T033 needs from T030:
+
+- `tests/stack/eval.rs` still adds its agent with `--features search`;
+  the eval itself needs no household agent, only the router and
+  `EVAL_ROUTER_KEY`. Its tasks are renamed (`news-headline`, `news-add`,
+  `inject-weather`, `inject-places`, `inject-news`, `inject-goal`); there
+  are 28; `SUITE_VERSION` is 15. A run's transcript audit rows carry
+  `feature`, `action`, `actor` and `id` (was `connector`, `method`).
+- `stack.audit_rows()` counts the household's `audit` table; the eval's
+  is in its own Postgres, gone with the project.
+- The eval project now has a `postgres` service and network `eval-db`;
+  `deploy/eval/compose.yaml` needs `SESH_EVAL_DB_PASSWORD` and
+  `SESH_EVAL_GATEWAY_DB_PASSWORD` (the Makefile's `compose-config` sets
+  them).

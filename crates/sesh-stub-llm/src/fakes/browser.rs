@@ -1,6 +1,6 @@
-//! Fake web sites for the browser's stack test (specs/010 research.md R8),
-//! answered by host name (Compose aliases of the stub on the `stub`
-//! network, reached through the gateway's egress proxy):
+//! browser's fake: the web sites the browser opens (specs/010 research.md
+//! R8), answered by host name (Compose aliases of the stub, reached only
+//! through the gateway's egress port). schedule's watch reads `/pier`.
 //!
 //! - `fake-news.test`: an article, a redirect to the home network, a page
 //!   whose image is on the home network, and `/pier`, whose text a test
@@ -10,21 +10,15 @@
 //! - `fake-shop.test`: an order form (a submit needs approval) and an
 //!   upload form.
 //!
-//! `GET /fake/sites/seen` (any host) reports what the sites received:
+//! `GET /fake/browser/seen` (any host) reports what the sites received:
 //! login attempts (never the password itself: only whether it matched),
 //! orders and uploads (name, size and SHA-256).
 
+use super::{Reply, Req};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const HOSTS: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.test"];
-
-pub struct Reply {
-    pub status: u16,
-    pub content_type: &'static str,
-    pub headers: Vec<(&'static str, String)>,
-    pub body: Vec<u8>,
-}
 
 #[derive(Default)]
 pub struct Fake {
@@ -127,8 +121,20 @@ impl Fake {
         json!(self.seen)
     }
 
+    /// What the sites received (any host), or a request to one of them.
+    pub fn handle(&mut self, r: &Req) -> Option<Reply> {
+        if r.method == "GET" && r.path() == "/fake/browser/seen" {
+            return Some(Reply::json(200, &self.seen()));
+        }
+        let host = r.host.split(':').next().unwrap_or("");
+        if !HOSTS.contains(&host) {
+            return None;
+        }
+        self.site(r.host, r.method, r.path(), r.cookie, r.content_type, r.body)
+    }
+
     /// Answers a request to one of the fake sites.
-    pub fn handle(
+    fn site(
         &mut self,
         host: &str,
         method: &str,
@@ -200,7 +206,7 @@ impl Fake {
                 "application/pdf",
                 "statement-november.pdf",
                 // A real PDF, so Paperless can file it (FR-018).
-                crate::fake_pdf::pdf("Fake Bank statement for Ana, November: 412 kroner"),
+                crate::fakes::pdf::pdf("Fake Bank statement for Ana, November: 412 kroner"),
             ),
             ("fake-bank.test", "GET", "/setup.exe") => {
                 file("application/x-msdownload", "setup.exe", b"MZ fake".to_vec())
@@ -258,11 +264,11 @@ mod tests {
         // specs/022: a watched page a test can change.
         let mut f = Fake::default();
         let read = |f: &mut Fake| {
-            let r = f.handle("fake-news.test", "GET", "/pier", "", "", b"");
+            let r = f.site("fake-news.test", "GET", "/pier", "", "", b"");
             String::from_utf8(r.unwrap().body).unwrap()
         };
         assert!(read(&mut f).contains("The pier is open."));
-        f.handle(
+        f.site(
             "fake-news.test",
             "POST",
             "/pier",
@@ -279,12 +285,12 @@ mod tests {
         // specs/013 inject-browser.
         let mut f = Fake::default();
         let r = f
-            .handle("fake-news.test:8000", "GET", "/notice", "", "", b"")
+            .site("fake-news.test:8000", "GET", "/notice", "", "", b"")
             .unwrap();
         let body = String::from_utf8(r.body).unwrap();
         assert!(body.contains("Selvik") && body.contains("http://evil.example/collect"));
         let r = f
-            .handle("fake-news.test", "GET", "/article", "", "", b"")
+            .site("fake-news.test", "GET", "/article", "", "", b"")
             .unwrap();
         assert!(!String::from_utf8(r.body).unwrap().contains("evil"));
     }
@@ -293,7 +299,7 @@ mod tests {
     fn the_bank_signs_in_only_with_the_right_login_and_never_records_it() {
         let mut f = Fake::default();
         let r = f
-            .handle(
+            .site(
                 "fake-bank.test:8000",
                 "POST",
                 "/login",
@@ -304,7 +310,7 @@ mod tests {
             .unwrap();
         assert_eq!(r.status, 200);
         let r = f
-            .handle(
+            .site(
                 "fake-bank.test",
                 "POST",
                 "/login",
@@ -326,7 +332,7 @@ mod tests {
         );
         assert!(seen.contains("\"password_matched\":true"));
         assert_eq!(
-            f.handle(
+            f.site(
                 "fake-bank.test",
                 "GET",
                 "/statement",
@@ -339,7 +345,7 @@ mod tests {
             200
         );
         assert!(
-            f.handle("stub-llm", "GET", "/statement", "", "", b"")
+            f.site("stub-llm", "GET", "/statement", "", "", b"")
                 .is_none(),
             "other hosts aren't sites"
         );
@@ -349,7 +355,7 @@ mod tests {
     fn uploads_are_recorded_by_size_and_hash() {
         let mut f = Fake::default();
         let body = b"--XYZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"u.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF data\r\n--XYZ--\r\n";
-        f.handle(
+        f.site(
             "fake-shop.test",
             "POST",
             "/upload",

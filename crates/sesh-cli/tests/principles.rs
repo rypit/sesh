@@ -505,16 +505,15 @@ fn the_context_heading_is_one_text_everywhere() {
         context.contains(&format!("\"{}\"", sesh_core::CONTEXT_HEADER)),
         "runtime/src/context.js's HEADER is not sesh_core::CONTEXT_HEADER"
     );
-    // The memory heading the stub and the eval still read (until memory is
-    // a feature, T017).
+    // The stub finds the context the gateway adds before a turn by it.
     let stub = std::fs::read_to_string(root.join("crates/sesh-stub-llm/src/main.rs")).unwrap();
     let prefix = stub
-        .split("const MEMORY_HEADER: &str = \"")
+        .split("const CONTEXT_HEADER: &str = \"")
         .nth(1)
         .and_then(|r| r.split('"').next())
-        .expect("the stub's MEMORY_HEADER");
+        .expect("the stub's CONTEXT_HEADER");
     assert!(
-        prefix.len() > 20 && sesh_core::MEMORY_HEADER.starts_with(prefix),
+        prefix.len() > 20 && sesh_core::CONTEXT_HEADER.starts_with(prefix),
         "the stub looks for {prefix:?}"
     );
 }
@@ -719,8 +718,9 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
         "browser",
         &["up/compose.rs", "up/mod.rs", "main.rs", "agent.rs"],
     ),
-    // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`).
-    ("news", &["up/compose.rs"]),
+    // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`),
+    // and the eval's same one, for its fake feeds' private address.
+    ("news", &["up/compose.rs", "eval/mod.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Stub mode's household home.
@@ -733,13 +733,15 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
 ];
 
 /// Each feature id the CLI's or the shared types' code names as a string
-/// where `CLI_NAMES_A_FEATURE` doesn't allow it. The eval (rebuilt on the
-/// gateway's list in T030) and the test fakes are left out.
+/// where `CLI_NAMES_A_FEATURE` doesn't allow it. The eval's tasks (each
+/// named for a feature, and checked against the gateway's list) and the
+/// test fakes are left out.
 fn cli_feature_names(ids: &[String], srcs: &[(&str, Sources)]) -> Vec<String> {
     let mut out = vec![];
     for (krate, files) in srcs {
         for (file, code) in files {
-            if file.starts_with("eval/") || file == "host/fake.rs" {
+            // The suite's tasks are each a feature's (ADR 0043 d26).
+            if file == "eval/suite.rs" || file == "host/fake.rs" {
                 continue;
             }
             let code = without_comments(code);

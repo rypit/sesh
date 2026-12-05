@@ -99,9 +99,9 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
 
 ## Phase 6: Outside the gateway
 
-- [ ] T029 `sesh-stub-llm` becomes the fakes, one module per feature,
+- [x] T029 `sesh-stub-llm` becomes the fakes, one module per feature,
   named for the feature (d26).
-- [ ] T030 The eval suite: tasks named for features, the list of
+- [x] T030 The eval suite: tasks named for features, the list of
   features from the gateway; the eval stack gets a Postgres.
 - [x] T031 The CLI: per-feature modules, doctor checks and connector
   names deleted; `sesh up` applies the schema from the gateway.

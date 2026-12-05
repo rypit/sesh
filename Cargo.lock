@@ -2067,6 +2067,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sesh-core",
+ "sesh-gateway",
  "sha2",
  "tar",
  "tiny_http",
