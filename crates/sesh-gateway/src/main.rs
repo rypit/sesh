@@ -26,8 +26,8 @@
 //!   the agent, people's and admin ports' addresses (comma separated);
 //!   default loopback and the default route's address
 //! - `SESH_EXECUTOR_LISTEN`: the executor port's address when
-//!   `gateway.toml` lists no `executor_listen` aliases (default
-//!   `0.0.0.0:7001`)
+//!   `gateway.toml` lists no `executor_listen` aliases (unset, and none
+//!   listed: no executor port, since no agent has an executor)
 //! - `SESH_NTFY_URL`, `SESH_NTFY_USER`, `SESH_NTFY_PASSWORD`: notifications
 //!   (none set: every ask is refused, as the channel is down)
 //! - `SESH_INFISICAL_URL`, `SESH_INFISICAL_CLIENT_ID`,
@@ -188,12 +188,13 @@ async fn listeners(s: &GatewaySettings) -> anyhow::Result<Listeners> {
         egress_nets: &egress_nets,
     })
     .map_err(anyhow::Error::msg)?;
-    if s.executor_listen.is_none() {
-        // No executor networks listed (the eval stack): one address.
-        let a: SocketAddr = env("SESH_EXECUTOR_LISTEN")
-            .unwrap_or_else(|| format!("0.0.0.0:{}", ports::EXECUTOR_PORT))
-            .parse()?;
-        plan.executor = vec![a];
+    if s.executor_listen.is_none()
+        && let Some(a) = env("SESH_EXECUTOR_LISTEN")
+    {
+        // No executor networks listed, and an address given (the eval
+        // stack with scripts): that one address. Neither: no agent has
+        // an executor, and nothing listens for one (ADR 0044 d4).
+        plan.executor = vec![a.parse::<SocketAddr>()?];
     }
     tracing::info!(?plan, "sesh-gateway listening");
     Ok(Listeners::bind(&plan).await?)

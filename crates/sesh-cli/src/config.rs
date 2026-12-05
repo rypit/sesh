@@ -59,9 +59,13 @@ pub fn missing_toml(missing: &[Missing]) -> String {
 }
 
 /// The stub's stand-ins' context limits, and what any alias gets in stub
-/// mode when sesh knows no better.
-const STUB_CONTEXT: [(&str, u32); 3] = [
-    ("agent-main", 8192),
+/// mode when sesh knows no better. The chat model's is a common real
+/// one: every feature's tools (about 7,000 tokens as the runtime counts
+/// them, specs/038) must fit a turn with room to spare. The vision
+/// model's stays what the test-only inference stack serves.
+const STUB_CONTEXT: [(&str, u32); 4] = [
+    ("agent-main", 32768),
+    ("sesh-vision", 8192),
     ("sesh-embed", 512),
     ("sesh-rerank", 512),
 ];
@@ -577,7 +581,7 @@ agent-main = "qwen3"
         let c = Config::new(crate::init::STUB_URL, "stub-model");
         assert!(c.missing_inference().is_empty());
         let limits = c.context_limits();
-        assert_eq!(limits["agent-main"], 8192);
+        assert_eq!(limits["agent-main"], 32768);
         assert_eq!((limits["sesh-embed"], limits["sesh-vision"]), (512, 8192));
         // A real install with no limits gives the gateway none.
         assert!(Config::parse(GOOD).unwrap().context_limits().is_empty());

@@ -497,9 +497,42 @@ impl Stack {
         out
     }
 
-    /// One `execute` script of `agent`'s in a run of its own.
+    /// One tool call of `agent`'s in a run of its own (specs/038): the
+    /// reply's text.
+    pub(crate) fn call(&self, agent: &str, tool: &str, args: Value) -> String {
+        self.in_run(agent, |m| m.tool(tool, args))
+    }
+
+    /// One `execute` script of `agent`'s in a run of its own, for an agent
+    /// granted scripts.
     pub(crate) fn execute(&self, agent: &str, code: &str) -> String {
         self.in_run(agent, |m| m.execute(code))
+    }
+
+    /// `sesh agent set <name> --scripts on`, before the `sesh up` that
+    /// starts its executor (ADR 0044).
+    pub(crate) fn grant_scripts(&self, name: &str) {
+        self.sesh_ok(&["agent", "set", name, "--scripts", "on"]);
+    }
+
+    /// `agent` makes a one-page file, takes its reference and uploads it
+    /// to Paperless: the last call's reply.
+    pub(crate) fn upload_document(
+        &self,
+        agent: &str,
+        filename: &str,
+        title: &str,
+        text: &str,
+        doc_title: &str,
+    ) -> String {
+        self.in_run(agent, |m| {
+            let made = result_json(&m.tool(
+                "files_make",
+                json!({"filename": filename, "title": title, "content": [{"text": text}]}),
+            ));
+            let r = result_json(&m.tool("files_ref", json!({"id": made["id"]})));
+            m.tool("docs_upload", json!({"ref": r["ref"], "title": doc_title}))
+        })
     }
 
     /// The stub's record of the chat requests it got, read from inside the
@@ -1276,6 +1309,27 @@ impl Mcp {
     pub(crate) fn execute(&mut self, code: &str) -> String {
         self.tool("execute", json!({"code": code}))
     }
+}
+
+/// The first JSON object in a tool's reply, or its `result` when it has
+/// one: what the action returned.
+pub(crate) fn result_json(out: &str) -> Value {
+    out.char_indices()
+        .filter(|(_, c)| *c == '{')
+        .find_map(|(i, _)| {
+            serde_json::Deserializer::from_str(&out[i..])
+                .into_iter::<Value>()
+                .next()?
+                .ok()
+        })
+        .map(|v| {
+            if v["result"].is_object() {
+                v["result"].clone()
+            } else {
+                v
+            }
+        })
+        .unwrap_or(Value::Null)
 }
 
 /// Every file under `dir`.

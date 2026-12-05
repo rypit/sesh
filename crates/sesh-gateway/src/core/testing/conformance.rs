@@ -364,6 +364,15 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
         if f.id == CORE {
             problems.push(format!("{}: a feature may not be called `core`", f.id));
         }
+        // A tool is `<feature>_<action>`, split at the first underscore
+        // (specs/038 FR-002): a feature's id holds none, and is not the
+        // script tool's name.
+        if f.id.contains('_') || f.id == crate::core::agents::EXECUTE {
+            problems.push(format!(
+                "{}: a feature's id holds no underscore and is not `execute`",
+                f.id
+            ));
+        }
         let mut cards = std::collections::BTreeSet::new();
         for c in f.cards {
             if !cards.insert(c.id) || c.id.is_empty() || c.id.contains('/') {

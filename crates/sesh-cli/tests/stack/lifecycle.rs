@@ -36,10 +36,8 @@ fn store_login(s: &Stack, password: &str) {
 /// login: the secret store's round trip.
 fn logs_in(s: &Stack) -> String {
     s.in_run(SAM, |m| {
-        m.execute(&format!(
-            "async () => await browser.open({{ url: \"{BANK_SITE}/login\" }})"
-        ));
-        m.execute("async () => await browser.login({ site: \"fake-bank.test\" })")
+        m.tool("browser_open", json!({"url": format!("{BANK_SITE}/login")}));
+        m.tool("browser_login", json!({"site": "fake-bank.test"}))
     })
 }
 
@@ -58,6 +56,9 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
     if ben {
         s.user("ben");
         s.agent(BEN, "ben", "web", true);
+        // ben's agent is granted scripts: removing it takes its executor
+        // too (L-OPS-039).
+        s.grant_scripts(BEN);
     }
     printed.push(s.up(&ENV));
     printed
@@ -264,11 +265,8 @@ pub(crate) fn restore_stack() {
 
     s.step("seed", "sam's things: a memory, a rule, a feed, a document, a login, a schedule, a goal, quiet hours");
     let fact = "The spare key is under the blue flowerpot";
-    let out = s.execute(
-        SAM,
-        &format!("async () => await memory.remember({{ fact: \"{fact}\" }})"),
-    );
-    assert!(out.contains("\"completed\""), "{out}");
+    let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
+    assert!(out.contains("\"result\""), "{out}");
     if !s.sesh_ok(&["news", "list", "sam"]).contains("harbour") {
         s.sesh_ok(&[
             "news",
@@ -280,11 +278,14 @@ pub(crate) fn restore_stack() {
             "harbour",
         ]);
     }
-    let out = s.execute(
+    let out = s.upload_document(
         SAM,
-        "async () => { const f = await files.make({ filename: \"tide.pdf\", title: \"Tides\", content: [{ text: \"High tide at six, the harbour log says.\" }] }); const r = await files.ref({ id: f.id }); return await docs.upload({ ref: r.ref, title: \"Tide log\" }); }",
+        "tide.pdf",
+        "Tides",
+        "High tide at six, the harbour log says.",
+        "Tide log",
     );
-    assert!(out.contains("\"completed\""), "{out}");
+    assert!(out.contains("\"result\""), "{out}");
     a_login(&s);
     let before = s.notifications("sam").len();
     let a = webui_chat(sam_session, SAM, "[agent:schedule] every morning please");
@@ -465,9 +466,10 @@ fn backup_and_restore(
     let _ = std::fs::remove_file(&kept);
     let _ = std::fs::remove_file(&damaged);
 
-    let out = s.execute(
+    let out = s.call(
         SAM,
-        "async () => await memory.recall({ query: \"where is the spare key\" })",
+        "memory_recall",
+        json!({"query": "where is the spare key"}),
     );
     assert!(
         out.contains(fact),
@@ -484,7 +486,7 @@ fn backup_and_restore(
     );
     let mut found = String::new();
     wait_until(120, "L-OPS-021: the document", || {
-        found = s.execute(SAM, "async () => await docs.search({ query: \"tide\" })");
+        found = s.call(SAM, "docs_search", json!({"query": "tide"}));
         found.contains("Tide log")
     });
     assert!(

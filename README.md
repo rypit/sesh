@@ -24,7 +24,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the per-agent code executor that runs their scripts, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux and a sandboxed browser only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux and a sandboxed browser only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -167,6 +167,12 @@ needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.
+
+An agent acts by calling its features' tools. To let one also send a
+script that uses several tools in one turn, grant it scripts (`sesh
+agent set <id> --scripts on`, then `sesh up`): only then does it get an
+executor. `sesh eval --scripts` runs the eval that way, so `sesh eval
+compare` shows what scripts are worth for your model.
 
 ## Repository
 

@@ -326,7 +326,11 @@ impl FakeMcp {
     pub fn answering(text: &'static str) -> Self {
         let tool = |n: &str| serde_json::json!({"name": n, "description": n, "inputSchema": {"type": "object"}});
         FakeMcp {
-            tools: vec![tool("execute"), tool("search"), tool("describe")],
+            tools: vec![
+                tool("execute"),
+                tool("web_search"),
+                tool("weather_forecast"),
+            ],
             calls: RefCell::default(),
             answer: Box::new(move |_, _| super::mcp::ToolResult {
                 is_error: false,

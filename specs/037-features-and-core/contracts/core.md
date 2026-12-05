@@ -1121,11 +1121,16 @@ owner-scoped tables under the policy and granted to
   the agent's token (`agents/auth.rs`: by hash through the directory,
   401, 429 past 20 failures a minute from one source, a valid token
   always served, a window's first failure audited alone and the rest as
-  one count). `execute`, `search` and `describe` list only the actions
-  of granted, registered features that are offered as tools in the
-  run's kind (`agents::offered`: a `ChatRun` change only in a chat's
-  run). `execute` runs in the agent's run in progress (none: nothing
-  runs); its execution gets a capability (`agents/caps.rs`: 43
+  one count). The tools are one per action of granted, registered
+  features that is offered as a tool in the run's kind
+  (`agents::offered`: a `ChatRun` change only in a chat's run), named
+  `<feature>_<action>`; a call is one `Kernel::act` in the agent's run
+  in progress, and its reply is the result under the untrusted header
+  with `told` and `notices` (specs/038, ADR 0044, which removed
+  `search` and `describe`). An agent granted scripts (`scripts = true`
+  in the agents file) is also listed `execute`; from another it is
+  refused and audited. `execute` runs in the agent's run in progress
+  (none: nothing runs); its execution gets a capability (`agents/caps.rs`: 43
   characters, bound to the agent, the execution and the run, at most
   `max_calls` calls, revoked at the end). The executor's deadline is
   the script's plus the kernel's hold. The reply is the script's outcome
@@ -1135,7 +1140,8 @@ owner-scoped tables under the policy and granted to
   people's port: who waits for whom for which action, nothing else; GET
   only, no frame); its answer decides nothing. A cancelled request stops
   at once.
-- **The executor's `/call`** (`agents/call.rs`): the capability, only
+- **The executor's `/call`** (`agents/call.rs`), bound only when an
+  agent is granted scripts: the capability, only
   from an address the agent's executor's host resolves to, then
   `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
   expired, revoked or used-up capability, an agent's token, or another

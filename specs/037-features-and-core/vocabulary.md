@@ -27,8 +27,9 @@ line in the gateway, plus its same-named fake and eval task.
 **Surface.** How a feature shows up to someone. Exactly three, one per
 audience.
 
-- **Tools**, for the agent: exactly what the Code Mode MCP exposes to
-  scripts. *Today*: `memory.forget`, in `Connector::effects()` of
+- **Tools**, for the agent: one MCP tool per action,
+  `<feature>_<action>`, and the same as `feature.action(input)` in a
+  granted agent's script (specs/038). *Today*: `memory.forget`, in `Connector::effects()` of
   `gw/connectors/memory.rs`.
 - **Cards**, for the person. A full page is the same card in a larger
   shell. *Today*: the memory card (`/memory-card/{grant}`) and the
