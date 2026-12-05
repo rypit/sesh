@@ -917,5 +917,11 @@ fn the_eval_beside_the_stack(s: &Stack) -> Vec<String> {
              FROM audit WHERE id > {last_before} ORDER BY id"
         ))
     );
+    note(&format!(
+        "   rows added during the eval: {} (each the gateway's count of failed logins)",
+        s.sql(&format!(
+            "SELECT count(*) FROM audit WHERE id > {last_before}"
+        ))
+    ));
     vec![printed]
 }
