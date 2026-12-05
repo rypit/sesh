@@ -73,6 +73,9 @@ const LEDGER: &[&str] = &[
     include_str!("../../../../specs/037-features-and-core/ledger/untrusted-content.md"),
 ];
 
+/// Where each ledger line names its check (ADR 0043 d22).
+const CHECKS: &str = include_str!("../../../../specs/037-features-and-core/ledger/checks.md");
+
 /// Stack lines no stack test checks, each with why (ledger/checks.md
 /// says the same). Each is for the owner to confirm.
 const NOT_ON_A_STACK: &[(&str, &str)] = &[];
@@ -232,6 +235,35 @@ fn every_stack_line_of_the_ledger_is_checked_by_a_stack_test() {
             }
         }
     }
+}
+
+/// ADR 0043 d22: every line of the ledger names its check in
+/// `ledger/checks.md` (a row whose first cell holds the id, or a line
+/// that names it), so the change is complete only while each guarantee
+/// has one. No Docker needed.
+#[test]
+fn every_line_of_the_ledger_names_its_check() {
+    let ids: Vec<String> = LEDGER
+        .iter()
+        .flat_map(|f| f.lines())
+        .filter_map(|l| l.split('|').nth(1))
+        .map(|c| c.trim().to_string())
+        .filter(|c| c.starts_with("L-") && c.len() == 9)
+        .collect();
+    assert!(ids.len() > 600, "the ledger was read: {}", ids.len());
+    let named = |id: &str| {
+        CHECKS.match_indices(id).any(|(i, _)| {
+            !CHECKS[i + id.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    };
+    let missing: Vec<&String> = ids.iter().filter(|id| !named(id)).collect();
+    assert!(
+        missing.is_empty(),
+        "ledger/checks.md names no check for {missing:?}"
+    );
 }
 
 /// The names in each `.rotate_each(env, &[…], |name| …)` in the stack

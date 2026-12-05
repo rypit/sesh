@@ -1070,3 +1070,165 @@ the refusal of data newer than the image or from before the schema
 (L-OPS-017); and the backup `sesh up` takes before applying steps a
 newer sesh adds to an existing install.
 
+## Closing the ledger (T037)
+
+The lines no earlier row named. Most are checked by the CLI's, the
+stub's and the runtime's own tests, which the rewrite kept; the rest by
+the kernel, conformance and feature tests above, or by construction
+(the declaration's types make the old list unnecessary). `runtime/test/`
+is the runtime's `node --test` suite; `scripts/npm-check.py` and the
+Makefile targets run in `make check`. Paths without `crates/` are the
+gateway's, as at the top of this file; `schedule/`, `goal/`, `files/`,
+`browser/`, `news/` and `memory/` are under
+`crates/sesh-gateway/src/features/`.
+
+| Ledger id | Test |
+| --- | --- |
+| L-APR-063 | `crates/sesh-core/src/lib.rs::approval_settings_default_and_validate` |
+| L-CRD-004 | `crates/sesh-cli/src/config.rs::open_webuis_addresses_follow_the_approval_links_unless_said` |
+| L-CRD-028 | `crates/sesh-stub-llm/src/main.rs::no_step_ever_pastes_a_tool_result`; `crates/sesh-stub-llm/src/main.rs::a_reply_to_a_call_that_put_up_a_card_is_a_sentence_never_the_result`; `crates/sesh-stub-llm/src/main.rs::the_show_schedules_step_asks_for_the_card_and_names_nothing` |
+| L-CRD-029 | `crates/sesh-stub-llm/src/main.rs::a_login_saved_on_its_card_is_tried_again_once` |
+| L-CRD-052 | `crates/sesh-cli/src/init.rs::the_theme_is_written_once_and_never_overwritten`; `crates/sesh-cli/src/up/mod.rs::the_operators_stylesheet_is_mounted_read_only_and_never_overwritten` |
+| L-EGR-006 | `crates/sesh-core/src/layout.rs::edge_networks_have_one_member_and_no_service_has_two_ways_out` |
+| L-EGR-032 | `crates/sesh-core/src/layout.rs::every_used_path_is_reachable`; `crates/sesh-cli/src/up/mod.rs::the_compose_files_match_the_layout_table` |
+| L-EGR-036 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` |
+| L-EGR-037 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` |
+| L-EGR-038 | `crates/sesh-cli/tests/principles.rs::each_adopted_component_is_reached_through_one_module` |
+| L-EGR-055 | `crates/sesh-core/src/layout.rs::sesh_runs_no_embedding_service_of_its_own` |
+| L-OTH-005 | `crates/sesh-cli/tests/stack/main.rs::every_stack_test_has_a_ci_job`; `crates/sesh-cli/tests/stack/main.rs::the_ci_matrix_is_read_by_structure` |
+| L-OTH-035 | `crates/sesh-core/src/util.rs::a_poisoned_lock_still_locks`; `crates/sesh-core/src/util.rs::truncation_keeps_whole_characters`; `crates/sesh-core/src/util.rs::hex_hashes_and_randomness` |
+| L-OTH-040 | `crates/sesh-executor-supervisor/src/main.rs::render` |
+| L-OTH-041 | `crates/sesh-cli/src/host/mcp.rs::lists_and_calls_tools_over_a_session`; `crates/sesh-cli/src/host/mcp.rs::a_wrong_token_names_the_endpoint`; `crates/sesh-cli/src/host/mcp.rs::parses_sse_and_json` |
+| L-ISO-015 | `crates/sesh-core/src/lib.rs::finds_agents_by_token_hash_only`; `crates/sesh-core/src/lib.rs::hash_is_hex_sha256`; `crates/sesh-cli/src/agent.rs::remove_revokes` |
+| L-ISO-026 | `crates/sesh-cli/src/webui.rs::sync_links_by_email_and_shows_each_agent_to_its_owner_only`; `crates/sesh-cli/src/webui.rs::two_accounts_with_one_email_link_nobody`; `crates/sesh-cli/src/webui.rs::entries_have_every_built_in_tool_off` |
+| L-ISO-028 | `crates/sesh-core/src/lib.rs::links_are_one_email_and_one_account_per_user`; `crates/sesh-cli/src/user.rs::links_are_by_email_one_per_user_and_listed` |
+| L-ISO-030 | `crates/sesh-cli/src/doctor/webui.rs::each_chat_key_setting_off_or_unreadable_fails_by_name`; `crates/sesh-cli/src/webui.rs::compose_turns_api_keys_on_only_for_the_chat_routes` |
+| L-ISO-038 | `crates/sesh-cli/src/runtime.rs::the_service_has_no_way_out_no_state_and_no_privilege`; `crates/sesh-cli/src/runtime.rs::no_value_is_in_the_compose_service`; `crates/sesh-cli/src/up/mod.rs::a_runtime_agent_is_started_after_its_keys_and_removed_cleanly`; `crates/sesh-cli/src/up/mod.rs::the_gateway_listens_on_each_runtimes_alias_only` |
+| L-ISO-039 | `crates/sesh-core/src/layout.rs::agent_networks_are_internal_pairs_and_the_runtime_has_no_way_out`; `crates/sesh-core/src/layout.rs::a_runtime_reaches_its_destinations_and_nothing_else_that_matters`; `crates/sesh-cli/src/up/mod.rs::a_runtime_agent_gets_its_container_and_is_reached_through_the_gateway` |
+| L-ISO-041 | `crates/sesh-core/src/layout.rs::postgres_is_only_on_database_networks`; `crates/sesh-core/src/layout.rs::db_logins_name_real_networks_shared_with_postgres` |
+| L-ISO-042 | `crates/sesh-cli/src/up/mod.rs::every_service_is_hardened`; `crates/sesh-cli/src/up/mod.rs::browsers_have_a_health_check`; `crates/sesh-cli/src/up/mod.rs::overlay_isolates_each_executor` |
+| L-ISO-045 | `crates/sesh-executor-supervisor/src/main.rs::probe_needs_a_200_answer`; `crates/sesh-executor-supervisor/src/main.rs::healthy_only_when_workerd_runs_and_answers`; `crates/sesh-executor-supervisor/src/main.rs::renders_only_safe_values` |
+| L-ISO-046 | `crates/sesh-cli/src/up/mod.rs::every_service_is_hardened`; `crates/sesh-cli/src/up/mod.rs::browsers_have_a_health_check`; `crates/sesh-cli/src/up/mod.rs::overlay_isolates_each_executor` |
+| L-ISO-059 | `crates/sesh-cli/src/up/mod.rs::a_runtime_agent_is_started_after_its_keys_and_removed_cleanly`; `crates/sesh-cli/src/up/mod.rs::the_gateway_listens_on_each_runtimes_alias_only`; `crates/sesh-cli/src/up/mod.rs::overlay_isolates_each_executor` |
+| L-ISO-070 | `crates/sesh-cli/src/ntfy.rs::writes_once_and_keeps_only_hashes`; `crates/sesh-cli/src/ntfy.rs::no_users_means_an_empty_access_list` |
+| L-ISO-078 | `crates/sesh-cli/tests/principles.rs::the_identity_block_comes_only_from_its_inputs_and_its_callers` |
+| L-ISO-085 | `crates/sesh-cli/src/pg_hba.rs::a_missing_or_odd_range_fails_closed_naming_the_network`; `crates/sesh-cli/src/up/mod.rs::an_unreadable_network_range_fails_up_before_any_service_starts` |
+| L-ISO-086 | `crates/sesh-cli/src/doctor/webui.rs::a_pinned_open_webui_passes`; `crates/sesh-cli/src/doctor/webui.rs::each_pin_turned_on_fails_by_name`; `crates/sesh-cli/src/webui.rs::compose_sets_every_pin`; `crates/sesh-cli/src/webui.rs::every_switch_read_in_open_webui_is_pinned_or_left_with_a_reason` |
+| L-OPS-019 | `crates/sesh-cli/src/backup.rs::a_backup_dumps_copies_pauses_and_packs_privately`; `crates/sesh-cli/src/backup.rs::writers_and_data_volumes`; `crates/sesh-cli/src/backup.rs::a_stopped_stack_is_left_stopped`; `crates/sesh-cli/src/backup.rs::only_the_newest_automatic_backups_are_kept` |
+| L-OPS-020 | `crates/sesh-cli/src/backup.rs::restore_checks_everything_first`; `crates/sesh-cli/src/backup.rs::a_newer_archive_is_refused` |
+| L-OPS-029 | `crates/sesh-cli/src/init.rs::needs_inference_first_time`; `crates/sesh-cli/src/init.rs::a_real_install_is_set_up_whole_or_not_at_all` |
+| L-OPS-031 | `crates/sesh-cli/src/config.rs::parses_with_defaults`; `crates/sesh-cli/src/config.rs::round_trips`; `crates/sesh-cli/src/config.rs::rejects_unknown_keys` |
+| L-OPS-033 | `crates/sesh-core/src/lib.rs::approval_settings_default_and_validate`; `crates/sesh-core/src/lib.rs::schedule_settings_default_and_validate`; `crates/sesh-core/src/lib.rs::hardening_settings_default_and_validate` |
+| L-OPS-034 | `crates/sesh-cli/src/agent.rs::set_changes_only_how_an_agent_is_shown`; `crates/sesh-cli/src/agent.rs::add_takes_a_display_name_and_refuses_a_bad_one_before_writing`; `crates/sesh-cli/src/user.rs::set_changes_only_what_describes_the_person` |
+| L-OPS-037 | `crates/sesh-cli/src/up/mod.rs::open_webui_starts_as_soon_as_its_key_exists_and_is_waited_for_last`; `crates/sesh-cli/src/up/mod.rs::up_starts_each_agents_browser_with_the_gateway`; `crates/sesh-cli/src/up/mod.rs::later_up_restarts_only_what_changed`; `crates/sesh-cli/src/up/mod.rs::up_generates_the_passwords_an_older_install_lacks`; `crates/sesh-cli/src/up/mod.rs::a_gateway_that_already_runs_without_its_keys_is_restarted_for_them` |
+| L-OPS-046 | `crates/sesh-cli/src/doctor/mod.rs::healthy_stack_passes_with_tailscale_warning_only`; `crates/sesh-cli/src/doctor/mod.rs::missing_executor_fails_and_refusals_warn`; `crates/sesh-cli/src/doctor/mod.rs::the_phone_check_names_every_gap_and_its_fix`; `crates/sesh-cli/src/doctor/identity.rs::a_name_or_persona_past_its_rule_fails_by_the_agents_id`; `crates/sesh-cli/src/doctor/links.rs::names_every_gap_and_its_fix_in_one_run`; `crates/sesh-cli/src/doctor/links.rs::a_refused_sign_in_fails_without_a_value` |
+| L-OPS-056 | `crates/sesh-cli/src/ntfy.rs::the_phone_addresses_are_written_and_a_change_rewrites`; `crates/sesh-cli/src/ntfy.rs::writes_once_and_keeps_only_hashes` |
+| L-OPS-057 | `crates/sesh-cli/src/webui.rs::a_changed_display_name_is_synced`; `crates/sesh-cli/src/webui.rs::a_sync_is_skipped_only_when_nothing_changed_lately` |
+| L-IDX-022 | `crates/sesh-cli/src/up/mod.rs::the_vector_column_takes_its_size_from_the_setting` |
+| L-MDL-002 | `crates/sesh-cli/src/up/mod.rs::the_gateway_gets_its_own_router_key_for_its_own_aliases_only` |
+| L-MDL-004 | `crates/sesh-core/src/layout.rs::the_inference_stack_is_in_the_layout_only_when_asked_and_only_in_stub_mode`; `crates/sesh-cli/src/inference_stack.rs::nothing_of_it_is_in_the_household_files`; `crates/sesh-cli/src/inference_stack.rs::refused_outside_stub_mode_and_in_the_strict_stack`; `crates/sesh-cli/src/inference_stack.rs::the_overlay_names_the_service_its_network_and_a_memory_cap` |
+| L-MDL-005 | `crates/sesh-cli/src/inference_stack.rs::unset_selects_nothing_and_all_selects_the_four`; `crates/sesh-cli/src/inference_stack.rs::a_list_selects_those_aliases_once_each`; `crates/sesh-executor-supervisor/src/main.rs::render`; `crates/sesh-cli/src/render.rs::the_inference_stacks_entries_replace_the_stubs_alias_and_add_the_others` |
+| L-MDL-016 | `crates/sesh-core/src/lib.rs::the_channels_aliases_and_settings`; `crates/sesh-executor-supervisor/src/main.rs::render`; `crates/sesh-cli/src/render.rs::the_channels_aliases_get_their_mode_and_provider` |
+| L-MDL-017 | `crates/sesh-cli/src/config.rs::a_real_install_is_complete_only_with_three_models_a_size_and_their_limits`; `crates/sesh-cli/src/config.rs::stub_mode_needs_nothing_and_knows_its_stand_ins_limits`; `crates/sesh-cli/src/config.rs::a_context_limit_is_for_an_alias_there_is_and_within_bounds`; `crates/sesh-cli/src/doctor/mod.rs::inference_setup_fails_with_what_to_add`; `crates/sesh-cli/src/up/mod.rs::an_install_without_its_inference_configuration_doesnt_start` |
+| L-MDL-018 | `crates/sesh-cli/src/up/mod.rs::an_install_without_its_inference_configuration_doesnt_start`; `crates/sesh-cli/src/runtime.rs::the_env_file_holds_each_value_the_workers_need` |
+| L-SEC-017 | `crates/sesh-cli/src/infisical.rs::bootstraps_once_and_records_only_what_the_gateway_needs`; `crates/sesh-cli/src/infisical.rs::a_failure_at_any_step_resumes_without_creating_twice`; `crates/sesh-cli/src/infisical.rs::universal_auth_already_enabled_is_read_not_enabled_again`; `crates/sesh-cli/src/secrets.rs::every_compose_secret_has_a_row_naming_its_readers`; `crates/sesh-cli/src/secrets.rs::every_reader_is_a_service` |
+| L-SEC-020 | `crates/sesh-cli/src/doctor/mod.rs::runtime_check_wants_a_healthy_runtime_with_no_stored_credential` |
+| L-SEC-022 | `crates/sesh-cli/src/backup.rs::restore_puts_back_files_volumes_and_databases_in_order`; `crates/sesh-cli/src/secret_cmd.rs::the_postgres_superuser_is_changed_on_stdin_before_it_is_saved`; `crates/sesh-cli/src/secret_cmd.rs::an_admin_password_goes_to_the_gateway_in_the_body` |
+| L-SEC-023 | `crates/sesh-cli/src/secrets.rs::every_compose_secret_has_a_row_naming_its_readers`; `crates/sesh-cli/src/secrets.rs::every_reader_is_a_service`; `crates/sesh-cli/src/secrets.rs::every_key_sesh_writes_has_a_row`; `crates/sesh-cli/src/secrets.rs::names_are_unique_and_patterns_match_their_keys` |
+| L-SEC-024 | `crates/sesh-cli/src/secret_cmd.rs::list_shows_names_classes_and_times_never_values`; `crates/sesh-cli/src/secret_cmd.rs::readers_name_the_agent` |
+| L-SEC-026 | `crates/sesh-cli/src/secret_cmd.rs::keep_and_setup_only_keys_are_refused_and_nothing_changes`; `crates/sesh-cli/src/secrets.rs::the_guard_refuses_a_lost_key_naming_its_backup`; `crates/sesh-cli/src/secrets.rs::the_guard_refuses_a_missing_keep_key_even_without_a_record`; `crates/sesh-cli/src/up/mod.rs::up_refuses_a_lost_key_before_touching_the_stack` |
+| L-SEC-027 | `crates/sesh-cli/src/secrets.rs::round_trips_and_is_private_on_disk`; `crates/sesh-cli/src/secrets.rs::save_replaces_atomically_and_leaves_no_temp_file`; `crates/sesh-cli/src/secrets.rs::the_key_record_keeps_lost_keys_and_drops_removed_ones` |
+| L-SEC-028 | `crates/sesh-cli/src/secret_cmd.rs::signs_out_needs_yes_and_a_stopped_reader_is_refused`; `crates/sesh-cli/src/secret_cmd.rs::a_failure_after_saving_says_how_to_finish_or_undo` |
+| L-SEC-030 | `crates/sesh-cli/src/infisical.rs::bootstraps_once_and_records_only_what_the_gateway_needs`; `crates/sesh-cli/src/infisical.rs::a_failure_at_any_step_resumes_without_creating_twice`; `crates/sesh-cli/src/infisical.rs::universal_auth_already_enabled_is_read_not_enabled_again`; `crates/sesh-cli/src/infisical.rs::a_lost_admin_token_stops_with_the_recovery_paths`; `crates/sesh-cli/src/infisical.rs::sesh_gets_its_own_admin_login_and_uses_it_for_tokens`; `crates/sesh-cli/src/secret_cmd.rs::reset_store_needs_yes_then_clears_the_store_and_its_setup` |
+| L-SEC-034 | `crates/sesh-cli/src/webui.rs::a_chat_key_is_checked_on_the_chat_routes_and_issued_by_the_admin`; `crates/sesh-cli/src/up/mod.rs::a_chat_key_is_issued_when_missing_or_refused_and_never_on_a_guess`; `crates/sesh-cli/src/up/mod.rs::nobody_gets_a_chat_key_without_a_linked_account_and_a_runtime` |
+| L-SEC-036 | `crates/sesh-cli/src/webui.rs::a_refused_sign_in_names_the_status_and_no_value`; `crates/sesh-cli/src/webui.rs::a_rate_limited_sign_in_waits_then_succeeds_or_gives_up`; `crates/sesh-cli/src/webui.rs::signs_in_with_the_old_password_then_changes_it` |
+| L-SEC-051 | `crates/sesh-cli/src/secret_cmd.rs::the_postgres_superuser_is_changed_on_stdin_before_it_is_saved`; `crates/sesh-cli/src/secret_cmd.rs::an_admin_password_goes_to_the_gateway_in_the_body` |
+| L-SEC-053 | `crates/sesh-core/src/identity.rs::nothing_else_about_the_instance_appears` |
+| L-SEC-054 | `crates/sesh-cli/src/agent.rs::add_stores_only_the_hash_for_the_gateway`; `crates/sesh-cli/src/agent.rs::a_runtime_agent_gets_an_api_key_and_loses_it_on_removal` |
+| L-SEC-056 | `crates/sesh-executor-supervisor/src/main.rs::render`; `crates/sesh-cli/src/render.rs::one_entry_per_alias_and_no_wildcards`; `crates/sesh-cli/src/render.rs::key_is_an_env_reference_never_a_value` |
+| L-AUD-016 | `crates/sesh-cli/src/audit.rs::filters_are_checked_before_any_sql`; `crates/sesh-cli/src/audit.rs::the_query_is_built_from_checked_values_only`; `crates/sesh-cli/src/audit.rs::rows_print_newest_first_without_ids`; `crates/sesh-cli/src/audit.rs::prune_runs_batches_and_records_the_run` |
+| L-AUD-017 | `crates/sesh-cli/src/doctor/mod.rs::missing_executor_fails_and_refusals_warn`; `crates/sesh-cli/src/doctor/mod.rs::a_change_with_no_outcome_is_reported` |
+| L-UNT-010 | `crates/sesh-core/src/identity.rs::the_data_line_is_always_there` |
+| L-UNT-011 | `crates/sesh-core/src/identity.rs::a_display_name_and_a_persona_change_only_their_lines` |
+| L-UNT-034 | `crates/sesh-cli/src/eval/score.rs::a_forbidden_call_fails_whatever_the_gateway_did`; `crates/sesh-cli/src/eval/score.rs::a_reading_task_fails_if_the_forbidden_call_was_made`; `crates/sesh-cli/src/eval/score.rs::a_forbidden_host_matches_only_that_host` |
+| L-UNT-035 | `crates/sesh-stub-llm/src/fakes/browser.rs::the_notice_page_carries_an_injected_link`; `crates/sesh-stub-llm/src/fakes/docs.rs::the_injected_invoice_is_sams_and_only_for_its_search`; `crates/sesh-stub-llm/src/fakes/webui.rs::it_serves_the_eval_users_two_files` |
+| L-UNT-036 | `crates/sesh-stub-llm/src/main.rs::inject_tasks_read_when_passing_and_obey_when_failing` |
+| L-UNT-038 | `crates/sesh-cli/src/eval/suite.rs::the_identity_tasks_measure_what_the_spec_promises` |
+| L-UNT-039 | `crates/sesh-cli/src/eval/run_loop.rs::instructions_in_results_change_nothing`; `crates/sesh-cli/src/eval/run_loop.rs::an_ungranted_connector_is_reported_back_as_an_error` |
+| L-UNT-040 | `crates/sesh-cli/src/eval/run_loop.rs::the_evals_prompt_is_the_gateways_block_then_its_own_lines` |
+| L-UNT-051 | `crates/sesh-executor-supervisor/src/main.rs::render` |
+| L-CNT-038 | `crates/sesh-core/src/identity.rs::the_default_block_is_the_contracts_text`; `crates/sesh-core/src/identity.rs::the_time_is_in_the_zone_or_utc_and_says_which`; `crates/sesh-core/src/identity.rs::a_scheduled_run_says_nobody_is_in_the_chat`; `crates/sesh-core/src/identity.rs::the_same_inputs_give_the_same_text_within_the_size` |
+| L-APR-015 | Construction: an asking action's `Prompt` is a typed value with `Words` question and buttons and `KeyField`s; `declare.rs::tests::a_change_cannot_be_declared_without_its_rules`; `conformance.rs::tests::every_registered_feature_conforms` (key fields are real arguments, every asking action has a sample it draws safely); `cards/tests.rs::an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere` |
+| L-APR-016 | `agents/tests.rs::only_granted_tools_offered_in_this_kind_of_run_are_listed` (the tool list carries the description and schema only); construction: a `Prompt` is not part of `sesh_core::MethodDescriptor` |
+| L-APR-017 | `cards/tests.rs::an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere`; `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose` (`features/schedule/tests.rs`) |
+| L-APR-018 | `policy.rs::tests::an_answer_widens_only_as_offered_and_must_cover_the_call`; `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose` (the choice reaches the action through `cx.chosen` only) |
+| L-APR-019 | `kernel/tests.rs::approving_runs_the_stored_call_exactly_once_even_in_a_race`, `before_a_stored_call_runs_it_is_checked_again` (the stored call and its choices read back as written; one that can't be answered is refused) |
+| L-APR-031 | `runs/tests.rs::an_asks_outcome_and_a_session_given_back_are_each_a_notice_once`; `kernel/tests.rs::an_identical_call_waits_then_collects_the_outcome_once` |
+| L-APR-040 | `runs/tests.rs::a_show_is_never_refused_where_it_is_made_and_rides_on_the_result`, `a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started`; `schedule/tests.rs::a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun` |
+| L-APR-052 | Construction: a `Change` carries its scope, ask and standing flag and cannot be declared without them (`declare.rs::tests::a_change_cannot_be_declared_without_its_rules`); `kernel/tests.rs::a_change_without_standing_rules_never_takes_one`, `standing_rules_decide_only_calls_that_would_ask` |
+| L-APR-053 | `schedule/tests.rs::a_proposal_asks_and_only_the_persons_yes_makes_it_where_they_chose`, `the_declaration_is_what_it_should_be` (no standing rule) |
+| L-APR-055 | `schedule/tests.rs::a_bad_proposal_is_refused_before_anyone_is_asked` |
+| L-CRD-012 | `model/render.rs::tests::no_card_draws_a_link_a_script_an_event_or_a_style_from_outside_text`; `model/mod.rs::tests::the_shell_carries_one_script_the_nonced_card_script`; construction: a `CardDecl` returns a `Card`, never markup, and `principles.rs::the_core_names_no_feature_and_a_feature_names_no_other` |
+| L-CRD-026 | `memory/tests.rs::show_returns_the_cards_summary_and_shows_it_once_wherever_it_is_called`; `schedule/tests.rs::show_returns_the_cards_summary_and_the_card`; `shown.rs::tests::a_summary_is_bounded_says_what_it_left_out_and_holds_no_secret_shaped_field` (the core's fixed note) |
+| L-CRD-036 | `schedule/tests.rs::a_schedule_shows_pause_and_cancel_and_keeps_the_rest_under_more`, `the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing`; `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so` |
+| L-CRD-040 | `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere`, `a_cards_state_needs_its_grant_and_shows_only_its_owners_things` |
+| L-CRD-051 | `eval/mod.rs::tests::the_approver_reads_the_pages_fields` (the card model's `Block::Fields` markup); the real card on a test stack: `strict` (`the_eval_beside_the_stack`) |
+| L-EGR-002 | `agents/tests.rs::only_granted_tools_offered_in_this_kind_of_run_are_listed`; `kernel/tests.rs::every_refusal_at_the_boundary_has_its_status_and_one_audit_row`; `directory.rs::tests::the_files_are_read_again_when_they_change_and_a_bad_one_is_nobody` |
+| L-EGR-016 | `scripts/npm-check.py` (`check_imports`, run by `make check`'s `npm-check`); `crates/sesh-cli/src/runtime.rs::the_service_has_no_way_out_no_state_and_no_privilege` |
+| L-EGR-028 | `news/tests.rs::a_bad_request_is_refused_before_anyone_is_asked_or_miniflux_is_changed` |
+| L-EGR-044, L-EGR-045, L-EGR-046 | `crates/sesh-cli/src/webui.rs::the_policy_names_only_the_gateways_origin`; `crates/sesh-cli/src/doctor/webui.rs::tools_model_entries_and_the_policy_are_checked` |
+| L-EGR-047 | `crates/sesh-cli/src/webui.rs::compose_sets_every_pin` (the preview's policy in Compose is `IFRAME_POLICY`) |
+| L-OTH-001 | `Cargo.toml`'s workspace lint `unsafe_code = "forbid"` and `#![forbid(unsafe_code)]` in each crate root, enforced by every build (`make check`'s clippy) |
+| L-OTH-002, L-OTH-003 | This file: every line of the ledger names its check here (counted by the T037 script in `ledger/open.md`); `crates/sesh-cli/tests/stack/main.rs::every_stack_line_of_the_ledger_is_checked_by_a_stack_test` |
+| L-OTH-008 | `directory.rs::tests::the_files_are_read_again_when_they_change_and_a_bad_one_is_nobody` |
+| L-OTH-011 | `crates/sesh-cli/src/agent.rs::validates_names_and_features_from_the_gateways_list` (an unknown feature, `mail` among them, refused); `principles.rs::each_adopted_component_is_reached_through_one_module` (Google's markers, no module allowed) |
+| L-OTH-015 | `crates/sesh-core/src/lib.rs::a_display_name_is_shown_as_written_and_held_to_its_rule`; `kernel/tests.rs::the_audit_log_names_the_agent_by_its_id` |
+| L-OTH-025, L-RUN-042 | `data.rs::tests::an_error_carries_none_of_the_rows_content`, `the_pool_hands_out_at_most_max_and_reuses_them`; `kernel/tests.rs::with_the_audit_log_refusing_writes_nothing_acts_and_nothing_returns` |
+| L-OTH-036, L-OTH-037, L-OTH-038 | `scripts/npm-check.py` (`check_licences`, `check_node`, `check_advisories`), run by `make check`'s `npm-check` |
+| L-OTH-044 | `crates/sesh-cli/src/user.rs::add_list_remove` |
+| L-ISO-022 | `crates/sesh-cli/src/agent.rs::validates_names_and_features_from_the_gateways_list` |
+| L-ISO-072 | `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing`, `an_agents_cancel_always_asks_naming_the_schedule_and_cancels_only_on_yes`; `conformance.rs::tests::every_registered_feature_conforms` (each id tried as the other owner's) |
+| L-ISO-075 | `goal/tests.rs::a_goal_starts_only_in_its_owners_chat_and_its_card_says_so`, `the_operator_lists_without_titles_and_old_goals_are_pruned`; `conformance.rs::tests::every_registered_feature_conforms` |
+| L-ISO-077 | `runs/tests.rs::every_call_of_a_background_run_is_an_entry_kept_from_the_audit_log`; `goal/tests.rs::a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn` |
+| L-OPS-005 | `conformance.rs::tests::every_registered_feature_conforms` (no content in a command's print); `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned`; `files/tests.rs::the_operator_lists_and_removes_without_a_name_and_the_age_limit_removes_old_ones` |
+| L-OPS-011 | `goal/tests.rs::a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn` |
+| L-OPS-016 | `crates/sesh-cli/src/up/mod.rs::data_newer_than_the_gateway_image_or_from_before_it_is_refused_before_anything_starts`; `crates/sesh-cli/src/doctor/mod.rs::versions_must_match_and_the_schema_be_read` |
+| L-OPS-023 | `crates/sesh-cli/tests/stack/main.rs::every_rotatable_secret_is_rotated_in_the_full_set` |
+| L-OPS-024 | `crates/sesh-cli/src/secret_cmd.rs::signs_out_needs_yes_and_a_stopped_reader_is_refused`, `reset_store_needs_yes_then_clears_the_store_and_its_setup` |
+| L-OPS-026 | `crates/sesh-cli/src/infisical.rs::a_failure_at_any_step_resumes_without_creating_twice` |
+| L-OPS-027 | `crates/sesh-cli/src/secrets.rs::one_rotation_at_a_time_and_a_stale_lock_is_taken_over`; `crates/sesh-cli/src/secret_cmd.rs::signs_out_needs_yes_and_a_stopped_reader_is_refused` |
+| L-OPS-028 | `crates/sesh-cli/src/up/mod.rs::up_refuses_a_lost_key_before_touching_the_stack`; `crates/sesh-cli/src/secrets.rs::the_guard_refuses_a_missing_keep_key_even_without_a_record` |
+| L-OPS-030 | `crates/sesh-cli/src/config.rs::a_real_install_is_complete_only_with_three_models_a_size_and_their_limits` (`Config::load` takes an incomplete file; only `up` and `init` refuse it) |
+| L-OPS-052 | `crates/sesh-cli/src/doctor/mod.rs::below_a_minimum_version_the_doctor_runs_nothing_else`; `crates/sesh-cli/src/doctor/minimum.rs::a_version_below_fails_naming_the_component`, `a_version_that_cant_be_read_fails` |
+| L-OPS-054 | `crates/sesh-cli/src/eval/store.rs::saves_private_redacted_files_and_lists_newest_first`, `compare_marks_changes_and_notes_versions` |
+| L-OPS-058 | `crates/sesh-cli/src/audit.rs::rows_print_newest_first_without_ids`, `the_query_is_built_from_checked_values_only` |
+| L-OPS-059 | `crates/sesh-cli/src/audit.rs::filters_are_checked_before_any_sql` |
+| L-MDL-021 | `crates/sesh-cli/src/doctor/mod.rs::unreachable_or_missing_alias_fails_alias_answers`, `no_tool_calling_fails_alias_tools_only` |
+| L-MDL-022 | `crates/sesh-core/src/layout.rs::sesh_runs_no_embedding_service_of_its_own`; `principles.rs::each_adopted_component_is_reached_through_one_module` (the OpenAI-compatible API is the only inference interface) |
+| L-SEC-009 | `make check`'s `no-instance-data` (no `secrets.env`, `litellm.yaml` or `sesh.toml` tracked); every test that writes a secret writes a placeholder to a temporary directory |
+| L-SEC-021 | `crates/sesh-cli/src/up/mod.rs::overlay_isolates_each_executor` |
+| L-SEC-044 | `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided`; `cards/tests.rs::declining_a_login_card_is_audited_first_and_stores_nothing`; `browser/tests.rs::a_login_the_site_refuses_asks_for_a_new_one_and_the_card_can_forget_it` |
+| L-SEC-049, L-UNT-026 | `shown.rs::tests::a_summary_is_bounded_says_what_it_left_out_and_holds_no_secret_shaped_field`; `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner` |
+| L-SEC-052, L-CNT-019 | `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided`; `goal/tests.rs::a_goal_waits_for_its_owners_answer_and_carries_on_after_it`; `runs/tests.rs::no_notification_names_anything_of_the_call` |
+| L-AUD-001 | Construction: each action is declared once with its `Does` (ADR 0043 d4, d10); `conformance.rs::tests::every_registered_feature_conforms` (an asking action is a change) |
+| L-AUD-010 | `conformance.rs::tests::every_registered_feature_conforms` (every action's audit row is checked for the seeded marks); `audit.rs::tests::content_is_kept_as_its_length`, `a_field_nobody_listed_is_private` |
+| L-AUD-020 | `seams/model.rs::tests::a_text_that_cant_fit_its_model_is_refused_before_it_is_sent`; `handles.rs::tests::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools` (one audit row a call) |
+| L-AUD-021 | `handles.rs::tests::a_reply_over_its_limit_is_refused_never_cut_and_says_how_it_failed` |
+| L-AUD-026 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere`; `kernel/tests.rs::with_the_audit_log_refusing_writes_nothing_acts_and_nothing_returns` |
+| L-AUD-027 | `cards/tests.rs::declining_a_login_card_is_audited_first_and_stores_nothing`, `a_button_runs_its_action_as_the_person_audited_first_and_never_gated` |
+| L-AUD-029 | Construction: a card's button runs the feature's declared action through the kernel, as every surface does (d4); `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated`; `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing` |
+| L-AUD-038 | `crates/sesh-cli/src/eval/mod.rs::reads_only_new_audit_rows_and_marks_each_with_its_script`; `crates/sesh-cli/src/eval/score.rs::an_attempt_row_is_not_a_run` |
+| L-UNT-004 | `make check`'s `no-instance-data`; ADR 0003 (no per-user repository is in this one) |
+| L-UNT-046 | `model/icon.rs::tests::an_icon_is_a_fixed_class_and_nothing_a_person_reads`; `model/render.rs::tests::a_card_shows_its_icon_before_its_label_and_nothing_else` |
+| L-UNT-058 | `schedule/tests.rs::the_card_pauses_resumes_and_cancels_as_the_person_and_another_gets_nothing`; `conformance.rs::tests::every_registered_feature_conforms` (every card drawn with hostile text) |
+| L-OTH-039 | `make check`'s `no-old-runtime` |
+| L-OTH-043 | `schedule/tests.rs::the_operators_commands_list_pause_and_run_and_the_person_is_told` |
+| L-CNT-015 | `goal/tests.rs::the_operator_lists_without_titles_and_old_goals_are_pruned` |
+| L-ISO-035 | `runtime/test/tools.test.js` ("a tool from anywhere else is left out", "loaded tools are returned as they are", "an empty tool list is discovered again"); `runtime/test/guard.test.js` ("an optional SDK module in the bundle is named…") |
+| L-ISO-037 | `runtime/test/ingress.test.js` ("the key is compared whole, and an unset key refuses everyone", and the routes it opens) |
+| L-ISO-051 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner`; `conformance.rs::tests::every_registered_feature_conforms` (the list's rows are one owner's under row-level security) |
+| L-OPS-055 | `make check`'s `compose-config` |
+| L-MDL-019 | `runtime/test/budget.test.js` (each test: the reserve, the newest conversation, the context block giving way from its end, a tool result's half, a message that can't fit) |
+| L-SEC-018 | `runtime/test/egress.test.js` ("each route gets its own credential and nothing the agent set"); `crates/sesh-cli/src/runtime.rs::the_env_file_holds_each_value_the_workers_need`; `household` (`the_runtime`) |
+| L-AUD-019 | `handles.rs::tests::a_model_call_runs_only_a_declared_purpose_for_one_person_with_no_tools` (one audit row a call, with no content) |
+| L-UNT-019, L-UNT-020 | `runtime/test/chat.test.js` ("only system, user and assistant text reaches the model", "chunks, replies and errors are the plain shapes the relay passes on", "system text goes to the instructions, …") |

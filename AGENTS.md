@@ -51,7 +51,7 @@ sesh is developed spec-first. Before changing anything:
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
 | `runtime/` | the agent runtime (Agents SDK in workerd), untrusted |
-| `executor/` | the code executor (workerd), untrusted |
+| `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted |
 | `deploy/` | Compose files, images and the services' configuration |
 | `specs/`, `docs/decisions/` | specs and ADRs; older ones are history |
 | `docs/architecture/solutions-architecture.md` | the design source (ADR 0001) |

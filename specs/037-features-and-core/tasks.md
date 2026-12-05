@@ -120,21 +120,21 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
 
 ## Phase 8: Words, documents, upgrade
 
-- [ ] T035 Built as if fresh (d30): one schema taken from the
+- [x] T035 Built as if fresh (d30): one schema taken from the
   declarations (`deploy/postgres/steps/` and `up::STEPS`'s history go),
   no alias or compatibility code anywhere, and no "was" or "since
   spec N" history in the living documents.
-- [ ] T036 `spec.md`, `plan.md`, `AGENTS.md`, the `create-card` skill
+- [x] T036 `spec.md`, `plan.md`, `AGENTS.md`, the `create-card` skill
   (now "create a feature"), `docs/architecture/solutions-architecture.md`
   and the diagram, redrawn as a trust-zone view and a gateway view.
 - [x] T038 `sesh doctor`'s minimum-versions check (d28): the list of
   pinned minimums and a refusal below them.
-- [ ] T039 Nothing of Google is left (d29): no recipient scope, no
+- [x] T039 Nothing of Google is left (d29): no recipient scope, no
   address-list field kind, no `mail.send` sample; `AGENTS.md`,
   `README.md` and the architecture document don't mention Google.
   Open WebUI's own switches and the icon font's source keep their
   upstream names.
 - [ ] T040 Follow-up, not in this change: an eval task that files a
   document by reference.
-- [ ] T037 The ledger: every line names its test. `make check`, the
+- [x] T037 The ledger: every line names its test. `make check`, the
   stack tier and the eval pass. Open the pull request.

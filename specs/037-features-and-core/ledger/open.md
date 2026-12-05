@@ -756,3 +756,73 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   `weather` and `places`; `principles.rs` lists each
   (`CLI_NAMES_A_FEATURE`).
 
+## Closed (T037)
+
+Every line of the ledger now names its check in `checks.md`
+(`crates/sesh-cli/tests/stack/main.rs::every_line_of_the_ledger_names_its_check`
+holds it), the eighteen real gaps of section 1 among them. What remains
+is decided here, or a follow-up with its reason.
+
+**Needs the owner, decided:**
+
+- **1** (constitution III's wording): amended in constitution 2.3.0 as
+  proposed ("never through an agent or a model").
+- **2** (pinned minimum versions): built (T038, ADR 0043 d28;
+  constitution 2.3.0 names `MINIMUM_VERSIONS` and the doctor's check).
+- **3** (d19 in a schedule's or a goal's run): the contract's reading,
+  one rule for every run (`schedule/tests.rs::a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun`,
+  `runs/tests.rs::a_background_run_waits_on_a_login_and_its_follow_up_starts_once_it_is_provided`).
+- **4** (the four names): `web`, `wiki`, `weather` and `places`, with
+  their `inject-` tasks (ADR 0043 d14 names them).
+
+**Implementer (5 to 42):** decided by the code as ported, each in the
+"Decided while porting" sections above where it differs from its
+proposed answer; the ledger lines each touches name their checks in
+`checks.md`.
+
+**The upgrade halves** of L-OPS-040, L-OPS-042 and L-OPS-043 are retired
+under d30, and L-MDL-023's bound at the router's 120 s timeout stands
+(both the owner's, 2026-12-05). L-OPS-036 and the upgrade clauses of
+L-ISO-001, L-EGR-004 and L-SEC-025 are retired under d30 with T035
+(`checks.md`, "Built as if fresh").
+
+**Gaps, settled:**
+
+- **A file attached to a reply, end to end**: `household`
+  (`a_file_through_open_webui`: a handed-over file ends on the reply's
+  message in Open WebUI's chat record, the owner's byte for byte, and
+  another person's session gets none; L-FIL-015), with
+  `files/tests.rs::a_background_runs_hand_overs_ride_on_its_posted_result`.
+- **At most three credential cards a reply** (L-CRD-037): decided that
+  a login card is an asking effect, added once a host a run and never
+  counted against `per_reply` (an ask is never held back by a limit:
+  `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit`).
+  One card a host a run bounds it by the hosts a run touches; the fixed
+  three is not kept. For the owner to confirm.
+- **The `Runs` text on a schedule's ask** (`schedule.cancel`'s `about`):
+  the gateway's own words for the stored trigger reach the card as
+  `Outside`, so they are escaped and never a control or a link. Drawing
+  them as `Words` needs `about!` to carry typed words; not worth a core
+  change for text the gateway wrote itself. Decided: stays `Outside`.
+
+**Follow-ups, each with its reason:**
+
+- **T040**: an eval task that files a document by reference (the
+  `pasted` check waits for it, `eval/score.rs`).
+- **L-CRD-023** (a schedule's or goal's card moving to the newest post
+  instead of repeating): not built; each post carries its own card,
+  which shows the same state. `household` asserts no two posts in a row
+  carry it today because a run's post is the only one. Moving needs the
+  core to edit an earlier message in Open WebUI, a new use of the chat
+  key.
+- **L-RUN-015's "from then on"**: a schedule's chat is what the person
+  approved and is not rewritten; the core tries it at each post and
+  falls back to the main chat when it is gone, which reaches the same
+  chat every time. Recording the fallback would change an approved
+  value; left as it is.
+- **The eval against the real router**: the eval's runs here and in
+  `strict` use the stub as the router; a run through LiteLLM with
+  `EVAL_ROUTER_KEY` is what an operator's `sesh eval` does. One eval run
+  in the `inference` group, through LiteLLM on the tiny chat model, would
+  check that path; it adds minutes to that group.
+
