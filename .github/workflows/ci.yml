@@ -277,14 +277,16 @@ jobs:
           cache-from: type=gha,scope=in-docker
           cache-to: type=gha,scope=in-docker,mode=max
 
-  # The stack tier (ADR 0043 d23; crates/sesh-cli/tests/stack/main.rs):
-  # one job a stack configuration, each starting its stack once and
-  # checking every ledger line that configuration proves. The run takes
-  # about as long as the image jobs plus the slowest group. A pull request
-  # rotates one secret per way of applying a value in each group; pushes
-  # to main and manual runs rotate all 31 (SESH_STACK_ROTATIONS, below). A new check joins the group whose
-  # stack it needs (`the_stack_jobs_are_the_groups`); a new group gets its
-  # entry here (`every_stack_test_has_a_ci_job`).
+  # The stack tier (ADR 0043 d23, d35; crates/sesh-cli/tests/stack/main.rs):
+  # one job a group, each starting its stack once and checking the ledger
+  # lines its steps name. The run takes about as long as the images job
+  # plus the slowest group, so groups are kept short: a long one is split
+  # at a seam into two starts (runner minutes, not wall time). A pull
+  # request rotates one secret per way of applying a value in each group;
+  # pushes to main and manual runs (workflow_dispatch, on any branch)
+  # rotate all 31 (SESH_STACK_ROTATIONS, below). A new check joins a group
+  # whose stack it needs (`the_stack_jobs_are_the_groups`); a new group
+  # gets its entry here (`every_stack_test_has_a_ci_job`).
   stack:
     # Not `needs: images`: a stack job starts at once and gets ready while
     # sesh's images build, then waits for them (below).
@@ -299,16 +301,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # One job a group (ADR 0043 d35): a pull request waits for the
+        # longest, so a group is split at a natural seam until its test
+        # runs in about five minutes.
         tests:
           - household_stack
+          - household_work_stack
           - strict_stack
+          - strict_ports_stack
           - lifecycle_stack
+          - secret_store_stack
+          - restore_stack
           # The eval through its own router, with no household stack
           # (ADR 0043 d34): beside the other groups, not after them.
           - eval_stack
+          - eval_failing_stack
+          - inference_stack
           # The real-browser test starts no stack: it runs after the
-          # inference group, on the same runner.
-          - inference_stack browser_chrome_stack
+          # shorter inference group, on the same runner.
+          - inference_rotations_stack browser_chrome_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -355,20 +366,25 @@ jobs:
       # While sesh's images build: the adopted services' images (pinned in
       # the Compose files) are pulled, and the tests are compiled.
       - name: Pull the adopted images and build the tests
+        env:
+          # Only the job that runs the real-browser test builds it.
+          BROWSER: ${{ contains(matrix.tests, 'browser_chrome_stack') }}
         run: |
           grep -rhoE 'image: +[^ $"]+@sha256:[0-9a-f]{64}' deploy | awk '{print $2}' | sort -u > /tmp/adopted-images
           cat /tmp/adopted-images
           # A pull that fails here is tried again by `sesh up`.
           (xargs -P 6 -n 1 docker pull -q < /tmp/adopted-images || true) &
           cargo test --locked -p sesh-cli --test stack --no-run
-          cargo test --locked -p sesh-gateway --test browser_chrome --no-run
+          if [ "$BROWSER" = true ]; then
+            cargo test --locked -p sesh-gateway --test browser_chrome --no-run
+          fi
           wait
       - name: Wait for sesh's images
         env:
           GH_TOKEN: ${{ github.token }}
           WANT: >-
             sesh-images sesh-browser
-            ${{ contains(matrix.tests, 'inference_stack') && 'sesh-inference' || '' }}
+            ${{ contains(matrix.tests, 'inference_') && 'sesh-inference' || '' }}
         run: |
           run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           for i in $(seq 1 180); do
@@ -412,7 +428,7 @@ jobs:
           name: sesh-browser
           path: /tmp/images
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: contains(matrix.tests, 'inference_stack')
+        if: contains(matrix.tests, 'inference_')
         with:
           name: sesh-inference
           path: /tmp/images

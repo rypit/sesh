@@ -1,18 +1,26 @@
 //! The stack tier (ADR 0043 d23): what only a real stack proves. Each
-//! test is one group, named for the stack configuration it starts, and
-//! one start checks every ledger line that configuration can prove; a
+//! test is one group: one start of a stack configuration and the steps
+//! run on it. A configuration with more steps than about five minutes
+//! holds is split at a seam into groups that each start it, run in CI
+//! side by side (ADR 0043 d35: a pull request waits for the longest). A
 //! step names its lines (`Stack::step`, and each assertion's message), so
 //! a failure names the guarantee it broke. What a lower tier proves
 //! (kernel, conformance, feature, CLI) is not repeated here.
 //!
-//! | Test | Start | Checks | Took here (one rotation per way) |
+//! | Test | Start | Checks | Took in CI (pull request) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, one chat end to end, files, Paperless, a background run's post, a login through the secret store, the executor and runtime, the router; its share of the rotations | 8 min |
-//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; ports; the doctor's failures; one eval run beside it, through the household's router | 7.5 min |
-//! | `lifecycle_stack` | stub mode, one person's things | `sesh up` and `sesh down`, the secret store rotated and rebuilt, an owner unlinked, an agent removed, then backup, wipe and restore (a second start) | ~11 min (est.) |
-//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model; its share of the rotations | ~7.5 min (est.) |
-//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | the suite through a real router, passing twice alike and failing each task for its reason; an interrupted run; the eval executor's reach; the saved files | 6.5 min |
-//! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | ~1 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router | ~4 min (est.) |
+//! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a login through the secret store, agent text, an agent's name and home; its share of the rotations | ~4 min (est.) |
+//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | ~4.5 min (est.) |
+//! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | ~4.5 min (est.) |
+//! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | ~4 min (est.) |
+//! | `secret_store_stack` | stub mode, one person's login | the secret store's and the admin's secrets rotated with a login kept, then the store rebuilt | ~3 min (est.) |
+//! | `restore_stack` | stub mode, one person's things | backup, wipe and restore (a second start) | ~5 min (est.) |
+//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model, a change of embedding model | ~3.5 min (est.) |
+//! | `inference_rotations_stack` | the same | its share of the rotations, on real models | ~3.5 min (est.) |
+//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | two passing runs alike, an interrupted run, the eval executor's reach | ~4 min (est.) |
+//! | `eval_failing_stack` | the same | a passing run, then a failing one, each task failing for its reason; the saved files | ~3.5 min (est.) |
+//! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | ~0.5 min |
 //!
 //! A start (`sesh up` on a fresh data directory, images present) took
 //! 65-110 s here; most of each group is its steps. Rotations take 7-45 s
@@ -147,16 +155,20 @@ fn every_stack_test_has_a_ci_job() {
     }
 }
 
-/// One job a stack configuration: each job pays its runner's setup (the
-/// toolchain, the images, Docker's networks) before its stack starts, so
-/// a new check joins the group whose start it needs rather than a job of
-/// its own.
+/// One job a group (ADR 0043 d35). A pull request waits for the longest
+/// group, so a long one is split into two starts; but each job pays its
+/// runner's setup (about three minutes: the toolchain, the images,
+/// Docker's networks) and a start, and the account runs at most 20 jobs
+/// at once, with a run's other jobs (and a push's run beside a pull
+/// request's) among them: past that, jobs queue and wall time grows
+/// again. So a new check joins a group whose start it needs rather than
+/// a job of its own, and the groups stay at most 12.
 #[test]
 fn the_stack_jobs_are_the_groups() {
     let entries = ci_matrix(include_str!("../../../../.github/workflows/ci.yml"));
     assert!(
-        entries.len() <= 5,
-        "{} stack jobs: a check joins the group whose stack it needs",
+        entries.len() <= 12,
+        "{} stack jobs: a check joins a group whose stack it needs",
         entries.len()
     );
 }

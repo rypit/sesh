@@ -206,12 +206,15 @@ The developer's side:
 - `make images` builds the dev images (`scripts/dev-images.sh`;
   `IMAGES="gateway stub"` for some). `make stack-test
   STACK_TESTS=<group>` runs one stack group, one stack start each:
-  `household_stack`, `strict_stack`, `lifecycle_stack`,
-  `inference_stack`, `eval_stack` and `browser_chrome_stack`
-  (`crates/sesh-cli/tests/stack/main.rs` says what each proves). Run
-  them locally one at a time; CI is the final check. A group rotates one
-  secret per way of applying a new value; `SESH_STACK_ROTATIONS=all`
-  rotates every one, as CI does on main. `SESH_STACK_KEEP=1` keeps a
+  `household_stack`, `household_work_stack`, `strict_stack`,
+  `strict_ports_stack`, `lifecycle_stack`, `secret_store_stack`,
+  `restore_stack`, `inference_stack`, `inference_rotations_stack`,
+  `eval_stack`, `eval_failing_stack` and `browser_chrome_stack`
+  (`crates/sesh-cli/tests/stack/main.rs` says what each proves; a long
+  group is split, ADR 0043 d35). Run them locally one at a time; CI is
+  the final check. A group rotates one secret per way of applying a new
+  value; `SESH_STACK_ROTATIONS=all` rotates every one, as CI does on
+  main and on a manual run (`gh workflow run ci.yml --ref <branch>`). `SESH_STACK_KEEP=1` keeps a
   stack and `SESH_STACK_DIR=<dir>` reuses it.
 - In a cloud session, `scripts/dev-images.sh` builds through the
   session's proxy; Docker needs `default-address-pools` of /24s (sesh

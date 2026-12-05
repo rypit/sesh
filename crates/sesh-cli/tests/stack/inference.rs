@@ -1,11 +1,14 @@
-//! `inference_stack`: the stub stack with the test-only inference stack
-//! serving every alias (`SESH_INFERENCE_STACK=all`: llama.cpp with three
-//! tiny pinned models). One start checks what only real models prove: the
-//! router's aliases answer well formed and the same each time, the model
-//! channel's self-checks, search and memory on a real multilingual
-//! embedding model, one agent turn on a real chat model, the inference
-//! container's isolation, and a change of embedding model under a live
-//! index.
+//! `inference_stack` and `inference_rotations_stack`: the stub stack
+//! with the test-only inference stack serving every alias
+//! (`SESH_INFERENCE_STACK=all`: llama.cpp with three tiny pinned models).
+//! `inference_stack` checks what only real models prove: the router's
+//! aliases answer well formed and the same each time, the model channel's
+//! self-checks, search and memory on a real multilingual embedding model,
+//! one agent turn on a real chat model, the inference container's
+//! isolation, and a change of embedding model under a live index.
+//! `inference_rotations_stack`, a start of its own, rotates the router's,
+//! Open WebUI's and Paperless's secrets with the real models behind the
+//! router.
 
 use super::*;
 
@@ -90,10 +93,10 @@ impl Stack {
     }
 }
 
-#[test]
-#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
-pub(crate) fn inference_stack() {
-    let s = Stack::new("inference-stack").with_env(&[STACK]);
+/// A stub stack whose aliases the inference stack serves, with sam's
+/// agent (memory, library, docs), as both groups start it.
+fn inference(name: &str) -> Stack {
+    let s = Stack::new(name).with_env(&[STACK]);
     s.step(
         "setup",
         "a stub stack whose aliases the inference stack serves",
@@ -101,13 +104,20 @@ pub(crate) fn inference_stack() {
     s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
     s.user("sam");
     s.agent(SAM, "sam", "memory,library,docs", true);
-    let env = [STACK];
-    let up = s.up(&env);
+    let up = s.up(&[STACK]);
     assert!(
         up.is_empty()
             || up.contains("the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"),
         "{up}"
     );
+    s
+}
+
+#[test]
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
+pub(crate) fn inference_stack() {
+    let env = [STACK];
+    let s = inference("inference-stack");
     let master = s.secret("LITELLM_MASTER_KEY");
 
     s.step(
@@ -509,6 +519,55 @@ pub(crate) fn inference_stack() {
     message(&v);
 
     s.step(
+        "L-IDX-020",
+        "when `sesh up` puts another embedding model behind sesh-embed, every passage is embedded again unasked, search works throughout, and the status names the new model",
+    );
+    let before = command(&s, &env, "library", "status");
+    // (An empty value overrides the stack's own: none of the aliases.)
+    let without = [("SESH_INFERENCE_STACK", "")];
+    s.up(&without);
+    let during = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"\\\"service in March\\\"\" })",
+    ));
+    assert!(
+        during["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("service in March"),
+        "L-IDX-020: search while re-embedding: {during}"
+    );
+    s.wait_embedded("L-IDX-020: every passage embedded by the new model");
+    let after = command(&s, &without, "library", "status");
+    assert_ne!(
+        after["meaning"]["model"], before["meaning"]["model"],
+        "L-IDX-020: {before} {after}"
+    );
+    let found = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"Kari birthday\" })",
+    ));
+    assert!(
+        found["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("3 May"),
+        "L-IDX-020: {found}"
+    );
+    assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
+}
+
+/// The router's, Open WebUI's and Paperless's secrets rotate on the real
+/// models: after each, the model channel, a client's and the admin's
+/// chats and Paperless work.
+#[test]
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
+pub(crate) fn inference_rotations_stack() {
+    let env = [STACK];
+    let s = inference("inference-rotations-stack");
+    // sam is linked, as on the stack the rotations ran on before.
+    s.people(&["sam"], &env);
+    s.step(
         "L-OPS-022",
         "the router's, Open WebUI's and Paperless's secrets rotate; after each, the model channel, a client's and the admin's chats and Paperless work",
     );
@@ -575,42 +634,4 @@ pub(crate) fn inference_stack() {
             );
         },
     );
-
-    s.step(
-        "L-IDX-020",
-        "when `sesh up` puts another embedding model behind sesh-embed, every passage is embedded again unasked, search works throughout, and the status names the new model",
-    );
-    let before = command(&s, &env, "library", "status");
-    // (An empty value overrides the stack's own: none of the aliases.)
-    let without = [("SESH_INFERENCE_STACK", "")];
-    s.up(&without);
-    let during = result_json(&s.execute(
-        SAM,
-        "async () => await library.search({ query: \"\\\"service in March\\\"\" })",
-    ));
-    assert!(
-        during["results"][0]["passage"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("service in March"),
-        "L-IDX-020: search while re-embedding: {during}"
-    );
-    s.wait_embedded("L-IDX-020: every passage embedded by the new model");
-    let after = command(&s, &without, "library", "status");
-    assert_ne!(
-        after["meaning"]["model"], before["meaning"]["model"],
-        "L-IDX-020: {before} {after}"
-    );
-    let found = result_json(&s.execute(
-        SAM,
-        "async () => await library.search({ query: \"Kari birthday\" })",
-    ));
-    assert!(
-        found["results"][0]["passage"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("3 May"),
-        "L-IDX-020: {found}"
-    );
-    assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
 }

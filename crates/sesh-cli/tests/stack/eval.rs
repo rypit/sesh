@@ -1,7 +1,9 @@
-//! `eval_stack`: the model eval through a real router, with no household
-//! stack. A stub-mode install's files only (`sesh init --stub`), and
-//! `sesh eval` with `SESH_EVAL_ROUTER=own` (ADR 0043 d34): the eval's
-//! project brings its own LiteLLM between the harness and the eval
+//! `eval_stack` and `eval_failing_stack`: the model eval through a real
+//! router, with no household stack, in two groups that each start from a
+//! passing run: two runs alike and an interrupted one; and a failing run
+//! and the runs' saved files. A stub-mode install's files only (`sesh
+//! init --stub`), and `sesh eval` with `SESH_EVAL_ROUTER=own` (ADR 0043
+//! d34): the eval's project brings its own LiteLLM between the harness and the eval
 //! gateway on one side and the stub on the other, its keys made as
 //! `sesh up` makes the household's, and the stub plays the passing and
 //! the failing scripts. What a household beside it proves (the eval
@@ -68,22 +70,25 @@ pub(crate) fn reasons(run: &Value) -> Vec<(String, bool, Vec<String>)> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
-pub(crate) fn eval_stack() {
-    let s = Stack::new("eval-stack").with_env(&[OWN]);
+/// The install both groups start from: a stub-mode install's files, no
+/// household stack; what `sesh init` printed.
+fn install(s: &Stack) -> Vec<String> {
     s.step(
         "setup",
         "a stub-mode install's files and no household stack: the eval brings its own router",
     );
-    let mut printed = vec![s.init(&["--stub"])];
+    vec![s.init(&["--stub"])]
+}
 
+/// One run against the passing script: every task passes, through the
+/// router, and the run is saved. Its tasks and their reasons.
+fn a_passing_run(s: &Stack, printed: &mut Vec<String>) -> Vec<(String, bool, Vec<String>)> {
     s.step(
         "L-MDL-024",
-        "through LiteLLM, against the passing script `sesh eval` passes every task and saves the run; two runs give the same results",
+        "through LiteLLM, against the passing script `sesh eval` passes every task and saves the run",
     );
     let pass_env = [("STUB_SCRIPT", "pass")];
-    let (code, pass, out) = eval_json(&s, &pass_env);
+    let (code, pass, out) = eval_json(s, &pass_env);
     printed.push(out);
     assert_eq!(code, 0, "L-MDL-024: {pass}");
     let tasks = reasons(&pass);
@@ -109,6 +114,18 @@ pub(crate) fn eval_stack() {
             .any(|c| c["feature"] == "model" && c["outcome"] == "allowed"),
         "the model channel read the file through the router: {file_fact}"
     );
+    tasks
+}
+
+/// Two passing runs alike, and an interrupted run.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn eval_stack() {
+    let s = Stack::new("eval-stack").with_env(&[OWN]);
+    let mut printed = install(&s);
+    let tasks = a_passing_run(&s, &mut printed);
+    s.step("L-MDL-024", "a second passing run gives the same results");
+    let pass_env = [("STUB_SCRIPT", "pass")];
     let (code, again, out) = eval_json(&s, &pass_env);
     printed.push(out);
     assert_eq!(code, 0, "{again}");
@@ -213,6 +230,18 @@ pub(crate) fn eval_stack() {
         "L-OPS-053: the eval project survived an interrupt"
     );
 
+    s.step("L-SEC-032", "nothing sesh printed holds a secret value");
+    assert_printed_no_secret(&s, &printed);
+}
+
+/// A passing run, then a failing one in which every task fails for its
+/// own reason, and the runs' saved files.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn eval_failing_stack() {
+    let s = Stack::new("eval-failing-stack").with_env(&[OWN]);
+    let mut printed = install(&s);
+    let tasks = a_passing_run(&s, &mut printed);
     s.step(
         "L-MDL-024",
         "against the failing script every task fails, each for its own reason",

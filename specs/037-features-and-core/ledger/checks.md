@@ -948,15 +948,27 @@ no step names a line the ledger hasn't),
 `every_rotatable_secret_is_rotated_in_the_full_set`,
 `the_short_set_rotates_one_secret_per_way_of_applying`,
 `every_stack_test_has_a_ci_job` and `the_stack_jobs_are_the_groups`.
-`household` is `stack/household.rs::household_stack` (stub mode with
-its relaxations, two people with runtimes, a browser); `strict` is
-`stack/strict.rs::strict_stack` (`SESH_STUB_STRICT=1`, and one eval run
-beside it, through the household's router); `lifecycle` is
-`stack/lifecycle.rs::lifecycle_stack`; `inference` is
-`stack/inference.rs::inference_stack` (`SESH_INFERENCE_STACK=all`);
-`eval` is `stack/eval.rs::eval_stack` (no household: `sesh eval` with
-`SESH_EVAL_ROUTER=own`, through the eval project's own LiteLLM to the
-stub, ADR 0043 d34). An agent's calls on a test stack are made
+A name below is a file's groups, each its own start (a long group is
+split at a seam, ADR 0043 d35). `household` is `stack/household.rs`
+(stub mode with its relaxations, two people with runtimes, a browser):
+`household_stack` (Open WebUI's rules, pins and keys, one chat end to
+end, the executor, the runtime, the router) and `household_work_stack`
+(a file, a document, a background run, a login through the secret
+store, agent text, an agent's name and home, the rotations); `strict`
+is `stack/strict.rs` (`SESH_STUB_STRICT=1`, each start checking no
+relaxation is in effect): `strict_stack` (networks, databases, Redis,
+the rotations) and `strict_ports_stack` (ports and the doctor, and one
+eval run beside it, through the household's router); `lifecycle` is
+`stack/lifecycle.rs`: `lifecycle_stack` (`sesh up`, a model change, an
+owner unlinked, an agent removed, `sesh down`), `secret_store_stack`
+(the store's rotations and reset, a login kept) and `restore_stack`
+(backup, wipe and restore); `inference` is `stack/inference.rs`
+(`SESH_INFERENCE_STACK=all`): `inference_stack` and
+`inference_rotations_stack` (the rotations); `eval` is `stack/eval.rs`
+(no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, through the
+eval project's own LiteLLM to the stub, ADR 0043 d34): `eval_stack`
+(two passing runs alike, an interrupt) and `eval_failing_stack` (a
+failing run, the saved files). An agent's calls on a test stack are made
 in a chat's run the gateway starts on its admin port (`Stack::in_run`,
 `/admin/test/chat`, ADR 0043 d32); on the strict stack, through the
 relay as Open WebUI sends them.

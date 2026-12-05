@@ -1,7 +1,8 @@
-//! `household_stack`: the stub stack as a household runs it, with stub
-//! mode's testing relaxations (the fake sites and publisher are on a
-//! private address, the test-only features are served), two people, each
-//! with an agent runtime, one with a browser. One start checks what only
+//! `household_stack` and `household_work_stack`: the stub stack as a
+//! household runs it, with stub mode's testing relaxations (the fake
+//! sites and publisher are on a private address, the test-only features
+//! are served), two people, each with an agent runtime, one with a
+//! browser. Two groups, each its own start, check between them what only
 //! the real adopted services prove: Open WebUI's own access control, pins,
 //! policies and keys; one chat end to end through Open WebUI, the relay,
 //! the runtime, the router and the executor; a file through Open WebUI; a
@@ -34,10 +35,10 @@ impl H {
     }
 }
 
-#[test]
-#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
-pub(crate) fn household_stack() {
-    let stack = Stack::new("household-stack");
+/// The household both groups start: sam and ben, each with an agent
+/// runtime, sam's with a browser; both linked, and the admin signed in.
+fn household(name: &str) -> H {
+    let stack = Stack::new(name);
     stack.step(
         "setup",
         "a stub-mode household: sam and ben, each with an agent runtime",
@@ -55,14 +56,21 @@ pub(crate) fn household_stack() {
     printed.push(stack.up(&ENV));
     let people = stack.people(&["sam", "ben"], &ENV);
     let admin = stack.webui_admin();
-    let h = H {
+    H {
         stack,
         admin,
         sam: people[0].clone(),
         ben: people[1].clone(),
         printed: std::cell::RefCell::new(printed),
-    };
+    }
+}
 
+/// Open WebUI's own rules, pins and keys, one chat end to end, the
+/// executor's sandbox, the runtime and the router.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn household_stack() {
+    let h = household("household-stack");
     one_chat_with_agent_main(&h);
     each_person_sees_their_own(&h);
     chat_keys(&h);
@@ -72,6 +80,16 @@ pub(crate) fn household_stack() {
     the_executor(&h);
     the_runtime(&h);
     the_router(&h);
+    no_secret_anywhere(&h);
+}
+
+/// A file through Open WebUI, a document through Paperless, a background
+/// run's post, a login through the secret store, agent text that changes
+/// nothing, an agent's name and home, and the household's rotations.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn household_work_stack() {
+    let h = household("household-work-stack");
     a_file_through_open_webui(&h);
     a_document_through_paperless(&h);
     a_background_run_posts_to_its_owner(&h);
