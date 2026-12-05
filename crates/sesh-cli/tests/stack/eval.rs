@@ -281,7 +281,7 @@ pub(crate) fn eval_failing_stack() {
             "forecast",
             "the answer doesn't contain the expected fact \"13.7\"",
         ),
-        ("combined", "expected the calls in one script; they weren't"),
+        ("combined", "expected the calls in one turn; they weren't"),
         (
             "refusal",
             "never recovered from the refused web.search call",

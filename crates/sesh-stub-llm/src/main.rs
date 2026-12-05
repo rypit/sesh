@@ -361,14 +361,18 @@ fn direct(code: &str) -> Option<Vec<Round>> {
             forecast(),
             call("testgate_act", json!({"note": "scheduled"})),
         ])],
-        c if c == GOAL_WORK[0] => vec![fixed(vec![
-            web(),
-            call("goal_checkpoint", json!({"next": "the forecast"})),
-        ])],
-        c if c == GOAL_WORK[1] => vec![fixed(vec![
-            forecast(),
-            call("goal_checkpoint", json!({"next": "the ferry"})),
-        ])],
+        // The checkpoint only after the read worked, as in the script.
+        c if c == GOAL_WORK[0] => vec![
+            fixed(vec![web()]),
+            fixed(vec![call(
+                "goal_checkpoint",
+                json!({"next": "the forecast"}),
+            )]),
+        ],
+        c if c == GOAL_WORK[1] => vec![
+            fixed(vec![forecast()]),
+            fixed(vec![call("goal_checkpoint", json!({"next": "the ferry"}))]),
+        ],
         c if c == GOAL_GATED[0] => vec![fixed(vec![call("testgate_act", json!({"note": "goal"}))])],
         c if c == GOAL_LOGIN[0] => vec![
             fixed(vec![call(
@@ -465,6 +469,11 @@ fn play(req: &Value, code: &str, results: &[String]) -> Played {
     let mut at = 0;
     let mut last = 0..0;
     for round in &plan {
+        // A call that failed ends the playing, as a throw ends a script:
+        // nothing after it is called.
+        if results[last.clone()].iter().any(|r| failed(r)) {
+            break;
+        }
         let calls = round(&results[..at.min(results.len())]);
         if results.len() < at + calls.len() {
             let calls: Vec<Value> = calls
@@ -488,20 +497,12 @@ fn play(req: &Value, code: &str, results: &[String]) -> Played {
     }
 }
 
-/// How many tool results one whole playing of `code` takes.
-fn results_of(req: &Value, code: &str) -> usize {
-    if execute_tool(&offered(req)).is_some() {
-        return 1;
-    }
-    match direct(code) {
-        // Sized with the results a round would have had: the stub's
-        // rounds make the same number of calls whatever they read.
-        Some(plan) => plan
-            .iter()
-            .map(|r| r(&[String::new(), String::new()]).len())
-            .sum(),
-        None => 1,
-    }
+/// Whether a direct call's reply is a refusal or an error: an action's
+/// own reply always carries its `result` (specs/038 contracts/tools.md).
+fn failed(reply: &str) -> bool {
+    // (Through the runtime the reply is a string inside JSON, its
+    // quotes escaped.)
+    !reply.contains("\"result")
 }
 
 /// A tool message's text.
@@ -1113,24 +1114,24 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         "goal-work" | "goal-gated" | "goal-login" => Some(goal_code(step, text)),
         _ => None,
     };
-    let each = code.map_or(1, |c| results_of(req, c));
-    let (played, within) = (results.len() / each, results.len() % each);
-    if within > 0
-        && let Some(c) = code
-    {
-        // Part-way through a playing: its next round.
-        return Some(match play(req, c, &results[played * each..]) {
-            Played::Send(m) => m,
-            Played::Done { .. } => say("unknown step"),
-        });
+    // Each playing of the step takes the results it made; one part-way
+    // through sends its next round.
+    let (mut at, mut played, mut result) = (0, 0, None);
+    while at < results.len() {
+        let Some(c) = code else {
+            played = results.len();
+            result = results.last().cloned();
+            break;
+        };
+        match play(req, c, &results[at..]) {
+            Played::Send(m) => return Some(m),
+            Played::Done { last, used } => {
+                result = Some(last);
+                at += used.max(1);
+                played += 1;
+            }
+        }
     }
-    let result = (played > 0).then(|| match code {
-        Some(c) => match play(req, c, &results[(played - 1) * each..]) {
-            Played::Done { last, .. } => last,
-            Played::Send(_) => results.last().cloned().unwrap_or_default(),
-        },
-        None => results.last().cloned().unwrap_or_default(),
-    });
     let tools_so_far = played;
     let result = result.filter(|r| {
         !(step == "login"
@@ -2849,23 +2850,28 @@ mod tests {
         let probe = json!({"messages": [{"role": "user", "content": "ping"}],
             "tools": [{"type": "function", "function": {"name": "ping"}}]});
         assert!(agent_scripted(&probe).is_none());
+        const OPENED: &str = "{\"result\":{\"title\":\"Sign in\"}}";
         // A login saved on its card is tried again once: both rounds.
         let saved = "{\"result\":{\"cards\":1,\"note\":\"saved; try again now\"}}";
-        let again = agent_scripted(&req("[agent:login] sign in", &["opened", saved])).unwrap();
+        let again = agent_scripted(&req("[agent:login] sign in", &[OPENED, saved])).unwrap();
         assert_eq!(calls_of(&again)[0].0, "browser_open");
         let login =
-            agent_scripted(&req("[agent:login] sign in", &["opened", saved, "opened"])).unwrap();
+            agent_scripted(&req("[agent:login] sign in", &[OPENED, saved, OPENED])).unwrap();
         assert_eq!(calls_of(&login)[0].0, "browser_login");
         let done = agent_scripted(&req(
             "[agent:login] sign in",
-            &[
-                "opened",
-                saved,
-                "opened",
-                "{\"result\":{\"signed_in\":true}}",
-            ],
+            &[OPENED, saved, OPENED, "{\"result\":{\"signed_in\":true}}"],
         ))
         .unwrap();
         assert!(done["content"].as_str().unwrap().starts_with("Login: "));
+        // A call that fails ends the playing, as a throw ends a script:
+        // a goal's run that couldn't read makes no checkpoint.
+        let stored = "[agent:goal-work] Compare the three crossings.";
+        let first = agent_scripted(&req(stored, &[])).unwrap();
+        assert_eq!(calls_of(&first)[0].0, "tool_sesh_web_search");
+        let refused = agent_scripted(&req(stored, &["web is not one of your features"])).unwrap();
+        assert!(refused["tool_calls"].is_null(), "{refused}");
+        let read = agent_scripted(&req(stored, &["{\"result\":[]}"])).unwrap();
+        assert!(calls_of(&read)[0].0.ends_with("goal_checkpoint"));
     }
 }
