@@ -2061,6 +2061,7 @@ mod tests {
             features: vec!["web".into()],
             owner: "ana".into(),
             runtime: None,
+            scripts: false,
             display_name: None,
             persona: None,
         };

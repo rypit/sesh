@@ -444,68 +444,6 @@ fn check(schema: &Value, value: &Value, at: &str) -> Result<(), Problem> {
     }
 }
 
-/// A TypeScript type for `schema`.
-pub fn typescript(schema: &Value) -> String {
-    if let Some(options) = schema.get("enum").and_then(Value::as_array) {
-        return options
-            .iter()
-            .map(|o| o.to_string())
-            .collect::<Vec<_>>()
-            .join(" | ");
-    }
-    if let Some(ts) = schema.get("type").and_then(Value::as_array) {
-        let mut names: Vec<String> = ts
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|t| match t {
-                "integer" => "number".to_string(),
-                t => t.to_string(),
-            })
-            .collect();
-        names.dedup();
-        return names.join(" | ");
-    }
-    match schema
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("object")
-    {
-        "string" => "string".into(),
-        "integer" | "number" => "number".into(),
-        "boolean" => "boolean".into(),
-        "array" => {
-            let inner = schema
-                .get("items")
-                .map(typescript)
-                .unwrap_or_else(|| "unknown".into());
-            format!("Array<{inner}>")
-        }
-        "object" => {
-            let required: Vec<&str> = schema
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|r| r.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            let Some(props) = schema.get("properties").and_then(Value::as_object) else {
-                return "Record<string, never>".into();
-            };
-            let fields: Vec<String> = props
-                .iter()
-                .map(|(k, v)| {
-                    let opt = if required.contains(&k.as_str()) {
-                        ""
-                    } else {
-                        "?"
-                    };
-                    format!("{k}{opt}: {}", typescript(v))
-                })
-                .collect();
-            format!("{{ {} }}", fields.join("; "))
-        }
-        _ => "unknown".into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,10 +523,6 @@ mod tests {
         assert_eq!(
             s["properties"]["rows"]["items"]["items"],
             json!({"type": ["string", "number", "boolean"], "maxLength": CELL_CHARS})
-        );
-        assert_eq!(
-            typescript(&s),
-            "{ rows: Array<Array<string | number | boolean>> }"
         );
         let ok = json!({"rows": [["=SUM(A1)", 3, 2.5, true]]});
         validate(&s, &ok).unwrap();

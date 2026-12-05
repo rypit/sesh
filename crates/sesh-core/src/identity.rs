@@ -145,6 +145,7 @@ mod tests {
             features: connectors.iter().map(|c| c.to_string()).collect(),
             owner: "ana".into(),
             runtime: None,
+            scripts: false,
             display_name: None,
             persona: None,
         }

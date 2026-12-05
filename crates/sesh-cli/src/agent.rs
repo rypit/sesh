@@ -160,6 +160,7 @@ pub fn add_with(
         token_sha256: token_hash(&token),
         features: features.to_vec(),
         runtime: runtime.map(str::to_string),
+        scripts: false,
         owner: owner.to_string(),
         display_name: None,
         persona: None,
@@ -174,10 +175,13 @@ pub fn add_with(
     std::fs::create_dir_all(gateway_dir(dir))?;
     file.save(&gateway_dir(dir))?;
     let mut msg = format!(
-        "added agent {name} for {owner} ({}); token in {} (not shown). Run `sesh up` to start its executor.",
+        "added agent {name} for {owner} ({}); token in {} (not shown). Run `sesh up` to apply it.",
         features.join(", "),
         path.display()
     );
+    if identity.scripts == Some(true) {
+        msg.push_str("\nit may send scripts, and gets an executor at the next `sesh up`");
+    }
     if let Some(r) = runtime {
         // The key Open WebUI sends to the runtime (specs/009 research.md R7).
         let mut s = Secrets::load(dir)?;
@@ -218,7 +222,7 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
         s.save(dir)?;
     }
     Ok(format!(
-        "removed agent {name}; its token no longer works. Run `sesh up` to remove its executor."
+        "removed agent {name}; its token no longer works. Run `sesh up` to remove what ran for it."
     ))
 }
 
@@ -230,11 +234,12 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .map(|a| {
             format!(
-                "{}  {}  {}  {}  shown as {}{}",
+                "{}  {}  {}  {}  {}  shown as {}{}",
                 a.name,
                 a.owner,
                 a.features.join(","),
                 a.runtime.as_deref().unwrap_or("-"),
+                if a.scripts { "scripts" } else { "no-scripts" },
                 a.shown(),
                 if a.persona.is_some() {
                     ", with a persona"
@@ -253,9 +258,18 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 pub struct Identity {
     pub display_name: Option<Option<String>>,
     pub persona: Option<Option<String>>,
+    /// Whether the agent may send scripts (specs/038, ADR 0044); `None`
+    /// leaves it.
+    pub scripts: Option<bool>,
 }
 
 impl Identity {
+    /// With the scripts grant turned on or off, or left.
+    pub fn with_scripts(mut self, scripts: Option<bool>) -> Self {
+        self.scripts = scripts;
+        self
+    }
+
     /// From the command line's options: a value, or the flag that clears.
     pub fn from_options(
         display_name: Option<String>,
@@ -274,11 +288,12 @@ impl Identity {
             } else {
                 persona.map(Some)
             },
+            scripts: None,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.display_name.is_none() && self.persona.is_none()
+        self.display_name.is_none() && self.persona.is_none() && self.scripts.is_none()
     }
 
     fn apply(&self, a: &mut Agent) {
@@ -287,6 +302,9 @@ impl Identity {
         }
         if let Some(p) = &self.persona {
             a.persona = p.clone();
+        }
+        if let Some(on) = self.scripts {
+            a.scripts = on;
         }
     }
 }
@@ -306,7 +324,7 @@ fn identity_limits(dir: &Path) -> sesh_core::IdentitySettings {
 pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
     if change.is_empty() {
         bail!(
-            "nothing to change: give --display-name, --no-display-name, --persona or --no-persona"
+            "nothing to change: give --display-name, --no-display-name, --persona, --no-persona or --scripts on|off"
         );
     }
     let mut file = load(dir)?;
@@ -316,11 +334,16 @@ pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
     change.apply(a);
     a.validate_identity(&identity_limits(dir))?;
     let line = format!(
-        "agent {name} is shown as {}{}. Run `sesh up` to apply it.",
+        "agent {name} is shown as {}{}{}. Run `sesh up` to apply it.",
         a.shown(),
         match &a.persona {
             Some(_) => ", with the persona you gave",
             None => ", with the default persona",
+        },
+        match change.scripts {
+            Some(true) => ", and may send scripts (it gets an executor)",
+            Some(false) => ", and may not send scripts (its executor is removed)",
+            None => "",
         }
     );
     file.save(&gateway_dir(dir))?;
@@ -344,6 +367,30 @@ mod tests {
     use super::*;
 
     /// A fresh data dir with the user ana.
+    #[test]
+    fn scripts_are_off_until_the_operator_turns_them_on() {
+        // specs/038 FR-008 (data-model.md Agent.scripts).
+        let d = tempdir("scripts");
+        add(&d, "ana-main", &["web".into()], "ana", None).unwrap();
+        assert!(!load(&d).unwrap().get("ana-main").unwrap().scripts);
+        let text = std::fs::read_to_string(gateway_dir(&d).join("agents.toml")).unwrap();
+        assert!(!text.contains("scripts"), "omitted when off: {text}");
+        assert!(list(&d).unwrap()[0].contains("  no-scripts  "));
+        let on = Identity::default().with_scripts(Some(true));
+        let line = set(&d, "ana-main", &on).unwrap();
+        assert!(line.contains("may send scripts"), "{line}");
+        assert!(load(&d).unwrap().get("ana-main").unwrap().scripts);
+        assert!(list(&d).unwrap()[0].contains("  scripts  "));
+        let off = Identity::default().with_scripts(Some(false));
+        assert!(set(&d, "ana-main", &off).unwrap().contains("may not send"));
+        assert!(!load(&d).unwrap().get("ana-main").unwrap().scripts);
+        // Granted when it is added.
+        let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
+        let msg = add_with(&d, "ana-two", &["web".into()], &served, "ana", None, &on).unwrap();
+        assert!(msg.contains("gets an executor"), "{msg}");
+        assert!(load(&d).unwrap().get("ana-two").unwrap().scripts);
+    }
+
     #[test]
     fn set_changes_only_how_an_agent_is_shown() {
         // specs/024 US4 scenarios 1, 2 and 4; FR-006.

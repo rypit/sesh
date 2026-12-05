@@ -305,9 +305,12 @@ enum AgentCommand {
         /// A line or two on its role and manner.
         #[arg(long)]
         persona: Option<String>,
+        /// Let it send scripts that call several tools in one go; it gets an executor to run them. Off unless given.
+        #[arg(long)]
+        scripts: bool,
     },
-    /// Change the name an agent is shown under, or its persona. Its id,
-    /// token and data don't change.
+    /// Change the name an agent is shown under, its persona, or whether
+    /// it may send scripts. Its id, token and data don't change.
     Set {
         /// The agent's id.
         name: String,
@@ -323,6 +326,9 @@ enum AgentCommand {
         /// Back to the default persona.
         #[arg(long)]
         no_persona: bool,
+        /// Whether it may send scripts (and so has an executor): on or off.
+        #[arg(long, value_parser = ["on", "off"])]
+        scripts: Option<String>,
     },
     /// Remove an agent; its token stops working at once.
     Remove { name: String },
@@ -552,6 +558,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 runtime,
                 display_name,
                 persona,
+                scripts,
             } => println!(
                 "{}",
                 agent::add_with(
@@ -561,7 +568,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     &gateway_image::features(&compose_for(&dir)?)?,
                     owner.as_deref().unwrap_or(""),
                     runtime.as_deref(),
-                    &agent::Identity::from_options(display_name, false, persona, false),
+                    &agent::Identity::from_options(display_name, false, persona, false)
+                        .with_scripts(scripts.then_some(true)),
                 )?
             ),
             AgentCommand::Set {
@@ -570,6 +578,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 no_display_name,
                 persona,
                 no_persona,
+                scripts,
             } => println!(
                 "{}",
                 agent::set(
@@ -580,7 +589,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         no_display_name,
                         persona,
                         no_persona
-                    ),
+                    )
+                    .with_scripts(scripts.map(|s| s == "on")),
                 )?
             ),
             AgentCommand::Remove { name } => println!("{}", agent::remove(&dir, &name)?),

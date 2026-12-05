@@ -2588,6 +2588,7 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: None,
+                scripts: false,
                 display_name: None,
                 persona: None,
             });
@@ -2726,6 +2727,7 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: rt.map(String::from),
+                scripts: false,
                 display_name: None,
                 persona: None,
             });

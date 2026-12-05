@@ -588,6 +588,7 @@ mod tests {
             features: vec!["memory".into(), "search".into()],
             owner: "sam".into(),
             runtime: None,
+            scripts: false,
             display_name: None,
             persona: None,
         };

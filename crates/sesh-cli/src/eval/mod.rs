@@ -228,6 +228,7 @@ fn eval_agent(token: &str, served: &Served) -> Agent {
             .cloned()
             .collect(),
         runtime: None,
+        scripts: false,
         display_name: None,
         persona: None,
     }
