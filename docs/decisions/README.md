@@ -50,3 +50,4 @@ status lines (`Status`, `Amended by`). The constitution
 | [0041](0041-cards-from-one-model.md) | Cards from one model, on Open WebUI's theme, and what they show the agent is the agent's too | Accepted; amended by 0042, 0043 | every card is built from one closed model, on Open WebUI's theme, and the agent gets its summary |
 | [0042](0042-google-removed.md) | Google is removed for now | Accepted; amended by 0043 | the `mail`, `calendar` and `contacts` connectors are removed, and nothing reaches Google |
 | [0043](0043-features-and-a-core.md) | The gateway is features and a core | Accepted | the gateway is a core and features, with one kernel running every action from every surface |
+| [0044](0044-direct-tools-scripts-by-grant.md) | An agent's tools are MCP tools; scripts are a grant | Proposed | each action is an MCP tool; `execute` and an executor only for an agent the operator grants scripts |
