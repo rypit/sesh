@@ -94,8 +94,6 @@ pub fn relax(g: &mut GatewaySettings) {
     g.approval_wait_secs = 5;
 }
 
-pub const POSTGRES_INIT_SQL: &str = include_str!("../../../../deploy/postgres/init.sql");
-
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");
 /// The browser's seccomp profile (specs/010 research.md R3): Docker's
 /// default (moby v28.3.3) plus one rule letting Chromium build its own
@@ -392,7 +390,6 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     let cdir = dir.join("compose");
     std::fs::create_dir_all(&cdir)?;
     std::fs::write(cdir.join("compose.yaml"), COMPOSE_YAML)?;
-    std::fs::write(cdir.join("postgres-init.sql"), POSTGRES_INIT_SQL)?;
     std::fs::write(cdir.join("searxng-settings.yml"), SEARXNG_SETTINGS)?;
     std::fs::write(cdir.join("browser-seccomp.json"), BROWSER_SECCOMP)?;
     // Postgres's login rules (specs/008 R10): local administration only,
@@ -403,8 +400,8 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     if !hba.exists() {
         write_readable(&hba, &crate::pg_hba::initial())?;
     }
-    // The operator's stylesheet (specs/035): the default if an older
-    // install has none, so Compose mounts a file; never overwritten.
+    // The operator's stylesheet (specs/035): the default if there is
+    // none, so Compose mounts a file; never overwritten.
     crate::init::ensure_theme(dir)?;
     let gdir = agent::gateway_dir(dir);
     std::fs::create_dir_all(&gdir)?;

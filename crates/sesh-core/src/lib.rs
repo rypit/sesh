@@ -39,10 +39,8 @@ pub struct Agent {
     pub name: String,
     pub token_sha256: String,
     pub features: Vec<String>,
-    /// Whose agent this is: a user's name (specs/005, specs/016). Every
-    /// scope is derived from it, never from the model. Empty in a file
-    /// from before specs/016, which `sesh up` refuses.
-    #[serde(default)]
+    /// Whose agent this is: a user's name (specs/016). Every scope is
+    /// derived from it, never from the model.
     pub owner: String,
     /// The agent runtime sesh runs for it (`agents-sdk`, specs/019), or none
     /// for an identity only (tests, the eval). The gateway ignores it.
@@ -399,30 +397,6 @@ pub struct MethodDescriptor {
     pub input: Value,
     #[serde(default)]
     pub requires_approval: bool,
-    /// For a gated method: the arguments the approval page shows first, in
-    /// order, under the gateway's labels (specs/012 research.md R3). Only
-    /// the gateway uses them; agents never receive them.
-    #[serde(default, skip_serializing)]
-    pub key_fields: Vec<KeyField>,
-    /// The word an approved run's outcome uses, such as "sent".
-    #[serde(default, skip_serializing)]
-    pub done_word: Option<String>,
-}
-
-/// What a method does (specs/013, ADR 0020): a change is audited before it
-/// acts and again after; a read is audited once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-    Read,
-    Change,
-}
-
-/// One argument an approval page shows first (specs/012 data-model.md).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct KeyField {
-    pub arg: String,
-    pub label: String,
-    pub kind: FieldKind,
 }
 
 /// How the approval page shows a value (specs/012 research.md R4).
@@ -473,14 +447,6 @@ pub struct ConnectorDescriptor {
     /// Only the gateway ever holds their values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credentials: Vec<String>,
-}
-
-/// A credential name: `[A-Z][A-Z0-9_]{0,63}`.
-pub fn valid_credential_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    matches!(chars.next(), Some('A'..='Z'))
-        && name.len() <= 64
-        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// Where a credential lives in the secret store: `<CONNECTOR>__<NAME>`.
@@ -541,12 +507,15 @@ mod tests {
 
     #[test]
     fn owners_are_users_only_and_users_validate() {
-        let f = AgentsFile::parse(&format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"search\"]\n",
-            "0".repeat(64)
-        ))
-        .unwrap();
-        assert_eq!(f.agents[0].owner, "", "a pre-016 file loads, ownerless");
+        // Built as if fresh (ADR 0043 d30): an agent without an owner
+        // doesn't load.
+        assert!(
+            AgentsFile::parse(&format!(
+                "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\n",
+                "0".repeat(64)
+            ))
+            .is_err()
+        );
         assert!(valid_user_name("ana") && valid_user_name("ben-2"));
         assert!(valid_user_name("household"), "an ordinary name (specs/016)");
         for bad in ["", "Ana", "1ana", "gateway", &"a".repeat(33)] {
@@ -641,11 +610,11 @@ mod tests {
 
     #[test]
     fn the_runtime_is_optional_and_omitted_when_absent() {
-        let old = format!(
-            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"search\"]\n",
+        let plain = format!(
+            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
             token_hash("t")
         );
-        let f = AgentsFile::parse(&old).unwrap();
+        let f = AgentsFile::parse(&plain).unwrap();
         assert_eq!(f.agents[0].runtime, None);
         assert!(!toml::to_string_pretty(&f).unwrap().contains("runtime"));
         let mut g = f.clone();
@@ -682,11 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn credential_names_and_keys() {
-        assert!(valid_credential_name("TOKEN") && valid_credential_name("API_KEY_2"));
-        for bad in ["", "token", "1TOKEN", "TO-KEN", &"A".repeat(65)] {
-            assert!(!valid_credential_name(bad), "{bad}");
-        }
+    fn credential_keys() {
         assert_eq!(credential_key("testcred", "TOKEN"), "TESTCRED__TOKEN");
     }
 
@@ -742,12 +707,12 @@ mod tests {
             };
             assert_eq!(g.validate().is_ok(), ok, "approval_wait_secs {w}");
         }
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.approval_outcome_hold_secs, 86_400);
-        assert_eq!(old.approval_wait_secs, 60);
+        let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(partial.approval_outcome_hold_secs, 86_400);
+        assert_eq!(partial.approval_wait_secs, 60);
         assert_eq!(
-            old.approval_ttl_secs, 900,
-            "older gateway.toml files still load"
+            partial.approval_ttl_secs, 900,
+            "a file that sets only some keys gets the defaults"
         );
     }
 
@@ -759,11 +724,11 @@ mod tests {
         assert_eq!(d.run_secs, 300);
         assert_eq!(s.time_zone, None, "unset means UTC, and the doctor warns");
         assert!(s.validate().is_ok());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(
-            old.schedules,
+            partial.schedules,
             ScheduleSettings::default(),
-            "older files load"
+            "unset keys get the defaults"
         );
         let zoned = GatewaySettings {
             time_zone: Some("Europe/Oslo".into()),
@@ -1090,8 +1055,6 @@ pub struct SearchSettings {
     pub passage_overlap: usize,
     /// The most passages of one item; a longer body is cut.
     pub max_passages: usize,
-    /// How often expired items are pruned.
-    pub sweep_secs: u64,
 }
 
 /// The most results one search returns.
@@ -1111,7 +1074,6 @@ impl Default for SearchSettings {
             passage_chars: 1200,
             passage_overlap: 150,
             max_passages: 2000,
-            sweep_secs: 3600,
         }
     }
 }
@@ -1156,9 +1118,6 @@ impl SearchSettings {
         }
         if !(1..=10_000).contains(&self.max_passages) {
             bail!("gateway.search.max_passages must be 1-10000");
-        }
-        if !(60..=86_400).contains(&self.sweep_secs) {
-            bail!("gateway.search.sweep_secs must be 60-86400");
         }
         Ok(())
     }
@@ -1414,7 +1373,7 @@ mod identity_tests {
         f.agents[0].clone()
     }
 
-    const OLD_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"mail\"]\nowner = \"ana\"\n";
+    const AN_AGENT: &str = "[[agent]]\nname = \"ana-main\"\ntoken_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\nfeatures = [\"memory\"]\nowner = \"ana\"\n";
 
     #[test]
     fn identity_and_profile_settings_default_and_validate() {
@@ -1428,11 +1387,11 @@ mod identity_tests {
             (500, 32)
         );
         assert!(s.validate().is_ok());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
         assert_eq!(
-            old.identity,
+            partial.identity,
             IdentitySettings::default(),
-            "older files load"
+            "unset keys get the defaults"
         );
         let with = |f: fn(&mut GatewaySettings)| {
             let mut g = GatewaySettings::default();
@@ -1453,7 +1412,7 @@ mod identity_tests {
     #[test]
     fn an_agent_from_before_the_split_loads_and_shows_as_sesh() {
         // FR-035, FR-002.
-        let a = agent(OLD_AGENT);
+        let a = agent(AN_AGENT);
         assert_eq!((a.display_name.clone(), a.persona.clone()), (None, None));
         assert_eq!(a.shown(), "sesh");
         assert!(a.validate_identity(&IdentitySettings::default()).is_ok());
@@ -1468,7 +1427,7 @@ mod identity_tests {
         let limits = IdentitySettings::default();
         let named = |n: &str| Agent {
             display_name: Some(n.into()),
-            ..agent(OLD_AGENT)
+            ..agent(AN_AGENT)
         };
         assert_eq!(named("max").shown(), "max");
         assert_eq!(named("Sesh").shown(), "Sesh", "stored as written");
@@ -1504,7 +1463,7 @@ mod identity_tests {
         let limits = IdentitySettings::default();
         let with = |p: &str| Agent {
             persona: Some(p.into()),
-            ..agent(OLD_AGENT)
+            ..agent(AN_AGENT)
         };
         assert!(
             with("Dry humour.\nShort answers.")
@@ -1605,16 +1564,16 @@ mod identity_tests {
             s.channel.concurrency = bad;
             assert!(s.validate().is_err(), "{bad}");
         }
-        // An older gateway.toml has no [channel]: the defaults apply.
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.channel, ChannelSettings::default());
+        // A gateway.toml with no [channel]: the defaults apply.
+        let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(partial.channel, ChannelSettings::default());
         // specs/029: the limits `sesh up` writes are read back.
-        assert!(old.channel.context.is_empty());
+        assert!(partial.channel.context.is_empty());
         let set: GatewaySettings =
             toml::from_str("[channel.context]\nsesh-embed = 512\nagent-main = 32768").unwrap();
         assert_eq!(set.channel.context["sesh-embed"], 512);
         assert!(toml::to_string(&set).unwrap().contains("sesh-embed = 512"));
-        assert!(!toml::to_string(&old).unwrap().contains("context"));
+        assert!(!toml::to_string(&partial).unwrap().contains("context"));
         assert!(CONTEXT_TOKENS.contains(&512) && !CONTEXT_TOKENS.contains(&100));
     }
 
@@ -1627,8 +1586,8 @@ mod identity_tests {
         assert_eq!(d.dimensions, None);
         assert!(d.query_prefix.is_empty() && d.passage_prefix.is_empty());
         assert!(d.validate().is_ok());
-        let old: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
-        assert_eq!(old.search, d);
+        let partial: GatewaySettings = toml::from_str("deadline_secs = 30").unwrap();
+        assert_eq!(partial.search, d);
         let set: GatewaySettings = toml::from_str(
             "[search]\ndimensions = 384\nquery_prefix = \"query: \"\npassage_prefix = \"passage: \"",
         )
@@ -1637,7 +1596,7 @@ mod identity_tests {
         assert_eq!(d.embed_tag(), None);
         assert_eq!(set.search.embed_tag().as_deref(), Some("/384"));
         assert!(set.validate().is_ok());
-        let bad: [fn(&mut SearchSettings); 9] = [
+        let bad: [fn(&mut SearchSettings); 8] = [
             |s| s.results = 0,
             |s| s.results = 21,
             |s| s.candidates = 3,
@@ -1646,7 +1605,6 @@ mod identity_tests {
             |s| s.query_prefix = "a\nb".into(),
             |s| s.rerank_ms = 50,
             |s| s.passage_overlap = 700,
-            |s| s.sweep_secs = 5,
         ];
         for (i, f) in bad.iter().enumerate() {
             let mut s = GatewaySettings::default();

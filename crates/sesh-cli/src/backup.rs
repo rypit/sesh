@@ -483,11 +483,11 @@ pub fn restore_data(dir: &Path, compose: &dyn Compose, c: &Checked) -> Result<()
         )?;
     }
     let secrets = Secrets::load(dir)?;
-    let migration = crate::up::migration_for(&secrets)?;
+    let databases = crate::up::databases_for(&secrets)?;
     compose.up(&["postgres"])?;
     let result = (|| -> Result<()> {
         // The roles, with their passwords from secrets.env, and the databases.
-        compose.exec_sql("sesh", &migration)?;
+        compose.exec_sql("sesh", &databases)?;
         for db in &c.manifest.databases {
             // An empty database, restored by the superuser (R5): extensions
             // and every object come back whatever the dump holds.
@@ -520,7 +520,7 @@ pub fn restore_data(dir: &Path, compose: &dyn Compose, c: &Checked) -> Result<()
             )?;
         }
         // The hand-over gives each service its objects; grants come back.
-        compose.exec_sql("sesh", &migration)?;
+        compose.exec_sql("sesh", &databases)?;
         Ok(())
     })();
     let _ = compose.stop(&["postgres"]);

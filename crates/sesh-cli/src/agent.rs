@@ -31,47 +31,28 @@ pub fn load(dir: &Path) -> Result<AgentsFile> {
     AgentsFile::load(&gateway_dir(dir))
 }
 
-/// specs/019 FR-014: an agent recorded with any runtime but the current
-/// one moves to it. Returns the agents moved; `agents.toml` is saved only
-/// when one did. The previous runtime is never named: any other value is
-/// an older runtime.
-pub fn move_to_current_runtime(dir: &Path) -> Result<Vec<String>> {
-    let mut agents = load(dir)?;
-    let mut moved = vec![];
-    for a in &mut agents.agents {
-        if a.runtime
-            .as_deref()
-            .is_some_and(|r| r != crate::runtime::NAME)
-        {
-            a.runtime = Some(crate::runtime::NAME.into());
-            moved.push(a.name.clone());
-        }
-    }
-    if !moved.is_empty() {
-        agents.save(&gateway_dir(dir))?;
-    }
-    Ok(moved)
-}
-
-/// An older runtime's data volume for `agent`, among the project's
-/// volumes: `<x>-<agent>-data` where `<x>` isn't the current runtime's
-/// service prefix (specs/019 research.md R10).
-pub fn old_runtime_volumes(agent: &str, volumes: &[String]) -> Vec<String> {
-    let current = format!("{}-data", crate::runtime::service(agent));
-    let suffix = format!("-{agent}-data");
-    volumes
+/// Agents recorded with a runtime sesh doesn't run, each with the fix;
+/// `sesh up` stops on any (ADR 0043 d30: no older `agents.toml` is read
+/// as another).
+pub fn unknown_runtimes(dir: &Path) -> Result<Vec<String>> {
+    Ok(load(dir)?
+        .agents
         .iter()
-        .filter(|v| v.ends_with(&suffix) && **v != current)
-        .filter(|v| {
-            let prefix = &v[..v.len() - suffix.len()];
-            !prefix.is_empty() && !prefix.contains('-') && prefix != "browser"
+        .filter(|a| a.runtime.as_deref().is_some_and(|r| r != crate::runtime::NAME))
+        .map(|a| {
+            format!(
+                "agent {} has runtime {:?}, which sesh doesn't run (only {}): `sesh agent remove {}`, then add it again",
+                a.name,
+                a.runtime.as_deref().unwrap_or_default(),
+                crate::runtime::NAME,
+                a.name
+            )
         })
-        .cloned()
-        .collect()
+        .collect())
 }
 
-/// Why `owner` can't own an agent, listing the users (specs/016: every
-/// agent is one user's; there is no Household).
+/// Why `owner` can't own an agent, listing the users (every agent is one
+/// user's).
 fn not_a_user(owner: &str, users: &sesh_core::UsersFile) -> String {
     let names: Vec<&str> = users.users.iter().map(|u| u.name.as_str()).collect();
     let known = if names.is_empty() {
@@ -90,8 +71,8 @@ fn not_a_user(owner: &str, users: &sesh_core::UsersFile) -> String {
     }
 }
 
-/// Agents whose owner isn't a user (from before specs/016, or whose user
-/// was removed by hand), each with the fix; `sesh up` stops on any.
+/// Agents whose owner isn't a user (one removed by hand), each with the
+/// fix; `sesh up` stops on any.
 pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
     let users = sesh_core::UsersFile::load(&gateway_dir(dir))?;
     Ok(load(dir)?
@@ -99,16 +80,9 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .filter(|a| !users.knows(&a.owner))
         .map(|a| {
-            let had = match a.owner.as_str() {
-                "" => "no owner (sesh no longer has a Household)".to_string(),
-                "household" => {
-                    "the Household as its owner, which sesh no longer has".to_string()
-                }
-                o => format!("owner {o:?}, which isn't a user"),
-            };
             format!(
-                "agent {} has {had}: `sesh agent remove {}`, then add it again with `--owner <user>`",
-                a.name, a.name
+                "agent {} has owner {:?}, which isn't a user: `sesh agent remove {}`, then add it again with `--owner <user>`",
+                a.name, a.owner, a.name
             )
         })
         .collect())
@@ -497,50 +471,32 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_on_an_older_runtime_moves_to_the_current_one() {
-        // specs/019 FR-014.
-        let dir = tempdir("move");
-        add(
-            &dir,
-            "old",
-            &["web".into()],
-            "ana",
-            Some(crate::runtime::NAME),
-        )
-        .unwrap();
-        add(&dir, "plain", &["web".into()], "ana", None).unwrap();
-        add(
-            &dir,
-            "cur",
-            &["web".into()],
-            "ana",
-            Some(crate::runtime::NAME),
-        )
-        .unwrap();
+    fn an_agent_on_a_runtime_sesh_doesnt_run_is_reported_with_the_fix() {
+        // ADR 0043 d30: nothing moves an agent from another runtime.
+        let dir = tempdir("runtime");
+        for (name, rt) in [
+            ("old", Some(crate::runtime::NAME)),
+            ("plain", None),
+            ("cur", Some(crate::runtime::NAME)),
+        ] {
+            add(&dir, name, &["web".into()], "ana", rt).unwrap();
+        }
+        assert!(unknown_runtimes(&dir).unwrap().is_empty());
         let mut f = load(&dir).unwrap();
         f.agents[0].runtime = Some("an-older-runtime".into());
         f.save(&gateway_dir(&dir)).unwrap();
-        assert_eq!(move_to_current_runtime(&dir).unwrap(), vec!["old"]);
-        let f = load(&dir).unwrap();
-        assert_eq!(f.agents[0].runtime.as_deref(), Some(crate::runtime::NAME));
-        assert_eq!(f.agents[1].runtime, None, "no runtime stays none");
-        assert!(move_to_current_runtime(&dir).unwrap().is_empty(), "once");
-    }
-
-    #[test]
-    fn an_older_runtimes_volume_is_found_by_its_shape_only() {
-        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let vols = v(&[
-            "older-bob-data",
-            "runtime-bob-data",
-            "browser-bob-profile",
-            "paperless-data",
-            "runtime-x-bob-data",
-            "older-bobby-data",
-            "-bob-data",
-        ]);
-        assert_eq!(old_runtime_volumes("bob", &vols), v(&["older-bob-data"]));
-        assert!(old_runtime_volumes("ann", &vols).is_empty());
+        let r = unknown_runtimes(&dir).unwrap();
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(
+            r[0].contains("agent old has runtime \"an-older-runtime\"")
+                && r[0].contains("sesh agent remove old"),
+            "{r:?}"
+        );
+        assert_eq!(
+            load(&dir).unwrap().agents[0].runtime.as_deref(),
+            Some("an-older-runtime"),
+            "nothing is rewritten"
+        );
     }
 
     #[test]
@@ -577,7 +533,7 @@ mod tests {
     #[test]
     fn every_agent_is_a_users_and_may_have_a_runtime() {
         // specs/016: the relay checks the owner, so personal runtimes are
-        // fine; there is no Household to own an agent.
+        // fine; only a user owns an agent.
         let dir = tempdir("personal-rt");
         let msg = add(&dir, "anabot", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         assert!(msg.contains("sesh user link ana --email"), "{msg}");
@@ -591,17 +547,15 @@ mod tests {
         }
         assert!(ownerless(&dir).unwrap().is_empty());
         let mut f = load(&dir).unwrap();
-        f.agents[0].owner = "household".into();
-        f.agents.push(Agent {
-            owner: String::new(),
-            name: "old".into(),
-            ..f.agents[0].clone()
-        });
+        f.agents[0].owner = "gone".into();
         f.save(&gateway_dir(&dir)).unwrap();
         let o = ownerless(&dir).unwrap();
-        assert_eq!(o.len(), 2, "{o:?}");
-        assert!(o[0].contains("anabot") && o[0].contains("sesh agent remove anabot"));
-        assert!(o[1].contains("has no owner"));
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert!(
+            o[0].contains("anabot")
+                && o[0].contains("owner \"gone\", which isn't a user")
+                && o[0].contains("sesh agent remove anabot")
+        );
     }
 
     #[test]

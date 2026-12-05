@@ -1434,7 +1434,11 @@ impl Stack {
             "   rotating {} of {} ({})",
             chosen.len(),
             names.len(),
-            if all_rotations() { "all" } else { "one per way of applying; SESH_STACK_ROTATIONS=all for every one" }
+            if all_rotations() {
+                "all"
+            } else {
+                "one per way of applying; SESH_STACK_ROTATIONS=all for every one"
+            }
         );
         for name in chosen {
             self.rotate(env, name);

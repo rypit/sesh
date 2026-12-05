@@ -513,7 +513,7 @@ agent-main = "qwen3"
 
     #[test]
     fn a_real_install_is_complete_only_with_three_models_a_size_and_their_limits() {
-        // specs/029 FR-002: an install from before names only a chat model.
+        // specs/029 FR-002: a configuration naming only a chat model is incomplete.
         let c = Config::parse(GOOD).unwrap();
         let m = c.missing_inference();
         let what: Vec<&str> = m.iter().map(|x| x.what).collect();

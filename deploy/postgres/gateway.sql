@@ -1,14 +1,14 @@
--- Idempotent migration (specs/002-gateway-core, 006, 007, 037). Run by `sesh up`
+-- The logins and databases, idempotent. Run by `sesh up` and `sesh restore`
 -- as the superuser through psql on stdin, before any service starts, after
 -- `\set gateway_pw '...'` and one `\set <role>_pw '...'` line per service
--- role; never logged. `sesh up` then appends, for each service database,
--- `\c <database>` and deploy/postgres/owners.sql, which hands everything in
--- it to the database's owner.
+-- role; never logged. Then, for each service database, `\c <database>` and
+-- deploy/postgres/owners.sql, which gives everything in it to the
+-- database's owner (what `sesh restore` put back as the superuser).
 \set ON_ERROR_STOP on
 
 -- A login per adopted service, named after it and its database, that owns
 -- only that database: never the superuser (specs/007 research.md R1,
--- ADR 0010). Miniflux's came first (specs/006 research.md R2).
+-- ADR 0010).
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openwebui') THEN
     CREATE ROLE openwebui LOGIN;
@@ -36,23 +36,12 @@ ALTER ROLE miniflux LOGIN PASSWORD :'miniflux_pw' NOSUPERUSER NOCREATEDB NOCREAT
 -- gateway's schema, which `sesh up` takes from the gateway image
 -- (`sesh-gateway schema`, ADR 0043 d25) and applies after this file.
 SELECT 'CREATE DATABASE gateway' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'gateway') \gexec
--- Each service's database. Open WebUI's and LiteLLM's are also made by
--- init.sql on first boot, as the superuser; they are handed over below.
+-- Each service's database, owned by its login.
 SELECT 'CREATE DATABASE openwebui OWNER openwebui' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'openwebui') \gexec
 SELECT 'CREATE DATABASE litellm OWNER litellm' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'litellm') \gexec
--- Infisical (specs/004 research.md R5).
 SELECT 'CREATE DATABASE infisical OWNER infisical' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'infisical') \gexec
--- Paperless-ngx (specs/005 research.md R6).
 SELECT 'CREATE DATABASE paperless OWNER paperless' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'paperless') \gexec
--- Miniflux (specs/006 research.md R1).
 SELECT 'CREATE DATABASE miniflux OWNER miniflux' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'miniflux') \gexec
-
--- Databases an earlier version created as the superuser change hands.
-ALTER DATABASE openwebui OWNER TO openwebui;
-ALTER DATABASE litellm OWNER TO litellm;
-ALTER DATABASE infisical OWNER TO infisical;
-ALTER DATABASE paperless OWNER TO paperless;
-ALTER DATABASE miniflux OWNER TO miniflux;
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sesh_gateway') THEN

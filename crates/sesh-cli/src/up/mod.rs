@@ -1,15 +1,15 @@
 //! `sesh up` and `sesh down` (contracts/cli.md of features 001 and 002).
 //!
-//! Order: missing passwords → postgres → the migration (the service
-//! logins, their databases, the audit log, then each service database
-//! handed to its login: specs/007) → each service's Redis, the alias
+//! Order: missing passwords → postgres → the logins and databases (each
+//! service's login and database, then the gateway's schema from its
+//! image: specs/007, ADR 0043 d25) → each service's Redis, the alias
 //! router, search, the gateway and one executor per agent → the
 //! restricted router key for Open WebUI → Open WebUI. Open WebUI never
 //! receives the router's master key; executors receive no secrets at all.
 
 use crate::agent;
 use crate::config::Config;
-use crate::host::compose::{Compose, NetworkRemoval};
+use crate::host::compose::Compose;
 use crate::host::http::Http;
 use crate::init::is_stub;
 use crate::render;
@@ -156,9 +156,10 @@ fn newest_backup(dir: &Path) -> String {
         .unwrap_or_else(|| "your newest backup".into())
 }
 
-/// The migration with this install's passwords (on stdin as psql
+/// The logins and databases (`gateway.sql`, then `owners.sql` in each
+/// service database) with this install's passwords (on stdin as psql
 /// variables, never on a command line); `sesh up` and `sesh restore` run it.
-pub fn migration_for(secrets: &Secrets) -> Result<String> {
+pub fn databases_for(secrets: &Secrets) -> Result<String> {
     let gateway_pw = secrets
         .get("GATEWAY_DB_PASSWORD")
         .context("GATEWAY_DB_PASSWORD missing; run `sesh init`")?;
@@ -171,10 +172,10 @@ pub fn migration_for(secrets: &Secrets) -> Result<String> {
                 .with_context(|| format!("{key} missing; run `sesh init`"))
         })
         .collect::<Result<Vec<_>>>()?;
-    migration_sql(gateway_pw, &service_pws)
+    databases_sql(gateway_pw, &service_pws)
 }
 
-pub fn migration_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<String> {
+pub fn databases_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<String> {
     let mut out = String::new();
     for (name, pw) in std::iter::once(("gateway", gateway_pw)).chain(services.iter().copied()) {
         // A value that could end the psql literal or line is refused, so
@@ -299,8 +300,6 @@ struct Up<'a> {
     config: Config,
     secrets: Secrets,
     agents: AgentsFile,
-    /// Agents moved from an older runtime this run (specs/019 FR-014).
-    moved: Vec<String>,
     report: Vec<String>,
 }
 
@@ -329,8 +328,8 @@ impl<'a> Up<'a> {
         let has_data = secrets.get(secrets::INFISICAL_ORG_ID).is_some()
             || compose.volume_exists(POSTGRES_VOLUME)?;
         report.extend(secrets::guard(dir, &mut secrets, has_data)?);
-        // An install from before a feature lacks that feature's passwords
-        // (specs/007 FR-007): make them, so upgrading is `sesh up` alone.
+        // A generated key missing from secrets.env (`sesh init` writes them
+        // all; one removed by hand) is made again.
         let made = secrets.fill_missing()?;
         if !made.is_empty() || !report.is_empty() {
             secrets.save(dir)?;
@@ -341,13 +340,14 @@ impl<'a> Up<'a> {
                 &config.gateway.audit.operator_topic,
             ));
         }
-        // specs/016 FR-008: every agent is a user's. An agent from before
-        // (a Household agent) stops `sesh up` before anything changes.
-        let ownerless = agent::ownerless(dir)?;
-        if !ownerless.is_empty() {
-            bail!("{}", ownerless.join("\n"));
+        // Every agent is a user's (specs/016 FR-008) and runs on sesh's
+        // runtime or none: anything else stops `sesh up` before anything
+        // changes.
+        let mut wrong = agent::ownerless(dir)?;
+        wrong.extend(agent::unknown_runtimes(dir)?);
+        if !wrong.is_empty() {
+            bail!("{}", wrong.join("\n"));
         }
-        let moved = agent::move_to_current_runtime(dir)?;
         let agents = agent::load(dir)?;
         Ok(Up {
             dir,
@@ -356,7 +356,6 @@ impl<'a> Up<'a> {
             config,
             secrets,
             agents,
-            moved,
             report,
         })
     }
@@ -428,7 +427,7 @@ impl<'a> Up<'a> {
         })
     }
 
-    /// Postgres, the migration and its login rules, before any service
+    /// Postgres, the logins and databases and the login rules, before any service
     /// that uses it starts.
     fn databases(&mut self) -> Result<()> {
         let compose = self.compose;
@@ -453,7 +452,7 @@ impl<'a> Up<'a> {
     /// refuses a database holding a step the image doesn't know (data
     /// newer than this sesh) or one from before this schema, naming the
     /// newest backup; backs up first when an existing database has steps
-    /// due; then the migration (the logins and databases), each due step
+    /// due; then the logins and databases, each due step
     /// once, in order, recorded with it, and every part's rights.
     fn schema(&mut self) -> Result<()> {
         let compose = self.compose;
@@ -494,7 +493,7 @@ impl<'a> Up<'a> {
                 w.path.strip_prefix(self.dir).unwrap_or(&w.path).display()
             ));
         }
-        compose.exec_sql("sesh", &migration_for(&self.secrets)?)?;
+        compose.exec_sql("sesh", &databases_for(&self.secrets)?)?;
         for st in &due {
             compose.exec_sql("gateway", &step_sql(st)?)?;
         }
@@ -841,44 +840,6 @@ impl<'a> Up<'a> {
                 ));
             }
         }
-        self.remove_old_runtimes()?;
-        Ok(())
-    }
-
-    /// specs/019 FR-014: once the moved agents run on the current runtime
-    /// (Compose removed the old containers as orphans), their old data
-    /// volumes go, after a backup that still holds them.
-    fn remove_old_runtimes(&mut self) -> Result<()> {
-        if self.moved.is_empty() {
-            return Ok(());
-        }
-        let volumes = self.compose.project_volumes()?;
-        let old: Vec<(String, Vec<String>)> = self
-            .moved
-            .iter()
-            .map(|a| (a.clone(), agent::old_runtime_volumes(a, &volumes)))
-            .collect();
-        if old.iter().any(|(_, v)| !v.is_empty()) {
-            let w =
-                crate::backup::backup_unlocked(self.dir, self.compose, crate::backup::PRE_UPGRADE)?;
-            self.report.push(format!(
-                "backed up to {} before removing the old runtimes' data",
-                w.path.strip_prefix(self.dir).unwrap_or(&w.path).display()
-            ));
-        }
-        for (a, vols) in old {
-            for v in &vols {
-                self.compose.remove_project_volume(v)?;
-            }
-            self.report.push(match vols.as_slice() {
-                [] => format!("agent {a} moved to the {} runtime", crate::runtime::NAME),
-                _ => format!(
-                    "agent {a} moved to the {} runtime (its old runtime's data volume {} was removed after the backup)",
-                    crate::runtime::NAME,
-                    vols.join(", ")
-                ),
-            });
-        }
         Ok(())
     }
 
@@ -1016,18 +977,6 @@ impl<'a> Up<'a> {
                 compose.remove_network_if_unused(&n)?;
             }
         }
-        // The pre-008 shared network: Compose doesn't remove a network it no
-        // longer declares (specs/008 research.md R4).
-        match compose.remove_network_if_unused("default")? {
-            NetworkRemoval::Removed => self
-                .report
-                .push("removed the old shared network sesh_default (specs/008)".into()),
-            NetworkRemoval::InUse(users) => self.report.push(format!(
-                "warning: sesh_default is still used by {}; `sesh doctor` will fail until they're recreated",
-                users.join(", ")
-            )),
-            NetworkRemoval::Absent => {}
-        }
         self.report.push(format!(
             "stack is up: Open WebUI on http://127.0.0.1:{}, router on {}, gateway on http://127.0.0.1:7000/mcp ({} agents)",
             self.config.ports.webui,
@@ -1133,7 +1082,7 @@ mod tests {
 
     #[test]
     fn an_install_without_its_inference_configuration_doesnt_start() {
-        // specs/029 US2: an install from before names only a chat model.
+        // specs/029 US2: a configuration naming only a chat model.
         let dir = ready("incomplete");
         let mut c = Config::load(&dir).unwrap();
         c.inference.base_url = "http://srv:8080/v1".into();
@@ -1332,13 +1281,13 @@ mod tests {
     }
 
     #[test]
-    fn the_migration_gives_every_service_its_own_role_and_passes_passwords_as_variables() {
+    fn the_databases_give_every_service_its_own_role_and_passes_passwords_as_variables() {
         let pws = passwords();
         let refs: Vec<(&str, &str)> = pws.iter().map(|(r, p)| (*r, p.as_str())).collect();
-        let sql = migration_sql("gw-pw-1", &refs).unwrap();
+        let sql = databases_sql("gw-pw-1", &refs).unwrap();
         let (head, rest) = sql
             .split_once(GATEWAY_SQL)
-            .expect("the migration follows the variables");
+            .expect("the SQL follows the variables");
         assert!(head.contains("\\set gateway_pw 'gw-pw-1'\n"), "{head}");
         assert_eq!(sql.matches("gw-pw-1").count(), 1);
         for (role, pw) in &refs {
@@ -1353,7 +1302,7 @@ mod tests {
             );
             assert!(
                 rest.contains(&format!("\\c {role}\n{OWNERS_SQL}")),
-                "specs/007 R2: the hand-over runs in {role}'s database"
+                "specs/007 R2: the ownership pass runs in {role}'s database"
             );
         }
         let m = GATEWAY_SQL;
@@ -1366,14 +1315,16 @@ mod tests {
                 format!(
                     "SELECT 'CREATE DATABASE {role} OWNER {role}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{role}') \\gexec"
                 ),
-                format!("ALTER DATABASE {role} OWNER TO {role};"),
                 format!("REVOKE CONNECT ON DATABASE {role} FROM PUBLIC;"),
                 format!("GRANT CONNECT ON DATABASE {role} TO {role};"),
             ] {
                 assert!(m.contains(&needle), "specs/007 R1: {needle}");
             }
         }
-        // The roles exist before their databases are created or handed over.
+        // Built as if fresh (ADR 0043 d30): each database is made with its
+        // owner, and nothing hands over an earlier version's.
+        assert!(!m.contains("ALTER DATABASE"), "no hand-over of a database");
+        // The roles exist before their databases are created.
         assert!(
             m.find("CREATE ROLE openwebui").unwrap() < m.find("CREATE DATABASE openwebui").unwrap()
         );
@@ -1430,10 +1381,10 @@ mod tests {
     fn unsafe_passwords_are_refused() {
         for bad in ["a'b", "a\\b", "a\nb", ""] {
             assert!(
-                migration_sql("ok", &[("openwebui", bad)]).is_err(),
+                databases_sql("ok", &[("openwebui", bad)]).is_err(),
                 "{bad:?}"
             );
-            assert!(migration_sql(bad, &[]).is_err(), "{bad:?}");
+            assert!(databases_sql(bad, &[]).is_err(), "{bad:?}");
         }
     }
 
@@ -1918,26 +1869,22 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_install_gets_its_salt_key_from_the_master_key() {
-        // specs/014 research.md R3: an install from before 014 has data,
-        // no salt key and no key record.
+    fn a_lost_salt_key_stops_up_and_nothing_derives_it() {
+        // specs/014 FR-007; ADR 0043 d30: nothing fills a lost key from
+        // another one.
         let dir = ready("salt");
         let mut s = Secrets::load(&dir).unwrap();
         s.remove("LITELLM_SALT_KEY");
         s.save(&dir).unwrap();
-        std::fs::remove_file(dir.join(secrets::META_FILE)).unwrap();
         let compose = fake();
         compose.volumes.borrow_mut().push(POSTGRES_VOLUME.into());
-        let report = run(&dir, &compose, &router()).unwrap();
-        let s = Secrets::load(&dir).unwrap();
-        assert_eq!(s.get("LITELLM_SALT_KEY"), s.get("LITELLM_MASTER_KEY"));
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(e.contains("LITELLM_SALT_KEY"), "{e}");
         assert!(
-            report.iter().any(|l| l.starts_with("set LITELLM_SALT_KEY")),
-            "{report:?}"
-        );
-        assert!(
-            dir.join(secrets::META_FILE).exists(),
-            "the record is started"
+            Secrets::load(&dir)
+                .unwrap()
+                .get("LITELLM_SALT_KEY")
+                .is_none()
         );
     }
 
@@ -1979,45 +1926,6 @@ mod tests {
         let report = run(&dir, &again, &router()).unwrap();
         assert!(!again.calls.borrow().iter().any(|c| c == "reload postgres"));
         assert!(!report.iter().any(|l| l.contains("database login rules")));
-    }
-
-    #[test]
-    fn up_removes_the_old_shared_network_once_unused() {
-        let dir = ready("old-net");
-        let compose = fake();
-        compose
-            .networks
-            .borrow_mut()
-            .insert("default".into(), vec![]);
-        let report = run(&dir, &compose, &router()).unwrap();
-        assert!(
-            compose
-                .calls
-                .borrow()
-                .iter()
-                .any(|c| c == "rm network default")
-        );
-        assert!(
-            report
-                .iter()
-                .any(|l| l.contains("removed the old shared network sesh_default")),
-            "{report:?}"
-        );
-        // Still in use: a warning naming the containers, not a failure.
-        let busy = fake();
-        busy.networks
-            .borrow_mut()
-            .insert("default".into(), vec!["sesh-ntfy-1".into()]);
-        let report = run(&dir, &busy, &router()).unwrap();
-        assert!(
-            report
-                .iter()
-                .any(|l| l.contains("sesh_default is still used by sesh-ntfy-1")),
-            "{report:?}"
-        );
-        // Absent: nothing said.
-        let report = run(&dir, &fake(), &router()).unwrap();
-        assert!(!report.iter().any(|l| l.contains("sesh_default")));
     }
 
     #[test]
@@ -2074,7 +1982,7 @@ mod tests {
         // specs/035 FR-011, FR-012, FR-014.
         let dir = ready("theme");
         let path = dir.join(sesh_core::THEME_FILE);
-        // An install from before specs/035 gets the default from `sesh up`
+        // A data directory without one gets the default from `sesh up`
         // (Compose would otherwise mount a directory in its place)...
         std::fs::remove_file(&path).unwrap();
         let config = Config::load(&dir).unwrap();
@@ -2136,7 +2044,7 @@ mod tests {
         let dir = ready("schema");
         let calls = |c: &FakeCompose| c.calls.borrow().clone();
         let steps = |c: &FakeCompose| calls(c).iter().filter(|x| *x == "sql gateway").count();
-        // Fresh: the migration, then the core's step and memory's two, each
+        // Fresh: the logins and databases, then the core's step and memory's two, each
         // recorded, then the rights; no backup.
         let c = schema_fake(None);
         let out = run(&dir, &c, &router()).unwrap();
@@ -2177,7 +2085,7 @@ mod tests {
 
     #[test]
     fn data_newer_than_the_gateway_image_or_from_before_it_is_refused_before_anything_starts() {
-        // L-OPS-017: refused before the migration, naming the backup.
+        // L-OPS-017: refused before the logins and databases, naming the backup.
         let dir = ready("newer");
         for held in [
             "steps core/1 core/2 memory/1",
@@ -2202,7 +2110,7 @@ mod tests {
             assert_eq!(
                 calls.iter().filter(|x| *x == "sql sesh").count(),
                 1,
-                "only the read: no migration"
+                "only the read: no logins or databases"
             );
             assert!(
                 !calls.iter().any(|x| x.starts_with("start")),
@@ -2250,7 +2158,7 @@ mod tests {
     }
 
     #[test]
-    fn first_up_migrates_then_starts_services_and_webui_last() {
+    fn first_up_makes_the_databases_then_starts_services_and_webui_last() {
         let dir = ready("first");
         crate::agent::add(&dir, "alice", &["web".into()], "ana", None).unwrap();
         let compose = fake();
@@ -2260,7 +2168,7 @@ mod tests {
             vec![
                 "up postgres",
                 // ADR 0043 d25: the image's schema, the stored one (none
-                // yet), the migration, each of the schema's steps (the
+                // yet), the logins and databases, each of the schema's steps (the
                 // fake's three), the rights, the index's vector column at
                 // the embedding model's size (specs/027).
                 "image_output sesh-gateway:dev schema",
@@ -2304,61 +2212,21 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_on_an_older_runtime_moves_and_its_old_volume_goes_after_a_backup() {
-        // specs/019 FR-014 and contracts/cli.md.
-        let dir = ready("move-runtime");
+    fn an_agent_on_a_runtime_sesh_doesnt_run_stops_up_before_anything_changes() {
+        // ADR 0043 d30: nothing moves an agent from another runtime.
+        let dir = ready("other-runtime");
         crate::agent::add(&dir, "house", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         let mut f = crate::agent::load(&dir).unwrap();
         f.agents[0].runtime = Some("older".into());
         f.save(&crate::agent::gateway_dir(&dir)).unwrap();
         let compose = fake();
-        compose.volumes.borrow_mut().extend([
-            "older-house-data".to_string(),
-            "open-webui-data".to_string(),
-        ]);
-        let http = router();
-        let report = run(&dir, &compose, &http).unwrap();
-        let calls = compose.calls.borrow().clone();
-        let at = |c: &str| {
-            calls
-                .iter()
-                .position(|x| x.starts_with(c))
-                .unwrap_or_else(|| panic!("{c}: {calls:?}"))
-        };
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(e.contains("agent house has runtime \"older\""), "{e}");
         assert!(
-            at("up runtime-house") < at("remove_project_volume older-house-data"),
-            "{calls:?}"
+            compose.calls.borrow().iter().all(|c| !c.starts_with("up ")),
+            "{:?}",
+            compose.calls.borrow()
         );
-        assert!(
-            calls
-                .iter()
-                .any(|c| c.contains("volume_to_file older-house-data")),
-            "the backup holds the old volume: {calls:?}"
-        );
-        assert!(
-            at("volume_to_file older-house-data") < at("remove_project_volume older-house-data")
-        );
-        assert!(
-            !calls
-                .iter()
-                .any(|c| c == "remove_project_volume open-webui-data"),
-            "{calls:?}"
-        );
-        assert!(
-            report.iter().any(|l| l
-                == "agent house moved to the agents-sdk runtime (its old runtime's data volume older-house-data was removed after the backup)"),
-            "{report:?}"
-        );
-        assert_eq!(
-            crate::agent::load(&dir).unwrap().agents[0]
-                .runtime
-                .as_deref(),
-            Some("agents-sdk")
-        );
-        // The next `sesh up` has nothing to move.
-        let compose = fake();
-        let report = run(&dir, &compose, &router()).unwrap();
-        assert!(!report.iter().any(|l| l.contains("moved")), "{report:?}");
     }
 
     #[test]

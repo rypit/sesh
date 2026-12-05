@@ -512,15 +512,11 @@ mod tests {
             "{}",
             r.detail
         );
-        // The old shared network, and a login rule wider than its network.
+        // A login rule wider than its network.
         let f = healthy_stack();
-        f.subnets
-            .borrow_mut()
-            .insert("default".into(), vec!["172.18.0.0/16".into()]);
         f.sql_by_query.borrow_mut()[0].1 =
             "local|all|||trust\nhost|litellm|0.0.0.0|0.0.0.0|scram-sha-256\n".into();
         let r = network_check(&c, &f).detail;
-        assert!(r.contains("sesh_default still exists"), "{r}");
         assert!(r.contains("lets litellm in from 0.0.0.0/0"), "{r}");
         assert!(r.contains("no database login rule for paperless"), "{r}");
         assert!(r.contains("don't end by rejecting"), "{r}");

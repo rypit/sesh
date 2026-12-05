@@ -345,7 +345,7 @@ fn retire(
         Apply::InfisicalClientSecret => {
             let admin = crate::infisical::admin_token(ctx.http, s)?;
             let admin = admin.as_str();
-            let identity = crate::infisical::gateway_identity(ctx.http, s)?;
+            let identity = crate::infisical::gateway_identity(s)?;
             let keep = s
                 .get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET_ID)
                 .unwrap_or_default();
@@ -435,7 +435,7 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
             Apply::InfisicalClientSecret => {
                 let admin = crate::infisical::admin_token(ctx.http, &s)?;
                 let admin = admin.as_str();
-                let identity = crate::infisical::gateway_identity(ctx.http, &s)?;
+                let identity = crate::infisical::gateway_identity(&s)?;
                 let (secret, id) = crate::infisical::new_client_secret(ctx.http, admin, &identity)?;
                 (
                     Some(secret),

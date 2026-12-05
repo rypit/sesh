@@ -337,7 +337,10 @@ fn the_short_set_rotates_one_secret_per_way_of_applying() {
         }
         .to_string()
     };
-    assert_eq!(short_set(&["A", "B", "C", "D", "E"], way), vec!["A", "B", "D"]);
+    assert_eq!(
+        short_set(&["A", "B", "C", "D", "E"], way),
+        vec!["A", "B", "D"]
+    );
     assert_eq!(short_set(&[], way), Vec::<&str>::new());
 }
 

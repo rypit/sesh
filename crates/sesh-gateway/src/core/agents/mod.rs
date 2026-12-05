@@ -115,8 +115,6 @@ pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<Connecto
                             description: a.about.text(),
                             input: a.run.input().unwrap_or(Value::Null),
                             requires_approval: asks,
-                            key_fields: vec![],
-                            done_word: None,
                         },
                     )
                 })

@@ -1042,3 +1042,31 @@ of hanging" is bounded by the router's own timeout for the alias
 80 s when the router held a connection to it, 5 s when it didn't. The
 owner decided 2026-12-05 that the bound at the router's 120 s timeout
 stands.
+
+## Built as if fresh (T035)
+
+What existed only for an install made by an earlier sesh is gone (ADR
+0043 d30): Postgres's first-boot `init.sql` and the hand-over of
+databases an earlier version made as the superuser (each database is
+made with its owner); the removal of the pre-008 shared network, in
+`sesh up` and in `sesh doctor`'s `network-layout`; moving an agent from
+an older runtime and removing that runtime's volume; the agents file's
+ownerless agent (an agent without an owner doesn't load); a lost key
+filled from another (`derived_from`); the secret store's lookups of
+identities the setup didn't save; the index's unused `sweep_secs`; and
+`sesh-core`'s unused descriptor fields and kinds.
+
+| Ledger id | Test |
+| --- | --- |
+| L-ISO-001 | `agent.rs::tests::every_agent_is_a_users_and_may_have_a_runtime` (`--owner` required, an unknown or empty owner refused, an agent whose user is gone reported with the fix); `sesh-core` `lib.rs::tests::owners_are_users_only_and_users_validate` (an agent without an owner doesn't load). The leftover Household agent is retired under d30. |
+| L-EGR-004 | `doctor/mod.rs::tests::network_layout_names_each_drift` (a service on a network the layout doesn't give it, a login rule wider than its network, a missing rule, rules that don't end by rejecting). The old `sesh_default` clause is retired under d30; a catch-all network is `strict`'s (L-EGR-003). |
+| L-OPS-036 | Retired under d30: nothing moves an agent from another runtime. `agent.rs::tests::an_agent_on_a_runtime_sesh_doesnt_run_is_reported_with_the_fix` and `up/mod.rs::tests::an_agent_on_a_runtime_sesh_doesnt_run_stops_up_before_anything_changes` check what replaced it. |
+| L-SEC-025 | `secrets.rs::tests::the_guard_refuses_a_lost_key_naming_its_backup`, `the_guard_lets_a_new_install_and_a_new_key_through`, `a_lost_router_key_is_made_again_and_nothing_is_derived`; `up/mod.rs::tests::a_lost_salt_key_stops_up_and_nothing_derives_it`. Its "a derived key is filled" clause is retired under d30. |
+
+Kept, because a fresh install needs them: `owners.sql` (after `sesh
+restore`, which restores each database as the superuser, it gives the
+objects to the service's login); the record of the schema's steps and
+the refusal of data newer than the image or from before the schema
+(L-OPS-017); and the backup `sesh up` takes before applying steps a
+newer sesh adds to an existing install.
+
