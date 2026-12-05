@@ -54,26 +54,6 @@ fn message(reply: &Value) -> &Value {
     m
 }
 
-/// The JSON a tool result carries, after the gateway's header.
-fn result_json(out: &str) -> Value {
-    out.char_indices()
-        .filter(|(_, c)| *c == '{')
-        .find_map(|(i, _)| {
-            serde_json::Deserializer::from_str(&out[i..])
-                .into_iter::<Value>()
-                .next()?
-                .ok()
-        })
-        .map(|v| {
-            if v["result"].is_object() {
-                v["result"].clone()
-            } else {
-                v
-            }
-        })
-        .unwrap_or(Value::Null)
-}
-
 /// The test image's default limit on a chat reply: `-n` on the chat
 /// model's line in `deploy/inference/start.sh`.
 fn chat_reply_limit() -> u32 {
@@ -435,13 +415,7 @@ pub(crate) fn inference_stack() {
     ];
     let remember = |facts: &[(&str, &str, &str, &str)]| {
         for (lang, fact, _, _) in facts {
-            let out = s.execute(
-                SAM,
-                &format!(
-                    "async () => await memory.remember({{ fact: {} }})",
-                    serde_json::to_string(fact).unwrap()
-                ),
-            );
+            let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
             assert!(
                 out.contains("\"added\""),
                 "L-IDX-018 ({lang}): {fact:?} was merged or refused: {out}"
@@ -457,9 +431,10 @@ pub(crate) fn inference_stack() {
         "L-IDX-019",
         "on the real models a question in other words finds its passage by meaning, and an unrelated one finds nothing",
     );
-    let found = result_json(&s.execute(
+    let found = result_json(&s.call(
         SAM,
-        "async () => await library.search({ query: \"when must the automobile be maintained\" })",
+        "library_search",
+        json!({"query": "when must the automobile be maintained"}),
     ));
     let first = found["results"][0]["passage"].as_str().unwrap_or_default();
     assert!(
@@ -467,9 +442,10 @@ pub(crate) fn inference_stack() {
         "L-IDX-019: by meaning: {found}"
     );
     assert_eq!(found["meaning"], true, "L-IDX-019: {found}");
-    let none = result_json(&s.execute(
+    let none = result_json(&s.call(
         SAM,
-        "async () => await library.search({ query: \"quantum chromodynamics lattice gauge\" })",
+        "library_search",
+        json!({"query": "quantum chromodynamics lattice gauge"}),
     ));
     assert_eq!(
         none["results"],
@@ -482,13 +458,7 @@ pub(crate) fn inference_stack() {
     );
     remember(&facts[2..]);
     for (lang, _, q, want) in facts {
-        let out = s.execute(
-            SAM,
-            &format!(
-                "async () => await memory.recall({{ query: {} }})",
-                serde_json::to_string(q).unwrap()
-            ),
-        );
+        let out = s.call(SAM, "memory_recall", json!({"query": q}));
         assert!(out.contains(want), "L-IDX-018 ({lang}): {q}: {out}");
     }
 
@@ -567,9 +537,10 @@ pub(crate) fn inference_stack() {
     // (An empty value overrides the stack's own: none of the aliases.)
     let without = [("SESH_INFERENCE_STACK", "")];
     s.up(&without);
-    let during = result_json(&s.execute(
+    let during = result_json(&s.call(
         SAM,
-        "async () => await library.search({ query: \"\\\"service in March\\\"\" })",
+        "library_search",
+        json!({"query": "\"service in March\""}),
     ));
     assert!(
         during["results"][0]["passage"]
@@ -584,10 +555,7 @@ pub(crate) fn inference_stack() {
         after["meaning"]["model"], before["meaning"]["model"],
         "L-IDX-020: {before} {after}"
     );
-    let found = result_json(&s.execute(
-        SAM,
-        "async () => await library.search({ query: \"Kari birthday\" })",
-    ));
+    let found = result_json(&s.call(SAM, "library_search", json!({"query": "Kari birthday"})));
     assert!(
         found["results"][0]["passage"]
             .as_str()
@@ -665,12 +633,9 @@ pub(crate) fn inference_rotations_stack() {
                 st, 200,
                 "L-OPS-022: the admin's chat after rotating {name}: {body}"
             );
-            let found = s.execute(
-                SAM,
-                "async () => await docs.search({ query: \"anything\" })",
-            );
+            let found = s.call(SAM, "docs_search", json!({"query": "anything"}));
             assert!(
-                found.contains("\"completed\"") && !found.contains("isError"),
+                found.contains("\"result\""),
                 "L-OPS-022: Paperless through the gateway after rotating {name}: {found}"
             );
         },

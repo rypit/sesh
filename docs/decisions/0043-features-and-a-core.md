@@ -4,6 +4,7 @@
 - **Date**: 2026-12-04
 - **Feature**: specs/037-features-and-core
 - **Supersedes / Amends**: ADR 0019 (decisions 1 to 3: the `Connector` trait as the one shape), ADR 0041 (decision 2: a card's handlers and audit rows stay as they are)
+- **Amended by**: ADR 0044 (decision 3: an agent's surface is one MCP tool per offered action; `search` and `describe` are gone and `execute` is a grant)
 
 ## Context
 

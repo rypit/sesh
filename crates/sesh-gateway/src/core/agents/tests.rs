@@ -72,6 +72,16 @@ fn surface(w: &World, delay: Duration) -> Arc<Surface> {
     s
 }
 
+/// Grants `agent` scripts, as the operator would.
+fn grant(w: &World, agent: &str) {
+    let agent = agent.to_string();
+    w.dir.change(move |a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.name == agent) {
+            x.scripts = true;
+        }
+    });
+}
+
 fn call(feature: &str, action: &str, args: Value) -> Value {
     json!({"connector": feature, "method": action, "args": args})
 }
@@ -101,24 +111,35 @@ async fn only_granted_tools_offered_in_this_kind_of_run_are_listed() {
     );
     assert!(background[0].methods.contains_key("list"), "a read always");
     assert!(offered(REG, &w.dir_agent("a2"), true).is_empty());
-    let hits = search(&chat, "items list");
-    assert_eq!(hits[0]["path"], "probe.list");
+    // As tools: `<feature>_<action>`, the action's words and input, and
+    // nothing else unless the agent is granted scripts (specs/038 FR-001
+    // to FR-003).
+    let listed = tools(&chat);
+    assert!(listed.iter().all(|t| t.name.starts_with("probe_")));
+    let add = listed.iter().find(|t| t.name == "probe_add").unwrap();
+    assert_eq!(add.input["properties"]["text"]["type"], "string");
+    assert!(!add.description.contains("May ask"));
+    let remove = listed.iter().find(|t| t.name == "probe_remove").unwrap();
+    assert!(remove.description.ends_with(" May ask the person."));
     assert!(
-        hits.as_array()
-            .unwrap()
+        listed.iter().all(|t| t.input.is_object()),
+        "every tool has an input schema"
+    );
+    assert_eq!(split_name("probe_login_at"), Some(("probe", "login_at")));
+    assert_eq!(split_name("execute"), None);
+    assert_eq!(split_name("_x"), None);
+    let s = surface(&w, Duration::ZERO);
+    let names = |a: &sesh_core::Agent| -> Vec<String> {
+        s.listed(a, None)
             .iter()
-            .all(|h| h["path"].as_str().unwrap().starts_with("probe."))
-    );
-    let d = describe(&chat, "probe.add").unwrap();
-    assert!(
-        d.contains("add(input: { fail?: boolean; text: string })"),
-        "{d}"
-    );
-    assert!(!d.contains("remove("));
-    assert!(describe(&chat, "probe").unwrap().contains("remove("));
-    assert!(describe(&chat, "ghost").is_none());
-    assert!(describe(&chat, "probe.nope").is_none());
-    assert!(describe(&[], "probe").is_none());
+            .map(|t| t.name.to_string())
+            .collect()
+    };
+    assert!(!names(&a1).iter().any(|n| n == EXECUTE));
+    assert!(!names(&a1).iter().any(|n| n == "search" || n == "describe"));
+    a1.scripts = true;
+    assert_eq!(names(&a1).last().map(String::as_str), Some(EXECUTE));
+    assert_eq!(names(&a1).len(), listed.len() + 1);
     assert!(cap_text("é".repeat(100), 51).contains("truncated"));
 }
 
@@ -128,6 +149,7 @@ async fn a_call_needs_its_executions_capability_from_its_agents_executor() {
     // L-ISO-013, L-AUD-009 (each refusal audited), L-SEC-006 (no
     // capability in the audit log)
     let w = world(REG, |_| {}).await;
+    grant(&w, "a1");
     let s = Arc::new(Surface::new(
         w.kernel.clone(),
         Arc::new(Loopback {
@@ -232,6 +254,7 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     // L-UNT-021, L-UNT-045, L-SEC-043, L-APR-033 (an ask is no error),
     // L-APR-035 (pointed at the status page while it waits)
     let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
+    grant(&w, "a1");
     let s = surface(&w, Duration::ZERO);
     let a1 = AgentId("a1".into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
@@ -298,6 +321,7 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
 async fn without_a_run_in_progress_nothing_runs() {
     // L-RUN-025 (an agent acts only in a run of its own in progress)
     let w = world(REG, |_| {}).await;
+    grant(&w, "a2");
     let s = surface(&w, Duration::ZERO);
     w.db.admin(
         "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
@@ -320,6 +344,7 @@ async fn without_a_run_in_progress_nothing_runs() {
 async fn a_cancelled_request_stops_waiting_at_once() {
     // L-APR-032 (cancelling the wait)
     let w = world(REG, |_| {}).await;
+    grant(&w, "a1");
     let s = surface(&w, Duration::from_secs(30));
     let started = std::time::Instant::now();
     let (err, out) = s
@@ -332,6 +357,274 @@ async fn a_cancelled_request_stops_waiting_at_once() {
         .await;
     assert!(err && out.contains("cancelled"));
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
+    // specs/038 US1 (contracts/tools.md): the reply, `told`, an ask that
+    // holds and is pointed at, notices, the refusals and their audit.
+    let w = world(REG, |s| s.hold = Duration::from_millis(50)).await;
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId("a1".into());
+    let run = w.kernel.run_in_progress(&a1).await.unwrap();
+    let never = std::future::pending::<()>;
+    let (err, out) = s
+        .direct(&a1, "probe_add", json!({"text": "milk"}), never(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    let (err, out) = s
+        .direct(&a1, "probe_list", json!({}), never(), &Plain)
+        .await;
+    assert!(!err, "{out}");
+    let b = body(&out);
+    assert!(b["result"].to_string().contains("milk"), "{out}");
+    assert!(b.get("status").is_none(), "no script's envelope");
+    // A read with effects: the core's words, never a card's address.
+    let (_, out) = s
+        .direct(&a1, "probe_show", json!({"card": "items"}), never(), &Plain)
+        .await;
+    assert!(
+        body(&out)["told"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t.as_str().unwrap().contains("Shown to the person")),
+        "{out}"
+    );
+    assert!(!out.contains("/c/"), "{out}");
+    // A gated change holds, is pointed at, and is no error.
+    let pointed = Pointed::default();
+    let (err, out) = s
+        .direct(
+            &a1,
+            "probe_remove",
+            json!({"text": "milk"}),
+            never(),
+            &pointed,
+        )
+        .await;
+    assert!(!err, "{out}");
+    assert_eq!(body(&out)["result"]["asked"], true);
+    let (ask, secret) = w.channel.last();
+    assert!(!out.contains(&secret), "{out}");
+    assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
+    w.kernel
+        .answer(&ask, &secret, crate::core::kernel::Answer::No)
+        .await
+        .unwrap();
+    let pointed = Pointed::default();
+    let (_, out) = s
+        .direct(&a1, "probe_list", json!({}), never(), &pointed)
+        .await;
+    assert!(
+        body(&out)["notices"][0]
+            .as_str()
+            .unwrap()
+            .contains("declined probe.remove"),
+        "{out}"
+    );
+    assert!(pointed.1.lock().unwrap().contains(&ask));
+    // The calls were the run's.
+    let record = w.kernel.record(&Owner("ana".into()), run.id).await.unwrap();
+    assert!(record.iter().any(|e| e.action == "add"));
+    // Refusals are tool errors in the kernel's words, each audited.
+    for (name, args, says) in [
+        ("probe_nope", json!({}), "no such action"),
+        ("probe_add", json!({"txt": 1}), ""),
+        ("ghost_list", json!({}), ""),
+        ("nounderscore", json!({}), ""),
+    ] {
+        let (err, out) = s.direct(&a1, name, args, never(), &Plain).await;
+        assert!(err && out.contains(says), "{name}: {out}");
+        assert!(!out.starts_with(UNTRUSTED_HEADER));
+    }
+    let refused =
+        w.db.audit_rows()
+            .await
+            .iter()
+            .filter(|r| r["outcome"] == "refused" && r["agent"] == "a1")
+            .count();
+    assert!(refused >= 4, "each refusal audited: {refused}");
+    // Another agent's features are not this one's.
+    let (err, _) = s
+        .direct(
+            &AgentId("a2".into()),
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
+        .await;
+    assert!(err, "a2 is not granted probe");
+    // A reply past the limit is cut and says so.
+    let small = Arc::new(Surface::new(
+        w.kernel.clone(),
+        s.executor.clone(),
+        Settings {
+            max_result_bytes: 150,
+            ..Settings::default()
+        },
+    ));
+    let (_, out) = small
+        .direct(&a1, "probe_list", json!({}), never(), &Plain)
+        .await;
+    assert!(out.contains("truncated"), "{out}");
+}
+
+#[tokio::test]
+async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
+    // specs/038 US1 scenario 2, FR-004: whatever was listed earlier.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    w.db.admin(
+        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = 'a1'",
+    )
+    .await;
+    let a1 = AgentId("a1".into());
+    let run = w.kernel.run_in_progress(&a1).await.unwrap();
+    assert!(!run.is_chat());
+    let record = w.dir_agent("a1");
+    assert!(
+        !s.listed(&record, Some(&run))
+            .iter()
+            .any(|t| t.name == "probe_pin")
+    );
+    let (err, out) = s
+        .direct(
+            &a1,
+            "probe_pin",
+            json!({"text": "milk"}),
+            std::future::pending(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out.contains("only in a chat"), "{out}");
+    assert!(
+        w.db.audit_rows()
+            .await
+            .iter()
+            .any(|r| r["reason"] == "only in a chat's run")
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_without_a_run_or_when_cancelled_does_not_wait() {
+    // specs/038 US1 scenario 5, FR-006
+    let w = world(REG, |s| s.hold = Duration::from_secs(30)).await;
+    let s = surface(&w, Duration::ZERO);
+    let started = std::time::Instant::now();
+    let (err, out) = s
+        .direct(
+            &AgentId("a1".into()),
+            "probe_remove",
+            json!({"text": "milk"}),
+            tokio::time::sleep(Duration::from_millis(100)),
+            &Plain,
+        )
+        .await;
+    assert!(err && out.contains("cancelled"), "{out}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    w.db.admin(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 1 WHERE agent = 'a2'",
+    )
+    .await;
+    let (err, out) = s
+        .direct(
+            &AgentId("a2".into()),
+            "probe_list",
+            json!({}),
+            std::future::pending(),
+            &Plain,
+        )
+        .await;
+    assert!(err && out.contains("no run in progress"), "{out}");
+}
+
+#[tokio::test]
+async fn scripts_are_a_grant() {
+    // specs/038 US2, US3 (ADR 0044 d3, d4): no `execute` and no `/call`
+    // without it, each refusal audited; with it, a script calls the same
+    // tools.
+    let w = world(REG, |_| {}).await;
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId("a1".into());
+    let script = json!([call("probe", "list", json!({}))]).to_string();
+    let (err, out) = s
+        .execute(&a1, &script, std::future::pending(), &Plain)
+        .await;
+    assert!(err && out == super::mcp::NO_SCRIPTS, "{out}");
+    // A capability made before the grant was taken away opens nothing.
+    let cap = s
+        .caps
+        .issue(&a1, "exec_g", RunId(1), Duration::from_secs(30));
+    let home = Some(IpAddr::from([127, 0, 0, 1]));
+    let r = s
+        .call(home, Some(&cap), false, &call("probe", "list", json!({})))
+        .await;
+    assert_eq!(r.status, 403, "{:?}", r.body);
+    let rows = w.db.audit_rows().await;
+    for reason in [
+        "a script from an agent without scripts",
+        "a script's call for an agent without scripts",
+    ] {
+        assert!(
+            rows.iter()
+                .any(|r| r["reason"] == reason && r["outcome"] == "refused"),
+            "{reason}: {rows:#?}"
+        );
+    }
+    grant(&w, "a1");
+    let two = json!([
+        call("probe", "add", json!({"text": "tea"})),
+        call("probe", "list", json!({})),
+    ])
+    .to_string();
+    let (err, out) = s.execute(&a1, &two, std::future::pending(), &Plain).await;
+    assert!(!err, "{out}");
+    let b = body(&out);
+    assert_eq!(b["result"][0]["status"], 200);
+    assert!(b["result"][1]["body"]["result"].to_string().contains("tea"));
+}
+
+#[test]
+fn the_whole_tool_list_fits_a_turn() {
+    // specs/038 FR-007: every registered feature, in a chat's run.
+    let registry = crate::features::REGISTRY;
+    let agent = sesh_core::Agent {
+        name: "all".into(),
+        token_sha256: String::new(),
+        features: registry.iter().map(|f| f.id.to_string()).collect(),
+        owner: "ana".into(),
+        runtime: None,
+        scripts: false,
+        display_name: None,
+        persona: None,
+    };
+    let listed = tools(&offered(registry, &agent, true));
+    let mut names = std::collections::BTreeSet::new();
+    for t in &listed {
+        assert!(names.insert(t.name.clone()), "{} twice", t.name);
+        let (f, _) = split_name(&t.name).expect("a feature and an action");
+        assert!(registry.iter().any(|x| x.id == f), "{}", t.name);
+        assert!(
+            t.name.len() <= 48
+                && t.name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "{}",
+            t.name
+        );
+    }
+    let bytes: usize = listed
+        .iter()
+        .map(|t| {
+            json!({"name": t.name, "description": t.description, "inputSchema": t.input})
+                .to_string()
+                .len()
+        })
+        .sum();
+    eprintln!("{} tools, {bytes} bytes", listed.len());
+    assert!(bytes <= MAX_TOOL_LIST_BYTES, "{bytes} bytes of tools");
 }
 
 #[tokio::test]

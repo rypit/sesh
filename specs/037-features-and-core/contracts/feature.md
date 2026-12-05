@@ -9,7 +9,8 @@ audit row, no grant, no migration and no list entry but one.
 
 `features/<id>/mod.rs` holds one `pub static <ID>: Feature`, and
 `features/mod.rs` gets `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`.
-That is the only list that names it. The id is what it does (`memory`,
+That is the only list that names it. An agent's tool is
+`<id>_<action>` (specs/038), so the id holds no underscore. The id is what it does (`memory`,
 `news`), never the service behind it, and never `core`.
 
 | File | Holds | Memory's |

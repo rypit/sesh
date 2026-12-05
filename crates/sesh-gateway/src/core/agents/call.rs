@@ -109,6 +109,19 @@ impl Surface {
                 Err(_) => refuse(503, "audit log unavailable; call not completed"),
             };
         }
+        // Scripts are a grant (ADR 0044 d4): a capability outlives no
+        // change to it.
+        if !k.directory.agent(&grant.agent.0).is_some_and(|a| a.scripts) {
+            let mut e = refused_row(
+                Who::Agent(grant.agent.0.clone()),
+                "a script's call for an agent without scripts",
+            );
+            e.run = Some(grant.run.0);
+            return match k.audit.write(&e).await {
+                Ok(()) => refuse(403, "scripts are not enabled for this agent"),
+                Err(_) => refuse(503, "audit log unavailable; call not completed"),
+            };
+        }
         let who = Kernel::agent_in(grant.agent.clone(), grant.run);
         match k.act(&who, feature, action, args).await {
             Ok(o) => {

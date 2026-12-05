@@ -531,6 +531,7 @@ impl<'a> Up<'a> {
             .agents
             .agents
             .iter()
+            .filter(|a| a.scripts)
             .map(|a| format!("executor-{}", a.name))
             .collect();
         let mut base: Vec<&str> = vec![
@@ -2193,6 +2194,9 @@ mod tests {
     fn first_up_makes_the_databases_then_starts_services_and_webui_last() {
         let dir = ready("first");
         crate::agent::add(&dir, "alice", &["web".into()], "ana", None).unwrap();
+        // Granted scripts, so it has an executor (specs/038).
+        let scripts = crate::agent::Identity::default().with_scripts(Some(true));
+        crate::agent::set(&dir, "alice", &scripts).unwrap();
         let compose = fake();
         run(&dir, &compose, &router()).unwrap();
         assert_eq!(
@@ -2295,7 +2299,7 @@ mod tests {
             "the env file has the new key"
         );
         // specs/030: and its chat model's context limit (the stub's here).
-        assert!(env.contains("SESH_CONTEXT_LIMIT=8192\n"), "{env}");
+        assert!(env.contains("SESH_CONTEXT_LIMIT=32768\n"), "{env}");
         let token = std::fs::read_to_string(crate::agent::token_path(&dir, "house")).unwrap();
         assert!(env.contains(&format!("SESH_GATEWAY_TOKEN={}\n", token.trim())));
         assert!(env.contains(&format!(
@@ -2325,8 +2329,8 @@ mod tests {
             "{g}"
         );
         assert!(
-            g.contains("executor_listen = [\"gateway-exec-house\"]"),
-            "#25: {g}"
+            g.contains("executor_listen = []"),
+            "no scripts, no executor listener (specs/038): {g}"
         );
         let overlay = std::fs::read_to_string(dir.join("compose/generated.yaml")).unwrap();
         assert!(!overlay.contains(token.trim()) && !overlay.contains("sk-client"));
@@ -2431,8 +2435,9 @@ mod tests {
             "{calls:?}"
         );
         let base = calls.iter().find(|c| c.contains(" litellm ")).unwrap();
+        // bob isn't granted scripts: no executor is started (specs/038).
         assert!(
-            base.contains(" executor-bob") && !base.contains("browser-bob"),
+            !base.contains("executor-") && !base.contains("browser-bob"),
             "{base}"
         );
         // Afterwards they start with everything else.
@@ -2444,7 +2449,7 @@ mod tests {
             .find(|c| c.contains(" gateway "))
             .unwrap_or_else(|| panic!("{calls:?}"));
         assert!(
-            up.contains(" executor-bob") && up.contains(" browser-bob"),
+            !up.contains("executor-") && up.contains(" browser-bob"),
             "{up}"
         );
         let g = std::fs::read_to_string(dir.join("gateway/gateway.toml")).unwrap();
@@ -2588,12 +2593,25 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: None,
+                scripts: true,
                 display_name: None,
                 persona: None,
             });
         }
+        // carol isn't granted scripts: nothing of an executor is hers
+        // (specs/038 FR-009).
+        let mut carol = f.agents[0].clone();
+        carol.name = "carol".into();
+        carol.scripts = false;
+        f.agents.push(carol);
         let y = generated_overlay(&f, false);
         assert!(y.contains("executor-alice:") && y.contains("networks: [exec-alice]"));
+        assert!(!y.contains("executor-carol") && !y.contains("exec-carol"));
+        let none = AgentsFile {
+            agents: vec![f.agents[2].clone()],
+        };
+        assert!(!generated_overlay(&none, false).contains("exec"));
+        assert!(executor_listen(&none).is_empty());
         let gw = block(&y, "gateway");
         // #25: the gateway's executor listener binds only on these
         // networks, by its alias there; executors call that alias.
@@ -2726,6 +2744,7 @@ mod tests {
                 token_sha256: "0".repeat(64),
                 features: vec!["search".into()],
                 runtime: rt.map(String::from),
+                scripts: false,
                 display_name: None,
                 persona: None,
             });

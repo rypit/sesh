@@ -51,7 +51,7 @@ sesh is developed spec-first. Before changing anything:
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
 | `runtime/` | the agent runtime (Agents SDK in workerd), untrusted |
-| `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted |
+| `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted; only for an agent granted scripts (ADR 0044) |
 | `deploy/` | Compose files, images and the services' configuration |
 | `specs/`, `docs/decisions/` | specs and ADRs; older ones are history |
 | `docs/architecture/solutions-architecture.md` | the design source (ADR 0001) |
@@ -70,8 +70,10 @@ owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
 scheduler (`core/runs/`; a chat, a schedule, a goal or an answer starts
 a run, one background run at a time and never during a chat's), the
-chat relay (`core/relay/`), the agent's surface (`core/agents/`: the
-Code Mode MCP tools and the executor's `/call`), effects and notices
+chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
+per offered action, named `<feature>_<action>`, and, for an agent
+granted scripts, `execute` and the executor's `/call`; ADR 0044),
+effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
 the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
@@ -177,7 +179,9 @@ The operator's side:
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>
-  [--runtime agents-sdk]`, `sesh agent set|remove|list`.
+  [--runtime agents-sdk] [--scripts]`, `sesh agent set|remove|list`.
+  Scripts (`execute`, and the agent's executor) are a grant, off by
+  default: `sesh agent set <id> --scripts on|off`.
 - `sesh <feature> <action> <owner> [--argument value]...`: every
   feature's commands, as the gateway lists them (e.g. `sesh library
   status <owner>`, `sesh news add <owner> --url …`); the CLI holds no
@@ -192,7 +196,9 @@ The operator's side:
   sesh up` (or `fail`) makes the stub play its scripted conversations,
   and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
-  eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34).
+  eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
+  eval --scripts` grants the eval's agent scripts; a run records which
+  way it ran and `compare` says when two differ (ADR 0044 d6).
 
 The developer's side:
 

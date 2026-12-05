@@ -44,7 +44,7 @@ Every design choice below traces to one of these eight rules. When an
 implementation choice conflicts with one, the rule wins.
 
 1. **One way out.** Agents reach accounts, data, memory, documents and
-   the browser only through the Code Mode gateway. Agents have no
+   the browser only through the gateway's tools. Agents have no
    built-in terminal, file or web tools.
 2. **Agents never see secrets.** Credentials live in Infisical and are
    used by the gateway alone. Logins are filled into the browser by the
@@ -99,8 +99,9 @@ is two parts:
   before it acts, executes in one transaction bound to the owner and
   records. Around it: runs (a chat, a schedule, a goal or a person's
   answer starts one; one background run at a time, never during a
-  chat's) and the scheduler; the chat relay; the agent's surface (the
-  Code Mode MCP tools and the executor's `/call`); effects and notices;
+  chat's) and the scheduler; the chat relay; the agent's surface (one
+  MCP tool per action and, for an agent granted scripts, `execute` and
+  the executor's `/call`; ADR 0044); effects and notices;
   the card model, its grants and routes; the index; file references;
   hooks; deferred work under one supervisor; the operator's generic
   commands; standing rules, asks and the audit log; sessions and the
@@ -135,7 +136,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
-| Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in per-agent workerd executors | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see The gateway: a core and features (**build**) |
+| Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in a workerd executor for each agent granted scripts | Container | Token per agent; MCP over Streamable HTTP, one tool per action; a granted agent's scripts run in its own untrusted workerd executor container, with no network or secrets (ADR 0044); see The gateway: a core and features (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
@@ -170,12 +171,19 @@ and the audit log.
 - The model never passes a user or scope. The gateway derives it from
   the token.
 
-**Code Mode sandbox**
+**Tools, and scripts by grant (ADR 0044)**
 
+- An agent's tools are MCP tools, one per action of its features
+  (`<feature>_<action>`), each one call the kernel runs. A default
+  install runs no model-written code and has no executor.
+- Only an agent the operator grants scripts (`sesh agent add
+  --scripts`, `sesh agent set <id> --scripts on|off`) is also offered
+  `execute`: a script that calls the same tools as
+  `feature.action(input)`, to use several in one turn.
 - Model-written code runs in an isolated executor with no environment,
   filesystem, process or network access.
 - The only callable surface is the feature globals for that token.
-- The executor is untrusted and runs one per agent. The gateway re-checks
+- The executor is untrusted and runs one per granted agent. The gateway re-checks
   scope on every call, and runs a gated action only with a one-time
   approval, whatever the executor reports.
 
@@ -219,10 +227,10 @@ and the audit log.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
-- **The reply waits (ADR 0028):** once the script has finished, the
-  gateway's `execute` reply waits up to `approval_wait_secs` (60 s) for
-  the person to decide the script's requests, and carries each outcome,
-  with the call's result for one that was done. The script's deadline
+- **The reply waits (ADR 0028):** a tool call's reply (and a script's,
+  once the script has finished) waits up to `approval_wait_secs` (60 s)
+  for the person to decide what it asked, and carries each outcome,
+  with the call's result for one that was done. A script's deadline
   doesn't include the wait. A decision after the wait reaches the
   agent's next reply as a notice, once; notices go only to the agent
   that asked.
@@ -645,8 +653,9 @@ Each store has one job:
 
 **Recall across stores**
 
-- One Code Mode script searches the user's memory, the user's
-  Paperless documents and Kiwix, then merges the results with source
+- The agent searches the user's memory, the user's Paperless
+  documents and Kiwix with their tools (in one turn, or in one script
+  where it is granted them), then merges the results with source
   labels.
 - No combined search service is built.
 
@@ -665,12 +674,13 @@ Each store has one job:
 Only the inference server runs on bare metal, when it needs the GPU.
 Long-lived services run in Docker from one Compose file. Agent work
 that touches untrusted content runs in hardened containers with no
-route out except through the gateway (the code executor, the browser).
+route out except through the gateway (the browser and, for an agent
+granted scripts, its code executor).
 
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -765,7 +775,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 
 - The resource networks (`search`, `docs`, `feeds`), the egress
   networks (`searxng-egress`, `feeds-egress`), each Redis's own network
-  and each executor's `exec-<agent>` network are as before.
+  and each executor's `exec-<agent>` network are as before (an
+  executor and its network exist only for an agent granted scripts,
+  ADR 0044).
 - Postgres is on database networks only. No service is on more than
   one non-internal network, so its only way out is unambiguous.
 - An internal `gateway-model` network joins the gateway with LiteLLM
@@ -811,7 +823,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   proxy (`:7004`) only on each `browser-<agent>` network. Its executor
   listener (`:7001`) binds only on each `exec-<agent>` network, by its
   alias there (`gateway-exec-<agent>`), and still refuses every call that
-  isn't from the calling agent's own executor (ADR 0017).
+  isn't from the calling agent's own executor (ADR 0017). With no
+  agent granted scripts there is no such network and the gateway binds
+  no executor listener (ADR 0044).
 - The approvals listener (`:7002`) is the phone's port: it serves only
   approval pages, cards, forms and the live view,
   and two files every card loads from its own origin: the operator's
@@ -854,8 +868,10 @@ Everything else is configuration.
 
 **1. `sesh-gateway` (Rust)**
 
-- An MCP server (Streamable HTTP). Scripts run on `@cloudflare/codemode`'s
-  runtime in per-agent workerd executors (see Code execution below).
+- An MCP server (Streamable HTTP): one tool per action an agent is
+  offered. For an agent granted scripts, `execute` too: scripts run on
+  `@cloudflare/codemode`'s runtime in that agent's workerd executor
+  (see Code execution below; ADR 0044).
 - Auth: a bearer token per agent maps to the agent record in
   `agents.toml` (its owner and the features it may use); every scope is
   derived from the owner.
@@ -964,8 +980,11 @@ Everything else is configuration.
   open-source Workers runtime, with a fresh V8 isolate for each run.
 - **Deadlines:** local workerd enforces no CPU limits, so the gateway
   enforces a deadline per run and restarts an executor that overruns.
+- **Only by grant (ADR 0044):** all of this exists only for an agent
+  the operator grants scripts. Without the grant an agent calls its
+  tools directly and nothing of the executor runs.
 - **The executor:** workerd runs as its own container (`sesh-executor`),
-  one per agent, with no network and no secrets. It is untrusted.
+  one per granted agent, with no network and no secrets. It is untrusted.
   - It runs the Code Mode runtime: the call log and search. Approvals
     are decided in the gateway, not by pausing the script (ADR 0007,
     ADR 0018).

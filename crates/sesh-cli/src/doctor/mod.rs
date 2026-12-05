@@ -102,7 +102,7 @@ pub fn run(
         config,
         secrets,
         Agents {
-            all: agents,
+            scripts: agents,
             ..Default::default()
         },
         compose,
@@ -111,12 +111,14 @@ pub fn run(
     )
 }
 
-/// The agents a doctor run checks: all of them, those with a runtime
+/// The agents a doctor run checks: those granted scripts, those with a runtime
 /// (specs/009) and those with a browser (specs/010), by name; and, for
 /// the Open WebUI links (specs/016), the users and the runtimes' owners.
 #[derive(Clone, Copy, Default)]
 pub struct Agents<'a> {
-    pub all: &'a [String],
+    /// Those granted scripts (specs/038): each has an executor, and no
+    /// other agent has.
+    pub scripts: &'a [String],
     pub runtimes: &'a [String],
     pub browsers: &'a [String],
     pub users: Option<&'a sesh_core::UsersFile>,
@@ -135,7 +137,7 @@ pub fn run_with(
     tailscale: &dyn Tailscale,
 ) -> Vec<Check> {
     let Agents {
-        all: agents,
+        scripts,
         runtimes,
         browsers,
         users,
@@ -150,7 +152,7 @@ pub fn run_with(
     }
     let mut checks = vec![minimum, inference_setup_check(config)];
     checks.extend(alias_checks(config, secrets, http));
-    checks.extend(stack_checks(config, agents, compose));
+    checks.extend(stack_checks(config, scripts, compose));
     checks.push(gateway_check(http));
     checks.push(supervisor_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
@@ -333,7 +335,10 @@ fn unfinished_check(compose: &dyn Compose) -> Check {
     }
 }
 
-fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Vec<Check> {
+/// `scripted` are the agents granted scripts: each has an executor, and an
+/// executor running for any other agent is a failure (ADR 0044 d4).
+fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> Vec<Check> {
+    let agents = scripted;
     let states = match compose.ps() {
         Ok(s) => s,
         Err(e) => {
@@ -380,6 +385,14 @@ fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Ve
             None => bad_exec.push(format!("{name} not running")),
         }
     }
+    for s in states.iter().filter(|s| s.service.starts_with("executor-")) {
+        if !executors.contains(&s.service) {
+            bad_exec.push(format!(
+                "{} runs but its agent isn't granted scripts",
+                s.service
+            ));
+        }
+    }
     let mut bad = Vec::new();
     for name in expected.iter().map(String::as_str) {
         match states.iter().find(|s| s.service == name) {
@@ -403,7 +416,11 @@ fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Ve
     let exec = if bad_exec.is_empty() {
         Check::pass(
             "executors-healthy",
-            format!("{} executors running", executors.len()),
+            if executors.is_empty() {
+                "no agent is granted scripts, and no executor runs".to_string()
+            } else {
+                format!("{} executors running", executors.len())
+            },
         )
     } else {
         Check::fail("executors-healthy", bad_exec.join("; "), "run `sesh up`")
@@ -678,6 +695,31 @@ mod tests {
             "read as the admin"
         );
         assert_eq!(status(&checks, "executors-healthy"), Status::Pass);
+        // specs/038 US2: an executor for an agent without the grant.
+        stack
+            .services
+            .borrow_mut()
+            .push(crate::host::compose::ServiceState {
+                service: "executor-mallory".into(),
+                state: "running".into(),
+                health: "healthy".into(),
+                published: vec![],
+                image: String::new(),
+            });
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        let e = checks.iter().find(|c| c.id == "executors-healthy").unwrap();
+        assert_eq!(e.status, Status::Fail);
+        assert!(
+            e.detail
+                .contains("executor-mallory runs but its agent isn't granted scripts")
+        );
     }
 
     #[test]

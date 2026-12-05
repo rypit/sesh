@@ -146,7 +146,7 @@ struct RuntimeSeen {
 }
 
 /// The agent's runtime: a chat's turn runs one script through the
-/// gateway's `execute`; a background run only replies.
+/// gateway's tools; a background run only replies.
 async fn fake_runtime(agent_base: String) -> (String, Arc<Mutex<RuntimeSeen>>) {
     let seen: Arc<Mutex<RuntimeSeen>> = Arc::default();
     let s2 = seen.clone();
@@ -169,18 +169,20 @@ async fn fake_runtime(agent_base: String) -> (String, Arc<Mutex<RuntimeSeen>>) {
                         .as_array()
                         .is_some_and(|m| m.iter().any(|m| m["content"] == "tidy up"));
                     let reply = if chat {
+                        // A tool called directly, then a script (the
+                        // agent is granted them), whose call comes
+                        // back through the executor port.
+                        let tok = format!("tok-{agent}");
+                        let shown =
+                            mcp_call(&agent_base, &tok, "probe_show", json!({"card": "items"}))
+                                .await;
                         let code = json!([
-                            {"connector": "probe", "method": "show", "args": {"card": "items"}},
                             {"connector": "probe", "method": "remove", "args": {"text": "milk"}},
                         ])
                         .to_string();
-                        let t = mcp_call(
-                            &agent_base,
-                            &format!("tok-{agent}"),
-                            "execute",
-                            json!({"code": code}),
-                        )
-                        .await;
+                        let asked =
+                            mcp_call(&agent_base, &tok, "execute", json!({"code": code})).await;
+                        let t = format!("{shown}\n{asked}");
                         seen.lock().unwrap().tool_text.push(t);
                         "I asked you."
                     } else {
@@ -228,6 +230,12 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         s.hold = Duration::from_millis(100);
     })
     .await;
+    // a1 may send scripts (ADR 0044 d3): the executor port is its.
+    w.dir.change(|a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.name == "a1") {
+            x.scripts = true;
+        }
+    });
     w.kernel
         .act(
             &w.operator("ana").await,
@@ -295,8 +303,8 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         .text()
         .await
         .unwrap();
-    // The script's calls came back through the executor port, in the
-    // chat's run; the agent was told in the core's words.
+    // The direct call and the script's (through the executor port) ran
+    // in the chat's run; the agent was told in the core's words.
     let told = seen.lock().unwrap().tool_text[0].clone();
     assert!(
         told.contains("\"asked\":true") && told.contains("Shown to the person"),

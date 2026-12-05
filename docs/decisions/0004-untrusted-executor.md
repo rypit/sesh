@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-26
+- **Amended by**: ADR 0044 (decisions 3, 4: scripts are a per-agent grant, off by default, and an executor exists only for a granted agent)
 
 ## Context
 

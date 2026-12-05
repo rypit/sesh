@@ -118,6 +118,7 @@ fn agent(name: &str, owner: &str, features: &[&str]) -> Agent {
         token_sha256: token_hash(&format!("tok-{name}")),
         features: features.iter().map(|s| s.to_string()).collect(),
         runtime: Some("agents-sdk".into()),
+        scripts: false,
         owner: owner.into(),
         display_name: (name == "a1").then(|| "Robin".to_string()),
         persona: None,

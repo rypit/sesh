@@ -46,6 +46,11 @@ pub struct Agent {
     /// for an identity only (tests, the eval). The gateway ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// Whether the agent may send scripts (specs/038, ADR 0044): it is
+    /// then listed `execute` and has an executor. Off unless the operator
+    /// turns it on; the gateway and `sesh up` both read it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scripts: bool,
     /// The name the model and the person see (specs/024, ADR 0031); unset
     /// means `sesh`. Only shown: nothing looks an agent up by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -587,6 +592,7 @@ mod tests {
             token_sha256: token_hash(&format!("tok-{name}")),
             features: vec!["search".into()],
             runtime: None,
+            scripts: false,
             display_name: None,
             persona: None,
         }
@@ -603,6 +609,23 @@ mod tests {
             f.by_token(&f.agents[0].token_sha256).is_none(),
             "the hash is not a token"
         );
+    }
+
+    #[test]
+    fn scripts_are_off_and_omitted_unless_granted() {
+        // specs/038 data-model.md, Agent.scripts.
+        let plain = format!(
+            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
+            token_hash("t")
+        );
+        let f = AgentsFile::parse(&plain).unwrap();
+        assert!(!f.agents[0].scripts);
+        assert!(!toml::to_string_pretty(&f).unwrap().contains("scripts"));
+        let mut g = f.clone();
+        g.agents[0].scripts = true;
+        let text = toml::to_string_pretty(&g).unwrap();
+        assert!(text.contains("scripts = true"), "{text}");
+        assert_eq!(AgentsFile::parse(&text).unwrap(), g);
     }
 
     #[test]
@@ -850,9 +873,10 @@ pub struct GatewaySettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_listen: Vec<String>,
     /// The gateway's alias on each agent's executor network (#25): its
-    /// executor listener (`:7001`) binds only on those addresses. Unset
-    /// (the eval stack's gateway), it binds `SESH_EXECUTOR_LISTEN`, by
-    /// default `0.0.0.0:7001`.
+    /// executor listener (`:7001`) binds only on those addresses: one
+    /// for each agent granted scripts (ADR 0044 d4). Unset (the eval
+    /// stack's gateway), it binds `SESH_EXECUTOR_LISTEN` if that is set,
+    /// and nothing otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor_listen: Option<Vec<String>>,
     /// The browser (specs/010 data-model.md, Gateway settings).
