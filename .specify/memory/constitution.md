@@ -1,5 +1,17 @@
 <!--
 Sync Impact Report
+- Version: 2.3.0 → 2.3.1 (PATCH: wording only; no principle changes).
+- Modified: I. The control plane is the only trusted zone. Model-written
+  scripts and their executor exist only where the operator grants an
+  agent scripts (specs/038, ADR 0044); where they exist they are
+  untrusted exactly as before.
+- Added or removed sections: none. Templates: no change.
+- Checks: `scripts_are_a_grant` (a script, or a script's call, for an
+  agent without the grant is refused and audited); the compose tests
+  (an executor and its network only for a granted agent).
+- Follow-up: none.
+
+Previous amendment
 - Version: 2.2.0 → 2.3.0 (MINOR: a principle's exception is removed and
   another principle's wording is made exact; nothing is weakened).
 - Modified: III. Agents never see secrets. "Never through an agent or a
@@ -106,7 +118,8 @@ change. When a principle and a convenience conflict, the principle wins.
 The control plane (the gateway, the secret store, the approval channel,
 the audit log) and the operator's host account are trusted. Everything
 else is untrusted: every agent, the model's output, model-written
-scripts **and the executor that runs them**, and all content an agent
+scripts **and the executor that runs them** (which exist only where the
+operator grants an agent scripts), and all content an agent
 reads (email, web pages, documents, other agents' requests). Authority
 (scope, secrets, approvals, audit) is exercised only by the gateway,
 whatever any other component reports. Isolation and approvals are
@@ -273,4 +286,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.3.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-04
+**Version**: 2.3.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-05

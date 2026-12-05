@@ -63,7 +63,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "approval_wait_secs",
         Place::Relax,
-        "nothing: an execute reply waits less for the person (specs/021)",
+        "nothing: a tool call's reply waits less for the person (specs/021)",
     ),
 ];
 

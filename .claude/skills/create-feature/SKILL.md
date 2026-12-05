@@ -37,7 +37,9 @@ registry line: if the core lacks something you need, change the core
 
 - `gw/features/<id>/mod.rs`: one `pub static <ID>: Feature`. The id is
   what it does (`news`, `weather`), never the service behind it and
-  never `core`. Its tools, command, fake and eval task carry the id.
+  never `core`. Its tools, command, fake and eval task carry the id:
+  an agent's tool is `<id>_<action>`, so the id holds no underscore and
+  is not `execute` (ADR 0044; the conformance walk checks).
 - `gw/features/mod.rs`: `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`
   (a test-only feature goes in `TESTS`). No other list may name it.
 - Checks: `the_list_the_cli_reads_is_the_registrys`
@@ -171,6 +173,10 @@ One `Action` per read or change, whatever surface reaches it
   task's query, and the task forbids the call it asks for. Bump
   `SUITE_VERSION`. Check:
   `every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task`.
+- The stub plays each scripted step as tool calls, or as its script
+  when `execute` is offered (specs/038): a step whose script chains
+  calls needs its plan in `direct()`
+  (`every_script_the_stub_holds_can_be_played_as_tool_calls`).
 - A scripted stub step that calls its tools never pastes a tool result
   (`no_step_ever_pastes_a_tool_result`, `crates/sesh-stub-llm/src/main.rs`).
 

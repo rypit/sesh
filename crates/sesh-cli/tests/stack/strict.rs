@@ -103,6 +103,9 @@ fn strict(s: &Stack) -> Vec<String> {
     );
     s.agent_env(&[STRICT], SAM, "sam", "web,news,docs,browser,memory", true);
     s.agent_env(&[STRICT], BEN, "ben", "web,docs", true);
+    // sam's agent is granted scripts and ben's isn't (specs/038): only
+    // sam's has an executor, its network and the `execute` tool.
+    s.sesh_env_ok(&[STRICT], &["agent", "set", SAM, "--scripts", "on"]);
     // Granted by hand anyway: the gateway still serves no test feature.
     let gateway_dir = s.dir.join("gateway");
     let mut agents = sesh_core::AgentsFile::load(&gateway_dir).unwrap();
@@ -205,15 +208,15 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         "a household's gateway serves no test-only feature, even granted by hand, and no test route",
     );
     let mut sam = s.mcp(SAM);
-    let found = sam.tool("search", json!({"query": "testgate act"}));
+    let listed = sam.tools();
     assert!(
-        !found.contains("testgate."),
-        "L-EGR-031: testgate is listed: {found}"
+        !listed.iter().any(|t| t.starts_with("testgate")),
+        "L-EGR-031: testgate is listed: {listed:?}"
     );
-    let described = sam.tool("describe", json!({"target": "testgate.act"}));
+    let called = sam.tool("testgate_act", json!({"note": "x"}));
     assert!(
-        !described.contains("note"),
-        "L-EGR-031: testgate is described: {described}"
+        !called.contains("\"result\""),
+        "L-EGR-031: testgate answers: {called}"
     );
     let (st, commands) = s.admin_call("GET", "/admin/commands", None);
     assert_eq!(st, 200, "{commands}");
@@ -222,8 +225,42 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         "L-EGR-031: a test-only feature's commands: {commands}"
     );
     // An agent's call outside a chat's run does nothing.
+    let out = sam.tool("web_search", json!({"query": "varden"}));
+    assert!(out.contains("no run in progress"), "{out}");
     let out = sam.execute("async () => await web.search({ query: \"varden\" })");
     assert!(out.contains("no run in progress"), "{out}");
+
+    s.step(
+        "specs/038 FR-008, FR-010, FR-011",
+        "scripts are a grant: only the granted agent is offered `execute` and has an executor; another's script is refused and audited",
+    );
+    assert!(sam.tools().contains(&"execute".to_string()));
+    let mut ben = s.mcp(BEN);
+    let bens = ben.tools();
+    assert!(
+        !bens.contains(&"execute".to_string()) && bens.contains(&"web_search".to_string()),
+        "ben's tools: {bens:?}"
+    );
+    let refused = ben.execute("async () => 1 + 1");
+    assert!(
+        refused.contains("scripts are not enabled"),
+        "an ungranted script: {refused}"
+    );
+    assert_eq!(
+        s.audit_count(&format!(
+            "agent = '{BEN}' AND outcome = 'refused' AND reason = 'a script from an agent without scripts'"
+        )),
+        1,
+        "the refusal is audited"
+    );
+    assert!(
+        s.container(&format!("executor-{BEN}")).is_empty(),
+        "an ungranted agent has an executor"
+    );
+    assert!(
+        !s.network_exists(&format!("exec-{BEN}")),
+        "an ungranted agent has an executor network"
+    );
     for path in ["/admin/test/chat", "/admin/test/chat/end"] {
         let (st, body) = s.admin_call(
             "POST",
@@ -316,7 +353,8 @@ fn every_network_path_is_the_layouts(s: &Stack) {
         "every running container is on exactly the networks the layout lists, each internal or not as listed, and none is on a catch-all",
     );
     let i = install();
-    let executors: Vec<String> = [SAM, BEN].iter().map(|a| format!("executor-{a}")).collect();
+    // Only sam's agent is granted scripts.
+    let executors: Vec<String> = [SAM].iter().map(|a| format!("executor-{a}")).collect();
     for svc in layout::services_with(true, &i) {
         let mut want: Vec<String> = layout::networks_of_with(&svc, true, &i)
             .iter()
@@ -339,7 +377,7 @@ fn every_network_path_is_the_layouts(s: &Stack) {
             "L-EGR-012: {svc} publishes a port beyond loopback"
         );
     }
-    for (e, a) in executors.iter().zip([SAM, BEN]) {
+    for (e, a) in executors.iter().zip([SAM]) {
         assert_eq!(
             s.network_names(e),
             vec![format!("sesh_exec-{a}")],

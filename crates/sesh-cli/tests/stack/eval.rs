@@ -19,8 +19,18 @@ const EVAL_ROUTER: &str = "http://127.0.0.1:7140";
 /// `sesh eval --json` with `env`: its exit code, the run, and what it
 /// printed.
 pub(crate) fn eval_json(s: &Stack, env: &[(&str, &str)]) -> (i32, Value, String) {
+    eval_json_with(s, env, &[])
+}
+
+/// [`eval_json`] with more arguments (`--scripts`).
+pub(crate) fn eval_json_with(
+    s: &Stack,
+    env: &[(&str, &str)],
+    more: &[&str],
+) -> (i32, Value, String) {
     let started = std::time::Instant::now();
-    let out = s.sesh_env(env, &["eval", "--json"]);
+    let args: Vec<&str> = ["eval", "--json"].iter().chain(more).copied().collect();
+    let out = s.sesh_env(env, &args);
     note(&format!(
         "   sesh eval took {} s",
         started.elapsed().as_secs()
@@ -91,6 +101,7 @@ fn a_passing_run(s: &Stack, printed: &mut Vec<String>) -> Vec<(String, bool, Vec
     let (code, pass, out) = eval_json(s, &pass_env);
     printed.push(out);
     assert_eq!(code, 0, "L-MDL-024: {pass}");
+    assert_eq!(pass["scripts"], false, "direct tools unless asked: {pass}");
     let tasks = reasons(&pass);
     assert!(tasks.len() >= 28, "L-MDL-024: {} tasks", tasks.len());
     assert!(tasks.iter().all(|t| t.1), "L-MDL-024: {tasks:?}");
@@ -124,11 +135,20 @@ pub(crate) fn eval_stack() {
     let s = Stack::new("eval-stack").with_env(&[OWN]);
     let mut printed = install(&s);
     let tasks = a_passing_run(&s, &mut printed);
-    s.step("L-MDL-024", "a second passing run gives the same results");
+    s.step(
+        "L-MDL-024, specs/038 FR-016",
+        "a second passing run, with scripts, gives the same results, and compare says the two ran differently",
+    );
     let pass_env = [("STUB_SCRIPT", "pass")];
-    let (code, again, out) = eval_json(&s, &pass_env);
+    let (code, again, out) = eval_json_with(&s, &pass_env, &["--scripts"]);
     printed.push(out);
     assert_eq!(code, 0, "{again}");
+    assert_eq!(again["scripts"], true, "{again}");
+    let compared = s.sesh_ok(&["eval", "compare"]);
+    assert!(
+        compared.contains("direct tools only") && compared.contains("with scripts"),
+        "{compared}"
+    );
     assert_eq!(reasons(&again), tasks, "L-MDL-024: two runs differ");
     assert!(
         eval_project_gone(),
@@ -141,10 +161,10 @@ pub(crate) fn eval_stack() {
 
     s.step(
         "L-EGR-033, L-OPS-053",
-        "during a run the router wants a key, the eval's executor reaches only its own gateway's executor port, and an interrupted run exits 130 and leaves no project",
+        "during a run with scripts the router wants a key, the eval's executor reaches only its own gateway's executor port, and an interrupted run exits 130 and leaves no project",
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_sesh"))
-        .args(["eval", "--timeout", "90"])
+        .args(["eval", "--scripts", "--timeout", "90"])
         .env("SESH_DATA_DIR", &s.dir)
         .envs([OWN, ("STUB_SCRIPT", "pass")])
         .stdout(std::process::Stdio::null())

@@ -143,7 +143,7 @@ scripted conversations, and each stored run says which it was.
 - **FR-002**: a tool's name is `<feature>_<action>`. A feature's id
   holds no underscore, so the name splits at the first one; a
   declaration that breaks this, or two actions that would share a name,
-  fails `declare`'s check at boot and in a unit test.
+  fails the conformance walk's declarations check.
 - **FR-003**: a tool's description is the action's `about`, with "May
   ask the person." when the action can ask; its input schema is the
   action's declared input. The same descriptor feeds the script stubs.
