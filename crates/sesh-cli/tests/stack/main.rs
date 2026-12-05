@@ -161,6 +161,17 @@ fn the_stack_jobs_are_the_groups() {
     );
 }
 
+/// `chat` checks that the router answers a key, so it asks for a reply
+/// of bounded length: on the inference stack `agent-main` is a real tiny
+/// model, and left to choose its length it once talked for 7,642 tokens,
+/// past the router's and the client's 120 s, and the check read 0.
+#[test]
+fn a_chat_through_the_router_asks_for_a_bounded_reply() {
+    let body = chat_body("agent-main");
+    let most = body["max_tokens"].as_u64().unwrap_or(u64::MAX);
+    assert!(most <= 16, "chat's reply is unbounded: {body}");
+}
+
 #[test]
 fn the_ci_matrix_is_read_by_structure() {
     let ci = "jobs:\n  stack:\n    strategy:\n      matrix:\n        tests:\n          - a_stack\n          - \"b_stack\"\n    steps:\n      - x_stack\n";

@@ -736,8 +736,15 @@ pub(crate) fn chat(model: &str, key: &str) -> (u16, Value) {
         "POST",
         &format!("{ROUTER}/v1/chat/completions"),
         Some(key),
-        Some(json!({"model": model, "messages": [{"role": "user", "content": "hi"}]})),
+        Some(chat_body(model)),
     )
+}
+
+/// What `chat` asks: a short reply, so the check waits on the router and
+/// the key, never on how long a real model chooses to talk.
+pub(crate) fn chat_body(model: &str) -> Value {
+    json!({"model": model, "max_tokens": 8,
+        "messages": [{"role": "user", "content": "hi"}]})
 }
 
 pub(crate) fn signin(email: &str, password: &str) -> String {
