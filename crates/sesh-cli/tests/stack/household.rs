@@ -448,11 +448,14 @@ fn a_chat_end_to_end(h: &H) {
         got.sort();
         assert_eq!(got, want, "L-ISO-036: exactly the gateway's tools");
     }
-    let rows = s.audit_count(&format!("agent = '{SAM}'"));
+    // The agent's own calls: the core's rows (a run's, a login count's)
+    // are written on their own schedule.
+    let agents_calls = || s.audit_count(&format!("actor = 'agent' AND agent = '{SAM}'"));
+    let rows = agents_calls();
     let a = webui_chat(&h.sam, SAM, "[agent:terminal] run id");
     assert_eq!(a, "Terminal: I have no terminal.", "L-ISO-036: {a}");
     assert_eq!(
-        s.audit_count(&format!("agent = '{SAM}'")),
+        agents_calls(),
         rows,
         "L-ISO-036: the built-in tool call reached the gateway"
     );
