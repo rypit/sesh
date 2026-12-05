@@ -1,11 +1,13 @@
-//! `strict_stack`: the stub stack with `SESH_STUB_STRICT=1`, so with the
-//! household's own protections and none of stub mode's relaxations. One
-//! start checks that nothing of a test stack is in effect, then what the
-//! household's isolation rests on, which only running containers prove:
-//! every network path, every Postgres login, every Redis, every port and
-//! the doctor's checks of them. Then the model eval runs once beside it,
-//! through the household's router, and leaves the stack as it found it
-//! (the eval's own proof is `eval_stack`'s).
+//! `strict_stack` and `strict_ports_stack`: the stub stack with
+//! `SESH_STUB_STRICT=1`, so with the household's own protections and none
+//! of stub mode's relaxations. Each start checks that nothing of a test
+//! stack is in effect; then `strict_stack` checks what the household's
+//! isolation rests on, which only running containers prove: every
+//! network path, every Postgres login and every Redis, and rotates their
+//! secrets; and `strict_ports_stack` checks every port and the doctor's
+//! checks of them, then runs the model eval once beside the stack,
+//! through the household's router, which it leaves as it found it (the
+//! eval's own proof is `eval_stack`'s).
 
 use super::eval::{eval_json, eval_project_gone, reasons};
 use super::*;
@@ -65,17 +67,17 @@ const NOT_OWNED_SQL: &str = "SELECT kind || ' ' || name || ' (' || pg_get_userby
   AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e') \
 ORDER BY 1 LIMIT 20";
 
-#[test]
-#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
-pub(crate) fn strict_stack() {
-    let s = Stack::new("strict-stack");
+/// The agent script plays the runtime's chats, and the eval's passing
+/// side for the eval's tasks.
+const ENV: [(&str, &str); 2] = [STRICT, ("STUB_SCRIPT", "agent")];
+
+/// A strict stub stack, as both groups start it: sam with a runtime and
+/// a browser, ben with a runtime; what sesh printed.
+fn strict(s: &Stack) -> Vec<String> {
     s.step(
         "setup",
         "a strict stub stack: sam with a runtime and a browser, ben with a runtime",
     );
-    // The agent script plays the runtime's chats, and the eval's passing
-    // side for the eval's tasks.
-    let env = [STRICT, ("STUB_SCRIPT", "agent")];
     let mut printed = vec![s.init(&["--stub", "--admin-email", "admin@sesh.test"])];
     s.user("sam");
     s.user("ben");
@@ -109,18 +111,39 @@ pub(crate) fn strict_stack() {
         sam.features.push("testgate".into());
         agents.save(&gateway_dir).unwrap();
     }
-    printed.push(s.up(&env));
+    printed.push(s.up(&ENV));
     // sam chats with sam's agent: a household's gateway starts a run for
     // nothing else.
-    s.people(&["sam"], &env);
+    s.people(&["sam"], &ENV);
+    no_relaxation_is_in_effect(s);
+    printed
+}
 
-    no_relaxation_is_in_effect(&s);
+/// What the household's isolation rests on: no relaxation, every network
+/// path, every Postgres login and Redis, and the rotations of their
+/// secrets.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn strict_stack() {
+    let s = Stack::new("strict-stack");
+    let printed = strict(&s);
     the_browser_and_news_keep_to_public_addresses(&s);
     every_network_path_is_the_layouts(&s);
     every_database_login_is_its_services(&s);
-    every_redis_is_its_clients(&s, &env);
+    every_redis_is_its_clients(&s, &ENV);
+    rotations(&s, &ENV);
+    s.step("L-SEC-032", "nothing sesh printed holds a secret value");
+    assert_printed_no_secret(&s, &printed);
+}
+
+/// Every port on loopback and the doctor's checks of them, then the model
+/// eval once beside the stack, through the household's router.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn strict_ports_stack() {
+    let s = Stack::new("strict-ports-stack");
+    let mut printed = strict(&s);
     ports_are_on_loopback(&s);
-    rotations(&s, &env);
     printed.extend(the_eval_beside_the_stack(&s));
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
     assert_printed_no_secret(&s, &printed);
