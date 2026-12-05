@@ -924,23 +924,47 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         .and_then(|a| a.iter().find(|x| x["name"] == "Ferry sailings"))
         .and_then(|x| x["id"].as_str().map(str::to_string))
         .unwrap_or_else(|| panic!("no schedule: {listed}"));
-    // The yes's own follow-up posts first; then the run's result.
-    let settled = || s.sql("SELECT count(*) FROM runs WHERE state <> 'ended'") == "0";
+    // The yes's own follow-up posts first; then the run's result. A run
+    // ends before the scheduler posts its result, at the end of its pass:
+    // settled is nothing queued, running or waiting to be posted, so the
+    // follow-up's post is in the chat before the messages are counted.
+    let settled = || {
+        s.sql(
+            "SELECT (SELECT count(*) FROM runs WHERE state <> 'ended' \
+             OR (post AND posted_at IS NULL)) \
+             + (SELECT count(*) FROM notes WHERE posted_at IS NULL)",
+        ) == "0"
+    };
     wait_until(60, "the schedule's approval has settled", settled);
     let before = chat_messages(&h.sam, "sesh")
         .map(|c| c.1.len())
         .unwrap_or(0);
+    // The schedule's own runs that were posted: once one more is, and
+    // nothing else waits, its result is the chat's newest message.
+    assert!(
+        id.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')),
+        "a schedule's id: {id}"
+    );
+    let posted = || {
+        s.sql(&format!(
+            "SELECT count(*) FROM runs WHERE source_kind = 'schedule' \
+             AND source = '{id}' AND posted_at IS NOT NULL"
+        ))
+    };
+    let ran_before = posted();
     s.sesh_ok(&["schedule", "run", "sam", "--id", &id]);
-    let mut msgs = vec![];
     wait_until(
         120,
         "L-RUN-016: the run's result reaches sam's chat",
-        || {
-            msgs = chat_messages(&h.sam, "sesh")
-                .map(|c| c.1)
-                .unwrap_or_default();
-            msgs.len() > before && settled()
-        },
+        || posted() != ran_before && settled(),
+    );
+    let msgs = chat_messages(&h.sam, "sesh")
+        .map(|c| c.1)
+        .unwrap_or_default();
+    assert!(
+        msgs.len() > before,
+        "L-RUN-016: the run's result isn't in sam's chat: {msgs:?}"
     );
     let (result, cards) = msgs.last().unwrap().clone();
     assert!(
