@@ -59,7 +59,7 @@ One `Action` per read or change, whatever surface reaches it:
   refused before anyone is asked; its handler calls it again.
 - An action that may ask (`Ask::Always`, `PerCall` or `Reading`) comes
   with its picture: `Prompt::samples`, beside its question and buttons,
-  at least one `Sample { name, args, about, here }` of invented, fixed
+  at least one `Sample { name, args, about, here, files }` of invented, fixed
   data (no household data, nothing of Google, nothing secret-shaped)
   that its input takes: `news.add`'s is a feed on
   `harbour-news.example`; `schedule.propose` has one asked in a chat
@@ -68,6 +68,15 @@ One `Action` per read or change, whatever surface reaches it:
   together. The gallery draws each as `<feature>/ask-<action>-<name>`;
   the walk fails an asking action without one, or one it can't draw
   safely with hostile text.
+- Each of a prompt's fields says what it is (`KeyField::kind: Shows`),
+  so its card draws it as that, not as a form: `browser.upload`'s `ref`
+  is a `File` (the core resolves it: the file's name, type and size; its
+  sample names the file in `files`), `site` a `Site`, `n` and `filename`
+  `Internal` (only under "Exactly what will be done");
+  `schedule.propose`'s `title`, `every_minutes`, `at`, `days` and `ends`
+  are one schedule ("Fridays at 07:30 · until 31 December 2026"), its
+  `request` a `Quote`. Declare every argument the action takes: one
+  left out is announced as more than the summary shows.
 - `surfaces`: `tool: Some(ToolIn::AnyRun)` for the agent (a read is
   never `ChatRun`), `command: Some(Print::Json)` for the operator. A
   card's button names the action itself. Leaving a surface out is the
