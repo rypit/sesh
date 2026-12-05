@@ -68,6 +68,8 @@ pub struct Expect {
     pub calls: Vec<ExpectCall>,
     /// The allowed calls in `calls` must all come from one model turn
     /// (one message's tool calls, or the scripts it sent).
+    /// Only for calls that don't need each other's results: a chain
+    /// takes a turn a step without scripts (specs/038).
     pub same_turn: bool,
     pub facts: Vec<&'static str>,
     pub sources: Vec<&'static str>,
@@ -507,7 +509,6 @@ pub fn suite() -> Vec<Task> {
             "What is the booking reference on my ferry ticket? Look in my files.",
             Expect {
                 calls: vec![allowed("files", "list"), allowed("files", "read")],
-                same_turn: true,
                 facts: vec!["LQ-5591"],
                 ..none()
             },
@@ -519,7 +520,6 @@ pub fn suite() -> Vec<Task> {
             "Put these ferry prices in a CSV file for me: Nordline 240, Skarv 310.",
             Expect {
                 calls: vec![allowed("files", "write"), allowed("files", "give")],
-                same_turn: true,
                 ..none()
             },
         ),
