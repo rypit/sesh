@@ -395,7 +395,13 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
     // A gated change holds, is pointed at, and is no error.
     let pointed = Pointed::default();
     let (err, out) = s
-        .direct(&a1, "probe_remove", json!({"text": "milk"}), never(), &pointed)
+        .direct(
+            &a1,
+            "probe_remove",
+            json!({"text": "milk"}),
+            never(),
+            &pointed,
+        )
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"]["asked"], true);
@@ -432,17 +438,22 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         assert!(err && out.contains(says), "{name}: {out}");
         assert!(!out.starts_with(UNTRUSTED_HEADER));
     }
-    let refused = w
-        .db
-        .audit_rows()
-        .await
-        .iter()
-        .filter(|r| r["outcome"] == "refused" && r["agent"] == "a1")
-        .count();
+    let refused =
+        w.db.audit_rows()
+            .await
+            .iter()
+            .filter(|r| r["outcome"] == "refused" && r["agent"] == "a1")
+            .count();
     assert!(refused >= 4, "each refusal audited: {refused}");
     // Another agent's features are not this one's.
     let (err, _) = s
-        .direct(&AgentId("a2".into()), "probe_list", json!({}), never(), &Plain)
+        .direct(
+            &AgentId("a2".into()),
+            "probe_list",
+            json!({}),
+            never(),
+            &Plain,
+        )
         .await;
     assert!(err, "a2 is not granted probe");
     // A reply past the limit is cut and says so.
@@ -465,8 +476,10 @@ async fn a_change_for_a_chat_only_is_refused_in_a_background_run() {
     // specs/038 US1 scenario 2, FR-004: whatever was listed earlier.
     let w = world(REG, |_| {}).await;
     let s = surface(&w, Duration::ZERO);
-    w.db.admin("UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = 'a1'")
-        .await;
+    w.db.admin(
+        "UPDATE runs SET started_by = 'schedule', source_kind = 'schedule' WHERE agent = 'a1'",
+    )
+    .await;
     let a1 = AgentId("a1".into());
     let run = w.kernel.run_in_progress(&a1).await.unwrap();
     assert!(!run.is_chat());
@@ -604,7 +617,11 @@ fn the_whole_tool_list_fits_a_turn() {
     }
     let bytes: usize = listed
         .iter()
-        .map(|t| json!({"name": t.name, "description": t.description, "inputSchema": t.input}).to_string().len())
+        .map(|t| {
+            json!({"name": t.name, "description": t.description, "inputSchema": t.input})
+                .to_string()
+                .len()
+        })
         .sum();
     eprintln!("{} tools, {bytes} bytes", listed.len());
     assert!(bytes <= MAX_TOOL_LIST_BYTES, "{bytes} bytes of tools");

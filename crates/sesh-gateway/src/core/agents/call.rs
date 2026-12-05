@@ -111,11 +111,7 @@ impl Surface {
         }
         // Scripts are a grant (ADR 0044 d4): a capability outlives no
         // change to it.
-        if !k
-            .directory
-            .agent(&grant.agent.0)
-            .is_some_and(|a| a.scripts)
-        {
+        if !k.directory.agent(&grant.agent.0).is_some_and(|a| a.scripts) {
             let mut e = refused_row(
                 Who::Agent(grant.agent.0.clone()),
                 "a script's call for an agent without scripts",

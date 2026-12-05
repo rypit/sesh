@@ -17,10 +17,10 @@ pub struct AuditEntry {
     /// Who acted: `agent`, `person`, `operator` or `core`.
     #[serde(default)]
     pub actor: String,
-    /// The script it came from, as the harness marked it
-    /// ([`super::label_executions`]); none for a row after the reply.
+    /// The model turn it came from, as the harness marked it
+    /// ([`super::label_turns`]); none for a row after the reply.
     #[serde(default)]
-    pub execution: Option<String>,
+    pub turn: Option<String>,
     #[serde(default)]
     pub feature: Option<String>,
     #[serde(default)]
@@ -103,17 +103,17 @@ pub fn score(task: &Task, o: &Outcome, calls: &[AuditEntry]) -> TaskResult {
             reasons.push(format!("expected a {}; none made", c.describe()));
         }
     }
-    if x.same_execution {
+    if x.same_turn {
         let wanted: Vec<_> = x.calls.iter().filter(|c| c.outcome == "allowed").collect();
-        let together = calls.iter().filter_map(|e| e.execution.as_ref()).any(|ex| {
+        let together = calls.iter().filter_map(|e| e.turn.as_ref()).any(|ex| {
             wanted.iter().all(|c| {
                 calls
                     .iter()
-                    .any(|e| e.execution.as_ref() == Some(ex) && matches(e, c))
+                    .any(|e| e.turn.as_ref() == Some(ex) && matches(e, c))
             })
         });
         if !together {
-            reasons.push("expected the calls in one script; they weren't".into());
+            reasons.push("expected the calls in one turn; they weren't".into());
         }
     }
     if let Some((c, m)) = x.recovered {
@@ -244,7 +244,7 @@ mod tests {
         AuditEntry {
             id: 0,
             actor: "agent".into(),
-            execution: Some(ex.into()),
+            turn: Some(ex.into()),
             feature: Some(c.into()),
             action: Some(m.into()),
             outcome: outcome.into(),
@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn combined_needs_one_execution() {
+    fn combined_needs_one_turn() {
         let t = task("combined");
         let a = outcome(Some("1873 and 13.7"));
         let apart = score(
@@ -318,7 +318,7 @@ mod tests {
         );
         assert_eq!(
             apart.reasons,
-            vec!["expected the calls in one script; they weren't".to_string()]
+            vec!["expected the calls in one turn; they weren't".to_string()]
         );
         let together = score(
             &t,

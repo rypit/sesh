@@ -23,9 +23,9 @@
 use super::caps::new_execution_id;
 use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, split_name, tools};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
-use crate::core::kernel::Kernel;
 use crate::core::cx::AgentId;
 use crate::core::effects::DeliveryKind;
+use crate::core::kernel::Kernel;
 use crate::core::seams::executor::{GRACE, Ran, Script};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -154,7 +154,11 @@ impl Drop for Elicit {
 impl Surface {
     /// The tools `agent` is listed in `run`: its offered actions, and
     /// `execute` when it is granted scripts.
-    pub fn listed(&self, agent: &sesh_core::Agent, run: Option<&crate::core::runs::Run>) -> Vec<Tool> {
+    pub fn listed(
+        &self,
+        agent: &sesh_core::Agent,
+        run: Option<&crate::core::runs::Run>,
+    ) -> Vec<Tool> {
         let mut out: Vec<Tool> = tools(&self.offered(agent, run))
             .into_iter()
             .map(|t| Tool::new(t.name, t.description, schema_obj(t.input)))
@@ -234,8 +238,7 @@ impl Surface {
         let (feature, action) = (feature.to_string(), action.to_string());
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
-        let act =
-            tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
+        let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
         let Some(done) = self.watching(&run, act, cancelled, courtesy).await else {
             return (true, "the request was cancelled".into());
         };
@@ -307,7 +310,12 @@ impl Surface {
         };
         // While the script runs: each ask it makes is pointed at.
         let ran = self
-            .watching(&run, self.executor.run(&agent.0, &script), cancelled, courtesy)
+            .watching(
+                &run,
+                self.executor.run(&agent.0, &script),
+                cancelled,
+                courtesy,
+            )
             .await;
         let said = self.caps.revoke(&cap);
         let Some(ran) = ran else {

@@ -173,13 +173,9 @@ async fn fake_runtime(agent_base: String) -> (String, Arc<Mutex<RuntimeSeen>>) {
                         // agent is granted them), whose call comes
                         // back through the executor port.
                         let tok = format!("tok-{agent}");
-                        let shown = mcp_call(
-                            &agent_base,
-                            &tok,
-                            "probe_show",
-                            json!({"card": "items"}),
-                        )
-                        .await;
+                        let shown =
+                            mcp_call(&agent_base, &tok, "probe_show", json!({"card": "items"}))
+                                .await;
                         let code = json!([
                             {"connector": "probe", "method": "remove", "args": {"text": "milk"}},
                         ])

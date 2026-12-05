@@ -102,7 +102,6 @@ pub fn run(
         config,
         secrets,
         Agents {
-            all: agents,
             scripts: agents,
             ..Default::default()
         },
@@ -112,12 +111,11 @@ pub fn run(
     )
 }
 
-/// The agents a doctor run checks: all of them, those with a runtime
+/// The agents a doctor run checks: those granted scripts, those with a runtime
 /// (specs/009) and those with a browser (specs/010), by name; and, for
 /// the Open WebUI links (specs/016), the users and the runtimes' owners.
 #[derive(Clone, Copy, Default)]
 pub struct Agents<'a> {
-    pub all: &'a [String],
     /// Those granted scripts (specs/038): each has an executor, and no
     /// other agent has.
     pub scripts: &'a [String],
@@ -139,7 +137,6 @@ pub fn run_with(
     tailscale: &dyn Tailscale,
 ) -> Vec<Check> {
     let Agents {
-        all: agents,
         scripts,
         runtimes,
         browsers,
@@ -719,7 +716,10 @@ mod tests {
         );
         let e = checks.iter().find(|c| c.id == "executors-healthy").unwrap();
         assert_eq!(e.status, Status::Fail);
-        assert!(e.detail.contains("executor-mallory runs but its agent isn't granted scripts"));
+        assert!(
+            e.detail
+                .contains("executor-mallory runs but its agent isn't granted scripts")
+        );
     }
 
     #[test]

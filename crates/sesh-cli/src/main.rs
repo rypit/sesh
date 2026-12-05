@@ -107,6 +107,9 @@ enum Command {
         /// Print the run as JSON.
         #[arg(long)]
         json: bool,
+        /// Grant the eval's agent scripts (and an executor), to compare with a run without.
+        #[arg(long)]
+        scripts: bool,
     },
     /// Read the audit log (what agents did, and what was refused), or prune it.
     #[command(args_conflicts_with_subcommands = true)]
@@ -437,6 +440,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tool_calls,
             timeout,
             json,
+            scripts,
         } => {
             let opts = eval::Options {
                 alias,
@@ -445,6 +449,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 tool_calls,
                 timeout,
                 json,
+                scripts,
             };
             return eval_command(&dir, command, opts);
         }
@@ -675,7 +680,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .filter(|a| a.runtime.is_some())
                 .map(|a| a.owner.clone())
                 .collect();
-            let agents: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
             let scripted: Vec<String> = all
                 .iter()
                 .filter(|a| a.scripts)
@@ -686,7 +690,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &config,
                 &secrets,
                 doctor::Agents {
-                    all: &agents,
                     scripts: &scripted,
                     runtimes: &runtimes,
                     browsers: &browsers,
