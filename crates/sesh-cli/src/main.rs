@@ -290,7 +290,7 @@ enum AgentCommand {
     /// Add an agent and generate its token (never printed).
     Add {
         name: String,
-        /// Connectors the agent may use, comma-separated (search, geo, docs, feeds, browser, memory, library, files, schedule, task).
+        /// Features the agent may use, comma-separated: those the gateway serves (`sesh agent add` names them when one is unknown).
         #[arg(long, value_delimiter = ',', required = true)]
         features: Vec<String>,
         /// Whose agent this is: a user (`sesh user add`). Required.

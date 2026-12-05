@@ -276,6 +276,12 @@ pub(crate) mod fake {
                 if to.ends_with("/sub") {
                     note("192.168.1.1");
                 }
+                // A plain-http page whose own host is on the home network:
+                // the port answers 403 itself, and Chromium shows that
+                // answer as the page, at the page's own address.
+                if to.starts_with("http://intranet.example/") {
+                    note("intranet.example");
+                }
                 if to.ends_with("/redirect") {
                     note("10.0.0.1");
                     s.urls
@@ -585,6 +591,19 @@ async fn a_page_is_read_in_a_fresh_context_through_the_egress_port() {
         .await
         .unwrap_err();
     assert!(e.message.contains("home network"), "{}", e.message);
+    // A page whose own host the port refused is refused, not shown: over
+    // plain http Chromium draws the port's 403 at the page's address, so
+    // the page "loads" (found by the strict stack, T033).
+    for action in ["read", "open"] {
+        let e = call(&w, action, json!({"url": "http://intranet.example/router"}))
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.contains("home network"),
+            "{action}: {}",
+            e.message
+        );
+    }
     for url in [
         "http://10.0.0.1/",
         "http://192.168.1.1/",
@@ -604,8 +623,9 @@ async fn a_page_is_read_in_a_fresh_context_through_the_egress_port() {
     assert!(
         navigated
             .iter()
-            .all(|u| u.starts_with("https://news.example/")),
-        "nothing refused reached the browser: {navigated:?}"
+            .all(|u| u.starts_with("https://news.example/")
+                || u.starts_with("http://intranet.example/")),
+        "nothing refused before it reached the browser: {navigated:?}"
     );
 }
 

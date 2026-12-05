@@ -114,7 +114,7 @@ impl Kernel {
             Ok(v) => {
                 tx.commit().await.ok()?;
                 if added.load(Ordering::SeqCst) {
-                    self.deferred_added.notify_waiters();
+                    self.deferred_added.notify_one();
                 }
                 Some(v)
             }

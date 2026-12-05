@@ -381,3 +381,75 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     p.remove_viewer().await;
     assert!(seen.0.lock().unwrap().is_empty(), "no form was sent");
 }
+
+/// The image's own start: a profile locked by an earlier container (a
+/// restored backup, a crash) still starts Chromium. A profile is one
+/// agent's container's alone, and a lock naming another host would
+/// otherwise stop Chromium for good (found by `lifecycle_stack`, T033;
+/// ledger L-OPS-021: a restored install works). Needs the image.
+#[test]
+#[ignore = "needs the browser image: CI's stack matrix runs it (browser_chrome_stack)"]
+fn a_profile_an_earlier_container_locked_still_starts() {
+    let image = std::env::var("SESH_TEST_BROWSER_IMAGE")
+        .expect("the browser image's start script is tested: set SESH_TEST_BROWSER_IMAGE");
+    let profile = std::env::temp_dir().join(format!("sesh-profile-{}", std::process::id()));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::os::unix::fs::symlink("an-earlier-container-1", profile.join("SingletonLock")).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    let seccomp = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/browser/seccomp.json"
+    );
+    let name = format!("sesh-browser-lock-{}", std::process::id());
+    let _gone = Chrome::Image(name.clone());
+    let out = std::process::Command::new("docker")
+        .args(["run", "--detach", "--name", &name, "--security-opt"])
+        .arg(format!("seccomp={seccomp}"))
+        .args([
+            "--cap-drop",
+            "ALL",
+            "-e",
+            "SESH_PROXY=http://127.0.0.1:9",
+            "-v",
+        ])
+        .arg(format!("{}:/profile", profile.display()))
+        .arg(&image)
+        .output()
+        .expect("docker runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let started = std::time::Instant::now();
+    let answers = loop {
+        let probe = std::process::Command::new("docker")
+            .args([
+                "exec",
+                &name,
+                "bash",
+                "-c",
+                "exec 3<>/dev/tcp/127.0.0.1/9223",
+            ])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if probe || started.elapsed() > Duration::from_secs(30) {
+            break probe;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let logs = std::process::Command::new("docker")
+        .args(["logs", &name])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+        .unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&profile);
+    assert!(
+        answers,
+        "Chromium didn't start on a profile locked by an earlier container: {logs}"
+    );
+}

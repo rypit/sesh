@@ -723,7 +723,7 @@ impl Kernel {
                 .await?;
             if added > 0 {
                 tx.commit().await?;
-                self.deferred_added.notify_waiters();
+                self.deferred_added.notify_one();
                 return Ok(n);
             }
         }

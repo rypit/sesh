@@ -341,7 +341,8 @@ pub struct Kernel {
     pub(in crate::core) clock: Clock,
     /// Woken whenever an ask is decided or its call has run.
     decided: Notify,
-    /// Woken when an action added deferred work.
+    /// Woken when an action added deferred work: one permit kept if the
+    /// runner was busy, so work added meanwhile isn't left for its timer.
     pub(in crate::core) deferred_added: Notify,
     /// Woken when a run gains a delivery: the relay sends its cards.
     pub(in crate::core) delivered: Notify,
@@ -1371,7 +1372,7 @@ impl Kernel {
             Ok(o) => match tx.commit().await {
                 Ok(()) => {
                     if added.load(Ordering::SeqCst) {
-                        self.deferred_added.notify_waiters();
+                        self.deferred_added.notify_one();
                     }
                     Ok(o)
                 }

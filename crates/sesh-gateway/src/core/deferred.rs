@@ -84,11 +84,14 @@ impl<'a> Later<'a> {
         };
         self.rows
             .execute(
+                // Added again while it runs: its tries go back to 0, which
+                // `run_item` reads as "due again" when the run ends, so
+                // what was added meanwhile isn't left behind.
                 "INSERT INTO deferred (owner, feature, kind, item, added_at, next_at, state) \
                  VALUES ($1, $2, $3, $4, $5, $5, 'waiting') \
                  ON CONFLICT (owner, feature, kind, item) DO UPDATE \
-                 SET tries = 0, next_at = LEAST(deferred.next_at, EXCLUDED.next_at), state = 'waiting' \
-                 WHERE deferred.state <> 'running'",
+                 SET tries = 0, next_at = LEAST(deferred.next_at, EXCLUDED.next_at), \
+                 state = CASE WHEN deferred.state = 'running' THEN 'running' ELSE 'waiting' END",
                 &[&owner, &self.feature.id, &kind, &id, &self.now],
             )
             .await?;
@@ -228,12 +231,25 @@ impl Kernel {
                 tx.rollback().await?;
                 return Ok(false);
             }
-            tx.rows()
-                .execute("DELETE FROM deferred WHERE id = $1", &[&c.id])
+            // Gone with the work, unless it was added again meanwhile.
+            let gone = tx
+                .rows()
+                .execute(
+                    "DELETE FROM deferred WHERE id = $1 AND tries = $2",
+                    &[&c.id, &c.tries],
+                )
                 .await?;
+            if gone == 0 {
+                tx.rows()
+                    .execute(
+                        "UPDATE deferred SET state = 'waiting' WHERE id = $1",
+                        &[&c.id],
+                    )
+                    .await?;
+            }
             tx.commit().await?;
-            if added.load(Ordering::SeqCst) {
-                self.deferred_added.notify_waiters();
+            if added.load(Ordering::SeqCst) || gone == 0 {
+                self.deferred_added.notify_one();
             }
             Ok(true)
         }
@@ -358,7 +374,7 @@ impl Kernel {
                 }
                 tx.commit().await?;
                 if added.load(Ordering::SeqCst) {
-                    self.deferred_added.notify_waiters();
+                    self.deferred_added.notify_one();
                 }
                 Ok(true)
             }
@@ -803,6 +819,65 @@ mod tests {
             1
         );
         assert_eq!(n(&w, "SELECT count(*) FROM deferred").await, 0);
+    }
+
+    #[tokio::test]
+    async fn work_added_while_the_runner_is_busy_wakes_its_next_wait() {
+        // Found by the stack tier (T033): facts remembered while the
+        // runner worked waited minutes for their vectors, the wake lost
+        // because nothing was waiting when it came.
+        let w = w().await;
+        w.kernel
+            .act(&w.agent("a1", 1), "probe", "later", json!({"item": "w-1"}))
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        w.kernel.deferred_wait(Duration::from_secs(20)).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the wake was lost: waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn work_added_again_while_its_item_runs_runs_again() {
+        // Found by the stack tier (T033): a passage put while its owner's
+        // embedding ran was left for the index's five-minute tick, the
+        // re-add dropped because the item was running.
+        let w = w().await;
+        let a1 = w.agent("a1", 1);
+        let kind = &PROBE.deferred[0];
+        w.kernel
+            .act(&a1, "probe", "later", json!({"item": "r-1"}))
+            .await
+            .unwrap();
+        let claimed = w.kernel.claim(&PROBE, kind).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        w.kernel
+            .act(&a1, "probe", "later", json!({"item": "r-1"}))
+            .await
+            .unwrap();
+        for c in claimed {
+            assert_eq!(w.kernel.run_item(&PROBE, kind, c).await, Some(true));
+        }
+        assert_eq!(
+            n(
+                &w,
+                "SELECT count(*) FROM deferred WHERE item = 'r-1' AND state = 'waiting'"
+            )
+            .await,
+            1,
+            "the thing added again while it ran is due again"
+        );
+        // Run once more with nothing added meanwhile, it is gone.
+        for c in w.kernel.claim(&PROBE, kind).await.unwrap() {
+            w.kernel.run_item(&PROBE, kind, c).await;
+        }
+        assert_eq!(
+            n(&w, "SELECT count(*) FROM deferred WHERE item = 'r-1'").await,
+            0
+        );
     }
 
     #[tokio::test]

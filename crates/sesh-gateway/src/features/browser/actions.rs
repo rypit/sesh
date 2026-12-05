@@ -228,11 +228,22 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let r = read_fresh(&p.cdp, &proxy, url.as_str(), max, timeout(cx)).await;
         let refused = s.refused();
         match r {
+            Ok(_) if own_host_refused(&url, &refused) => Err(Refusal::Invalid(HOME_NETWORK)),
             Ok(v) => Ok(Outcome::result(v)),
             Err(_) if !refused.is_empty() => Err(Refusal::Invalid(HOME_NETWORK)),
             Err(_) => Err(Refusal::Outside(NOT_LOADED)),
         }
     })
+}
+
+/// Whether the egress port refused the page's own host. Over https the
+/// browser shows a refused tunnel as an error page; over plain http it
+/// draws the port's own 403 answer at the page's address, as if the page
+/// had loaded, so the refusal is told by the host alone.
+fn own_host_refused(url: &url::Url, refused: &[String]) -> bool {
+    url.host_str()
+        .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
+        .is_some_and(|h| refused.iter().any(|r| r.eq_ignore_ascii_case(h)))
 }
 
 /// `browser.snapshot`: the page now.
@@ -296,10 +307,11 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let r = p.navigate(url.as_str(), timeout(cx)).await;
         let refused = s.refused();
         let snap = snapshot_of(&p).await;
-        let main_refused = snap
-            .as_ref()
-            .map(|v| v["url"].as_str().unwrap_or("").starts_with("chrome-error:"))
-            .unwrap_or(true);
+        let main_refused = own_host_refused(&url, &refused)
+            || snap
+                .as_ref()
+                .map(|v| v["url"].as_str().unwrap_or("").starts_with("chrome-error:"))
+                .unwrap_or(true);
         if !refused.is_empty() && (r.is_err() || main_refused) {
             return Err(Refusal::Invalid(HOME_NETWORK));
         }

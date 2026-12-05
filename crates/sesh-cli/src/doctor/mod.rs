@@ -164,11 +164,20 @@ pub fn run_with(
     let models: Vec<String> = std::iter::once(crate::webui::PLAIN_MODEL.to_string())
         .chain(runtimes.iter().cloned())
         .collect();
-    checks.push(webui_check(config, secrets, http, &models));
+    // One sign-in for the whole run: Open WebUI limits them per account.
+    let admin = crate::webui::AdminSession::default();
+    checks.push(webui_check(config, secrets, http, &admin, &models));
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
-            checks.push(links_check(config, secrets, http, users, runtime_owners));
+            checks.push(links_check(
+                config,
+                secrets,
+                http,
+                &admin,
+                users,
+                runtime_owners,
+            ));
         }
     }
     if !browsers.is_empty() {

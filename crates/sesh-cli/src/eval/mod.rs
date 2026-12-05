@@ -816,8 +816,23 @@ fn setup_chat(
     }
 }
 
-/// Runs the suite; returns the verdict (contracts/cli.md).
+/// Set by Ctrl-C's handler before it takes the eval project down.
+static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs the suite; returns the verdict (contracts/cli.md). Interrupted,
+/// the handler owns the exit: taking the project down makes the run
+/// itself fail meanwhile, and its error must not exit first (1, not 130).
 pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
+    let r = run_suite(dir, opts);
+    if INTERRUPTED.load(std::sync::atomic::Ordering::SeqCst) {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    r
+}
+
+fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     if !dir.join(crate::config::FILE_NAME).exists() {
         return Err(prereq(
             "no sesh config; run `sesh init` and `sesh up` first",
@@ -900,14 +915,19 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     }));
     {
         // Ctrl-C: remove the eval project, save what ran as incomplete, exit 130.
-        let (p, d, r, n) = (
+        // The project is taken down with the run's own variables: its
+        // Compose file needs the run's database passwords to be read at
+        // all, so a project named without them is never removed.
+        let (p, d, r, n, project) = (
             partial.clone(),
             dir.to_path_buf(),
             redact.clone(),
             tasks.len(),
+            eval_compose_with(dir, Some(&prepared)),
         );
         let _ = ctrlc::set_handler(move || {
-            let _ = eval_compose(&d).down(true);
+            INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = project.down(true);
             let _ = std::fs::remove_dir_all(run_dir(&d));
             if let Ok(mut p) = p.lock() {
                 p.run.complete = false;
