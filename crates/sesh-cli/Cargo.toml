@@ -28,7 +28,7 @@ sha2.workspace = true
 
 [dev-dependencies]
 # The eval's suite is checked against the registry's features (T030).
-sesh-gateway = { path = "../sesh-gateway" }
+sesh-gateway.workspace = true
 tiny_http.workspace = true
 tungstenite.workspace = true
 hmac.workspace = true

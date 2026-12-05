@@ -32,6 +32,7 @@ axum = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "form", "multipart", "stream"] }
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server", "elicitation"] }
 sesh-core = { path = "crates/sesh-core", version = "0.1.0" }
+sesh-gateway = { path = "crates/sesh-gateway", version = "0.1.0" }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 flate2 = "1.1"
