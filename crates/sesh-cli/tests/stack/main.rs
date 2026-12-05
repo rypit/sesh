@@ -5,18 +5,21 @@
 //! a failure names the guarantee it broke. What a lower tier proves
 //! (kernel, conformance, feature, CLI) is not repeated here.
 //!
-//! | Test | Start | Checks | Took here |
+//! | Test | Start | Checks | Took here (one rotation per way) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, one chat end to end, files, Paperless, a background run's post, a login through the secret store, the executor and runtime, the router; its share of the rotations | ~11 min |
-//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; ports; the doctor's failures; the eval beside it, passing and failing | ~10.5 min |
-//! | `lifecycle_stack` | stub mode, one person's things | `sesh up` and `sesh down`, the secret store rotated and rebuilt, an owner unlinked, an agent removed, then backup, wipe and restore (a second start) | ~12.5 min |
-//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model; its share of the rotations | ~10 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, one chat end to end, files, Paperless, a background run's post, a login through the secret store, the executor and runtime, the router; its share of the rotations | 8 min |
+//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; ports; the doctor's failures; the eval beside it, passing and failing | ~10 min (est.) |
+//! | `lifecycle_stack` | stub mode, one person's things | `sesh up` and `sesh down`, the secret store rotated and rebuilt, an owner unlinked, an agent removed, then backup, wipe and restore (a second start) | ~11 min (est.) |
+//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model; its share of the rotations | ~7.5 min (est.) |
 //! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | ~1 min |
 //!
 //! A start (`sesh up` on a fresh data directory, images present) took
-//! 65-110 s here; most of each group is its steps, and a third of all
-//! of it is the rotations (`Stack::rotate_each`: 31 secrets, 7-45 s
-//! each, as `sesh secret rotate` recreates each secret's readers).
+//! 65-110 s here; most of each group is its steps. Rotations take 7-45 s
+//! each, as `sesh secret rotate` recreates each secret's readers, so by
+//! default (and on a pull request) a group rotates only the first secret
+//! of each way of applying a value (`Stack::rotate_each`, `short_set`);
+//! `SESH_STACK_ROTATIONS=all` rotates all 31, as CI does on pushes to
+//! main and on manual runs.
 //!
 //! They need Docker and the dev images, and are ignored by default:
 //!
@@ -244,13 +247,15 @@ fn rotated_names() -> Vec<String> {
     out
 }
 
-/// L-OPS-022: every rotatable secret is rotated by a stack test, with a
-/// check that its service works afterwards. What `sesh secret list`
+/// L-OPS-022: every rotatable secret is rotated by a stack test in the
+/// full set (`SESH_STACK_ROTATIONS=all`: pushes to main and manual runs),
+/// with a check that its service works afterwards; a pull request's run
+/// rotates the first of each way of applying a value (`short_set`). What `sesh secret list`
 /// calls rotatable, on an install with an agent runtime and a user
 /// (their keys are per name, rotated by any name). No Docker needed:
 /// `sesh init` and `user add` write only files.
 #[test]
-fn every_rotatable_secret_is_rotated_by_a_stack_test() {
+fn every_rotatable_secret_is_rotated_in_the_full_set() {
     let dir = std::env::temp_dir().join(format!("sesh-rotation-guard-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let sesh = |args: &[&str]| {
@@ -315,8 +320,25 @@ fn every_rotatable_secret_is_rotated_by_a_stack_test() {
         .collect();
     assert!(
         missing.is_empty(),
-        "L-OPS-022: no stack test rotates {missing:?}; add it to a `stack.rotate_each(…)` step in the group that checks its service"
+        "L-OPS-022: no stack test rotates {missing:?}; add it to a `stack.rotate_each(…)` step's full set in the group that checks its service"
     );
+}
+
+/// L-OPS-022: the short set keeps the first of each way of applying a
+/// value, in the group's order, so every way a group's full set has is
+/// rotated on a pull request too.
+#[test]
+fn the_short_set_rotates_one_secret_per_way_of_applying() {
+    let way = |n: &str| {
+        match n {
+            "A" | "C" => "settings",
+            "B" | "E" => "router key",
+            _ => "postgres superuser",
+        }
+        .to_string()
+    };
+    assert_eq!(short_set(&["A", "B", "C", "D", "E"], way), vec!["A", "B", "D"]);
+    assert_eq!(short_set(&[], way), Vec::<&str>::new());
 }
 
 #[test]

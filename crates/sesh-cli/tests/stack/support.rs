@@ -1328,6 +1328,24 @@ pub(crate) fn containers() -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// Whether the stack tests rotate every secret (`SESH_STACK_ROTATIONS=all`,
+/// which CI sets on pushes to main and on manual runs) or, by default
+/// and on a pull request, one per way of applying a new value. The one
+/// place the variable is read.
+pub(crate) fn all_rotations() -> bool {
+    std::env::var("SESH_STACK_ROTATIONS").as_deref() == Ok("all")
+}
+
+/// The first of `names` for each way of applying a value, in order.
+pub(crate) fn short_set<'a>(names: &[&'a str], way: impl Fn(&str) -> String) -> Vec<&'a str> {
+    let mut seen = std::collections::BTreeSet::new();
+    names
+        .iter()
+        .copied()
+        .filter(|n| seen.insert(way(n)))
+        .collect()
+}
+
 impl Stack {
     /// L-OPS-022: `sesh secret rotate <name> --yes` with `env` as the
     /// group's own `sesh up` uses. It succeeds in under 2 minutes, the
@@ -1386,13 +1404,39 @@ impl Stack {
 
     /// Rotates each of `names` in turn, then runs `check(name)`: the
     /// group's own proof that the service still works with the new value.
-    /// `every_rotatable_secret_is_rotated_by_a_stack_test` reads the names.
+    /// `names` is the full set, which `every_rotatable_secret_is_rotated_in_the_full_set`
+    /// reads; unless `all_rotations()`, only the first of each way of
+    /// applying a value (`sesh secret list`'s `apply`) is rotated
+    /// (`short_set`), so a way the table gains is never skipped.
     pub(crate) fn rotate_each(&self, env: &[(&str, &str)], names: &[&str], check: impl Fn(&str)) {
         // Settle the stack first: a rotation runs `sesh up`, which would
         // also apply any change the test made before, and L-OPS-022
         // counts only the secret's readers.
         self.up(env);
-        for name in names {
+        let chosen = if all_rotations() {
+            names.to_vec()
+        } else {
+            let listed: Value =
+                serde_json::from_str(&self.sesh_ok(&["secret", "list", "--json"])).unwrap();
+            let way = |name: &str| {
+                listed
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == name)
+                    .and_then(|r| r["apply"].as_str())
+                    .unwrap_or_else(|| panic!("no secret {name}: {listed}"))
+                    .to_string()
+            };
+            short_set(names, way)
+        };
+        eprintln!(
+            "   rotating {} of {} ({})",
+            chosen.len(),
+            names.len(),
+            if all_rotations() { "all" } else { "one per way of applying; SESH_STACK_ROTATIONS=all for every one" }
+        );
+        for name in chosen {
             self.rotate(env, name);
             check(name);
         }

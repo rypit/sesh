@@ -322,6 +322,19 @@ terms below are used as defined there.
     (kernel) and `strict_stack` (a strict stack's gateway answers 404
     and records no such run); ledger L-ISO-090.
 
+33. **A pull request rotates one secret per way of applying a value.**
+    Each rotation recreates its readers (7 to 45 s), and all of them
+    made a third of the stack tier's time. On a pull request, and by
+    default locally, each stack group rotates the first secret its list
+    names for each way a new value is applied (`secrets::Apply`, shown
+    as `apply` by `sesh secret list --json`), chosen at run time from
+    the table, so a way the table gains is rotated without a list to
+    update. Pushes to main and manual runs rotate every secret
+    (`SESH_STACK_ROTATIONS=all`, read only by the stack tests'
+    `all_rotations`). Every rotatable secret stays in some group's full
+    set (`every_rotatable_secret_is_rotated_in_the_full_set`); ledger
+    L-OPS-022.
+
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.
 

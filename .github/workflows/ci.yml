@@ -280,9 +280,9 @@ jobs:
   # The stack tier (ADR 0043 d23; crates/sesh-cli/tests/stack/main.rs):
   # one job a stack configuration, each starting its stack once and
   # checking every ledger line that configuration proves. The run takes
-  # about as long as the image jobs plus the slowest group (10-13 minutes
-  # each on a developer's machine; their steps and the 31 rotations, not
-  # their starts, are most of it). A new check joins the group whose
+  # about as long as the image jobs plus the slowest group. A pull request
+  # rotates one secret per way of applying a value in each group; pushes
+  # to main and manual runs rotate all 31 (SESH_STACK_ROTATIONS, below). A new check joins the group whose
   # stack it needs (`the_stack_jobs_are_the_groups`); a new group gets its
   # entry here (`every_stack_test_has_a_ci_job`).
   stack:
@@ -433,6 +433,10 @@ jobs:
       - name: Stack test
         env:
           SESH_TEST_NO_INTERNET: "1"
+          # A pull request rotates one secret per way of applying a value;
+          # main and manual runs rotate every one (stack/support.rs,
+          # `all_rotations`).
+          SESH_STACK_ROTATIONS: ${{ github.event_name == 'pull_request' && 'short' || 'all' }}
           SESH_STACK_STATS: /tmp/stack-stats.md
           SESH_UP_TIMINGS: /tmp/up-timings.txt
         run: make stack-test STACK_TESTS="${{ matrix.tests }}"

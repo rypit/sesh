@@ -133,7 +133,9 @@ screenshots-check:
 # test's name is part of another's (the CI guard checks). Running no test
 # fails: a name that matches nothing must not pass. SESH_STACK_KEEP=1
 # leaves the stack running and SESH_STACK_DIR=<dir> reuses it, for a
-# developer's loop.
+# developer's loop. Each group rotates one secret per way of applying a
+# new value; SESH_STACK_ROTATIONS=all rotates every secret, as CI does on
+# pushes to main and on manual runs.
 STACK_TESTS ?=
 stack-test:
 	@mkdir -p target

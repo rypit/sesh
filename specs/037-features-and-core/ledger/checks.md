@@ -943,7 +943,8 @@ the tier to the ledger and to CI:
 `every_stack_line_of_the_ledger_is_checked_by_a_stack_test` (each
 `stack` line's id is in a group's steps or in `browser_chrome.rs`, and
 no step names a line the ledger hasn't),
-`every_rotatable_secret_is_rotated_by_a_stack_test`,
+`every_rotatable_secret_is_rotated_in_the_full_set`,
+`the_short_set_rotates_one_secret_per_way_of_applying`,
 `every_stack_test_has_a_ci_job` and `the_stack_jobs_are_the_groups`.
 `household` is `stack/household.rs::household_stack` (stub mode with
 its relaxations, two people with runtimes, a browser); `strict` is
@@ -975,7 +976,7 @@ relay as Open WebUI sends them.
 | L-SEC-001 (the stack half), L-SEC-010 (the stack half) | `household` (`a_login_through_the_secret_store`: typed on its card, read back through Infisical by the gateway alone, filled into the real browser's page; Infisical refuses a read with no login); `lifecycle` (across rotations, a reset and a restore) |
 | L-UNT-002 | `household` (`agent_text_changes_no_configuration`) |
 | L-OTH-014 | `household` (`an_agents_name_and_home`) |
-| L-OPS-022 | the four groups' `rotations` steps, each with its services' own proof; `main.rs::every_rotatable_secret_is_rotated_by_a_stack_test` |
+| L-OPS-022 | the four groups' `rotations` steps, each with its services' own proof. On a pull request (and by default locally) each group rotates the first secret of each way of applying a value its list has (`Stack::rotate_each`, `short_set`, from `sesh secret list`'s `apply`, which is `secrets::Apply::label`); `SESH_STACK_ROTATIONS=all`, which CI sets on pushes to main and on manual runs, rotates every one (ADR 0043 d33). `main.rs::every_rotatable_secret_is_rotated_in_the_full_set`, `the_short_set_rotates_one_secret_per_way_of_applying`; `secret_cmd.rs::tests::list_shows_names_classes_and_times_never_values` (the `apply` field) |
 | L-SEC-007, L-SEC-008 | `household` (`no_secret_anywhere`; the runtime's own credential files are 0600, ADR 0027) |
 | L-SEC-032 | `household`, `strict`, `lifecycle` (everything each printed); `Stack::rotate` (each rotation's output) |
 | L-EGR-031, L-SEC-012 | `strict` (`no_relaxation_is_in_effect`, `the_browser_and_news_keep_to_public_addresses`) |
@@ -985,7 +986,7 @@ relay as Open WebUI sends them.
 | L-OPS-045 | `strict` (a container on an extra network fails network-layout by name; put right, it passes) |
 | L-ISO-081, L-ISO-082, L-ISO-084, L-OPS-041, L-OPS-044 | `strict` (`every_database_login_is_its_services`) |
 | L-ISO-083 | `strict` (`every_redis_is_its_clients`) |
-| L-OPS-040, L-OPS-042, L-OPS-043 (the fresh install's half) | `strict` (a second `sesh up` moves no ownership, network or login rule and says nothing of them; db-isolation, services-healthy and network-layout pass). The upgrade halves are retired with d30 (only fresh installs exist; T035 removes the hand-over and the old network's removal): for the owner to confirm. |
+| L-OPS-040, L-OPS-042, L-OPS-043 (the fresh install's half) | `strict` (a second `sesh up` moves no ownership, network or login rule and says nothing of them; db-isolation, services-healthy and network-layout pass). The upgrade halves are retired under d30 (only fresh installs exist), decided by the owner 2026-12-05. |
 | L-EGR-012, L-OPS-048 | `strict` (`ports_are_on_loopback`) |
 | L-MDL-024, L-SEC-055, L-ISO-087, L-OPS-053, L-EGR-033 (the stack half) | `strict` (`the_eval_beside_the_stack`: the suite against the passing script, twice alike; the household's agents and audit log untouched; during a run the eval executor reaches only its gateway's executor port; an interrupted run exits 130 and leaves no project; the suite against the failing script, each task for its own reason; the runs' files private and free of secrets) |
 | L-APR-060, L-APR-061, L-CRD-027, L-FIL-028, L-IDX-024, L-MDL-027, L-MDL-028, L-MDL-029, L-MDL-030, L-MDL-031, L-MDL-032, L-UNT-037, L-OTH-033 (the stub's side) | `strict` (`the_eval_beside_the_stack`: each task passes against the passing script and fails against the failing one for the reason it names) |
@@ -1038,5 +1039,6 @@ Not checked on a stack, and why: none of the ledger's `stack` lines.
 L-EGR-035 asserts only under CI's internet block. L-MDL-023's "instead
 of hanging" is bounded by the router's own timeout for the alias
 (120 s): the first chat after the inference server stops took about
-80 s when the router held a connection to it, 5 s when it didn't; a
-tighter bound would need a router setting (for the owner).
+80 s when the router held a connection to it, 5 s when it didn't. The
+owner decided 2026-12-05 that the bound at the router's 120 s timeout
+stands.

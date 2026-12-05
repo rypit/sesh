@@ -25,6 +25,8 @@ pub struct Listed {
     pub class: &'static str,
     pub readers: Vec<String>,
     pub purpose: &'static str,
+    /// How a new value is applied (`Apply::label`).
+    pub apply: &'static str,
     pub last_rotated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_to_change: Option<&'static str>,
@@ -61,6 +63,7 @@ pub fn list(dir: &Path) -> Result<Vec<Listed>> {
                 readers: readers_of(row, &n),
                 class: row.class.label(),
                 purpose: row.purpose,
+                apply: row.apply.label(),
                 last_rotated: meta.keys.get(&n).and_then(|t| t.rotated),
                 where_to_change: row.where_to_change,
                 name: n,
@@ -752,6 +755,10 @@ mod tests {
         assert!(text.contains("(change in Infisical's settings, as admin@sesh.local)"));
         let json = serde_json::to_string(&rows).unwrap();
         assert!(json.contains("\"class\":\"rotate, signs out\""));
+        // The stack tests pick one rotation per way of applying a value.
+        assert_eq!(row("POSTGRES_PASSWORD").apply, "postgres superuser");
+        assert_eq!(row("GATEWAY_DB_PASSWORD").apply, "settings");
+        assert!(json.contains("\"apply\":\"service admin: paperless\""));
     }
 
     #[test]

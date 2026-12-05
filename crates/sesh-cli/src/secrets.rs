@@ -68,6 +68,24 @@ pub enum Apply {
     Nothing,
 }
 
+impl Apply {
+    /// The way's name in `sesh secret list --json`: the stack tests
+    /// rotate one secret per way on a pull request (`Stack::rotate_each`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Apply::Settings => "settings",
+            Apply::PostgresSuperuser => "postgres superuser",
+            Apply::RouterKey => "router key",
+            Apply::ServiceAdmin(Admin::OpenWebUi) => "service admin: open-webui",
+            Apply::ServiceAdmin(Admin::Paperless) => "service admin: paperless",
+            Apply::ServiceAdmin(Admin::Miniflux) => "service admin: miniflux",
+            Apply::InfisicalClientSecret => "infisical client secret",
+            Apply::WebuiChatKey => "webui chat key",
+            Apply::Nothing => "nothing",
+        }
+    }
+}
+
 /// One secret sesh writes (data-model.md, Secret).
 #[derive(Debug, Clone, Copy)]
 pub struct Secret {
