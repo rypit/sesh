@@ -6,7 +6,7 @@
 //!   filled with numbers, times, validated host names or other `Words`.
 //!   There is no way to make one from a `String`.
 //! - `Outside` is anything an agent wrote or that came from outside (a
-//!   memory, a schedule's name, an event's title, a mail). It is bounded
+//!   memory, a schedule's name, a page's title, a file's name). It is bounded
 //!   when it is made and drawn only by `escape`: HTML's special
 //!   characters become entities, control, direction and invisible
 //!   characters become a visible marker (`⟦U+202E⟧`), and it sits in its
@@ -64,7 +64,7 @@ fn entity(c: char) -> Option<&'static str> {
 /// look-alikes such as a Cyrillic "а".
 pub fn escape(s: &str, kind: FieldKind) -> String {
     let mut out = String::with_capacity(s.len() + s.len() / 8);
-    let address = matches!(kind, FieldKind::Address | FieldKind::Addresses);
+    let address = kind == FieldKind::Address;
     for c in s.chars() {
         if let Some(e) = entity(c) {
             out.push_str(e);
@@ -634,7 +634,7 @@ impl Outside {
     }
 
     /// Outside text whose line breaks and tabs are kept (a memory, a
-    /// request, a mail's body); a `Quote` shows it pre-wrapped.
+    /// request, a note's text); a `Quote` shows it pre-wrapped.
     pub fn lines(text: &str, max: usize) -> Self {
         Outside {
             text: bound(text, max),

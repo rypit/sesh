@@ -16,8 +16,6 @@
 //! - Rules are written only by the kernel, for a person or the operator
 //!   (never an agent's call); they are never changed but to be revoked
 //!   or to note when one last matched, which the table's grants enforce.
-//!
-//! Nothing of mail is here (d29): no address kind, no list of recipients.
 
 use super::data::{self, Error, FromRow, Row, Rows};
 use serde_json::{Value, json};

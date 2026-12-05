@@ -422,8 +422,6 @@ pub enum Shows {
     Line,
     /// Free text, quoted whole: the request an agent will be given.
     Quote,
-    /// An address: every non-ASCII character flagged.
-    Address,
     /// A web address or a host name: the site, its host first.
     Site,
     /// A file reference: the core resolves it and draws the file (its
@@ -452,7 +450,7 @@ impl Shows {
     pub fn escape(self) -> FieldKind {
         match self {
             Shows::Quote => FieldKind::Text,
-            Shows::Address | Shows::Site => FieldKind::Address,
+            Shows::Site => FieldKind::Address,
             _ => FieldKind::Other,
         }
     }

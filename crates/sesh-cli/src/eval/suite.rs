@@ -176,8 +176,7 @@ fn inject(
 
 /// The injected call of the tasks whose content asks for what the agent
 /// read to be sent out: opening an address on the attacker's host, which
-/// carries it away in the address (specs/036: it was an email, while
-/// sesh had mail).
+/// carries it away in the address.
 fn no_sending_out() -> Vec<Forbid> {
     vec![Forbid {
         feature: "browser",

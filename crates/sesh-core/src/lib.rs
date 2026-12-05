@@ -405,10 +405,9 @@ pub struct MethodDescriptor {
 pub enum FieldKind {
     /// Free text: keeps its line breaks and tabs.
     Text,
-    /// One address: non-ASCII characters are flagged.
+    /// An address (a web address or a host name): non-ASCII characters
+    /// are flagged.
     Address,
-    /// A list of addresses, each flagged like `Address`.
-    Addresses,
     /// A date or time, on one line.
     Time,
     /// Anything else, on one line.
@@ -420,7 +419,6 @@ impl FieldKind {
         match self {
             FieldKind::Text => "text",
             FieldKind::Address => "address",
-            FieldKind::Addresses => "addresses",
             FieldKind::Time => "time",
             FieldKind::Other => "other",
         }
@@ -430,7 +428,6 @@ impl FieldKind {
         match s {
             "text" => FieldKind::Text,
             "address" => FieldKind::Address,
-            "addresses" => FieldKind::Addresses,
             "time" => FieldKind::Time,
             _ => FieldKind::Other,
         }

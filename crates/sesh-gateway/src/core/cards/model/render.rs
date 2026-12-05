@@ -580,13 +580,16 @@ You approved this.</p>"
         // a box of their own.
         assert_eq!(
             one(Block::Fields(vec![
-                Fact::new("To", Value::Outside(Outside::address("a@b.example", 100))),
-                Fact::new("Kind", Value::Words("Mail".into())),
+                Fact::new(
+                    "Host",
+                    Value::Outside(Outside::address("shop.example", 100))
+                ),
+                Fact::new("Kind", Value::Words("Page".into())),
                 Fact::new("When", Value::Time(Time::new(AT, TimeStyle::Date))),
                 Fact::new("Asked", Value::Quote(Outside::lines("x\ny", 100))),
             ])),
-            "<dl class=fields><div><dt>To</dt><dd><bdi dir=auto>a@b.example</bdi></dd></div>\
-<div><dt>Kind</dt><dd>Mail</dd></div><div><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
+            "<dl class=fields><div><dt>Host</dt><dd><bdi dir=auto>shop.example</bdi></dd></div>\
+<div><dt>Kind</dt><dd>Page</dd></div><div><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
 data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
 <div><dt>Asked</dt><dd><div class=quote><bdi dir=auto>x\ny</bdi></div></dd></div></dl>"
         );
@@ -684,22 +687,22 @@ data-style=day>Thursday 15 January 2026</time></h2>"
         // doesn't declare under its raw name, as code; every value whole.
         let rows = vec![
             CallRow {
-                label: CallLabel::Ours("To".into()),
+                label: CallLabel::Ours("Site".into()),
                 value: vec![
-                    Outside::whole("a@x.org", sesh_core::FieldKind::Addresses),
-                    Outside::whole("<b@x.org>", sesh_core::FieldKind::Addresses),
+                    Outside::whole("x.org", sesh_core::FieldKind::Address),
+                    Outside::whole("<b.x.org>", sesh_core::FieldKind::Address),
                 ],
             },
             CallRow {
-                label: CallLabel::Theirs(o("To</dt>")),
+                label: CallLabel::Theirs(o("Site</dt>")),
                 value: vec![Outside::whole("x", sesh_core::FieldKind::Other)],
             },
         ];
         let call = one(Block::Call(rows));
         assert_eq!(
             call,
-            "<dl class=call><div><dt>To</dt><dd><bdi dir=auto>a@x.org</bdi><br>\
-<bdi dir=auto>&lt;b@x.org&gt;</bdi></dd></div><div><dt><code><bdi dir=auto>To&lt;/dt&gt;</bdi></code></dt>\
+            "<dl class=call><div><dt>Site</dt><dd><bdi dir=auto>x.org</bdi><br>\
+<bdi dir=auto>&lt;b.x.org&gt;</bdi></dd></div><div><dt><code><bdi dir=auto>Site&lt;/dt&gt;</bdi></code></dt>\
 <dd><bdi dir=auto>x</bdi></dd></div></dl>"
         );
         assert!(!call.contains("another argument"));

@@ -160,7 +160,7 @@ mod tests {
         );
         assert!(
             Served::parse(
-                r#"{"features": ["news"], "tests": [], "adversarial": ["mail"], "outside": []}"#
+                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": []}"#
             )
             .is_err(),
             "content from a feature it doesn't serve"

@@ -39,7 +39,7 @@ mod tests {
         sesh_core::Agent {
             name: name.into(),
             token_sha256: "0".repeat(64),
-            features: vec!["mail".into()],
+            features: vec!["memory".into()],
             owner: "ana".into(),
             runtime: None,
             display_name: None,
