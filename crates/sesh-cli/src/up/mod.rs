@@ -701,7 +701,7 @@ impl<'a> Up<'a> {
         )?;
         self.client_key(
             secrets::EVAL_ROUTER_KEY,
-            "sesh-eval",
+            EVAL_KEY_LABEL,
             "the eval's",
             &aliases,
         )?;
@@ -749,7 +749,7 @@ impl<'a> Up<'a> {
         let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
         match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
             None => {
-                let key = create_client_key(self.http, &url, &master, "sesh-gateway", &channel)?;
+                let key = create_client_key(self.http, &url, &master, GATEWAY_KEY_LABEL, &channel)?;
                 self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
                 self.secrets.save(self.dir)?;
                 self.report.push(
@@ -990,6 +990,38 @@ impl<'a> Up<'a> {
 pub fn down(compose: &dyn Compose) -> Result<()> {
     compose.down(false)
 }
+
+/// The two keys an eval run uses on a router: the harness's, as
+/// `EVAL_ROUTER_KEY` is, and its gateway's, as `GATEWAY_ROUTER_KEY` is.
+pub(crate) struct EvalRouterKeys {
+    pub eval: String,
+    pub gateway: String,
+}
+
+/// Makes them on the eval's own router (test-only, ADR 0043 d34) exactly
+/// as `sesh up` makes the household's: the same labels, the eval's key
+/// limited to the chat aliases and the gateway's to its own `sesh-`
+/// aliases.
+pub(crate) fn eval_router_keys(
+    http: &dyn Http,
+    url: &str,
+    master: &str,
+    config: &Config,
+) -> Result<EvalRouterKeys> {
+    let chat = config.chat_aliases();
+    let channel = compose::channel_aliases(config)?;
+    fn refs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+    Ok(EvalRouterKeys {
+        eval: create_client_key(http, url, master, EVAL_KEY_LABEL, &refs(&chat))?,
+        gateway: create_client_key(http, url, master, GATEWAY_KEY_LABEL, &refs(&channel))?,
+    })
+}
+
+/// The router's labels for the eval's and the gateway's keys.
+const EVAL_KEY_LABEL: &str = "sesh-eval";
+const GATEWAY_KEY_LABEL: &str = "sesh-gateway";
 
 fn create_client_key(
     http: &dyn Http,
@@ -2976,6 +3008,28 @@ mod tests {
         });
         let compose = fake();
         run(&dir, &compose, &http).unwrap();
+        // ADR 0043 d34: the eval's own router gets the same two keys, made
+        // by the same code, with the same labels and aliases.
+        let made = seen.borrow().len();
+        let keys = eval_router_keys(
+            &http,
+            "http://127.0.0.1:7140",
+            "master",
+            &Config::load(&dir).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (keys.eval.as_str(), keys.gateway.as_str()),
+            ("sk-sesh-eval", "sk-sesh-gateway")
+        );
+        {
+            let seen = seen.borrow();
+            let (up, eval) = seen.split_at(made);
+            assert_eq!(eval.len(), 2);
+            for k in eval {
+                assert!(up.contains(k), "{k:?} isn't as `sesh up` made it: {up:?}");
+            }
+        }
         let seen = seen.borrow();
         let models = |alias: &str| {
             seen.iter()

@@ -51,6 +51,52 @@ const FAKES: &str = "http://fakes:8000";
 /// The gateway's database role, as `sesh up` makes it.
 const GATEWAY_ROLE: &str = sesh_core::GATEWAY_DB_ROLE;
 
+/// The eval project's own router (test-only, ADR 0043 d34): LiteLLM
+/// between the harness and the eval gateway on one side and the stub on
+/// the other, added to the project with `SESH_EVAL_ROUTER=own`.
+pub const EVAL_ROUTER_COMPOSE: &str = include_str!("../../../../deploy/eval/compose.router.yaml");
+/// The variable that asks for it, and its one value.
+pub const ROUTER_VAR: &str = "SESH_EVAL_ROUTER";
+/// Its loopback port, for the harness.
+pub const EVAL_ROUTER_PORT: u16 = 7140;
+/// Where the eval gateway's model channel reaches it.
+const EVAL_ROUTER: &str = "http://litellm-eval:4000";
+/// The overlay's name in the run's directory.
+const ROUTER_FILE: &str = "compose.router.yaml";
+
+/// Which router a run goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Router {
+    /// The operator's (`sesh up`'s), with `EVAL_ROUTER_KEY`: what
+    /// `sesh eval` measures.
+    Household,
+    /// The eval project's own, with the stub behind it: test-only.
+    Own,
+}
+
+/// The router `SESH_EVAL_ROUTER` asks for: its own only in stub mode,
+/// where the model is the stub, so no operator's run can measure it.
+pub fn router_mode(config: &Config, var: Option<&str>) -> Result<Router> {
+    match var.unwrap_or("") {
+        "" => Ok(Router::Household),
+        "own" if crate::init::is_stub(config) => Ok(Router::Own),
+        "own" => bail!(
+            "{ROUTER_VAR}=own runs the eval through a router of its own with the stub behind it: only in stub mode"
+        ),
+        other => bail!("{ROUTER_VAR} is `own` or unset, not {other:?}"),
+    }
+}
+
+/// The run's secrets for its own router, none of which outlives it.
+pub struct OwnRouter {
+    pub master_key: String,
+    pub salt_key: String,
+    /// The router's database role's, in the eval's own Postgres.
+    pub db_pw: String,
+    /// The eval gateway's key, made on the router once it is up.
+    pub channel_key: String,
+}
+
 /// A missing prerequisite: exit code 3 (contracts/cli.md).
 #[derive(Debug)]
 pub struct Prerequisite(pub String);
@@ -127,17 +173,21 @@ pub fn uncovered(served: &Served) -> Vec<String> {
 
 /// The eval gateway's settings: every outside service the gateway's
 /// features reach at one address is the fakes (research.md R2).
-pub fn eval_gateway(served: &Served) -> GatewaySettings {
+pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
     let mut g = GatewaySettings::default();
     for c in &served.outside {
         g.outside.insert(c.clone(), FAKES.into());
     }
     // Files (specs/028): the fakes stand in for Open WebUI's file and chat
     // routes, holding two files of the eval user's; the model channel's
-    // file-reading purpose is the stub's. Search finds by phrase and words
-    // (no embedding model), so nothing in the eval depends on one.
+    // file-reading purpose is the stub's, directly or through the eval's
+    // own router. Search finds by phrase and words (no embedding model),
+    // so nothing in the eval depends on one.
     g.schedules.webui_url = format!("{FAKES}/fake/webui");
-    g.channel.router_url = FAKES.into();
+    g.channel.router_url = match router {
+        Router::Household => FAKES.into(),
+        Router::Own => EVAL_ROUTER.into(),
+    };
     g.channel.aliases = vec![sesh_core::CHANNEL_TEXT_ALIAS.into()];
     // The browser reaches only the fake sites.
     g.browser.agents = vec![EVAL_AGENT.into()];
@@ -207,11 +257,48 @@ pub struct Prepared {
     pub gateway_db_pw: String,
     /// The eval Postgres's superuser's.
     pub db_pw: String,
+    /// With the eval's own router: its secrets.
+    pub router: Option<OwnRouter>,
+}
+
+impl Prepared {
+    /// Every value of the run's that must never be printed or saved.
+    pub fn values(&self) -> Vec<String> {
+        let mut v = vec![
+            self.ntfy_gateway_pw.clone(),
+            self.ntfy_person_pw.clone(),
+            self.admin_token.clone(),
+            self.gateway_db_pw.clone(),
+            self.db_pw.clone(),
+        ];
+        if let Some(r) = &self.router {
+            v.extend([
+                r.master_key.clone(),
+                r.salt_key.clone(),
+                r.db_pw.clone(),
+                r.channel_key.clone(),
+            ]);
+        }
+        v.retain(|x| !x.is_empty());
+        v
+    }
 }
 
 /// Writes the run's files; only the token's hash reaches the gateway
-/// (data-model.md Eval agent).
-pub fn prepare(dir: &Path, token: &str, served: &Served) -> Result<Prepared> {
+/// (data-model.md Eval agent). With `own_router` (the run's `sesh.toml`,
+/// in stub mode), also the router overlay and the router's config,
+/// rendered as `sesh up` renders it.
+pub fn prepare(
+    dir: &Path,
+    token: &str,
+    served: &Served,
+    own_router: Option<&Config>,
+) -> Result<Prepared> {
+    let router = if own_router.is_some() {
+        Router::Own
+    } else {
+        Router::Household
+    };
     let root = store::evals_dir(dir);
     secrets::ensure_private_dir(&root)?;
     let rdir = run_dir(dir);
@@ -230,7 +317,7 @@ pub fn prepare(dir: &Path, token: &str, served: &Served) -> Result<Prepared> {
     .save(&gdir)?;
     std::fs::write(
         gdir.join("gateway.toml"),
-        toml::to_string_pretty(&eval_gateway(served))?,
+        toml::to_string_pretty(&eval_gateway(served, router))?,
     )?;
     for f in ["agents.toml", "users.toml", "gateway.toml"] {
         mode(&gdir.join(f), 0o644)?;
@@ -261,13 +348,70 @@ pub fn prepare(dir: &Path, token: &str, served: &Served) -> Result<Prepared> {
     )?;
     std::fs::rename(rdir.join(crate::ntfy::FILE), rdir.join("ntfy-server.yml"))?;
     mode(&rdir.join("ntfy-server.yml"), 0o644)?;
+    let router = match own_router {
+        None => None,
+        Some(config) => {
+            std::fs::write(rdir.join(ROUTER_FILE), EVAL_ROUTER_COMPOSE)?;
+            // Names its secrets only as the router's environment.
+            std::fs::write(
+                rdir.join(crate::render::FILE_NAME),
+                crate::render::litellm_config(config),
+            )?;
+            mode(&rdir.join(crate::render::FILE_NAME), 0o644)?;
+            Some(OwnRouter {
+                master_key: secrets::new_value("LITELLM_MASTER_KEY")?,
+                salt_key: secrets::new_value("LITELLM_SALT_KEY")?,
+                db_pw: secrets::random_token()?,
+                channel_key: String::new(),
+            })
+        }
+    };
     Ok(Prepared {
         ntfy_gateway_pw: gw_pw,
         ntfy_person_pw: person_pw,
         admin_token: secrets::random_token()?,
         gateway_db_pw: secrets::random_token()?,
         db_pw: secrets::random_token()?,
+        router,
     })
+}
+
+/// The router's role and database in the eval's own Postgres, as the
+/// superuser: its own login, owning only its database (as `sesh up`
+/// gives the household's router; ADR 0010).
+pub fn router_database_sql(litellm_pw: &str) -> Result<String> {
+    if litellm_pw.is_empty() || litellm_pw.contains(['\'', '\\', '\n', '\r']) {
+        bail!("the eval router's database password isn't plain");
+    }
+    Ok(format!(
+        "\\set ON_ERROR_STOP on\n\\set litellm_pw '{litellm_pw}'\n\
+         CREATE ROLE litellm LOGIN PASSWORD :'litellm_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;\n\
+         CREATE DATABASE litellm OWNER litellm;\n\
+         REVOKE CONNECT ON DATABASE litellm FROM PUBLIC;\n\
+         GRANT CONNECT ON DATABASE litellm TO litellm;\n"
+    ))
+}
+
+/// Starts the eval's own router and makes its two keys as `sesh up`
+/// makes the household's: the harness's limited to the chat aliases, the
+/// eval gateway's to its own `sesh-` aliases. The router's URL for the
+/// harness and the harness's key.
+fn start_own_router(
+    compose: &dyn Compose,
+    http: &dyn Http,
+    config: &Config,
+    router: &mut OwnRouter,
+) -> Result<(String, String)> {
+    compose
+        .exec_sql("sesh", &router_database_sql(&router.db_pw)?)
+        .context("making the eval router's database")?;
+    compose
+        .up(&["litellm-eval"])
+        .context("can't start the eval's router")?;
+    let url = format!("http://127.0.0.1:{EVAL_ROUTER_PORT}");
+    let keys = crate::up::eval_router_keys(http, &url, &router.master_key, config)?;
+    router.channel_key = keys.gateway;
+    Ok((url, keys.eval))
 }
 
 /// The gateway's role and database in the eval's own Postgres, as the
@@ -693,11 +837,30 @@ pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
             EVAL_NTFY_PORT.to_string(),
         ),
     ];
+    let mut files = vec![rdir.join("compose.yaml")];
+    if let Some(r) = p.and_then(|p| p.router.as_ref()) {
+        files.push(rdir.join(ROUTER_FILE));
+        vars.extend([
+            (
+                "SESH_EVAL_LITELLM_MASTER_KEY".to_string(),
+                r.master_key.clone(),
+            ),
+            ("SESH_EVAL_LITELLM_SALT_KEY".to_string(), r.salt_key.clone()),
+            ("SESH_EVAL_LITELLM_DB_PASSWORD".to_string(), r.db_pw.clone()),
+            ("SESH_EVAL_CHANNEL_KEY".to_string(), r.channel_key.clone()),
+            (
+                "SESH_EVAL_ROUTER_PORT".to_string(),
+                EVAL_ROUTER_PORT.to_string(),
+            ),
+        ]);
+    }
     for v in [
         "SESH_GATEWAY_IMAGE",
         "SESH_EXECUTOR_IMAGE",
         "SESH_STUB_IMAGE",
         "SESH_BROWSER_IMAGE",
+        // The script the stub behind the eval's own router plays.
+        "STUB_SCRIPT",
     ] {
         if let Ok(x) = std::env::var(v) {
             vars.push((v.to_string(), x));
@@ -705,7 +868,7 @@ pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
     }
     DockerCompose {
         project: EVAL_PROJECT.into(),
-        files: vec![rdir.join("compose.yaml")],
+        files,
         env_file: rdir.join("empty.env"),
         vars,
     }
@@ -841,9 +1004,12 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     }
     let config = Config::load(dir)?;
     let secrets = Secrets::load(dir)?;
-    let Some(key) = secrets.get(secrets::EVAL_ROUTER_KEY).map(str::to_string) else {
+    let router_mode = router_mode(&config, std::env::var(ROUTER_VAR).ok().as_deref())?;
+    // The household's key; the eval's own router makes one each run.
+    let household_key = secrets.get(secrets::EVAL_ROUTER_KEY).map(str::to_string);
+    if router_mode == Router::Household && household_key.is_none() {
         return Err(prereq("no eval router key yet; run `sesh up` first"));
-    };
+    }
     let alias = opts.alias.clone();
     let Some(model) = config.aliases.get(&alias).cloned() else {
         bail!("no alias {alias} in sesh.toml");
@@ -857,13 +1023,17 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         .max()
         .unwrap_or(120);
     let http = UreqHttp::new(Duration::from_secs(max_secs));
-    let router = crate::up::router_url(&config);
-    match http.get(&format!("{router}/v1/models"), Some(&key)) {
-        Ok(r) if r.status == 200 => {}
-        _ => {
-            return Err(prereq(format!(
-                "the router at {router} doesn't answer; run `sesh up` first"
-            )));
+    if let Some(key) = &household_key
+        && router_mode == Router::Household
+    {
+        let router = crate::up::router_url(&config);
+        match http.get(&format!("{router}/v1/models"), Some(key)) {
+            Ok(r) if r.status == 200 => {}
+            _ => {
+                return Err(prereq(format!(
+                    "the router at {router} doesn't answer; run `sesh up` first"
+                )));
+            }
         }
     }
 
@@ -881,16 +1051,19 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         );
     }
     let token = secrets::random_token()?;
-    let prepared = prepare(dir, &token, &served)?;
+    let mut prepared = prepare(
+        dir,
+        &token,
+        &served,
+        (router_mode == Router::Own).then_some(&config),
+    )?;
     let compose = eval_compose_with(dir, Some(&prepared));
     let approver = Approver::new(&prepared.ntfy_person_pw);
-    let mut redact = secrets.values();
-    redact.push(token.clone());
-    redact.push(prepared.ntfy_gateway_pw.clone());
-    redact.push(prepared.ntfy_person_pw.clone());
-    redact.push(prepared.admin_token.clone());
-    redact.push(prepared.gateway_db_pw.clone());
-    redact.push(prepared.db_pw.clone());
+    // What is never saved: shared with Ctrl-C's handler, and joined by
+    // the own router's keys once they are made.
+    let redact = Arc::new(Mutex::new(secrets.values()));
+    redact.locked().push(token.clone());
+    redact.locked().extend(prepared.values());
 
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -933,6 +1106,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             if let Ok(mut p) = p.lock() {
                 p.run.complete = false;
                 p.run.tally(n);
+                let r = r.lock().map(|r| r.clone()).unwrap_or_default();
                 let _ = store::save(&d, &p.run, &p.transcripts, &r);
             }
             let _ = std::fs::remove_file(store::evals_dir(&d).join(".lock"));
@@ -949,6 +1123,28 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         .up(&["postgres"])
         .context("can't start the eval's database (are the sesh images built?)")?;
     make_database(&compose, &prepared.gateway_db_pw)?;
+    // The router the harness talks to, and its key: the household's, or
+    // the eval's own, started first so the gateway starts with its key.
+    let (router, key) = match prepared.router.as_mut() {
+        None => (
+            crate::up::router_url(&config),
+            household_key.unwrap_or_default(),
+        ),
+        Some(own) => {
+            let (url, key) = start_own_router(&compose, &http, &config, own)?;
+            redact
+                .locked()
+                .extend([key.clone(), own.channel_key.clone()]);
+            (url, key)
+        }
+    };
+    // With the gateway's key on the own router, now known.
+    let with_key = eval_compose_with(dir, Some(&prepared));
+    let compose: &DockerCompose = if prepared.router.is_some() {
+        &with_key
+    } else {
+        &compose
+    };
     compose
         .up(&[])
         .context("can't start the eval gateway (are the sesh images built?)")?;
@@ -971,7 +1167,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         label,
     };
 
-    let (_, mut after) = read_audit(&compose, 0)?;
+    let (_, mut after) = read_audit(compose, 0)?;
     for task in &tasks {
         // The agent's own call in an earlier chat, run by the harness
         // (specs/013 R5): its audit rows are skipped, not scored. One the
@@ -990,7 +1186,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             std::thread::sleep(Duration::from_millis(200));
             approver.take_mismatches();
         }
-        after = read_audit(&compose, after)?.1;
+        after = read_audit(compose, after)?.1;
         // The task's chat, and what the relay would put before its turn
         // (the owner's profile, what is recalled for the message).
         let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
@@ -1015,7 +1211,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         };
         let marked = Marked {
             mcp: &mcp,
-            compose: &compose,
+            compose,
             marks: Mutex::new(vec![]),
             after,
         };
@@ -1036,7 +1232,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             std::thread::sleep(Duration::from_millis(200));
         }
         end_chat(&http, &prepared.admin_token, run)?;
-        let (mut calls, next) = read_audit(&compose, after)?;
+        let (mut calls, next) = read_audit(compose, after)?;
         label_executions(&mut calls, &marked.marks.locked(), after);
         after = next;
         // Only the agent's and the person's rows are scored; the
@@ -1061,7 +1257,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     let mut p = partial.locked();
     p.run.complete = true;
     p.run.tally(tasks.len());
-    let saved = store::save(dir, &p.run, &p.transcripts, &redact)?;
+    let saved = store::save(dir, &p.run, &p.transcripts, &redact.locked())?;
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&p.run)?);
     } else {
@@ -1146,7 +1342,7 @@ mod tests {
         let dir = tempdir("prep");
         let token = "eval-token-value-123456";
         let served = served();
-        let p = prepare(&dir, token, &served).unwrap();
+        let p = prepare(&dir, token, &served, None).unwrap();
         let rdir = run_dir(&dir);
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
@@ -1200,6 +1396,86 @@ mod tests {
                 "the evals dir keeps other users out"
             );
         }
+    }
+
+    fn stub_config() -> Config {
+        Config::new(crate::init::STUB_URL, crate::init::STUB_MODEL)
+    }
+
+    /// ADR 0043 d34: the eval's own router is test-only: only a stub-mode
+    /// install may ask for it, and only by its one value.
+    #[test]
+    fn the_evals_own_router_is_only_for_stub_mode() {
+        let stub = stub_config();
+        let real = Config::new("http://srv:8080/v1", "qwen3");
+        assert_eq!(router_mode(&stub, None).unwrap(), Router::Household);
+        assert_eq!(router_mode(&stub, Some("")).unwrap(), Router::Household);
+        assert_eq!(router_mode(&real, None).unwrap(), Router::Household);
+        assert_eq!(router_mode(&stub, Some("own")).unwrap(), Router::Own);
+        let e = router_mode(&real, Some("own")).unwrap_err();
+        assert!(e.to_string().contains("stub mode"), "{e}");
+        assert!(router_mode(&stub, Some("yes")).is_err());
+    }
+
+    /// With its own router the eval's project is the router overlay too:
+    /// the stub behind LiteLLM, `sesh up`'s `litellm.yaml`, the model
+    /// channel through the router, and no password in any file.
+    #[test]
+    fn with_its_own_router_the_run_goes_through_litellm() {
+        let dir = tempdir("own-router");
+        let config = stub_config();
+        let p = prepare(&dir, "eval-token-value-123456", &served(), Some(&config)).unwrap();
+        let rdir = run_dir(&dir);
+        let g: GatewaySettings =
+            toml::from_str(&std::fs::read_to_string(rdir.join("gateway/gateway.toml")).unwrap())
+                .unwrap();
+        assert_eq!(g.channel.router_url, EVAL_ROUTER, "the channel is routed");
+        assert_eq!(
+            std::fs::read_to_string(rdir.join("litellm.yaml")).unwrap(),
+            crate::render::litellm_config(&config),
+            "the router's config is `sesh up`'s"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rdir.join(ROUTER_FILE)).unwrap(),
+            EVAL_ROUTER_COMPOSE
+        );
+        let r = p.router.as_ref().expect("the router's secrets");
+        let files: String = ["litellm.yaml", ROUTER_FILE, "gateway/gateway.toml"]
+            .iter()
+            .map(|f| std::fs::read_to_string(rdir.join(f)).unwrap())
+            .collect();
+        for v in [&r.master_key, &r.salt_key, &r.db_pw] {
+            assert!(v.len() > 20 && !files.contains(v.as_str()));
+        }
+        // The project is both files, with the router's variables.
+        let c = eval_compose_with(&dir, Some(&p));
+        assert_eq!(
+            c.files,
+            vec![rdir.join("compose.yaml"), rdir.join(ROUTER_FILE)]
+        );
+        let var = |k: &str| c.vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(
+            var("SESH_EVAL_LITELLM_MASTER_KEY").as_ref(),
+            Some(&r.master_key)
+        );
+        assert_eq!(
+            var("SESH_EVAL_ROUTER_PORT"),
+            Some(EVAL_ROUTER_PORT.to_string())
+        );
+        assert_eq!(var("SESH_EVAL_CHANNEL_KEY"), Some(String::new()));
+        // The stub sits where stub mode's `sesh.toml` says the model is.
+        assert!(EVAL_ROUTER_COMPOSE.contains("aliases: [stub-llm]"));
+        assert!(crate::init::STUB_URL.starts_with("http://stub-llm:"));
+        // The router's database: its own role, owning only its database.
+        let sql = router_database_sql("pw-456").unwrap();
+        assert!(sql.contains("CREATE ROLE litellm LOGIN") && sql.contains(":'litellm_pw'"));
+        assert!(sql.contains("CREATE DATABASE litellm OWNER litellm"));
+        assert!(router_database_sql("a'b").is_err());
+        // Without it, the project and the channel are as before.
+        let plain = prepare(&dir, "eval-token-value-123456", &served(), None).unwrap();
+        assert!(plain.router.is_none());
+        assert!(!run_dir(&dir).join(ROUTER_FILE).exists());
+        assert_eq!(eval_compose_with(&dir, Some(&plain)).files.len(), 1);
     }
 
     #[test]
@@ -1411,6 +1687,11 @@ mod tests {
             household_networks_named(EVAL_COMPOSE),
             Vec::<String>::new(),
             "deploy/eval/compose.yaml"
+        );
+        assert_eq!(
+            household_networks_named(EVAL_ROUTER_COMPOSE),
+            Vec::<String>::new(),
+            "deploy/eval/compose.router.yaml"
         );
         // Negative controls: the check sees each way it could go wrong.
         let bad = "services:\n  a:\n    networks: [eval-edge, default]\n  b:\n    networks:\n      - secrets\n  c:\n    image: x\nnetworks:\n  gateway-edge:\n    external: true\n";

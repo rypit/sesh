@@ -64,6 +64,10 @@ compose-config:
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
 	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
 	  docker compose -f deploy/eval/compose.yaml config -q
+	# With the eval's own router (test-only, ADR 0043 d34).
+	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
+	  SESH_EVAL_LITELLM_MASTER_KEY=x SESH_EVAL_LITELLM_SALT_KEY=x SESH_EVAL_LITELLM_DB_PASSWORD=x \
+	  docker compose -f deploy/eval/compose.yaml -f deploy/eval/compose.router.yaml config -q
 
 # specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0027
 # replaced, is named nowhere in the repository. The pattern's character
