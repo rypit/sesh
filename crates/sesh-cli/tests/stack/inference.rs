@@ -74,6 +74,24 @@ fn result_json(out: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The test image's default limit on a chat reply: `-n` on the chat
+/// model's line in `deploy/inference/start.sh`.
+fn chat_reply_limit() -> u32 {
+    let script = include_str!("../../../../deploy/inference/start.sh");
+    let line = script
+        .lines()
+        .find(|l| !l.trim_start().starts_with('#') && l.contains("SmolVLM-256M-Instruct"))
+        .expect("the chat model's line");
+    let mut words = line.split_whitespace();
+    words
+        .find(|w| *w == "-n")
+        .expect("-n on the chat model's line");
+    words
+        .next()
+        .and_then(|n| n.parse().ok())
+        .expect("-n's value")
+}
+
 /// `sesh <feature> <action> sam` as JSON.
 fn command(s: &Stack, env: &[(&str, &str)], feature: &str, action: &str) -> Value {
     let out = s.sesh_env_ok(env, &[feature, action, "sam"]);
@@ -501,6 +519,29 @@ pub(crate) fn inference_stack() {
         (&report["meaning"], &report["reranked"]),
         (&json!(true), &json!(true)),
         "{report}"
+    );
+
+    s.step(
+        "L-RUN-055",
+        "a chat reply that names no limit of its own, as an agent's turn doesn't, ends at the test image's limit with a length finish",
+    );
+    let (st, v) = router(
+        &master,
+        "/v1/chat/completions",
+        // `ignore_eos` (llama.cpp's own): the reply runs to the limit.
+        json!({"model": "agent-main", "ignore_eos": true,
+            "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(st, 200, "L-RUN-055: {v}");
+    assert_eq!(
+        (
+            v.pointer("/choices/0/finish_reason"),
+            v.pointer("/usage/completion_tokens")
+                .and_then(Value::as_u64)
+        ),
+        (Some(&json!("length")), Some(u64::from(chat_reply_limit()))),
+        "L-RUN-055: {}",
+        v["usage"]
     );
 
     s.step(

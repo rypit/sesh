@@ -1014,7 +1014,7 @@ relay as Open WebUI sends them.
 | L-OPS-021, L-SEC-037 | `lifecycle` (`backup_and_restore`: a memory and its index, a rule, a feed, a document in Paperless, a stored login that still decrypts, the Open WebUI link and account, a schedule, a goal and the runs' records, notification settings and the schema) |
 | L-MDL-006, L-OTH-029 | `inference` |
 | L-EGR-040 | `inference` |
-| L-IDX-018, L-IDX-019, L-RUN-055, L-IDX-020 | `inference` |
+| L-IDX-018, L-IDX-019, L-RUN-055, L-IDX-020 | `inference` (L-RUN-055: the turn on the test image's chat model, whose reply with no limit of its own ends at 1024 tokens, `-n` in `deploy/inference/start.sh`, checked through the router; `inference_stack::tests::chat_replies_have_a_default_limit`) |
 
 Old stack tests deleted with T033 (each was one start a feature, 22
 tests in 18 CI jobs): `agent`, `channel`, `eval`, `feeds`, `files`,

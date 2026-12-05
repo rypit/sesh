@@ -128,6 +128,32 @@ pub fn api_base(m: &Model) -> String {
 mod tests {
     use super::*;
 
+    /// The tokens a chat reply that names no limit of its own may run to
+    /// on the test image's chat model: `-n` on its line in `start.sh`.
+    pub(crate) fn chat_reply_default_limit(start_sh: &str) -> Option<u32> {
+        let line = start_sh
+            .lines()
+            .find(|l| !l.trim_start().starts_with('#') && l.contains("SmolVLM-256M-Instruct"))?;
+        let mut words = line.split_whitespace();
+        words.find(|w| *w == "-n")?;
+        words.next()?.parse().ok()
+    }
+
+    /// A runaway reply on the tiny chat model can't outlast the tests'
+    /// timeouts: the image gives chat replies a default limit, above
+    /// every `max_tokens` the inference tests send (at most 64) and what
+    /// an agent's turn needs (a few hundred).
+    #[test]
+    fn chat_replies_have_a_default_limit() {
+        let script = include_str!("../../../deploy/inference/start.sh");
+        let n = chat_reply_default_limit(script).expect("the chat model's line sets -n");
+        assert!((512..=2048).contains(&n), "-n {n}");
+        assert_eq!(
+            chat_reply_default_limit("$S -m x/SmolVLM-256M-Instruct.gguf -c 8"),
+            None
+        );
+    }
+
     #[test]
     fn unset_selects_nothing_and_all_selects_the_four() {
         assert!(parse(None).unwrap().is_empty());

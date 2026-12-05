@@ -7,28 +7,32 @@
 //! a failure names the guarantee it broke. What a lower tier proves
 //! (kernel, conformance, feature, CLI) is not repeated here.
 //!
-//! | Test | Start | Checks | Took in CI (pull request) |
+//! | Test | Start | Checks | Its test step in CI (a pull request) |
 //! |---|---|---|---|
-//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router | ~4 min (est.) |
-//! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a login through the secret store, agent text, an agent's name and home; its share of the rotations | ~4 min (est.) |
-//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | ~4.5 min (est.) |
-//! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | ~4.5 min (est.) |
-//! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | ~4 min (est.) |
-//! | `secret_store_stack` | stub mode, one person's login | the secret store's and the admin's secrets rotated with a login kept, then the store rebuilt | ~3 min (est.) |
-//! | `restore_stack` | stub mode, one person's things | backup, wipe and restore (a second start) | ~5 min (est.) |
-//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model, a change of embedding model | ~3.5 min (est.) |
-//! | `inference_rotations_stack` | the same | its share of the rotations, on real models | ~3.5 min (est.) |
-//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | two passing runs alike, an interrupted run, the eval executor's reach | ~4 min (est.) |
-//! | `eval_failing_stack` | the same | a passing run, then a failing one, each task failing for its reason; the saved files | ~3.5 min (est.) |
-//! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | ~0.5 min |
+//! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, pins and keys, one chat end to end, the executor and runtime, the router | 5.5 min |
+//! | `household_work_stack` | the same | a file, a document through Paperless, a background run's post, a login through the secret store, agent text, an agent's name and home; its share of the rotations | 4 min |
+//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; its share of the rotations | 4.5 min |
+//! | `strict_ports_stack` | the same | no relaxation; ports and the doctor's failures; one eval run beside it, through the household's router | 4.5 min |
+//! | `lifecycle_stack` | stub mode, two people | `sesh up` setting up and changing a model, an owner unlinked, an agent removed, `sesh down` | 4 min |
+//! | `secret_store_stack` | stub mode, one person's login | the secret store's and the admin's secrets rotated with a login kept, then the store rebuilt | 3 min |
+//! | `restore_stack` | stub mode, one person's things | backup, wipe and restore (a second start) | 6.5 min |
+//! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model, a change of embedding model | 4.5 min |
+//! | `inference_rotations_stack` | the same | its share of the rotations, on real models | 4.5 min |
+//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | two passing runs alike, an interrupted run, the eval executor's reach | 3.5 min |
+//! | `eval_failing_stack` | the same | a passing run, then a failing one, each task failing for its reason; the saved files | 4 min |
+//! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | 0.5 min |
 //!
-//! A start (`sesh up` on a fresh data directory, images present) took
-//! 65-110 s here; most of each group is its steps. Rotations take 7-45 s
-//! each, as `sesh secret rotate` recreates each secret's readers, so by
-//! default (and on a pull request) a group rotates only the first secret
-//! of each way of applying a value (`Stack::rotate_each`, `short_set`);
+//! Each job spends about 3 minutes before its test (the runner, the
+//! images job it waits for, the downloads), so the longest group sets a
+//! pull request's wall time, about 9.5 minutes. A start (`sesh up` on a
+//! fresh data directory, images present) took 60-105 s in CI; most of
+//! each group is its steps. Rotations take 7-45 s each, as `sesh secret
+//! rotate` recreates each secret's readers, so by default (and on a pull
+//! request) a group rotates only the first secret of each way of
+//! applying a value (`Stack::rotate_each`, `short_set`);
 //! `SESH_STACK_ROTATIONS=all` rotates all 31, as CI does on pushes to
-//! main and on manual runs.
+//! main and on manual runs (`gh workflow run ci.yml --ref <branch>`,
+//! beside a pull request's own run).
 //!
 //! They need Docker and the dev images, and are ignored by default:
 //!
