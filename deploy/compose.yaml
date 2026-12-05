@@ -105,7 +105,7 @@ services:
     networks: [paperless-redis]
 
   litellm:
-    image: ghcr.io/berriai/litellm:v1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+    image: ghcr.io/berriai/litellm:1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run sesh init}
@@ -315,7 +315,7 @@ services:
   # identity can read credentials; `sesh up` bootstraps it over the
   # loopback port.
   infisical:
-    image: infisical/infisical:v0.167.15@sha256:dcf4e51364c03f2263769a45cb03be42c7caf9caa3dc18d4eeba344faeed8a1e
+    image: infisical/infisical:v0.167.18@sha256:26a38a2fa9854de33210486276a98e33794bc056e4d8d18c1ee24f01f90a1b40
     environment:
       ENCRYPTION_KEY: ${INFISICAL_ENCRYPTION_KEY:?run sesh init}
       AUTH_SECRET: ${INFISICAL_AUTH_SECRET:?run sesh init}
@@ -353,7 +353,7 @@ services:
   # The approval channel (specs/004 research.md R3): the gateway may only
   # publish to the person's topic, the person may only read it.
   ntfy:
-    image: binwiederhier/ntfy:v2.38.2@sha256:ca35419d29a834824db2440fa9320897fbe40b026c5fc2360c76ed3501b5e716
+    image: binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
     command: ["serve", "--config", "/etc/ntfy/server.yml"]
     volumes:
       - ${SESH_DATA_DIR:?}/compose/ntfy-server.yml:/etc/ntfy/server.yml:ro
@@ -432,7 +432,7 @@ services:
   # `feeds` network is internal); `feeds-egress` lets it reach publishers,
   # and the internal `feeds-db` reaches Postgres. Never on `default`.
   miniflux:
-    image: miniflux/miniflux:2.3.5@sha256:8fd6c3c434ecc3d4083306f83e03c0bb74c632e0f8378da5ead7e1773b0b89c9
+    image: miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf
     environment:
       # Its own login, owning only its database (specs/006 research.md R2).
       DATABASE_URL: postgres://miniflux:${MINIFLUX_DB_PASSWORD:?run sesh init}@postgres:5432/miniflux?sslmode=disable
@@ -465,7 +465,7 @@ services:
   # Web search. Reachable only from the gateway (the `search` network is
   # internal); its own `searxng-egress` network lets it reach search engines.
   searxng:
-    image: searxng/searxng:2026.11.23-a7163d091@sha256:a7fc607aa6723f5a8982105bcc5ffba4d1b9fc7c6922a31a88d6e4cba49ef12a
+    image: searxng/searxng:2026.11.30-ac80ddb03@sha256:7d1e975e820c560e7779ed6b6e60d813027211b43114f2cc2b41ce4b065f5f23
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?run sesh init}
       # IPv4: sesh's networks have no IPv6, and hosts without it refuse "::".
