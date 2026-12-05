@@ -1048,7 +1048,12 @@ fn agent_scripted(req: &Value) -> Option<Value> {
         if task_state(req).is_some() {
             return None;
         }
-        return (!tools.is_empty()).then(|| say("stub reply"));
+        // (The runtime's tools carry its prefix; a probe's own tool,
+        // the doctor's `ping`, is still called.)
+        let runtimes = tools
+            .iter()
+            .any(|t| t.starts_with("tool_sesh_") || t.ends_with("execute"));
+        return runtimes.then(|| say("stub reply"));
     };
     if step == "whoami" {
         return Some(say(&whoami(messages)));
@@ -2839,6 +2844,11 @@ mod tests {
         // An untagged request never loops, with or without `execute`.
         let idle = agent_scripted(&req("hello", &[])).unwrap();
         assert_eq!(idle["content"], "stub reply");
+        // A probe's own tool (the doctor's `ping`) is not the runtime's:
+        // the stub goes on to call it.
+        let probe = json!({"messages": [{"role": "user", "content": "ping"}],
+            "tools": [{"type": "function", "function": {"name": "ping"}}]});
+        assert!(agent_scripted(&probe).is_none());
         // A login saved on its card is tried again once: both rounds.
         let saved = "{\"result\":{\"cards\":1,\"note\":\"saved; try again now\"}}";
         let again = agent_scripted(&req("[agent:login] sign in", &["opened", saved])).unwrap();
