@@ -123,6 +123,7 @@ fn row(o: &One) -> Row {
         title: Line::from(Outside::new(&o.goal.title, 300)),
         sub: Some(state(o)),
         actions: buttons(o.goal),
+        more: vec![],
         id: RowId::new(&o.goal.id),
     }
 }

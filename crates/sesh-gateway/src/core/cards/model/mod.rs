@@ -132,7 +132,7 @@ impl Card {
                 match b {
                     Block::List { rows, .. } => {
                         for r in rows {
-                            out.extend(r.actions.iter());
+                            out.extend(r.actions.iter().chain(&r.more));
                         }
                     }
                     Block::Details { blocks, .. } => walk(blocks, out),
@@ -403,6 +403,9 @@ pub struct Row {
     pub title: Line,
     pub sub: Option<Line>,
     pub actions: Vec<Action>,
+    /// The row's less-used actions, behind its own "More" disclosure
+    /// (drawn as `Block::Details` is): a row keeps two or so in sight.
+    pub more: Vec<Action>,
     /// What the row's buttons send back as `id`.
     pub id: Option<RowId>,
 }
@@ -900,6 +903,7 @@ mod tests {
                             title: Line::from("r"),
                             sub: None,
                             actions: vec![b("b")],
+                            more: vec![],
                             id: None,
                         }],
                         more: 0,

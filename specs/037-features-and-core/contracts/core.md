@@ -161,7 +161,9 @@ pub struct Change {
 }
 
 pub struct Prompt {
-    pub question: Words, pub yes: Words, pub no: Words,
+    pub question: Words,               // short: the card's heading ("Start this schedule?")
+    pub note: Option<Words>,           // what to know before answering: a quiet line under it
+    pub yes: Words, pub no: Words,
     pub fields: &'static [KeyField],   // KeyField { arg, label, kind: Shows }: shown first, each as what it is
     pub choices: &'static [Choice],    // only the person's: Choice { key, label, kind: PostIn | Flag { from } }
     pub about: Option<About>,          // about!(f): what the call is about, from the owner's rows

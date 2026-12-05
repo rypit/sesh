@@ -118,6 +118,7 @@ pub fn hostile_card(h: &str) -> Card {
                 title: l(),
                 sub: Some(l()),
                 actions: vec![forget()],
+                more: vec![],
                 id: RowId::new("f1"),
             }],
             more: 1,

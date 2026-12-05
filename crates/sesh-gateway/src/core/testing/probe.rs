@@ -105,6 +105,7 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Remove these items?"),
+                    note: None,
                     yes: Words::new("Remove"),
                     no: Words::new("Keep them"),
                     fields: &[KeyField {
@@ -140,6 +141,7 @@ pub(crate) static PROBE: Feature = Feature {
                 ask: Ask::PerCall(
                     Prompt {
                         question: Words::new("Send this item?"),
+                        note: None,
                         yes: Words::new("Send"),
                         no: Words::new("Don't send"),
                         fields: &[
@@ -241,6 +243,7 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Forget this item?"),
+                    note: None,
                     yes: Words::new("Forget it"),
                     no: Words::new("Keep it"),
                     fields: &[KeyField {
@@ -1358,6 +1361,7 @@ fn items_card(items: &[(i64, String, bool)]) -> Card {
                     },
                 },
             ],
+            more: vec![],
             id: RowId::new(&id.to_string()),
         })
         .collect();

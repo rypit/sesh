@@ -764,7 +764,11 @@ impl Shot {
         match &self.streamed {
             Some(s) => html.replacen(
                 "<p id=result role=status></p>",
-                &format!("<p id=result role=status>{}</p>", s.status.html()),
+                &format!(
+                    "<p id=result role=status data-state={}>{}</p>",
+                    s.state,
+                    s.status.html()
+                ),
                 1,
             ),
             None => html,

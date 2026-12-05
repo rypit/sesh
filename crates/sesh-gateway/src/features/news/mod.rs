@@ -93,6 +93,7 @@ host.",
                 }],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Follow this news feed?"),
+                    note: None,
                     yes: Words::new("Follow"),
                     no: Words::new("Don't follow"),
                     fields: &[

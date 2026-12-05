@@ -299,7 +299,11 @@ impl Ask {
 
 /// An approval's words (`approvals::render::WORDS` today).
 pub struct Prompt {
+    /// The question, short: the card's heading.
     pub question: Words,
+    /// What the person should know before answering, in the feature's
+    /// fixed words: a quiet line under the question.
+    pub note: Option<Words>,
     pub yes: Words,
     pub no: Words,
     /// Shown first, under the core's labels.
@@ -874,6 +878,7 @@ mod tests {
                     scope: &[],
                     ask: Ask::Always(Prompt {
                         question: Words::new("Add this note?"),
+                        note: None,
                         yes: Words::new("Add"),
                         no: Words::new("Don't add"),
                         fields: &[KeyField {

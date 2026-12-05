@@ -1797,6 +1797,7 @@ mod reading {
                 ask: Ask::Reading(
                     Prompt {
                         question: Words::new("Act?"),
+                        note: None,
                         yes: Words::new("Act"),
                         no: Words::new("Don't"),
                         fields: &[KeyField {

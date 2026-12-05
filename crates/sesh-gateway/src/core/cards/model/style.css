@@ -38,6 +38,7 @@ dl.fields .quote{margin:4px 0 0}
 .bad{color:var(--bad)}
 .list{margin:0 0 8px}
 .item{padding:14px 0;border-top:1px solid var(--line)}.item .main{min-width:0}.item .acts{margin-top:10px}
+.acts details{margin:0;border:0}.acts details[open]{flex-basis:100%}.acts summary{min-height:34px;font-size:13px;justify-content:flex-start;gap:2px}.acts .more-in{padding:0}.acts .more-in .acts{margin-top:4px}
 .group+.group{border-top:1px solid var(--line);padding-top:16px}.group{margin:0 0 16px}.group details{border:0;margin:0}.group summary{min-height:32px;font-size:13px;justify-content:flex-start}
 .acts,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row{margin:0 0 12px}
 .row.decide{margin:24px 0 0}
@@ -74,11 +75,12 @@ button:disabled{opacity:.6}
 #card.touch button{min-height:36px}
 .ask{font-size:12.5px;color:var(--bad)}
 #result{font-size:13.5px;margin:12px 0 0}#result:empty{display:none}
-.live+#result{margin:12px 0;color:var(--label)}.live+#result::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--check);margin-inline-end:8px;vertical-align:1px}
+.live+#result{margin:12px 0;min-height:1.5em;color:var(--label)}.live+#result:empty{display:block}.live+#result::before{content:""}
+#result[data-state=agent]::before{content:"\f06c";color:var(--check)}#result[data-state=you]::before,#result[data-state=person]::before{content:"\e913";color:var(--bad)}#result[data-state=closed]::before,#result[data-state=ended]::before{content:"\e16f";color:var(--label)}#result[data-state=error]::before{content:"\f083";color:var(--bad)}
 .mk{background:#ffd84d;color:#000;font:12px ui-monospace,monospace;border-radius:3px;padding:0 2px}
 mark.na{background:#ffb4a8;color:#000}mark.na sup{font:10px ui-monospace,monospace}
 .live{max-width:560px;border:1px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;background:#000;background-clip:padding-box}.live img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;border-radius:11px}.live img:not([src]){visibility:hidden}.live img[src]{aspect-ratio:auto}
 [hidden]{display:none!important}
 @font-face{font-family:sesh-icons;src:url(/card-icons.woff2) format("woff2");font-display:block}
-.ico{font-family:sesh-icons;font-size:17px;line-height:1;display:inline-block;width:1em;vertical-align:-4px;margin-inline-end:6px}
-.ico-mail::before{content:"\e159"}.ico-calendar_month::before{content:"\ebcc"}.ico-language::before{content:"\ea07"}.ico-event_repeat::before{content:"\eb7b"}.ico-rss_feed::before{content:"\e0e5"}.ico-verified_user::before{content:"\f013"}.ico-psychology::before{content:"\ea4a"}.ico-key::before{content:"\e73c"}.ico-password::before{content:"\f042"}.ico-lock_open::before{content:"\e898"}.ico-add_link::before{content:"\e178"}.ico-edit_note::before{content:"\e745"}.ico-warning::before{content:"\f083"}.ico-schedule::before{content:"\efd6"}.ico-check_circle::before{content:"\f0be"}.ico-cancel::before{content:"\e888"}.ico-pause_circle::before{content:"\e1a2"}.ico-draft::before{content:"\e66d"}.ico-description::before{content:"\e873"}.ico-picture_as_pdf::before{content:"\e415"}.ico-image::before{content:"\e3f4"}.ico-table::before{content:"\f191"}.ico-folder_zip::before{content:"\eb2c"}.ico-event::before{content:"\e878"}.ico-expand_more::before{content:"\e5cf"}
+.live+#result::before,.ico{font-family:sesh-icons;font-size:17px;line-height:1;display:inline-block;width:1em;vertical-align:-4px;margin-inline-end:6px}
+.ico-mail::before{content:"\e159"}.ico-calendar_month::before{content:"\ebcc"}.ico-language::before{content:"\ea07"}.ico-event_repeat::before{content:"\eb7b"}.ico-rss_feed::before{content:"\e0e5"}.ico-verified_user::before{content:"\f013"}.ico-psychology::before{content:"\ea4a"}.ico-key::before{content:"\e73c"}.ico-password::before{content:"\f042"}.ico-lock_open::before{content:"\e898"}.ico-add_link::before{content:"\e178"}.ico-edit_note::before{content:"\e745"}.ico-warning::before{content:"\f083"}.ico-schedule::before{content:"\efd6"}.ico-check_circle::before{content:"\f0be"}.ico-cancel::before{content:"\e888"}.ico-pause_circle::before{content:"\e1a2"}.ico-draft::before{content:"\e66d"}.ico-description::before{content:"\e873"}.ico-picture_as_pdf::before{content:"\e415"}.ico-image::before{content:"\e3f4"}.ico-table::before{content:"\f191"}.ico-folder_zip::before{content:"\eb2c"}.ico-event::before{content:"\e878"}.ico-expand_more::before{content:"\e5cf"}.ico-smart_toy::before{content:"\f06c"}.ico-touch_app::before{content:"\e913"}.ico-link_off::before{content:"\e16f"}

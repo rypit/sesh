@@ -102,14 +102,7 @@ fn block(b: &Block, ck: Ck) -> String {
             summary,
             open,
             blocks: inner,
-        } => format!(
-            "<details data-k={}{}><summary>{}{}</summary><div class=more-in>{}</div></details>",
-            escape_value(key),
-            if *open { " open" } else { "" },
-            summary.html_at(ck),
-            super::icon::Icon::ExpandMore.html(),
-            blocks(inner, ck)
-        ),
+        } => details(key, *open, &summary.html_at(ck), &blocks(inner, ck)),
         Block::Form(fs) => format!(
             "<div class=form>{}</div>",
             fs.iter().map(field).collect::<String>()
@@ -265,6 +258,17 @@ fn pick(p: &Pick, ck: Ck) -> String {
     }
 }
 
+/// A disclosure: its summary with the turning arrow, its inside hidden
+/// until opened. `key` keeps it open or shut across a redraw.
+fn details(key: &str, open: bool, summary: &str, inner: &str) -> String {
+    format!(
+        "<details data-k={}{}><summary>{summary}{}</summary><div class=more-in>{inner}</div></details>",
+        escape_value(key),
+        if open { " open" } else { "" },
+        super::icon::Icon::ExpandMore.html(),
+    )
+}
+
 fn row(r: &Row, ck: Ck) -> String {
     let id =
         r.id.as_ref()
@@ -275,11 +279,24 @@ fn row(r: &Row, ck: Ck) -> String {
         .as_ref()
         .map(|s| format!("<small>{}</small>", s.html_at(ck)))
         .unwrap_or_default();
-    let acts = if r.actions.is_empty() {
+    let more = if r.more.is_empty() {
+        String::new()
+    } else {
+        let key = match &r.id {
+            Some(i) => format!("more-{}", i.as_str()),
+            None => "more".into(),
+        };
+        let inner = format!(
+            "<div class=acts>{}</div>",
+            r.more.iter().map(action).collect::<String>()
+        );
+        details(&key, false, &Words::new("More").html(), &inner)
+    };
+    let acts = if r.actions.is_empty() && more.is_empty() {
         String::new()
     } else {
         format!(
-            "<div class=acts>{}</div>",
+            "<div class=acts>{}{more}</div>",
             r.actions.iter().map(action).collect::<String>()
         )
     };
@@ -579,12 +596,35 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
                     title: Line::from(o("Plants")),
                     sub: Some(Line::from("Daily")),
                     actions: vec![],
+                    more: vec![],
                     id: None,
                 }],
                 more: 2,
             }),
             "<div class=list><div class=item><div class=main><b><bdi dir=auto>Plants</bdi></b>\
 <small>Daily</small></div></div></div><p class=more>And 2 more</p>"
+        );
+        // A row's less-used actions sit behind its own "More", the same
+        // disclosure as `Block::Details`, keyed by the row.
+        let more = Icon::ExpandMore.html();
+        assert_eq!(
+            one(Block::List {
+                rows: vec![Row {
+                    title: Line::from("Ferry"),
+                    sub: None,
+                    actions: vec![post("pause", "Pause", Style::Small)],
+                    more: vec![post("extend", "Extend", Style::Small)],
+                    id: RowId::new("s1"),
+                }],
+                more: 0,
+            }),
+            format!(
+                "<div class=list><div class=item data-id=s1><div class=main><b>Ferry</b></div>\
+<div class=acts><button type=button data-act=pause data-path=act class=sm>Pause</button>\
+<details data-k=more-s1><summary>More{more}</summary><div class=more-in><div class=acts>\
+<button type=button data-act=extend data-path=act class=sm>Extend</button></div></div>\
+</details></div></div></div>"
+            )
         );
         assert_eq!(
             one(Block::List {
@@ -1027,6 +1067,7 @@ class=sm>Replace</button>"
             title: Line::from("shop.example"),
             sub: None,
             actions: vec![post("forget", "Forget", Style::Small)],
+            more: vec![],
             id: RowId::new("shop.example"),
         };
         assert_eq!(

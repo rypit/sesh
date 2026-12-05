@@ -95,9 +95,10 @@ is asked to approve it and chooses where its results go.",
                 // Always asks, and no standing rule is offered or honoured:
                 // a schedule is standing authority already.
                 ask: Ask::Always(Prompt {
-                    question: Words::new(
-                        "Start this schedule? Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
-                    ),
+                    question: Words::new("Start this schedule?"),
+                    note: Some(Words::new(
+                        "Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
+                    )),
                     yes: Words::new("Start it"),
                     no: Words::new("Don't start it"),
                     fields: &[
@@ -275,6 +276,7 @@ schedule.list, when they ask you to: it never runs again. Your owner is always a
                 // cancel at once (d5).
                 ask: Ask::Always(Prompt {
                     question: Words::new("Cancel this schedule? It won't run again."),
+                    note: None,
                     yes: Words::new("Cancel it"),
                     no: Words::new("Keep it"),
                     fields: &[KeyField {

@@ -40,6 +40,11 @@ pub enum Icon {
     FolderZip,
     Event,
     ExpandMore,
+    // Who has the live view's browser, by its status line's state: the
+    // agent, a person, or nobody any more.
+    SmartToy,
+    TouchApp,
+    LinkOff,
 }
 
 /// An icon's slot with nothing in it, the same size as an icon: the
@@ -48,7 +53,7 @@ pub enum Icon {
 pub const BLANK: &str = "<span class=ico aria-hidden=true></span>";
 
 impl Icon {
-    pub const ALL: [Icon; 25] = [
+    pub const ALL: [Icon; 28] = [
         Icon::Mail,
         Icon::CalendarMonth,
         Icon::Language,
@@ -74,6 +79,9 @@ impl Icon {
         Icon::FolderZip,
         Icon::Event,
         Icon::ExpandMore,
+        Icon::SmartToy,
+        Icon::TouchApp,
+        Icon::LinkOff,
     ];
 
     /// Its Material Symbols name, which is also its class (`ico-NAME`).
@@ -114,6 +122,9 @@ impl Icon {
             Icon::FolderZip => ("folder_zip", 0xeb2c),
             Icon::Event => ("event", 0xe878),
             Icon::ExpandMore => ("expand_more", 0xe5cf),
+            Icon::SmartToy => ("smart_toy", 0xf06c),
+            Icon::TouchApp => ("touch_app", 0xe913),
+            Icon::LinkOff => ("link_off", 0xe16f),
         }
     }
 

@@ -1052,19 +1052,32 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
     // line the stream would say, in the stream's own words.
     let all = gallery(crate::features::REGISTRY);
     let shot = |stem: &str| all.iter().find(|s| s.stem == stem).unwrap();
-    for (state, picture, says) in [
+    for (state, picture, mark, says) in [
         (
             "browser/live",
             true,
+            "agent",
             "Live: <bdi dir=auto>Robin</bdi> is at work",
         ),
         (
             "browser/live-waiting",
             false,
+            "agent",
             "Live: <bdi dir=auto>Robin</bdi> is at work",
         ),
-        ("browser/live-taken-over", true, "You have taken over"),
-        ("browser/live-ended", true, "Live view ended"),
+        (
+            "browser/live-taken-over",
+            true,
+            "you",
+            "You have taken over",
+        ),
+        (
+            "browser/live-closed",
+            true,
+            "closed",
+            "The session is closed",
+        ),
+        ("browser/live-ended", true, "ended", "Live view ended"),
     ] {
         let s = shot(state);
         let html = s.html();
@@ -1073,7 +1086,9 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             "{state}"
         );
         assert!(
-            html.contains(&format!("<p id=result role=status>{says}</p>")),
+            html.contains(&format!(
+                "<p id=result role=status data-state={mark}>{says}</p>"
+            )),
             "{state}: {html}"
         );
         let page = gallery_page(s, b"font");
@@ -1091,15 +1106,55 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
     ] {
         assert!(!still.contains(no), "{no}");
     }
-    // The stream says what the stills say.
+    // The stream says what the stills say, and marks the line with a
+    // state from its own fixed set: never the message's string itself.
     let js = crate::core::sessions::STREAM_JS;
     for w in [
         "'Live: ' + who + ' is at work'",
         "you: () => 'You have taken over'",
-        "say('Live view ended')",
+        "closed: () => 'The session is closed'",
+        "said('Live view ended', 'ended')",
+        "said(m.error, 'error')",
+        "Object.hasOwn(labels, m.state) ? m.state : null",
     ] {
         assert!(js.contains(w), "{w}");
     }
+    assert!(
+        !js.contains("dataset.state = m."),
+        "a state from the message"
+    );
+}
+
+#[test]
+fn the_live_views_line_shows_an_icon_for_each_state_from_the_card_font() {
+    // The style picks the icon from the line's fixed state; before the
+    // first status the slot is there, empty, so the line doesn't jump.
+    use crate::core::cards::model::{STYLE, icon::Icon};
+    let rule = |states: &[&str], icon: Icon, colour: &str| {
+        let sel: Vec<String> = states
+            .iter()
+            .map(|s| format!("#result[data-state={s}]::before"))
+            .collect();
+        format!(
+            "{}{{content:\"\\{:x}\";color:var({colour})}}",
+            sel.join(","),
+            icon.codepoint()
+        )
+    };
+    for r in [
+        rule(&["agent"], Icon::SmartToy, "--check"),
+        rule(&["you", "person"], Icon::TouchApp, "--bad"),
+        rule(&["closed", "ended"], Icon::LinkOff, "--label"),
+        rule(&["error"], Icon::Warning, "--bad"),
+    ] {
+        assert!(STYLE.contains(&r), "no {r}");
+    }
+    // Drawn as every icon is, in the icon's slot (`.ico`'s rule).
+    assert!(STYLE.contains(".live+#result::before{content:\"\"}"));
+    assert!(STYLE.contains(".live+#result::before,.ico{font-family:sesh-icons;"));
+    assert!(STYLE.contains(".live+#result:empty{display:block"));
+    // The old dot is gone.
+    assert!(!STYLE.contains("border-radius:50%;background:var(--check)"));
 }
 
 #[test]
@@ -1134,6 +1189,7 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
     // never the question, a label or a button; unread, the card says so.
     static ABOUT: crate::core::declare::Prompt = crate::core::declare::Prompt {
         question: Words::new("Cancel this?"),
+        note: None,
         yes: Words::new("Cancel it"),
         no: Words::new("Keep it"),
         fields: &[],

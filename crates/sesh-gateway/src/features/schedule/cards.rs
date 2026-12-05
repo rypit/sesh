@@ -1,7 +1,8 @@
 //! The schedules card (ADR 0029, ADR 0040, ADR 0043 d3): the person's
 //! schedules, each with the controls only they and the operator have
-//! (pause, resume, extend, cancel, and whether it may notify them during
-//! quiet hours), and their notification settings. About
+//! (pause or resume and cancel in sight; extend, and whether it may notify
+//! them during quiet hours, under the schedule's "More"), and their
+//! notification settings. About
 //! one schedule, that one comes first with its details; the same card in a
 //! larger shell is their own page (`/p/schedule/list/<grant>`). A name or
 //! a request is outside text; every other word is the feature's.
@@ -43,22 +44,16 @@ fn small(verb: &'static str, label: &'static str) -> Action {
     }
 }
 
-/// The buttons a schedule in its state has.
-fn buttons(s: &Schedule) -> Vec<Action> {
-    let mut out = vec![];
-    match s.state.as_str() {
-        "active" => out.push(small("pause", "Pause")),
-        "paused" => out.push(small("resume", "Resume")),
-        _ => return out,
-    }
-    out.push(small("extend", "Extend"));
-    // Whether it may notify during quiet hours is the person's alone.
-    out.push(if s.rings {
-        small("hush", "Keep it quiet in quiet hours")
-    } else {
-        small("ring", "Let it notify me in quiet hours")
-    });
-    out.push(Action {
+/// The buttons a schedule in its state has: pausing (or resuming) and
+/// cancelling in sight, extending and quiet hours under its "More".
+/// Cancelling asks twice, in place.
+fn buttons(s: &Schedule) -> (Vec<Action>, Vec<Action>) {
+    let first = match s.state.as_str() {
+        "active" => small("pause", "Pause"),
+        "paused" => small("resume", "Resume"),
+        _ => return (vec![], vec![]),
+    };
+    let cancel = Action {
         verb: "cancel",
         label: Words::new("Cancel"),
         style: Style::Danger {
@@ -67,8 +62,14 @@ fn buttons(s: &Schedule) -> Vec<Action> {
             keep: Words::new("Keep it"),
         },
         target: ACT,
-    });
-    out
+    };
+    // Whether it may notify during quiet hours is the person's alone.
+    let quiet = if s.rings {
+        small("hush", "Keep it quiet in quiet hours")
+    } else {
+        small("ring", "Let it notify me in quiet hours")
+    };
+    (vec![first, cancel], vec![quiet, small("extend", "Extend")])
 }
 
 /// One line on where a schedule stands.
@@ -138,6 +139,7 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             )),
         ));
     }
+    let (seen, more) = buttons(s);
     vec![
         Block::Heading(Line::from(Outside::new(&s.name, 300))),
         Block::Note(Line::from(runs(s)).then(" · ").and(state(s))),
@@ -147,10 +149,25 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
         )]),
         Block::Group {
             id: RowId::new(&s.id),
-            blocks: vec![Block::Buttons {
-                actions: buttons(s),
-                expires: None,
-            }],
+            blocks: if seen.is_empty() {
+                vec![]
+            } else {
+                vec![
+                    Block::Buttons {
+                        actions: seen,
+                        expires: None,
+                    },
+                    Block::Details {
+                        key: "more",
+                        summary: Words::new("More"),
+                        open: false,
+                        blocks: vec![Block::Buttons {
+                            actions: more,
+                            expires: None,
+                        }],
+                    },
+                ]
+            },
             edit: vec![],
         },
         Block::Details {
@@ -163,10 +180,12 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
 }
 
 fn row(s: &Schedule) -> Row {
+    let (actions, more) = buttons(s);
     Row {
         title: Line::from(Outside::new(&s.name, 300)),
         sub: Some(Line::from(runs(s)).then(" · ").and(state(s))),
-        actions: buttons(s),
+        actions,
+        more,
         id: RowId::new(&s.id),
     }
 }

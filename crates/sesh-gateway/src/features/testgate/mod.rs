@@ -42,6 +42,7 @@ pub static TESTGATE: Feature = Feature {
             }],
             ask: Ask::Always(Prompt {
                 question: Words::new("Carry out the test action?"),
+                note: None,
                 yes: Words::new("Carry it out"),
                 no: Words::new("Don't"),
                 fields: &[KeyField {

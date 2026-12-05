@@ -8,9 +8,19 @@
 (() => {
   const secret = location.hash.slice(1);
   if (!secret) return;
-  let who = 'the agent', now = null, last = null;
+  let who = 'the agent', now = null, other = '', last = null;
   const labels = { agent: () => 'Live: ' + who + ' is at work', person: () => 'Someone has taken over', you: () => 'You have taken over', closed: () => 'The session is closed' };
-  const show = () => say(labels[now] ? labels[now]() : now);
+  // The line's text, and its state from the fixed set the style draws an
+  // icon for (`agent`, `person`, `you`, `closed`, `ended`, `error`); with
+  // none, the icon's slot stays blank.
+  const said = (text, state) => {
+    say(text);
+    const r = document.getElementById('result');
+    if (!r) return;
+    if (state) r.dataset.state = state;
+    else delete r.dataset.state;
+  };
+  const show = () => (now ? said(labels[now](), now) : said(other, null));
   function open() {
     const u = location.pathname.replace(/\/$/, '') + '/control#' + secret;
     window.open(u, 'sesh-live-' + location.pathname.split('/')[4], 'popup,width=1320,height=900');
@@ -33,8 +43,13 @@
         who = m.name;
         if (now) show();
       }
-      if (m.type === 'status') { now = m.state; show(); }
-      if (m.type === 'error') say(m.error);
+      if (m.type === 'status') {
+        // A state it doesn't know is shown as text, unmarked.
+        now = Object.hasOwn(labels, m.state) ? m.state : null;
+        other = m.state;
+        show();
+      }
+      if (m.type === 'error') said(m.error, 'error');
       return;
     }
     const img = document.getElementById('live');
@@ -43,5 +58,5 @@
     img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; tell(); };
     img.src = u;
   };
-  ws.onclose = () => say('Live view ended');
+  ws.onclose = () => said('Live view ended', 'ended');
 })();

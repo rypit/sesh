@@ -8,7 +8,7 @@ SHA-256: f7837ba8573d9a7a74931618ced8307bc81f96d49af296bf6c8052c772ed5282
 Axes: FILL 0, wght 400, GRAD 0, opsz 20
 Kept: only the codepoints below; no ligatures (GSUB, GPOS and GDEF removed); WOFF2.
 Command: pip install fonttools brotli && scripts/subset-icons.py
-Output SHA-256: 485ab241f59bcd74e1a07005bc6f605f3484e02253502d99b2f9e6f046230a1a
+Output SHA-256: 22820b29479dfda86e9f34c1705b6f4cdb451a327a9dda6b0ce1fc26f92448ab
 Codepoints:
 mail e159
 calendar_month ebcc
@@ -35,3 +35,6 @@ table f191
 folder_zip eb2c
 event e878
 expand_more e5cf
+smart_toy f06c
+touch_app e913
+link_off e16f

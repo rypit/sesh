@@ -145,6 +145,7 @@ shows that button. Returns a snapshot.",
                 scope: SITE,
                 ask: Ask::Always(Prompt {
                     question: Words::new("Submit this form?"),
+                    note: None,
                     yes: Words::new("Submit"),
                     no: Words::new("Don't submit"),
                     fields: &[
@@ -217,6 +218,7 @@ only whether it worked.",
                         question: Words::new(
                             "Log in to this site with your stored login, for the first time?",
                         ),
+                        note: None,
                         yes: Words::new("Log in"),
                         no: Words::new("Don't log in"),
                         fields: &[KeyField {
@@ -279,6 +281,7 @@ them. Always asks your owner first. Returns a snapshot.",
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Upload this file to the site?"),
+                    note: None,
                     yes: Words::new("Upload"),
                     no: Words::new("Don't upload"),
                     fields: &[

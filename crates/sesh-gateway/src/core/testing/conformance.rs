@@ -142,6 +142,9 @@ fn words(f: &Feature) -> Vec<(String, &Words)> {
             let prompt = c.ask.prompt();
             if let Some(p) = prompt {
                 out.push((format!("{}.{}: question", f.id, a.id), &p.question));
+                if let Some(n) = &p.note {
+                    out.push((format!("{}.{}: note", f.id, a.id), n));
+                }
                 out.push((format!("{}.{}: yes", f.id, a.id), &p.yes));
                 out.push((format!("{}.{}: no", f.id, a.id), &p.no));
                 for k in p.fields {
@@ -1459,6 +1462,7 @@ mod tests {
                     scope: &[],
                     ask: Ask::Always(crate::core::declare::Prompt {
                         question: Words::new("Keep it?"),
+                        note: None,
                         yes: Words::new("Keep"),
                         no: Words::new("Don't"),
                         fields: &[],
@@ -1506,6 +1510,7 @@ mod tests {
                     scope: &[],
                     ask: Ask::Always(crate::core::declare::Prompt {
                         question: Words::new("Keep it?"),
+                        note: None,
                         yes: Words::new("Keep"),
                         no: Words::new("Don't"),
                         fields: &[],

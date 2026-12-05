@@ -451,6 +451,9 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     let mut card = card
         .by(asker.then(" asks"))
         .with(Block::Heading(Line::from(prompt.question.clone())));
+    if let Some(note) = &prompt.note {
+        card = card.with(Block::Note(Line::from(note.clone())));
+    }
     if !facts.is_empty() {
         card = card.with(Block::Fields(facts));
     }
