@@ -1802,7 +1802,7 @@ mod reading {
                         fields: &[KeyField {
                             arg: "how",
                             label: Words::new("How"),
-                            kind: sesh_core::FieldKind::Other,
+                            kind: crate::core::declare::Shows::Line,
                         }],
                         choices: &[],
                         about: None,

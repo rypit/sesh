@@ -458,19 +458,19 @@ pub fn about_cancel<'a>(
             Described {
                 label: Words::new("Schedule"),
                 value: s.name.clone(),
-                kind: sesh_core::FieldKind::Other,
+                kind: crate::core::declare::Shows::Name,
             },
             Described {
                 label: Words::new("Each time, your agent is asked"),
                 value: s.request.clone(),
-                kind: sesh_core::FieldKind::Text,
+                kind: crate::core::declare::Shows::Quote,
             },
         ];
         if let Some(t) = &s.trigger {
             out.push(Described {
                 label: Words::new("Runs"),
                 value: t.words(),
-                kind: sesh_core::FieldKind::Other,
+                kind: crate::core::declare::Shows::Runs,
             });
         }
         Ok(out)

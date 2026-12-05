@@ -8,7 +8,9 @@
 
 use super::store::{self, Schedule};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
-use crate::core::cards::model::{Action, Block, Card, Field, Input, Row, RowId, Style, Target};
+use crate::core::cards::model::{
+    Action, Block, Card, Fact, Field, Input, Row, RowId, SiteView, Style, Target, Value,
+};
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Fixture, Icon, Texts, Words};
 use crate::core::notify::{NotifySettings, clock};
@@ -100,42 +102,49 @@ fn runs(s: &Schedule) -> Outside {
 
 fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
     let who = match (sh.name)(&s.agent) {
-        Some(n) => Line::from("Asked of ").then(Outside::new(&n, 100)),
-        None => Line::from("Its agent is gone"),
+        Some(n) => Value::Outside(Outside::new(&n, 100)),
+        None => Value::Words(Words::new("Its agent is gone")),
     };
     let posts = if s.chat.is_some() {
-        "It posts its results in the chat it was set up in."
+        "In the chat it was set up in"
     } else {
-        "It posts its results in your main chat with its agent."
+        "In your main chat with its agent"
     };
     let mut details = vec![
-        Block::Quote(Outside::lines(&s.request, 4000)),
-        Block::Note(who.then(".")),
-        Block::Note(Line::from(Words::fill(
-            "Ends {}.",
-            vec![Slot::Time(Time::new(s.ends_at, TimeStyle::DateTime))],
-        ))),
-        Block::Note(Line::from(posts)),
-        Block::Note(Line::from(if s.rings {
-            "It may notify you during your quiet hours."
-        } else {
-            "During your quiet hours its results wait to notify you until they end."
-        })),
+        Fact::new("Asked of", who),
+        Fact::new(
+            "Ends",
+            Value::Time(Time::new(s.ends_at, TimeStyle::DateTime)),
+        ),
+        Fact::new("Its results", Value::Words(Words::new(posts))),
+        Fact::new(
+            "During your quiet hours",
+            Value::Words(Words::new(if s.rings {
+                "It may notify you"
+            } else {
+                "Its results wait to notify you until they end"
+            })),
+        ),
     ];
     if let Some(url) = s.trigger.as_ref().and_then(|t| t.watched()) {
-        details.push(Block::Note(
-            Line::from("Watches ").then(Outside::new(url, 300)),
-        ));
+        details.push(Fact::new("Watches", Value::Site(SiteView::of(url))));
     }
     if s.skipped > 0 {
-        details.push(Block::Note(Line::from(Words::fill(
-            "Skipped {} times: its agent was busy when they came.",
-            vec![Slot::Num(i64::from(s.skipped))],
-        ))));
+        details.push(Fact::new(
+            "Skipped",
+            Value::Words(Words::fill(
+                "{} times: its agent was busy when they came",
+                vec![Slot::Num(i64::from(s.skipped))],
+            )),
+        ));
     }
     vec![
         Block::Heading(Line::from(Outside::new(&s.name, 300))),
         Block::Note(Line::from(runs(s)).then(" · ").and(state(s))),
+        Block::Fields(vec![Fact::new(
+            "Each time, your agent is asked",
+            Value::Quote(Outside::lines(&s.request, 4000)),
+        )]),
         Block::Group {
             id: RowId::new(&s.id),
             blocks: vec![Block::Buttons {
@@ -148,7 +157,7 @@ fn focus(sh: &Shown, s: &Schedule) -> Vec<Block> {
             key: "details",
             summary: Words::new("Details"),
             open: false,
-            blocks: details,
+            blocks: vec![Block::Fields(details)],
         },
     ]
 }
@@ -242,20 +251,17 @@ pub fn list(sh: &Shown) -> Card {
         .map(row)
         .collect();
     if !others.is_empty() {
-        let head = if sh.focus.is_some() {
-            "Other schedules ({})"
-        } else {
-            "Schedules ({})"
-        };
-        c = c
-            .with(Block::Subheading(Words::fill(
-                head,
+        // Under the card's own title the list needs no heading of its own.
+        if sh.focus.is_some() {
+            c = c.with(Block::Subheading(Words::fill(
+                "Other schedules ({})",
                 vec![Slot::Num(others.len() as i64)],
-            )))
-            .with(Block::List {
-                rows: others,
-                more: 0,
-            });
+            )));
+        }
+        c = c.with(Block::List {
+            rows: others,
+            more: 0,
+        });
     }
     let _ = sh.now;
     c.with(Block::Details {
@@ -294,7 +300,9 @@ pub fn draw_list<'a>(
 
 // -- Fixtures ------------------------------------------------------------------
 
-const DAY: i64 = 1_790_000_000;
+/// The fixtures' "now": the morning after the gallery's, so the next run
+/// reads as tomorrow at 07:00 in the gallery's Oslo.
+const DAY: i64 = 1_768_539_600;
 
 pub fn sample(t: &Texts) -> Vec<Schedule> {
     use super::trigger::{Asked, Day, Trigger};

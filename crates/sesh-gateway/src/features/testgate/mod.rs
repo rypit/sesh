@@ -47,7 +47,7 @@ pub static TESTGATE: Feature = Feature {
                 fields: &[KeyField {
                     arg: "note",
                     label: Words::new("Note"),
-                    kind: sesh_core::FieldKind::Text,
+                    kind: crate::core::declare::Shows::Quote,
                 }],
                 choices: &[],
                 about: None,
@@ -56,6 +56,7 @@ pub static TESTGATE: Feature = Feature {
                     args: || json!({"note": "A test note"}),
                     about: &[],
                     here: false,
+                    files: &[],
                 }],
             }),
             standing: true,

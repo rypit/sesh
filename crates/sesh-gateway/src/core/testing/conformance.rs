@@ -512,8 +512,9 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
 
 /// Every action that may ask has its ask drawn (`Prompt::samples`): at
 /// least one sample, plainly and once named, a call its input takes,
-/// about something exactly when its prompt reads what it is about, made
-/// in a chat only where a choice offers that chat, and its card drawn
+/// about something exactly when its prompt reads what it is about, with a
+/// file for each file field its call fills, made in a chat only where a
+/// choice offers that chat, and its card drawn
 /// safely with plain and with hostile text in every outside place.
 fn samples(f: &Feature) -> Vec<String> {
     use crate::core::cards::{Texts, ask::Settled, sample_ask};
@@ -551,6 +552,24 @@ fn samples(f: &Feature) -> Vec<String> {
                 problems.push(format!(
                     "{}.{}: sample `{}` says what it is about unlike its prompt",
                     f.id, a.id, s.name
+                ));
+            }
+            // A file field's file: one for each the sample's call fills.
+            let filled = p
+                .fields
+                .iter()
+                .filter(|k| {
+                    k.kind == crate::core::declare::Shows::File && args.get(k.arg).is_some()
+                })
+                .count();
+            if filled != s.files.len() {
+                problems.push(format!(
+                    "{}.{}: sample `{}` names {} files for {} file fields",
+                    f.id,
+                    a.id,
+                    s.name,
+                    s.files.len(),
+                    filled
                 ));
             }
             if s.here && !p.choices.iter().any(|c| c.kind == ChoiceKind::PostIn) {
@@ -1457,9 +1476,14 @@ mod tests {
                             about: &[crate::core::declare::SampleAbout {
                                 label: Words::new("What"),
                                 value: "A thing",
-                                kind: sesh_core::FieldKind::Other,
+                                kind: crate::core::declare::Shows::Line,
                             }],
                             here: true,
+                            files: &[crate::core::declare::SampleFile {
+                                name: "a.pdf",
+                                mime: "application/pdf",
+                                size: 1,
+                            }],
                         }],
                     }),
                     standing: true,
@@ -1787,6 +1811,7 @@ mod tests {
             "broken.pick: sample `Bad` is badly named or named twice",
             "broken.pick: sample `Bad` is a call its input refuses",
             "broken.pick: sample `Bad` says what it is about unlike its prompt",
+            "broken.pick: sample `Bad` names 1 files for 0 file fields",
         ] {
             assert!(problems.contains(want), "missing {want:?} in:\n{problems}");
         }

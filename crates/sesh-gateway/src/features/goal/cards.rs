@@ -9,7 +9,7 @@
 use super::actions::{SHOWN, status_line};
 use super::store::{self, Goal};
 use crate::core::cards::model::words::{Line, Outside, Slot, Time, TimeStyle};
-use crate::core::cards::model::{Action, Block, Card, Row, RowId, Style, Target};
+use crate::core::cards::model::{Action, Block, Card, Fact, Row, RowId, Style, Target, Value};
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Fixture, Icon, Texts, Words};
 use crate::core::runs::{Background, Status};
@@ -70,20 +70,20 @@ fn state(o: &One) -> Line {
 fn focus(sh: &Shown, o: &One) -> Vec<Block> {
     let g = o.goal;
     let who = match (sh.name)(&g.agent) {
-        Some(n) => Line::from("Asked of ").then(Outside::new(&n, 100)),
-        None => Line::from("Its agent is gone"),
+        Some(n) => Value::Outside(Outside::new(&n, 100)),
+        None => Value::Words(Words::new("Its agent is gone")),
     };
-    let mut details = vec![
-        Block::Quote(Outside::lines(&g.request, 4000)),
-        Block::Note(who.then(Words::fill(
-            ", started {}.",
-            vec![Slot::Time(Time::new(g.created_at, TimeStyle::DateTime))],
-        ))),
-        Block::Note(Line::from(Words::fill(
-            "{} runs so far.",
-            vec![Slot::Num(i64::from(g.runs))],
-        ))),
-    ];
+    let mut details = vec![Block::Fields(vec![
+        Fact::new("Asked of", who),
+        Fact::new(
+            "Started",
+            Value::Time(Time::new(g.created_at, TimeStyle::DateTime)),
+        ),
+        Fact::new(
+            "Runs so far",
+            Value::Words(Words::fill("{}", vec![Slot::Num(i64::from(g.runs))])),
+        ),
+    ])];
     let lines = o.status.lines();
     if !lines.is_empty() {
         // The core's words of its record: what was made, what waits.
@@ -97,6 +97,10 @@ fn focus(sh: &Shown, o: &One) -> Vec<Block> {
     vec![
         Block::Heading(Line::from(Outside::new(&g.title, 300))),
         Block::Note(state(o)),
+        Block::Fields(vec![Fact::new(
+            "What you asked for",
+            Value::Quote(Outside::lines(&g.request, 4000)),
+        )]),
         Block::Group {
             id: RowId::new(&g.id),
             blocks: vec![Block::Buttons {
@@ -151,20 +155,17 @@ pub fn list(sh: &Shown) -> Card {
         .map(row)
         .collect();
     if !others.is_empty() {
-        let head = if focused.is_some() {
-            "Other goals ({})"
-        } else {
-            "Goals ({})"
-        };
-        c = c
-            .with(Block::Subheading(Words::fill(
-                head,
+        // Under the card's own title the list needs no heading of its own.
+        if focused.is_some() {
+            c = c.with(Block::Subheading(Words::fill(
+                "Other goals ({})",
                 vec![Slot::Num(others.len() as i64)],
-            )))
-            .with(Block::List {
-                rows: others,
-                more: 0,
-            });
+            )));
+        }
+        c = c.with(Block::List {
+            rows: others,
+            more: 0,
+        });
     }
     c
 }
@@ -201,7 +202,8 @@ pub fn draw_list<'a>(
 
 // -- Fixtures ------------------------------------------------------------------
 
-const DAY: i64 = 1_790_000_000;
+/// The fixtures' day: half an hour before the gallery's "now".
+const DAY: i64 = 1_768_465_800;
 
 fn sample(t: &Texts) -> Vec<Goal> {
     let one = |id: &str, title: String, request: String, state: &str, runs: i32| Goal {

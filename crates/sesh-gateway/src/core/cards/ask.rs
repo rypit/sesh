@@ -1,26 +1,37 @@
 //! An ask's card (specs/037 contract §8; ADR 0043 d5; specs/012, specs/032,
 //! ADR 0038): the person's answer to an agent's change. It is the core's,
-//! drawn from the ask the kernel stored and the action's `Prompt`:
+//! drawn from the ask the kernel stored and the action's `Prompt`, in one
+//! order:
 //!
-//! - who asks (the agent's display name and id, as the agents file has
-//!   them), the question and the buttons in the action's own words;
-//! - the fields the prompt names first, under its labels, every value
-//!   whole in its own box; an argument it doesn't name is marked as
-//!   another argument, kept out of the summary, and opens "Exactly what
-//!   will be done" with a notice; a hidden or look-alike character raises
-//!   a notice too;
-//! - "Always allow" and "Always deny" only where the action offers
-//!   standing rules, with the scope chosen from the ask's own offer.
+//! - the kind line, "Approval · Robin asks" (the agent's display name;
+//!   its id is under "Exactly what will be done"), and the question, the
+//!   card's only heading;
+//! - what the call is about and the prompt's fields, each drawn as what
+//!   its declared kind (`Shows`) says it is: a schedule (its name and when
+//!   it runs, in words), a file (resolved from its reference by the core),
+//!   a site, a quoted request, a line; an internal value (an element's
+//!   number, an id) is not in this view;
+//! - notices: an argument the prompt doesn't declare keeps it out of the
+//!   summary and opens "Exactly what will be done" with a notice; a
+//!   hidden or look-alike character raises one too;
+//! - "Exactly what will be done": every argument, raw and whole, under
+//!   the prompt's label or, undeclared, its raw name;
+//! - the person's choices, then the decision (yes, no) set apart, and,
+//!   where the action offers standing rules, "Or decide for calls like
+//!   it", folded away, with the scope chosen from the ask's own offer.
 //!
 //! Every word is the core's or the declaration's `Words`; everything the
 //! agent sent is `Outside`. An answer is `Kernel::answer`'s: the person's,
 //! audited as theirs, the rule saved first.
 
 use super::model::icon::Icon;
-use super::model::words::{Line, Outside, Time, TimeStyle, Words};
-use super::model::{Action, Block, CallRow, Card, Pick, PickInput, Style, Target};
+use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
+use super::model::{
+    Action, Block, CallLabel, CallRow, Card, Fact, FileType, FileView, Pick, PickInput,
+    ScheduleView, SiteView, Style, Target, Value as Shown,
+};
 use super::{Opened, bad};
-use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt};
+use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt, Shows};
 use crate::core::kernel::{Answer, Answered, Kernel, Refused, Standing};
 use crate::core::policy;
 use serde_json::Value;
@@ -109,6 +120,15 @@ pub(in crate::core) enum Who {
     Gone(String),
 }
 
+/// A file a `Shows::File` field names, as the core read it from the
+/// reference: its name (outside text), type and size.
+#[derive(Clone, Debug)]
+pub(in crate::core) struct AskFile {
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+}
+
 /// Everything an ask's card is drawn from.
 pub(in crate::core) struct AskView<'a> {
     pub prompt: &'a Prompt,
@@ -123,36 +143,199 @@ pub(in crate::core) struct AskView<'a> {
     /// What the call is about, read from the owner's rows
     /// (`Prompt::about`); `None` when it couldn't be read.
     pub about: Option<Vec<crate::core::declare::Described>>,
+    /// The files its `Shows::File` fields name, in order; `None` for one
+    /// whose reference names none (gone, expired, another's).
+    pub files: Vec<Option<AskFile>>,
+}
+
+/// The days of the week as a schedule takes them, Monday first, and how a
+/// card says each, alone and as one of several.
+const DAYS: [(&str, &str); 7] = [
+    ("mon", "Mondays"),
+    ("tue", "Tuesdays"),
+    ("wed", "Wednesdays"),
+    ("thu", "Thursdays"),
+    ("fri", "Fridays"),
+    ("sat", "Saturdays"),
+    ("sun", "Sundays"),
+];
+
+/// "HH:MM", as a time of day.
+fn clock_of(v: &Value) -> Option<(u8, u8)> {
+    let (h, m) = v.as_str()?.split_once(':')?;
+    let (h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
+}
+
+/// Days of the week, `mon` to `sun`, as which of the seven.
+fn days_of(v: &Value) -> Option<[bool; 7]> {
+    let mut on = [false; 7];
+    for d in v.as_array()? {
+        let i = DAYS.iter().position(|(k, _)| Some(*k) == d.as_str())?;
+        on[i] = true;
+    }
+    on.iter().any(|x| *x).then_some(on)
+}
+
+/// Which days, in words: "Every day", "Weekdays", "Fridays", "Mondays and
+/// Thursdays".
+fn days_words(on: [bool; 7]) -> Line {
+    if on.iter().all(|x| *x) {
+        return Line::from("Every day");
+    }
+    if on == [true, true, true, true, true, false, false] {
+        return Line::from("Weekdays");
+    }
+    if on == [false, false, false, false, false, true, true] {
+        return Line::from("Weekends");
+    }
+    let names: Vec<&'static str> = DAYS
+        .iter()
+        .zip(on)
+        .filter(|(_, x)| *x)
+        .map(|((_, n), _)| *n)
+        .collect();
+    let mut l = Line::new();
+    for (i, n) in names.iter().enumerate() {
+        if i > 0 {
+            l = l.then(if i + 1 == names.len() { " and " } else { ", " });
+        }
+        l = l.then(Words::new(n));
+    }
+    l
+}
+
+/// How often, in words: "Every hour", "Every 6 hours".
+fn every_words(minutes: u64) -> Option<Words> {
+    let n = i64::try_from(minutes).ok().filter(|n| *n > 0)?;
+    Some(match n {
+        60 => Words::new("Every hour"),
+        1440 => Words::new("Every day"),
+        n if n % 1440 == 0 => Words::fill("Every {} days", vec![Slot::Num(n / 1440)]),
+        n if n % 60 == 0 => Words::fill("Every {} hours", vec![Slot::Num(n / 60)]),
+        n => Words::fill("Every {} minutes", vec![Slot::Num(n)]),
+    })
+}
+
+/// A schedule's parts as the call or its stored row gives them.
+#[derive(Default)]
+struct When<'v> {
+    name: Option<Outside>,
+    every: Option<&'v Value>,
+    at: Option<&'v Value>,
+    days: Option<&'v Value>,
+    until: Option<&'v Value>,
+    runs: Option<String>,
+}
+
+impl When<'_> {
+    fn any(&self) -> bool {
+        self.name.is_some()
+            || self.every.is_some()
+            || self.at.is_some()
+            || self.days.is_some()
+            || self.until.is_some()
+            || self.runs.is_some()
+    }
+
+    /// The schedule in words, or `None` if a part isn't one a card can
+    /// say (then each part is shown as it came).
+    fn said(&self) -> Option<Line> {
+        let mut parts: Vec<Line> = vec![];
+        let days = match self.days {
+            Some(d) => Some(days_of(d)?),
+            None => None,
+        };
+        match (self.at.map(clock_of), days) {
+            (Some(None), _) => return None,
+            (Some(Some((h, m))), d) => parts.push(
+                d.map(days_words)
+                    .unwrap_or_else(|| Line::from("Every day"))
+                    .then(Words::fill(" at {}", vec![Slot::Clock(h, m)])),
+            ),
+            (None, Some(d)) => parts.push(days_words(d)),
+            (None, None) => {}
+        }
+        if let Some(e) = self.every {
+            parts.push(Line::from(every_words(e.as_u64()?)?));
+        }
+        if let Some(r) = &self.runs {
+            let mut c = r.chars();
+            let first: String = c
+                .next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default();
+            parts.push(Line::from(Outside::new(&first, 300)));
+        }
+        if let Some(u) = self.until {
+            let d: jiff::civil::Date = u.as_str()?.parse().ok()?;
+            parts.push(Line::from(Words::fill("until {}", vec![Slot::Date(d)])));
+        }
+        let mut l = Line::new();
+        for (i, p) in parts.into_iter().enumerate() {
+            if i > 0 {
+                l = l.then(" · ");
+            }
+            l = l.and(p);
+        }
+        Some(l)
+    }
+}
+
+/// What a fact of kind `kind` with value `v` is drawn as (not a schedule's
+/// part, not a file, not internal).
+fn shown_as(kind: Shows, v: &Value) -> Shown {
+    match (kind, v) {
+        (Shows::Quote, Value::String(s)) => Shown::Quote(Outside::whole(s, FieldKind::Text)),
+        (Shows::Site, Value::String(s)) => Shown::Site(SiteView::of(s)),
+        _ => Shown::Lines(value_lines(v, kind.escape())),
+    }
+}
+
+/// Every outside text a shown value holds, for the look-alike check.
+fn outsides(v: &Shown) -> Vec<&Outside> {
+    match v {
+        Shown::Outside(o) | Shown::Quote(o) => vec![o],
+        Shown::Lines(ls) => ls.iter().collect(),
+        Shown::Site(s) => vec![&s.address],
+        Shown::File(f) => f.name.iter().collect(),
+        Shown::Schedule(s) => s.name.iter().collect(),
+        Shown::Words(_) | Shown::Line(_) | Shown::Time(_) => vec![],
+    }
 }
 
 /// An ask's card, drawn from the ask alone (and so from a fixture).
 pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     let (prompt, change) = (v.prompt, v.change);
+    let asker = match &v.who {
+        Who::Agent { shown, .. } => Line::from(Outside::new(shown, 100)),
+        Who::Gone(id) => Line::from("Agent ").then(Outside::new(id, 100)),
+    };
     let card = Card::new(v.icon, LABEL);
     let said = match v.state {
         Settled::Pending => None,
-        Settled::Done => Some("You approved this, and it was done."),
-        Settled::Approved => Some("You approved this."),
-        Settled::Declined => Some("You declined this."),
-        Settled::Expired => Some("This request expired unanswered."),
+        Settled::Done => Some((Icon::CheckCircle, "You approved this, and it was done.")),
+        Settled::Approved => Some((Icon::CheckCircle, "You approved this.")),
+        Settled::Declined => Some((Icon::Cancel, "You declined this.")),
+        Settled::Expired => Some((Icon::Schedule, "This request expired unanswered.")),
     };
-    if let Some(said) = said {
+    if let Some((icon, said)) = said {
         return card
+            .by(asker.then(" asked"))
             .with(Block::Heading(Line::from(prompt.question.clone())))
-            .with(Block::Note(Line::from(said)));
+            .with(Block::State {
+                icon,
+                said: Line::from(said),
+            });
     }
-    let who = match &v.who {
-        Who::Agent { shown, id } => Line::from(Outside::new(shown, 100))
-            .then(" (")
-            .then(Outside::new(id, 100))
-            .then(")"),
-        Who::Gone(id) => Line::from("Agent ").then(Outside::new(id, 100)),
-    };
     let args = &v.args;
     let obj = args.as_object().cloned().unwrap_or_default();
-    let mut summary = vec![];
-    let mut full = vec![];
-    let mut hidden = false;
+    let mut facts: Vec<Fact> = vec![];
+    let mut call: Vec<CallRow> = vec![];
+    let mut when = When::default();
+    // Where the schedule goes among the facts: where its first part is.
+    let mut when_at = None;
+    let mut when_raw: Vec<Fact> = vec![];
     // What it is about first: the stored values under the feature's labels.
     for d in v
         .about
@@ -160,53 +343,116 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         .flatten()
         .take(crate::core::declare::ABOUT_MAX)
     {
-        let value = vec![Outside::whole(&d.value, d.kind)];
-        hidden |= value.iter().any(marked);
-        summary.push(CallRow {
-            label: Outside::new(&d.label.text(), 200),
-            extra: false,
-            kind: d.kind,
-            value,
-        });
+        if d.kind.schedule() {
+            when_at.get_or_insert(facts.len());
+            match d.kind {
+                Shows::Name => when.name = Some(Outside::whole(&d.value, FieldKind::Other)),
+                _ => when.runs = Some(d.value.clone()),
+            }
+            when_raw.push(Fact::new(
+                d.label.clone(),
+                Shown::Lines(vec![Outside::whole(&d.value, FieldKind::Other)]),
+            ));
+            continue;
+        }
+        let shown = shown_as(d.kind, &Value::String(d.value.clone()));
+        facts.push(Fact::new(d.label.clone(), shown));
     }
+    let mut files = v.files.iter();
     for k in prompt.fields {
-        if let Some(v) = obj.get(k.arg) {
-            let value = value_lines(v, k.kind);
-            hidden |= value.iter().any(marked);
-            let row = || CallRow {
-                label: Outside::new(&k.label.text(), 200),
-                extra: false,
-                kind: k.kind,
-                value: value_lines(v, k.kind),
-            };
-            summary.push(row());
-            full.push(row());
+        let Some(a) = obj.get(k.arg) else {
+            if k.kind == Shows::File {
+                files.next();
+            }
+            continue;
+        };
+        call.push(CallRow {
+            label: CallLabel::Ours(k.label.clone()),
+            value: value_lines(a, k.kind.escape()),
+        });
+        match k.kind {
+            Shows::Internal => {}
+            Shows::File => {
+                let file = files.next().cloned().flatten();
+                facts.push(Fact::new(
+                    k.label.clone(),
+                    Shown::File(match file {
+                        Some(f) => FileView {
+                            kind: FileType::of(&f.mime, &f.name),
+                            name: Some(Outside::whole(&f.name, FieldKind::Other)),
+                            size: Some(f.size),
+                        },
+                        None => FileView {
+                            name: None,
+                            kind: FileType::Other,
+                            size: None,
+                        },
+                    }),
+                ));
+            }
+            kind if kind.schedule() => {
+                when_at.get_or_insert(facts.len());
+                match kind {
+                    Shows::Name => {
+                        when.name = Some(match a {
+                            Value::String(s) => Outside::whole(s, FieldKind::Other),
+                            other => Outside::whole(&other.to_string(), FieldKind::Other),
+                        })
+                    }
+                    Shows::Every => when.every = Some(a),
+                    Shows::At => when.at = Some(a),
+                    Shows::Days => when.days = Some(a),
+                    Shows::Until => when.until = Some(a),
+                    _ => when.runs = a.as_str().map(str::to_string),
+                }
+                when_raw.push(Fact::new(
+                    k.label.clone(),
+                    Shown::Lines(value_lines(a, FieldKind::Other)),
+                ));
+            }
+            kind => facts.push(Fact::new(k.label.clone(), shown_as(kind, a))),
+        }
+    }
+    if when.any() {
+        let at = when_at.unwrap_or(0).min(facts.len());
+        match when.said() {
+            Some(said) => facts.insert(
+                at,
+                Fact::bare(Shown::Schedule(ScheduleView {
+                    name: when.name,
+                    when: said,
+                })),
+            ),
+            // A part a card can't say: each as it came.
+            None => {
+                for (i, f) in when_raw.into_iter().enumerate() {
+                    facts.insert(at + i, f);
+                }
+            }
         }
     }
     let mut unplaced = false;
-    for (name, v) in &obj {
+    for (name, a) in &obj {
         if prompt.fields.iter().any(|k| k.arg == name) {
             continue;
         }
         unplaced = true;
-        let value = value_lines(v, FieldKind::Other);
-        hidden |= value.iter().any(marked);
-        full.push(CallRow {
+        call.push(CallRow {
             // The agent's name for it: outside text, never a label.
-            label: Outside::new(name, 200),
-            extra: true,
-            kind: FieldKind::Other,
-            value,
+            label: CallLabel::Theirs(Outside::new(name, 200)),
+            value: value_lines(a, FieldKind::Other),
         });
     }
+    let hidden = facts
+        .iter()
+        .flat_map(|f| outsides(&f.value))
+        .chain(call.iter().flat_map(|r| r.value.iter()))
+        .any(marked);
     let mut card = card
-        .with(Block::Note(who.then(" asks:")))
+        .by(asker.then(" asks"))
         .with(Block::Heading(Line::from(prompt.question.clone())));
-    if !summary.is_empty() {
-        card = card.with(Block::Call {
-            rows: summary,
-            full: false,
-        });
+    if !facts.is_empty() {
+        card = card.with(Block::Fields(facts));
     }
     if prompt.about.is_some() && v.about.is_none() {
         card = card.with(Block::Warn(Words::new(
@@ -223,14 +469,20 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
             "This request holds more than the summary shows. Read all of it before you answer.",
         )));
     }
+    // Who asks, by the id the agents file has, then every argument.
+    let (Who::Agent { id, .. } | Who::Gone(id)) = &v.who;
+    call.insert(
+        0,
+        CallRow {
+            label: CallLabel::Ours(Words::new("Agent")),
+            value: vec![Outside::new(id, 100)],
+        },
+    );
     card = card.with(Block::Details {
         key: "call",
         summary: Words::new("Exactly what will be done"),
         open: hidden || unplaced,
-        blocks: vec![Block::Call {
-            rows: full,
-            full: true,
-        }],
+        blocks: vec![Block::Call(call)],
     });
     // What only the person chooses, sent with their yes.
     let n = prompt.choices.len().min(CHOICES_MAX);
@@ -271,7 +523,7 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
             button("yes", prompt.yes.clone(), Style::Main, &CHOICE_NAMES[..n]),
             button("no", prompt.no.clone(), Style::Alt, &[]),
         ],
-        expires: Some(Time::new(v.expires_at, TimeStyle::DateTime)),
+        expires: Some(Time::new(v.expires_at, TimeStyle::Relative)),
     });
     let call = policy::scope_of(change.scope, args);
     if let Some(offer) = policy::offer(change.scope, change.standing, &call) {
@@ -279,37 +531,42 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         if offer.wide != offer.narrow {
             options.push(("wide", scope_line("Also ", &offer.wide), false));
         }
-        card = card
-            .with(Block::Subheading(Words::new("Or decide for calls like it")))
-            .with(Block::Pick(vec![
-                Pick {
-                    name: "scope",
-                    label: Line::from("For"),
-                    input: PickInput::One(options),
+        card = card.with(Block::Details {
+            key: "rule",
+            summary: Words::new("Or decide for calls like it"),
+            open: false,
+            blocks: vec![
+                Block::Pick(vec![
+                    Pick {
+                        name: "scope",
+                        label: Line::from("For calls to"),
+                        input: PickInput::One(options),
+                    },
+                    Pick {
+                        name: "mine",
+                        label: Line::from("Only for this agent"),
+                        input: PickInput::Tick { checked: true },
+                    },
+                ]),
+                Block::Buttons {
+                    actions: vec![
+                        button(
+                            "always_allow",
+                            Words::new("Always allow"),
+                            Style::Small,
+                            &["scope", "mine"],
+                        ),
+                        button(
+                            "always_deny",
+                            Words::new("Always deny"),
+                            Style::Small,
+                            &["scope", "mine"],
+                        ),
+                    ],
+                    expires: None,
                 },
-                Pick {
-                    name: "mine",
-                    label: Line::from("Only for this agent"),
-                    input: PickInput::Tick { checked: true },
-                },
-            ]))
-            .with(Block::Buttons {
-                actions: vec![
-                    button(
-                        "always_allow",
-                        Words::new("Always allow"),
-                        Style::Small,
-                        &["scope", "mine"],
-                    ),
-                    button(
-                        "always_deny",
-                        Words::new("Always deny"),
-                        Style::Small,
-                        &["scope", "mine"],
-                    ),
-                ],
-                expires: None,
-            });
+            ],
+        });
     }
     card
 }
@@ -368,17 +625,64 @@ impl Kernel {
             (Some(about), true) => self.ask_about(o, &ask, about).await,
             _ => Some(vec![]),
         };
+        let args = ask.args.clone().unwrap_or(Value::Null);
+        let files = if pending {
+            self.ask_files(o, &ask, prompt, &args).await
+        } else {
+            vec![]
+        };
         Ok(draw(&AskView {
             prompt,
             change,
             icon,
             who,
-            args: ask.args.clone().unwrap_or(Value::Null),
+            args,
             expires_at: ask.expires_at,
             state,
             here,
             about,
+            files,
         }))
+    }
+
+    /// The files an ask's `Shows::File` fields name, in order, read from
+    /// the references the asking agent holds for this owner; none for a
+    /// reference that names nothing (any more).
+    async fn ask_files(
+        &self,
+        o: &Opened,
+        ask: &crate::core::asks::Ask,
+        prompt: &Prompt,
+        args: &Value,
+    ) -> Vec<Option<AskFile>> {
+        let mut out = vec![];
+        for k in prompt.fields.iter().filter(|k| k.kind == Shows::File) {
+            let Some(r) = args.get(k.arg).and_then(Value::as_str) else {
+                out.push(None);
+                continue;
+            };
+            let (r, agent, now) = (r.to_string(), ask.agent.clone(), self.now());
+            let found = self
+                .in_tx(&o.owner, |rows| {
+                    Box::pin(async move {
+                        rows.query_opt(
+                            "SELECT name, mime, size FROM file_refs \
+                             WHERE id = $1 AND agent = $2 AND expires_at > $3",
+                            &[&r, &agent, &now],
+                        )
+                        .await
+                    })
+                })
+                .await
+                .ok()
+                .flatten();
+            out.push(found.map(|row| AskFile {
+                name: row.get("name"),
+                mime: row.get("mime"),
+                size: row.get("size"),
+            }));
+        }
+        out
     }
 
     /// What ask `ask` is about (`Prompt::about`), read as the person in a

@@ -30,6 +30,16 @@ pub enum Icon {
     CheckCircle,
     Cancel,
     PauseCircle,
+    // What a card shows a thing as (a file by its type, a time, a
+    // disclosure).
+    Draft,
+    Description,
+    PictureAsPdf,
+    Image,
+    Table,
+    FolderZip,
+    Event,
+    ExpandMore,
 }
 
 /// An icon's slot with nothing in it, the same size as an icon: the
@@ -38,7 +48,7 @@ pub enum Icon {
 pub const BLANK: &str = "<span class=ico aria-hidden=true></span>";
 
 impl Icon {
-    pub const ALL: [Icon; 17] = [
+    pub const ALL: [Icon; 25] = [
         Icon::Mail,
         Icon::CalendarMonth,
         Icon::Language,
@@ -56,6 +66,14 @@ impl Icon {
         Icon::CheckCircle,
         Icon::Cancel,
         Icon::PauseCircle,
+        Icon::Draft,
+        Icon::Description,
+        Icon::PictureAsPdf,
+        Icon::Image,
+        Icon::Table,
+        Icon::FolderZip,
+        Icon::Event,
+        Icon::ExpandMore,
     ];
 
     /// Its Material Symbols name, which is also its class (`ico-NAME`).
@@ -88,6 +106,14 @@ impl Icon {
             Icon::CheckCircle => ("check_circle", 0xf0be),
             Icon::Cancel => ("cancel", 0xe888),
             Icon::PauseCircle => ("pause_circle", 0xe1a2),
+            Icon::Draft => ("draft", 0xe66d),
+            Icon::Description => ("description", 0xe873),
+            Icon::PictureAsPdf => ("picture_as_pdf", 0xe415),
+            Icon::Image => ("image", 0xe3f4),
+            Icon::Table => ("table", 0xf191),
+            Icon::FolderZip => ("folder_zip", 0xeb2c),
+            Icon::Event => ("event", 0xe878),
+            Icon::ExpandMore => ("expand_more", 0xe5cf),
         }
     }
 

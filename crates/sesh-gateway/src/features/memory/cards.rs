@@ -227,7 +227,7 @@ pub fn note(name: &str, (added, updated, forgotten): (i64, i64, i64)) -> Card {
         line = line.then(" changed no memories");
     }
     Card::new(Icon::Psychology, LABEL)
-        .with(Block::Note(line.then(".")))
+        .with(Block::Heading(line.then(".")))
         .with(Block::Buttons {
             actions: vec![Action {
                 verb: "open",
@@ -296,7 +296,8 @@ pub fn draw_note<'a>(
 
 // -- Fixtures ------------------------------------------------------------------
 
-const DAY: i64 = 1_790_000_000;
+/// The fixtures' day: an hour and a half before the gallery's "now".
+const DAY: i64 = 1_768_462_200;
 
 fn sample(t: &Texts) -> (Vec<Fact>, Vec<Change>) {
     let f = |id: i64, text: String, profile: bool| Fact {
@@ -304,7 +305,7 @@ fn sample(t: &Texts) -> (Vec<Fact>, Vec<Change>) {
         text,
         profile,
         updated_at: DAY,
-        updated: "2026-09-21".into(),
+        updated: "2026-01-15".into(),
     };
     let facts = vec![
         f(1, t.t("Ana's daughter Mia is allergic to peanuts."), true),
