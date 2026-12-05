@@ -142,7 +142,7 @@ are `news/tests.rs` (T021) and `docs/tests.rs` (T022). `text.rs` is
 | L-CRD-018 | `cards/tests.rs::only_the_installs_open_webui_may_frame_a_card_and_nothing_frames_a_page` |
 | L-CRD-034 | `conformance.rs::tests::a_feature_that_breaks_the_rules_fails_the_walk`; `conformance.rs::tests::the_test_feature_conforms` (every button declared `confirm` is drawn with the two-tap confirm); `memory/tests.rs::the_declaration_is_what_it_should_be`; `conformance.rs::tests::every_registered_feature_conforms` (a `confirm` button drawn with the two taps) |
 | L-CRD-035 | `cards/tests.rs::a_button_runs_its_action_as_the_person_audited_first_and_never_gated`; `cards/tests.rs::the_operators_link_opens_the_same_card_as_a_page_bound_to_that_owner_and_card` |
-| L-CRD-037 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the card asks by host with no value; at most three a reply: T012, open question 3) |
+| L-CRD-037 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the card asks by host with no value; one a host a run, no cap of three, as the owner confirmed for now: open question 3) |
 | L-CRD-038 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (every word the core's but the validated host; a goal's title: T025) |
 | L-CRD-039 | `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (whether it replaces is the store's answer) |
 | L-CRD-041 | `cards/tests.rs::declining_a_login_card_is_audited_first_and_stores_nothing`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` |
@@ -719,8 +719,10 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
   reach): `production_stack` (T033).
 - L-CRD-037's "at most three a reply" and L-RUN-036's "a fixed number a
   run": a login card is an asking effect, added once a host a run and
-  never counted against `per_reply`; no cap of its own yet (open
-  question 3).
+  never counted against `per_reply`; no cap of its own (open question
+  3): one card a host a run, which the owner confirmed for now
+  (2026-12-05); a cap, or one card for several hosts, may be revisited
+  later.
 - L-ISO-023's live-window half: by construction, the live view is a
   delivery of a run, which only a verified chat (or the core) starts;
   `relay/tests.rs` keeps the header's half.

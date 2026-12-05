@@ -798,7 +798,8 @@ L-ISO-001, L-EGR-004 and L-SEC-025 are retired under d30 with T035
   counted against `per_reply` (an ask is never held back by a limit:
   `runs/tests.rs::a_card_is_on_a_chats_reply_once_and_within_the_limit`).
   One card a host a run bounds it by the hosts a run touches; the fixed
-  three is not kept. For the owner to confirm.
+  three is not kept. The owner confirmed this for now (2026-12-05); a
+  cap, or one card for several hosts, may be revisited later.
 - **The `Runs` text on a schedule's ask** (`schedule.cancel`'s `about`):
   the gateway's own words for the stored trigger reach the card as
   `Outside`, so they are escaped and never a control or a link. Drawing
