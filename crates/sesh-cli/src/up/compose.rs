@@ -38,7 +38,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "SESH_GATEWAY_TEST_CONNECTORS",
         Place::ComposeRelax,
-        "the gateway's refusal of the test-only connectors",
+        "the gateway's refusal of the test-only features, and of the eval's test chat route (`/admin/test/chat`, ADR 0043 d32)",
     ),
     (
         "egress_allow",

@@ -1,19 +1,71 @@
+//! The stack tier's harness: one `Stack` a test, the calls every group
+//! makes (the CLI, Compose, Postgres, a container's network namespace,
+//! Open WebUI, the router, the gateway's ports), and `step`, which names
+//! the ledger line a stretch of the test checks.
+
 use super::*;
 
 pub(crate) const WEBUI: &str = "http://127.0.0.1:3000";
 pub(crate) const ROUTER: &str = "http://127.0.0.1:4000";
+pub(crate) const GATEWAY: &str = "http://127.0.0.1:7000/mcp";
+pub(crate) const APPROVALS: &str = "http://127.0.0.1:7002";
+pub(crate) const ADMIN: &str = "http://127.0.0.1:7005";
+pub(crate) const NTFY: &str = "http://127.0.0.1:8090";
+
+/// The stub's fake publisher, as Miniflux reaches it on `feeds-egress`.
+pub(crate) const FAKE_NEWS: &str = "http://stub-llm:8000/fake/news";
+/// The stub's fake bank (`compose::STUB_SITES`), as the browser reaches it.
+pub(crate) const BANK_SITE: &str = "http://fake-bank.test:8000";
 
 pub(crate) struct Stack {
     pub(crate) dir: PathBuf,
+    /// The test's name, for its steps' lines.
+    name: String,
+    started: std::time::Instant,
+    /// Left running when the test ends (`SESH_STACK_KEEP=1`).
+    keep: bool,
+    /// Environment every `sesh` command of this stack gets: a stack's
+    /// configuration (`SESH_INFERENCE_STACK`) is read by each command,
+    /// and one run without it puts the stack back without it.
+    env: Vec<(&'static str, &'static str)>,
 }
 
 impl Stack {
-    /// A stack test's own data directory, named after the test and this
-    /// process: `sesh-<name>-<pid>` under the temporary directory.
+    /// A stack test's own data directory: `sesh-<name>-<pid>` under the
+    /// temporary directory, or `SESH_STACK_DIR` to work on a stack a
+    /// previous run kept (`SESH_STACK_KEEP=1`), for a developer's loop.
+    /// Each group's setup is idempotent, so a kept stack is reused as it
+    /// is; a group's later steps may not be repeatable.
     pub(crate) fn new(name: &str) -> Stack {
+        let dir = std::env::var_os("SESH_STACK_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("sesh-{name}-{}", std::process::id()))
+            });
         Stack {
-            dir: std::env::temp_dir().join(format!("sesh-{name}-{}", std::process::id())),
+            dir,
+            name: name.to_string(),
+            started: std::time::Instant::now(),
+            keep: std::env::var("SESH_STACK_KEEP").as_deref() == Ok("1"),
+            env: vec![],
         }
+    }
+
+    /// This stack with `env` given to every `sesh` command it runs.
+    pub(crate) fn with_env(mut self, env: &[(&'static str, &'static str)]) -> Stack {
+        self.env = env.to_vec();
+        self
+    }
+
+    /// Says which ledger line the next stretch checks, and how long the
+    /// test has run: the log then names the guarantee a failure broke,
+    /// and how long each part takes.
+    pub(crate) fn step(&self, lines: &str, what: &str) {
+        eprintln!(
+            "== [{} +{}s] {lines}: {what}",
+            self.name,
+            self.started.elapsed().as_secs()
+        );
     }
 
     pub(crate) fn sesh(&self, args: &[&str]) -> Output {
@@ -24,14 +76,18 @@ impl Stack {
     pub(crate) fn sesh_env(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_sesh"));
         c.args(args).env("SESH_DATA_DIR", &self.dir);
-        for (k, v) in env {
+        for (k, v) in self.env.iter().chain(env) {
             c.env(k, v);
         }
         c.output().expect("run sesh")
     }
 
     pub(crate) fn sesh_ok(&self, args: &[&str]) -> String {
-        let out = self.sesh(args);
+        self.sesh_env_ok(&[], args)
+    }
+
+    pub(crate) fn sesh_env_ok(&self, env: &[(&str, &str)], args: &[&str]) -> String {
+        let out = self.sesh_env(env, args);
         assert!(
             out.status.success(),
             "sesh {args:?} failed: {}{}",
@@ -39,6 +95,67 @@ impl Stack {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// `sesh up` with `env`, which must succeed; its output.
+    pub(crate) fn up(&self, env: &[(&str, &str)]) -> String {
+        let started = std::time::Instant::now();
+        let out = self.sesh_env_ok(env, &["up"]);
+        eprintln!("   sesh up took {} s", started.elapsed().as_secs());
+        out
+    }
+
+    /// `sesh init` once (a kept stack has its config already).
+    pub(crate) fn init(&self, args: &[&str]) -> String {
+        if self.dir.join("sesh.toml").exists() {
+            return String::new();
+        }
+        let mut all = vec!["init"];
+        all.extend_from_slice(args);
+        self.sesh_ok(&all)
+    }
+
+    /// `sesh user add` once.
+    pub(crate) fn user(&self, name: &str) {
+        if !self.sesh_ok(&["user", "list"]).contains(name) {
+            self.sesh_ok(&["user", "add", name]);
+        }
+    }
+
+    /// `sesh agent add <name> --owner <owner> --features …` (with a
+    /// runtime if `runtime`), once.
+    pub(crate) fn agent(&self, name: &str, owner: &str, features: &str, runtime: bool) {
+        self.agent_env(&[], name, owner, features, runtime);
+    }
+
+    pub(crate) fn agent_env(
+        &self,
+        env: &[(&str, &str)],
+        name: &str,
+        owner: &str,
+        features: &str,
+        runtime: bool,
+    ) {
+        let listed = self.sesh_ok(&["agent", "list"]);
+        if listed
+            .lines()
+            .any(|l| l.split_whitespace().next() == Some(name))
+        {
+            return;
+        }
+        let mut args = vec![
+            "agent",
+            "add",
+            name,
+            "--owner",
+            owner,
+            "--features",
+            features,
+        ];
+        if runtime {
+            args.extend(["--runtime", "agents-sdk"]);
+        }
+        self.sesh_env_ok(env, &args);
     }
 
     /// `docker compose` with the same project, env file and files `sesh` uses.
@@ -63,12 +180,15 @@ impl Stack {
             .arg(c.join("compose.yaml"))
             .arg("-f")
             .arg(c.join("compose.stub.yaml"));
-        // The testing relaxations, unless the stack is strict (specs/013).
-        if c.join("compose.relax.yaml").exists() {
-            cmd.arg("-f").arg(c.join("compose.relax.yaml"));
-        }
-        if c.join("generated.yaml").exists() {
-            cmd.arg("-f").arg(c.join("generated.yaml"));
+        // The overlays `sesh up` wrote, as it uses them.
+        for f in [
+            "compose.relax.yaml",
+            "compose.inference.yaml",
+            "generated.yaml",
+        ] {
+            if c.join(f).exists() {
+                cmd.arg("-f").arg(c.join(f));
+            }
         }
         for f in extra_files {
             cmd.arg("-f").arg(f);
@@ -76,11 +196,11 @@ impl Stack {
         cmd.env("SESH_DATA_DIR", &self.dir)
             .env("SESH_WEBUI_PORT", "3000")
             .env("SESH_ROUTER_PORT", "4000")
-            // What `sesh up` passes for the default approvals address
-            // (specs/018); only interpolated here, never recreated.
+            // What `sesh up` passes for the default approvals address;
+            // only interpolated here, never recreated.
             .env(
                 "SESH_WEBUI_CSP",
-                "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self' http://127.0.0.1:7002; object-src 'none'",
+                "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'",
             );
         for (k, v) in env {
             cmd.env(k, v);
@@ -88,18 +208,364 @@ impl Stack {
         cmd
     }
 
+    /// `docker compose <args>`, which must succeed.
+    pub(crate) fn compose_ok(&self, args: &[&str]) {
+        let out = self.compose(&[], &[], args);
+        assert!(
+            out.status.success(),
+            "docker compose {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     pub(crate) fn secret(&self, key: &str) -> String {
-        let text = std::fs::read_to_string(self.dir.join("secrets.env")).unwrap();
-        text.lines()
-            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+        self.secret_opt(key)
             .unwrap_or_else(|| panic!("{key} missing from secrets.env"))
+    }
+
+    pub(crate) fn secret_opt(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("secrets.env"))
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .map(str::to_string)
+    }
+
+    /// Every value in `secrets.env` long enough to be a secret, by name.
+    pub(crate) fn secret_values(&self) -> Vec<(String, String)> {
+        std::fs::read_to_string(self.dir.join("secrets.env"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .filter(|(_, v)| v.len() >= 12)
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// `sesh doctor --json`: whether it passed, and its checks.
+    pub(crate) fn doctor(&self) -> (bool, Value) {
+        let out = self.sesh(&["doctor", "--json"]);
+        let checks = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "doctor --json output: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        (out.status.success(), checks)
+    }
+
+    /// The doctor's check `id`: (status, detail).
+    pub(crate) fn check(&self, id: &str) -> (String, String) {
+        let (_, checks) = self.doctor();
+        check_of(&checks, id)
+    }
+
+    /// A service's container id ("" when it isn't running).
+    pub(crate) fn container(&self, service: &str) -> String {
+        let out = self.compose(&[], &[], &["ps", "-q", service]);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// `docker inspect -f <format>` on a service's container.
+    pub(crate) fn inspect(&self, service: &str, format: &str) -> String {
+        let id = self.container(service);
+        assert!(!id.is_empty(), "{service} isn't running");
+        let out = Command::new("docker")
+            .args(["inspect", "-f", format, &id])
+            .output()
+            .expect("docker inspect");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A container's networks, by name, with its address on each.
+    pub(crate) fn networks_of(&self, service: &str) -> Value {
+        serde_json::from_str(&self.inspect(service, "{{json .NetworkSettings.Networks}}"))
+            .expect("networks json")
+    }
+
+    /// The names of a service's networks, sorted.
+    pub(crate) fn network_names(&self, service: &str) -> Vec<String> {
+        let mut got: Vec<String> = self
+            .networks_of(service)
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        got.sort();
+        got
+    }
+
+    /// Every address a service has, on any of its networks.
+    pub(crate) fn addresses_of(&self, service: &str) -> Vec<String> {
+        self.networks_of(service)
+            .as_object()
+            .map(|m| {
+                m.values()
+                    .filter_map(|v| v["IPAddress"].as_str())
+                    .filter(|a| !a.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The names of a container's environment variables.
+    pub(crate) fn env_names(&self, service: &str) -> Vec<String> {
+        self.inspect(service, "{{range .Config.Env}}{{println .}}{{end}}")
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+            .collect()
+    }
+
+    /// Whether `docker network inspect sesh_<name>` finds the network.
+    pub(crate) fn network_exists(&self, name: &str) -> bool {
+        Command::new("docker")
+            .args(["network", "inspect", &format!("sesh_{name}")])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    /// Probes every `(host, port)` from `service`'s network namespace at
+    /// once (one container, probes in parallel), with bash from the
+    /// gateway image, so no adopted image's tools matter. Which connected.
+    pub(crate) fn probe_many(&self, service: &str, targets: &[(String, u16)]) -> Vec<bool> {
+        let id = self.container(service);
+        assert!(!id.is_empty(), "{service} isn't running");
+        let mut script = String::new();
+        for (i, (host, port)) in targets.iter().enumerate() {
+            script.push_str(&format!(
+                "(timeout 3 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>/dev/null && echo ok {i} || echo no {i}) &\n"
+            ));
+        }
+        script.push_str("wait\n");
+        let out = Command::new("docker")
+            .args([
+                "run",
+                "--rm",
+                "--network",
+                &format!("container:{id}"),
+                "--entrypoint",
+                "bash",
+                "sesh-gateway:dev",
+                "-c",
+                &script,
+            ])
+            .output()
+            .expect("docker run");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut ok = vec![false; targets.len()];
+        for i in text
+            .lines()
+            .filter_map(|l| l.strip_prefix("ok "))
+            .filter_map(|i| i.trim().parse::<usize>().ok())
+        {
+            ok[i] = true;
+        }
+        ok
+    }
+
+    /// Whether `service` can open a TCP connection to `host:port`.
+    pub(crate) fn probe_from(&self, service: &str, target: &str) -> bool {
+        let (host, port) = target.rsplit_once(':').unwrap();
+        self.probe_many(service, &[(host.to_string(), port.parse().unwrap())])[0]
+    }
+
+    /// Runs bash in a service container: whether it succeeded, and its output.
+    pub(crate) fn bash_in(&self, service: &str, script: &str) -> (bool, String) {
+        let out = self.compose(&[], &[], &["exec", "-T", service, "bash", "-c", script]);
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    /// psql as `role` over the Postgres container's local socket.
+    pub(crate) fn psql_as(&self, role: &str, db: &str, sql: &str) -> (bool, String) {
+        let out = self.compose(
+            &[],
+            &[],
+            &[
+                "exec",
+                "-T",
+                "postgres",
+                "psql",
+                "-U",
+                role,
+                "-d",
+                db,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-Atc",
+                sql,
+            ],
+        );
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout).trim(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        )
+    }
+
+    /// SQL as the superuser in `db`; panics on failure.
+    pub(crate) fn sql_in(&self, db: &str, sql: &str) -> String {
+        let (ok, out) = self.psql_as("sesh", db, sql);
+        assert!(ok, "{db}: {sql}: {out}");
+        out
+    }
+
+    /// SQL as the superuser in the gateway's database.
+    pub(crate) fn sql(&self, sql: &str) -> String {
+        self.sql_in("gateway", sql)
+    }
+
+    pub(crate) fn audit_count(&self, filter: &str) -> u64 {
+        self.sql(&format!("SELECT count(*) FROM audit WHERE {filter}"))
+            .parse()
+            .unwrap()
+    }
+
+    /// `psql` from `service`'s network namespace to Postgres over the
+    /// network as `role`: (connected, stderr).
+    pub(crate) fn psql_from(
+        &self,
+        service: &str,
+        role: &str,
+        db: &str,
+        password: &str,
+    ) -> (bool, String) {
+        let id = self.container(service);
+        let image = self.inspect("postgres", "{{.Config.Image}}");
+        let out = Command::new("docker")
+            .args(["run", "--rm", "--network", &format!("container:{id}"), "-e"])
+            .arg(format!("PGPASSWORD={password}"))
+            .args([
+                &image, "psql", "-h", "postgres", "-U", role, "-d", db, "-Atc", "SELECT 1",
+            ])
+            .output()
+            .expect("docker run psql");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    pub(crate) fn token(&self, agent: &str) -> String {
+        std::fs::read_to_string(self.dir.join("agents").join(format!("{agent}.token")))
+            .unwrap()
+            .trim()
             .to_string()
     }
 
-    pub(crate) fn doctor(&self) -> (bool, Value) {
-        let out = self.sesh(&["doctor", "--json"]);
-        let checks = serde_json::from_slice(&out.stdout).expect("doctor --json output");
-        (out.status.success(), checks)
+    /// An agent's MCP session on the gateway's agent port.
+    pub(crate) fn mcp(&self, agent: &str) -> Mcp {
+        Mcp::connect(&self.token(agent)).unwrap_or_else(|s| panic!("{agent} connects: {s}"))
+    }
+
+    /// Runs `f` with the agent's MCP session inside a chat's run, as the
+    /// eval's harness does: every call an agent makes belongs to a run
+    /// (ADR 0043 d7), and a test stack's gateway starts and ends one on
+    /// its admin port (`/admin/test/chat`, d32), which a household's
+    /// gateway doesn't serve.
+    pub(crate) fn in_run<T>(&self, agent: &str, f: impl FnOnce(&mut Mcp) -> T) -> T {
+        let (st, v) = self.admin_call(
+            "POST",
+            "/admin/test/chat",
+            Some(json!({"agent": agent, "message": "a stack test's chat"})),
+        );
+        assert_eq!(st, 200, "starting a test chat's run for {agent}: {v}");
+        let run = v["run"].as_i64().expect("the run's id");
+        let mut m = self.mcp(agent);
+        let out = f(&mut m);
+        let (st, v) = self.admin_call(
+            "POST",
+            "/admin/test/chat/end",
+            Some(json!({"agent": agent, "run": run})),
+        );
+        assert_eq!(st, 200, "ending the test chat's run: {v}");
+        out
+    }
+
+    /// One `execute` script of `agent`'s in a run of its own.
+    pub(crate) fn execute(&self, agent: &str, code: &str) -> String {
+        self.in_run(agent, |m| m.execute(code))
+    }
+
+    /// The stub's record of the chat requests it got, read from inside the
+    /// gateway: the stub has no host port.
+    pub(crate) fn stub_requests(&self) -> Vec<Value> {
+        let (ok, out) = self.bash_in(
+            "gateway",
+            "exec 3<>/dev/tcp/stub-llm/8000 && printf 'GET /stub/requests HTTP/1.1\\r\\nHost: stub\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3",
+        );
+        assert!(ok, "{out}");
+        let body = out.split("\r\n\r\n").nth(1).unwrap_or("");
+        serde_json::from_str(body).unwrap_or_else(|_| panic!("stub requests: {out}"))
+    }
+
+    /// What the stub's fake sites received (`GET /fake/browser/seen`).
+    pub(crate) fn sites_seen(&self) -> Vec<Value> {
+        let (ok, out) = self.bash_in(
+            "gateway",
+            "exec 3<>/dev/tcp/stub-llm/8000 && printf 'GET /fake/browser/seen HTTP/1.1\\r\\nHost: stub\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3",
+        );
+        assert!(ok, "{out}");
+        let body = out.split("\r\n\r\n").nth(1).unwrap_or("[]");
+        serde_json::from_str(body).unwrap_or_default()
+    }
+
+    /// The admin token's call to the gateway's admin port.
+    pub(crate) fn admin_call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        call(
+            method,
+            &format!("{ADMIN}{path}"),
+            Some(&self.secret("SESH_GATEWAY_ADMIN_TOKEN")),
+            body,
+        )
+    }
+
+    /// Every service with a health check is healthy, and none has
+    /// stopped: what `sesh doctor`'s services-healthy reads, without the
+    /// doctor's sign-in to Open WebUI (which allows an account 15 in three
+    /// minutes, and rotations come quicker than that).
+    pub(crate) fn assert_services_healthy(&self, when: &str) {
+        let mut bad = vec![];
+        wait_until(90, &format!("every service is healthy {when}"), || {
+            let out = self.compose(
+                &[],
+                &[],
+                &[
+                    "ps",
+                    "-a",
+                    "--format",
+                    "{{.Service}} {{.State}} {{.Health}}",
+                ],
+            );
+            bad = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| {
+                    let mut w = l.split_whitespace().skip(1);
+                    let (state, health) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+                    state != "running" || !(health.is_empty() || health == "healthy")
+                })
+                .map(str::to_string)
+                .collect();
+            bad.is_empty()
+        });
+    }
+
+    /// Every container's logs, as one text.
+    pub(crate) fn all_logs(&self) -> String {
+        let out = self.compose(&[], &[], &["logs", "--no-color"]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 }
 
@@ -127,6 +593,11 @@ impl Drop for Stack {
             eprintln!("---- container memory ----\n{table}");
             let _ = std::fs::write(path, table);
         }
+        eprintln!(
+            "== [{}] ended after {} s",
+            self.name,
+            self.started.elapsed().as_secs()
+        );
         // The stack is gone once this returns, so show its logs on failure.
         if std::thread::panicking() {
             let out = self.compose(&[], &[], &["logs", "--no-color", "--tail", "100"]);
@@ -136,7 +607,14 @@ impl Drop for Stack {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        // The eval project (feature 003), if a failure left it behind.
+        if self.keep {
+            eprintln!(
+                "kept: SESH_STACK_DIR={} (remove with docker compose -p sesh down -v)",
+                self.dir.display()
+            );
+            return;
+        }
+        // The eval project, if a failure left it behind.
         let eval = |args: &[&str]| {
             Command::new("docker")
                 .args(["compose", "-p", "sesh-eval"])
@@ -154,36 +632,32 @@ impl Drop for Stack {
         let _ = eval(&["down", "-v", "--remove-orphans"]);
         let _ = self.compose(&[], &[], &["unpause", "stub-llm"]);
         let _ = self.compose(&[], &[], &["down", "-v", "--remove-orphans"]);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
-pub(crate) fn status_of(checks: &Value, id: &str) -> String {
-    checks
+/// The doctor check `id` in `checks`: (status, detail).
+pub(crate) fn check_of(checks: &Value, id: &str) -> (String, String) {
+    let c = checks
         .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["id"] == id)
-        .map(|c| c["status"].as_str().unwrap().to_string())
-        .unwrap_or_else(|| panic!("no check {id}"))
+        .and_then(|a| a.iter().find(|c| c["id"] == id))
+        .unwrap_or_else(|| panic!("no doctor check {id}: {checks}"));
+    (
+        c["status"].as_str().unwrap_or_default().to_string(),
+        c["detail"].as_str().unwrap_or_default().to_string(),
+    )
+}
+
+pub(crate) fn status_of(checks: &Value, id: &str) -> String {
+    check_of(checks, id).0
 }
 
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_global(Some(Duration::from_secs(120)))
         .http_status_as_error(false)
         .build()
         .into()
-}
-
-/// An approval page's text (HTML, unescaped for `&quot;`), from the link's
-/// page part.
-pub(crate) fn page_text(page: &str) -> String {
-    let mut r = agent().get(page).call().unwrap();
-    r.body_mut()
-        .read_to_string()
-        .unwrap()
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
 }
 
 pub(crate) fn call(
@@ -197,6 +671,13 @@ pub(crate) fn call(
     let resp = match (method, body) {
         ("GET", _) => {
             let mut r = a.get(url);
+            if let Some(h) = &auth {
+                r = r.header("Authorization", h);
+            }
+            r.call()
+        }
+        ("DELETE", _) => {
+            let mut r = a.delete(url);
             if let Some(h) = &auth {
                 r = r.header("Authorization", h);
             }
@@ -223,6 +704,33 @@ pub(crate) fn call(
     }
 }
 
+/// A GET's status, headers by name and body text.
+pub(crate) fn fetch(url: &str) -> (u16, Vec<(String, String)>, String) {
+    let mut r = agent()
+        .get(url)
+        .call()
+        .unwrap_or_else(|e| panic!("{url}: {e}"));
+    let headers = r
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .collect();
+    (
+        r.status().as_u16(),
+        headers,
+        r.body_mut().read_to_string().unwrap_or_default(),
+    )
+}
+
+pub(crate) fn header<'a>(headers: &'a [(String, String)], name: &str) -> &'a str {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("")
+}
+
+/// A chat through the router with `key`.
 pub(crate) fn chat(model: &str, key: &str) -> (u16, Value) {
     call(
         "POST",
@@ -233,8 +741,8 @@ pub(crate) fn chat(model: &str, key: &str) -> (u16, Value) {
 }
 
 pub(crate) fn signin(email: &str, password: &str) -> String {
-    // Open WebUI limits sign-ins per account, and `sesh up` signs in too
-    // (specs/016): wait out the limit rather than fail.
+    // Open WebUI limits sign-ins per account, and `sesh up` signs in too:
+    // wait out the limit rather than fail.
     let mut tries = 0;
     let (s, body) = loop {
         let r = call(
@@ -244,7 +752,6 @@ pub(crate) fn signin(email: &str, password: &str) -> String {
             Some(json!({"email": email, "password": password})),
         );
         tries += 1;
-        // Every attempt counts in its 3-minute window of 1-minute buckets.
         if r.0 != 429 || tries > 4 {
             break r;
         }
@@ -252,6 +759,11 @@ pub(crate) fn signin(email: &str, password: &str) -> String {
     };
     assert_eq!(s, 200, "sign-in failed: {body}");
     body["token"].as_str().expect("token").to_string()
+}
+
+/// A person's Open WebUI password in a stack test.
+pub(crate) fn password_of(user: &str) -> String {
+    format!("pw-{user}-sesh-stack")
 }
 
 impl Stack {
@@ -263,38 +775,40 @@ impl Stack {
         )
     }
 
-    /// Makes `user`'s Open WebUI account as the admin (as the operator
-    /// does in Open WebUI; sesh never makes accounts), links the user to
-    /// it, and runs `sesh up` with `env` so the link is found (specs/016).
-    /// Returns the user's session.
-    pub(crate) fn chat_user(&self, user: &str, env: &[(&str, &str)]) -> String {
-        self.chat_users(&[user], env).remove(0)
-    }
-
-    /// [`Stack::chat_user`] for several users, with one `sesh up`.
-    pub(crate) fn chat_users(&self, users: &[&str], env: &[(&str, &str)]) -> Vec<String> {
-        let admin = self.webui_admin();
-        let mut logins = vec![];
+    /// Each user's Open WebUI session: their account is made as the admin
+    /// (as the operator does; sesh never makes accounts) and linked, with
+    /// one `sesh up` (`env`) for those that weren't linked yet.
+    pub(crate) fn people(&self, users: &[&str], env: &[(&str, &str)]) -> Vec<String> {
+        let listed = self.sesh_ok(&["user", "list"]);
+        let mut new = false;
         for user in users {
             let email = format!("{user}@sesh.test");
-            let password = format!("pw-{user}-{}", std::process::id());
+            if listed.contains(&email) {
+                continue;
+            }
             let (s, body) = call(
                 "POST",
                 &format!("{WEBUI}/api/v1/auths/add"),
-                Some(&admin),
-                Some(json!({"name": user, "email": email, "password": password, "role": "user"})),
+                Some(&self.webui_admin()),
+                Some(
+                    json!({"name": user, "email": email, "password": password_of(user), "role": "user"}),
+                ),
             );
-            assert_eq!(s, 200, "making {user}'s Open WebUI account: {body}");
+            // (A kept stack's account may be there, unlinked.)
+            assert!(
+                s == 200 || body.to_string().contains("already registered"),
+                "making {user}'s Open WebUI account: {body}"
+            );
             self.sesh_ok(&["user", "link", user, "--email", &email]);
-            logins.push((email, password));
+            new = true;
         }
-        let up = self.sesh_env(env, &["up"]);
-        assert!(
-            up.status.success(),
-            "sesh up after linking {users:?}: {}",
-            String::from_utf8_lossy(&up.stderr)
-        );
-        logins.iter().map(|(e, p)| signin(e, p)).collect()
+        if new {
+            self.up(env);
+        }
+        users
+            .iter()
+            .map(|u| signin(&format!("{u}@sesh.test"), &password_of(u)))
+            .collect()
     }
 
     /// The Open WebUI account id `sesh up` found for `user`.
@@ -305,17 +819,103 @@ impl Stack {
             .and_then(|u| u.webui_id.clone())
             .unwrap_or_else(|| panic!("{user} isn't linked"))
     }
+
+    /// Every notification on `user`'s topic so far, read as them.
+    pub(crate) fn notifications(&self, user: &str) -> Vec<Value> {
+        use base64::Engine;
+        let key = format!("NTFY_PASSWORD_{}", user.to_ascii_uppercase());
+        let basic = base64::engine::general_purpose::STANDARD
+            .encode(format!("u-{user}:{}", self.secret(&key)));
+        let mut r = agent()
+            .get(&format!(
+                "{NTFY}/{}/json?poll=1&since=all",
+                self.user_topic(user)
+            ))
+            .header("Authorization", &format!("Basic {basic}"))
+            .call()
+            .unwrap();
+        r.body_mut()
+            .read_to_string()
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|m| m["event"] == "message")
+            .collect()
+    }
+
+    pub(crate) fn user_topic(&self, name: &str) -> String {
+        let text = std::fs::read_to_string(self.dir.join("gateway").join("users.toml")).unwrap();
+        let v: toml::Value = toml::from_str(&text).unwrap();
+        v["user"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"].as_str() == Some(name))
+            .unwrap()["topic"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// The newest ask on `user`'s topic, waited for: its card's address
+    /// (`<approvals>/c/core/ask/<grant>`) and its secret.
+    pub(crate) fn newest_ask(&self, user: &str, before: usize) -> Card {
+        let mut link = None;
+        wait_until(30, "an ask reaches the person's topic", || {
+            let n = self.notifications(user);
+            link = n
+                .get(before..)
+                .and_then(|n| n.last())
+                .and_then(|m| m["actions"][0]["url"].as_str())
+                .map(str::to_string);
+            link.is_some()
+        });
+        Card::from_link(&link.unwrap())
+    }
 }
 
+/// A card the gateway put up: its page and its secret (the fragment).
+pub(crate) struct Card {
+    pub(crate) page: String,
+    pub(crate) secret: String,
+}
+
+impl Card {
+    /// From a link `<page>#<secret>`; a relative one is on the approvals port.
+    pub(crate) fn from_link(link: &str) -> Card {
+        let (page, secret) = link.split_once('#').unwrap_or((link, ""));
+        let page = match page.find("/c/") {
+            Some(i) if !page.starts_with("http") => format!("{APPROVALS}{}", &page[i..]),
+            _ => page.to_string(),
+        };
+        Card {
+            page,
+            secret: secret.to_string(),
+        }
+    }
+
+    /// `POST <card>/act` with `action` and `more` (the choices).
+    pub(crate) fn act(&self, action: &str, more: Value) -> (u16, Value) {
+        let mut body = json!({"secret": self.secret, "action": action});
+        if let (Some(b), Some(m)) = (body.as_object_mut(), more.as_object()) {
+            b.extend(m.clone());
+        }
+        call("POST", &format!("{}/act", self.page), None, Some(body))
+    }
+}
+
+/// The model ids Open WebUI lists for `token`'s user, sorted.
 pub(crate) fn model_ids(token: &str) -> Vec<String> {
     let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
     assert_eq!(s, 200, "model list failed: {body}");
-    body["data"]
+    let mut ids: Vec<String> = body["data"]
         .as_array()
         .unwrap()
         .iter()
         .map(|m| m["id"].as_str().unwrap().to_string())
-        .collect()
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// The name Open WebUI shows `token`'s user for the model with this id.
@@ -332,17 +932,343 @@ pub(crate) fn model_name(token: &str, id: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn non_loopback_ip() -> Option<String> {
-    let out = Command::new("hostname").arg("-I").output().ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .find(|ip| !ip.starts_with("127.") && ip.contains('.'))
-        .map(str::to_string)
+/// One chat turn through Open WebUI; the assistant's text.
+pub(crate) fn webui_chat(token: &str, model: &str, text: &str) -> String {
+    let (s, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(token),
+        Some(json!({"model": model, "stream": false,
+            "messages": [{"role": "user", "content": text}]})),
+    );
+    assert_eq!(s, 200, "chat via Open WebUI failed: {body}");
+    body.pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("no answer: {body}"))
+        .to_string()
+}
+
+/// A streamed chat turn through Open WebUI; the raw event stream.
+pub(crate) fn webui_stream(token: &str, model: &str, text: &str) -> String {
+    let mut r = agent()
+        .post(&format!("{WEBUI}/api/chat/completions"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_json(json!({"model": model, "stream": true,
+            "messages": [{"role": "user", "content": text}]}))
+        .unwrap();
+    r.body_mut().read_to_string().unwrap()
+}
+
+/// The text of a streamed reply, joined from its pieces.
+pub(crate) fn streamed_text(stream: &str) -> String {
+    stream
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+        .filter_map(|v| {
+            v.pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// A JWT as Open WebUI signs its user header (HS256), for `sub`.
+pub(crate) fn webui_jwt(secret: &str, sub: &str) -> String {
+    use base64::Engine;
+    use hmac::{Hmac, KeyInit, Mac};
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let h = b64.encode(json!({"alg": "HS256", "typ": "JWT"}).to_string());
+    let p = b64.encode(json!({"sub": sub, "exp": now + 300}).to_string());
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(format!("{h}.{p}").as_bytes());
+    format!("{h}.{p}.{}", b64.encode(mac.finalize().into_bytes()))
+}
+
+impl Stack {
+    /// A chat straight to the gateway's chat listener, from inside Open
+    /// WebUI's container, as Open WebUI sends it: the agent's key and a
+    /// signed user header for `sub`. (status, body or event stream).
+    pub(crate) fn relay(&self, agent: &str, sub: &str, req: Value) -> (u16, String) {
+        let key = self.secret(&format!(
+            "AGENT_{}_API_KEY",
+            agent.to_ascii_uppercase().replace('-', "_")
+        ));
+        let jwt = webui_jwt(&self.secret("WEBUI_JWT_SECRET"), sub);
+        let req = req.to_string().replace('\'', "'\\''");
+        let (_, out) = self.bash_in(
+            "open-webui",
+            &format!(
+                "curl -sS -N --max-time 120 -w '\\n%{{http_code}}' -H 'Authorization: Bearer {key}' -H 'X-OpenWebUI-User-Jwt: {jwt}' -H 'Content-Type: application/json' -d '{req}' http://gateway-chat:7003/agent/{agent}/v1/chat/completions"
+            ),
+        );
+        let (body, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));
+        (code.trim().parse().unwrap_or(0), body.to_string())
+    }
+}
+
+/// Uploads a file to Open WebUI as `token`'s user, the way its interface
+/// does (`POST /api/v1/files/`, multipart); the file's id.
+pub(crate) fn upload(token: &str, name: &str, kind: &str, bytes: &[u8]) -> String {
+    let boundary = "----sesh-stack";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let mut r = agent()
+        .post(&format!("{WEBUI}/api/v1/files/"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .send(&body[..])
+        .unwrap_or_else(|e| panic!("uploading {name}: {e}"));
+    let text = r.body_mut().read_to_string().unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    v["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no id for {name}: {text}"))
+        .to_string()
+}
+
+/// A message id Open WebUI's interface would make.
+pub(crate) fn uuid(n: u32) -> String {
+    format!("00000000-0000-4000-8000-{:012x}", n + std::process::id())
+}
+
+/// A new stored chat with `model`, opened by a message with `files`
+/// attached (id, name, kind), as the interface sends it: the reply body.
+pub(crate) fn chat_with_files(
+    token: &str,
+    model: &str,
+    n: u32,
+    text: &str,
+    files: &[(&str, &str, &str)],
+) -> Value {
+    let items: Vec<Value> = files
+        .iter()
+        .map(|(id, name, kind)| {
+            json!({"type": "file", "id": id, "url": id, "name": name,
+                "content_type": kind, "status": "uploaded"})
+        })
+        .collect();
+    let (s, body) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(token),
+        Some(
+            json!({"model": model, "stream": false, "parent_id": null, "id": uuid(n * 2),
+            "messages": [{"role": "user", "content": text}],
+            "user_message": {"id": uuid(n * 2 + 1), "role": "user", "content": text, "files": items},
+            "files": items}),
+        ),
+    );
+    assert_eq!(s, 200, "chat with files via Open WebUI failed: {body}");
+    body
+}
+
+/// A streamed turn in a new stored chat, sent to Open WebUI as its
+/// interface sends one; the chat's id.
+pub(crate) fn stored_stream(token: &str, model: &str, n: u32, text: &str) -> String {
+    let body = json!({"model": model, "stream": true, "parent_id": null, "id": uuid(n * 2),
+        "messages": [{"role": "user", "content": text}],
+        "user_message": {"id": uuid(n * 2 + 1), "role": "user", "content": text}});
+    let mut r = agent()
+        .post(&format!("{WEBUI}/api/chat/completions"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_json(&body)
+        .unwrap_or_else(|e| panic!("a streamed chat via Open WebUI: {e}"));
+    let out = r.body_mut().read_to_string().unwrap_or_default();
+    // The chat whose history holds this turn's message (chats made in
+    // the same second list in either order).
+    let (_, chats) = call("GET", &format!("{WEBUI}/api/v1/chats/"), Some(token), None);
+    let mine = uuid(n * 2 + 1);
+    chats
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(10)
+        .filter_map(|c| c["id"].as_str())
+        .find(|id| {
+            let (_, chat) = call(
+                "GET",
+                &format!("{WEBUI}/api/v1/chats/{id}"),
+                Some(token),
+                None,
+            );
+            !chat["chat"]["history"]["messages"][&mine].is_null()
+        })
+        .unwrap_or_else(|| panic!("no chat was stored: {chats} after {out}"))
+        .to_string()
+}
+
+/// A message's text and the cards embedded under it.
+pub(crate) type Message = (String, Vec<String>);
+
+/// The id and messages, oldest first, of `token`'s chat with this title
+/// (pinned or not).
+pub(crate) fn chat_messages(token: &str, title: &str) -> Option<(String, Vec<Message>)> {
+    let mut all = vec![];
+    for path in ["/api/v1/chats/", "/api/v1/chats/pinned"] {
+        let (s, list) = call("GET", &format!("{WEBUI}{path}"), Some(token), None);
+        assert_eq!(s, 200, "{list}");
+        all.extend(list.as_array().cloned().unwrap_or_default());
+    }
+    let id = all.iter().find(|c| c["title"] == title)?["id"]
+        .as_str()?
+        .to_string();
+    let (s, chat) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/chats/{id}"),
+        Some(token),
+        None,
+    );
+    assert_eq!(s, 200, "{chat}");
+    let history = &chat["chat"]["history"];
+    let mut out = vec![];
+    let mut at = history["currentId"].as_str().map(str::to_string);
+    while let Some(m) = at {
+        let msg = &history["messages"][&m];
+        if msg.is_null() {
+            break;
+        }
+        let embeds = msg["embeds"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push((msg["content"].as_str().unwrap_or("").to_string(), embeds));
+        at = msg["parentId"].as_str().map(str::to_string);
+    }
+    out.reverse();
+    Some((id, out))
+}
+
+/// A minimal MCP client over Streamable HTTP, standing in for an agent.
+pub(crate) struct Mcp {
+    pub(crate) token: String,
+    pub(crate) session: Option<String>,
+    pub(crate) next_id: u64,
+}
+
+impl Mcp {
+    /// POSTs one JSON-RPC message: the HTTP status and the reply (the last
+    /// `data:` event of an SSE stream, or a JSON body).
+    pub(crate) fn post(&mut self, body: Value) -> (u16, Option<Value>) {
+        // An MCP client allows for a gated call's wait: a strict stack
+        // waits the household's full 60 s.
+        let client: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(300)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut r = client
+            .post(GATEWAY)
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .header("Accept", "application/json, text/event-stream");
+        if let Some(sid) = &self.session {
+            r = r.header("Mcp-Session-Id", sid);
+        }
+        match r.send_json(body) {
+            Ok(mut resp) => {
+                let status = resp.status().as_u16();
+                if let Some(sid) = resp.headers().get("mcp-session-id") {
+                    self.session = Some(sid.to_str().unwrap().to_string());
+                }
+                let text = resp.body_mut().read_to_string().unwrap_or_default();
+                let data: Vec<&str> = text
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("data:"))
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .collect();
+                let msg = data
+                    .last()
+                    .and_then(|d| serde_json::from_str(d).ok())
+                    .or_else(|| serde_json::from_str(&text).ok());
+                (status, msg)
+            }
+            Err(e) => panic!("MCP request failed: {e}"),
+        }
+    }
+
+    pub(crate) fn connect(token: &str) -> Result<Mcp, u16> {
+        let mut m = Mcp {
+            token: token.to_string(),
+            session: None,
+            next_id: 1,
+        };
+        let (s, _) = m.post(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "sesh-stack-test", "version": "1"}}}));
+        if s != 200 {
+            return Err(s);
+        }
+        m.post(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        Ok(m)
+    }
+
+    /// Calls a tool; its text content.
+    pub(crate) fn tool(&mut self, name: &str, args: Value) -> String {
+        self.next_id += 1;
+        let (s, msg) = self.post(json!({"jsonrpc": "2.0", "id": self.next_id,
+            "method": "tools/call", "params": {"name": name, "arguments": args}}));
+        assert_eq!(s, 200, "tools/call {name}: {msg:?}");
+        let msg = msg.expect("a reply");
+        msg["result"]["content"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no content in {msg}"))
+            .iter()
+            .filter_map(|c| c["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The tools the gateway lists for this agent, by name.
+    pub(crate) fn tools(&mut self) -> Vec<String> {
+        let (_, listed) = self.post(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/list"}));
+        listed.expect("tools/list")["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    pub(crate) fn execute(&mut self, code: &str) -> String {
+        self.tool("execute", json!({"code": code}))
+    }
+}
+
+/// Every file under `dir`.
+pub(crate) fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
 }
 
 /// Polls `f` every half second until it holds, for up to `secs` seconds:
-/// for a stack test waiting on something that happens soon, instead of a
-/// fixed sleep. Panics with `what` if it never does.
+/// for something that happens soon, instead of a fixed sleep. Panics
+/// with `what` if it never does.
 pub(crate) fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(secs);
     while !f() {
@@ -351,5 +1277,194 @@ pub(crate) fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
             "timed out after {secs} s: {what}"
         );
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// True if `text` holds a run of exactly 43 base64url characters: the
+/// shape of a capability (32 random bytes, unpadded base64url).
+pub(crate) fn has_capability_shape(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .any(|w| w.len() == 43)
+}
+
+pub(crate) fn non_loopback_ip() -> Option<String> {
+    let out = Command::new("hostname").arg("-I").output().ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .find(|ip| !ip.starts_with("127.") && ip.contains('.'))
+        .map(str::to_string)
+}
+
+/// The operator's ntfy account's status polling the alert topic with `pw`.
+pub(crate) fn operator_status(pw: &str) -> u16 {
+    use base64::Engine;
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("sesh_operator:{pw}"));
+    agent()
+        .get(&format!("{NTFY}/{}/json?poll=1", sesh_core::OPERATOR_TOPIC))
+        .header("Authorization", &format!("Basic {basic}"))
+        .call()
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// Each running container of the stack, by service: its id changes when
+/// the service is recreated.
+pub(crate) fn containers() -> std::collections::BTreeMap<String, String> {
+    let out = Command::new("docker")
+        .args([
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=sesh",
+            "--format",
+            "{{.Label \"com.docker.compose.service\"}} {{.ID}}",
+        ])
+        .output()
+        .expect("docker ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(s, id)| (s.to_string(), id.to_string()))
+        .collect()
+}
+
+impl Stack {
+    /// L-OPS-022: `sesh secret rotate <name> --yes` with `env` as the
+    /// group's own `sesh up` uses. It succeeds in under 2 minutes, the
+    /// value changes, no value is printed, and only the secret's readers
+    /// are recreated. The caller then checks its service still works.
+    pub(crate) fn rotate(&self, env: &[(&str, &str)], name: &str) {
+        let listed: Value =
+            serde_json::from_str(&self.sesh_ok(&["secret", "list", "--json"])).unwrap();
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap_or_else(|| panic!("no secret {name}: {listed}"));
+        let readers: Vec<String> = row["readers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
+        let before = containers();
+        let old = self.secret_opt(name);
+        let started = std::time::Instant::now();
+        let out = self.sesh_env(env, &["secret", "rotate", name, "--yes"]);
+        let took = started.elapsed();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "L-OPS-022: rotating {name}: {text}");
+        assert!(text.contains(&format!("rotated {name}")), "{name}: {text}");
+        assert!(
+            took < Duration::from_secs(120),
+            "L-OPS-022: {name} took {took:?}"
+        );
+        eprintln!("   rotated {name} in {} s", took.as_secs());
+        let new = self.secret_opt(name);
+        assert_ne!(old, new, "L-OPS-022: {name} wasn't changed");
+        for v in [&old, &new].into_iter().flatten() {
+            assert!(
+                !text.contains(v.as_str()),
+                "L-SEC-032: {name}'s value was printed"
+            );
+        }
+        let after = containers();
+        for (svc, id) in &before {
+            if after.get(svc).is_some_and(|now| now != id) {
+                assert!(
+                    readers.contains(svc),
+                    "L-OPS-022: rotating {name} recreated {svc}, which doesn't read it"
+                );
+            }
+        }
+    }
+
+    /// Rotates each of `names` in turn, then runs `check(name)`: the
+    /// group's own proof that the service still works with the new value.
+    /// `every_rotatable_secret_is_rotated_by_a_stack_test` reads the names.
+    pub(crate) fn rotate_each(&self, env: &[(&str, &str)], names: &[&str], check: impl Fn(&str)) {
+        // Settle the stack first: a rotation runs `sesh up`, which would
+        // also apply any change the test made before, and L-OPS-022
+        // counts only the secret's readers.
+        self.up(env);
+        for name in names {
+            self.rotate(env, name);
+            check(name);
+        }
+    }
+
+    /// L-SEC-007: no secret value in any container's logs. Setup-only
+    /// values are ids and an email (Infisical logs its own ids).
+    pub(crate) fn assert_no_secret_in_logs(&self) {
+        let listed: Value =
+            serde_json::from_str(&self.sesh_ok(&["secret", "list", "--json"])).unwrap();
+        let setup_only: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["class"] == "setup only")
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        let logs = self.all_logs();
+        assert!(logs.len() > 1000, "the logs were read");
+        for (k, v) in self.secret_values() {
+            if v.len() >= 16 && !setup_only.contains(&k.as_str()) {
+                assert!(
+                    !logs.contains(&v),
+                    "L-SEC-007: {k}'s value is in the services' logs"
+                );
+            }
+        }
+    }
+
+    /// L-SEC-008: no secret value in any file under the data directory
+    /// but `secrets.env`, its backups and the files that hand an agent's
+    /// runtime its own credentials (`agents/<agent>.env`, as `sesh up`
+    /// writes them, ADR 0027), which must be the operator's alone (0600).
+    pub(crate) fn assert_no_secret_in_files(&self) {
+        let secrets = self.secret_values();
+        let mut read = 0;
+        for f in walk(&self.dir) {
+            let rel = f
+                .strip_prefix(&self.dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if rel == "secrets.env" || rel.starts_with("backups/") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            read += 1;
+            let carrier = rel.starts_with("agents/") && rel.ends_with(".env");
+            if carrier {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+                    assert_eq!(mode & 0o077, 0, "L-SEC-008: {rel} is readable by others");
+                }
+                continue;
+            }
+            for (k, v) in &secrets {
+                assert!(!text.contains(v), "L-SEC-008: {k}'s value is in {rel}");
+            }
+        }
+        assert!(read > 5, "the data directory's files were read");
+    }
+}
+
+/// L-SEC-032: none of `outputs` (what sesh printed) holds a secret value.
+pub(crate) fn assert_printed_no_secret(stack: &Stack, outputs: &[String]) {
+    for (k, v) in stack.secret_values() {
+        for o in outputs {
+            assert!(!o.contains(&v), "L-SEC-032: sesh printed {k}'s value");
+        }
     }
 }

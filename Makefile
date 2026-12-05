@@ -124,12 +124,16 @@ screenshots-check:
 	  git status --short --untracked-files=all -- docs/screenshots/cards; \
 	  echo "docs/screenshots/cards differs from what the cards draw: run make screenshots and commit it (specs/035 FR-029)" >&2; exit 1; fi
 
-# STACK_TESTS picks stack tests by name, space-separated (CI runs one per
-# job), e.g.
-#   make stack-test STACK_TESTS="secrets_stack feeds_stack"
-# A name matches the test in its module (`feeds::feeds_stack`); no stack
+# STACK_TESTS picks stack tests by name, space-separated: each is one
+# group, one stack start (crates/sesh-cli/tests/stack/main.rs), and CI
+# runs one group a job, e.g.
+#   make stack-test STACK_TESTS=household_stack
+#   make stack-test STACK_TESTS="inference_stack browser_chrome_stack"
+# A name matches the test in its module (`strict::strict_stack`); no stack
 # test's name is part of another's (the CI guard checks). Running no test
-# fails: a name that matches nothing must not pass.
+# fails: a name that matches nothing must not pass. SESH_STACK_KEEP=1
+# leaves the stack running and SESH_STACK_DIR=<dir> reuses it, for a
+# developer's loop.
 STACK_TESTS ?=
 stack-test:
 	@mkdir -p target

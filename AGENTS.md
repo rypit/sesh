@@ -57,7 +57,7 @@ registry against `sesh_core::CONNECTOR_NAMES`), and
 `every_connector_has_an_adversarial_task` (the eval suite).
 Stub mode's testing relaxations live only in `deploy/compose.relax.yaml`
 and `relax()`, each listed in `TEST_RELAXATIONS`;
-`SESH_STUB_STRICT=1 sesh up` runs without them (`production_stack`).
+`SESH_STUB_STRICT=1 sesh up` runs without them (`strict_stack`).
 The inference stack (feature 025, ADR 0032) is test-only: llama.cpp's
 server with three tiny pinned models (a chat model that also takes
 images, a multilingual embedding model and a reranking model; `deploy/inference.Dockerfile`,
@@ -107,7 +107,7 @@ runs the stack tests (needs Docker and the dev images, built by
 `make images` (`IMAGES="gateway stub"` for some), which runs
 `scripts/dev-images.sh`: `stub`, `gateway`, `executor`, `runtime` and
 `browser`; the first four are targets of `deploy/sesh.Dockerfile`). Run stack tests locally, one at a time
-(`make stack-test STACK_TESTS=memory_stack`); CI is the final check, not
+(`make stack-test STACK_TESTS=household_stack`); CI is the final check, not
 the loop. In a cloud session, `scripts/dev-images.sh` builds through the
 session's proxy; Docker needs `default-address-pools` of /24s (sesh uses
 more than Docker's default ~30 networks) and, if Docker Hub answers 429,
@@ -147,7 +147,7 @@ vector column (`up::vector_column_sql`). No query, title or passage goes
 into the audit log, a log or a status. In stub mode the stub answers
 both aliases. `sesh search status|rebuild|check` is the operator's side;
 `check` runs the fixed question set in `index/fixture/`, which the unit
-tests run too. `search_stack` tests it on the inference stack.
+tests run too. `inference_stack` tests it on real models.
 The inference configuration (feature 029, ADR 0035): a real install is
 whole only with `agent-main`, `sesh-embed` and `sesh-rerank`, the
 embedding model's vector size and a context limit (tokens) for each,
@@ -211,7 +211,7 @@ fails otherwise.
 Services share no catch-all network (feature 008, ADR 0011): each is on
 exactly the networks `crates/sesh-core/src/layout.rs` lists, which the
 Compose files, `sesh doctor`'s `network-layout` check and
-`network_stack` all follow. Add a service there first; each database
+`strict_stack` all follow. Add a service there first; each database
 login is accepted only from its own database network.
 `sesh feed add <owner> <url> [--name <name>]`, `remove` and `list`
 manage feeds (feature 006) in Miniflux, which the gateway reaches only
@@ -335,7 +335,7 @@ reaches only those, and client keys only the others
 unless `sesh.toml` names another. Each call is one audit row (agent
 `sesh`, connector `model`) with no content. `sesh doctor`'s
 `model-channel` runs the self-checks through `GET /admin/model/check`;
-`channel_stack` tests it on the inference stack.
+`inference_stack` tests it on real models.
 Schedules (feature 022, ADR 0029): the `schedule` connector's `propose`
 always asks the person and no standing rule can allow it; only the
 gateway starts a run (`crates/sesh-gateway/src/schedule/`), one at a
@@ -366,7 +366,7 @@ returns the summary of the card's schedules and tasks, adds the card to
 the reply once.
 `sesh schedule list|pause|resume|extend|cancel|run <owner>` is the
 operator's side; `STUB_SCRIPT=agent` plays a scheduled run and
-`[agent:show-schedules]`, and `schedule_stack` tests it.
+`[agent:show-schedules]`, and `household_stack` tests a run's post.
 Long tasks (feature 023, ADR 0030): `task.start` works only during the
 owner's chat turn, asks nobody and offers no standing rule; a task
 grants nothing, so its changes ask as in a chat. Only the gateway works
@@ -381,7 +381,7 @@ notification. A result's status line comes from the steps alone
 added there. A task waits for an approval or for a site login that
 isn't stored (`browser::missing_login`); its message carries a card
 where the login is typed (feature 033). `sesh task list|cancel <owner>` is the operator's side;
-`STUB_SCRIPT=agent` plays a task's pieces, and `task_stack` tests it.
+`STUB_SCRIPT=agent` plays a task's pieces.
 Credential cards (feature 033, ADR 0039): only the gateway puts up a
 card for a missing secret, and only for a call refused in the owner's
 chat turn (`turns.wants_card`, `note_card`; the relay adds them, at
@@ -435,7 +435,7 @@ itself. It is stateless, on two internal pair networks and no route out;
 its tools are the gateway's MCP tools and nothing else, and
 `scripts/npm-check.py` and the image build refuse the SDK's optional
 modules. `STUB_SCRIPT=agent sesh up` makes the stub play the runtime's
-scripted chat; `agent_stack` tests it. The runtime ADR 0012 adopted is
+scripted chat; `household_stack` tests it. The runtime ADR 0012 adopted is
 named nowhere in the repository (`make check`'s `no-old-runtime`).
 `sesh backup` writes one archive of everything (each service's database,
 the data volumes, `sesh.toml`, the secrets and the gateway's files) to

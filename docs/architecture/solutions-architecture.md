@@ -349,7 +349,7 @@ and the audit log.
   the browser, logins over plain http, the test connectors) are listed in
   one table and applied in one overlay and one function;
   `SESH_STUB_STRICT=1` runs the stub stack without them, and
-  `production_stack` checks each protection holds.
+  `strict_stack` checks each protection holds.
 - Tests also have an inference stack (ADR 0032): a test-only image
   with llama.cpp's server and three tiny pinned models (a chat model
   that also takes images, embedding, reranking). In stub mode `SESH_INFERENCE_STACK` names the aliases it
@@ -717,7 +717,7 @@ route out except through the gateway (the code executor, the browser).
 Services share no catch-all network: Compose's `default` network is gone
 (ADR 0011). Each service is on exactly the networks its row names in
 `crates/sesh-core/src/layout.rs`, the one source of truth for the Compose
-files' unit test, `sesh doctor` and the `network_stack` stack test
+files' unit test, `sesh doctor` and the `strict_stack` stack test
 (specs/008 contracts/networks.md).
 
 **Three kinds of network**
@@ -1215,7 +1215,7 @@ before or during its phase.
 | --- | --- | --- | --- |
 | `agent-main` tool-calling and memory quality on a ~30B local model | Risk | Benchmark candidate models on real tasks (`sesh eval`); keep prompts and tool docs short | 3 |
 | Code Mode durable runtime (snippets, replay) outside Cloudflare | Resolved | Verified under local workerd; it enforces no CPU limits, so one executor per agent and gateway-enforced deadlines | 2 |
-| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0027); `sesh doctor` and `agent_stack` scan the runtime's storage | 19 |
+| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0027); `sesh doctor` and `household_stack` scan the runtime's storage | 19 |
 | The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0027) | 19 |
 | A runtime's MCP connection may not survive a gateway restart | Resolved | `sesh up` restarts the runtimes when it restarts the gateway | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |

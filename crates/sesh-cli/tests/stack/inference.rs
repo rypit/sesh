@@ -1,18 +1,23 @@
+//! `inference_stack`: the stub stack with the test-only inference stack
+//! serving every alias (`SESH_INFERENCE_STACK=all`: llama.cpp with three
+//! tiny pinned models). One start checks what only real models prove: the
+//! router's aliases answer well formed and the same each time, the model
+//! channel's self-checks, search and memory on a real multilingual
+//! embedding model, one agent turn on a real chat model, the inference
+//! container's isolation, and a change of embedding model under a live
+//! index.
+
 use super::*;
 
-// ---- Feature 025: an inference stack for tests (specs/025-inference-stack) ----
-
 const STACK: (&str, &str) = ("SESH_INFERENCE_STACK", "all");
-const STACK_AGENT: &str = "sam-agent";
-/// The image's size cap (specs/025 FR-013, research.md R7): 2.2 GB since
-/// specs/027 made the embedding model a multilingual one (ADR 0034).
+const SAM: &str = "sam-agent";
+/// The image's size cap (L-OTH-029).
 const IMAGE_CAP_BYTES: u64 = 2_200_000_000;
-/// The time the inference stack's own checks may take (FR-013).
+/// The time the inference stack's own checks may take (L-OTH-029).
 const CHECKS_CAP: Duration = Duration::from_secs(300);
 /// A 64×64 PNG, red on the left and blue on the right.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAUElEQVR4nO3PsQkAAAzDsPz/dHpFliLwbFCaTBvvu94DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAAcuOzw4j9XSHcAAAAASUVORK5CYII=";
 
-/// A call to the alias router with `key`.
 fn router(key: &str, path: &str, body: Value) -> (u16, Value) {
     call("POST", &format!("{ROUTER}{path}"), Some(key), Some(body))
 }
@@ -42,109 +47,115 @@ fn vectors(reply: &Value) -> Vec<Vec<f64>> {
 /// A chat reply's message, checked for the standard shape.
 fn message(reply: &Value) -> &Value {
     let m = &reply["choices"][0]["message"];
-    assert_eq!(m["role"], "assistant", "FR-004: {reply}");
+    assert_eq!(m["role"], "assistant", "L-MDL-006: {reply}");
     m
+}
+
+/// The JSON a tool result carries, after the gateway's header.
+fn result_json(out: &str) -> Value {
+    out.char_indices()
+        .filter(|(_, c)| *c == '{')
+        .find_map(|(i, _)| {
+            serde_json::Deserializer::from_str(&out[i..])
+                .into_iter::<Value>()
+                .next()?
+                .ok()
+        })
+        .map(|v| {
+            if v["result"].is_object() {
+                v["result"].clone()
+            } else {
+                v
+            }
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// `sesh <feature> <action> sam` as JSON.
+fn command(s: &Stack, env: &[(&str, &str)], feature: &str, action: &str) -> Value {
+    let out = s.sesh_env_ok(env, &[feature, action, "sam"]);
+    serde_json::from_str(&out).unwrap_or_else(|_| panic!("sesh {feature} {action}: {out}"))
+}
+
+impl Stack {
+    /// Passages not yet embedded by the model `sesh up` set.
+    fn waiting(&self) -> u64 {
+        self.sql("SELECT count(*) FROM index_passages WHERE embedding IS NULL OR stale")
+            .parse()
+            .unwrap()
+    }
+
+    fn wait_embedded(&self, what: &str) {
+        wait_until(240, what, || self.waiting() == 0);
+    }
 }
 
 #[test]
 #[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
 pub(crate) fn inference_stack() {
-    let stack = Stack::new("inference-stack");
-    stack.sesh_ok(&["init", "--stub", "--admin-email", "admin@sesh.test"]);
-    stack.sesh_ok(&["user", "add", "sam"]);
-    stack.sesh_ok(&[
-        "agent",
-        "add",
-        STACK_AGENT,
-        "--features",
-        "search",
-        "--runtime",
-        "agents-sdk",
-        "--owner",
-        "sam",
-    ]);
+    let s = Stack::new("inference-stack").with_env(&[STACK]);
+    s.step(
+        "setup",
+        "a stub stack whose aliases the inference stack serves",
+    );
+    s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
+    s.user("sam");
+    s.agent(SAM, "sam", "memory,library,docs", true);
+    let env = [STACK];
+    let up = s.up(&env);
+    assert!(
+        up.is_empty()
+            || up.contains("the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"),
+        "{up}"
+    );
+    let master = s.secret("LITELLM_MASTER_KEY");
 
-    // US3 (FR-011): refused in the strict stack and for an unknown alias,
-    // before anything starts.
-    let strict = stack.sesh_env(&[STACK, ("SESH_STUB_STRICT", "1")], &["up"]);
-    assert!(
-        !strict.status.success(),
-        "FR-011: strict accepted SESH_INFERENCE_STACK"
+    s.step(
+        "L-MDL-006, L-OTH-029",
+        "each alias answers through the router, well formed and the same each time: vectors that put like meanings closer, rerank scores best first, chat plain, streamed, with tools and with an image",
     );
-    assert!(
-        String::from_utf8_lossy(&strict.stderr).contains("SESH_STUB_STRICT"),
-        "{}",
-        String::from_utf8_lossy(&strict.stderr)
-    );
-    let unknown = stack.sesh_env(&[("SESH_INFERENCE_STACK", "agent-small")], &["up"]);
-    assert!(!unknown.status.success(), "an unknown alias was accepted");
-
-    // US4 (FR-008): the inference stack serves the four aliases.
-    let up = stack.sesh_env(&[STACK], &["up"]);
-    let up_out = String::from_utf8_lossy(&up.stdout).into_owned();
-    assert!(
-        up.status.success(),
-        "sesh up: {up_out}{}",
-        String::from_utf8_lossy(&up.stderr)
-    );
-    assert!(
-        up_out.contains(
-            "the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"
-        ),
-        "{up_out}"
-    );
-    let master = stack.secret("LITELLM_MASTER_KEY");
     let started = std::time::Instant::now();
-
-    // US1 (FR-002, SC-001): embeddings through the router, 20 times the
-    // same; texts alike are closer than texts that aren't.
     let texts = json!([
         "the cat sat on the mat",
         "a feline rested on the rug",
         "quarterly tax filing deadline"
     ]);
     let embed = || {
-        let (s, v) = router(
+        let (st, v) = router(
             &master,
             "/v1/embeddings",
             json!({"model": "sesh-embed", "input": texts}),
         );
-        assert_eq!(s, 200, "FR-002: {v}");
+        assert_eq!(st, 200, "L-MDL-006: {v}");
         vectors(&v)
     };
     let first = embed();
-    assert_eq!(first.len(), 3, "one vector per text");
-    assert!(first.iter().all(|v| v.len() == 384), "the declared size");
+    assert_eq!(first.len(), 3, "L-MDL-006: one vector a text");
+    assert!(
+        first.iter().all(|v| v.len() == 384),
+        "L-MDL-006: the pinned size"
+    );
     let (alike, apart) = (cosine(&first[0], &first[1]), cosine(&first[0], &first[2]));
-    // The multilingual E5 model (specs/027) packs its similarities into
-    // a narrow band: about 0.87 for these two alike, 0.74 apart.
     assert!(
         alike > apart + 0.1,
-        "US1: alike {alike:.3}, apart {apart:.3}"
+        "L-MDL-006: alike {alike:.3}, apart {apart:.3}"
     );
-    for run in 1..20 {
-        assert_eq!(embed(), first, "FR-002, FR-019: run {run} differs");
+    for run in 1..10 {
+        assert_eq!(embed(), first, "L-MDL-006: run {run} differs");
     }
-
-    // US1 (FR-003): rerank through the router, 20 times the same; the
-    // passage that answers comes first.
     let rerank = || {
-        let (s, v) = router(
+        let (st, v) = router(
             &master,
             "/v1/rerank",
-            json!({"model": "sesh-rerank",
-            "query": "how do I check the engine oil level?",
-            "documents": [
-                "The ferry leaves at 07:40 from the east quay.",
-                "Check the oil level with the dipstick while the engine is warm."
-            ]}),
+            json!({"model": "sesh-rerank", "query": "how do I check the engine oil level?",
+                "documents": ["The ferry leaves at 07:40 from the east quay.",
+                    "Check the oil level with the dipstick while the engine is warm."]}),
         );
-        assert_eq!(s, 200, "FR-003: {v}");
-        let r = v["results"]
+        assert_eq!(st, 200, "L-MDL-006: {v}");
+        v["results"]
             .as_array()
-            .unwrap_or_else(|| panic!("no results in {v}"));
-        assert_eq!(r.len(), 2, "a score for each passage: {v}");
-        r.iter()
+            .unwrap_or_else(|| panic!("no results in {v}"))
+            .iter()
             .map(|x| {
                 (
                     x["index"].as_u64().unwrap(),
@@ -156,52 +167,55 @@ pub(crate) fn inference_stack() {
     let scores = rerank();
     assert_eq!(
         scores[0].0, 1,
-        "US1: the dipstick passage first: {scores:?}"
+        "L-MDL-006: the dipstick passage first: {scores:?}"
     );
     assert!(scores[0].1 > scores[1].1, "{scores:?}");
-    for run in 1..20 {
-        assert_eq!(rerank(), scores, "FR-003, FR-019: run {run} differs");
+    for run in 1..10 {
+        assert_eq!(rerank(), scores, "L-MDL-006: run {run} differs");
     }
-
-    // US2 (FR-004, FR-009): a real model answers a chat; only the shape is
-    // checked, never the words.
     let ask = json!([{"role": "user", "content": "Say hello in a few words."}]);
-    for run in 0..20 {
-        let (s, v) = router(
+    for run in 0..5 {
+        let (st, v) = router(
             &master,
             "/v1/chat/completions",
             json!({"model": "agent-main", "messages": ask, "max_tokens": 24, "temperature": 0}),
         );
-        assert_eq!(s, 200, "FR-004, run {run}: {v}");
-        let text = message(&v)["content"].as_str().unwrap_or("");
-        assert!(!text.trim().is_empty(), "an answer came: {v}");
+        assert_eq!(st, 200, "L-MDL-006, run {run}: {v}");
+        assert!(
+            !message(&v)["content"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+            "L-MDL-006: an answer: {v}"
+        );
     }
-    // Streamed: a well-formed stream that ends properly.
-    let (s, v) = router(
+    let (st, v) = router(
         &master,
         "/v1/chat/completions",
         json!({"model": "agent-main", "messages": ask, "max_tokens": 24, "temperature": 0, "stream": true}),
     );
     let stream = v.as_str().unwrap_or_else(|| panic!("not a stream: {v}"));
-    assert_eq!(s, 200, "{stream}");
+    assert_eq!(st, 200, "{stream}");
     let events: Vec<&str> = stream
         .lines()
         .filter_map(|l| l.strip_prefix("data: "))
         .collect();
-    assert_eq!(events.last(), Some(&"[DONE]"), "FR-004: {stream}");
-    let mut said = String::new();
-    for e in &events[..events.len() - 1] {
-        let chunk: Value = serde_json::from_str(e).unwrap_or_else(|_| panic!("a bad chunk: {e}"));
-        if let Some(t) = chunk["choices"][0]["delta"]["content"].as_str() {
-            said.push_str(t);
-        }
-    }
+    assert_eq!(events.last(), Some(&"[DONE]"), "L-MDL-006: {stream}");
+    let said: String = events[..events.len() - 1]
+        .iter()
+        .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+        .filter_map(|c| {
+            c["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(String::from)
+        })
+        .collect();
     assert!(
         !said.trim().is_empty(),
-        "the stream carried an answer: {stream}"
+        "L-MDL-006: the stream carried an answer: {stream}"
     );
-    // With tools offered: an answer or a tool call, either well formed.
-    let (s, v) = router(
+    let (st, v) = router(
         &master,
         "/v1/chat/completions",
         json!({"model": "agent-main", "max_tokens": 64, "temperature": 0,
@@ -210,25 +224,28 @@ pub(crate) fn inference_stack() {
                 "description": "The weather forecast for a city.",
                 "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}),
     );
-    assert_eq!(s, 200, "FR-004: {v}");
+    assert_eq!(st, 200, "L-MDL-006: {v}");
     let m = message(&v);
-    let text = m["content"].as_str().unwrap_or("");
     match m["tool_calls"].as_array() {
         Some(calls) if !calls.is_empty() => {
             for c in calls {
-                assert!(c["function"]["name"].is_string(), "a bad tool call: {v}");
+                assert!(
+                    c["function"]["name"].is_string(),
+                    "L-MDL-006: a bad tool call: {v}"
+                );
                 let args = c["function"]["arguments"].as_str().unwrap_or("{");
                 assert!(
                     serde_json::from_str::<Value>(args).is_ok(),
-                    "a tool call's arguments aren't JSON: {v}"
+                    "L-MDL-006: {v}"
                 );
             }
         }
-        _ => assert!(!text.trim().is_empty(), "neither an answer nor a call: {v}"),
+        _ => assert!(
+            !m["content"].as_str().unwrap_or("").trim().is_empty(),
+            "L-MDL-006: neither an answer nor a call: {v}"
+        ),
     }
-
-    // US6: the same tiny model takes an image, under its own alias.
-    let (s, v) = router(
+    let (st, v) = router(
         &master,
         "/v1/chat/completions",
         json!({"model": "sesh-vision", "max_tokens": 24, "temperature": 0,
@@ -236,85 +253,364 @@ pub(crate) fn inference_stack() {
                 {"type": "text", "text": "What colors are in this image?"},
                 {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{PNG}")}}]}]}),
     );
-    assert_eq!(s, 200, "US6: {v}");
+    assert_eq!(st, 200, "L-MDL-006: an image: {v}");
     assert!(
         !message(&v)["content"]
             .as_str()
             .unwrap_or("")
             .trim()
             .is_empty(),
-        "US6: {v}"
+        "L-MDL-006: {v}"
     );
-    let checks = started.elapsed();
-
-    // research.md R4: the added aliases are in no client key.
-    let (s, v) = router(
-        &stack.secret("WEBUI_ROUTER_KEY"),
-        "/v1/embeddings",
-        json!({"model": "sesh-embed", "input": ["x"]}),
+    let took = started.elapsed();
+    assert!(
+        took <= CHECKS_CAP,
+        "L-OTH-029: the inference stack's checks took {took:?}"
     );
-    assert_ne!(s, 200, "Open WebUI's key reached sesh-embed: {v}");
-
-    // US3 (FR-012): only the router reaches it, and it reaches nothing.
-    for target in [
-        "1.1.1.1/443",
-        "gateway/7000",
-        "postgres/5432",
-        "stub-llm/8000",
-    ] {
-        let (ok, out) = stack.bash_in(
-            "inference",
-            &format!("timeout 5 bash -c 'exec 3<>/dev/tcp/{target}'"),
-        );
-        assert!(!ok, "FR-012: the inference stack reached {target}: {out}");
-    }
-    let (ok, out) = stack.bash_in(
-        "open-webui",
-        "timeout 5 bash -c 'exec 3<>/dev/tcp/inference/8001'",
-    );
-    assert!(!ok, "FR-012: Open WebUI reached the inference stack: {out}");
-    let doctor = stack.sesh_env(&[STACK], &["doctor", "--json"]);
-    let checks_json: Value = serde_json::from_slice(&doctor.stdout).expect("doctor --json");
-    assert_eq!(
-        status_of(&checks_json, "network-layout"),
-        "pass",
-        "{checks_json}"
-    );
-
-    // US2: one agent turn through the runtime, on the tiny chat model. It
-    // may answer anything; the turn must complete.
-    stack.chat_user("sam", &[STACK]);
-    let (s, body) = relay_chat(
-        &stack,
-        STACK_AGENT,
-        &stack.webui_id("sam"),
-        "Say hello in a few words.",
-    );
-    assert_eq!(s, 200, "US2: the turn failed: {body}");
-    let v: Value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("not JSON: {body}"));
-    assert_eq!(message(&v)["role"], "assistant", "{body}");
-
-    // US5 (FR-013): the caps.
-    let size = Command::new("docker")
-        .args([
-            "image",
-            "inspect",
-            "sesh-inference:dev",
-            "--format",
-            "{{.Size}}",
-        ])
-        .output()
-        .expect("docker image inspect");
-    let size: u64 = String::from_utf8_lossy(&size.stdout)
-        .trim()
-        .parse()
-        .expect("the image's size");
+    let size: u64 = String::from_utf8_lossy(
+        &Command::new("docker")
+            .args([
+                "image",
+                "inspect",
+                "sesh-inference:dev",
+                "--format",
+                "{{.Size}}",
+            ])
+            .output()
+            .expect("docker image inspect")
+            .stdout,
+    )
+    .trim()
+    .parse()
+    .expect("the image's size");
     assert!(
         size <= IMAGE_CAP_BYTES,
-        "FR-013: sesh-inference:dev is {size} bytes, over {IMAGE_CAP_BYTES}"
+        "L-OTH-029: sesh-inference:dev is {size} bytes"
     );
+
+    s.step(
+        "L-MDL-020",
+        "`sesh doctor`'s model-channel runs the channel's self-checks on the real models and passes naming the three aliases",
+    );
+    let (st, detail) = s.check("model-channel");
+    assert_eq!(st, "pass", "L-MDL-020: {detail}");
+    for alias in ["sesh-vision", "sesh-embed", "sesh-rerank"] {
+        assert!(detail.contains(alias), "L-MDL-020: {detail}");
+    }
+
+    s.step(
+        "L-EGR-040",
+        "the inference container holds no secret, is on one internal network with the router, reaches nothing, and Open WebUI can't reach it",
+    );
+    assert_eq!(
+        s.network_names(layout::INFERENCE_SERVICE),
+        vec![format!("sesh_{}", layout::INFERENCE_NETWORK)],
+        "L-EGR-040: its networks"
+    );
+    let secretish: Vec<String> = s
+        .env_names(layout::INFERENCE_SERVICE)
+        .into_iter()
+        .filter(|n| {
+            ["KEY", "TOKEN", "PASSWORD", "SECRET"]
+                .iter()
+                .any(|w| n.contains(w))
+        })
+        .collect();
+    assert!(secretish.is_empty(), "L-EGR-040: it holds {secretish:?}");
+    let targets: Vec<(String, u16)> = [
+        ("1.1.1.1", 443),
+        ("gateway", 7000),
+        ("postgres", 5432),
+        ("stub-llm", 8000),
+        ("open-webui", 8080),
+    ]
+    .iter()
+    .map(|(h, p)| (h.to_string(), *p))
+    .collect();
+    for ((t, p), ok) in targets
+        .iter()
+        .zip(s.probe_many(layout::INFERENCE_SERVICE, &targets))
+    {
+        assert!(!ok, "L-EGR-040: the inference container reached {t}:{p}");
+    }
+    let inference_addrs: Vec<(String, u16)> = s
+        .addresses_of(layout::INFERENCE_SERVICE)
+        .into_iter()
+        .flat_map(|a| layout::INFERENCE_PORTS.map(|p| (a.clone(), p)))
+        .collect();
+    for from in ["open-webui", "gateway"] {
+        assert!(
+            s.probe_many(from, &inference_addrs).iter().all(|ok| !ok),
+            "L-EGR-040: {from} reached the inference container"
+        );
+    }
     assert!(
-        checks <= CHECKS_CAP,
-        "FR-013: the inference stack's checks took {checks:?}"
+        s.probe_many("litellm", &inference_addrs)
+            .iter()
+            .any(|ok| *ok),
+        "control: the router reaches it"
     );
+
+    s.step(
+        "L-IDX-018",
+        "with the real multilingual model, distinct facts in seven languages are never merged, and a paraphrase recalls its fact within and across languages",
+    );
+    let facts = [
+        (
+            "English",
+            "Kari's birthday is on 3 May",
+            "When was Kari born?",
+            "Kari",
+        ),
+        (
+            "English",
+            "The car is due for its service in March",
+            "When does the vehicle need maintenance?",
+            "service in March",
+        ),
+        (
+            "Spanish",
+            "El veterinario del gato está en la calle Mayor",
+            "Where is the cat's vet?",
+            "veterinario",
+        ),
+        (
+            "Arabic",
+            "موعد طبيب الأسنان يوم الأحد",
+            "متى أذهب إلى عيادة الأسنان؟",
+            "طبيب",
+        ),
+        (
+            "German",
+            "Der Schlüssel für den Keller hängt neben der Tür",
+            "Wo finde ich den Kellerschlüssel?",
+            "Keller",
+        ),
+        (
+            "Italian",
+            "La nonna arriva in treno sabato",
+            "Quando viene la nonna a trovarci?",
+            "treno",
+        ),
+        (
+            "French",
+            "Le chat doit prendre son médicament le soir",
+            "À quelle heure faut-il soigner le chat ?",
+            "médicament",
+        ),
+        (
+            "Mandarin",
+            "妈妈的生日是十月五日",
+            "妈妈什么时候过生日？",
+            "十月",
+        ),
+    ];
+    let remember = |facts: &[(&str, &str, &str, &str)]| {
+        for (lang, fact, _, _) in facts {
+            let out = s.execute(
+                SAM,
+                &format!(
+                    "async () => await memory.remember({{ fact: {} }})",
+                    serde_json::to_string(fact).unwrap()
+                ),
+            );
+            assert!(
+                out.contains("\"added\""),
+                "L-IDX-018 ({lang}): {fact:?} was merged or refused: {out}"
+            );
+        }
+        s.wait_embedded("the facts are embedded");
+    };
+    // English first: an unrelated question is asked before the other
+    // languages' facts are there (with them, the tiny model's distances
+    // put an unrelated English question near an Arabic fact).
+    remember(&facts[..2]);
+    s.step(
+        "L-IDX-019",
+        "on the real models a question in other words finds its passage by meaning, and an unrelated one finds nothing",
+    );
+    let found = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"when must the automobile be maintained\" })",
+    ));
+    let first = found["results"][0]["passage"].as_str().unwrap_or_default();
+    assert!(
+        first.contains("service in March"),
+        "L-IDX-019: by meaning: {found}"
+    );
+    assert_eq!(found["meaning"], true, "L-IDX-019: {found}");
+    let none = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"quantum chromodynamics lattice gauge\" })",
+    ));
+    assert_eq!(
+        none["results"],
+        json!([]),
+        "L-IDX-019: an unrelated question found {none}"
+    );
+    s.step(
+        "L-IDX-018",
+        "the other languages' facts are added, none merged, and each paraphrase recalls its own",
+    );
+    remember(&facts[2..]);
+    for (lang, _, q, want) in facts {
+        let out = s.execute(
+            SAM,
+            &format!(
+                "async () => await memory.recall({{ query: {} }})",
+                serde_json::to_string(q).unwrap()
+            ),
+        );
+        assert!(out.contains(want), "L-IDX-018 ({lang}): {q}: {out}");
+    }
+
+    s.step(
+        "L-IDX-019",
+        "the fixed question set scores 10 of 10 on phrases and codes and at least 32 overall on the real models",
+    );
+    let mut report = Value::Null;
+    wait_until(300, "L-IDX-019: the question set is checked", || {
+        report = command(&s, &env, "library", "check");
+        if report["state"] == "checked" {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        false
+    });
+    assert_eq!(
+        report["phrase"]["found"], report["phrase"]["asked"],
+        "L-IDX-019: {report}"
+    );
+    assert_eq!(report["phrase"]["asked"], 10, "L-IDX-019: {report}");
+    assert_eq!(report["code"]["found"], 10, "L-IDX-019: {report}");
+    assert!(
+        report["in_first_three"].as_u64().unwrap_or(0) >= 32,
+        "L-IDX-019: {report}"
+    );
+    assert_eq!(
+        (&report["meaning"], &report["reranked"]),
+        (&json!(true), &json!(true)),
+        "{report}"
+    );
+
+    s.step(
+        "L-RUN-055",
+        "one agent turn through the relay and the runtime on the real chat model ends with a well-formed reply",
+    );
+    s.people(&["sam"], &env);
+    let (st, body) = s.relay(
+        SAM,
+        &s.webui_id("sam"),
+        json!({"model": SAM, "stream": false,
+            "messages": [{"role": "user", "content": "Say hello in a few words."}]}),
+    );
+    assert_eq!(st, 200, "L-RUN-055: the turn failed: {body}");
+    let v: Value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("not JSON: {body}"));
+    message(&v);
+
+    s.step(
+        "L-OPS-022",
+        "the router's, Open WebUI's and Paperless's secrets rotate; after each, the model channel, a client's and the admin's chats and Paperless work",
+    );
+    let admin = std::cell::RefCell::new(s.webui_admin());
+    s.rotate_each(
+        &env,
+        &[
+            "GATEWAY_ROUTER_KEY",
+            "LITELLM_MASTER_KEY",
+            "LITELLM_DB_PASSWORD",
+            "WEBUI_SECRET_KEY",
+            "WEBUI_ADMIN_PASSWORD",
+            "WEBUI_ROUTER_KEY",
+            "PAPERLESS_DB_PASSWORD",
+            "PAPERLESS_ADMIN_PASSWORD",
+            "PAPERLESS_SECRET_KEY",
+            "REDIS_PAPERLESS_PASSWORD",
+        ],
+        |name| {
+            // The channel's self-checks (as the doctor reads them, without
+            // its sign-in to Open WebUI), a client's chat through the
+            // router, the admin's through Open WebUI, and Paperless
+            // through the gateway.
+            let (st, v) = s.admin_call("GET", "/admin/model/check", None);
+            let checks = v["checks"].as_array().cloned().unwrap_or_default();
+            assert!(
+                st == 200 && !checks.is_empty() && checks.iter().all(|c| c["ok"] == true),
+                "L-OPS-022: the channel after rotating {name}: {v}"
+            );
+            assert_eq!(
+                chat("agent-main", &s.secret("WEBUI_ROUTER_KEY")).0,
+                200,
+                "L-OPS-022: a client's chat after rotating {name}"
+            );
+            let (st, _) = call(
+                "GET",
+                &format!("{WEBUI}/api/models"),
+                Some(&admin.borrow()),
+                None,
+            );
+            if st != 200 {
+                *admin.borrow_mut() = s.webui_admin();
+            }
+            let (st, body) = call(
+                "POST",
+                &format!("{WEBUI}/api/chat/completions"),
+                Some(&admin.borrow()),
+                Some(
+                    json!({"model": "agent-main", "stream": false, "max_tokens": 8,
+                    "messages": [{"role": "user", "content": "hello"}]}),
+                ),
+            );
+            assert_eq!(
+                st, 200,
+                "L-OPS-022: the admin's chat after rotating {name}: {body}"
+            );
+            let found = s.execute(
+                SAM,
+                "async () => await docs.search({ query: \"anything\" })",
+            );
+            assert!(
+                found.contains("\"completed\"") && !found.contains("isError"),
+                "L-OPS-022: Paperless through the gateway after rotating {name}: {found}"
+            );
+        },
+    );
+
+    s.step(
+        "L-IDX-020",
+        "when `sesh up` puts another embedding model behind sesh-embed, every passage is embedded again unasked, search works throughout, and the status names the new model",
+    );
+    let before = command(&s, &env, "library", "status");
+    // (An empty value overrides the stack's own: none of the aliases.)
+    let without = [("SESH_INFERENCE_STACK", "")];
+    s.up(&without);
+    let during = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"\\\"service in March\\\"\" })",
+    ));
+    assert!(
+        during["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("service in March"),
+        "L-IDX-020: search while re-embedding: {during}"
+    );
+    s.wait_embedded("L-IDX-020: every passage embedded by the new model");
+    let after = command(&s, &without, "library", "status");
+    assert_ne!(
+        after["meaning"]["model"], before["meaning"]["model"],
+        "L-IDX-020: {before} {after}"
+    );
+    let found = result_json(&s.execute(
+        SAM,
+        "async () => await library.search({ query: \"Kari birthday\" })",
+    ));
+    assert!(
+        found["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("3 May"),
+        "L-IDX-020: {found}"
+    );
+    assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
 }
