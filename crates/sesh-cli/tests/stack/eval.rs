@@ -19,7 +19,10 @@ const EVAL_ROUTER: &str = "http://127.0.0.1:7140";
 pub(crate) fn eval_json(s: &Stack, env: &[(&str, &str)]) -> (i32, Value, String) {
     let started = std::time::Instant::now();
     let out = s.sesh_env(env, &["eval", "--json"]);
-    eprintln!("   sesh eval took {} s", started.elapsed().as_secs());
+    note(&format!(
+        "   sesh eval took {} s",
+        started.elapsed().as_secs()
+    ));
     let printed = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),

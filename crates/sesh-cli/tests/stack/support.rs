@@ -61,11 +61,11 @@ impl Stack {
     /// test has run: the log then names the guarantee a failure broke,
     /// and how long each part takes.
     pub(crate) fn step(&self, lines: &str, what: &str) {
-        eprintln!(
+        note(&format!(
             "== [{} +{}s] {lines}: {what}",
             self.name,
             self.started.elapsed().as_secs()
-        );
+        ));
     }
 
     pub(crate) fn sesh(&self, args: &[&str]) -> Output {
@@ -101,7 +101,10 @@ impl Stack {
     pub(crate) fn up(&self, env: &[(&str, &str)]) -> String {
         let started = std::time::Instant::now();
         let out = self.sesh_env_ok(env, &["up"]);
-        eprintln!("   sesh up took {} s", started.elapsed().as_secs());
+        note(&format!(
+            "   sesh up took {} s",
+            started.elapsed().as_secs()
+        ));
         out
     }
 
@@ -569,6 +572,24 @@ impl Stack {
     }
 }
 
+/// A line of the test's progress: on stderr, which shows only when the
+/// test fails, and appended to `SESH_STACK_STEPS` if set, which CI puts
+/// in the job's summary on every run, so each stage's time can be read
+/// from a passing run too.
+pub(crate) fn note(line: &str) {
+    eprintln!("{line}");
+    if let Ok(path) = std::env::var("SESH_STACK_STEPS") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
 impl Drop for Stack {
     fn drop(&mut self) {
         // Each container's memory at the end of the test, for the household's
@@ -593,11 +614,11 @@ impl Drop for Stack {
             eprintln!("---- container memory ----\n{table}");
             let _ = std::fs::write(path, table);
         }
-        eprintln!(
+        note(&format!(
             "== [{}] ended after {} s",
             self.name,
             self.started.elapsed().as_secs()
-        );
+        ));
         // The stack is gone once this returns, so show its logs on failure.
         if std::thread::panicking() {
             let out = self.compose(&[], &[], &["logs", "--no-color", "--tail", "100"]);
@@ -1389,7 +1410,7 @@ impl Stack {
             took < Duration::from_secs(120),
             "L-OPS-022: {name} took {took:?}"
         );
-        eprintln!("   rotated {name} in {} s", took.as_secs());
+        note(&format!("   rotated {name} in {} s", took.as_secs()));
         let new = self.secret_opt(name);
         assert_ne!(old, new, "L-OPS-022: {name} wasn't changed");
         for v in [&old, &new].into_iter().flatten() {
@@ -1437,7 +1458,7 @@ impl Stack {
             };
             short_set(names, way)
         };
-        eprintln!(
+        note(&format!(
             "   rotating {} of {} ({})",
             chosen.len(),
             names.len(),
@@ -1446,7 +1467,7 @@ impl Stack {
             } else {
                 "one per way of applying; SESH_STACK_ROTATIONS=all for every one"
             }
-        );
+        ));
         for name in chosen {
             self.rotate(env, name);
             check(name);

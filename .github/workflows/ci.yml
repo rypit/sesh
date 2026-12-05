@@ -441,8 +441,18 @@ jobs:
           # `all_rotations`).
           SESH_STACK_ROTATIONS: ${{ github.event_name == 'pull_request' && 'short' || 'all' }}
           SESH_STACK_STATS: /tmp/stack-stats.md
+          SESH_STACK_STEPS: /tmp/stack-steps.txt
           SESH_UP_TIMINGS: /tmp/up-timings.txt
         run: make stack-test STACK_TESTS="${{ matrix.tests }}"
+      # Each step of the test and when it began (Stack::step), on a
+      # passing run too: where a group's time goes.
+      - name: Stack test steps
+        if: always()
+        run: |
+          if [ -s /tmp/stack-steps.txt ]; then
+            { echo "### Stack test steps: ${{ matrix.tests }}"; echo '```'; cat /tmp/stack-steps.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/stack-steps.txt
+          fi
       # Each container's memory at the end of the test (docker stats).
       - name: Container memory
         if: always()
