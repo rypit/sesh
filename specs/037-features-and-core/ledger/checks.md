@@ -932,3 +932,111 @@ What T033 needs from T030:
   `deploy/eval/compose.yaml` needs `SESH_EVAL_DB_PASSWORD` and
   `SESH_EVAL_GATEWAY_DB_PASSWORD` (the Makefile's `compose-config` sets
   them).
+
+## The stack tier and the eval (T033, T034)
+
+`stack/` is `crates/sesh-cli/tests/stack/`. Each stack test is one
+group: one stack configuration, started once, checking every ledger
+line that configuration can prove; each step names its lines
+(`Stack::step` and each assertion's message). `main.rs`'s guards hold
+the tier to the ledger and to CI:
+`every_stack_line_of_the_ledger_is_checked_by_a_stack_test` (each
+`stack` line's id is in a group's steps or in `browser_chrome.rs`, and
+no step names a line the ledger hasn't),
+`every_rotatable_secret_is_rotated_by_a_stack_test`,
+`every_stack_test_has_a_ci_job` and `the_stack_jobs_are_the_groups`.
+`household` is `stack/household.rs::household_stack` (stub mode with
+its relaxations, two people with runtimes, a browser); `strict` is
+`stack/strict.rs::strict_stack` (`SESH_STUB_STRICT=1`, and the eval
+beside it); `lifecycle` is `stack/lifecycle.rs::lifecycle_stack`;
+`inference` is `stack/inference.rs::inference_stack`
+(`SESH_INFERENCE_STACK=all`). An agent's calls on a test stack are made
+in a chat's run the gateway starts on its admin port (`Stack::in_run`,
+`/admin/test/chat`, ADR 0043 d32); on the strict stack, through the
+relay as Open WebUI sends them.
+
+| Ledger id | Test |
+| --- | --- |
+| L-OTH-007 | `household` (`one_chat_with_agent_main`) |
+| L-ISO-027 | `household` (`each_person_sees_their_own`: each list, another's agent refused); `lifecycle` (after `sesh user unlink` and `sesh up`) |
+| L-ISO-029 | `household` (`each_person_sees_their_own`) |
+| L-FIL-001 (the stack half) | `household` (`each_person_sees_their_own`, `a_file_through_open_webui`: another person's session gets neither a sent nor a made file; the made file is the owner's byte for byte) |
+| L-SEC-035, L-ISO-031, L-EGR-048, L-OPS-051 | `household` (`chat_keys`) |
+| L-CRD-019 (the stack half), L-EGR-041, L-EGR-042, L-EGR-043, L-OPS-049 | `household` (`webui_pins_and_policies`: the page's policy, the doctor's webui-features on the live settings, a switch turned on fails it by name and the environment wins at the next start, Open WebUI's memory route refused) |
+| L-CRD-054, L-ISO-089 | `household` (`the_stylesheet`) |
+| L-RUN-054, L-ISO-036, L-OTH-010 | `household` (`a_chat_end_to_end`) |
+| L-ISO-043, L-RUN-053, L-ISO-044 | `household` (`the_executor`) |
+| L-EGR-013, L-EGR-014 (the containers' half; the worker's is `runtime/test/egress.test.js`), L-EGR-015, L-SEC-019 | `household` (`the_runtime`); L-EGR-013 also `strict` |
+| L-MDL-001, L-MDL-003, L-MDL-023 | `household` (`the_router`) |
+| L-MDL-020 | `household` (the stub's stand-ins); `inference` (the real models) |
+| L-FIL-021, L-FIL-002, L-FIL-015 | `household` (`a_file_through_open_webui`) |
+| L-FIL-026 (the stack half), L-IDX-023 | `household` (`a_document_through_paperless`: a made PDF filed by reference, found by its owner's agent once Paperless has read it, not by another person's) |
+| L-RUN-016, L-CRD-023 (the stack half) | `household` (`a_background_run_posts_to_its_owner`) |
+| L-SEC-001 (the stack half), L-SEC-010 (the stack half) | `household` (`a_login_through_the_secret_store`: typed on its card, read back through Infisical by the gateway alone, filled into the real browser's page; Infisical refuses a read with no login); `lifecycle` (across rotations, a reset and a restore) |
+| L-UNT-002 | `household` (`agent_text_changes_no_configuration`) |
+| L-OTH-014 | `household` (`an_agents_name_and_home`) |
+| L-OPS-022 | the four groups' `rotations` steps, each with its services' own proof; `main.rs::every_rotatable_secret_is_rotated_by_a_stack_test` |
+| L-SEC-007, L-SEC-008 | `household` (`no_secret_anywhere`; the runtime's own credential files are 0600, ADR 0027) |
+| L-SEC-032 | `household`, `strict`, `lifecycle` (everything each printed); `Stack::rotate` (each rotation's output) |
+| L-EGR-031, L-SEC-012 | `strict` (`no_relaxation_is_in_effect`, `the_browser_and_news_keep_to_public_addresses`) |
+| L-ISO-090 | `commands.rs::tests::only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it`; `strict` (`no_relaxation_is_in_effect`: 404 with the admin token, no run started) |
+| L-EGR-001, L-EGR-003, L-EGR-005, L-EGR-007, L-EGR-008 (the stack half), L-EGR-009 (the network half), L-EGR-010, L-EGR-017, L-EGR-024, L-EGR-026, L-EGR-034 (the stack half), L-EGR-054, L-ISO-047, L-CRD-031 (the network half), L-OPS-002 | `strict` (`every_network_path_is_the_layouts`: every container's networks and their `internal` flag against the layout, then every source to every listening port and the admin port, by every address, open exactly when the layout says, and the internet only from an edge network) |
+| L-EGR-035 | `strict` (asserted where CI's block is on: `SESH_TEST_NO_INTERNET=1`) |
+| L-OPS-045 | `strict` (a container on an extra network fails network-layout by name; put right, it passes) |
+| L-ISO-081, L-ISO-082, L-ISO-084, L-OPS-041, L-OPS-044 | `strict` (`every_database_login_is_its_services`) |
+| L-ISO-083 | `strict` (`every_redis_is_its_clients`) |
+| L-OPS-040, L-OPS-042, L-OPS-043 (the fresh install's half) | `strict` (a second `sesh up` moves no ownership, network or login rule and says nothing of them; db-isolation, services-healthy and network-layout pass). The upgrade halves are retired with d30 (only fresh installs exist; T035 removes the hand-over and the old network's removal): for the owner to confirm. |
+| L-EGR-012, L-OPS-048 | `strict` (`ports_are_on_loopback`) |
+| L-MDL-024, L-SEC-055, L-ISO-087, L-OPS-053, L-EGR-033 (the stack half) | `strict` (`the_eval_beside_the_stack`: the suite against the passing script, twice alike; the household's agents and audit log untouched; during a run the eval executor reaches only its gateway's executor port; an interrupted run exits 130 and leaves no project; the suite against the failing script, each task for its own reason; the runs' files private and free of secrets) |
+| L-APR-060, L-APR-061, L-CRD-027, L-FIL-028, L-IDX-024, L-MDL-027, L-MDL-028, L-MDL-029, L-MDL-030, L-MDL-031, L-MDL-032, L-UNT-037, L-OTH-033 (the stub's side) | `strict` (`the_eval_beside_the_stack`: each task passes against the passing script and fails against the failing one for the reason it names) |
+| L-OPS-038 | `lifecycle` (the store set up and said, each runtime up with the gateway's tools only, the unlinked owner warned of, a model change restarting only the router, `sesh down`); `household` (`the_runtime`: the runtime answers after a restart) |
+| L-OPS-025, L-SEC-029 | `lifecycle` |
+| L-OPS-039 | `lifecycle` |
+| L-OPS-021, L-SEC-037 | `lifecycle` (`backup_and_restore`: a memory and its index, a rule, a feed, a document in Paperless, a stored login that still decrypts, the Open WebUI link and account, a schedule, a goal and the runs' records, notification settings and the schema) |
+| L-MDL-006, L-OTH-029 | `inference` |
+| L-EGR-040 | `inference` |
+| L-IDX-018, L-IDX-019, L-RUN-055, L-IDX-020 | `inference` |
+
+Old stack tests deleted with T033 (each was one start a feature, 22
+tests in 18 CI jobs): `agent`, `channel`, `eval`, `feeds`, `files`,
+`foundation`, `gateway`, `hardening`, `isolation`, `memory`, `network`,
+`ops`, `production`, `rotation`, `schedule`, `search`, `secrets_docs`,
+`task` and `inference`, with `tests/fixtures/` (the pre-007 and pre-008
+installs). Their steps that only a stack proves are the rows above;
+the rest (the gateway's scoping, gates, audit rows, card rules, the
+scheduler's and goals' logic, the index's rules, refusals and limits)
+are each line's kernel, conformance, feature or CLI test in the rows
+earlier in this file, by the ledger line the step checked.
+
+Found by the stack and fixed with tests:
+
+- A page whose own host the egress port refused was reported opened (or
+  read) over plain http: Chromium draws the port's 403 at the page's
+  address. `browser.open` and `browser.read` now refuse it as on the home
+  network (`browser/tests.rs::a_page_is_read_in_a_fresh_context_through_the_egress_port`,
+  L-EGR-018).
+- An interrupted `sesh eval` left its project running: its Compose file
+  needs the run's database passwords, and the interrupt took the project
+  down without them (`strict`, L-OPS-053).
+- `sesh doctor` signed in to Open WebUI twice a run; Open WebUI allows an
+  account 15 sign-ins in three minutes, so a few runs in a row waited a
+  minute each. One sign-in a run (`webui.rs::tests::one_command_signs_in_once`).
+- After a restore (or any crash) the browser's container never started
+  again: the profile kept Chromium's lock naming the old container.
+  `deploy/browser/start.sh` clears it; the profile is its container's
+  alone (`browser_chrome.rs::a_profile_an_earlier_container_locked_still_starts`,
+  `lifecycle`, L-OPS-021).
+- A passage put while its owner's embedding ran (two facts remembered in
+  a row) waited for the index's five-minute tick for its vector: the
+  re-add was dropped because the item was running, and a wake that came
+  while the runner worked was lost. Work added again while it runs is
+  due again when the run ends, and the wake is kept
+  (`deferred.rs::tests::work_added_again_while_its_item_runs_runs_again`,
+  `work_added_while_the_runner_is_busy_wakes_its_next_wait`; L-IDX-007).
+
+Not checked on a stack, and why: none of the ledger's `stack` lines.
+L-EGR-035 asserts only under CI's internet block. L-MDL-023's "instead
+of hanging" is bounded by the router's own timeout for the alias
+(120 s): the first chat after the inference server stops took about
+80 s when the router held a connection to it, 5 s when it didn't; a
+tighter bound would need a router setting (for the owner).

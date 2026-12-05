@@ -112,10 +112,10 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
 
 ## Phase 7: The stack tier and the eval
 
-- [ ] T033 The stack tests the ledger's `stack` lines need, grouped so
+- [x] T033 The stack tests the ledger's `stack` lines need, grouped so
   one stack start checks many; the old stack tests deleted. CI's
   matrix follows.
-- [ ] T034 The eval passes with the stub's `pass` script and fails
+- [x] T034 The eval passes with the stub's `pass` script and fails
   with `fail`, as the ledger's `eval` lines say.
 
 ## Phase 8: Words, documents, upgrade

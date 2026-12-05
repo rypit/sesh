@@ -944,7 +944,9 @@ The vector column names no size.
   /admin/test/chat/end` with `{agent, run}` ends it as the relay does
   (`Kernel::end_chat`). The eval's harness plays both the chat app and
   the runtime with them, so an agent's `execute` has its run in
-  progress. A household's gateway answers 404.
+  progress; the stack tier's test-stack groups call an agent's tools the
+  same way (`Stack::in_run`). A household's gateway answers 404 (ADR
+  0043 d32, ledger L-ISO-090; the strict stack proves it).
 - The core's own commands are listed and run in the same shape:
   `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
   --action browser.submit --site shop.example`), a person's standing

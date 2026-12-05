@@ -300,6 +300,28 @@ terms below are used as defined there.
     answer is sent at once, so that an ask cannot expire unanswered
     while it waits to be announced.
 
+32. **A test stack's gateway has a chat route for the eval; a
+    household's has none.** `POST /admin/test/chat` (`{agent, message}`)
+    starts a chat's run for an agent as the chat relay starts one, audits
+    it as the operator's, and returns the run and the context the relay
+    would put before the turn; `POST /admin/test/chat/end` (`{agent,
+    run}`) ends that run as the relay ends one. The eval's harness plays
+    the chat app and the runtime, so without them a task's calls would
+    belong to no chat's run: actions that work only in the owner's chat
+    turn (`memory.show`, `goal.start`) would refuse, and the before-a-turn
+    hooks (the profile, recalled memory, the files block) would never
+    reach the model being measured. The routes exist only when the
+    gateway's `Settings::test_stack` is on, which only
+    `SESH_GATEWAY_TEST_CONNECTORS=1` sets: stub mode's relaxation of that
+    name (`TEST_RELAXATIONS`, `deploy/compose.relax.yaml`) and the eval's
+    own project. A household's gateway answers 404 to both, after the
+    admin token is checked, and starts no run: a chat's run grants an
+    agent its owner's chat-turn actions, which on a household only the
+    owner's own message through Open WebUI may do (L-ISO-024). Proved by
+    `commands.rs::tests::only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it`
+    (kernel) and `strict_stack` (a strict stack's gateway answers 404
+    and records no such run); ledger L-ISO-090.
+
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.
 
