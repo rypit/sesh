@@ -42,12 +42,13 @@ pub static TESTGATE: Feature = Feature {
             }],
             ask: Ask::Always(Prompt {
                 question: Words::new("Carry out the test action?"),
+                note: None,
                 yes: Words::new("Carry it out"),
                 no: Words::new("Don't"),
                 fields: &[KeyField {
                     arg: "note",
                     label: Words::new("Note"),
-                    kind: sesh_core::FieldKind::Text,
+                    kind: crate::core::declare::Shows::Quote,
                 }],
                 choices: &[],
                 about: None,
@@ -56,6 +57,7 @@ pub static TESTGATE: Feature = Feature {
                     args: || json!({"note": "A test note"}),
                     about: &[],
                     here: false,
+                    files: &[],
                 }],
             }),
             standing: true,

@@ -58,6 +58,17 @@ ICONS = [
     "check_circle",
     "cancel",
     "pause_circle",
+    "draft",
+    "description",
+    "picture_as_pdf",
+    "image",
+    "table",
+    "folder_zip",
+    "event",
+    "expand_more",
+    "smart_toy",
+    "touch_app",
+    "link_off",
 ]
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "crates/sesh-gateway/assets"

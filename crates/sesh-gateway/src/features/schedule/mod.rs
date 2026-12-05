@@ -32,13 +32,13 @@ mod trigger;
 mod watch;
 
 use crate::core::cx::Cx;
+use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Choice, ChoiceKind, Does, Feature, Hooks, Icon,
     KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleAbout, Schema, SchemaStep, Searches,
     Setting, Surfaces, ToolIn, Words,
 };
 use serde_json::json;
-use sesh_core::FieldKind;
 
 /// The card: the person's schedules and notification settings.
 pub const LIST: &str = "list";
@@ -95,46 +95,47 @@ is asked to approve it and chooses where its results go.",
                 // Always asks, and no standing rule is offered or honoured:
                 // a schedule is standing authority already.
                 ask: Ask::Always(Prompt {
-                    question: Words::new(
-                        "Start this schedule? Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
-                    ),
+                    question: Words::new("Start this schedule?"),
+                    note: Some(Words::new(
+                        "Your agent is asked this again each time, while you are away, until it ends or you cancel it.",
+                    )),
                     yes: Words::new("Start it"),
                     no: Words::new("Don't start it"),
                     fields: &[
                         KeyField {
                             arg: "title",
                             label: Words::new("Name"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Name,
                         },
                         KeyField {
                             arg: "request",
                             label: Words::new("Each time, your agent is asked"),
-                            kind: FieldKind::Text,
+                            kind: Shows::Quote,
                         },
                         KeyField {
                             arg: "every_minutes",
                             label: Words::new("Every (minutes)"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Every,
                         },
                         KeyField {
                             arg: "at",
                             label: Words::new("At (your time)"),
-                            kind: FieldKind::Other,
+                            kind: Shows::At,
                         },
                         KeyField {
                             arg: "days",
                             label: Words::new("On"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Days,
                         },
                         KeyField {
                             arg: "watch",
-                            label: Words::new("When this page changes"),
-                            kind: FieldKind::Address,
+                            label: Words::new("Runs when this page changes"),
+                            kind: Shows::Site,
                         },
                         KeyField {
                             arg: "ends",
                             label: Words::new("Last day"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Until,
                         },
                     ],
                     choices: &[
@@ -167,6 +168,7 @@ is asked to approve it and chooses where its results go.",
                             },
                             about: &[],
                             here: true,
+                            files: &[],
                         },
                         // Asked elsewhere: only the main chat is offered.
                         Sample {
@@ -182,6 +184,7 @@ is asked to approve it and chooses where its results go.",
                             },
                             about: &[],
                             here: false,
+                            files: &[],
                         },
                     ],
                 }),
@@ -273,12 +276,13 @@ schedule.list, when they ask you to: it never runs again. Your owner is always a
                 // cancel at once (d5).
                 ask: Ask::Always(Prompt {
                     question: Words::new("Cancel this schedule? It won't run again."),
+                    note: None,
                     yes: Words::new("Cancel it"),
                     no: Words::new("Keep it"),
                     fields: &[KeyField {
                         arg: "id",
                         label: Words::new("Its id"),
-                        kind: FieldKind::Other,
+                        kind: Shows::Internal,
                     }],
                     choices: &[],
                     about: Some(crate::about!(actions::about_cancel)),
@@ -290,21 +294,22 @@ schedule.list, when they ask you to: it never runs again. Your owner is always a
                             SampleAbout {
                                 label: Words::new("Schedule"),
                                 value: "Weekend market list",
-                                kind: FieldKind::Other,
+                                kind: Shows::Name,
                             },
                             SampleAbout {
                                 label: Words::new("Each time, your agent is asked"),
                                 value: "Look at the farmers' market page and tell me which \
 stalls are there this weekend, and anything new.",
-                                kind: FieldKind::Text,
+                                kind: Shows::Quote,
                             },
                             SampleAbout {
                                 label: Words::new("Runs"),
                                 value: "every Friday at 07:30",
-                                kind: FieldKind::Other,
+                                kind: Shows::Runs,
                             },
                         ],
                         here: false,
+                        files: &[],
                     }],
                 }),
                 standing: false,

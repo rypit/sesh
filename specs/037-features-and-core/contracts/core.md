@@ -161,28 +161,52 @@ pub struct Change {
 }
 
 pub struct Prompt {
-    pub question: Words, pub yes: Words, pub no: Words,
-    pub fields: &'static [KeyField],   // shown first, under the core's labels
+    pub question: Words,               // short: the card's heading ("Start this schedule?")
+    pub note: Option<Words>,           // what to know before answering: a quiet line under it
+    pub yes: Words, pub no: Words,
+    pub fields: &'static [KeyField],   // KeyField { arg, label, kind: Shows }: shown first, each as what it is
     pub choices: &'static [Choice],    // only the person's: Choice { key, label, kind: PostIn | Flag { from } }
     pub about: Option<About>,          // about!(f): what the call is about, from the owner's rows
-    pub samples: &'static [Sample],    // its pictures: Sample { name, args, about, here }
+    pub samples: &'static [Sample],    // its pictures: Sample { name, args, about, here, files }
 }
 ```
+
+An ask's **fields** (`Prompt::fields`) each declare what they are
+(`KeyField::kind: Shows`, code, never from an agent's text), and the
+core draws each as that on the ask's card: `Line` (a line of text),
+`Quote` (the request an agent will be given, quoted whole), `Address`
+(every non-ASCII character flagged), `Site` (a web address or host: the
+site, its validated host first, the whole address under it), `File` (a
+file reference: the core resolves it from `file_refs` for the asking
+agent and draws the file, its type's icon, name, type and size, never
+the reference), the parts of one schedule (`Name`, `Every`, `At`,
+`Days`, `Until`, or `Runs` already in words: drawn as one schedule, its
+name and "Fridays at 07:30 · until 31 December 2026") and `Internal`
+(an element's number, an id, a file's name given again: only under
+"Exactly what will be done"). `Described::kind` and
+`SampleAbout::kind` are the same `Shows`. "Exactly what will be done"
+lists every argument raw and whole, under its label or, undeclared,
+its raw name as code; an undeclared argument still opens it with a
+notice. So every argument is on the card, and an internal one only
+there.
 
 An ask's **samples** (`Prompt::samples`, at least one) are invented
 calls of the action, fixed data with no household data and nothing
 secret-shaped: `name` (`[a-z0-9-]`, once per action), `args` (`fn() ->
 Value`, a call the action's input takes), `about` (`SampleAbout { label,
 value, kind }`: what `Prompt::about` would read, rows exactly when the
-prompt has an `about`) and `here` (made in a stored chat, so a `PostIn`
-choice offers "This chat"; only with such a choice). The gallery
+prompt has an `about`), `here` (made in a stored chat, so a `PostIn`
+choice offers "This chat"; only with such a choice) and `files`
+(`SampleFile { name, mime, size }`: what each `Shows::File` field its
+call fills would resolve to, one each). The gallery
 (`cards::shots`) draws each as the ask's pending card,
 `<feature>/ask-<action>-<name>` (`cards::sample_ask`: the agent Robin,
 expiring an hour after the screenshots' "now"), and the ask's settled
 states once, from the registry's first sample, as `core/ask-done`,
 `-declined` and `-expired`. The walk refuses an action that may ask
 without a sample, a badly named one, a call its input refuses, an
-`about` unlike its prompt, a `here` no choice offers, and a sample
+`about` unlike its prompt, files unlike its file fields, a `here` no
+choice offers, and a sample
 whose card doesn't draw safely with hostile text in every outside place
 (every string argument, an extra argument named by it, the agent's
 names, what it is about). So a new action that asks can't land without
@@ -763,8 +787,31 @@ pub struct CardDecl {
 
 - The card model (blocks, `Words`, `Outside`, the one escape, the one
   style, the one script) is the core's (`core/cards/model/`) and is
-  unchanged from ADR 0041 but for `Card::new(icon, label)` and
-  `Target::Replace { path, to }` (an address prefix): it names no kind.
+  unchanged from ADR 0041 but for `Card::new(icon, label)`,
+  `Target::Replace { path, to }` (an address prefix) and how a card
+  reads: it names no kind.
+- A card reads in one order: a quiet kind line (icon, label and, on an
+  ask, who asks: `Card::by`, "Approval · Robin asks"), one heading (its
+  question or title), its content, then its actions. Content is not a
+  form: facts are `Block::Fields` of `Fact { label, value }` whose
+  `Value` says what each is (outside text, lines, a `Quote`, a `Time`,
+  a `File`, a `Site`, a `Schedule`), drawn with no box; a box is only
+  for what the person types or chooses (`Form`, `Pick`). `Block::State`
+  says where a thing stands with its icon; `Block::Call` is "Exactly
+  what will be done". A `Buttons` block with a `Style::Main` action is
+  the card's decision: set apart, full width and stacked on a phone,
+  its expiry in words under it; a standing rule is folded away under
+  "Or decide for calls like it".
+- Every time on a card is in words a person says (`words::human`, one
+  pure family: "today at 10:00", "Fridays at 07:30", "until 31 December
+  2026", "in 15 minutes"), read against the card's `Clock` (now, the
+  household's zone, the person's `dates` order; month-first writes a
+  12-hour clock), which the core sets on every card it draws
+  (`Kernel::clock_of`) and the gallery fixes (`cards::gallery_clock`:
+  its "now" in Oslo). Where the zone is unknown a time is in UTC and
+  says so, and the card script says it again in the browser's zone;
+  never a raw weekday or an ISO date but where the person writes dates
+  year first.
 - The core serves every card: `/c/<feature>/<card>/<grant>` (the shell,
   which holds nothing of the card and not its secret), its `/state`
   (`{secret}`: calls `draw` as a read by the person in a transaction
@@ -810,9 +857,11 @@ pub struct CardDecl {
   (`cards`) for the operator to hand them (`sesh browser add_login`).
 - The core's own cards, at `/c/core/ask/<grant>`, `/c/core/live/<grant>`
   (§7a) and `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
-  under its labels, any other argument marked and in "Exactly what will
-  be done", yes, no, and always allow or deny where the action offers
-  standing rules; it also opens with the ask's own id and secret, the
+  under its labels, each drawn as what it is (§3), every argument raw in
+  "Exactly what will be done" with the asking agent's id, any other
+  argument there under its raw name and announced, yes, no, and always
+  allow or deny where the action offers standing rules, folded away; it
+  also opens with the ask's own id and secret, the
   notification's link) and the credential card for `NeedCredential` (a
   site's login typed, stored once under the feature's per-person
   site-login credential and recorded by host in `site_logins`, echoed

@@ -49,18 +49,68 @@ pub fn hostile_card(h: &str) -> Card {
         },
     };
     Card::new(Icon::Psychology, "Memory")
+        .by(l())
+        .at(super::words::Clock::new(NOW, None, sesh_core::Dates::Dmy))
         .poll(4)
         .touch()
         .with(Block::Heading(l()))
         .with(Block::Note(l()))
+        .with(Block::State {
+            icon: Icon::CheckCircle,
+            said: l(),
+        })
         .with(Block::Quote(Outside::lines(h, 2000)))
         .with(Block::Fields(vec![
-            (Words::new("To"), Value::Outside(Outside::address(h, 2000))),
-            (Words::new("Text"), Value::Outside(o())),
-            (
-                Words::new("When"),
-                Value::Time(Time::new(NOW, TimeStyle::DateTime)),
+            Fact::new("To", Value::Outside(Outside::address(h, 2000))),
+            Fact::new("Text", Value::Outside(o())),
+            Fact::new("Lines", Value::Lines(vec![o(), o()])),
+            Fact::new("Asked", Value::Quote(Outside::lines(h, 2000))),
+            Fact::new("Of", Value::Line(l())),
+            Fact::new("When", Value::Time(Time::new(NOW, TimeStyle::DateTime))),
+            Fact::new(
+                "File",
+                Value::File(FileView {
+                    name: Some(o()),
+                    kind: FileType::of(h, h),
+                    size: Some(1234),
+                }),
             ),
+            Fact::bare(Value::File(FileView {
+                name: None,
+                kind: FileType::Other,
+                size: None,
+            })),
+            Fact::new("Site", Value::Site(SiteView::of(h))),
+            Fact::new(
+                "Site",
+                Value::Site(SiteView::of(&format!("https://shop.example/{h}"))),
+            ),
+            Fact::bare(Value::Schedule(ScheduleView {
+                name: Some(o()),
+                when: l(),
+            })),
+        ]))
+        .with(Block::Call(vec![
+            CallRow {
+                label: CallLabel::Ours(Words::new("To")),
+                value: vec![o(), Outside::address(h, 2000)],
+            },
+            CallRow {
+                label: CallLabel::Theirs(o()),
+                value: vec![o()],
+            },
+        ]))
+        .with(Block::Pick(vec![
+            Pick {
+                name: "scope",
+                label: l(),
+                input: PickInput::One(vec![("narrow", l(), true), ("wide", l(), false)]),
+            },
+            Pick {
+                name: "mine",
+                label: l(),
+                input: PickInput::Tick { checked: true },
+            },
         ]))
         .with(Block::Day(Time::new(NOW, TimeStyle::Day)))
         .with(Block::List {
@@ -68,6 +118,7 @@ pub fn hostile_card(h: &str) -> Card {
                 title: l(),
                 sub: Some(l()),
                 actions: vec![forget()],
+                more: vec![],
                 id: RowId::new("f1"),
             }],
             more: 1,

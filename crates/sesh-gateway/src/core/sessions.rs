@@ -482,6 +482,9 @@ pub struct Streamed {
     pub picture: Option<&'static str>,
     /// The status line, in the stream's own words (`STREAM_JS`).
     pub status: Line,
+    /// The state the stream marks the line with (`data-state`), which
+    /// picks its icon: one of `STREAM_JS`'s fixed set.
+    pub state: &'static str,
 }
 
 /// The stream's words, as `STREAM_JS` writes them, around the agent's
@@ -489,6 +492,7 @@ pub struct Streamed {
 /// the larger window, and once the stream ended.
 const AT_WORK: (&str, &str) = ("Live: ", " is at work");
 const TAKEN: &str = "You have taken over";
+const CLOSED: &str = "The session is closed";
 const ENDED: &str = "Live view ended";
 
 /// What the live view's stills show in their picture: a page in an
@@ -539,7 +543,8 @@ pub const STILL: &str = concat!(
 /// The live view of session `s` in each state a person sees it, with
 /// `t`'s outside text as the agent's display name: the agent at work, at
 /// work with no picture yet (`waiting`), the person in control
-/// (`taken-over`), and the stream ended (`ended`, its last picture kept).
+/// (`taken-over`), the session closed (`closed`) and the stream ended
+/// (`ended`), each with its last picture kept.
 pub fn fixtures(
     s: &Session,
     t: &super::cards::Texts,
@@ -552,13 +557,24 @@ pub fn fixtures(
             .then(AT_WORK.1)
     };
     [
-        (None, Some(STILL), at_work()),
-        (Some("waiting"), None, at_work()),
-        (Some("taken-over"), Some(STILL), line(TAKEN)),
-        (Some("ended"), Some(STILL), line(ENDED)),
+        (None, Some(STILL), at_work(), "agent"),
+        (Some("waiting"), None, at_work(), "agent"),
+        (Some("taken-over"), Some(STILL), line(TAKEN), "you"),
+        (Some("closed"), Some(STILL), line(CLOSED), "closed"),
+        (Some("ended"), Some(STILL), line(ENDED), "ended"),
     ]
     .into_iter()
-    .map(|(state, picture, status)| (state, draw(s, Some(&name)), Streamed { picture, status }))
+    .map(|(stem, picture, status, state)| {
+        (
+            stem,
+            draw(s, Some(&name)),
+            Streamed {
+                picture,
+                status,
+                state,
+            },
+        )
+    })
     .collect()
 }
 

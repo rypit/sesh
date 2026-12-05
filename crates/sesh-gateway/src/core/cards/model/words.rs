@@ -102,16 +102,20 @@ pub fn escape_value(s: &str) -> String {
     out
 }
 
-/// How a `Time` is shown: the card's script writes it in the person's
-/// locale; until then, and for a screenshot, it reads in UTC.
+/// How a `Time` is shown (see [`human`]): always in words a person
+/// reads, in their own time zone and date style when the card's
+/// [`Clock`] knows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeStyle {
+    /// A day: "today", "tomorrow", "31 December 2026".
     Date,
+    /// A day and a time of day: "today at 10:00", "Friday at 07:30".
     DateTime,
+    /// How far away: "in 15 minutes", "2 hours ago" (an expiry).
     Relative,
-    /// A day's heading on the agenda: weekday, day and month.
+    /// A day's heading on the agenda: "Today", "Friday 16 January".
     Day,
-    /// A time of day alone: an event's start on the agenda.
+    /// A time of day alone: "07:30".
     Clock,
 }
 
@@ -134,29 +138,298 @@ pub struct Time {
     pub style: TimeStyle,
 }
 
+/// What a card's times are read against: now, the person's time zone and
+/// how they write dates. The core sets it on every card it draws
+/// (`Card::clock`) from its own clock, the household's zone and the
+/// person's `dates` setting; the gallery sets a fixed one, so its pages
+/// stay the same byte for byte.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clock {
+    pub now: i64,
+    /// `None`: unknown, so times are in UTC and say so.
+    pub zone: Option<jiff::tz::TimeZone>,
+    pub dates: sesh_core::Dates,
+}
+
+impl Clock {
+    pub fn new(now: i64, zone: Option<jiff::tz::TimeZone>, dates: sesh_core::Dates) -> Self {
+        Clock { now, zone, dates }
+    }
+
+    fn tz(&self) -> jiff::tz::TimeZone {
+        self.zone.clone().unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// The local date and time of `at`.
+    fn local(&self, at: i64) -> Option<jiff::civil::DateTime> {
+        let t = jiff::Timestamp::from_second(at).ok()?;
+        Some(t.to_zoned_datetime(self.tz()).datetime())
+    }
+
+    /// Today, where the person is.
+    pub fn today(&self) -> jiff::civil::Date {
+        self.local(self.now)
+            .map(|d| d.date())
+            .unwrap_or(jiff::civil::date(1970, 1, 1))
+    }
+}
+
+/// The one family of functions that puts a time into words (specs/037
+/// cards). Pure: everything comes in as arguments, `Clock` included.
+pub mod human {
+    use super::Clock;
+    use jiff::civil::Date;
+    use sesh_core::Dates;
+
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const WEEKDAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+
+    fn month(d: Date) -> &'static str {
+        MONTHS[(d.month() as usize).saturating_sub(1).min(11)]
+    }
+
+    /// Monday is 0.
+    pub fn weekday(d: Date) -> &'static str {
+        WEEKDAYS[d.weekday().to_monday_zero_offset() as usize]
+    }
+
+    /// A time of day: "07:30", or "7:30 am" where dates are written
+    /// month first.
+    pub fn clock(hour: u8, minute: u8, dates: Dates) -> String {
+        let (h, m) = (hour.min(23), minute.min(59));
+        match dates {
+            Dates::Mdy => {
+                let twelve = match h % 12 {
+                    0 => 12,
+                    x => x,
+                };
+                format!("{twelve}:{m:02} {}", if h < 12 { "am" } else { "pm" })
+            }
+            Dates::Dmy | Dates::Ymd => format!("{h:02}:{m:02}"),
+        }
+    }
+
+    /// A whole date in the person's order: "31 December 2026",
+    /// "December 31, 2026" or "2026-12-31".
+    pub fn full_date(d: Date, dates: Dates) -> String {
+        match dates {
+            Dates::Dmy => format!("{} {} {}", d.day(), month(d), d.year()),
+            Dates::Mdy => format!("{} {}, {}", month(d), d.day(), d.year()),
+            Dates::Ymd => format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day()),
+        }
+    }
+
+    /// A date without its year when it is this year's: "16 January".
+    fn short_date(d: Date, today: Date, dates: Dates) -> String {
+        if d.year() != today.year() {
+            return full_date(d, dates);
+        }
+        match dates {
+            Dates::Dmy => format!("{} {}", d.day(), month(d)),
+            Dates::Mdy => format!("{} {}", month(d), d.day()),
+            Dates::Ymd => full_date(d, dates),
+        }
+    }
+
+    /// How many days `d` is after `today` (negative: before).
+    fn days_between(today: Date, d: Date) -> i64 {
+        today
+            .until(d)
+            .map(|s| i64::from(s.get_days()))
+            .unwrap_or(i64::MAX)
+    }
+
+    /// A day as part of a sentence: "today", "tomorrow", "yesterday",
+    /// else the whole date: "until 31 December 2026".
+    pub fn date(d: Date, today: Date, dates: Dates) -> String {
+        match days_between(today, d) {
+            0 => "today".into(),
+            1 => "tomorrow".into(),
+            -1 => "yesterday".into(),
+            _ => full_date(d, dates),
+        }
+    }
+
+    /// A day as the start of a moment: "today", "tomorrow", "yesterday",
+    /// a weekday within the coming week ("Friday"), else the date,
+    /// its year only when it isn't this year's.
+    fn day_of(d: Date, today: Date, dates: Dates) -> String {
+        match days_between(today, d) {
+            0 => "today".into(),
+            1 => "tomorrow".into(),
+            -1 => "yesterday".into(),
+            2..=6 => weekday(d).into(),
+            _ => short_date(d, today, dates),
+        }
+    }
+
+    /// A day's heading: "Today", "Tomorrow", "Friday 16 January".
+    pub fn heading(d: Date, today: Date, dates: Dates) -> String {
+        match days_between(today, d) {
+            0 => "Today".into(),
+            1 => "Tomorrow".into(),
+            -1 => "Yesterday".into(),
+            _ => format!("{} {}", weekday(d), short_date(d, today, dates)),
+        }
+    }
+
+    /// An instant: "today at 10:00", "Friday at 07:30", "21 September at
+    /// 14:13", in the person's zone; "… UTC" when it is unknown.
+    pub fn moment(at: i64, c: &Clock) -> String {
+        let Some(t) = c.local(at) else {
+            return String::new();
+        };
+        let mut s = format!(
+            "{} at {}",
+            day_of(t.date(), c.today(), c.dates),
+            clock(t.hour() as u8, t.minute() as u8, c.dates)
+        );
+        if c.zone.is_none() {
+            s.push_str(" UTC");
+        }
+        s
+    }
+
+    /// A time of day alone, in the person's zone.
+    pub fn time_of_day(at: i64, c: &Clock) -> String {
+        let Some(t) = c.local(at) else {
+            return String::new();
+        };
+        let mut s = clock(t.hour() as u8, t.minute() as u8, c.dates);
+        if c.zone.is_none() {
+            s.push_str(" UTC");
+        }
+        s
+    }
+
+    fn count(n: i64, one: &str, many: &str) -> String {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    }
+
+    /// How far `at` is from `now`: "in 15 minutes", "in 2 hours", "in 3
+    /// days", "5 minutes ago", "now".
+    pub fn relative(at: i64, now: i64) -> String {
+        let d = at - now;
+        let a = d.abs();
+        if a < 60 {
+            return "now".into();
+        }
+        let span = if a < 3600 {
+            count(a / 60, "minute", "minutes")
+        } else if a < 2 * 86_400 {
+            count((a + 1800) / 3600, "hour", "hours")
+        } else {
+            count((a + 43_200) / 86_400, "day", "days")
+        };
+        if d > 0 {
+            format!("in {span}")
+        } else {
+            format!("{span} ago")
+        }
+    }
+
+    /// A size in bytes: "312 bytes", "182 KB", "1.4 MB".
+    pub fn bytes(n: i64) -> String {
+        let n = n.max(0);
+        if n < 1000 {
+            return count(n, "byte", "bytes");
+        }
+        let (v, unit) = if n < 1_000_000 {
+            (n as f64 / 1e3, "KB")
+        } else if n < 1_000_000_000 {
+            (n as f64 / 1e6, "MB")
+        } else {
+            (n as f64 / 1e9, "GB")
+        };
+        if v < 10.0 {
+            format!("{:.1} {unit}", (v * 10.0).round() / 10.0)
+        } else {
+            format!("{} {unit}", v.round() as i64)
+        }
+    }
+}
+
 impl Time {
     pub fn new(at: i64, style: TimeStyle) -> Self {
         Time { at, style }
     }
 
-    pub(crate) fn html(&self) -> String {
+    /// The time in words, against `c`; with no clock, in UTC, whole.
+    pub fn words(&self, c: Option<&Clock>) -> String {
+        let utc;
+        let c = match c {
+            Some(c) => c,
+            None => {
+                // No clock: the instant itself, in UTC, in full.
+                utc = Clock::new(self.at, None, sesh_core::Dates::Dmy);
+                let Some(t) = utc.local(self.at) else {
+                    return String::new();
+                };
+                let date = human::full_date(t.date(), utc.dates);
+                return match self.style {
+                    TimeStyle::Date => date,
+                    TimeStyle::Day => format!("{} {}", human::weekday(t.date()), date),
+                    TimeStyle::Clock => human::time_of_day(self.at, &utc),
+                    TimeStyle::DateTime | TimeStyle::Relative => {
+                        format!("{date} at {}", human::time_of_day(self.at, &utc))
+                    }
+                };
+            }
+        };
+        let Some(t) = c.local(self.at) else {
+            return String::new();
+        };
+        match self.style {
+            TimeStyle::Date => human::date(t.date(), c.today(), c.dates),
+            TimeStyle::Day => human::heading(t.date(), c.today(), c.dates),
+            TimeStyle::Clock => human::time_of_day(self.at, c),
+            TimeStyle::DateTime => human::moment(self.at, c),
+            TimeStyle::Relative => human::relative(self.at, c.now),
+        }
+    }
+
+    /// As HTML: a `<time>` with its instant. Only where the person's
+    /// zone is unknown does it carry `data-at`, for the card's script to
+    /// put it in the browser's own zone.
+    pub(crate) fn html_at(&self, c: Option<&Clock>) -> String {
         let Ok(t) = jiff::Timestamp::from_second(self.at) else {
             return String::new();
         };
         let iso = t.to_string();
-        let z = t.to_zoned_datetime(jiff::tz::TimeZone::UTC);
-        let shown = match self.style {
-            TimeStyle::Date => z.strftime("%-d %B %Y").to_string(),
-            TimeStyle::Day => z.strftime("%A %-d %B").to_string(),
-            TimeStyle::Clock => z.strftime("%H:%M UTC").to_string(),
-            TimeStyle::DateTime | TimeStyle::Relative => {
-                z.strftime("%-d %B %Y, %H:%M UTC").to_string()
-            }
-        };
-        format!(
-            "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
-            self.style.as_str()
-        )
+        let shown = escape(&self.words(c), FieldKind::Other);
+        if c.is_some_and(|c| c.zone.is_some()) {
+            format!("<time datetime={iso}>{shown}</time>")
+        } else {
+            format!(
+                "<time datetime={iso} data-at={iso} data-style={}>{shown}</time>",
+                self.style.as_str()
+            )
+        }
     }
 }
 
@@ -198,6 +471,13 @@ pub enum Slot {
     Time(Time),
     Host(Host),
     Words(Words),
+    /// A time of day: "07:30" (or "7:30 am", by the person's style).
+    Clock(u8, u8),
+    /// A calendar day, read against the card's clock: "tomorrow",
+    /// "31 December 2026".
+    Date(jiff::civil::Date),
+    /// A size in bytes: "182 KB".
+    Bytes(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +527,9 @@ impl Words {
                                 .unwrap_or_default(),
                             Slot::Host(h) => h.as_str().to_string(),
                             Slot::Words(w) => w.text(),
+                            Slot::Clock(h, m) => human::clock(*h, *m, sesh_core::Dates::Dmy),
+                            Slot::Date(d) => d.to_string(),
+                            Slot::Bytes(n) => human::bytes(*n),
                         });
                     }
                     out.push_str(part);
@@ -257,6 +540,11 @@ impl Words {
     }
 
     pub(crate) fn html(&self) -> String {
+        self.html_at(None)
+    }
+
+    /// The words as HTML, their times and days read against `c`.
+    pub(crate) fn html_at(&self, c: Option<&Clock>) -> String {
         match &self.0 {
             Said::Fixed(s) => escape(s, FieldKind::Other),
             Said::Filled(t, slots) => {
@@ -266,11 +554,21 @@ impl Words {
                     if i > 0
                         && let Some(s) = slots.next()
                     {
+                        let dates = c.map(|c| c.dates).unwrap_or_default();
                         out.push_str(&match s {
                             Slot::Num(n) => n.to_string(),
-                            Slot::Time(t) => t.html(),
+                            Slot::Time(t) => t.html_at(c),
                             Slot::Host(h) => escape(h.as_str(), FieldKind::Other),
-                            Slot::Words(w) => w.html(),
+                            Slot::Words(w) => w.html_at(c),
+                            Slot::Clock(h, m) => human::clock(*h, *m, dates),
+                            Slot::Date(d) => escape(
+                                &match c {
+                                    Some(c) => human::date(*d, c.today(), dates),
+                                    None => human::full_date(*d, dates),
+                                },
+                                FieldKind::Other,
+                            ),
+                            Slot::Bytes(n) => human::bytes(*n),
                         });
                     }
                     out.push_str(&escape(part, FieldKind::Other));
@@ -301,6 +599,9 @@ impl Words {
                             ),
                             Slot::Host(h) => escape_value(h.as_str()),
                             Slot::Words(w) => w.attr(),
+                            Slot::Clock(h, m) => human::clock(*h, *m, sesh_core::Dates::Dmy),
+                            Slot::Date(d) => human::full_date(*d, sesh_core::Dates::Dmy),
+                            Slot::Bytes(n) => human::bytes(*n),
                         });
                     }
                     out.push_str(&escape_value(part));
@@ -407,13 +708,22 @@ impl Line {
     }
 
     pub(crate) fn html(&self) -> String {
+        self.html_at(None)
+    }
+
+    pub(crate) fn html_at(&self, c: Option<&Clock>) -> String {
         self.0
             .iter()
             .map(|p| match p {
-                Piece::Words(w) => w.html(),
+                Piece::Words(w) => w.html_at(c),
                 Piece::Outside(o) => o.html(),
             })
             .collect()
+    }
+
+    /// Whether the line holds nothing.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -597,5 +907,145 @@ data-style=date>15 January 2026</time>"
                 .html(),
             "A <bdi dir=auto>b</bdi>."
         );
+    }
+
+    /// Thursday 15 January 2026, 10:00 in Oslo (09:00 UTC).
+    const NOW: i64 = 1_768_467_600;
+
+    fn oslo(dates: sesh_core::Dates) -> Clock {
+        Clock::new(NOW, jiff::tz::TimeZone::get("Europe/Oslo").ok(), dates)
+    }
+
+    fn at(s: &str) -> i64 {
+        s.parse::<jiff::Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn a_moment_is_said_as_a_person_says_it_in_their_own_zone() {
+        use sesh_core::Dates::*;
+        let c = oslo(Dmy);
+        let m = |s: &str| human::moment(at(s), &c);
+        assert_eq!(m("2026-01-15T09:00:00Z"), "today at 10:00");
+        assert_eq!(m("2026-01-16T06:30:00Z"), "tomorrow at 07:30");
+        assert_eq!(m("2026-01-14T13:13:00Z"), "yesterday at 14:13");
+        assert_eq!(m("2026-01-17T06:30:00Z"), "Saturday at 07:30");
+        assert_eq!(m("2026-01-21T06:30:00Z"), "Wednesday at 07:30");
+        assert_eq!(m("2026-01-22T06:30:00Z"), "22 January at 07:30");
+        assert_eq!(m("2026-01-10T06:30:00Z"), "10 January at 07:30");
+        assert_eq!(m("2027-02-01T11:00:00Z"), "1 February 2027 at 12:00");
+        // Midnight in Oslo is still yesterday in UTC: the person's day.
+        assert_eq!(m("2026-01-15T23:30:00Z"), "tomorrow at 00:30");
+        // Their own order and clock.
+        let us = oslo(Mdy);
+        assert_eq!(
+            human::moment(at("2026-01-22T13:05:00Z"), &us),
+            "January 22 at 2:05 pm"
+        );
+        assert_eq!(
+            human::moment(at("2026-01-15T23:00:00Z"), &us),
+            "tomorrow at 12:00 am"
+        );
+        let iso = oslo(Ymd);
+        assert_eq!(
+            human::moment(at("2026-03-01T08:00:00Z"), &iso),
+            "2026-03-01 at 09:00"
+        );
+        // An unknown zone says it is UTC.
+        let utc = Clock::new(NOW, None, Dmy);
+        assert_eq!(
+            human::moment(at("2026-01-15T09:00:00Z"), &utc),
+            "today at 09:00 UTC"
+        );
+    }
+
+    #[test]
+    fn days_dates_clocks_spans_and_sizes_read_as_words() {
+        use jiff::civil::date;
+        use sesh_core::Dates::*;
+        let today = date(2026, 1, 15);
+        assert_eq!(
+            human::date(date(2026, 12, 31), today, Dmy),
+            "31 December 2026"
+        );
+        assert_eq!(
+            human::date(date(2026, 12, 31), today, Mdy),
+            "December 31, 2026"
+        );
+        assert_eq!(human::date(date(2026, 12, 31), today, Ymd), "2026-12-31");
+        assert_eq!(human::date(date(2026, 1, 16), today, Dmy), "tomorrow");
+        assert_eq!(human::date(today, today, Dmy), "today");
+        assert_eq!(human::heading(today, today, Dmy), "Today");
+        assert_eq!(
+            human::heading(date(2026, 1, 23), today, Dmy),
+            "Friday 23 January"
+        );
+        assert_eq!(human::clock(7, 30, Dmy), "07:30");
+        assert_eq!(human::clock(7, 30, Mdy), "7:30 am");
+        assert_eq!(human::clock(12, 0, Mdy), "12:00 pm");
+        assert_eq!(human::clock(99, 99, Dmy), "23:59");
+        for (d, said) in [
+            (0, "now"),
+            (30, "now"),
+            (60, "in 1 minute"),
+            (15 * 60, "in 15 minutes"),
+            (3600, "in 1 hour"),
+            (5400, "in 2 hours"),
+            (3 * 86_400, "in 3 days"),
+            (-5 * 60, "5 minutes ago"),
+        ] {
+            assert_eq!(human::relative(NOW + d, NOW), said, "{d}");
+        }
+        for (n, said) in [
+            (1, "1 byte"),
+            (312, "312 bytes"),
+            (182_400, "182 KB"),
+            (1_400_000, "1.4 MB"),
+            (2_000_000_000, "2.0 GB"),
+        ] {
+            assert_eq!(human::bytes(n), said);
+        }
+    }
+
+    #[test]
+    fn a_time_on_a_card_is_drawn_in_words_against_its_clock() {
+        let c = oslo(sesh_core::Dates::Dmy);
+        let t = |s: &str, style| Time::new(at(s), style).html_at(Some(&c));
+        assert_eq!(
+            t("2026-01-15T10:00:00Z", TimeStyle::Relative),
+            "<time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"
+        );
+        assert_eq!(
+            t("2026-01-16T06:30:00Z", TimeStyle::DateTime),
+            "<time datetime=2026-01-16T06:30:00Z>tomorrow at 07:30</time>"
+        );
+        assert_eq!(
+            t("2026-01-16T06:30:00Z", TimeStyle::Clock),
+            "<time datetime=2026-01-16T06:30:00Z>07:30</time>"
+        );
+        // An unknown zone: in UTC, and the script may put it in the
+        // browser's own.
+        let utc = Clock::new(NOW, None, sesh_core::Dates::Dmy);
+        assert_eq!(
+            Time::new(NOW, TimeStyle::DateTime).html_at(Some(&utc)),
+            "<time datetime=2026-01-15T09:00:00Z data-at=2026-01-15T09:00:00Z \
+data-style=datetime>today at 09:00 UTC</time>"
+        );
+        // Slots: a day, a time of day and a size.
+        let w = Words::fill(
+            "{} at {}, until {} ({})",
+            vec![
+                Slot::Words(Words::new("Fridays")),
+                Slot::Clock(7, 30),
+                Slot::Date(jiff::civil::date(2026, 12, 31)),
+                Slot::Bytes(182_400),
+            ],
+        );
+        assert_eq!(
+            w.html_at(Some(&c)),
+            "Fridays at 07:30, until 31 December 2026 (182 KB)"
+        );
+        // Never a raw weekday, ISO date or "UTC" with a known zone.
+        let html = w.html_at(Some(&c));
+        assert!(!html.contains("fri") && !html.contains("2026-12") && !html.contains("UTC"));
     }
 }

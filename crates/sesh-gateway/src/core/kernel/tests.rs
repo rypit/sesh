@@ -1797,12 +1797,13 @@ mod reading {
                 ask: Ask::Reading(
                     Prompt {
                         question: Words::new("Act?"),
+                        note: None,
                         yes: Words::new("Act"),
                         no: Words::new("Don't"),
                         fields: &[KeyField {
                             arg: "how",
                             label: Words::new("How"),
-                            kind: sesh_core::FieldKind::Other,
+                            kind: crate::core::declare::Shows::Line,
                         }],
                         choices: &[],
                         about: None,

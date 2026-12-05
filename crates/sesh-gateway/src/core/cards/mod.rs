@@ -426,7 +426,7 @@ impl Kernel {
             _ => self.feature_card(o).await,
         };
         let card = match card {
-            Ok(c) => c,
+            Ok(c) => c.at(self.clock_of(&o.owner)),
             Err(why) => {
                 e.outcome = Logged::Failed;
                 e.reason = Some("card not drawn".into());
@@ -441,6 +441,23 @@ impl Kernel {
             });
         }
         Ok(card)
+    }
+
+    /// What a card's times are read against for `owner`: now, the
+    /// household's time zone (none if it isn't set or isn't one) and how
+    /// the person writes dates.
+    pub(in crate::core) fn clock_of(&self, owner: &Owner) -> model::words::Clock {
+        model::words::Clock::new(
+            self.now(),
+            self.settings
+                .zone
+                .as_deref()
+                .and_then(|z| jiff::tz::TimeZone::get(z).ok()),
+            self.directory
+                .user(owner.as_str())
+                .and_then(|u| u.dates)
+                .unwrap_or_default(),
+        )
     }
 
     async fn feature_card(&self, o: &Opened) -> Result<Card, Refused> {
@@ -614,9 +631,23 @@ impl Kernel {
 // ---------------------------------------------------------------------------
 // The gallery: every card in every state its screenshots show
 
+/// The screenshots' "now": Thursday 15 January 2026, 09:00 UTC.
+pub const GALLERY_NOW: i64 = 1_768_467_600;
+
 /// When every sample ask's card expires: an hour after the screenshots'
-/// "now" (`2026-01-15T09:00:00Z`).
-const SAMPLE_EXPIRES: i64 = 1_768_471_200;
+/// "now".
+const SAMPLE_EXPIRES: i64 = GALLERY_NOW + 3600;
+
+/// The clock every page of the gallery is drawn against: its "now", in a
+/// household in Oslo that writes dates day first. Fixed, so the pages are
+/// the same every time.
+pub fn gallery_clock() -> model::words::Clock {
+    model::words::Clock::new(
+        GALLERY_NOW,
+        jiff::tz::TimeZone::get("Europe/Oslo").ok(),
+        sesh_core::Dates::Dmy,
+    )
+}
 
 impl Texts<'_> {
     /// A sample's arguments with every string in them outside text: as
@@ -687,6 +718,17 @@ pub(crate) fn sample_ask(
         state,
         here: s.here,
         about: Some(about),
+        files: s
+            .files
+            .iter()
+            .map(|f| {
+                Some(ask::AskFile {
+                    name: t.t(f.name),
+                    mime: f.mime.to_string(),
+                    size: f.size,
+                })
+            })
+            .collect(),
     }))
 }
 
@@ -710,7 +752,7 @@ impl Shot {
     fn new(stem: String, card: Card) -> Self {
         Shot {
             stem,
-            card,
+            card: card.at(gallery_clock()),
             streamed: None,
         }
     }
@@ -722,7 +764,11 @@ impl Shot {
         match &self.streamed {
             Some(s) => html.replacen(
                 "<p id=result role=status></p>",
-                &format!("<p id=result role=status>{}</p>", s.status.html()),
+                &format!(
+                    "<p id=result role=status data-state={}>{}</p>",
+                    s.state,
+                    s.status.html()
+                ),
                 1,
             ),
             None => html,
@@ -765,7 +811,7 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
             for (state, card, streamed) in super::sessions::fixtures(session, t) {
                 out.push(Shot {
                     stem: stem(f.id, LIVE, state),
-                    card,
+                    card: card.at(gallery_clock()),
                     streamed: Some(streamed),
                 });
             }

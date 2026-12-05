@@ -16,8 +16,7 @@ pub mod words;
 
 use axum::response::{Html, IntoResponse, Response};
 use icon::Icon;
-use sesh_core::FieldKind;
-use words::{Line, Outside, Time, Words};
+use words::{Clock, Host, Line, Outside, Time, Words};
 
 /// The shared style of a card (specs/035 research.md R6, R8): Open
 /// WebUI's theme variables with its own fallbacks and two-colour mixes,
@@ -68,8 +67,14 @@ pub struct Card {
     /// The icon before the label: the card's declared icon, or an ask's
     /// feature's; never from outside text.
     pub icon: Icon,
-    /// The small grey label above the title: "Memory", "Login".
+    /// The quiet kind line above the title: "Memory", "Login".
     pub label: Words,
+    /// Who it is from, after the label on the kind line: "Robin asks".
+    pub by: Option<Line>,
+    /// What its times are read against: the core sets it on every card
+    /// it draws (the person's zone and date style), the gallery a fixed
+    /// one. None: times in UTC, whole.
+    pub clock: Option<Clock>,
     pub blocks: Vec<Block>,
     /// Reload the card every so many seconds while it is open.
     pub poll: Option<u16>,
@@ -84,10 +89,24 @@ impl Card {
         Card {
             icon: icon.into(),
             label: label.into(),
+            by: None,
+            clock: None,
             blocks: Vec::new(),
             poll: None,
             touch: false,
         }
+    }
+
+    /// Who it is from, on the kind line.
+    pub fn by(mut self, who: Line) -> Self {
+        self.by = Some(who);
+        self
+    }
+
+    /// Its times read against `c`.
+    pub fn at(mut self, c: Clock) -> Self {
+        self.clock = Some(c);
+        self
     }
 
     pub fn touch(mut self) -> Self {
@@ -113,7 +132,7 @@ impl Card {
                 match b {
                     Block::List { rows, .. } => {
                         for r in rows {
-                            out.extend(r.actions.iter());
+                            out.extend(r.actions.iter().chain(&r.more));
                         }
                     }
                     Block::Details { blocks, .. } => walk(blocks, out),
@@ -133,15 +152,28 @@ impl Card {
 }
 
 /// What a card is made of. Closed: a new kind of thing on a card is a
-/// new block here, drawn and tested in `render`.
+/// new block (or a new kind of [`Value`]) here, drawn and tested in
+/// `render`. A card reads in one order: its kind line, one heading, its
+/// content, then its actions.
 pub enum Block {
+    /// The card's one heading: its question or its title.
     Heading(Line),
+    /// A section's heading within the card.
     Subheading(Words),
+    /// The gateway's quiet words: a hint, a line under a thing.
     Note(Line),
+    /// Where a thing stands, with its icon: "You approved this."
+    State {
+        icon: Icon,
+        said: Line,
+    },
     Warn(Words),
     /// Outside text, whole and pre-wrapped (a memory, a request).
     Quote(Outside),
-    Fields(Vec<(Words, Value)>),
+    /// Facts, each under its label (or none, a thing that says what it
+    /// is), each drawn as what it is: text, a quote, a file, a site, a
+    /// schedule, a time. Never as a form.
+    Fields(Vec<Fact>),
     List {
         rows: Vec<Row>,
         /// How many more there are than the card shows.
@@ -165,6 +197,8 @@ pub enum Block {
         blocks: Vec<Block>,
         edit: Vec<Block>,
     },
+    /// Actions. With a `Style::Main` among them, the card's decision:
+    /// set apart from the content, full width on a phone.
     Buttons {
         actions: Vec<Action>,
         expires: Option<Time>,
@@ -172,32 +206,182 @@ pub enum Block {
     /// The gateway's own text in a box: the operator's command.
     Code(Words),
     Time(Time),
-    /// A day's heading, in the person's locale.
+    /// A day's heading, in the person's words ("Today").
     Day(Time),
-    /// The live view's image stream (the live view only).
+    /// The live view's image stream (the live view only); the card's
+    /// status line follows it.
     Live,
-    /// An approval's stored call (specs/012 research.md R4, specs/032):
-    /// each label as the gateway stored it when the request was made (an
-    /// extra argument's name is the agent's, so it is marked as one),
-    /// each value whole. `full` is the details' list, every value in its
-    /// box; otherwise the summary, a long text quoted.
-    Call {
-        rows: Vec<CallRow>,
-        full: bool,
-    },
+    /// "Exactly what will be done": every argument of an approval's
+    /// stored call, as it will run (specs/012 research.md R4, specs/032):
+    /// each under the gateway's label or, for one the action doesn't
+    /// declare, its raw name (the agent's: outside text, marked as code),
+    /// each value whole.
+    Call(Vec<CallRow>),
     /// Choices whose options name things from outside (an approval's
     /// choices and its standing rule's scope): each control's name and
     /// values are the gateway's, never the text beside them.
     Pick(Vec<Pick>),
 }
 
+/// One fact on a card: its label, if it needs one, and its value.
+pub struct Fact {
+    pub label: Option<Words>,
+    pub value: Value,
+}
+
+impl Fact {
+    pub fn new(label: impl Into<Words>, value: Value) -> Self {
+        Fact {
+            label: Some(label.into()),
+            value,
+        }
+    }
+
+    /// A thing that says what it is (a file, a schedule): no label.
+    pub fn bare(value: Value) -> Self {
+        Fact { label: None, value }
+    }
+}
+
+/// What a fact is, so it is drawn as that.
+pub enum Value {
+    /// Outside text, plain.
+    Outside(Outside),
+    /// Outside text, one a line (a list of addresses).
+    Lines(Vec<Outside>),
+    /// Outside text quoted whole: the request an agent will be given.
+    Quote(Outside),
+    Words(Words),
+    Line(Line),
+    /// An instant, in words: "tomorrow at 07:30".
+    Time(Time),
+    File(FileView),
+    Site(SiteView),
+    Schedule(ScheduleView),
+}
+
+/// A file, drawn as one: its type's icon, its name, its type and size.
+pub struct FileView {
+    /// Its name: the person's or an agent's, outside text; none when the
+    /// reference no longer names a file.
+    pub name: Option<Outside>,
+    pub kind: FileType,
+    pub size: Option<i64>,
+}
+
+/// What kind of file, by its type (or its name's ending): the icon and
+/// the word a card shows. Never from anything but those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileType {
+    Pdf,
+    Image,
+    Sheet,
+    Document,
+    Text,
+    Archive,
+    Other,
+}
+
+impl FileType {
+    /// From a media type, else from the name's ending.
+    pub fn of(mime: &str, name: &str) -> FileType {
+        let m = mime.to_ascii_lowercase();
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let by_mime = match m.as_str() {
+            "application/pdf" => Some(FileType::Pdf),
+            "text/csv" => Some(FileType::Sheet),
+            "application/zip" | "application/gzip" | "application/x-tar" => Some(FileType::Archive),
+            "application/msword" | "application/rtf" => Some(FileType::Document),
+            _ if m.starts_with("image/") => Some(FileType::Image),
+            _ if m.contains("spreadsheet") || m.contains("ms-excel") => Some(FileType::Sheet),
+            _ if m.contains("wordprocessing") || m.contains("opendocument.text") => {
+                Some(FileType::Document)
+            }
+            _ if m.starts_with("text/") => Some(FileType::Text),
+            _ => None,
+        };
+        by_mime.unwrap_or(match ext.as_str() {
+            "pdf" => FileType::Pdf,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" => FileType::Image,
+            "xlsx" | "xls" | "ods" | "csv" => FileType::Sheet,
+            "docx" | "doc" | "odt" | "rtf" => FileType::Document,
+            "txt" | "md" => FileType::Text,
+            "zip" | "gz" | "tar" => FileType::Archive,
+            _ => FileType::Other,
+        })
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            FileType::Pdf => Icon::PictureAsPdf,
+            FileType::Image => Icon::Image,
+            FileType::Sheet => Icon::Table,
+            FileType::Document | FileType::Text => Icon::Description,
+            FileType::Archive => Icon::FolderZip,
+            FileType::Other => Icon::Draft,
+        }
+    }
+
+    pub fn words(self) -> Words {
+        Words::new(match self {
+            FileType::Pdf => "PDF",
+            FileType::Image => "Image",
+            FileType::Sheet => "Spreadsheet",
+            FileType::Document => "Document",
+            FileType::Text => "Text",
+            FileType::Archive => "Archive",
+            FileType::Other => "File",
+        })
+    }
+}
+
+/// A website: its host first, as the gateway validated it, and the whole
+/// address under it when that says more.
+pub struct SiteView {
+    pub host: Option<Host>,
+    /// The address as it was given: outside text, every non-ASCII
+    /// character flagged.
+    pub address: Outside,
+}
+
+impl SiteView {
+    /// The site of `text`, a web address or a bare host name. Its host is
+    /// the gateway's only if it parses and validates; the address is
+    /// kept whole.
+    pub fn of(text: &str) -> SiteView {
+        let host = url::Url::parse(text)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .or_else(|| Some(text.to_string()))
+            .and_then(|h| Host::new(&h));
+        SiteView {
+            host,
+            address: Outside::whole(text, sesh_core::FieldKind::Address),
+        }
+    }
+}
+
+/// A schedule, as one thing: its name and when it runs.
+pub struct ScheduleView {
+    pub name: Option<Outside>,
+    pub when: Line,
+}
+
 pub struct CallRow {
-    pub label: Outside,
-    /// An argument the action declares no label for.
-    pub extra: bool,
-    pub kind: FieldKind,
+    pub label: CallLabel,
     /// One a line: a list's items, or the one value.
     pub value: Vec<Outside>,
+}
+
+/// An argument's label under "Exactly what will be done".
+pub enum CallLabel {
+    /// The action declares it: the gateway's label.
+    Ours(Words),
+    /// It doesn't: the name the agent gave it, outside text.
+    Theirs(Outside),
 }
 
 pub struct Pick {
@@ -215,16 +399,13 @@ pub enum PickInput {
     One(Vec<(&'static str, Line, bool)>),
 }
 
-pub enum Value {
-    Outside(Outside),
-    Words(Words),
-    Time(Time),
-}
-
 pub struct Row {
     pub title: Line,
     pub sub: Option<Line>,
     pub actions: Vec<Action>,
+    /// The row's less-used actions, behind its own "More" disclosure
+    /// (drawn as `Block::Details` is): a row keeps two or so in sight.
+    pub more: Vec<Action>,
     /// What the row's buttons send back as `id`.
     pub id: Option<RowId>,
 }
@@ -596,13 +777,28 @@ mod tests {
         for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
             assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
         }
-        assert!(STYLE.len() < 7 * 1024 + 512, "{} bytes", STYLE.len());
+        assert!(STYLE.len() < 10 * 1024 + 512, "{} bytes", STYLE.len());
         assert!(STYLE.contains("color-scheme:light dark"));
         assert!(STYLE.contains("html,body{background:var(--bg)"));
         assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
-        assert!(STYLE.contains("button{display:inline-flex") && STYLE.contains("min-height:28px"));
-        assert!(STYLE.contains("button.sm{min-height:24px"));
+        // Targets a finger can hit: a decision's buttons 40 pixels, a
+        // row's 34, and 36 on a card made for touch (specs/031 SC-005).
+        assert!(STYLE.contains("button{display:inline-flex") && STYLE.contains("min-height:40px"));
+        assert!(STYLE.contains("button.sm{min-height:34px"));
         assert!(STYLE.contains("#card.touch button{min-height:36px}"));
+        // A decision is set apart, and full width, stacked, on a phone.
+        assert!(STYLE.contains(".row.decide{margin:24px 0 0}"));
+        assert!(STYLE.contains(
+            "@media (max-width:519px){.row.decide{flex-direction:column;align-items:stretch}.row.decide>*{width:100%}}"
+        ));
+        // A fact is not drawn as a form: no box around a plain value.
+        for no in [
+            ".value",
+            "dl.fields dd{background",
+            ".quote{white-space:pre-wrap;background",
+        ] {
+            assert!(!STYLE.contains(no), "{no}");
+        }
         assert!(STYLE.contains("#card{box-sizing:border-box;max-width:100%"));
         assert!(STYLE.contains("overflow-wrap:anywhere"));
         for c in [
@@ -610,8 +806,14 @@ mod tests {
             ".note",
             ".warn",
             ".quote",
-            ".value",
             "dl.fields",
+            "dl.call",
+            ".thing",
+            ".tile",
+            ".state",
+            ".by",
+            ".opt",
+            "summary .ico",
             ".item",
             ".main",
             ".acts",
@@ -701,6 +903,7 @@ mod tests {
                             title: Line::from("r"),
                             sub: None,
                             actions: vec![b("b")],
+                            more: vec![],
                             id: None,
                         }],
                         more: 0,

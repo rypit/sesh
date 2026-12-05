@@ -45,23 +45,36 @@ async function post(path, body) {
   }
 }
 
-// A time in the person's own language and calendar.
-const styles = {
-  date: {day: "numeric", month: "long", year: "numeric"},
-  datetime: {dateStyle: "medium", timeStyle: "short"},
-  day: {weekday: "long", day: "numeric", month: "long"},
-  time: {timeStyle: "short"},
-};
+// A time the gateway drew in UTC because it doesn't know the person's
+// zone (`data-at`): said again in the browser's own zone, in words, as
+// the gateway says one it knows ("today at 10:00", "in 15 minutes").
+// Every other time is already in the person's own.
 function times(card) {
   const rel = new Intl.RelativeTimeFormat(undefined, {numeric: "auto"});
+  const midnight = (x) => { const y = new Date(x); y.setHours(0, 0, 0, 0); return y; };
   for (const t of card.querySelectorAll("time[data-at]")) {
     const d = new Date(t.dataset.at);
     if (isNaN(d)) continue;
-    if (t.dataset.style === "relative") {
+    const n = Math.round((midnight(d) - midnight(Date.now())) / 86400000);
+    const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+    const clock = d.toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+    const full = d.toLocaleDateString(undefined, {day: "numeric", month: "long", year: "numeric"});
+    const day = Math.abs(n) <= 1 ? rel.format(n, "day")
+      : n > 1 && n < 7 ? d.toLocaleDateString(undefined, {weekday: "long"})
+      : d.toLocaleDateString(undefined, {day: "numeric", month: "long", year});
+    const style = t.dataset.style;
+    if (style === "relative") {
       const m = Math.round((d - Date.now()) / 60000), a = Math.abs(m);
       t.textContent = a < 60 ? rel.format(m, "minute") : a < 2880 ? rel.format(Math.round(m / 60), "hour") : rel.format(Math.round(m / 1440), "day");
+    } else if (style === "date") {
+      t.textContent = Math.abs(n) <= 1 ? day : full;
+    } else if (style === "time") {
+      t.textContent = clock;
+    } else if (style === "day") {
+      t.textContent = Math.abs(n) <= 1 ? day.charAt(0).toUpperCase() + day.slice(1)
+        : d.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", year});
     } else {
-      t.textContent = d.toLocaleString(undefined, styles[t.dataset.style] || styles.datetime);
+      t.textContent = day + " at " + clock;
     }
   }
 }

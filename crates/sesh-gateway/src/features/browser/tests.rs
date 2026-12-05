@@ -8,6 +8,7 @@ use super::*;
 use crate::core::cards::model::words::Host;
 use crate::core::credentials::{Login, store_key};
 use crate::core::cx::{Effect, Outcome, Owner, RunId};
+use crate::core::declare::Shows;
 use crate::core::declare::{Ids, Seed};
 use crate::core::effects::DeliveryKind;
 use crate::core::kernel::{Answer, Refused};
@@ -552,12 +553,24 @@ fn the_declaration_is_what_it_should_be() {
         assert!(matches!(change(id).ask, Ask::Never), "{id}");
     }
     for (id, fields) in [
-        ("submit", vec!["site", "label"]),
-        ("upload", vec!["filename", "site", "label"]),
+        ("submit", vec!["site", "label", "n"]),
+        ("upload", vec!["ref", "site", "label", "filename", "n"]),
         ("login", vec!["site"]),
     ] {
         let p = change(id).ask.prompt().unwrap();
         assert_eq!(p.fields.iter().map(|f| f.arg).collect::<Vec<_>>(), fields);
+        // Every argument is declared, so none raises "more than the
+        // summary shows"; a site is drawn as one, a reference as its file,
+        // and an element's number is only under "Exactly what will be done".
+        for f in p.fields {
+            let want = match f.arg {
+                "site" => Shows::Site,
+                "ref" => Shows::File,
+                "n" | "filename" => Shows::Internal,
+                _ => Shows::Line,
+            };
+            assert_eq!(f.kind, want, "{id}.{}", f.arg);
+        }
     }
     for id in ["forget", "replace", "add_login"] {
         let a = BROWSER.actions.iter().find(|a| a.id == id).unwrap();
@@ -1117,6 +1130,20 @@ async fn a_download_is_a_reference_only_its_agent_resolves() {
     let o = call(&w, "upload", up.clone()).await.unwrap();
     assert_eq!(o.result["asked"], true);
     assert!(chrome.st().uploads.is_empty(), "nothing before the yes");
+    // Its card shows the file itself, read by the core from the
+    // reference: its name, type and size; the reference and the element's
+    // number only under "Exactly what will be done".
+    let ask = o.result["ask"].as_str().unwrap().to_string();
+    let card = w.card("ana", "core", "ask", Some(&ask), None).await;
+    let html = w.draw(&card).await.unwrap();
+    let main = &html[..html.find("Exactly what").unwrap()];
+    assert!(
+        main.contains("<b><bdi dir=auto>bill.pdf</bdi></b><small>PDF · "),
+        "{main}"
+    );
+    assert!(main.contains("ico-picture_as_pdf"), "{main}");
+    assert!(!main.contains(&r) && html.contains(&r), "{html}");
+    assert!(!html.contains("holds more than the summary"), "{html}");
     assert!(matches!(
         approve(&w).await,
         crate::core::kernel::Answered::Ran("done")

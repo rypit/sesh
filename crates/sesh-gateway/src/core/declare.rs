@@ -299,7 +299,11 @@ impl Ask {
 
 /// An approval's words (`approvals::render::WORDS` today).
 pub struct Prompt {
+    /// The question, short: the card's heading.
     pub question: Words,
+    /// What the person should know before answering, in the feature's
+    /// fixed words: a quiet line under the question.
+    pub note: Option<Words>,
     pub yes: Words,
     pub no: Words,
     /// Shown first, under the core's labels.
@@ -338,13 +342,24 @@ pub struct Sample {
     /// The ask was made in a stored chat (a `PostIn` choice then offers
     /// "This chat"): only where the prompt has that choice.
     pub here: bool,
+    /// The files its `Shows::File` fields name, in order, as the core
+    /// would resolve them: one for each such field the call fills.
+    pub files: &'static [SampleFile],
+}
+
+/// A file a sample's reference names: invented, as the core would read
+/// it from the reference.
+pub struct SampleFile {
+    pub name: &'static str,
+    pub mime: &'static str,
+    pub size: i64,
 }
 
 /// One row a sample's ask is about, as [`Described`] has it.
 pub struct SampleAbout {
     pub label: Words,
     pub value: &'static str,
-    pub kind: FieldKind,
+    pub kind: Shows,
 }
 
 /// What an ask is about, read in a transaction of the owner's that is
@@ -360,7 +375,7 @@ pub type About =
 pub struct Described {
     pub label: Words,
     pub value: String,
-    pub kind: FieldKind,
+    pub kind: Shows,
 }
 
 /// The most rows [`About`] adds to an ask's card.
@@ -393,7 +408,62 @@ pub enum ChoiceKind {
 pub struct KeyField {
     pub arg: &'static str,
     pub label: Words,
-    pub kind: FieldKind,
+    /// What it is, so the card draws it as that: code, never an agent's.
+    pub kind: Shows,
+}
+
+/// What an approval's field is (`KeyField::kind`, `Described::kind`), so
+/// its card draws it as what it is rather than as a form. The core draws
+/// each; a feature names no style. Every argument is also listed, raw,
+/// under "Exactly what will be done".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    /// One line of text, under its label.
+    Line,
+    /// Free text, quoted whole: the request an agent will be given.
+    Quote,
+    /// An address: every non-ASCII character flagged.
+    Address,
+    /// A web address or a host name: the site, its host first.
+    Site,
+    /// A file reference: the core resolves it and draws the file (its
+    /// name, type and size), never the reference.
+    File,
+    /// The name of the schedule the call makes or is about: with the
+    /// `Every`, `At`, `Days`, `Until` and `Runs` fields, one schedule.
+    Name,
+    /// How often it runs, in minutes (`every_minutes`).
+    Every,
+    /// A time of day, `HH:MM`, in the person's own time.
+    At,
+    /// Days of the week, `mon` to `sun`.
+    Days,
+    /// Its last day, `YYYY-MM-DD`.
+    Until,
+    /// When it runs, already in words (a stored schedule's).
+    Runs,
+    /// Only under "Exactly what will be done": an element's number, an
+    /// id, a file's name given again beside its reference.
+    Internal,
+}
+
+impl Shows {
+    /// How its text is escaped.
+    pub fn escape(self) -> FieldKind {
+        match self {
+            Shows::Quote => FieldKind::Text,
+            Shows::Address | Shows::Site => FieldKind::Address,
+            _ => FieldKind::Other,
+        }
+    }
+
+    /// Part of a schedule.
+    pub fn schedule(self) -> bool {
+        matches!(
+            self,
+            Shows::Name | Shows::Every | Shows::At | Shows::Days | Shows::Until | Shows::Runs
+        )
+    }
 }
 
 /// Where an action is offered. A card's button names an action itself.
@@ -808,12 +878,13 @@ mod tests {
                     scope: &[],
                     ask: Ask::Always(Prompt {
                         question: Words::new("Add this note?"),
+                        note: None,
                         yes: Words::new("Add"),
                         no: Words::new("Don't add"),
                         fields: &[KeyField {
                             arg: "text",
                             label: Words::new("Note"),
-                            kind: FieldKind::Text,
+                            kind: crate::core::declare::Shows::Quote,
                         }],
                         choices: &[],
                         about: None,
@@ -822,6 +893,7 @@ mod tests {
                             args: || json!({"text": "Buy stamps"}),
                             about: &[],
                             here: false,
+                            files: &[],
                         }],
                     }),
                     standing: true,

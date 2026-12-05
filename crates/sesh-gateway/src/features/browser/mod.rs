@@ -39,16 +39,16 @@ mod tests;
 pub mod totp;
 
 use crate::core::cx::{Cx, Refusal};
+use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Credential, CredentialKind, Does, Feature, FileSource,
-    Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Sample, Schema,
-    SchemaStep, Screen, Searches, Session, Setting, Surfaces, ToolIn, Whose, Words,
+    Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleFile,
+    Schema, SchemaStep, Screen, Searches, Session, Setting, Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::sessions::{Input, Watching};
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use sesh_core::FieldKind;
 
 /// The person's site logins: one a site, in the secret store.
 pub const LOGIN: &str = "LOGIN";
@@ -145,18 +145,24 @@ shows that button. Returns a snapshot.",
                 scope: SITE,
                 ask: Ask::Always(Prompt {
                     question: Words::new("Submit this form?"),
+                    note: None,
                     yes: Words::new("Submit"),
                     no: Words::new("Don't submit"),
                     fields: &[
                         KeyField {
                             arg: "site",
                             label: Words::new("Site"),
-                            kind: FieldKind::Address,
+                            kind: Shows::Site,
                         },
                         KeyField {
                             arg: "label",
                             label: Words::new("Button"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Line,
+                        },
+                        KeyField {
+                            arg: "n",
+                            label: Words::new("Its number on the page"),
+                            kind: Shows::Internal,
                         },
                     ],
                     choices: &[],
@@ -166,6 +172,7 @@ shows that button. Returns a snapshot.",
                         args: || json!({"n": 14, "site": "library.example", "label": "Renew loans"}),
                         about: &[],
                         here: false,
+                        files: &[],
                     }],
                 }),
                 standing: true,
@@ -211,12 +218,13 @@ only whether it worked.",
                         question: Words::new(
                             "Log in to this site with your stored login, for the first time?",
                         ),
+                        note: None,
                         yes: Words::new("Log in"),
                         no: Words::new("Don't log in"),
                         fields: &[KeyField {
                             arg: "site",
                             label: Words::new("Site"),
-                            kind: FieldKind::Address,
+                            kind: Shows::Site,
                         }],
                         choices: &[],
                         about: None,
@@ -225,6 +233,7 @@ only whether it worked.",
                             args: || json!({"site": "library.example"}),
                             about: &[],
                             here: false,
+                            files: &[],
                         }],
                     },
                     crate::asks!(actions::first_login),
@@ -272,23 +281,34 @@ them. Always asks your owner first. Returns a snapshot.",
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Upload this file to the site?"),
+                    note: None,
                     yes: Words::new("Upload"),
                     no: Words::new("Don't upload"),
                     fields: &[
                         KeyField {
-                            arg: "filename",
+                            arg: "ref",
                             label: Words::new("File"),
-                            kind: FieldKind::Other,
+                            kind: Shows::File,
                         },
                         KeyField {
                             arg: "site",
-                            label: Words::new("Site"),
-                            kind: FieldKind::Address,
+                            label: Words::new("To"),
+                            kind: Shows::Site,
                         },
                         KeyField {
                             arg: "label",
-                            label: Words::new("Field"),
-                            kind: FieldKind::Other,
+                            label: Words::new("Into the field"),
+                            kind: Shows::Line,
+                        },
+                        KeyField {
+                            arg: "filename",
+                            label: Words::new("File name"),
+                            kind: Shows::Internal,
+                        },
+                        KeyField {
+                            arg: "n",
+                            label: Words::new("Its number on the page"),
+                            kind: Shows::Internal,
                         },
                     ],
                     choices: &[],
@@ -306,6 +326,11 @@ them. Always asks your owner first. Returns a snapshot.",
                         },
                         about: &[],
                         here: false,
+                        files: &[SampleFile {
+                            name: "bike-repair-quote.pdf",
+                            mime: "application/pdf",
+                            size: 182_400,
+                        }],
                     }],
                 }),
                 // A file leaves the house: always asked, never a rule.

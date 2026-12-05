@@ -70,6 +70,7 @@ fn row(l: &StoredLogin) -> Row {
                 },
             },
         ],
+        more: vec![],
         id: RowId::new(l.host.as_str()),
     }
 }

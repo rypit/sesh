@@ -89,7 +89,14 @@ In `pages/<name>_card.rs`:
 - A function from the data to a `Card` (`my_memories::memories_card_of`,
   `schedules_card::card`): `Block`s only, every word a `Words` (a
   literal; `Words` can't be made from a `String`), outside text only as
-  `Outside` (`Outside::new`, `lines`, `address`), times as `Time`. No
+  `Outside` (`Outside::new`, `lines`, `address`), times as `Time` (the
+  core draws them in words, against the card's `Clock`: never format a
+  date yourself). Read in one order: the kind line, one `Heading`, the
+  content, then the actions. Facts are `Block::Fields` of `Fact`s, each
+  `Value` what it is (`Quote`, `File`, `Site`, `Schedule`, `Time`,
+  outside text): no box around a plain value; a `Form` or `Pick` only
+  for what the person types or chooses. Keep a list's row to a title, a
+  quiet line and its buttons; put the rest under `Details`. No
   HTML, no script, no escape of your own: `card::render` draws it
   through `words::escape`, and `only_the_card_model_writes_a_script_or_escapes`
   (`pages/mod.rs`) fails otherwise. A new kind of thing on a card is a

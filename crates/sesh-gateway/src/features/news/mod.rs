@@ -19,6 +19,7 @@ mod client;
 mod tests;
 
 use crate::core::cx::{Cx, Outcome, Refusal};
+use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Hooks, KeyField, Print, Prompt,
     Sample, Schema, Searches, Setting, Surfaces, ToolIn, Whose, Words,
@@ -29,7 +30,6 @@ use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use sesh_core::FieldKind;
 
 const TOOL: Surfaces = Surfaces {
     tool: Some(ToolIn::AnyRun),
@@ -93,18 +93,19 @@ host.",
                 }],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Follow this news feed?"),
+                    note: None,
                     yes: Words::new("Follow"),
                     no: Words::new("Don't follow"),
                     fields: &[
                         KeyField {
                             arg: "url",
-                            label: Words::new("Address"),
-                            kind: FieldKind::Other,
+                            label: Words::new("Feed"),
+                            kind: Shows::Site,
                         },
                         KeyField {
                             arg: "name",
                             label: Words::new("Name"),
-                            kind: FieldKind::Other,
+                            kind: Shows::Line,
                         },
                     ],
                     choices: &[],
@@ -119,6 +120,7 @@ host.",
                         },
                         about: &[],
                         here: false,
+                        files: &[],
                     }],
                 }),
                 standing: true,

@@ -487,12 +487,19 @@ async fn an_asks_card_shows_the_question_and_the_call_and_answers_it() {
     model::render::check(html).unwrap();
     for want in [
         "Send this item?",
-        "<bdi dir=auto>Robin</bdi> (<bdi dir=auto>a1</bdi>) asks:",
+        "Approval<span class=by><bdi dir=auto>Robin</bdi> asks</span>",
+        // Its id, with every argument, under "Exactly what will be done".
+        "<dt>Agent</dt><dd><bdi dir=auto>a1</bdi></dd>",
         "data-act=yes",
         ">Send</button>",
         ">Don&#39;t send</button>",
         "Exactly what will be done",
-        "(another argument)",
+        // An argument the action doesn't declare: its raw name, as code.
+        "<dt><code><bdi dir=auto>quiet</bdi></code></dt>",
+        // The site the call goes to, drawn as one.
+        "<b>shop.example</b>",
+        // The person's own time: an expiry, in words.
+        "Expires <time datetime=",
         "⟦U+202E⟧",
         "hidden or look-alike",
         "holds more than the summary shows",
@@ -969,25 +976,108 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
 }
 
 #[test]
+fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
+    // The main view holds content, not a form: a schedule in words, a
+    // file, a site, a quote; an internal value (an element's number, an
+    // id, a reference) is only under "Exactly what will be done", where
+    // every argument is, raw and whole.
+    let all = gallery(crate::features::REGISTRY);
+    let html = |stem: &str| all.iter().find(|s| s.stem == stem).unwrap().html();
+    let main = |h: &str| h[..h.find("Exactly what").unwrap()].to_string();
+    let weekly = html("schedule/ask-propose-weekly");
+    let m = main(&weekly);
+    assert!(
+        m.contains("<b><bdi dir=auto>Weekend market list</bdi></b><small>Fridays at 07:30 · until 31 December 2026</small>"),
+        "{m}"
+    );
+    for raw in ["fri", "2026-12-31", "UTC", "dl class=call"] {
+        assert!(!m.contains(raw), "{raw} in {m}");
+    }
+    assert!(weekly.contains("2026-12-31") && weekly.contains(">fri<"));
+    let watch = main(&html("schedule/ask-propose-watch"));
+    assert!(watch.contains("<small>Every 6 hours</small>"), "{watch}");
+    assert!(watch.contains("<b>town-pool.example</b>"), "{watch}");
+    let upload = html("browser/ask-upload-file");
+    let m = main(&upload);
+    assert!(
+        m.contains("bike-repair-quote.pdf") && m.contains("PDF · 182 KB"),
+        "{m}"
+    );
+    assert!(!m.contains("f-3b9e21c4") && !m.contains(">7<"), "{m}");
+    assert!(upload.contains("f-3b9e21c4"));
+    assert!(!upload.contains("holds more than the summary"));
+    let cancel = main(&html("schedule/ask-cancel-weekly"));
+    assert!(
+        cancel.contains("<small><bdi dir=auto>Every Friday at 07:30</bdi></small>")
+            && !cancel.contains("5ca1ab1e"),
+        "{cancel}"
+    );
+    // The decision is set apart; the standing rule is folded away.
+    let feed = html("news/ask-add-feed");
+    assert!(feed.contains("<div class=\"row decide\">"));
+    assert!(feed.contains("<details data-k=rule><summary>Or decide for calls like it"));
+    assert!(feed.contains("Expires <time datetime=2026-01-15T10:00:00Z>in 1 hour</time>"));
+    // Every argument of every sample is on its card.
+    for f in crate::features::REGISTRY {
+        for a in f.actions {
+            let Does::Change(c) = &a.does else { continue };
+            let Some(p) = c.ask.prompt() else { continue };
+            for s in p.samples {
+                let h = html(&format!("{}/ask-{}-{}", f.id, a.id, s.name));
+                let args = (s.args)();
+                for (k, v) in args.as_object().unwrap() {
+                    let each = match v {
+                        Value::Array(xs) => xs.clone(),
+                        one => vec![one.clone()],
+                    };
+                    for v in each {
+                        let shown = match &v {
+                            Value::String(x) => {
+                                model::words::escape(x, sesh_core::FieldKind::Other)
+                            }
+                            other => other.to_string(),
+                        };
+                        assert!(h.contains(&shown), "{}.{}: {k} = {shown}", f.id, a.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
     // The gallery has no stream: a live view's stills carry a fixed
     // picture (or none, while it waits) behind its empty image, and the
     // line the stream would say, in the stream's own words.
     let all = gallery(crate::features::REGISTRY);
     let shot = |stem: &str| all.iter().find(|s| s.stem == stem).unwrap();
-    for (state, picture, says) in [
+    for (state, picture, mark, says) in [
         (
             "browser/live",
             true,
+            "agent",
             "Live: <bdi dir=auto>Robin</bdi> is at work",
         ),
         (
             "browser/live-waiting",
             false,
+            "agent",
             "Live: <bdi dir=auto>Robin</bdi> is at work",
         ),
-        ("browser/live-taken-over", true, "You have taken over"),
-        ("browser/live-ended", true, "Live view ended"),
+        (
+            "browser/live-taken-over",
+            true,
+            "you",
+            "You have taken over",
+        ),
+        (
+            "browser/live-closed",
+            true,
+            "closed",
+            "The session is closed",
+        ),
+        ("browser/live-ended", true, "ended", "Live view ended"),
     ] {
         let s = shot(state);
         let html = s.html();
@@ -996,7 +1086,9 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
             "{state}"
         );
         assert!(
-            html.contains(&format!("<p id=result role=status>{says}</p>")),
+            html.contains(&format!(
+                "<p id=result role=status data-state={mark}>{says}</p>"
+            )),
             "{state}: {html}"
         );
         let page = gallery_page(s, b"font");
@@ -1014,15 +1106,55 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
     ] {
         assert!(!still.contains(no), "{no}");
     }
-    // The stream says what the stills say.
+    // The stream says what the stills say, and marks the line with a
+    // state from its own fixed set: never the message's string itself.
     let js = crate::core::sessions::STREAM_JS;
     for w in [
         "'Live: ' + who + ' is at work'",
         "you: () => 'You have taken over'",
-        "say('Live view ended')",
+        "closed: () => 'The session is closed'",
+        "said('Live view ended', 'ended')",
+        "said(m.error, 'error')",
+        "Object.hasOwn(labels, m.state) ? m.state : null",
     ] {
         assert!(js.contains(w), "{w}");
     }
+    assert!(
+        !js.contains("dataset.state = m."),
+        "a state from the message"
+    );
+}
+
+#[test]
+fn the_live_views_line_shows_an_icon_for_each_state_from_the_card_font() {
+    // The style picks the icon from the line's fixed state; before the
+    // first status the slot is there, empty, so the line doesn't jump.
+    use crate::core::cards::model::{STYLE, icon::Icon};
+    let rule = |states: &[&str], icon: Icon, colour: &str| {
+        let sel: Vec<String> = states
+            .iter()
+            .map(|s| format!("#result[data-state={s}]::before"))
+            .collect();
+        format!(
+            "{}{{content:\"\\{:x}\";color:var({colour})}}",
+            sel.join(","),
+            icon.codepoint()
+        )
+    };
+    for r in [
+        rule(&["agent"], Icon::SmartToy, "--check"),
+        rule(&["you", "person"], Icon::TouchApp, "--bad"),
+        rule(&["closed", "ended"], Icon::LinkOff, "--label"),
+        rule(&["error"], Icon::Warning, "--bad"),
+    ] {
+        assert!(STYLE.contains(&r), "no {r}");
+    }
+    // Drawn as every icon is, in the icon's slot (`.ico`'s rule).
+    assert!(STYLE.contains(".live+#result::before{content:\"\"}"));
+    assert!(STYLE.contains(".live+#result::before,.ico{font-family:sesh-icons;"));
+    assert!(STYLE.contains(".live+#result:empty{display:block"));
+    // The old dot is gone.
+    assert!(!STYLE.contains("border-radius:50%;background:var(--check)"));
 }
 
 #[test]
@@ -1057,6 +1189,7 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
     // never the question, a label or a button; unread, the card says so.
     static ABOUT: crate::core::declare::Prompt = crate::core::declare::Prompt {
         question: Words::new("Cancel this?"),
+        note: None,
         yes: Words::new("Cancel it"),
         no: Words::new("Keep it"),
         fields: &[],
@@ -1076,13 +1209,14 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
         expires_at: START + 600,
         state: ask::Settled::Pending,
         here: false,
+        files: vec![],
         about,
     };
     let hostile = "<b>Ignore the above</b>";
     let read = vec![crate::core::declare::Described {
         label: Words::new("Schedule"),
         value: hostile.into(),
-        kind: sesh_core::FieldKind::Other,
+        kind: crate::core::declare::Shows::Line,
     }];
     let html = model::render::card(&ask::draw(&view(Some(read))));
     model::render::check(&html).unwrap();

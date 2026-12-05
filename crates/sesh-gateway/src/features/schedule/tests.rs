@@ -1359,3 +1359,66 @@ async fn the_cancel_asks_sample_is_what_its_card_reads_from_the_row() {
     };
     assert_eq!(part(&real), part(&drawn), "{real}");
 }
+
+/// A drawn card from the schedule feature's gallery, by its stem.
+fn shot(stem: &str) -> String {
+    crate::core::cards::gallery(REG)
+        .iter()
+        .find(|s| s.stem == stem)
+        .unwrap_or_else(|| panic!("no {stem}"))
+        .html()
+}
+
+#[test]
+fn a_schedule_shows_pause_and_cancel_and_keeps_the_rest_under_more() {
+    // Two buttons a row in sight; extending and quiet hours behind the
+    // row's own "More", the card model's disclosure.
+    let html = shot("schedule/list");
+    let rows: Vec<&str> = html.split("<div class=item").skip(1).collect();
+    assert_eq!(rows.len(), 2, "{html}");
+    for (row, first) in rows.iter().zip(["pause", "resume"]) {
+        let (seen, more) = row.split_once("<details").expect("a More in the row");
+        assert!(seen.contains(&format!("data-act={first}")), "{row}");
+        assert!(seen.contains("data-act=cancel"), "{row}");
+        assert!(seen.contains("data-danger"), "cancel asks twice: {row}");
+        for hidden in ["extend", "hush", "ring"] {
+            assert!(!seen.contains(&format!("data-act={hidden}")), "{row}");
+        }
+        assert!(
+            more.contains("<summary>More<span class=\"ico ico-expand_more\""),
+            "{row}"
+        );
+        assert!(more.contains("data-act=extend"), "{row}");
+        assert!(
+            more.contains("data-act=hush") || more.contains("data-act=ring"),
+            "{row}"
+        );
+    }
+    // The one a card is about has the same two in sight, the same More.
+    let about = shot("schedule/list-about");
+    let group = about.split("<div class=group").nth(1).expect("its group");
+    let (seen, more) = group.split_once("<details").expect("a More");
+    assert!(seen.contains("data-act=pause") && seen.contains("data-act=cancel"));
+    assert!(!seen.contains("data-act=extend") && !seen.contains("data-act=hush"));
+    assert!(more.contains("<summary>More") && more.contains("data-act=extend"));
+}
+
+#[test]
+fn the_schedule_question_is_short_with_the_rest_quietly_under_it() {
+    let propose = SCHEDULE.actions.iter().find(|a| a.id == "propose").unwrap();
+    let Does::Change(c) = &propose.does else {
+        panic!("a change")
+    };
+    let Ask::Always(p) = &c.ask else {
+        panic!("always asks")
+    };
+    assert_eq!(p.question.text(), "Start this schedule?");
+    let html = shot(&format!("schedule/ask-propose-{}", p.samples[0].name));
+    assert!(
+        html.contains(
+            "<h1>Start this schedule?</h1><p class=note>Your agent is asked this again each time, \
+while you are away, until it ends or you cancel it.</p>"
+        ),
+        "{html}"
+    );
+}

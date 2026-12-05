@@ -6,50 +6,73 @@
 //! event attribute or a style attribute, and no outside text reaches an
 //! attribute.
 
-use super::words::{Outside, Slot, Time, TimeStyle, Words, escape_value};
+use super::words::{Clock, Outside, Slot, Time, TimeStyle, Words, escape_value};
 use super::*;
-use sesh_core::FieldKind;
 
-/// The whole card: `#card`, its label, its blocks and the line that
-/// says what happened (`#result`).
+/// The clock a card's times are read against, while it is drawn.
+type Ck<'a> = Option<&'a Clock>;
+
+/// The whole card: `#card`, its kind line, its blocks and the line that
+/// says what happened (`#result`; on the live view, right under its
+/// picture, where the stream says how things stand).
 pub fn card(c: &Card) -> String {
+    let ck = c.clock.as_ref();
     let poll = c
         .poll
         .map(|s| format!(" data-poll={s}"))
         .unwrap_or_default();
     let touch = if c.touch { " class=touch" } else { "" };
+    let by =
+        c.by.as_ref()
+            .map(|l| format!("<span class=by>{}</span>", l.html_at(ck)))
+            .unwrap_or_default();
+    let live = c.blocks.iter().any(|b| matches!(b, Block::Live));
+    let body = blocks(&c.blocks, ck);
+    let result = "<p id=result role=status></p>";
+    let body = if live {
+        body.replacen(LIVE, &format!("{LIVE}{result}"), 1)
+    } else {
+        format!("{body}{result}")
+    };
     format!(
-        "<div id=card{touch}{poll}><p class=who>{}{}</p>{}<p id=result role=status></p></div>",
+        "<div id=card{touch}{poll}><p class=who>{}{}{by}</p>{body}</div>",
         c.icon.html(),
         c.label.html(),
-        blocks(&c.blocks)
     )
 }
 
-pub(crate) fn blocks(bs: &[Block]) -> String {
-    bs.iter().map(block).collect()
+const LIVE: &str = "<div class=live><img id=live alt=\"\"></div>";
+
+pub(crate) fn blocks(bs: &[Block], ck: Ck) -> String {
+    bs.iter().map(|b| block(b, ck)).collect()
 }
 
-fn block(b: &Block) -> String {
+fn block(b: &Block, ck: Ck) -> String {
     match b {
-        Block::Heading(l) => format!("<h1>{}</h1>", l.html()),
-        Block::Subheading(w) => format!("<h2>{}</h2>", w.html()),
-        Block::Note(l) => format!("<p class=note>{}</p>", l.html()),
+        Block::Heading(l) => format!("<h1>{}</h1>", l.html_at(ck)),
+        Block::Subheading(w) => format!("<h2>{}</h2>", w.html_at(ck)),
+        Block::Note(l) => format!("<p class=note>{}</p>", l.html_at(ck)),
+        Block::State { icon, said } => {
+            format!("<p class=state>{}{}</p>", icon.html(), said.html_at(ck))
+        }
         Block::Warn(w) => format!(
             "<p class=warn>{}{}</p>",
             super::icon::Icon::Warning.html(),
-            w.html()
+            w.html_at(ck)
         ),
         Block::Quote(o) => format!("<div class=quote>{}</div>", o.html()),
         Block::Fields(fs) => {
             let mut out = String::from("<dl class=fields>");
-            for (label, v) in fs {
-                let v = match v {
-                    Value::Outside(o) => format!("<div class=value>{}</div>", o.html()),
-                    Value::Words(w) => w.html(),
-                    Value::Time(t) => t.html(),
-                };
-                out.push_str(&format!("<dt>{}</dt><dd>{v}</dd>", label.html()));
+            for f in fs {
+                let label = f
+                    .label
+                    .as_ref()
+                    .map(|l| format!("<dt>{}</dt>", l.html_at(ck)))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "<div>{label}<dd>{}</dd></div>",
+                    value(&f.value, ck)
+                ));
             }
             out.push_str("</dl>");
             out
@@ -57,7 +80,7 @@ fn block(b: &Block) -> String {
         Block::List { rows, more } => {
             let mut out = String::from("<div class=list>");
             for r in rows {
-                out.push_str(&row(r));
+                out.push_str(&row(r, ck));
             }
             out.push_str("</div>");
             if *more > 0 {
@@ -71,7 +94,7 @@ fn block(b: &Block) -> String {
         Block::Steps(ls) => format!(
             "<ol class=steps>{}</ol>",
             ls.iter()
-                .map(|l| format!("<li>{}</li>", l.html()))
+                .map(|l| format!("<li>{}</li>", l.html_at(ck)))
                 .collect::<String>()
         ),
         Block::Details {
@@ -79,13 +102,7 @@ fn block(b: &Block) -> String {
             summary,
             open,
             blocks: inner,
-        } => format!(
-            "<details data-k={}{}><summary>{}</summary>{}</details>",
-            escape_value(key),
-            if *open { " open" } else { "" },
-            summary.html(),
-            blocks(inner)
-        ),
+        } => details(key, *open, &summary.html_at(ck), &blocks(inner, ck)),
         Block::Form(fs) => format!(
             "<div class=form>{}</div>",
             fs.iter().map(field).collect::<String>()
@@ -100,75 +117,48 @@ fn block(b: &Block) -> String {
                 .map(|i| format!(" data-id={}", escape_value(i.as_str())))
                 .unwrap_or_default();
             if edit.is_empty() {
-                format!("<div class=group{id}>{}</div>", blocks(inner))
+                format!("<div class=group{id}>{}</div>", blocks(inner, ck))
             } else {
                 format!(
                     "<div class=group{id}><div class=view>{}</div><div class=edit hidden>{}</div></div>",
-                    blocks(inner),
-                    blocks(edit)
+                    blocks(inner, ck),
+                    blocks(edit, ck)
                 )
             }
         }
         Block::Buttons { actions, expires } => {
             let exp = expires
                 .map(|t| {
+                    let t = Time::new(t.at, TimeStyle::Relative);
                     format!(
-                        "<span class=exp>{}</span>",
-                        Words::fill("Expires {}", vec![Slot::Time(t)]).html()
+                        "<p class=exp>{}</p>",
+                        Words::fill("Expires {}", vec![Slot::Time(t)]).html_at(ck)
                     )
                 })
                 .unwrap_or_default();
+            let decide = actions.iter().any(|a| matches!(a.style, Style::Main));
             format!(
-                "<div class=row>{}{exp}</div>",
+                "<div class=\"row{}\">{}</div>{exp}",
+                if decide { " decide" } else { "" },
                 actions.iter().map(action).collect::<String>()
             )
         }
-        Block::Code(w) => format!("<pre class=code><code>{}</code></pre>", w.html()),
-        Block::Time(t) => format!("<p class=note>{}</p>", t.html()),
+        Block::Code(w) => format!("<pre class=code><code>{}</code></pre>", w.html_at(ck)),
+        Block::Time(t) => format!("<p class=note>{}</p>", t.html_at(ck)),
         Block::Day(t) => format!(
             "<h2 class=day>{}</h2>",
-            Time::new(t.at, TimeStyle::Day).html()
+            Time::new(t.at, TimeStyle::Day).html_at(ck)
         ),
-        Block::Live => "<div class=live><img id=live alt=\"\"></div>".into(),
-        Block::Call { rows, full: false } => {
-            // The summary: short values in rows, long texts quoted after.
-            let (mut dl, mut quotes) = (String::new(), String::new());
+        Block::Live => LIVE.into(),
+        Block::Call(rows) => {
+            let mut out = String::from("<dl class=call>");
             for r in rows {
-                if r.kind == FieldKind::Text {
-                    quotes.push_str(&format!(
-                        "<p class=note>{}</p><div class=quote>{}</div>",
-                        r.label.html(),
-                        lines(&r.value)
-                    ));
-                } else {
-                    dl.push_str(&format!(
-                        "<dt>{}</dt><dd>{}</dd>",
-                        r.label.html(),
-                        lines(&r.value)
-                    ));
-                }
-            }
-            if dl.is_empty() {
-                quotes
-            } else {
-                format!("<dl class=\"fields sum\">{dl}</dl>{quotes}")
-            }
-        }
-        Block::Call { rows, full: true } => {
-            let mut out = String::from("<dl class=fields>");
-            for r in rows {
-                let label = if r.extra {
-                    format!(
-                        "<code>{}</code> <span class=note>{}</span>",
-                        r.label.html(),
-                        Words::new("(another argument)").html()
-                    )
-                } else {
-                    r.label.html()
+                let label = match &r.label {
+                    CallLabel::Ours(w) => w.html_at(ck),
+                    CallLabel::Theirs(o) => format!("<code>{}</code>", o.html()),
                 };
                 out.push_str(&format!(
-                    "<dt>{label}</dt><dd><div class=\"value k-{}\" dir=auto>{}</div></dd>",
-                    r.kind.as_str(),
+                    "<div><dt>{label}</dt><dd>{}</dd></div>",
                     lines(&r.value)
                 ));
             }
@@ -177,7 +167,7 @@ fn block(b: &Block) -> String {
         }
         Block::Pick(ps) => format!(
             "<div class=form>{}</div>",
-            ps.iter().map(pick).collect::<String>()
+            ps.iter().map(|p| pick(p, ck)).collect::<String>()
         ),
     }
 }
@@ -187,30 +177,99 @@ fn lines(v: &[Outside]) -> String {
     v.iter().map(Outside::html).collect::<Vec<_>>().join("<br>")
 }
 
-fn pick(p: &Pick) -> String {
+/// A thing drawn as itself: its icon in a tile, its title, a quiet line
+/// under it.
+fn thing(icon: super::icon::Icon, title: String, sub: String) -> String {
+    let sub = if sub.is_empty() {
+        sub
+    } else {
+        format!("<small>{sub}</small>")
+    };
+    format!(
+        "<div class=thing><span class=tile>{}</span><div class=main><b>{title}</b>{sub}</div></div>",
+        icon.html()
+    )
+}
+
+fn value(v: &Value, ck: Ck) -> String {
+    match v {
+        Value::Outside(o) => o.html(),
+        Value::Lines(ls) => lines(ls),
+        Value::Quote(o) => format!("<div class=quote>{}</div>", o.html()),
+        Value::Words(w) => w.html_at(ck),
+        Value::Line(l) => l.html_at(ck),
+        Value::Time(t) => t.html_at(ck),
+        Value::File(f) => match &f.name {
+            Some(name) => {
+                let mut sub = f.kind.words().html();
+                if let Some(n) = f.size {
+                    sub.push_str(&Words::fill(" · {}", vec![Slot::Bytes(n)]).html());
+                }
+                thing(f.kind.icon(), name.html(), sub)
+            }
+            None => thing(
+                f.kind.icon(),
+                Words::new("A file").html(),
+                format!(
+                    "<span class=bad>{}</span>",
+                    Words::new("No longer available").html()
+                ),
+            ),
+        },
+        Value::Site(s) => {
+            let (title, sub) = match &s.host {
+                Some(h) if h.as_str() == s.address.text() => {
+                    (escape_value(h.as_str()), String::new())
+                }
+                Some(h) => (escape_value(h.as_str()), s.address.html()),
+                None => (s.address.html(), String::new()),
+            };
+            thing(super::icon::Icon::Language, title, sub)
+        }
+        Value::Schedule(s) => thing(
+            super::icon::Icon::EventRepeat,
+            s.name.as_ref().map(Outside::html).unwrap_or_default(),
+            s.when.html_at(ck),
+        ),
+    }
+}
+
+fn pick(p: &Pick, ck: Ck) -> String {
     let name = escape_value(p.name);
     match &p.input {
         PickInput::Tick { checked } => format!(
-            "<label class=check><input type=checkbox name={name}{}> {}</label>",
+            "<label class=check><input type=checkbox name={name}{}> <span>{}</span></label>",
             if *checked { " checked" } else { "" },
-            p.label.html()
+            p.label.html_at(ck)
         ),
         PickInput::One(options) => {
-            let mut out = format!("<p>{}</p>", p.label.html());
+            let mut out = format!("<div class=one><p class=label>{}</p>", p.label.html_at(ck));
             for (value, label, checked) in options {
                 out.push_str(&format!(
-                    "<label class=check><input type=radio name={name} value={}{}> {}</label>",
+                    "<label class=opt><input type=radio name={name} value={}{}> <span>{}</span></label>",
                     escape_value(value),
                     if *checked { " checked" } else { "" },
-                    label.html()
+                    label.html_at(ck)
                 ));
             }
+            out.push_str("</div>");
             out
         }
     }
 }
 
-fn row(r: &Row) -> String {
+/// A disclosure: its summary with the turning arrow, its inside hidden
+/// until opened. `key` keeps it open or shut across a redraw.
+fn details(key: &str, open: bool, summary: &str, inner: &str) -> String {
+    format!(
+        "<details data-k={}{}><summary>{summary}{}</summary><div class=more-in>{inner}</div></details>",
+        escape_value(key),
+        if open { " open" } else { "" },
+        super::icon::Icon::ExpandMore.html(),
+    )
+}
+
+fn row(r: &Row, ck: Ck) -> String {
     let id =
         r.id.as_ref()
             .map(|i| format!(" data-id={}", escape_value(i.as_str())))
@@ -218,19 +277,32 @@ fn row(r: &Row) -> String {
     let sub = r
         .sub
         .as_ref()
-        .map(|s| format!("<small>{}</small>", s.html()))
+        .map(|s| format!("<small>{}</small>", s.html_at(ck)))
         .unwrap_or_default();
-    let acts = if r.actions.is_empty() {
+    let more = if r.more.is_empty() {
+        String::new()
+    } else {
+        let key = match &r.id {
+            Some(i) => format!("more-{}", i.as_str()),
+            None => "more".into(),
+        };
+        let inner = format!(
+            "<div class=acts>{}</div>",
+            r.more.iter().map(action).collect::<String>()
+        );
+        details(&key, false, &Words::new("More").html(), &inner)
+    };
+    let acts = if r.actions.is_empty() && more.is_empty() {
         String::new()
     } else {
         format!(
-            "<div class=acts>{}</div>",
+            "<div class=acts>{}{more}</div>",
             r.actions.iter().map(action).collect::<String>()
         )
     };
     format!(
         "<div class=item{id}><div class=main><b>{}</b>{sub}</div>{acts}</div>",
-        r.title.html()
+        r.title.html_at(ck)
     )
 }
 
@@ -454,11 +526,12 @@ fn attributes(tag: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::words::{Line, Outside};
+    use super::super::words::{Clock, Line, Outside};
     use super::*;
+    use crate::core::cards::model::icon::Icon;
 
     fn one(b: Block) -> String {
-        block(&b)
+        block(&b, None)
     }
 
     fn post(verb: &'static str, label: &'static str, style: Style) -> Action {
@@ -488,6 +561,14 @@ mod tests {
             "<p class=note>Asked of <bdi dir=auto>max</bdi></p>"
         );
         assert_eq!(
+            one(Block::State {
+                icon: Icon::CheckCircle,
+                said: Line::from("You approved this."),
+            }),
+            "<p class=state><span class=\"ico ico-check_circle\" aria-hidden=true></span>\
+You approved this.</p>"
+        );
+        assert_eq!(
             one(Block::Warn("Check it".into())),
             "<p class=warn><span class=\"ico ico-warning\" aria-hidden=true></span>Check it</p>"
         );
@@ -495,18 +576,19 @@ mod tests {
             one(Block::Quote(Outside::lines("a\nb", 100))),
             "<div class=quote><bdi dir=auto>a\nb</bdi></div>"
         );
+        // Facts are drawn as what they are, a label over each, never in
+        // a box of their own.
         assert_eq!(
             one(Block::Fields(vec![
-                (
-                    "To".into(),
-                    Value::Outside(Outside::address("a@b.example", 100))
-                ),
-                ("Kind".into(), Value::Words("Mail".into())),
-                ("When".into(), Value::Time(Time::new(AT, TimeStyle::Date))),
+                Fact::new("To", Value::Outside(Outside::address("a@b.example", 100))),
+                Fact::new("Kind", Value::Words("Mail".into())),
+                Fact::new("When", Value::Time(Time::new(AT, TimeStyle::Date))),
+                Fact::new("Asked", Value::Quote(Outside::lines("x\ny", 100))),
             ])),
-            "<dl class=fields><dt>To</dt><dd><div class=value><bdi dir=auto>a@b.example</bdi></div></dd>\
-<dt>Kind</dt><dd>Mail</dd><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
-data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
+            "<dl class=fields><div><dt>To</dt><dd><bdi dir=auto>a@b.example</bdi></dd></div>\
+<div><dt>Kind</dt><dd>Mail</dd></div><div><dt>When</dt><dd><time datetime=2026-01-15T09:00:00Z \
+data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></div>\
+<div><dt>Asked</dt><dd><div class=quote><bdi dir=auto>x\ny</bdi></div></dd></div></dl>"
         );
         assert_eq!(
             one(Block::List {
@@ -514,12 +596,35 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
                     title: Line::from(o("Plants")),
                     sub: Some(Line::from("Daily")),
                     actions: vec![],
+                    more: vec![],
                     id: None,
                 }],
                 more: 2,
             }),
             "<div class=list><div class=item><div class=main><b><bdi dir=auto>Plants</bdi></b>\
 <small>Daily</small></div></div></div><p class=more>And 2 more</p>"
+        );
+        // A row's less-used actions sit behind its own "More", the same
+        // disclosure as `Block::Details`, keyed by the row.
+        let more = Icon::ExpandMore.html();
+        assert_eq!(
+            one(Block::List {
+                rows: vec![Row {
+                    title: Line::from("Ferry"),
+                    sub: None,
+                    actions: vec![post("pause", "Pause", Style::Small)],
+                    more: vec![post("extend", "Extend", Style::Small)],
+                    id: RowId::new("s1"),
+                }],
+                more: 0,
+            }),
+            format!(
+                "<div class=list><div class=item data-id=s1><div class=main><b>Ferry</b></div>\
+<div class=acts><button type=button data-act=pause data-path=act class=sm>Pause</button>\
+<details data-k=more-s1><summary>More{more}</summary><div class=more-in><div class=acts>\
+<button type=button data-act=extend data-path=act class=sm>Extend</button></div></div>\
+</details></div></div></div>"
+            )
         );
         assert_eq!(
             one(Block::List {
@@ -532,6 +637,7 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
             one(Block::Steps(vec![Line::from("One"), Line::from(o("two"))])),
             "<ol class=steps><li>One</li><li><bdi dir=auto>two</bdi></li></ol>"
         );
+        let more = Icon::ExpandMore.html();
         assert_eq!(
             one(Block::Details {
                 key: "activity",
@@ -539,8 +645,10 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
                 open: true,
                 blocks: vec![Block::Note(Line::from("None yet"))],
             }),
-            "<details data-k=activity open><summary>Activity</summary>\
-<p class=note>None yet</p></details>"
+            format!(
+                "<details data-k=activity open><summary>Activity{more}</summary>\
+<div class=more-in><p class=note>None yet</p></div></details>"
+            )
         );
         assert_eq!(
             one(Block::Details {
@@ -549,65 +657,53 @@ data-at=2026-01-15T09:00:00Z data-style=date>15 January 2026</time></dd></dl>"
                 open: false,
                 blocks: vec![],
             }),
-            "<details data-k=k><summary>S</summary></details>"
+            format!(
+                "<details data-k=k><summary>S{more}</summary><div class=more-in></div></details>"
+            )
         );
         assert_eq!(
             one(Block::Code("sesh credential request docs".into())),
             "<pre class=code><code>sesh credential request docs</code></pre>"
         );
+        // With no clock, a time is whole and in UTC.
         assert_eq!(
             one(Block::Time(Time::new(AT, TimeStyle::DateTime))),
             "<p class=note><time datetime=2026-01-15T09:00:00Z data-at=2026-01-15T09:00:00Z \
-data-style=datetime>15 January 2026, 09:00 UTC</time></p>"
+data-style=datetime>15 January 2026 at 09:00 UTC</time></p>"
         );
         assert_eq!(
             one(Block::Day(Time::new(AT, TimeStyle::Date))),
             "<h2 class=day><time datetime=2026-01-15T09:00:00Z data-at=2026-01-15T09:00:00Z \
-data-style=day>Thursday 15 January</time></h2>"
+data-style=day>Thursday 15 January 2026</time></h2>"
         );
         assert_eq!(
             one(Block::Live),
             "<div class=live><img id=live alt=\"\"></div>"
         );
-        // An approval's call: its labels and values are outside text; an
-        // extra argument says so; the summary quotes a long text.
-        let row = |label: &str, extra, kind, v: &[&str]| CallRow {
-            label: Outside::new(label, 100),
-            extra,
-            kind,
-            value: v.iter().map(|x| Outside::whole(x, kind)).collect(),
-        };
-        let rows = || {
-            vec![
-                row("To", false, FieldKind::Addresses, &["a@x.org", "<b@x.org>"]),
-                row("To</dt>", true, FieldKind::Other, &["x"]),
-                row("Body", false, FieldKind::Text, &["hi\nthere"]),
-            ]
-        };
+        // An approval's call: under the gateway's label, or an argument it
+        // doesn't declare under its raw name, as code; every value whole.
+        let rows = vec![
+            CallRow {
+                label: CallLabel::Ours("To".into()),
+                value: vec![
+                    Outside::whole("a@x.org", sesh_core::FieldKind::Addresses),
+                    Outside::whole("<b@x.org>", sesh_core::FieldKind::Addresses),
+                ],
+            },
+            CallRow {
+                label: CallLabel::Theirs(o("To</dt>")),
+                value: vec![Outside::whole("x", sesh_core::FieldKind::Other)],
+            },
+        ];
+        let call = one(Block::Call(rows));
         assert_eq!(
-            one(Block::Call {
-                rows: rows(),
-                full: true
-            }),
-            "<dl class=fields><dt><bdi dir=auto>To</bdi></dt><dd><div class=\"value k-addresses\" dir=auto>\
-<bdi dir=auto>a@x.org</bdi><br><bdi dir=auto>&lt;b@x.org&gt;</bdi></div></dd>\
-<dt><code><bdi dir=auto>To&lt;/dt&gt;</bdi></code> <span class=note>(another argument)</span></dt>\
-<dd><div class=\"value k-other\" dir=auto><bdi dir=auto>x</bdi></div></dd>\
-<dt><bdi dir=auto>Body</bdi></dt><dd><div class=\"value k-text\" dir=auto><bdi dir=auto>hi\nthere</bdi></div></dd></dl>"
+            call,
+            "<dl class=call><div><dt>To</dt><dd><bdi dir=auto>a@x.org</bdi><br>\
+<bdi dir=auto>&lt;b@x.org&gt;</bdi></dd></div><div><dt><code><bdi dir=auto>To&lt;/dt&gt;</bdi></code></dt>\
+<dd><bdi dir=auto>x</bdi></dd></div></dl>"
         );
-        let sum = one(Block::Call {
-            rows: rows(),
-            full: false,
-        });
-        assert!(
-            sum.starts_with("<dl class=\"fields sum\"><dt><bdi dir=auto>To</bdi></dt>")
-                && sum.ends_with(
-                    "</dl><p class=note><bdi dir=auto>Body</bdi></p>\
-<div class=quote><bdi dir=auto>hi\nthere</bdi></div>"
-                ),
-            "{sum}"
-        );
-        check(&sum).unwrap();
+        assert!(!call.contains("another argument"));
+        check(&call).unwrap();
         // A choice's controls are named by the gateway; the text beside
         // them is outside text.
         let picked = one(Block::Pick(vec![
@@ -627,10 +723,10 @@ data-style=day>Thursday 15 January</time></h2>"
         ]));
         assert_eq!(
             picked,
-            "<div class=form><p>Post results in</p>\
-<label class=check><input type=radio name=c0 value=o0 checked> This chat</label>\
-<label class=check><input type=radio name=c0 value=o1> With <bdi dir=auto>&lt;b&gt;max</bdi></label>\
-<label class=check><input type=checkbox name=c1> Loud</label></div>"
+            "<div class=form><div class=one><p class=label>Post results in</p>\
+<label class=opt><input type=radio name=c0 value=o0 checked> <span>This chat</span></label>\
+<label class=opt><input type=radio name=c0 value=o1> <span>With <bdi dir=auto>&lt;b&gt;max</bdi></span></label></div>\
+<label class=check><input type=checkbox name=c1> <span>Loud</span></label></div>"
         );
         check(&picked).unwrap();
         // A button that shows a group's other face posts nothing.
@@ -661,14 +757,142 @@ data-style=day>Thursday 15 January</time></h2>"
             "<div class=group><div class=view><p class=note>A</p></div>\
 <div class=edit hidden><p class=note>B</p></div></div>"
         );
+        // A decision is set apart; its expiry says how long is left.
+        let clock = Clock::new(AT, None, sesh_core::Dates::Dmy);
+        assert_eq!(
+            block(
+                &Block::Buttons {
+                    actions: vec![post("approve", "Approve", Style::Main)],
+                    expires: Some(Time::new(AT + 900, TimeStyle::DateTime)),
+                },
+                Some(&clock)
+            ),
+            "<div class=\"row decide\"><button type=button data-act=approve data-path=act>Approve</button>\
+</div><p class=exp>Expires <time datetime=2026-01-15T09:15:00Z data-at=2026-01-15T09:15:00Z \
+data-style=relative>in 15 minutes</time></p>"
+        );
         assert_eq!(
             one(Block::Buttons {
-                actions: vec![post("approve", "Approve", Style::Main)],
-                expires: Some(Time::new(AT, TimeStyle::DateTime)),
+                actions: vec![post("keep", "Keep", Style::Alt)],
+                expires: None,
             }),
-            "<div class=row><button type=button data-act=approve data-path=act>Approve</button>\
-<span class=exp>Expires <time datetime=2026-01-15T09:00:00Z data-at=2026-01-15T09:00:00Z \
-data-style=datetime>15 January 2026, 09:00 UTC</time></span></div>"
+            "<div class=\"row\"><button type=button data-act=keep data-path=act class=alt>Keep</button></div>"
+        );
+    }
+
+    #[test]
+    fn things_are_drawn_as_what_they_are() {
+        // A file: its type's icon, its name, its type and size; gone, it
+        // says so. Never its reference.
+        let file = one(Block::Fields(vec![Fact::new(
+            "File",
+            Value::File(FileView {
+                name: Some(Outside::new("quote.pdf", 100)),
+                kind: FileType::of("application/pdf", "quote.pdf"),
+                size: Some(182_400),
+            }),
+        )]));
+        assert_eq!(
+            file,
+            "<dl class=fields><div><dt>File</dt><dd><div class=thing><span class=tile>\
+<span class=\"ico ico-picture_as_pdf\" aria-hidden=true></span></span><div class=main>\
+<b><bdi dir=auto>quote.pdf</bdi></b><small>PDF · 182 KB</small></div></div></dd></div></dl>"
+        );
+        let gone = one(Block::Fields(vec![Fact::bare(Value::File(FileView {
+            name: None,
+            kind: FileType::Other,
+            size: None,
+        }))]));
+        assert!(
+            gone.contains("A file") && gone.contains("No longer available"),
+            "{gone}"
+        );
+        for (mime, name, kind) in [
+            ("image/png", "x", FileType::Image),
+            ("", "receipts.xlsx", FileType::Sheet),
+            ("text/csv", "x", FileType::Sheet),
+            ("application/octet-stream", "notes.docx", FileType::Document),
+            ("", "x.bin", FileType::Other),
+            ("", "noext", FileType::Other),
+        ] {
+            assert_eq!(FileType::of(mime, name), kind, "{mime} {name}");
+        }
+        // A site: its validated host first, the whole address under it.
+        let site = |s: &str| {
+            one(Block::Fields(vec![Fact::bare(Value::Site(SiteView::of(
+                s,
+            )))]))
+        };
+        let feed = site("https://news.example/feed.xml");
+        assert!(
+            feed.contains("<b>news.example</b><small><bdi dir=auto>https://news.example/feed.xml</bdi></small>"),
+            "{feed}"
+        );
+        assert!(site("shop.example").contains("<b>shop.example</b></div>"));
+        // A look-alike host is never the gateway's: the address alone,
+        // every non-ASCII character flagged.
+        let fake = site("p\u{0430}ypal.example");
+        assert!(
+            fake.contains("<mark class=na>") && !fake.contains("<small>"),
+            "{fake}"
+        );
+        // A schedule: its name and when it runs, in words.
+        let sched = one(Block::Fields(vec![Fact::bare(Value::Schedule(
+            ScheduleView {
+                name: Some(Outside::new("Market", 100)),
+                when: Line::from(Words::fill("Fridays at {}", vec![Slot::Clock(7, 30)])),
+            },
+        ))]));
+        assert!(
+            sched.contains("ico-event_repeat")
+                && sched
+                    .contains("<b><bdi dir=auto>Market</bdi></b><small>Fridays at 07:30</small>"),
+            "{sched}"
+        );
+        for h in [file, gone, feed, fake, sched] {
+            check(&h).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_card_reads_its_times_against_its_clock_and_says_who_it_is_from() {
+        let oslo = Clock::new(
+            AT,
+            jiff::tz::TimeZone::get("Europe/Oslo").ok(),
+            sesh_core::Dates::Dmy,
+        );
+        let c = Card::new(Icon::VerifiedUser, "Approval")
+            .by(Line::from(Outside::new("Robin", 100)).then(" asks"))
+            .at(oslo)
+            .with(Block::Note(Line::from(Words::fill(
+                "Next run {}",
+                vec![Slot::Time(Time::new(
+                    AT + 22 * 3600 - 1800,
+                    TimeStyle::DateTime,
+                ))],
+            ))));
+        let html = card(&c);
+        assert!(
+            html.starts_with(
+                "<div id=card><p class=who><span class=\"ico ico-verified_user\" aria-hidden=true></span>\
+Approval<span class=by><bdi dir=auto>Robin</bdi> asks</span></p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<time datetime=2026-01-16T06:30:00Z>tomorrow at 07:30</time>"),
+            "{html}"
+        );
+        check(&html).unwrap();
+        // The live view's status line sits right under its picture.
+        let live = card(
+            &Card::new(Icon::Language, "Browser")
+                .with(Block::Live)
+                .with(Block::Note(Line::from("Open it."))),
+        );
+        assert!(
+            live.contains("<div class=live><img id=live alt=\"\"></div><p id=result role=status></p><p class=note>"),
+            "{live}"
         );
     }
 
@@ -843,10 +1067,11 @@ class=sm>Replace</button>"
             title: Line::from("shop.example"),
             sub: None,
             actions: vec![post("forget", "Forget", Style::Small)],
+            more: vec![],
             id: RowId::new("shop.example"),
         };
         assert_eq!(
-            row(&r),
+            row(&r, None),
             "<div class=item data-id=shop.example><div class=main><b>shop.example</b></div>\
 <div class=acts><button type=button data-act=forget data-path=act class=sm>Forget</button>\
 </div></div>"

@@ -39,6 +39,7 @@ use crate::core::cards::model::{self as card, Block, Card, Row, RowId, Style, Ta
 use crate::core::cx::{
     AgentId, CardRef, Cx, Effect, FileRef, Notice, Outcome, Refusal, SessionRef,
 };
+use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, AfterCallFn, Ask, BeforeTurn, Button, Call, CardDecl, Carry, Change, Credential,
     CredentialKind, Deferred, Does, Feature, FileSource, Fixture, Hooks, Hosts, Housekeeping, Icon,
@@ -56,7 +57,6 @@ use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sesh_core::FieldKind;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -105,12 +105,13 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Remove these items?"),
+                    note: None,
                     yes: Words::new("Remove"),
                     no: Words::new("Keep them"),
                     fields: &[KeyField {
                         arg: "text",
                         label: Words::new("Items"),
-                        kind: FieldKind::Text,
+                        kind: Shows::Quote,
                     }],
                     choices: &[],
                     about: None,
@@ -119,6 +120,7 @@ pub(crate) static PROBE: Feature = Feature {
                         args: || json!({"text": "Old receipts"}),
                         about: &[],
                         here: false,
+                        files: &[],
                     }],
                 }),
                 standing: false,
@@ -139,18 +141,19 @@ pub(crate) static PROBE: Feature = Feature {
                 ask: Ask::PerCall(
                     Prompt {
                         question: Words::new("Send this item?"),
+                        note: None,
                         yes: Words::new("Send"),
                         no: Words::new("Don't send"),
                         fields: &[
                             KeyField {
                                 arg: "url",
                                 label: Words::new("To"),
-                                kind: FieldKind::Other,
+                                kind: Shows::Site,
                             },
                             KeyField {
                                 arg: "text",
                                 label: Words::new("Item"),
-                                kind: FieldKind::Text,
+                                kind: Shows::Quote,
                             },
                         ],
                         choices: &[],
@@ -160,6 +163,7 @@ pub(crate) static PROBE: Feature = Feature {
                             args: || json!({"url": "https://shop.example/basket", "text": "Milk, bread, apples"}),
                             about: &[],
                             here: false,
+                            files: &[],
                         }],
                     },
                     asks_unless_quiet,
@@ -239,12 +243,13 @@ pub(crate) static PROBE: Feature = Feature {
                 scope: &[],
                 ask: Ask::Always(Prompt {
                     question: Words::new("Forget this item?"),
+                    note: None,
                     yes: Words::new("Forget it"),
                     no: Words::new("Keep it"),
                     fields: &[KeyField {
                         arg: "id",
                         label: Words::new("Item"),
-                        kind: FieldKind::Other,
+                        kind: Shows::Line,
                     }],
                     choices: &[],
                     about: None,
@@ -253,6 +258,7 @@ pub(crate) static PROBE: Feature = Feature {
                         args: || json!({"id": "17"}),
                         about: &[],
                         here: false,
+                        files: &[],
                     }],
                 }),
                 standing: false,
@@ -1355,6 +1361,7 @@ fn items_card(items: &[(i64, String, bool)]) -> Card {
                     },
                 },
             ],
+            more: vec![],
             id: RowId::new(&id.to_string()),
         })
         .collect();
