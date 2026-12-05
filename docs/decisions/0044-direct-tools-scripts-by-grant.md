@@ -102,7 +102,11 @@ some. That is a tool list a turn's budget can carry (specs/030).
   without scripts, and each result reaches the model. An action that
   returns much must fit a turn (the runtime's `fitted`, specs/030).
 - The tool list counts against each turn's budget; a test bounds the
-  whole registry's list at 32 KiB (`MAX_TOOL_LIST_BYTES`).
+  whole registry's list at 32 KiB (`MAX_TOOL_LIST_BYTES`). As the
+  runtime counts (three bytes a token, specs/030), every feature's
+  tools are about 7,000 tokens: a chat model with an 8,192-token window
+  can't carry them all, and its agent is granted fewer features. Stub
+  mode's chat limit is 32,768 for that reason.
 - The identity block, the gateway's MCP instructions, the stub's
   scripted conversations and every eval task speak in tool calls. The
   eval's "in one script" expectation becomes "in one turn".
