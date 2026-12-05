@@ -14,8 +14,8 @@ function fakeMcp(reply) {
 }
 
 const sdkTools = () => ({
-  tool_sesh_execute: { description: "run", inputSchema: { s: 1 }, execute: async () => assert.fail("the SDK's own call, with its 60 s default") },
-  tool_sesh_search: { description: "find", inputSchema: { s: 2 }, execute: async () => assert.fail("not this one") },
+  tool_sesh_weather_forecast: { description: "run", inputSchema: { s: 1 }, execute: async () => assert.fail("the SDK's own call, with its 60 s default") },
+  tool_sesh_news_latest: { description: "find", inputSchema: { s: 2 }, execute: async () => assert.fail("not this one") },
 });
 
 test("the timeout allows the script and the longest wait (specs/021 R6)", () => {
@@ -26,22 +26,22 @@ test("the timeout allows the script and the longest wait (specs/021 R6)", () => 
 test("each gateway tool calls MCP with the longer timeout", async () => {
   const mcp = fakeMcp({ content: [{ type: "text", text: "ok" }] });
   const tools = withTimeout(sdkTools(), mcp);
-  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
-  assert.equal(tools.tool_sesh_execute.description, "run");
-  assert.deepEqual(tools.tool_sesh_execute.inputSchema, { s: 1 });
-  const r = await tools.tool_sesh_execute.execute({ code: "async () => 1" });
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_weather_forecast", "tool_sesh_news_latest"]);
+  assert.equal(tools.tool_sesh_weather_forecast.description, "run");
+  assert.deepEqual(tools.tool_sesh_weather_forecast.inputSchema, { s: 1 });
+  const r = await tools.tool_sesh_weather_forecast.execute({ code: "async () => 1" });
   assert.deepEqual(r, { content: [{ type: "text", text: "ok" }] });
   assert.deepEqual(mcp.calls, [
-    { params: { serverId: "sesh", name: "execute", arguments: { code: "async () => 1" } }, options: { timeout: TOOL_TIMEOUT_MS } },
+    { params: { serverId: "sesh", name: "weather_forecast", arguments: { code: "async () => 1" } }, options: { timeout: TOOL_TIMEOUT_MS } },
   ]);
 });
 
 test("an error reply is thrown with its text, as the SDK does", async () => {
   const mcp = fakeMcp({ isError: true, content: [{ type: "text", text: "approval_pending" }] });
   const tools = withTimeout(sdkTools(), mcp);
-  await assert.rejects(tools.tool_sesh_search.execute({ query: "x" }), /approval_pending/);
+  await assert.rejects(tools.tool_sesh_news_latest.execute({ query: "x" }), /approval_pending/);
   const bare = withTimeout(sdkTools(), fakeMcp({ isError: true, content: [] }));
-  await assert.rejects(bare.tool_sesh_execute.execute({}), /Tool call failed/);
+  await assert.rejects(bare.tool_sesh_weather_forecast.execute({}), /Tool call failed/);
 });
 
 test("a tool from anywhere else is left out", () => {
@@ -71,14 +71,14 @@ function loadingMcp(loads) {
 test("loaded tools are returned as they are", async () => {
   const mcp = loadingMcp([true]);
   const tools = await gatewayTools(mcp, async () => assert.fail("no reconnect needed"));
-  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_weather_forecast", "tool_sesh_news_latest"]);
   assert.deepEqual(mcp.seen, []);
 });
 
 test("an empty tool list is discovered again", async () => {
   const mcp = loadingMcp([false, true]);
   const tools = await gatewayTools(mcp, async () => assert.fail("discovery was enough"));
-  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_weather_forecast", "tool_sesh_news_latest"]);
   assert.deepEqual(mcp.seen, ["discover sesh"]);
 });
 
@@ -90,7 +90,7 @@ test("if discovery does not load them, the connection is made again", async () =
     mcp.step();
   });
   assert.equal(again, 1);
-  assert.deepEqual(Object.keys(tools), ["tool_sesh_execute", "tool_sesh_search"]);
+  assert.deepEqual(Object.keys(tools), ["tool_sesh_weather_forecast", "tool_sesh_news_latest"]);
 });
 
 test("a turn never runs without the gateway's tools", async () => {
@@ -106,16 +106,16 @@ test("a turn's tool results share its room and say when they were cut (specs/030
   const big = { content: [{ type: "text", text: "z".repeat(60000) }, { type: "image", data: "x" }] };
   const room = toolRoom(2000);
   const tools = withTimeout(sdkTools(), fakeMcp(big), room);
-  const r = await tools.tool_sesh_execute.execute({});
+  const r = await tools.tool_sesh_weather_forecast.execute({});
   assert.ok(r.content[0].text.endsWith(CUT_LINE));
   assert.ok(r.content[0].text.length < 4000);
   assert.deepEqual(r.content[1], { type: "image", data: "x" }, "other parts are left as they are");
   // A result that fits is unchanged, and without a room nothing is cut.
   const small = { content: [{ type: "text", text: "ok" }] };
-  assert.deepEqual(await withTimeout(sdkTools(), fakeMcp(small), toolRoom(2000)).tool_sesh_execute.execute({}), small);
-  const whole = await withTimeout(sdkTools(), fakeMcp(big)).tool_sesh_execute.execute({});
+  assert.deepEqual(await withTimeout(sdkTools(), fakeMcp(small), toolRoom(2000)).tool_sesh_weather_forecast.execute({}), small);
+  const whole = await withTimeout(sdkTools(), fakeMcp(big)).tool_sesh_weather_forecast.execute({});
   assert.equal(whole.content[0].text.length, 60000);
   // An error is still thrown, uncut.
   const bad = fakeMcp({ isError: true, content: [{ type: "text", text: "approval_pending" }] });
-  await assert.rejects(withTimeout(sdkTools(), bad, toolRoom(2000)).tool_sesh_search.execute({}), /approval_pending/);
+  await assert.rejects(withTimeout(sdkTools(), bad, toolRoom(2000)).tool_sesh_news_latest.execute({}), /approval_pending/);
 });

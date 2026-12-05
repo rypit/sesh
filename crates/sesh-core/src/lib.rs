@@ -612,6 +612,23 @@ mod tests {
     }
 
     #[test]
+    fn scripts_are_off_and_omitted_unless_granted() {
+        // specs/038 data-model.md, Agent.scripts.
+        let plain = format!(
+            "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",
+            token_hash("t")
+        );
+        let f = AgentsFile::parse(&plain).unwrap();
+        assert!(!f.agents[0].scripts);
+        assert!(!toml::to_string_pretty(&f).unwrap().contains("scripts"));
+        let mut g = f.clone();
+        g.agents[0].scripts = true;
+        let text = toml::to_string_pretty(&g).unwrap();
+        assert!(text.contains("scripts = true"), "{text}");
+        assert_eq!(AgentsFile::parse(&text).unwrap(), g);
+    }
+
+    #[test]
     fn the_runtime_is_optional_and_omitted_when_absent() {
         let plain = format!(
             "[[agent]]\nname = \"a\"\ntoken_sha256 = \"{}\"\nfeatures = [\"web\"]\nowner = \"ana\"\n",

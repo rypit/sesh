@@ -142,8 +142,9 @@ pub(super) fn has_zim_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The per-agent overlay: one executor and one internal network per agent,
-/// both joined by the gateway; plus Kiwix when ZIM files exist. Pure.
+/// The per-agent overlay: one executor and one internal network for each
+/// agent granted scripts (specs/038), both joined by the gateway; plus
+/// Kiwix when ZIM files exist. Pure.
 pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     let mut services = String::new();
     let mut networks = String::new();
@@ -203,7 +204,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         ));
         volumes.push_str(&format!("  browser-{n}-profile: {{}}\n"));
     }
-    for a in &agents.agents {
+    // An executor only for an agent granted scripts (ADR 0044 d4).
+    for a in agents.agents.iter().filter(|a| a.scripts) {
         let n = &a.name;
         services.push_str(&format!(
             "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
@@ -278,12 +280,14 @@ pub fn browser_compose_service(agent: &str) -> String {
     )
 }
 
-/// The gateway's alias on each agent's executor network, for
-/// `gateway.toml`: its executor listener binds only there (#25).
+/// The gateway's alias on each executor's network (one for each agent
+/// granted scripts), for `gateway.toml`: its executor listener binds only
+/// there (#25), and nowhere when there is none (ADR 0044 d4).
 pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
     agents
         .agents
         .iter()
+        .filter(|a| a.scripts)
         .map(|a| format!("gateway-exec-{}", a.name))
         .collect()
 }

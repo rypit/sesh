@@ -676,12 +676,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .map(|a| a.owner.clone())
                 .collect();
             let agents: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
+            let scripted: Vec<String> = all
+                .iter()
+                .filter(|a| a.scripts)
+                .map(|a| a.name.clone())
+                .collect();
             let users = user::load(&dir)?;
             let checks = doctor::run_with(
                 &config,
                 &secrets,
                 doctor::Agents {
                     all: &agents,
+                    scripts: &scripted,
                     runtimes: &runtimes,
                     browsers: &browsers,
                     users: Some(&users),

@@ -666,7 +666,7 @@ mod tests {
                 .as_deref(),
             Some("agents-sdk")
         );
-        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  shown as sesh"));
+        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  no-scripts  shown as sesh"));
         remove(&dir, "house-hold").unwrap();
         assert!(Secrets::load(&dir).unwrap().get(key).is_none());
     }
