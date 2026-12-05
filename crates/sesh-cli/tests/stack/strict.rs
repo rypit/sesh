@@ -870,7 +870,7 @@ fn relay_text(s: &Stack, text: &str) -> String {
 /// which needs no household.
 fn the_eval_beside_the_stack(s: &Stack) -> Vec<String> {
     let agents_before = s.sesh_ok(&["agent", "list"]);
-    let audit_before = s.sql("SELECT count(*) FROM audit");
+    let last_before = s.sql("SELECT coalesce(max(id), 0) FROM audit");
 
     s.step(
         "L-ISO-087, L-OPS-053",
@@ -890,10 +890,32 @@ fn the_eval_beside_the_stack(s: &Stack) -> Vec<String> {
         agents_before,
         "L-ISO-087: the agents changed"
     );
+    // Nothing the eval did is in the stack's audit log. One writer may
+    // land a row here on its own: the agent port's count of failed logins
+    // (`agents/auth.rs`), for a window opened before the eval, which the
+    // gateway's minutely sweep writes once the window closes. The doctor
+    // makes those itself (gateway-healthy: a request with no token, which
+    // the steps before run three times), and the window's first failure
+    // was written at once, before the eval, from the same source. A login
+    // the eval failed from anywhere else, or any other row, counts.
+    let unexplained = s.sql(&format!(
+        "SELECT count(*) FROM audit a WHERE a.id > {last_before} AND NOT ( \
+           a.actor = 'core' AND a.outcome = 'refused' AND a.agent IS NULL \
+           AND a.owner IS NULL AND a.run IS NULL AND a.feature IS NULL \
+           AND a.reason LIKE '% more failed logins from %' \
+           AND EXISTS (SELECT FROM audit f WHERE f.id <= {last_before} \
+             AND f.actor = 'core' AND f.outcome = 'refused' AND f.agent IS NULL \
+             AND f.reason IN ('missing token', 'unknown token') \
+             AND f.args_summary->>'source' = a.args_summary->>'source'))"
+    ));
     assert_eq!(
-        s.sql("SELECT count(*) FROM audit"),
-        audit_before,
-        "L-ISO-087: the stack's audit log changed"
+        unexplained,
+        "0",
+        "L-ISO-087: the stack's audit log changed during the eval; the rows since (id, at, actor, agent, owner, feature, action, outcome): {}",
+        s.sql(&format!(
+            "SELECT id, at, actor, agent, owner, feature, action, outcome \
+             FROM audit WHERE id > {last_before} ORDER BY id"
+        ))
     );
     vec![printed]
 }

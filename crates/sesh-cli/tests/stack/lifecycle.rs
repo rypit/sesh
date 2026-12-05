@@ -295,8 +295,15 @@ pub(crate) fn restore_stack() {
     assert_eq!(st, 200, "{v}");
     let a = webui_chat(sam_session, SAM, "[agent:goal] compare them");
     assert!(a.contains("keep working"), "{a}");
-    wait_until(120, "the goal's first run is recorded", || {
-        s.sql("SELECT count(*) FROM runs WHERE source_kind = 'goal'") != "0"
+    // The goal has run, and its runs have settled: one that ended between
+    // the archive and the reads after it would make them differ for no
+    // fault of the restore.
+    wait_until(240, "the goal has run and its runs have settled", || {
+        s.sql(
+            "SELECT (SELECT count(*) FROM runs WHERE source_kind = 'goal') > 0 \
+               AND (SELECT count(*) FROM goals WHERE state IN ('due', 'waiting')) = 0 \
+               AND (SELECT count(*) FROM runs WHERE state <> 'ended') = 0",
+        ) == "t"
     });
     s.sesh_ok(&[
         "schedule",
