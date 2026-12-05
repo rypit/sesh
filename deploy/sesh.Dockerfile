@@ -20,7 +20,7 @@
 # between CI runs (a changed Cargo.lock no longer recompiles everything).
 ARG BINARIES=rust
 
-FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust
+FROM rust:1.100-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Dependencies first, in their own layer: it stays cached until a manifest
@@ -57,7 +57,7 @@ COPY .ci/bin/ /out/
 FROM ${BINARIES} AS bins
 
 # The executor's script runtime: the Code Mode bundle and workerd.
-FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS bundle
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS bundle
 WORKDIR /src
 COPY executor/package.json executor/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
@@ -69,7 +69,7 @@ RUN npm run build \
 
 # The agent runtime's bundle (specs/019): its tests and its bundle guard
 # run here, so a failing test or an optional SDK module fails the build.
-FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime-bundle
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS runtime-bundle
 WORKDIR /src
 COPY runtime/package.json runtime/package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca,required=false \
