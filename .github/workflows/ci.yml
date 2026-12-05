@@ -303,6 +303,9 @@ jobs:
           - household_stack
           - strict_stack
           - lifecycle_stack
+          # The eval through its own router, with no household stack
+          # (ADR 0043 d34): beside the other groups, not after them.
+          - eval_stack
           # The real-browser test starts no stack: it runs after the
           # inference group, on the same runner.
           - inference_stack browser_chrome_stack

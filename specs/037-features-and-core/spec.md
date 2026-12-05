@@ -496,11 +496,13 @@ decision in ADR 0043:
 - **Nothing of Google** (d29); **minimum versions** checked by `sesh
   doctor` and `sesh up` (d28).
 - **The tests follow the architecture** (d23): kernel, conformance,
-  feature, stack and eval tiers; the stack tier is five groups
+  feature, stack and eval tiers; the stack tier is six groups
   (`household_stack`, `strict_stack`, `lifecycle_stack`,
-  `inference_stack`, `browser_chrome_stack`), and a test stack's gateway
-  has a chat route for the eval (d32). A pull request rotates one secret
-  per way of applying a value; main rotates them all (d33).
+  `inference_stack`, `eval_stack`, `browser_chrome_stack`), and a test
+  stack's gateway has a chat route for the eval (d32). A pull request
+  rotates one secret per way of applying a value; main rotates them all
+  (d33). `eval_stack` runs the eval through a router of its own with no
+  household (d34).
 - The ledger (`ledger.md`, `ledger/`) names each guarantee's check in
   `ledger/checks.md`; open questions and follow-ups are in
   `ledger/open.md`.

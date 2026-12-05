@@ -821,9 +821,13 @@ L-ISO-001, L-EGR-004 and L-SEC-025 are retired under d30 with T035
   falls back to the main chat when it is gone, which reaches the same
   chat every time. Recording the fallback would change an approved
   value; left as it is.
-- **The eval against the real router**: the eval's runs here and in
-  `strict` use the stub as the router; a run through LiteLLM with
-  `EVAL_ROUTER_KEY` is what an operator's `sesh eval` does. One eval run
-  in the `inference` group, through LiteLLM on the tiny chat model, would
-  check that path; it adds minutes to that group.
+- **The eval against the real router**: done (ADR 0043 d34). The
+  harness's calls already went through the household's LiteLLM in
+  `strict`, but the eval gateway's model channel went to the stub
+  directly. `eval_stack`, a CI job beside the other groups, runs the
+  suite with `SESH_EVAL_ROUTER=own`: the eval project's own LiteLLM,
+  configured and keyed by `sesh up`'s code, between the harness and the
+  model channel and the stub, passing and failing; `strict` keeps one
+  run through the household's router (L-ISO-087). Not done: a run on a
+  real chat model, which would score that model, not sesh.
 

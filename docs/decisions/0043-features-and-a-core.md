@@ -335,6 +335,23 @@ terms below are used as defined there.
     set (`every_rotatable_secret_is_rotated_in_the_full_set`); ledger
     L-OPS-022.
 
+34. **The eval's own proof runs through a router of its own, in a
+    group of its own.** With `SESH_EVAL_ROUTER=own`, which `sesh eval`
+    accepts only in stub mode, the eval's project adds LiteLLM
+    (`deploy/eval/compose.router.yaml`) between the harness and the
+    eval gateway's model channel on one side and the stub on the other.
+    Its config is `sesh up`'s `litellm.yaml` (`render::litellm_config`)
+    and its two keys are made by `up::eval_router_keys`, as `sesh up`
+    makes `EVAL_ROUTER_KEY` and `GATEWAY_ROUTER_KEY`, with the same
+    aliases; every value is new each run and only in the project's
+    environment. So the suite's proof (each task passes against the
+    passing script and fails against the failing one for its own
+    reason, two runs alike, an interrupt, the saved files) needs no
+    household stack: `eval_stack` runs it in a CI job beside the other
+    groups. `strict_stack` keeps one run through the household's router,
+    the operator's path, for what only a stack beside it proves (the
+    eval leaves its agents and audit log as they were, L-ISO-087).
+
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.
 

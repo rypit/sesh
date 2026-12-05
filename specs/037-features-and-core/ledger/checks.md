@@ -950,10 +950,13 @@ no step names a line the ledger hasn't),
 `every_stack_test_has_a_ci_job` and `the_stack_jobs_are_the_groups`.
 `household` is `stack/household.rs::household_stack` (stub mode with
 its relaxations, two people with runtimes, a browser); `strict` is
-`stack/strict.rs::strict_stack` (`SESH_STUB_STRICT=1`, and the eval
-beside it); `lifecycle` is `stack/lifecycle.rs::lifecycle_stack`;
-`inference` is `stack/inference.rs::inference_stack`
-(`SESH_INFERENCE_STACK=all`). An agent's calls on a test stack are made
+`stack/strict.rs::strict_stack` (`SESH_STUB_STRICT=1`, and one eval run
+beside it, through the household's router); `lifecycle` is
+`stack/lifecycle.rs::lifecycle_stack`; `inference` is
+`stack/inference.rs::inference_stack` (`SESH_INFERENCE_STACK=all`);
+`eval` is `stack/eval.rs::eval_stack` (no household: `sesh eval` with
+`SESH_EVAL_ROUTER=own`, through the eval project's own LiteLLM to the
+stub, ADR 0043 d34). An agent's calls on a test stack are made
 in a chat's run the gateway starts on its admin port (`Stack::in_run`,
 `/admin/test/chat`, ADR 0043 d32); on the strict stack, through the
 relay as Open WebUI sends them.
@@ -980,7 +983,7 @@ relay as Open WebUI sends them.
 | L-OTH-014 | `household` (`an_agents_name_and_home`) |
 | L-OPS-022 | the four groups' `rotations` steps, each with its services' own proof. On a pull request (and by default locally) each group rotates the first secret of each way of applying a value its list has (`Stack::rotate_each`, `short_set`, from `sesh secret list`'s `apply`, which is `secrets::Apply::label`); `SESH_STACK_ROTATIONS=all`, which CI sets on pushes to main and on manual runs, rotates every one (ADR 0043 d33). `main.rs::every_rotatable_secret_is_rotated_in_the_full_set`, `the_short_set_rotates_one_secret_per_way_of_applying`; `secret_cmd.rs::tests::list_shows_names_classes_and_times_never_values` (the `apply` field) |
 | L-SEC-007, L-SEC-008 | `household` (`no_secret_anywhere`; the runtime's own credential files are 0600, ADR 0027) |
-| L-SEC-032 | `household`, `strict`, `lifecycle` (everything each printed); `Stack::rotate` (each rotation's output) |
+| L-SEC-032 | `household`, `strict`, `lifecycle`, `eval` (everything each printed); `Stack::rotate` (each rotation's output) |
 | L-EGR-031, L-SEC-012 | `strict` (`no_relaxation_is_in_effect`, `the_browser_and_news_keep_to_public_addresses`) |
 | L-ISO-090 | `commands.rs::tests::only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it`; `strict` (`no_relaxation_is_in_effect`: 404 with the admin token, no run started) |
 | L-EGR-001, L-EGR-003, L-EGR-005, L-EGR-007, L-EGR-008 (the stack half), L-EGR-009 (the network half), L-EGR-010, L-EGR-017, L-EGR-024, L-EGR-026, L-EGR-034 (the stack half), L-EGR-054, L-ISO-047, L-CRD-031 (the network half), L-OPS-002 | `strict` (`every_network_path_is_the_layouts`: every container's networks and their `internal` flag against the layout, then every source to every listening port and the admin port, by every address, open exactly when the layout says, and the internet only from an edge network) |
@@ -990,8 +993,9 @@ relay as Open WebUI sends them.
 | L-ISO-083 | `strict` (`every_redis_is_its_clients`) |
 | L-OPS-040, L-OPS-042, L-OPS-043 (the fresh install's half) | `strict` (a second `sesh up` moves no ownership, network or login rule and says nothing of them; db-isolation, services-healthy and network-layout pass). The upgrade halves are retired under d30 (only fresh installs exist), decided by the owner 2026-12-05. |
 | L-EGR-012, L-OPS-048 | `strict` (`ports_are_on_loopback`) |
-| L-MDL-024, L-SEC-055, L-ISO-087, L-OPS-053, L-EGR-033 (the stack half) | `strict` (`the_eval_beside_the_stack`: the suite against the passing script, twice alike; the household's agents and audit log untouched; during a run the eval executor reaches only its gateway's executor port; an interrupted run exits 130 and leaves no project; the suite against the failing script, each task for its own reason; the runs' files private and free of secrets) |
-| L-APR-060, L-APR-061, L-CRD-027, L-FIL-028, L-IDX-024, L-MDL-027, L-MDL-028, L-MDL-029, L-MDL-030, L-MDL-031, L-MDL-032, L-UNT-037, L-OTH-033 (the stub's side) | `strict` (`the_eval_beside_the_stack`: each task passes against the passing script and fails against the failing one for the reason it names) |
+| L-ISO-087, L-OPS-053 | `strict` (`the_eval_beside_the_stack`: one run through the household's router with `EVAL_ROUTER_KEY`, every task passing; the household's agents and audit log untouched; the project gone); `eval` (after each run and after an interrupt, which exits 130, the project is gone) |
+| L-MDL-024, L-SEC-055, L-EGR-033 (the stack half) | `eval` (through the eval's own LiteLLM: the suite against the passing script, twice alike, the file read on the gateway's model channel through the router; during a run the router wants a key and the eval executor reaches only its gateway's executor port, not the router; the suite against the failing script, each task for its own reason; the runs' files private and free of secrets); `eval/mod.rs::tests::the_evals_own_router_is_only_for_stub_mode`, `with_its_own_router_the_run_goes_through_litellm`; `up/mod.rs::tests::the_gateway_gets_its_own_router_key_for_its_own_aliases_only` (the eval's own router's keys are `sesh up`'s) |
+| L-APR-060, L-APR-061, L-CRD-027, L-FIL-028, L-IDX-024, L-MDL-027, L-MDL-028, L-MDL-029, L-MDL-030, L-MDL-031, L-MDL-032, L-UNT-037, L-OTH-033 (the stub's side) | `eval` (each task passes against the passing script and fails against the failing one for the reason it names) |
 | L-OPS-038 | `lifecycle` (the store set up and said, each runtime up with the gateway's tools only, the unlinked owner warned of, a model change restarting only the router, `sesh down`); `household` (`the_runtime`: the runtime answers after a restart) |
 | L-OPS-025, L-SEC-029 | `lifecycle` |
 | L-OPS-039 | `lifecycle` |

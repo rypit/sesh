@@ -190,7 +190,9 @@ The operator's side:
 - `sesh backup`; `sesh restore <archive> [--replace]`.
 - `sesh eval [list|compare|show]`: the model-eval suite; `STUB_SCRIPT=pass
   sesh up` (or `fail`) makes the stub play its scripted conversations,
-  and `STUB_SCRIPT=agent` the runtime's scripted chat.
+  and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
+  `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
+  eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34).
 
 The developer's side:
 
@@ -205,7 +207,7 @@ The developer's side:
   `IMAGES="gateway stub"` for some). `make stack-test
   STACK_TESTS=<group>` runs one stack group, one stack start each:
   `household_stack`, `strict_stack`, `lifecycle_stack`,
-  `inference_stack` and `browser_chrome_stack`
+  `inference_stack`, `eval_stack` and `browser_chrome_stack`
   (`crates/sesh-cli/tests/stack/main.rs` says what each proves). Run
   them locally one at a time; CI is the final check. A group rotates one
   secret per way of applying a new value; `SESH_STACK_ROTATIONS=all`

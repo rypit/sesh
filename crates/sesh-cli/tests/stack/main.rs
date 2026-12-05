@@ -8,9 +8,10 @@
 //! | Test | Start | Checks | Took here (one rotation per way) |
 //! |---|---|---|---|
 //! | `household_stack` | stub mode with its relaxations, two people with runtimes, a browser | Open WebUI's own rules, one chat end to end, files, Paperless, a background run's post, a login through the secret store, the executor and runtime, the router; its share of the rotations | 8 min |
-//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; ports; the doctor's failures; the eval beside it, passing and failing | ~10 min (est.) |
+//! | `strict_stack` | `SESH_STUB_STRICT=1`: the household's protections | no relaxation and no test-only route or feature; every network path, Postgres login and Redis; ports; the doctor's failures; one eval run beside it, through the household's router | 7.5 min |
 //! | `lifecycle_stack` | stub mode, one person's things | `sesh up` and `sesh down`, the secret store rotated and rebuilt, an owner unlinked, an agent removed, then backup, wipe and restore (a second start) | ~11 min (est.) |
 //! | `inference_stack` | `SESH_INFERENCE_STACK=all`: real tiny models | the router's aliases on real models, the model channel, search and memory on a real embedding model, one turn on a real chat model; its share of the rotations | ~7.5 min (est.) |
+//! | `eval_stack` | no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, the eval project's own LiteLLM in front of the stub (ADR 0043 d34) | the suite through a real router, passing twice alike and failing each task for its reason; an interrupted run; the eval executor's reach; the saved files | 6.5 min |
 //! | `browser_chrome_stack` | no stack: the browser image alone | the gateway's browser seam, and the image's start, on real Chromium | ~1 min |
 //!
 //! A start (`sesh up` on a fresh data directory, images present) took
@@ -40,6 +41,7 @@ pub(crate) use std::process::{Command, Output};
 pub(crate) use std::time::Duration;
 
 mod browser;
+mod eval;
 mod household;
 mod inference;
 mod lifecycle;
@@ -55,6 +57,7 @@ const SOURCES: &[&str] = &[
     include_str!("lifecycle.rs"),
     include_str!("inference.rs"),
     include_str!("browser.rs"),
+    include_str!("eval.rs"),
     include_str!("support.rs"),
 ];
 
