@@ -44,5 +44,5 @@ description: "Task list for feature 036: remove Google"
 
 ## Phase 6: Done
 
-- [ ] T020 `make check` passes (the Compose step needs Docker; CI runs it). Run without Docker: fmt, clippy, the tests, the npm check, the diagram check and the grep guards pass; `compose-config` and `deny` are left to CI.
-- [ ] T021 Every stack test passes in CI.
+- [x] T020 `make check` passes (the Compose step needs Docker; CI runs it). Run without Docker: fmt, clippy, the tests, the npm check, the diagram check and the grep guards pass; `compose-config` and `deny` are left to CI.
+- [x] T021 Every stack test passes in CI (pull request 99, on dd1de5d).

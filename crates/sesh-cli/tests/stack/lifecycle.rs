@@ -1,0 +1,477 @@
+//! `lifecycle_stack`: what an operator does to a running household, on a
+//! stub stack with one person's things in it: `sesh up` changing a model,
+//! the secrets that reach the secret store and the approval channel
+//! rotated, the secret store rebuilt, an owner unlinked and an agent
+//! removed, then a backup, a wipe and a restore that brings it all back,
+//! and `sesh down`.
+
+use super::*;
+
+const SAM: &str = "sam-agent";
+const BEN: &str = "ben-agent";
+const ENV: [(&str, &str); 1] = [("STUB_SCRIPT", "agent")];
+
+/// Stores sam's login for the fake bank through its card, as sam would.
+fn store_login(s: &Stack, password: &str) {
+    let out = s.sesh_ok(&["browser", "add_login", "sam", "--site", "fake-bank.test"]);
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/login/"))
+        .unwrap_or_else(|| panic!("no card address: {out}"))
+        .trim();
+    let (st, v) = Card::from_link(link).act(
+        "save",
+        json!({"username": "ana@example.org", "password": password}),
+    );
+    assert_eq!(st, 200, "storing the login: {v}");
+}
+
+/// Whether sam's agent's browser logs in to the fake bank with the stored
+/// login: the secret store's round trip.
+fn logs_in(s: &Stack) -> String {
+    s.in_run(SAM, |m| {
+        m.execute(&format!(
+            "async () => await browser.open({{ url: \"{BANK_SITE}/login\" }})"
+        ));
+        m.execute("async () => await browser.login({ site: \"fake-bank.test\" })")
+    })
+}
+
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn lifecycle_stack() {
+    let s = Stack::new("lifecycle-stack");
+    s.step(
+        "setup",
+        "a stub-mode household: sam's agent with a browser, ben's agent",
+    );
+    // A kept stack (`SESH_STACK_DIR`) was set up before.
+    let fresh = !s.dir.join("sesh.toml").exists();
+    let mut printed = vec![s.init(&["--stub", "--admin-email", "admin@sesh.test"])];
+    s.user("sam");
+    s.user("ben");
+    s.agent(
+        SAM,
+        "sam",
+        "news,docs,memory,browser,schedule,goal,files,testgate",
+        true,
+    );
+    s.agent(BEN, "ben", "web", true);
+    let first = s.up(&ENV);
+    printed.push(first.clone());
+
+    s.step(
+        "L-OPS-038",
+        "`sesh up` sets up the secret store and says so, reports each runtime up with the gateway's tools only, and warns of an unlinked owner",
+    );
+    if fresh {
+        assert!(
+            first.contains("set up the secret store"),
+            "L-OPS-038: {first}"
+        );
+        assert!(
+            first.contains(&format!(
+                "{BEN}: nobody can chat with it until ben is linked"
+            )),
+            "L-OPS-038: the unlinked owner: {first}"
+        );
+    }
+    assert!(
+        first.contains(&format!(
+            "agent {SAM} is up (agents-sdk, tools: the gateway's only)"
+        )),
+        "L-OPS-038: {first}"
+    );
+    let people = s.people(&["sam", "ben"], &ENV);
+    let (sam_session, ben_session) = (&people[0], &people[1]);
+
+    s.step(
+        "L-OPS-038",
+        "a model change restarts only the router and doesn't recreate Open WebUI",
+    );
+    let webui = s.container("open-webui");
+    s.sesh_ok(&[
+        "init",
+        "--inference-url",
+        "http://stub-llm:8000/v1",
+        "--model",
+        "stub-raw-2",
+    ]);
+    let up = s.up(&ENV);
+    assert!(up.contains("restarted litellm"), "L-OPS-038: {up}");
+    assert_eq!(
+        s.container("open-webui"),
+        webui,
+        "L-OPS-038: Open WebUI was recreated"
+    );
+    s.sesh_ok(&["init", "--stub"]);
+    s.up(&ENV);
+
+    s.step("seed", "sam's things: a memory, a rule, a feed, a document, a login, a schedule, a goal, quiet hours");
+    let fact = "The spare key is under the blue flowerpot";
+    let out = s.execute(
+        SAM,
+        &format!("async () => await memory.remember({{ fact: \"{fact}\" }})"),
+    );
+    assert!(out.contains("\"completed\""), "{out}");
+    s.sesh_ok(&[
+        "rules",
+        "allow",
+        "sam",
+        "--action",
+        "browser.login",
+        "--site",
+        "fake-bank.test",
+    ]);
+    if !s.sesh_ok(&["news", "list", "sam"]).contains("harbour") {
+        s.sesh_ok(&[
+            "news",
+            "add",
+            "sam",
+            "--url",
+            &format!("{FAKE_NEWS}/harbour.xml"),
+            "--name",
+            "harbour",
+        ]);
+    }
+    let out = s.execute(
+        SAM,
+        "async () => { const f = await files.make({ filename: \"tide.pdf\", title: \"Tides\", content: [{ text: \"High tide at six, the harbour log says.\" }] }); const r = await files.ref({ id: f.id }); return await docs.upload({ ref: r.ref, title: \"Tide log\" }); }",
+    );
+    assert!(out.contains("\"completed\""), "{out}");
+    let password = "hunter2-x".to_string(); // the fake bank's own
+    store_login(&s, &password);
+    // The first login to a site asks; sam says yes on its card.
+    let before = s.notifications("sam").len();
+    if !logs_in(&s).contains("\"ok\":true") {
+        let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+        assert_eq!(st, 200, "{v}");
+    }
+    assert!(
+        logs_in(&s).contains("\"ok\":true"),
+        "L-SEC-001: the stored login works"
+    );
+    let before = s.notifications("sam").len();
+    let a = webui_chat(sam_session, SAM, "[agent:schedule] every morning please");
+    assert!(a.contains("Schedule"), "{a}");
+    let (st, v) = s
+        .newest_ask("sam", before)
+        .act("yes", json!({"choice_0": "main"}));
+    assert_eq!(st, 200, "{v}");
+    let a = webui_chat(sam_session, SAM, "[agent:goal] compare them");
+    assert!(a.contains("keep working"), "{a}");
+    wait_until(120, "the goal's first run is recorded", || {
+        s.sql("SELECT count(*) FROM runs WHERE source_kind = 'goal'") != "0"
+    });
+    s.sesh_ok(&[
+        "schedule",
+        "set_notifications",
+        "sam",
+        "--quiet-from",
+        "22:00",
+        "--quiet-to",
+        "07:00",
+        "--daily-max",
+        "3",
+        "--results-on",
+        "false",
+    ]);
+    let notify_before = s.sesh_ok(&["schedule", "notifications", "sam"]);
+
+    rotations(&s, &password);
+
+    s.step(
+        "L-OPS-025",
+        "`sesh secret reset-store --yes` rebuilds the store empty: the gateway signs in, secret-store passes, every old credential is gone",
+    );
+    let out = s.sesh_env(&ENV, &["secret", "reset-store", "--yes"]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "L-OPS-025: {text}");
+    printed.push(text);
+    let (st, detail) = s.check("secret-store");
+    assert_eq!(st, "pass", "L-OPS-025: {detail}");
+    let out = logs_in(&s);
+    assert!(
+        !out.contains("\"ok\":true"),
+        "L-OPS-025: the old login survived: {out}"
+    );
+    // A login again, for the backup.
+    store_login(&s, &password);
+    assert!(logs_in(&s).contains("\"ok\":true"), "the new login works");
+
+    s.step(
+        "L-ISO-027",
+        "after `sesh user unlink` and `sesh up`, Open WebUI no longer shows ben his agent, nor lets him chat with it",
+    );
+    s.sesh_ok(&["user", "unlink", "ben"]);
+    s.up(&ENV);
+    assert!(
+        !model_ids(ben_session).contains(&BEN.to_string()),
+        "L-ISO-027: still shown"
+    );
+    let (st, _) = call(
+        "POST",
+        &format!("{WEBUI}/api/chat/completions"),
+        Some(ben_session),
+        Some(json!({"model": BEN, "stream": false,
+            "messages": [{"role": "user", "content": "[agent:web] still there?"}]})),
+    );
+    assert_ne!(st, 200, "L-ISO-027: an unlinked owner's chat went through");
+
+    s.step(
+        "L-OPS-039",
+        "after `sesh agent remove` and `sesh up`, the agent's router key, runtime, networks, model entry and token are gone, and the doctor passes",
+    );
+    let token = s.token(BEN);
+    s.sesh_ok(&["agent", "remove", BEN]);
+    let out = s.up(&ENV);
+    assert!(
+        out.contains(&format!("removed {BEN}'s router key")),
+        "L-OPS-039: {out}"
+    );
+    assert!(
+        s.container(&layout::runtime_service(BEN)).is_empty(),
+        "L-OPS-039: the runtime"
+    );
+    assert!(
+        s.container(&format!("executor-{BEN}")).is_empty(),
+        "L-OPS-039: the executor"
+    );
+    for n in layout::agent_nets(BEN) {
+        assert!(!s.network_exists(&n.name), "L-OPS-039: {} is left", n.name);
+    }
+    assert!(
+        !model_ids(&s.webui_admin()).contains(&BEN.to_string()),
+        "L-OPS-039: the model entry"
+    );
+    assert!(
+        Mcp::connect(&token).is_err(),
+        "L-OPS-039: its token still works"
+    );
+    let (_, checks) = s.doctor();
+    for c in ["executors-healthy", "network-layout"] {
+        assert_eq!(status_of(&checks, c), "pass", "L-OPS-039: {checks}");
+    }
+
+    backup_and_restore(&s, fact, &password, &notify_before, &mut printed);
+
+    s.step("L-OPS-038", "`sesh down` stops the stack");
+    printed.push(s.sesh_ok(&["down"]));
+    assert!(
+        containers().is_empty(),
+        "L-OPS-038: containers left: {:?}",
+        containers()
+    );
+    s.step("L-SEC-032", "nothing sesh printed holds a secret value");
+    assert_printed_no_secret(&s, &printed);
+}
+
+fn rotations(s: &Stack, password: &str) {
+    s.step(
+        "L-OPS-022, L-SEC-029",
+        "the secret store's and the admin's secrets rotate; the stored login stays reachable throughout",
+    );
+    s.rotate_each(
+        &ENV,
+        &[
+            "INFISICAL_GATEWAY_CLIENT_SECRET",
+            "INFISICAL_AUTH_SECRET",
+            "INFISICAL_DB_PASSWORD",
+            "REDIS_INFISICAL_PASSWORD",
+            "SESH_GATEWAY_ADMIN_TOKEN",
+        ],
+        |name| {
+            let out = logs_in(s);
+            assert!(
+                out.contains("\"ok\":true") && !out.contains(password),
+                "L-SEC-029: the stored login after rotating {name}: {out}"
+            );
+            let (st, v) = s.admin_call("GET", "/admin/secret-store", None);
+            assert_eq!(
+                (st, &v["ok"]),
+                (200, &json!(true)),
+                "L-OPS-022: the gateway signs in to the store after rotating {name}: {v}"
+            );
+            assert!(
+                s.sesh(&["rules", "list", "sam"]).status.success(),
+                "L-OPS-022: the admin token after rotating {name}"
+            );
+        },
+    );
+}
+
+fn backup_and_restore(
+    s: &Stack,
+    fact: &str,
+    password: &str,
+    notify_before: &str,
+    printed: &mut Vec<String>,
+) {
+    s.step(
+        "L-SEC-037, L-OPS-021",
+        "one archive of everything, written 0600 and never printed",
+    );
+    let out = s.sesh_ok(&["backup"]);
+    printed.push(out.clone());
+    let rel = out
+        .split_whitespace()
+        .find(|w| w.starts_with("backups/sesh-") && w.ends_with(".tar.gz"))
+        .unwrap_or_else(|| panic!("no archive named: {out}"))
+        .to_string();
+    let archive = s.dir.join(&rel);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&archive).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "L-SEC-037: the archive's mode");
+    }
+    assert!(!out.contains(password), "L-SEC-037");
+    let goals_before = s.sesh_ok(&["goal", "list", "sam"]);
+    let schedules_before = s.sesh_ok(&["schedule", "list", "sam"]);
+    let runs_before = s.sql("SELECT count(*) FROM run_entries");
+
+    s.step(
+        "L-OPS-021",
+        "a clean machine: the stack, its volumes and its data folder gone",
+    );
+    let kept = std::env::temp_dir().join(format!("sesh-lifecycle-{}.tar.gz", std::process::id()));
+    std::fs::copy(&archive, &kept).unwrap();
+    s.compose_ok(&["down", "-v", "--remove-orphans"]);
+    let left = Command::new("docker")
+        .args([
+            "volume",
+            "ls",
+            "-q",
+            "--filter",
+            "label=com.docker.compose.project=sesh",
+        ])
+        .output()
+        .unwrap();
+    for v in String::from_utf8_lossy(&left.stdout).split_whitespace() {
+        let _ = Command::new("docker")
+            .args(["volume", "rm", "-f", v])
+            .output();
+    }
+    std::fs::remove_dir_all(&s.dir).unwrap();
+
+    s.step("L-OPS-021", "a damaged archive changes nothing");
+    let mut bytes = std::fs::read(&kept).unwrap();
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 0xff;
+    let damaged = std::env::temp_dir().join(format!(
+        "sesh-lifecycle-damaged-{}.tar.gz",
+        std::process::id()
+    ));
+    std::fs::write(&damaged, &bytes).unwrap();
+    let r = s.sesh(&["restore", damaged.to_str().unwrap()]);
+    assert_eq!(
+        r.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert!(
+        !s.dir.join("secrets.env").exists(),
+        "L-OPS-021: a damaged archive restored something"
+    );
+
+    s.step(
+        "L-OPS-021, L-SEC-037",
+        "restore, then `sesh up`: everything is back",
+    );
+    let out = s.sesh_ok(&["restore", kept.to_str().unwrap()]);
+    printed.push(out.clone());
+    assert!(out.contains("run `sesh up`"), "{out}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(s.dir.join("secrets.env"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "L-SEC-037: secrets.env after a restore"
+        );
+    }
+    printed.push(s.up(&ENV));
+    let again = s.sesh(&["restore", kept.to_str().unwrap()]);
+    assert_eq!(
+        again.status.code(),
+        Some(2),
+        "restoring over data needs --replace"
+    );
+    let _ = std::fs::remove_file(&kept);
+    let _ = std::fs::remove_file(&damaged);
+
+    let out = s.execute(
+        SAM,
+        "async () => await memory.recall({ query: \"where is the spare key\" })",
+    );
+    assert!(
+        out.contains(fact),
+        "L-OPS-021: the memory and its index: {out}"
+    );
+    assert!(
+        s.sesh_ok(&["rules", "list", "sam"])
+            .contains("browser.login"),
+        "L-OPS-021: the rule"
+    );
+    assert!(
+        s.sesh_ok(&["news", "list", "sam"]).contains("harbour"),
+        "L-OPS-021: the feed"
+    );
+    let mut found = String::new();
+    wait_until(120, "L-OPS-021: the document", || {
+        found = s.execute(SAM, "async () => await docs.search({ query: \"tide\" })");
+        found.contains("Tide log")
+    });
+    assert!(
+        logs_in(s).contains("\"ok\":true"),
+        "L-OPS-021: the stored login still decrypts"
+    );
+    assert!(
+        s.sesh_ok(&["user", "list"]).contains("sam@sesh.test"),
+        "L-OPS-021: the link"
+    );
+    let session = signin("sam@sesh.test", &password_of("sam"));
+    assert!(
+        model_ids(&session).contains(&SAM.to_string()),
+        "L-OPS-021: the account and its agent"
+    );
+    assert_eq!(
+        s.sesh_ok(&["schedule", "list", "sam"]),
+        schedules_before,
+        "L-OPS-021: the schedule"
+    );
+    assert_eq!(
+        s.sesh_ok(&["goal", "list", "sam"]),
+        goals_before,
+        "L-OPS-021: the goal"
+    );
+    // Every record is back; a goal's next run may have added more since.
+    let (now, then): (u64, u64) = (
+        s.sql("SELECT count(*) FROM run_entries").parse().unwrap(),
+        runs_before.parse().unwrap(),
+    );
+    assert!(
+        then > 0 && now >= then,
+        "L-OPS-021: the runs' records: {then} then, {now} now"
+    );
+    assert_eq!(
+        s.sesh_ok(&["schedule", "notifications", "sam"]),
+        notify_before,
+        "L-OPS-021: the notification settings"
+    );
+    let (st, v) = s.admin_call("GET", "/admin/version", None);
+    assert_eq!(
+        (st, v["schema"].as_u64()),
+        (200, Some(u64::from(sesh_core::SCHEMA_VERSION))),
+        "L-OPS-021: the schema version"
+    );
+}

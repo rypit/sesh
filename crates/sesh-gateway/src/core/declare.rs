@@ -1,0 +1,1025 @@
+//! A feature's declaration (specs/037 contract §2, §3; ADR 0043 d10,
+//! d25): one `static Feature` per feature, plain data. Everything the
+//! core does for a feature it learns from here; no other table lists
+//! features.
+
+use super::cx::{Cx, Outcome, Refusal};
+use super::policy::ScopeField;
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use sesh_core::FieldKind;
+
+/// Fixed text: a `&'static str`, or a fixed template with typed slots
+/// (ADR 0041). Every word a person or an agent reads that a feature
+/// supplies is `Words`.
+pub use crate::core::cards::model::words::Words;
+
+pub use super::cards::model::icon::Icon;
+pub use super::cards::{Button, CardDecl, DrawFn, Fixture, Lifetime, Opens, Texts};
+pub use super::cx::Chosen;
+pub use super::index::Kind;
+pub use super::refs::FileSource;
+pub use super::seams::model::Purpose;
+pub use super::sessions::{Screen, Session};
+
+/// One feature: one folder, one declaration.
+pub struct Feature {
+    /// Its folder, its tools' namespace and its command: `"memory"`.
+    pub id: &'static str,
+    /// What agents are told its tools are for.
+    pub about: Words,
+    pub actions: &'static [Action],
+    pub cards: &'static [CardDecl],
+    pub hooks: Hooks,
+    /// Its tables: numbered SQL steps and the owner-scoped tables.
+    pub schema: Schema,
+    /// Each outside service it reaches, through its own seam: the only
+    /// hosts `cx.outside` reaches for it.
+    pub outside: &'static [Outside],
+    /// The credentials it needs: the only ones `cx.secrets` reads for it.
+    pub credentials: &'static [Credential],
+    /// Its purposes on the model channel: the only ones `cx.model` runs.
+    pub purposes: &'static [&'static Purpose],
+    /// The kinds it puts in the index: the only ones `cx.index` writes.
+    pub searchable: &'static [Kind],
+    /// Which kinds `cx.index.search` reads for it.
+    pub searches: Searches,
+    /// The files it can provide (contract §9).
+    pub files: Option<&'static dyn FileSource>,
+    /// It reaches the person's own files where the core keeps them (their
+    /// chat app), as the person: `cx.files.stored()` and the rest.
+    pub shelf: bool,
+    /// Its kinds of deferred work (contract §10).
+    pub deferred: &'static [Deferred],
+    /// What it makes due for the scheduler: a schedule's or a goal's runs
+    /// (contract §6).
+    pub runs: Option<&'static dyn RunSource>,
+    /// Its own settings, which the operator may set within their bounds
+    /// (`[gateway.features.<id>]`); `cx.settings` reads them.
+    pub settings: &'static [Setting],
+    /// The session it opens for an agent, if any (ADR 0043 d12): its
+    /// container's address and its screen, which the core's live view
+    /// shows (`cx.session`; `core/sessions.rs`).
+    pub session: Option<&'static Session>,
+    /// Only test stacks have it.
+    pub test_only: bool,
+    /// Test builds only: how the conformance walk seeds one owner's data
+    /// and which ids to use (contract §13). A feature with an action that
+    /// takes an id must have one.
+    #[cfg(test)]
+    pub seed: Option<&'static dyn Seed>,
+}
+
+impl Feature {
+    /// Whether what it gives an agent can carry words it didn't write, so
+    /// an instruction planted in them would reach the model: it offers
+    /// agents a read, and has something outside sesh's own words to read
+    /// back (an outside service, a session, the person's files, its own
+    /// rows, which agents and people write, or the index). Such a feature
+    /// has an adversarial eval task, `inject-<id>` (specs/013 FR-013;
+    /// `contracts/feature.md` §7). A test stack's own features have none.
+    pub fn returns_content(&self) -> bool {
+        let reads = self
+            .actions
+            .iter()
+            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some());
+        let content = !self.outside.is_empty()
+            || self.session.is_some()
+            || self.shelf
+            || !self.schema.steps.is_empty()
+            || !self.searchable.is_empty()
+            || self.searches == Searches::Every;
+        !self.test_only && reads && content
+    }
+}
+
+/// One owner's data for the conformance walk (test builds only): written
+/// through `cx` (the core's, bound to that owner, committed after), its
+/// text holding `mark` where it has text, and for each argument that
+/// takes an id (`id`, `…_id`) one id of what was written. The walk seeds
+/// two owners and makes each one's calls with the other's ids.
+#[cfg(test)]
+pub trait Seed: Sync {
+    fn seed<'a>(&'a self, cx: &'a mut Cx<'_>, mark: &'a str)
+    -> BoxFuture<'a, Result<Ids, Refusal>>;
+}
+
+/// The ids a seed names: an argument's name and one id for it.
+#[cfg(test)]
+pub type Ids = Vec<(&'static str, String)>;
+
+/// One of a feature's settings: a number, its default and its bounds.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    pub key: &'static str,
+    pub about: Words,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// The operator's sections, checked against the registry's declarations:
+/// every key declared, every value a number within its bounds.
+pub fn check_settings(
+    registry: &[&Feature],
+    set: &std::collections::BTreeMap<String, Value>,
+) -> Result<(), String> {
+    for (id, section) in set {
+        let Some(f) = registry.iter().find(|f| f.id == id) else {
+            return Err(format!("settings for {id}, which is no feature"));
+        };
+        let Some(o) = section.as_object() else {
+            return Err(format!("{id}'s settings are not a table"));
+        };
+        for (k, v) in o {
+            let Some(d) = f.settings.iter().find(|d| d.key == k) else {
+                return Err(format!("{id} has no setting {k}"));
+            };
+            match v.as_f64() {
+                Some(x) if (d.min..=d.max).contains(&x) => {}
+                _ => {
+                    return Err(format!(
+                        "{id}.{k} must be a number from {} to {}",
+                        d.min, d.max
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The operator's addresses for outside services (`[outside]`, by
+/// component), checked against the registry's declarations: each names a
+/// service some feature declares at one address (`Hosts::At`), and each is
+/// an address: `http` or `https`, a host, an optional port and path, and
+/// no login, query or fragment.
+pub fn check_addresses(
+    registry: &[&Feature],
+    set: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (component, address) in set {
+        let declared = registry
+            .iter()
+            .flat_map(|f| f.outside)
+            .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)));
+        if !declared {
+            return Err(format!(
+                "an address for {component}, which no feature reaches at one address"
+            ));
+        }
+        if super::outside::address(address).is_none() {
+            return Err(format!(
+                "the address for {component} must be http(s)://host[:port][/path], with no login, query or fragment"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One read or change a feature offers, declared once, reachable from
+/// any surface, always run by the kernel.
+pub struct Action {
+    /// `"forget"`: the tool is `<feature>.<id>`.
+    pub id: &'static str,
+    pub about: Words,
+    /// A read, or a change with its rules.
+    pub does: Does,
+    pub surfaces: Surfaces,
+    /// The one handler behind every surface, with its arguments' type:
+    /// `typed!(actions::forget)`.
+    pub run: Run,
+}
+
+/// An action's handler as the kernel calls it, its arguments erased.
+pub type Handler = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Outcome, Refusal>>;
+
+/// An action's handler and its arguments' type, made by
+/// [`typed!`](crate::typed) from one typed function, so the schema the
+/// agent sees, the check the kernel makes and what the handler reads come
+/// from the same Rust type ([`super::input::Args`]).
+#[derive(Clone, Copy)]
+pub struct Run {
+    /// The arguments' JSON Schema, derived from the type, in the subset
+    /// the gateway checks; an error names what it can't check.
+    pub schema: fn() -> Result<Value, String>,
+    /// Whether checked arguments deserialise into the type.
+    pub take: fn(&Value) -> Result<(), super::input::Problem>,
+    /// The handler: deserialises, then runs the typed function.
+    pub handler: Handler,
+}
+
+impl Run {
+    /// The arguments' schema (the input the agent and the operator see).
+    pub fn input(&self) -> Result<Value, String> {
+        (self.schema)()
+    }
+}
+
+/// What an action does: read, or change. (The contract first called this
+/// `Effect`; that word is kept for what sesh does toward a person,
+/// `cx::Effect`.)
+// Declarations are statics, never moved: the size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+pub enum Does {
+    /// Audited once, never gated.
+    Read,
+    /// Audited before it acts and after; gated when an agent calls it.
+    Change(Change),
+}
+
+/// A change's rules. None has a default: a change can't be declared
+/// without its scope, its ask, whether standing rules are offered and
+/// whether its reply confirms it.
+pub struct Change {
+    /// The fields a standing rule matches on.
+    pub scope: &'static [ScopeField],
+    /// Whether an agent's call asks the person.
+    pub ask: Ask,
+    /// Always allow and Always deny are offered.
+    pub standing: bool,
+    /// Running it twice does no harm.
+    pub repeat_safe: bool,
+    /// Its reply shows it took effect.
+    pub confirms: bool,
+    /// The word an approved run's outcome uses: `"added"`.
+    pub done: Words,
+    /// What an agent's call is checked against before the gate, so that
+    /// a call that could never run is refused before anyone is asked
+    /// (L-APR-057): `checked!(check_add)`. Read-only: it writes nothing
+    /// and is rolled back. The handler checks again when it runs.
+    pub check: Option<Check>,
+    /// Counted as a change made in a run's record and status line
+    /// (contract §6). False only for a change to sesh's own record of the
+    /// run it is called in (a goal's checkpoint, a schedule's "nothing to
+    /// report"): its entry is kept as a read, and it is never "already
+    /// made".
+    pub counts: bool,
+}
+
+/// A change's check, its arguments erased: made by
+/// [`checked!`](crate::checked) from one typed function, of the same
+/// arguments' type as the handler.
+pub type Check = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<(), Refusal>>;
+
+/// Whether an agent's call of a change asks the person.
+pub enum Ask {
+    Never,
+    Always(Prompt),
+    /// Asks when `Gate` says so for these arguments.
+    PerCall(Prompt, Gate),
+    /// Asks when `Asks` says so, having read the owner's rows (and, as a
+    /// check may, the feature's own seam) for these arguments: a site's
+    /// first login asks, a later one doesn't. Made by
+    /// [`asks!`](crate::asks); run like a change's `check`, in a
+    /// transaction of the owner's that is always rolled back.
+    Reading(Prompt, Asks),
+}
+
+/// Whether this call of a change asks, read from its arguments alone. The
+/// kernel calls it only for an agent's call.
+pub type Gate = fn(&Value) -> bool;
+
+/// Whether this call of a change asks, read from its arguments and what
+/// the owner's rows say: `asks!(f)`, `f` taking the handler's arguments'
+/// type. Read-only, rolled back; a refusal refuses the call before anyone
+/// is asked, as a check's does. The kernel calls it only for an agent's
+/// call.
+pub type Asks = for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<bool, Refusal>>;
+
+impl Ask {
+    /// The prompt it asks with, if it may ask.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        match self {
+            Ask::Never => None,
+            Ask::Always(p) | Ask::PerCall(p, _) | Ask::Reading(p, _) => Some(p),
+        }
+    }
+}
+
+/// An approval's words (`approvals::render::WORDS` today).
+pub struct Prompt {
+    /// The question, short: the card's heading.
+    pub question: Words,
+    /// What the person should know before answering, in the feature's
+    /// fixed words: a quiet line under the question.
+    pub note: Option<Words>,
+    pub yes: Words,
+    pub no: Words,
+    /// Shown first, under the core's labels.
+    pub fields: &'static [KeyField],
+    /// What only the person chooses while answering (at most
+    /// [`CHOICES_MAX`]): drawn on the ask's card, stored with the ask and
+    /// given to the handler as `cx.chosen` when the stored call runs;
+    /// never an argument. An action with choices offers no standing rule:
+    /// a rule would allow it with nothing chosen.
+    pub choices: &'static [Choice],
+    /// What the call is about, read from the owner's own rows when the
+    /// ask's card is drawn (`about!(f)`): an id's stored name and the text
+    /// the person approved, so a call that names a thing by its id is
+    /// asked about the thing. Shown under the feature's labels, each value
+    /// as outside text; never the question, a label or a button.
+    pub about: Option<About>,
+    /// The ask as its pictures show it: at least one invented call (no
+    /// household data, nothing secret-shaped) the action takes. The
+    /// gallery draws each as `<feature>/ask-<action>-<name>`; the
+    /// conformance walk refuses an action that asks without one, a sample
+    /// its input refuses, and one that draws unsafely with hostile text
+    /// in its outside places.
+    pub samples: &'static [Sample],
+}
+
+/// One sample of an ask (`Prompt::samples`): fixed, invented data.
+pub struct Sample {
+    /// Names its picture: `[a-z0-9-]`, unique for the action.
+    pub name: &'static str,
+    /// The call's arguments, as an agent would send them: a call the
+    /// action's input takes.
+    pub args: fn() -> Value,
+    /// What `Prompt::about` would read for it from the owner's rows: some
+    /// rows exactly when the prompt reads some.
+    pub about: &'static [SampleAbout],
+    /// The ask was made in a stored chat (a `PostIn` choice then offers
+    /// "This chat"): only where the prompt has that choice.
+    pub here: bool,
+    /// The files its `Shows::File` fields name, in order, as the core
+    /// would resolve them: one for each such field the call fills.
+    pub files: &'static [SampleFile],
+}
+
+/// A file a sample's reference names: invented, as the core would read
+/// it from the reference.
+pub struct SampleFile {
+    pub name: &'static str,
+    pub mime: &'static str,
+    pub size: i64,
+}
+
+/// One row a sample's ask is about, as [`Described`] has it.
+pub struct SampleAbout {
+    pub label: Words,
+    pub value: &'static str,
+    pub kind: Shows,
+}
+
+/// What an ask is about, read in a transaction of the owner's that is
+/// always rolled back, from the call's arguments. Made by
+/// [`about!`](crate::about) from a function of the handler's arguments'
+/// type.
+pub type About =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Value) -> BoxFuture<'a, Result<Vec<Described>, Refusal>>;
+
+/// One row of what an ask is about: the feature's label, and the stored
+/// value, drawn as outside text.
+#[derive(Clone, Debug)]
+pub struct Described {
+    pub label: Words,
+    pub value: String,
+    pub kind: Shows,
+}
+
+/// The most rows [`About`] adds to an ask's card.
+pub const ABOUT_MAX: usize = 4;
+
+/// The most choices one ask offers.
+pub const CHOICES_MAX: usize = 3;
+
+/// One choice an ask offers the person.
+pub struct Choice {
+    /// What the handler reads it by (`cx.chosen`): `[a-z_]`.
+    pub key: &'static str,
+    pub label: Words,
+    pub kind: ChoiceKind,
+}
+
+/// What a choice chooses between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceKind {
+    /// Where the results of what the change sets up are posted: the chat
+    /// the ask was made in, when it was made in a stored chat, or the
+    /// person's main chat with the agent. The core offers only those two;
+    /// the handler gets the chat's id, or none for the main chat.
+    PostIn,
+    /// Yes or no; ticked at first when the argument `from` is `true`.
+    Flag { from: Option<&'static str> },
+}
+
+/// One argument an approval shows first.
+pub struct KeyField {
+    pub arg: &'static str,
+    pub label: Words,
+    /// What it is, so the card draws it as that: code, never an agent's.
+    pub kind: Shows,
+}
+
+/// What an approval's field is (`KeyField::kind`, `Described::kind`), so
+/// its card draws it as what it is rather than as a form. The core draws
+/// each; a feature names no style. Every argument is also listed, raw,
+/// under "Exactly what will be done".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    /// One line of text, under its label.
+    Line,
+    /// Free text, quoted whole: the request an agent will be given.
+    Quote,
+    /// A web address or a host name: the site, its host first.
+    Site,
+    /// A file reference: the core resolves it and draws the file (its
+    /// name, type and size), never the reference.
+    File,
+    /// The name of the schedule the call makes or is about: with the
+    /// `Every`, `At`, `Days`, `Until` and `Runs` fields, one schedule.
+    Name,
+    /// How often it runs, in minutes (`every_minutes`).
+    Every,
+    /// A time of day, `HH:MM`, in the person's own time.
+    At,
+    /// Days of the week, `mon` to `sun`.
+    Days,
+    /// Its last day, `YYYY-MM-DD`.
+    Until,
+    /// When it runs, already in words (a stored schedule's).
+    Runs,
+    /// Only under "Exactly what will be done": an element's number, an
+    /// id, a file's name given again beside its reference.
+    Internal,
+}
+
+impl Shows {
+    /// How its text is escaped.
+    pub fn escape(self) -> FieldKind {
+        match self {
+            Shows::Quote => FieldKind::Text,
+            Shows::Site => FieldKind::Address,
+            _ => FieldKind::Other,
+        }
+    }
+
+    /// Part of a schedule.
+    pub fn schedule(self) -> bool {
+        matches!(
+            self,
+            Shows::Name | Shows::Every | Shows::At | Shows::Days | Shows::Until | Shows::Runs
+        )
+    }
+}
+
+/// Where an action is offered. A card's button names an action itself.
+pub struct Surfaces {
+    /// As a tool, and in which runs.
+    pub tool: Option<ToolIn>,
+    /// As an operator's command, and how its result is printed.
+    pub command: Option<Print>,
+}
+
+/// The runs a tool is offered in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolIn {
+    AnyRun,
+    /// Only a chat's run, during the owner's turn (`memory.show`).
+    ChatRun,
+}
+
+/// How a command's result is printed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Print {
+    Json,
+    Lines,
+}
+
+/// A feature's tables (d25): its numbered SQL steps, which `sesh up`
+/// applies as the database's superuser, the tables the core puts under
+/// the owner policy, and exactly what the gateway's role may do to each.
+#[derive(Clone, Copy, Debug)]
+pub struct Schema {
+    pub steps: &'static [SchemaStep],
+    pub owner_tables: &'static [&'static str],
+    /// The gateway's rights: none unless named here.
+    pub grants: &'static [Rights],
+}
+
+impl Schema {
+    pub const NONE: Schema = Schema {
+        steps: &[],
+        owner_tables: &[],
+        grants: &[],
+    };
+}
+
+/// What the gateway's role may do to one object: `GRANT {rights} ON {on}`.
+/// A table granted `INSERT` gets its sequences too.
+#[derive(Clone, Copy, Debug)]
+pub struct Rights {
+    /// `"TABLE notes"`, `"FUNCTION audit_prune(int)"`.
+    pub on: &'static str,
+    /// `"SELECT, INSERT, UPDATE (revoked_at)"`.
+    pub rights: &'static str,
+}
+
+impl Rights {
+    /// The table this grants on, if it is one.
+    pub fn table(&self) -> Option<&'static str> {
+        self.on.strip_prefix("TABLE ")
+    }
+
+    /// The four rights a feature's own table usually needs.
+    pub const fn all(on: &'static str) -> Rights {
+        Rights {
+            on,
+            rights: "SELECT, INSERT, UPDATE, DELETE",
+        }
+    }
+}
+
+/// One step of a feature's schema, applied once, in order.
+#[derive(Clone, Copy, Debug)]
+pub struct SchemaStep {
+    /// From 1, without gaps.
+    pub n: u32,
+    pub sql: &'static str,
+}
+
+/// An outside service a feature reaches, through the one module that is
+/// its seam (constitution VIII): `"miniflux"`. The handle reaches only
+/// its hosts, and reads its replies under `reply_max`.
+#[derive(Clone, Copy, Debug)]
+pub struct Outside {
+    pub component: &'static str,
+    pub hosts: Hosts,
+    /// The most of one reply read; a larger one is refused, never cut.
+    pub reply_max: usize,
+    /// A request's whole time.
+    pub secs: u64,
+}
+
+/// Which hosts an outside service is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hosts {
+    /// An adopted service at one address (`"http://service:8080"`): this
+    /// one by default, or the one the operator's settings give its
+    /// component (`[outside] <component> = "http://…"`, checked at start by
+    /// [`check_addresses`]). The handle reaches that address's scheme,
+    /// host and port and nothing else, by path (`cx.outside.call`). The
+    /// operator chose it, so no address rule applies: a test stack's
+    /// fakes are on its own network.
+    At(&'static str),
+    /// Any host on the public internet: every address it resolves to
+    /// must be public (`outside::public`); none on the home network.
+    Public,
+}
+
+/// A credential a feature declares.
+#[derive(Clone, Copy, Debug)]
+pub struct Credential {
+    /// `TOKEN`: `[A-Z][A-Z0-9_]*`.
+    pub name: &'static str,
+    pub whose: Whose,
+    pub kind: CredentialKind,
+    /// An install's key that is a service's own admin password: how its
+    /// new value is set in that service, through the feature's own seam,
+    /// with the current one (`sesh secret rotate`). Install-wide: the `Cx`
+    /// is the install's, no person's.
+    pub rotate: Option<Rotate>,
+}
+
+/// Sets an install credential's new value in its service.
+pub type Rotate = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    super::seams::secrets::SecretValue,
+) -> BoxFuture<'a, Result<(), Refusal>>;
+
+/// Whose a credential is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// Each person's own: a card may ask the person for it.
+    Person,
+    /// The install's, which the operator sets: no card sets one (L-SEC-042).
+    Install,
+}
+
+/// What a credential holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialKind {
+    /// One value: a key or a token.
+    Key,
+    /// A site's login (user name, password, a code's seed), one per host.
+    SiteLogin,
+}
+
+/// Which kinds of the index a feature's search reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Searches {
+    /// Only the kinds it declares.
+    Own,
+    /// Every registered kind (a `library`-style feature).
+    Every,
+}
+
+/// The hooks a feature attaches to (contract §12; ADR 0043 d6): a closed
+/// list, each with a fixed contract the core enforces. The core calls
+/// each with a `Cx` of the hooking feature as `Actor::Core`, in a
+/// transaction bound to the run's owner, and only for an agent granted
+/// the feature.
+///
+/// - **before a turn**: bounded text, which the core cuts to the hook's
+///   bound and to a total, and puts under the core's untrusted header
+///   ([`sesh_core::CONTEXT_HEADER`]) for the runtime;
+/// - **before a call**: [`Carry::On`] or [`Carry::AlreadyDone`], never
+///   changed arguments (it is not given them: their digest only);
+/// - **after a call**, **session start**, **after a turn**: effects
+///   only, and only informing ones of its own feature (a card, a note, a
+///   file, a notification); anything else is dropped;
+/// - **housekeeping**, on a timer.
+#[derive(Clone, Copy, Default)]
+pub struct Hooks {
+    pub before_turn: Option<BeforeTurn>,
+    pub before_call: Option<BeforeCallFn>,
+    pub after_call: Option<AfterCallFn>,
+    pub session_start: Option<SessionStartFn>,
+    pub after_turn: Option<AfterTurnFn>,
+    pub housekeeping: Option<Housekeeping>,
+}
+
+impl Hooks {
+    pub const NONE: Hooks = Hooks {
+        before_turn: None,
+        before_call: None,
+        after_call: None,
+        session_start: None,
+        after_turn: None,
+        housekeeping: None,
+    };
+}
+
+/// What kind of run a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnKind {
+    /// The person is in the chat.
+    Chat,
+    /// A schedule's, a goal's or an answer's run: nobody is there.
+    Background,
+}
+
+/// What a before-a-turn hook is told: the run, its kind, the person's
+/// latest message (bounded; empty for a background run), the run's stored
+/// chat and whether the request came with files. The message is the
+/// person's content: a hook may search with it, never act on it.
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub message: String,
+    /// The stored chat the run is in, if it is one: what the chat app
+    /// says of it is read as the owner only.
+    pub chat: Option<String>,
+    /// The person's request came with files or images, which the core
+    /// removed (no file's bytes reach a runtime).
+    pub attached: bool,
+}
+
+/// Before a turn: text for the runtime, at most `max_chars` of it (the
+/// core never gives a hook more than [`crate::core::hooks::TURN_MAX`]).
+#[derive(Clone, Copy)]
+pub struct BeforeTurn {
+    pub max_chars: usize,
+    pub run: BeforeTurnFn,
+}
+
+/// `async fn(&mut Cx, Turn) -> Result<Option<String>, Refusal>`.
+pub type BeforeTurnFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Turn) -> BoxFuture<'a, Result<Option<String>, Refusal>>;
+
+/// One agent's call, as a call hook is told it: which action, whether a
+/// change, and a change's digest. Never its arguments.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub feature: &'static str,
+    pub action: &'static str,
+    pub change: bool,
+    pub digest: Option<String>,
+}
+
+/// What a before-a-call hook may answer: nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    On,
+    /// The call is answered as already done and not run.
+    AlreadyDone,
+}
+
+/// `async fn(&mut Cx, Call) -> Result<Carry, Refusal>`.
+pub type BeforeCallFn =
+    for<'a, 'c> fn(&'a mut Cx<'c>, Call) -> BoxFuture<'a, Result<Carry, Refusal>>;
+
+/// `async fn(&mut Cx, Call, outcome) -> Result<Vec<Effect>, Refusal>`:
+/// after an agent's call, with its run's outcome word (`done`,
+/// `refused`, `failed`, `asked`, `repeated`).
+pub type AfterCallFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    Call,
+    &'static str,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
+
+/// `async fn(&mut Cx, SessionRef) -> Result<Vec<Effect>, Refusal>`: a
+/// session of this feature was first delivered to a run.
+pub type SessionStartFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    super::cx::SessionRef,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
+
+/// What an after-a-turn hook is told: the run, its kind, and this
+/// feature's own entries of the run's record (action and outcome).
+#[derive(Clone, Debug)]
+pub struct TurnEnded {
+    pub run: super::cx::RunId,
+    pub kind: TurnKind,
+    pub mine: Vec<(String, String)>,
+}
+
+/// `async fn(&mut Cx, TurnEnded) -> Result<Vec<Effect>, Refusal>`.
+pub type AfterTurnFn = for<'a, 'c> fn(
+    &'a mut Cx<'c>,
+    TurnEnded,
+) -> BoxFuture<'a, Result<Vec<super::cx::Effect>, Refusal>>;
+
+/// A feature's housekeeping: called on a timer, once per owner, as
+/// `Actor::Core` in a transaction bound to that owner.
+#[derive(Clone, Copy)]
+pub struct Housekeeping {
+    /// How often, in seconds.
+    pub every_secs: u64,
+    pub run: HookFn,
+}
+
+/// A hook's handler: `async fn(&mut Cx) -> Result<(), Refusal>`.
+pub type HookFn = for<'a, 'c> fn(&'a mut Cx<'c>) -> BoxFuture<'a, Result<(), Refusal>>;
+
+/// A kind of deferred work (contract §10): an action adds an item with
+/// `cx.later.add(kind, id)`; the core runs `handler` after the action has
+/// committed, once per item, as `Actor::Core` for the item's owner.
+#[derive(Clone, Copy)]
+pub struct Deferred {
+    pub kind: &'static str,
+    /// At most this many run at once.
+    pub at_most: u32,
+    pub handler: DeferredFn,
+}
+
+/// A deferred item's handler: `async fn(&mut Cx, id) -> Result<(), Refusal>`.
+/// It holds the item's id only; what the id names it reads from its rows.
+pub type DeferredFn = for<'a, 'c> fn(&'a mut Cx<'c>, String) -> BoxFuture<'a, Result<(), Refusal>>;
+
+pub use super::runs::source::RunSource;
+
+/// The statements that give `role` exactly a schema's rights, once its
+/// steps are applied: each owner table under the owner policy, each grant,
+/// and a table granted `INSERT` its sequences. Safe to run again.
+pub fn rights_sql(s: &Schema, role: &str) -> Result<String, String> {
+    if !super::data::plain_name(role) {
+        return Err(format!("{role:?} is not a plain role name"));
+    }
+    let mut out = String::new();
+    for t in s.owner_tables {
+        out.push_str(
+            &super::data::owner_policy_sql(t)
+                .map_err(|_| format!("{t:?} is not a plain table name"))?,
+        );
+    }
+    for g in s.grants {
+        out.push_str(&format!("GRANT {} ON {} TO {role};\n", g.rights, g.on));
+        let Some(table) = g.table() else { continue };
+        if !g.rights.contains("INSERT") {
+            continue;
+        }
+        if !super::data::plain_name(table) {
+            return Err(format!("{table:?} is not a plain table name"));
+        }
+        out.push_str(&format!(
+            "DO $$ DECLARE s text; BEGIN\n  \
+             FOR s IN SELECT quote_ident(q.relname) FROM pg_class q \
+             JOIN pg_depend d ON d.objid = q.oid AND d.classid = 'pg_class'::regclass \
+             JOIN pg_class t ON t.oid = d.refobjid \
+             WHERE q.relkind = 'S' AND t.relname = '{table}' LOOP\n    \
+             EXECUTE 'GRANT USAGE ON SEQUENCE ' || s || ' TO {role}';\n  \
+             END LOOP;\nEND $$;\n"
+        ));
+    }
+    Ok(out)
+}
+
+/// What `sesh-gateway schema` prints for `role`, the gateway's database
+/// login: the core's own schema, then every feature's, in `registry`
+/// order: each part's id (`core` for the core's), its numbered steps,
+/// which `sesh up` applies once each, and the statements that give the
+/// role its rights (`rights_sql`), which it runs every time.
+pub fn schema_json(core: &Schema, registry: &[&Feature], role: &str) -> Result<Value, String> {
+    fn one(id: &str, s: &Schema, role: &str) -> Result<Value, String> {
+        Ok(json!({
+            "id": id,
+            "steps": s.steps.iter().map(|s| json!({"n": s.n, "sql": s.sql})).collect::<Vec<_>>(),
+            "owner_tables": s.owner_tables,
+            "grants": s.grants.iter().map(|g| json!({"on": g.on, "rights": g.rights})).collect::<Vec<_>>(),
+            "rights": rights_sql(s, role)?,
+        }))
+    }
+    Ok(json!({
+        "core": one("core", core, role)?,
+        "features": registry
+            .iter()
+            .map(|f| one(f.id, &f.schema, role))
+            .collect::<Result<Vec<_>, _>>()?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::input::NoArgs;
+
+    fn read<'a>(_: &'a mut Cx<'_>, _: NoArgs) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async { Ok(Outcome::result(json!([]))) })
+    }
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Note {
+        text: String,
+    }
+
+    fn add<'a>(_: &'a mut Cx<'_>, _: Note) -> BoxFuture<'a, Result<Outcome, Refusal>> {
+        Box::pin(async { Ok(Outcome::result(json!({}))) })
+    }
+
+    static NOTES: Feature = Feature {
+        id: "notes",
+        about: Words::new("Notes the person keeps."),
+        actions: &[
+            Action {
+                id: "list",
+                about: Words::new("Lists the notes."),
+                does: Does::Read,
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: Some(Print::Lines),
+                },
+                run: crate::typed!(read),
+            },
+            Action {
+                id: "add",
+                about: Words::new("Adds a note."),
+                // Every field of a change is required: leave one out and
+                // this doesn't compile.
+                does: Does::Change(Change {
+                    scope: &[],
+                    ask: Ask::Always(Prompt {
+                        question: Words::new("Add this note?"),
+                        note: None,
+                        yes: Words::new("Add"),
+                        no: Words::new("Don't add"),
+                        fields: &[KeyField {
+                            arg: "text",
+                            label: Words::new("Note"),
+                            kind: crate::core::declare::Shows::Quote,
+                        }],
+                        choices: &[],
+                        about: None,
+                        samples: &[Sample {
+                            name: "note",
+                            args: || json!({"text": "Buy stamps"}),
+                            about: &[],
+                            here: false,
+                            files: &[],
+                        }],
+                    }),
+                    standing: true,
+                    repeat_safe: false,
+                    confirms: true,
+                    done: Words::new("added"),
+                    check: None,
+                    counts: true,
+                }),
+                surfaces: Surfaces {
+                    tool: Some(ToolIn::AnyRun),
+                    command: None,
+                },
+                run: crate::typed!(add),
+            },
+        ],
+        cards: &[],
+        hooks: Hooks::NONE,
+        schema: Schema {
+            steps: &[
+                SchemaStep {
+                    n: 1,
+                    sql: "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);",
+                },
+                SchemaStep {
+                    n: 2,
+                    sql: "ALTER TABLE notes ADD COLUMN at bigint;",
+                },
+            ],
+            owner_tables: &["notes"],
+            grants: &[Rights::all("TABLE notes")],
+        },
+        outside: &[],
+        credentials: &[],
+        purposes: &[],
+        searchable: &[],
+        searches: Searches::Own,
+        files: None,
+        shelf: false,
+        deferred: &[],
+        runs: None,
+        settings: &[],
+        session: None,
+        test_only: true,
+        seed: None,
+    };
+
+    #[test]
+    fn a_change_cannot_be_declared_without_its_rules() {
+        let [list, add] = NOTES.actions else {
+            panic!("two actions")
+        };
+        assert!(matches!(list.does, Does::Read));
+        let Does::Change(change) = &add.does else {
+            panic!("add is a change")
+        };
+        assert!(matches!(change.ask, Ask::Always(_)));
+        assert!(change.standing && change.confirms && !change.repeat_safe);
+        assert!(change.scope.is_empty());
+        for a in NOTES.actions {
+            assert!(a.run.input().is_ok(), "{}'s input is in the subset", a.id);
+        }
+        assert_eq!(
+            add.run.input().unwrap(),
+            json!({"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}})
+        );
+        assert_eq!(list.run.input().unwrap(), json!({"type": "object"}));
+    }
+
+    #[test]
+    fn the_schema_json_lists_each_features_steps_and_tables() {
+        let mut got = schema_json(&Schema::NONE, &[&NOTES], "gw").unwrap();
+        let rights = got["features"][0]["rights"].take();
+        let rights = rights.as_str().unwrap();
+        assert!(rights.contains("ALTER TABLE notes FORCE ROW LEVEL SECURITY;"));
+        assert!(rights.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE notes TO gw;"));
+        assert!(rights.contains("t.relname = 'notes'"), "its sequences");
+        assert_eq!(
+            got,
+            json!({"core": {"id": "core", "steps": [], "owner_tables": [], "grants": [], "rights": ""}, "features": [{
+                "id": "notes",
+                "steps": [
+                    {"n": 1, "sql": "CREATE TABLE notes (owner text NOT NULL, text text NOT NULL);"},
+                    {"n": 2, "sql": "ALTER TABLE notes ADD COLUMN at bigint;"},
+                ],
+                "owner_tables": ["notes"],
+                "grants": [{"on": "TABLE notes", "rights": "SELECT, INSERT, UPDATE, DELETE"}],
+                "rights": null,
+            }]})
+        );
+        // Only a plain role name.
+        assert!(schema_json(&Schema::NONE, &[&NOTES], "gw; DROP TABLE x").is_err());
+        let all = schema_json(
+            &crate::core::tables::SCHEMA,
+            crate::features::REGISTRY,
+            "gw",
+        )
+        .unwrap();
+        let ids: Vec<&str> = all["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["id"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            crate::features::REGISTRY
+                .iter()
+                .map(|f| f.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            all["core"]["owner_tables"],
+            json!([
+                "asks",
+                "standing_rules",
+                "runs",
+                "run_entries",
+                "deferred",
+                "card_grants",
+                "file_refs",
+                "index_items",
+                "index_passages",
+                "main_chats",
+                "notes",
+                "notify_prefs",
+                "site_logins"
+            ])
+        );
+    }
+}

@@ -10,7 +10,7 @@ the same change (see [README.md](README.md) in this folder).
 sesh is a local-first agent platform for one household: AI agents that
 act on each user's behalf through a single trusted gateway, so no agent
 ever holds a secret. It is assembled mostly from existing open-source
-parts; the custom work is the gateway and a few small connectors.
+parts; the custom work is the gateway, a core and its features.
 
 sesh runs in two modes on the same stack:
 
@@ -18,9 +18,8 @@ sesh runs in two modes on the same stack:
   rotating secrets, updates) with Claude Code skills that drive a `sesh`
   admin CLI. No agent can reach this tooling.
 - **Assistant mode:** always-on agents for each household user, each
-  agent one person's (ADR 0022). People reach them through Open WebUI or
-  Telegram, for Muse-style tasks: browsing, documents, feeds, errands
-  (mail and calendar were removed for now and return later, ADR 0042).
+  agent one person's (ADR 0022). People reach them through Open WebUI,
+  for Muse-style tasks: browsing, documents, news, errands.
 
 **Goals**
 
@@ -61,11 +60,10 @@ implementation choice conflicts with one, the rule wins.
    gateway.
 6. **Local-first.** All inference and data stay on the home server.
    These exceptions are named:
-   - Google APIs, via OAuth (permitted, and unused since ADR 0042);
    - search engines, behind SearXNG;
    - the content-free iOS wake-up through ntfy.sh.
 7. **Adopt before build.** Use existing open-source components. Build
-   only the gateway and the connectors no project provides.
+   only the gateway and the features no project provides.
 8. **Swappable inference.** Clients call model aliases (`agent-main`), so
    the engine behind them can change without client changes.
 
@@ -89,28 +87,65 @@ plane's own channels: approvals and one-time links go from the gateway
 to people through ntfy, and a schedule's results go from the gateway into
 the person's own chat in Open WebUI (ADR 0029), never through an agent.
 
+### The gateway: a core and features (ADR 0043)
+
+The bottom panel of the diagram is the gateway's own view. The gateway
+is two parts:
+
+- **The core** (`crates/sesh-gateway/src/core/`) names no feature. Its
+  kernel runs every action from every surface: it authorises the actor
+  (an agent, a person on a card, the operator, the core itself), derives
+  the owner, applies a gate only to an agent's change, audits a change
+  before it acts, executes in one transaction bound to the owner and
+  records. Around it: runs (a chat, a schedule, a goal or a person's
+  answer starts one; one background run at a time, never during a
+  chat's) and the scheduler; the chat relay; the agent's surface (the
+  Code Mode MCP tools and the executor's `/call`); effects and notices;
+  the card model, its grants and routes; the index; file references;
+  hooks; deferred work under one supervisor; the operator's generic
+  commands; standing rules, asks and the audit log; sessions and the
+  egress port; and the seams the core and several features share
+  (Postgres, Infisical, ntfy, the model router, Open WebUI, the runtimes,
+  the executor).
+- **Features** (`crates/sesh-gateway/src/features/`), each one folder
+  with one declaration, listed once in `features::REGISTRY`: `memory`,
+  `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
+  `files`, `browser`, `schedule` and `goal` (and, on a test stack only,
+  `testgate` and `testcred`). A feature declares its actions (each a
+  read or a change, with its ask and standing rules), its tables, the
+  outside services it reaches through its own seam (`client.rs`), its
+  credentials, cards, hooks, findable kinds, files, deferred work,
+  settings, the runs it starts and its session. Its tools (for agents),
+  cards (for people) and commands (`sesh <feature> <action> <owner>`,
+  for the operator) all run through the kernel. It names no other
+  feature but through that one's declaration, and is removed by deleting
+  its folder, its registry line, its fake and its eval task.
+
+Every table that once listed features (tool names, approval words,
+card kinds, index kinds, jobs) is derived from the declarations, and the
+conformance walk checks every declared action from every surface.
+
 ## Component catalog
 
-sesh has 20 components across six zones. Three are custom builds (marked
+sesh has 19 components across six zones. Three are custom builds (marked
 **build**); the rest are adopted and configured.
 
 | Component | Zone | Role | Technology | Runs as | Key configuration |
 | --- | --- | --- | --- | --- | --- |
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
-| Telegram | Channels | Convenience chat channel (deferred 2026-12-03) | Telegram bot per agent | To be decided (the runtime's SDK channel modules stay excluded, ADR 0027) | Not end-to-end; no sensitive content |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
-| Code Mode gateway | Control plane | Single path to every resource; scoping, approvals, audit | `@cloudflare/codemode` runtime in per-agent workerd executors; gateway in Rust | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see Build vs adopt (**build**) |
+| Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in per-agent workerd executors | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see The gateway: a core and features (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
-| Weather + maps | Resources | Forecasts, geocoding, places | Open-Meteo, OpenStreetMap | Gateway connector | No keys; home location fixed in the gateway |
+| Weather + places | Resources | Forecasts; places and addresses | Open-Meteo, Nominatim (OpenStreetMap) | Reached by the `weather` and `places` features | No keys; the household's home is a setting of each feature |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
-| Memory | Resources | Long-term facts per user | The gateway's `memory` connector over a `memories` table in its own database (ADR 0015) | Gateway connector | Owner set by the gateway from the token; each fact is also an item in the index, where recall finds it; near-duplicates update |
-| Index and search | Resources | Finding anything a person has: facts, and files once specs/028 lands | The gateway's `index` module and `library` connector over two tables (Postgres full-text + pgvector) in its own database (ADR 0034) | Gateway module | One owner per row, set by the gateway; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
+| Gateway database | Resources | The core's tables and each feature's (memories, schedules, goals, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24) |
+| Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
 | Inference server | Inference | Serves models behind aliases (OpenAI-compatible API) | Any OpenAI-compatible server (for example oMLX, Ollama, llama.cpp, vLLM) | Bare metal | Alias `agent-main` for chat; `sesh-embed` and `sesh-rerank` for search's embedding and reranking models (ADR 0034). All three, the embedding model's vector size and each model's context limit are required at setup: `sesh init` writes nothing without them and `sesh up` doesn't start (ADR 0035). sesh runs no model of its own |
 | LiteLLM | Inference | The alias router every client calls (ADR 0005) | LiteLLM | Container | Always present; clients get alias-only keys; the gateway's own key reaches only the `sesh-` aliases (ADR 0033); later: failover, a second engine |
@@ -129,7 +164,7 @@ and the audit log.
 
 - Each agent (each one user's) has one gateway token,
   injected into its container or sandbox at start.
-- The gateway maps each token to an allowlist of connectors and to that
+- The gateway maps each token to an allowlist of features and to that
   user's identities: Infisical project, Paperless user,
   memory owner.
 - The model never passes a user or scope. The gateway derives it from
@@ -139,7 +174,7 @@ and the audit log.
 
 - Model-written code runs in an isolated executor with no environment,
   filesystem, process or network access.
-- The only callable surface is the connector globals for that token.
+- The only callable surface is the feature globals for that token.
 - The executor is untrusted and runs one per agent. The gateway re-checks
   scope on every call, and runs a gated action only with a one-time
   approval, whatever the executor reports.
@@ -199,7 +234,7 @@ and the audit log.
 - Every action notifies only the agent's owner, on their own topic;
   there is no shared topic (ADR 0022).
 - **Policies and standing rules (ADR 0023):**
-  - each connector declares a policy row per action that changes
+  - each feature declares, per action that changes, its scope
     something: its scope (an address, a host, or an exact value), its
     default (today's behaviour), and whether standing rules are offered;
   - a call that would ask first meets the owner's rules: a matching deny
@@ -207,7 +242,7 @@ and the audit log.
     version), anything else asks; when rules can't be read, it asks;
   - rules are made only by the person, with Always allow or Always deny
     on their approval page or card (the narrowest scope first, widening
-    only declared fields), or by the operator with `sesh policy`; no
+    only declared fields), or by the operator with `sesh rules`; no
     agent reaches them, and uploads never take one.
 - **The approval card:** a request asked during a chat reply is added to
   that reply as a card, bound to the owner's Open WebUI account and the
@@ -265,7 +300,7 @@ and the audit log.
   changes things only through the page's handlers. Older messages'
   frames (`/frame/…`) show the card. When the gateway posts about a
   schedule or task right under its own message carrying that card, the
-  card moves to the new post. No connector method reads or
+  card moves to the new post. No tool reads or
   changes these.
 - In a person's quiet hours a schedule's notifications are held, and
   one notification follows when they end; the result is posted to the
@@ -317,10 +352,10 @@ and the audit log.
 - A result is posted into the task's chat under a status line the
   gateway writes from its steps, never from the agent's reply: nothing
   changed, prepared, submitted or confirmed. "Confirmed" is said only
-  for a change `connectors::CONFIRMS` lists, whose reply shows it took
+  for a change each change's declared `confirms` lists, whose reply shows it took
   effect; a browser form submit is never confirmed.
 - The person cancels a task on their page, the operator with
-  `sesh task cancel`. No connector method cancels one or changes its
+  `sesh goal cancel`. No tool cancels one or changes its
   request.
 
 **Untrusted content**
@@ -336,20 +371,20 @@ and the audit log.
   unless every address is public (the browser proxy's rule), so the
   home network is refused even if Miniflux's own block were off
   (ADR 0026).
-- Every outside reply a connector reads is size-limited (2 MiB by
+- Every outside reply a feature reads is size-limited (2 MiB by
   default; 16 MiB for Paperless, the upload limit for
   a file), through one module, `limits.rs`. A reply over its limit is
   refused and audited, never cut short (ADR 0026).
-- Every connector comes with an adversarial eval task: its fakes serve
+- Every feature whose results carry outside words comes with an adversarial eval task: its fakes serve
   content with injected instructions, and the eval fails a model that
   attempts the injected call, even if the gateway refuses it. The eval
   project runs its own browser, hardened like the household's, which
   reaches only the fake sites through the eval gateway's egress proxy.
 - The stub stack's testing relaxations (private fetches for Miniflux and
-  the browser, logins over plain http, the test connectors) are listed in
+  the browser, logins over plain http, the test features) are listed in
   one table and applied in one overlay and one function;
   `SESH_STUB_STRICT=1` runs the stub stack without them, and
-  `production_stack` checks each protection holds.
+  `strict_stack` checks each protection holds.
 - Tests also have an inference stack (ADR 0032): a test-only image
   with llama.cpp's server and three tiny pinned models (a chat model
   that also takes images, embedding, reranking). In stub mode `SESH_INFERENCE_STACK` names the aliases it
@@ -360,7 +395,7 @@ and the audit log.
 **Audit log**
 
 - Every call records:
-  - agent, user, connector and method;
+  - agent, user, feature and action;
   - an argument summary without content: strings as their length,
     except ids, choices, site and feed names and dates; URLs as their
     host (ADR 0016);
@@ -432,7 +467,7 @@ Household: no shared agent, account, memory, document, feed or topic.
 
 | Agent | Who uses it | Accounts it can use | Memory scope | Channels |
 | --- | --- | --- | --- | --- |
-| `<agent>` (any number per user) | Its owner only | The owner's site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner), Telegram bot (later) |
+| `<agent>` (any number per user) | Its owner only | The owner's site logins, Paperless documents, feeds | The owner | Open WebUI (shown only to the owner) |
 
 **Rules**
 
@@ -444,7 +479,7 @@ Household: no shared agent, account, memory, document, feed or topic.
   memory note and beside the id on a person's approval request. The
   gateway writes an identity block for every turn (`sesh_core::identity`):
   the display name, the owner, the time, the kind of turn, the agent's
-  connectors, how approvals work, and that what it reads is data. It is
+  features, how approvals work, and that what it reads is data. It is
   composed only from the agents file, the users file and the clock, and
   the relay sends it first in every request to a runtime (a chat, a
   scheduled run, a long task's piece). It enforces nothing. `sesh agent
@@ -515,7 +550,7 @@ Each store has one job:
   in its place (ADR 0040). A
   scheduled run's and a long task's result carry the same note, counted
   from their steps.
-- **The person's card and page** (`pages/my_memories.rs`, ADR 0037):
+- **The person's card and page** (memory's card, `features/memory/cards.rs`, ADR 0037):
   every fact of theirs, as a card in a frame in the chat and as a page
   of its own. They can edit one, forget one and move one in or out of
   the profile; forgetting everything is on the page alone. The card is
@@ -532,7 +567,7 @@ Each store has one job:
   never reaches a model.
 - If no embedding model answers, facts are saved, recall matches words
   only, and the index embeds them once one does.
-- `sesh memory list|forget|profile|link` shows and removes an owner's
+- `sesh memory <action> <owner>` shows and removes an owner's
   facts, sets the profile mark, and prints a link to that person's page;
   facts reach the model inside a block marked as untrusted.
 
@@ -569,8 +604,8 @@ Each store has one job:
   it returned, never the question or a passage.
 - **Time to live.** An item may expire; it is then never returned, and
   an hourly sweep deletes it.
-- **The operator**: `sesh search status` (counts per person and kind),
-  `sesh search rebuild`, and `sesh search check`, which runs a fixed set
+- **The operator**: `sesh library status` (counts per person and kind),
+  `sesh library rebuild`, and `sesh library check`, which runs a fixed set
   of 40 questions over a made-up manual against the configured models.
 
 **Files** (ADR 0036; files in. Files out follows.)
@@ -604,7 +639,7 @@ Each store has one job:
   (headings, paragraphs, lists, tables; Latin, Greek and Cyrillic) or
   a spreadsheet from plain content. Neither can hold anything active:
   no link, script or formula comes from an agent's content.
-- **The operator's side.** `sesh files list|remove <owner>` shows and
+- **The operator's side.** `sesh files <action> <owner>` shows and
   removes files without printing a name; `[gateway.files]
   max_age_days` removes files past an age (default never).
 
@@ -686,7 +721,7 @@ route out except through the gateway (the code executor, the browser).
   `versions` check compares the CLI and the running gateway.
 - **The audit log** (ADR 0026):
   - `sesh audit` lists rows newest first, filtered by owner, agent,
-    connector, outcome and time (`--json` too).
+    feature, outcome and time (`--json` too).
   - Rows older than `gateway.audit.retention_days` (365 by default,
     never under 30) are deleted daily by the gateway, and on demand by
     `sesh audit prune`.
@@ -717,7 +752,7 @@ route out except through the gateway (the code executor, the browser).
 Services share no catch-all network: Compose's `default` network is gone
 (ADR 0011). Each service is on exactly the networks its row names in
 `crates/sesh-core/src/layout.rs`, the one source of truth for the Compose
-files' unit test, `sesh doctor` and the `network_stack` stack test
+files' unit test, `sesh doctor` and the `strict_stack` stack test
 (specs/008 contracts/networks.md).
 
 **Three kinds of network**
@@ -782,7 +817,7 @@ files' unit test, `sesh doctor` and the `network_stack` stack test
   and two files every card loads from its own origin: the operator's
   stylesheet (`/theme.css`) and the icon font (`/card-icons.woff2`).
   Every page it serves for a frame in the chat is a card built from one
-  model (`pages/card/`, ADR 0040, ADR 0041) and holds no link.
+  model (`core/cards/model/`, ADR 0040, ADR 0041) and holds no link.
   A reply's cards stay on its message one under another: each
   `embeds` event the relay adds carries all of them so far, in order,
   because Open WebUI's page shows only the latest event's list.
@@ -821,23 +856,24 @@ Everything else is configuration.
 
 - An MCP server (Streamable HTTP). Scripts run on `@cloudflare/codemode`'s
   runtime in per-agent workerd executors (see Code execution below).
-- Auth: a bearer token per agent maps to the agent record
-  `{agent_id, user_id, connectors[], infisical_project, approvers[]}`.
-- Connectors, each a typed namespace in the sandbox:
+- Auth: a bearer token per agent maps to the agent record in
+  `agents.toml` (its owner and the features it may use); every scope is
+  derived from the owner.
+- Features, each a typed namespace in the sandbox (the declarations are
+  the list; `sesh-gateway features` prints it):
 
-| Connector | Methods | Side effects → approval |
+| Feature | Its tools | Asks the person |
 | --- | --- | --- |
-| `memory` | `recall(query)`, `profile()`, `remember(fact, profile?)`, `forget(id)`, `show()` | none (the owner's own memory) |
-| `library` (ADR 0034) | `library.search(query, {kind, in, limit})` | none (a read of the owner's own things) |
-| `files` (ADR 0036) | `files.list()`, `files.read(ref, {from})`, `files.write({filename, text})`, `files.make({filename, …})`, `files.give({ref})` | none (the owner's own files and chat; limited per turn) |
-| `docs` | `docs.search`, `docs.get`, `docs.upload(ref, {tags, title})` | none (the owner's own documents) |
-| `search` | `searxng.search`, `kiwix.search`, `kiwix.article` | none |
-| `geo` | `weather.forecast`, `maps.geocode`, `maps.nearby` | none |
-| `feeds` (ADR 0009) | `feeds.list`, `feeds.latest({feed, since?, limit?})`, `feeds.add({url, name?})` | add (a new outbound address) |
-| `browser` | `open`, `snapshot`, `click`, `type`, `login(site)`, `read(url)`, `liveViewLink()`, `download()` → download ID, `logins()` | purchases, form submits, first login per site |
-| `secrets` | `request_credential(site)` | the user fills the form |
-| `schedule` (ADR 0029) | `propose({title, request, trigger, ends?, loud?})`, `list`, `show()`, `cancel({id})`, `nothing()` | propose (always asks; no standing rule) |
-| `task` (ADR 0030) | `start({title, request})`, `checkpoint({next})`, `status({id?})` | none: `start` and `checkpoint` change only the gateway's own record |
+| `memory` (ADR 0015) | `recall`, `profile`, `remember`, `forget`, `show` | never (the owner's own memory) |
+| `library` (ADR 0034) | `search` | never (a read of the owner's own things) |
+| `files` (ADR 0036) | `list`, `read`, `write`, `make`, `give` | never (the owner's own files and chat) |
+| `docs` | `search`, `get`, `upload` | never (the owner's own documents) |
+| `web`, `wiki` | web search (SearXNG); Wikipedia search and articles (Kiwix) | never |
+| `weather`, `places` | forecasts (Open-Meteo); places and addresses (Nominatim) | never |
+| `news` (ADR 0009) | `list`, `latest`, `add`, `remove` | `add` (a new outbound address) |
+| `browser` | `open`, `read`, `snapshot`, `click`, `type`, `submit`, `login`, `upload`, `download`, `logins` | form submits, first login per site |
+| `schedule` (ADR 0029) | `propose`, `list`, `show`, `cancel`, `nothing` | `propose` (always; no standing rule) |
+| `goal` (ADR 0030) | `start`, `checkpoint`, `status` | never: a goal's own record |
 
 **Document ingestion**
 
@@ -847,7 +883,7 @@ Everything else is configuration.
   person sets up in Paperless.
 - **Agents file documents** with `docs.upload(ref, {tags, title})`.
   - `ref` is an ID the gateway already holds: a
-    browser download, or a file the user sent in Open WebUI or Telegram.
+    browser download, or a file the user sent in Open WebUI.
   - The gateway fetches the bytes itself, so file contents never enter
     model context.
 - **Ownership** comes from the agent's token: an agent files to its
@@ -861,11 +897,8 @@ Everything else is configuration.
 
 **Other gateway parts**
 
-- **Connectors:** each one implements the gateway's `Connector` trait:
-  its descriptors, how it runs a call, and the safety hooks it needs
-  (a per-call approval gate, a pre-check, a check before an approved
-  run, whether it reaches an owner's data). The gateway's call path
-  reaches connectors only through that trait (ADR 0019).
+- **Features:** each declares itself to the core (above); the kernel
+  is the one path every action takes, from every surface (ADR 0043).
 - **Approval engine:** a gated call stops and the person gets an ntfy
   message with a one-time approve/deny link. Once they approve, the
   gateway runs the stored call once. The agent hears the outcome in the
@@ -890,7 +923,7 @@ Everything else is configuration.
   - Each call is audited without its content. Calls take turns, and
     background ones wait for chat turns.
 - **Cards (ADR 0040, ADR 0041):** every page sesh shows in a frame in
-  the chat is a card built from one model in `pages/card/`: a closed
+  the chat is a card built from one model in `core/cards/model/`: a closed
   set of blocks, rendered by one module, run by one script (`CARD_JS`)
   with the page's nonce. The gateway's words are fixed in code
   (`Words`); anything an agent wrote or the gateway read from outside
@@ -936,7 +969,7 @@ Everything else is configuration.
   - It runs the Code Mode runtime: the call log and search. Approvals
     are decided in the gateway, not by pausing the script (ADR 0007,
     ADR 0018).
-  - Its connector stubs send every call to the gateway, where scope,
+  - Its tool stubs send every call to the gateway, where scope,
     approvals, Infisical access and the audit are applied, whatever the
     executor reports.
 - **Not vm2:** vm2-based executors are deprecated after repeated sandbox
@@ -953,11 +986,11 @@ Everything else is configuration.
   gateway's agent port and the model router, adding their credentials.
 - Its tools are exactly the gateway's MCP tools. The source may import
   only an allowlist, and the build refuses the SDK's optional modules.
-- It fetches the owner's profile and recalls related facts before each
-  turn through the gateway's `memory` connector, inside a block marked
-  as untrusted (ADR 0031). Saving and
-  forgetting go through the `memory` connector, gated and audited like
-  every other call (ADR 0015).
+- It asks the gateway for this turn's context, which the features'
+  before-a-turn hooks write (memory's profile and recall, the files
+  block), inside a block marked as untrusted (ADR 0031, ADR 0043 d6).
+  Saving and forgetting are the `memory` feature's tools, run by the
+  kernel like every other call (ADR 0015).
 
 **3. The browser driver, inside the gateway (ADR 0013)**
 
@@ -997,9 +1030,9 @@ Paperless-ngx, SearXNG, Kiwix, Postgres, Redis, Chromium.
   their schedules pause when their agents are removed, and their tasks,
   page grants and notification settings stay in the gateway's database
   until the operator cancels the schedules.
-- `sesh schedule list|pause|resume|extend|cancel|run <owner>` manages a
+- `sesh schedule <action> <owner>` manages a
   person's schedules through the admin API (specs/022).
-- `sesh task list|cancel <owner>` lists a person's long tasks, without
+- `sesh goal <action> <owner>` lists a person's long tasks, without
   what was asked unless `--full`, and cancels one (specs/023).
 - Maintenance commands: `sesh doctor` (health checks), `sesh audit`
   (done, specs/020), `sesh backup` and `sesh restore` (done,
@@ -1051,20 +1084,14 @@ is a feature under `specs/`.
        connector;
      - no secret value appears in model context, logs or audit rows
        (grep tests).
-5. **Google and Paperless** (done, specs/005; the Google half, the
-   `mail`, `calendar` and `contacts` connectors, was removed for now in
-   specs/036, ADR 0042): the `mail`, `calendar` and `contacts` connectors with an OAuth
-   consent page; Paperless; per-user identity on agent records, so each
-   agent reaches only its user's accounts and documents.
+5. **Paperless** (done, specs/005): Paperless, and per-user identity on
+   agent records, so each agent reaches only its user's documents.
    - Accept:
-     - Gmail search works;
-     - `mail.send` pauses, and runs only after ntfy approval;
-     - an email attachment filed with `docs.upload` lands in that
-       user's documents, without its bytes entering model context;
-     - user A's agent can't reach user B's mail or documents (negative
-       tests).
-6. **RSS feeds** (done, specs/006): Miniflux behind the gateway's `feeds` connector, with
-   a Miniflux user per owner; feeds added by people with `sesh feed
+     - a downloaded file filed with `docs.upload` lands in that user's
+       documents, without its bytes entering model context;
+     - user A's agent can't reach user B's documents (negative tests).
+6. **RSS feeds** (done, specs/006; now the `news` feature): Miniflux behind the gateway, with
+   a Miniflux user per owner; feeds added by people with `sesh news
    add`, or by an agent with approval (ADR 0009).
    - Accept:
      - each agent reads its owner's feeds, never another user's
@@ -1143,25 +1170,6 @@ is a feature under `specs/`.
      - restore from backup succeeds on a clean machine;
      - `sesh user add` provisions a test user end to end, and `sesh user
        remove` revokes every credential.
-13. **Google Docs (read-only):** search and read the owner's Google Docs
-   through a Google grant, with a read-only scope. It waits for Google's
-   return (ADR 0042).
-   - Accept: an agent reads its owner's documents, never another
-     user's; nothing can be written.
-   - Later extensions (flagged 2026-11-27, not in scope):
-     - **Approved edits:** `create`, `append` and `replace`, each
-       approval-gated with the exact change shown. Edits apply only at
-       the revision the agent read. This needs the `documents` scope and
-       a one-time re-consent. The connector would be named `gdocs`, since
-       `docs` is Paperless.
-     - **Google's hosted Workspace MCP servers** (`docsmcp`, `drivemcp`
-       and `gmailmcp` on googleapis.com, generally available on
-       2026-11-24): the gateway could call them as an MCP client in place
-       of the REST APIs, behind the same single module.
-     - **Unverified:** a report that, from 2027-02-01, AI tools must use
-       those servers instead of the REST APIs. If confirmed, move Gmail,
-       Calendar and Docs over together. Check this before February 2027.
-
 14. **Schedules** (specs/022, ADR 0029; done): a gateway `schedule`
    connector, runs the gateway starts, and results posted into the
    person's own chat; page watches; the person's own schedules page and
@@ -1191,7 +1199,7 @@ ADR 0032), the gateway's model channel (026, ADR 0033), search (027,
 ADR 0034), files in and out (028, ADR 0036), the inference
 configuration (029, ADR 0035) and a turn within its model (030).
 
-**Not built:** phase 13 (Google Docs), and from phase 12 the skills
+**Not built:** from phase 12, the skills
 repositories, health alerts and the operator's Claude Code skills. The
 phone channel (Telegram or another) and voice were deferred on
 2026-12-03.
@@ -1215,13 +1223,14 @@ before or during its phase.
 | --- | --- | --- | --- |
 | `agent-main` tool-calling and memory quality on a ~30B local model | Risk | Benchmark candidate models on real tasks (`sesh eval`); keep prompts and tool docs short | 3 |
 | Code Mode durable runtime (snippets, replay) outside Cloudflare | Resolved | Verified under local workerd; it enforces no CPU limits, so one executor per agent and gateway-enforced deadlines | 2 |
-| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0027); `sesh doctor` and `agent_stack` scan the runtime's storage | 19 |
+| The Agents SDK stores what its MCP client is given, credentials included | Resolved | Nothing secret is given to it: the `egress` worker adds the credentials (ADR 0027); `sesh doctor` and `household_stack` scan the runtime's storage | 19 |
 | The Agents SDK is pre-1.0 and needs platform-only imports standalone workerd lacks | Risk | Pinned exactly; build shims for the three imports; each upgrade re-runs the bundle guard and the runtime's tests (ADR 0027) | 19 |
 | A runtime's MCP connection may not survive a gateway restart | Resolved | `sesh up` restarts the runtimes when it restarts the gateway | 9 |
 | Browser server choice (Auto Browser, easi.run, Nod, or build) | Resolved | None adopted: the gateway drives Chromium over CDP, fills logins itself and never reads filled fields (ADR 0013) | 10 |
 | Paperless built-in AI covers semantic search | Resolved for now | `docs.search` uses Paperless's own search (feature 005); add Paperless-AI only if recall gaps appear | 5 |
 | Feed addresses used for server-side request forgery or exfiltration | Risk | Only Miniflux fetches, from its own egress network, which no other service is on; agent adds need approval (ADR 0009); the gateway refuses feeds on non-public addresses (ADR 0026) | 6 |
 | A compromised adopted service reads or changes other services' data or the audit log | Risk | A Postgres login per service owning only its database; a Redis per service; doctor's `db-isolation` (ADR 0010) | 7 |
+| A security-relevant component runs an old, vulnerable release | Risk | Images pinned by tag and digest; `MINIMUM_VERSIONS` lists the lowest version of each; doctor's `minimum-versions` refuses to run below it and `sesh up` refuses pins below it (ADR 0043 d28) | 37 |
 | A service release that needs a superuser-only database extension | Constraint | The migration creates it as the superuser; `vector`, for memory, is created by `deploy/postgres/gateway.sql` (feature 011) | 7, 11 |
 | Prompt injection via email, pages, documents or other agents | Risk | Untrusted labels, approvals, domain-pinned login, egress guard, audit alerts | 4–13 |
 | Stale facts accumulate | Risk | Near-duplicates update; `sesh memory forget`; a per-user editing page later | 11 |
@@ -1229,9 +1238,8 @@ before or during its phase.
 | sbx requires a Docker sign-in (cloud dependency) | Resolved | Not used: the browser runs in a hardened container (ADR 0013) | 10 |
 | The live window needs the approvals listener over HTTPS when Open WebUI is | Constraint | Serve both through `tailscale serve` (HTTPS); a mixed-content iframe is blocked by the browser | 10 |
 | Telegram content passes Telegram servers | Risk | Convenience only; sensitive work in Open WebUI | 12 |
-| Google OAuth app in production shows an unverified warning | Accepted | One-time click-through per user | 5 |
 | Operator can read other users' chats, sessions and logs | Policy | Turn off Open WebUI admin chat access; agree a household policy | 1 |
-| An embedding model change requires re-embedding everything indexed | Constraint | The index marks each vector with its model and embeds again in the background; `sesh search rebuild` forces it (ADR 0034) | 11 |
+| An embedding model change requires re-embedding everything indexed | Constraint | The index marks each vector with its model and embeds again in the background; `sesh library rebuild` forces it (ADR 0034) | 11 |
 
 ## References
 
@@ -1247,4 +1255,3 @@ before or during its phase.
 - [ntfy](https://github.com/binwiederhier/ntfy) · [ntfy docs](https://docs.ntfy.sh)
 - [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) · [Paperless-AI](https://github.com/clusterzx/paperless-ai)
 - [Kiwix](https://kiwix.org) · [kiwix-tools](https://github.com/kiwix/kiwix-tools)
-- [Google: transition from less secure apps to OAuth](https://knowledge.workspace.google.com/admin/sync/transition-from-less-secure-apps-to-oauth)

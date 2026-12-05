@@ -218,6 +218,28 @@ pub fn sign_in(http: &dyn Http, base: &str, email: &str, password: &str) -> Resu
     sign_in_waiting(http, base, email, password, &RATE_LIMITED_WAITS)
 }
 
+/// The admin's session for one command: the first read signs in, the
+/// rest reuse it. Open WebUI counts every sign-in against the account's
+/// limit, so a doctor run that signed in once a check used two of the 15
+/// and a few runs in a row waited a minute each.
+#[derive(Default)]
+pub struct AdminSession(std::cell::OnceCell<std::result::Result<String, String>>);
+
+impl AdminSession {
+    pub fn token(
+        &self,
+        http: &dyn Http,
+        base: &str,
+        email: &str,
+        password: &str,
+    ) -> Result<String> {
+        self.0
+            .get_or_init(|| sign_in(http, base, email, password).map_err(|e| e.to_string()))
+            .clone()
+            .map_err(anyhow::Error::msg)
+    }
+}
+
 /// [`sign_in`], waiting `waits` in turn while Open WebUI answers 429.
 fn sign_in_waiting(
     http: &dyn Http,
@@ -959,7 +981,7 @@ pub(crate) mod tests {
             agents: vec![sesh_core::Agent {
                 name: "ana-bot".into(),
                 token_sha256: "0".repeat(64),
-                connectors: vec![],
+                features: vec![],
                 owner: "ana".into(),
                 runtime: Some(crate::runtime::NAME.into()),
                 display_name: None,
@@ -992,7 +1014,7 @@ pub(crate) mod tests {
         let agent = |name: &str, owner: &str, rt: bool| sesh_core::Agent {
             name: name.into(),
             token_sha256: "0".repeat(64),
-            connectors: vec![],
+            features: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
             display_name: None,
@@ -1118,6 +1140,29 @@ pub(crate) mod tests {
         let always = FakeHttp::new(|_, _, _| (429, json!({})));
         let e = sign_in_waiting(&always, "http://x", "a@b", "pw", &no_wait[..2]).unwrap_err();
         assert!(e.to_string().contains("(429)"), "{e}");
+    }
+
+    #[test]
+    fn one_command_signs_in_once() {
+        let tries = std::rc::Rc::new(std::cell::Cell::new(0));
+        let t = tries.clone();
+        let http = FakeHttp::new(move |_, _, _| {
+            t.set(t.get() + 1);
+            (200, json!({"token": "t"}))
+        });
+        let session = AdminSession::default();
+        for _ in 0..3 {
+            assert_eq!(session.token(&http, "http://x", "a@b", "pw").unwrap(), "t");
+        }
+        assert_eq!(tries.get(), 1, "one sign-in for the command");
+        let refused = FakeHttp::new(|_, _, _| (401, json!({})));
+        let session = AdminSession::default();
+        for _ in 0..2 {
+            let e = session
+                .token(&refused, "http://x", "a@b", "pw")
+                .unwrap_err();
+            assert!(e.to_string().contains("(401)"), "{e}");
+        }
     }
 
     #[test]

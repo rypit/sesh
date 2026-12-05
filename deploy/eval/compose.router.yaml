@@ -1,0 +1,80 @@
+# The eval project's own router (test-only; ADR 0043 d34): with
+# `SESH_EVAL_ROUTER=own` in stub mode, `sesh eval` adds this file to
+# deploy/eval/compose.yaml, so a run goes through LiteLLM as an
+# operator's does, with the stub as the model behind it, and needs no
+# household stack. The harness's key and the eval gateway's key are made
+# on it as `sesh up` makes `EVAL_ROUTER_KEY` and `GATEWAY_ROUTER_KEY`,
+# each limited to the same aliases; its config is `sesh up`'s
+# `litellm.yaml`, rendered from the run's `sesh.toml`.
+#
+#   SESH_EVAL_LITELLM_MASTER_KEY, SESH_EVAL_LITELLM_SALT_KEY,
+#   SESH_EVAL_LITELLM_DB_PASSWORD  new each run, never written to a file
+#   SESH_EVAL_CHANNEL_KEY  the eval gateway's key, made on this router
+#   SESH_EVAL_ROUTER_PORT  its loopback port, for the harness (7140)
+#   STUB_SCRIPT            the script the stub plays (pass or fail)
+services:
+  litellm-eval:
+    image: ghcr.io/berriai/litellm:v1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${SESH_EVAL_LITELLM_MASTER_KEY:?}
+      LITELLM_SALT_KEY: ${SESH_EVAL_LITELLM_SALT_KEY:?}
+      DATABASE_URL: postgresql://litellm:${SESH_EVAL_LITELLM_DB_PASSWORD:?}@postgres:5432/litellm
+      SESH_INFERENCE_API_KEY: none
+      LITELLM_TELEMETRY: "False"
+      STORE_MODEL_IN_DB: "False"
+    volumes:
+      - ${SESH_EVAL_DIR:?}/litellm.yaml:/app/config.yaml:ro
+    ports:
+      - "127.0.0.1:${SESH_EVAL_ROUTER_PORT:-7140}:4000"
+    # Its database; the gateway's model channel; the stub; its edge, only
+    # for its loopback port.
+    networks: [eval-litellm-db, eval-model, eval-router, eval-router-edge]
+    read_only: true
+    tmpfs: [/tmp, /root/.cache]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 1024
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')\""]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fakes:
+        condition: service_healthy
+
+  postgres:
+    networks: [eval-db, eval-litellm-db]
+
+  # The stub is the model behind the router, at the address stub mode's
+  # `sesh.toml` names, and plays the run's script.
+  fakes:
+    environment:
+      STUB_SCRIPT: ${STUB_SCRIPT:-}
+    networks:
+      eval-router:
+        aliases: [stub-llm]
+
+  # The model channel goes through the router, with its own key.
+  gateway-eval:
+    environment:
+      SESH_CHANNEL_KEY: ${SESH_EVAL_CHANNEL_KEY:-}
+    networks:
+      eval-model: {}
+
+networks:
+  # Only the router and its database.
+  eval-litellm-db:
+    internal: true
+  # Only the eval gateway and the router.
+  eval-model:
+    internal: true
+  # Only the router and the stub.
+  eval-router:
+    internal: true
+  # Only the router: so its port can be published on loopback.
+  eval-router-edge: {}

@@ -4,6 +4,7 @@
 - **Date**: 2026-12-03
 - **Feature**: specs/032-approval-summaries
 - **Supersedes / Amends**: ADR 0018 (what the approval page shows: the field-by-field view stays, and moves under the summary); ADR 0028 (a reply that waits for approval is no error)
+- **Amended by**: ADR 0043 (decision 10: an action's question and button words come from its feature's declaration, not the `WORDS` table, and stay fixed text by type)
 
 ## Context
 

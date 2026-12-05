@@ -1,0 +1,32 @@
+-- The browser's tables (specs/037; specs/010, ADR 0013). Both are
+-- owner-scoped: the core puts them under the owner policy and grants what
+-- the declaration names. A row's owner is the transaction's (the
+-- kernel's `sesh.owner`): no statement of the browser's names one. Which
+-- sites have a stored login is the core's (`site_logins`); a login is in
+-- the secret store alone.
+
+-- The sites whose first login with the stored login the person approved:
+-- a later login there asks nobody.
+CREATE TABLE browser_sites (
+    owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+    host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
+    at    bigint NOT NULL,
+    PRIMARY KEY (owner, host)
+);
+
+-- What an agent's browser downloaded, by the key its file reference
+-- names: kept for its agent, at most a few an agent, the oldest going
+-- first; read only as a reference's bytes, never into a model.
+CREATE TABLE browser_downloads (
+    owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+    key   text NOT NULL CHECK (key ~ '^[0-9a-f]{32}$'),
+    agent text NOT NULL,
+    ref   text NOT NULL,
+    name  text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 255),
+    mime  text NOT NULL,
+    size  bigint NOT NULL CHECK (size BETWEEN 0 AND 26214400),
+    bytes bytea NOT NULL,
+    at    bigint NOT NULL,
+    PRIMARY KEY (owner, key)
+);
+CREATE INDEX browser_downloads_by_agent ON browser_downloads (owner, agent, at);

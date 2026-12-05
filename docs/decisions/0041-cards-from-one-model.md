@@ -1,9 +1,10 @@
 # 0041. Cards from one model, on Open WebUI's theme, and what they show the agent is the agent's too
 
-- **Status**: Accepted
+- **Status**: Accepted; decision 2 superseded by 0043
 - **Date**: 2026-12-04
 - **Feature**: specs/035-cards-from-one-model
 - **Supersedes / Amends**: ADR 0037 (decision 7: `memory.show()` returned nothing about the memories), ADR 0039 (`browser.logins()` returned nothing about them), ADR 0040 (decision 1: the card's look and script; decision 7: `schedule.show()` returned nothing about any schedule)
+- **Amended by**: ADR 0042 (decisions 1, 3: `calendar.show`, the agenda and draft cards go, and Send is no longer an approval); ADR 0043 (decisions 4, 5, 10, 20: a card's buttons are actions the kernel runs and audits, card kinds and fixtures come from the features' declarations, and a show method works in any run)
 
 ## Context
 

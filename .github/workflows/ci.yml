@@ -80,6 +80,9 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: cargo-deny@0.22.1
+      # The kernel, conformance and feature tests' Postgres (specs/037).
+      - name: make test-db
+        run: make test-db
       - name: make check
         run: make check
 
@@ -164,8 +167,8 @@ jobs:
           retention-days: 1
 
   # The two images that share nothing with the Rust build, beside it
-  # rather than after it. Only four stack tests run the inference stack
-  # (specs/025), so it is an artifact of its own.
+  # rather than after it. Only the inference group runs the inference
+  # stack (specs/025), so it is an artifact of its own.
   images-extra:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -228,7 +231,7 @@ jobs:
           fi
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
-          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway/src/pages/|crates/sesh-gateway/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|Makefile$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(crates/sesh-gateway/src/core/cards/|crates/sesh-gateway/src/features/[^/]+/cards\.rs$|crates/sesh-gateway/examples/card-gallery\.rs$|scripts/card-gallery/|docs/screenshots/cards/|Makefile$)'; then
             echo "cards=true" >> "$GITHUB_OUTPUT"
           else
             echo "cards=false" >> "$GITHUB_OUTPUT"
@@ -274,15 +277,14 @@ jobs:
           cache-from: type=gha,scope=in-docker
           cache-to: type=gha,scope=in-docker,mode=max
 
-  # The stack tests, in parallel: the run takes about as long as the image
-  # jobs plus the slowest test. A test that restarts the stack many times
-  # is split in two (agent, foundation, eval), so that none sets the run's
-  # time by itself. GitHub runs at most 20 jobs at once here, and a job
-  # past that waits in a queue: with the two image jobs that leaves 18, so
-  # the shortest tests share a job (`the_stack_jobs_fit_the_runners`). Each test starts
-  # and removes its own stack. The repository is public, so the extra jobs
-  # cost no Actions minutes. A new stack test gets its own entry here; the
-  # `every_stack_test_has_a_ci_job` test fails until it does.
+  # The stack tier (ADR 0043 d23; crates/sesh-cli/tests/stack/main.rs):
+  # one job a stack configuration, each starting its stack once and
+  # checking every ledger line that configuration proves. The run takes
+  # about as long as the image jobs plus the slowest group. A pull request
+  # rotates one secret per way of applying a value in each group; pushes
+  # to main and manual runs rotate all 31 (SESH_STACK_ROTATIONS, below). A new check joins the group whose
+  # stack it needs (`the_stack_jobs_are_the_groups`); a new group gets its
+  # entry here (`every_stack_test_has_a_ci_job`).
   stack:
     # Not `needs: images`: a stack job starts at once and gets ready while
     # sesh's images build, then waits for them (below).
@@ -298,26 +300,15 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          - isolation_stack
-          - network_stack
+          - household_stack
+          - strict_stack
+          - lifecycle_stack
+          # The eval through its own router, with no household stack
+          # (ADR 0043 d34): beside the other groups, not after them.
           - eval_stack
-          - eval_failing_stack
-          - agent_stack
-          - agent_lifecycle_stack
-          - foundation_rotation_stack
-          - secrets_stack
-          - docs_stack
-          - ops_stack
-          - schedule_stack
-          - task_stack
-          - search_stack
-          # Two short tests in one job, one after the other, each with a
-          # stack of its own: together still shorter than the longest test.
-          - files_stack memory_stack
-          - feeds_stack gateway_stack
-          - production_stack foundation_stack
-          - inference_stack channel_stack
-          - hardening_stack browser_stack
+          # The real-browser test starts no stack: it runs after the
+          # inference group, on the same runner.
+          - inference_stack browser_chrome_stack
     name: stack (${{ matrix.tests }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -370,13 +361,14 @@ jobs:
           # A pull that fails here is tried again by `sesh up`.
           (xargs -P 6 -n 1 docker pull -q < /tmp/adopted-images || true) &
           cargo test --locked -p sesh-cli --test stack --no-run
+          cargo test --locked -p sesh-gateway --test browser_chrome --no-run
           wait
       - name: Wait for sesh's images
         env:
           GH_TOKEN: ${{ github.token }}
           WANT: >-
             sesh-images sesh-browser
-            ${{ (contains(matrix.tests, 'inference_stack') || contains(matrix.tests, 'channel_stack') || contains(matrix.tests, 'memory_stack') || contains(matrix.tests, 'search_stack')) && 'sesh-inference' || '' }}
+            ${{ contains(matrix.tests, 'inference_stack') && 'sesh-inference' || '' }}
         run: |
           run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           for i in $(seq 1 180); do
@@ -420,7 +412,7 @@ jobs:
           name: sesh-browser
           path: /tmp/images
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: (contains(matrix.tests, 'inference_stack') || contains(matrix.tests, 'channel_stack') || contains(matrix.tests, 'memory_stack') || contains(matrix.tests, 'search_stack'))
+        if: contains(matrix.tests, 'inference_stack')
         with:
           name: sesh-inference
           path: /tmp/images
@@ -444,6 +436,10 @@ jobs:
       - name: Stack test
         env:
           SESH_TEST_NO_INTERNET: "1"
+          # A pull request rotates one secret per way of applying a value;
+          # main and manual runs rotate every one (stack/support.rs,
+          # `all_rotations`).
+          SESH_STACK_ROTATIONS: ${{ github.event_name == 'pull_request' && 'short' || 'all' }}
           SESH_STACK_STATS: /tmp/stack-stats.md
           SESH_UP_TIMINGS: /tmp/up-timings.txt
         run: make stack-test STACK_TESTS="${{ matrix.tests }}"

@@ -1,0 +1,541 @@
+//! A feature's way out (specs/037 contract §4 `outside`; ADR 0043 d5;
+//! constitution II): an HTTP client that reaches only the hosts the
+//! feature declared, reads every reply under the declared limit, and
+//! refuses home-network addresses where the declaration says the public
+//! internet.
+//!
+//! - [`read`] is the core's one reader of an outside reply's body
+//!   (specs/020 R1): a reply announcing more than its limit is refused
+//!   unread, and one that passes the limit while being read is refused
+//!   there. Nothing is cut, so a partial reply is never parsed.
+//! - [`public`] is the one rule for what is on the public internet
+//!   (specs/010 R4, specs/020 R2): never a private, shared (CGNAT and
+//!   Tailscale), loopback, link-local, unique-local, multicast,
+//!   unspecified, documentation or reserved address.
+//! - A failure says how it failed, in the core's words, never the
+//!   service's address, a key or content (L-CNT-036).
+
+use super::cx::Refusal;
+use super::declare::{Feature, Hosts, Outside as Declared, Words};
+use super::seams::secrets::SecretValue;
+use crate::core::cards::model::words::Slot;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// Reading a reply
+
+/// Why a reply couldn't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFailed {
+    /// Larger than the limit: refused, never cut.
+    TooLarge,
+    /// The connection failed while reading.
+    Broken,
+}
+
+/// The whole body of `resp`, if it is at most `limit` bytes.
+pub async fn read(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>, ReadFailed> {
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(ReadFailed::TooLarge);
+    }
+    let mut body = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(c)) => {
+                if body.len() + c.len() > limit {
+                    return Err(ReadFailed::TooLarge);
+                }
+                body.extend_from_slice(&c);
+            }
+            Ok(None) => return Ok(body),
+            Err(_) => return Err(ReadFailed::Broken),
+        }
+    }
+}
+
+/// The body parsed as JSON, under `limit`.
+pub async fn read_json(resp: reqwest::Response, limit: usize) -> Result<Value, ReadFailed> {
+    let b = read(resp, limit).await?;
+    serde_json::from_slice(&b).map_err(|_| ReadFailed::Broken)
+}
+
+// ---------------------------------------------------------------------------
+// The public internet
+
+/// Whether `ip` is on the public internet.
+pub fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => public_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return public_v4(v4);
+            }
+            // IPv4-compatible (::a.b.c.d, deprecated): judged as IPv4.
+            if v6.segments()[..6].iter().all(|x| *x == 0) && !v6.is_loopback() {
+                return !v6.is_unspecified() && public_v4(v6.to_ipv4().expect("compatible"));
+            }
+            let s = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+                || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || (s[0] & 0xffc0) == 0xfec0 // site-local (deprecated)
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64
+                || s[0] == 0x2002) // 6to4
+        }
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || o[0] == 0
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 198 && (o[1] & 0xfe) == 18)
+        || o[0] >= 240)
+}
+
+/// The addresses `u`'s host is: itself when it is an address, else what
+/// it resolves to; none when it has no host or resolves to none. With
+/// [`public`], a feature checks an address it hands to a service that
+/// fetches it (a feed's), which the gateway itself never fetches.
+pub async fn addresses(u: &url::Url) -> Vec<IpAddr> {
+    let port = u.port_or_known_default().unwrap_or(80);
+    match u.host() {
+        Some(url::Host::Ipv4(ip)) => vec![ip.into()],
+        Some(url::Host::Ipv6(ip)) => vec![ip.into()],
+        Some(url::Host::Domain(d)) => tokio::net::lookup_host((d, port))
+            .await
+            .map(|a| a.map(|s| s.ip()).collect())
+            .unwrap_or_default(),
+        None => vec![],
+    }
+}
+
+/// Why a host can't be reached under the public-address rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unpinned {
+    /// Its name resolves to nothing.
+    Unknown,
+    /// One of its addresses is on the home network (or special).
+    NotPublic,
+}
+
+/// The one public-address rule as a connection uses it (specs/010 R4,
+/// specs/020 R2; ADR 0043 d8): the addresses `host` (a name, or an
+/// address, bracketed or not) is, each of which must be public or, in a
+/// test stack only, one of `allow`'s; the caller connects to exactly
+/// these, never resolving again, so a name that changes its answer after
+/// the check (DNS rebinding) reaches nothing new. A feature's way out to
+/// the public internet (`Hosts::Public`) and the egress port that session
+/// containers go out through (`core/egress.rs`) both use it.
+pub async fn pinned(host: &str, port: u16, allow: &[IpAddr]) -> Result<Vec<SocketAddr>, Unpinned> {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let addrs: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((bare, port))
+            .await
+            .map_err(|_| Unpinned::Unknown)?
+            .collect(),
+    };
+    if addrs.is_empty() {
+        return Err(Unpinned::Unknown);
+    }
+    if addrs
+        .iter()
+        .any(|a| !public(a.ip()) && !allow.contains(&a.ip()))
+    {
+        return Err(Unpinned::NotPublic);
+    }
+    Ok(addrs)
+}
+
+// ---------------------------------------------------------------------------
+// The handle
+
+/// A reply from an outside service, read whole under the limit.
+#[derive(Debug, Clone)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// Whether the service answered with success (2xx).
+    pub fn success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// The body as text, if it is UTF-8.
+    pub fn text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.body).ok()
+    }
+
+    /// The body as JSON; `None` if it isn't.
+    pub fn json(&self) -> Option<Value> {
+        serde_json::from_slice(&self.body).ok()
+    }
+}
+
+/// A request's method. With none given, a request is a GET, or a POST
+/// when it carries a body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// One part of a multipart form.
+pub enum Part<'b> {
+    /// A text field.
+    Text(&'b str, &'b str),
+    /// A file: its field, its name, its type and its bytes.
+    File {
+        field: &'b str,
+        name: &'b str,
+        mime: &'b str,
+        bytes: &'b [u8],
+    },
+}
+
+/// What a request carries besides its address.
+#[derive(Default)]
+pub struct Req<'b> {
+    /// Its method: see [`Method`].
+    pub method: Option<Method>,
+    /// A JSON body.
+    pub json: Option<&'b Value>,
+    /// A multipart form's parts (in place of a JSON body).
+    pub form: Option<&'b [Part<'b>]>,
+    /// The feature's own credential, as a bearer token.
+    pub bearer: Option<&'b SecretValue>,
+    /// A credential in a header the service names.
+    pub key_header: Option<(&'static str, &'b SecretValue)>,
+    /// A user name and its password, as HTTP basic authentication.
+    pub basic: Option<(&'b str, &'b SecretValue)>,
+}
+
+impl Req<'_> {
+    /// The method it is sent with.
+    pub fn method(&self) -> Method {
+        match self.method {
+            Some(m) => m,
+            None if self.json.is_some() || self.form.is_some() => Method::Post,
+            None => Method::Get,
+        }
+    }
+}
+
+/// A feature's HTTP client: only its declared hosts.
+pub struct Http<'a> {
+    feature: &'static Feature,
+    rows: super::data::Rows<'a>,
+    /// The operator's addresses for services declared at one address.
+    addresses: &'a BTreeMap<String, String>,
+}
+
+const REFUSED_HOST: Words =
+    Words::new("That address is not one this feature may reach; nothing was sent.");
+const REFUSED_PATH: Words =
+    Words::new("That path is not one this feature may ask for; nothing was sent.");
+const NOT_PUBLIC: Words =
+    Words::new("That address is on a home or private network; nothing was sent.");
+const BAD_PART: Words = Words::new("A file's type is not one that can be sent; nothing was sent.");
+const TOO_LARGE: &str = "The reply from {} was larger than {} bytes; none of it was used.";
+const UNREACHABLE: &str = "{} could not be reached.";
+const BROKEN: &str = "{} sent a reply that could not be read.";
+
+/// What every request says it is.
+const USER_AGENT: &str = "sesh";
+
+/// `s` as a service's address: `http` or `https`, a host, an optional
+/// port and path, no login, query or fragment.
+pub fn address(s: &str) -> Option<url::Url> {
+    let u = url::Url::parse(s).ok()?;
+    (matches!(u.scheme(), "http" | "https")
+        && u.host_str().is_some_and(|h| !h.is_empty())
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none())
+    .then_some(u)
+}
+
+/// Whether `a` and `b` are the same scheme, host and port.
+fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.origin() == b.origin()
+}
+
+/// `path` (from `/`) under `base`: refused if it holds a query, a
+/// fragment, a backslash, an encoded or literal dot segment, or would
+/// land anywhere but under `base`'s own path.
+fn under(base: &url::Url, path: &str) -> Option<url::Url> {
+    if !path.starts_with('/')
+        || path.contains(['?', '#', '\\'])
+        || path.split('/').any(|seg| {
+            let s = seg.to_ascii_lowercase().replace("%2e", ".");
+            s == "." || s == ".."
+        })
+    {
+        return None;
+    }
+    let root = base.path().trim_end_matches('/');
+    let mut u = base.clone();
+    u.set_path(&format!("{root}{path}"));
+    (same_origin(&u, base) && u.path().starts_with(root)).then_some(u)
+}
+
+impl<'a> Http<'a> {
+    pub(in crate::core) fn new(
+        feature: &'static Feature,
+        rows: super::data::Rows<'a>,
+        addresses: &'a BTreeMap<String, String>,
+    ) -> Http<'a> {
+        Http {
+            feature,
+            rows,
+            addresses,
+        }
+    }
+
+    /// Where `svc`, declared at one address, is: the operator's address
+    /// for it, else its declared one.
+    fn at(&self, svc: &Declared) -> Option<url::Url> {
+        let Hosts::At(default) = svc.hosts else {
+            return None;
+        };
+        address(
+            self.addresses
+                .get(svc.component)
+                .map(String::as_str)
+                .unwrap_or(default),
+        )
+    }
+
+    /// The declared service that admits `url`: one at one address whose
+    /// address has `url`'s scheme, host and port, else one on the public
+    /// internet.
+    fn service(&self, url: &url::Url) -> Option<&'static Declared> {
+        let at = self
+            .feature
+            .outside
+            .iter()
+            .find(|o| self.at(o).is_some_and(|a| same_origin(&a, url)));
+        at.or_else(|| {
+            self.feature
+                .outside
+                .iter()
+                .find(|o| matches!(o.hosts, Hosts::Public))
+        })
+    }
+
+    /// GET `url`.
+    pub async fn get(&self, url: &str, req: Req<'_>) -> Result<Reply, Refusal> {
+        self.send(url, req).await
+    }
+
+    /// GET `path` (from `/`, under its address's own path) with `query` on
+    /// `component`, a service this feature declares at one address
+    /// (`Hosts::At`). The query's values are encoded here, so nothing in
+    /// them can become another parameter. A path that would leave the
+    /// address (a dot segment, a query, a fragment) is refused unsent.
+    pub async fn call(
+        &self,
+        component: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        req: Req<'_>,
+    ) -> Result<Reply, Refusal> {
+        let Some(svc) = self
+            .feature
+            .outside
+            .iter()
+            .find(|o| o.component == component)
+        else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        let Some(base) = self.at(svc) else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        let Some(mut u) = under(&base, path) else {
+            return Err(Refusal::Outside(REFUSED_PATH));
+        };
+        if !query.is_empty() {
+            u.query_pairs_mut().extend_pairs(query);
+        }
+        self.request(svc, u, req).await
+    }
+
+    /// Sends `req` to `url`: refused unless the host is declared (and, for
+    /// the public internet, every address it resolves to is public), read
+    /// whole under the service's limit.
+    pub async fn send(&self, url: &str, req: Req<'_>) -> Result<Reply, Refusal> {
+        let Ok(u) = url::Url::parse(url) else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        }
+        let Some(svc) = self.service(&u) else {
+            return Err(Refusal::Outside(REFUSED_HOST));
+        };
+        self.request(svc, u, req).await
+    }
+
+    async fn request(&self, svc: &Declared, u: url::Url, req: Req<'_>) -> Result<Reply, Refusal> {
+        super::cx::not_holding(&self.rows, "an outside call");
+        let name = || Slot::Words(Words::new(svc.component));
+        let mut builder = reqwest::Client::builder()
+            .no_proxy()
+            .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(svc.secs.max(1)));
+        if matches!(svc.hosts, Hosts::Public) {
+            // Every address the name resolves to must be public, and the
+            // client connects to those addresses only (no second lookup).
+            let host = u.host_str().unwrap_or_default().to_string();
+            let port = u.port_or_known_default().unwrap_or(443);
+            let bare = host.trim_start_matches('[').trim_end_matches(']');
+            let addrs = match pinned(&host, port, &[]).await {
+                Ok(a) => a,
+                Err(Unpinned::Unknown) => {
+                    return Err(Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])));
+                }
+                Err(Unpinned::NotPublic) => return Err(Refusal::Outside(NOT_PUBLIC)),
+            };
+            if bare.parse::<IpAddr>().is_err() {
+                builder = builder.resolve_to_addrs(&host, &addrs);
+            }
+        }
+        let client = builder
+            .build()
+            .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?;
+        let method = match req.method() {
+            Method::Get => reqwest::Method::GET,
+            Method::Post => reqwest::Method::POST,
+            Method::Put => reqwest::Method::PUT,
+            Method::Patch => reqwest::Method::PATCH,
+            Method::Delete => reqwest::Method::DELETE,
+        };
+        let mut rb = client.request(method, u);
+        if let Some(body) = req.json {
+            rb = rb.json(body);
+        } else if let Some(parts) = req.form {
+            let mut form = reqwest::multipart::Form::new();
+            for p in parts {
+                form = match p {
+                    Part::Text(k, v) => form.text(k.to_string(), v.to_string()),
+                    Part::File {
+                        field,
+                        name,
+                        mime,
+                        bytes,
+                    } => {
+                        let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+                            .file_name(name.to_string())
+                            .mime_str(mime)
+                            .map_err(|_| Refusal::Outside(BAD_PART))?;
+                        form.part(field.to_string(), part)
+                    }
+                };
+            }
+            rb = rb.multipart(form);
+        }
+        if let Some(t) = req.bearer {
+            rb = rb.bearer_auth(t.expose());
+        }
+        if let Some((h, v)) = req.key_header {
+            rb = rb.header(h, v.expose());
+        }
+        if let Some((user, password)) = req.basic {
+            rb = rb.basic_auth(user, Some(password.expose()));
+        }
+        let resp = rb
+            .send()
+            .await
+            .map_err(|_| Refusal::Outside(Words::fill(UNREACHABLE, vec![name()])))?;
+        let status = resp.status().as_u16();
+        match read(resp, svc.reply_max).await {
+            Ok(body) => Ok(Reply { status, body }),
+            Err(ReadFailed::TooLarge) => Err(Refusal::Outside(Words::fill(
+                TOO_LARGE,
+                vec![name(), Slot::Num(svc.reply_max as i64)],
+            ))),
+            Err(ReadFailed::Broken) => Err(Refusal::Outside(Words::fill(BROKEN, vec![name()]))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+    }
+
+    #[test]
+    fn home_network_addresses_are_not_public() {
+        // L-EGR-020
+        for ip in [
+            v4(10, 0, 0, 1),
+            v4(172, 16, 5, 4),
+            v4(192, 168, 1, 1),
+            v4(127, 0, 0, 1),
+            v4(169, 254, 169, 254),
+            v4(100, 100, 100, 100),
+            v4(100, 64, 0, 1),
+            v4(0, 0, 0, 0),
+            v4(0, 1, 2, 3),
+            v4(255, 255, 255, 255),
+            v4(224, 0, 0, 1),
+            v4(192, 0, 2, 1),
+            v4(198, 18, 0, 1),
+            v4(240, 0, 0, 1),
+        ] {
+            assert!(!public(ip), "{ip} must be refused");
+        }
+        for s in [
+            "::1",
+            "::",
+            "fc00::1",
+            "fd7a:115c:a1e0::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+            "::ffff:127.0.0.1",
+            "2001:db8::1",
+            "64:ff9b::a00:1",
+            "2002:a00:1::1",
+            "ff02::1",
+            "::127.0.0.1",
+            "::10.0.0.1",
+        ] {
+            assert!(!public(s.parse().unwrap()), "{s} must be refused");
+        }
+        for s in [
+            "93.184.216.34",
+            "1.1.1.1",
+            "100.128.0.1",
+            "2606:4700::1111",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(public(s.parse().unwrap()), "{s}");
+        }
+    }
+}

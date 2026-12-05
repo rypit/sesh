@@ -32,6 +32,7 @@ axum = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "form", "multipart", "stream"] }
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server", "elicitation"] }
 sesh-core = { path = "crates/sesh-core", version = "0.1.0" }
+sesh-gateway = { path = "crates/sesh-gateway", version = "0.1.0" }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 flate2 = "1.1"
@@ -43,6 +44,9 @@ base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
+# specs/037: an action's arguments are a Rust type, its JSON Schema
+# derived from it. Already in the tree through rmcp.
+schemars = "1"
 serde_json = "1"
 tiny_http = "0.12"
 toml = "1"

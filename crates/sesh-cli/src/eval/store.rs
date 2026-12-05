@@ -229,8 +229,8 @@ pub fn show(dir: &Path, id: &str, task: &str) -> Result<String> {
     for c in &result.calls {
         out.push_str(&format!(
             "{}.{} {}{}\n",
-            c.connector.as_deref().unwrap_or("-"),
-            c.method.as_deref().unwrap_or("-"),
+            c.feature.as_deref().unwrap_or("-"),
+            c.action.as_deref().unwrap_or("-"),
             c.outcome,
             c.reason
                 .as_deref()

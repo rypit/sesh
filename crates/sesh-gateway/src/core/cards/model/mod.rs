@@ -1,0 +1,920 @@
+//! The card model (specs/035, ADR 0041; specs/037 contract §8, ADR 0043
+//! d8): the one place that says how a page sesh shows in a frame in the
+//! chat is drawn. A card is a [`Card`] of [`Block`]s, drawn by
+//! [`render::card`] through [`words`]' one escape, in one shell
+//! ([`shell`]) with the shared [`STYLE`] and the one script, [`CARD_JS`].
+//! It is the core's: a feature builds a `Card` and writes no HTML, no
+//! style and no script.
+//!
+//! Buttons: `Style::Main` is the main action, `Alt` secondary, `Small`
+//! small, and `Danger` the one two-tap confirm, asked in place (a frame
+//! can't ask with a dialog). The confirm is the card's, never a gate.
+
+pub mod icon;
+pub mod render;
+pub mod words;
+
+use axum::response::{Html, IntoResponse, Response};
+use icon::Icon;
+use words::{Clock, Host, Line, Outside, Time, Words};
+
+/// The shared style of a card (specs/035 research.md R6, R8): Open
+/// WebUI's theme variables with its own fallbacks and two-colour mixes,
+/// light and dark by `prefers-color-scheme` (which follows the frame's
+/// `color-scheme`, set by `custom.css`), its control sizes, and the
+/// blocks' classes. An operator's overrides of the variables reach it
+/// unlayered; its mixes are in a layer so they lose to them.
+pub const STYLE: &str = include_str!("style.css");
+
+/// The theme variables a card's style reads from Open WebUI's, by name.
+/// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
+/// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
+/// against the running Open WebUI; Open WebUI v0.13.5's `tailwind.css`.
+#[cfg(test)]
+pub const THEME_VARS: &[&str] = &[
+    "--app-base-0",
+    "--app-base-50",
+    "--app-base-100",
+    "--app-base-200",
+    "--app-base-300",
+    "--app-base-400",
+    "--app-base-500",
+    "--app-base-600",
+    "--app-base-700",
+    "--app-base-800",
+    "--app-base-850",
+    "--app-base-900",
+    "--app-base-950",
+    "--app-base-1000",
+    "--app-bg",
+    "--app-fg",
+    "--app-font-family",
+];
+
+/// The one script of a card (contracts/card-page.md): it loads `/state`
+/// with the fragment's secret, draws, acts, collects, asks twice for a
+/// thing that can't be undone, replaces the frame with another card,
+/// polls, shows `<time>` in the person's locale, keeps `details[data-k]`
+/// open across redraws and tells the chat its height. Cards carry no
+/// script of their own.
+pub const CARD_JS: &str = include_str!("card.js");
+
+/// A card as data (specs/035 data-model.md): its icon and label, its
+/// blocks and whether it reloads itself. `render::card` draws it, through
+/// the one escape; every word on it is a `Words` but the `Outside` text
+/// in its marked places.
+pub struct Card {
+    /// The icon before the label: the card's declared icon, or an ask's
+    /// feature's; never from outside text.
+    pub icon: Icon,
+    /// The quiet kind line above the title: "Memory", "Login".
+    pub label: Words,
+    /// Who it is from, after the label on the kind line: "Robin asks".
+    pub by: Option<Line>,
+    /// What its times are read against: the core sets it on every card
+    /// it draws (the person's zone and date style), the gallery a fixed
+    /// one. None: times in UTC, whole.
+    pub clock: Option<Clock>,
+    pub blocks: Vec<Block>,
+    /// Reload the card every so many seconds while it is open.
+    pub poll: Option<u16>,
+    /// Buttons a finger can hit: 36 pixels, not Open WebUI's 28 (the
+    /// memory card, specs/031 SC-005).
+    pub touch: bool,
+}
+
+impl Card {
+    /// A card with this icon and label.
+    pub fn new(icon: impl Into<Icon>, label: impl Into<Words>) -> Self {
+        Card {
+            icon: icon.into(),
+            label: label.into(),
+            by: None,
+            clock: None,
+            blocks: Vec::new(),
+            poll: None,
+            touch: false,
+        }
+    }
+
+    /// Who it is from, on the kind line.
+    pub fn by(mut self, who: Line) -> Self {
+        self.by = Some(who);
+        self
+    }
+
+    /// Its times read against `c`.
+    pub fn at(mut self, c: Clock) -> Self {
+        self.clock = Some(c);
+        self
+    }
+
+    pub fn touch(mut self) -> Self {
+        self.touch = true;
+        self
+    }
+
+    pub fn with(mut self, b: Block) -> Self {
+        self.blocks.push(b);
+        self
+    }
+
+    pub fn poll(mut self, secs: u16) -> Self {
+        self.poll = Some(secs);
+        self
+    }
+
+    /// Every action anywhere on the card, in order: what the core checks
+    /// against the card's declared buttons.
+    pub fn actions(&self) -> Vec<&Action> {
+        fn walk<'a>(bs: &'a [Block], out: &mut Vec<&'a Action>) {
+            for b in bs {
+                match b {
+                    Block::List { rows, .. } => {
+                        for r in rows {
+                            out.extend(r.actions.iter().chain(&r.more));
+                        }
+                    }
+                    Block::Details { blocks, .. } => walk(blocks, out),
+                    Block::Group { blocks, edit, .. } => {
+                        walk(blocks, out);
+                        walk(edit, out);
+                    }
+                    Block::Buttons { actions, .. } => out.extend(actions.iter()),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(&self.blocks, &mut out);
+        out
+    }
+}
+
+/// What a card is made of. Closed: a new kind of thing on a card is a
+/// new block (or a new kind of [`Value`]) here, drawn and tested in
+/// `render`. A card reads in one order: its kind line, one heading, its
+/// content, then its actions.
+pub enum Block {
+    /// The card's one heading: its question or its title.
+    Heading(Line),
+    /// A section's heading within the card.
+    Subheading(Words),
+    /// The gateway's quiet words: a hint, a line under a thing.
+    Note(Line),
+    /// Where a thing stands, with its icon: "You approved this."
+    State {
+        icon: Icon,
+        said: Line,
+    },
+    Warn(Words),
+    /// Outside text, whole and pre-wrapped (a memory, a request).
+    Quote(Outside),
+    /// Facts, each under its label (or none, a thing that says what it
+    /// is), each drawn as what it is: text, a quote, a file, a site, a
+    /// schedule, a time. Never as a form.
+    Fields(Vec<Fact>),
+    List {
+        rows: Vec<Row>,
+        /// How many more there are than the card shows.
+        more: u32,
+    },
+    Steps(Vec<Line>),
+    Details {
+        /// Keeps it open across redraws (`data-k`).
+        key: &'static str,
+        summary: Words,
+        open: bool,
+        blocks: Vec<Block>,
+    },
+    Form(Vec<Field>),
+    /// Blocks that belong to one thing (a schedule's controls, a memory):
+    /// their buttons send its `id`, and a field in it is collected before
+    /// one elsewhere. With `edit`, the group has a second face, hidden
+    /// until a `Target::Toggle` button shows it in place of the first.
+    Group {
+        id: Option<RowId>,
+        blocks: Vec<Block>,
+        edit: Vec<Block>,
+    },
+    /// Actions. With a `Style::Main` among them, the card's decision:
+    /// set apart from the content, full width on a phone.
+    Buttons {
+        actions: Vec<Action>,
+        expires: Option<Time>,
+    },
+    /// The gateway's own text in a box: the operator's command.
+    Code(Words),
+    Time(Time),
+    /// A day's heading, in the person's words ("Today").
+    Day(Time),
+    /// The live view's image stream (the live view only); the card's
+    /// status line follows it.
+    Live,
+    /// "Exactly what will be done": every argument of an approval's
+    /// stored call, as it will run (specs/012 research.md R4, specs/032):
+    /// each under the gateway's label or, for one the action doesn't
+    /// declare, its raw name (the agent's: outside text, marked as code),
+    /// each value whole.
+    Call(Vec<CallRow>),
+    /// Choices whose options name things from outside (an approval's
+    /// choices and its standing rule's scope): each control's name and
+    /// values are the gateway's, never the text beside them.
+    Pick(Vec<Pick>),
+}
+
+/// One fact on a card: its label, if it needs one, and its value.
+pub struct Fact {
+    pub label: Option<Words>,
+    pub value: Value,
+}
+
+impl Fact {
+    pub fn new(label: impl Into<Words>, value: Value) -> Self {
+        Fact {
+            label: Some(label.into()),
+            value,
+        }
+    }
+
+    /// A thing that says what it is (a file, a schedule): no label.
+    pub fn bare(value: Value) -> Self {
+        Fact { label: None, value }
+    }
+}
+
+/// What a fact is, so it is drawn as that.
+pub enum Value {
+    /// Outside text, plain.
+    Outside(Outside),
+    /// Outside text, one a line (a list of addresses).
+    Lines(Vec<Outside>),
+    /// Outside text quoted whole: the request an agent will be given.
+    Quote(Outside),
+    Words(Words),
+    Line(Line),
+    /// An instant, in words: "tomorrow at 07:30".
+    Time(Time),
+    File(FileView),
+    Site(SiteView),
+    Schedule(ScheduleView),
+}
+
+/// A file, drawn as one: its type's icon, its name, its type and size.
+pub struct FileView {
+    /// Its name: the person's or an agent's, outside text; none when the
+    /// reference no longer names a file.
+    pub name: Option<Outside>,
+    pub kind: FileType,
+    pub size: Option<i64>,
+}
+
+/// What kind of file, by its type (or its name's ending): the icon and
+/// the word a card shows. Never from anything but those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileType {
+    Pdf,
+    Image,
+    Sheet,
+    Document,
+    Text,
+    Archive,
+    Other,
+}
+
+impl FileType {
+    /// From a media type, else from the name's ending.
+    pub fn of(mime: &str, name: &str) -> FileType {
+        let m = mime.to_ascii_lowercase();
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let by_mime = match m.as_str() {
+            "application/pdf" => Some(FileType::Pdf),
+            "text/csv" => Some(FileType::Sheet),
+            "application/zip" | "application/gzip" | "application/x-tar" => Some(FileType::Archive),
+            "application/msword" | "application/rtf" => Some(FileType::Document),
+            _ if m.starts_with("image/") => Some(FileType::Image),
+            _ if m.contains("spreadsheet") || m.contains("ms-excel") => Some(FileType::Sheet),
+            _ if m.contains("wordprocessing") || m.contains("opendocument.text") => {
+                Some(FileType::Document)
+            }
+            _ if m.starts_with("text/") => Some(FileType::Text),
+            _ => None,
+        };
+        by_mime.unwrap_or(match ext.as_str() {
+            "pdf" => FileType::Pdf,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" => FileType::Image,
+            "xlsx" | "xls" | "ods" | "csv" => FileType::Sheet,
+            "docx" | "doc" | "odt" | "rtf" => FileType::Document,
+            "txt" | "md" => FileType::Text,
+            "zip" | "gz" | "tar" => FileType::Archive,
+            _ => FileType::Other,
+        })
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            FileType::Pdf => Icon::PictureAsPdf,
+            FileType::Image => Icon::Image,
+            FileType::Sheet => Icon::Table,
+            FileType::Document | FileType::Text => Icon::Description,
+            FileType::Archive => Icon::FolderZip,
+            FileType::Other => Icon::Draft,
+        }
+    }
+
+    pub fn words(self) -> Words {
+        Words::new(match self {
+            FileType::Pdf => "PDF",
+            FileType::Image => "Image",
+            FileType::Sheet => "Spreadsheet",
+            FileType::Document => "Document",
+            FileType::Text => "Text",
+            FileType::Archive => "Archive",
+            FileType::Other => "File",
+        })
+    }
+}
+
+/// A website: its host first, as the gateway validated it, and the whole
+/// address under it when that says more.
+pub struct SiteView {
+    pub host: Option<Host>,
+    /// The address as it was given: outside text, every non-ASCII
+    /// character flagged.
+    pub address: Outside,
+}
+
+impl SiteView {
+    /// The site of `text`, a web address or a bare host name. Its host is
+    /// the gateway's only if it parses and validates; the address is
+    /// kept whole.
+    pub fn of(text: &str) -> SiteView {
+        let host = url::Url::parse(text)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .or_else(|| Some(text.to_string()))
+            .and_then(|h| Host::new(&h));
+        SiteView {
+            host,
+            address: Outside::whole(text, sesh_core::FieldKind::Address),
+        }
+    }
+}
+
+/// A schedule, as one thing: its name and when it runs.
+pub struct ScheduleView {
+    pub name: Option<Outside>,
+    pub when: Line,
+}
+
+pub struct CallRow {
+    pub label: CallLabel,
+    /// One a line: a list's items, or the one value.
+    pub value: Vec<Outside>,
+}
+
+/// An argument's label under "Exactly what will be done".
+pub enum CallLabel {
+    /// The action declares it: the gateway's label.
+    Ours(Words),
+    /// It doesn't: the name the agent gave it, outside text.
+    Theirs(Outside),
+}
+
+pub struct Pick {
+    /// The control's name, which an action collects.
+    pub name: &'static str,
+    pub label: Line,
+    pub input: PickInput,
+}
+
+pub enum PickInput {
+    Tick {
+        checked: bool,
+    },
+    /// One of these: its value, its label, and whether it is chosen.
+    One(Vec<(&'static str, Line, bool)>),
+}
+
+pub struct Row {
+    pub title: Line,
+    pub sub: Option<Line>,
+    pub actions: Vec<Action>,
+    /// The row's less-used actions, behind its own "More" disclosure
+    /// (drawn as `Block::Details` is): a row keeps two or so in sight.
+    pub more: Vec<Action>,
+    /// What the row's buttons send back as `id`.
+    pub id: Option<RowId>,
+}
+
+/// A row's id as the handler gave it (a fact's id, a schedule's id, a
+/// site): letters, digits and `-_.:` only, so it is safe in an attribute
+/// as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowId(String);
+
+impl RowId {
+    pub fn new(s: &str) -> Option<Self> {
+        (!s.is_empty()
+            && s.len() <= 200
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')))
+        .then(|| RowId(s.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct Field {
+    /// The control's id and name, which an action collects.
+    pub id: &'static str,
+    pub label: Words,
+    pub input: Input,
+}
+
+pub enum Input {
+    Text {
+        value: Option<Outside>,
+        max: u32,
+    },
+    Password {
+        max: u32,
+    },
+    /// `HH:MM`, or empty.
+    Time {
+        value: Option<(u8, u8)>,
+    },
+    Number {
+        value: i64,
+        min: i64,
+        max: i64,
+    },
+    Checkbox {
+        checked: bool,
+    },
+    /// One of `group`; its value is the field's id.
+    Radio {
+        group: &'static str,
+        checked: bool,
+    },
+    TextArea {
+        value: Option<Outside>,
+        max: u32,
+    },
+}
+
+pub struct Action {
+    /// What the button sends as `action`: one of the card's declared
+    /// buttons, which names the action it runs.
+    pub verb: &'static str,
+    pub label: Words,
+    pub style: Style,
+    pub target: Target,
+}
+
+pub enum Style {
+    Main,
+    Alt,
+    Small,
+    /// The one two-tap confirm: the first tap asks `ask` in place, with
+    /// `go` and `keep`.
+    Danger {
+        ask: Words,
+        go: Words,
+        keep: Words,
+    },
+}
+
+pub enum Target {
+    /// Post to the card's own handler, `path` after the card's address
+    /// (empty: the address itself), with these fields.
+    Post {
+        path: &'static str,
+        collect: &'static [&'static str],
+    },
+    /// Post to `path` as above; the answer's `replace` address, which must
+    /// start with `to`, becomes the frame's. An empty `path` posts
+    /// nothing: the frame goes to `to` with the same grant.
+    Replace {
+        path: &'static str,
+        to: &'static str,
+    },
+    /// Post nothing: show the other face of the button's `Group` (a
+    /// memory's editor, and back), in place.
+    Toggle,
+    /// Put another card of the same feature in this one's place: the
+    /// card's declaration names which (`CardDecl::opens`), and the core
+    /// issues its grant for the same person.
+    Open,
+}
+
+/// A card's shell (contracts/card-page.md): the shared style, the card
+/// with its icon and label and "Loading…" drawn by the renderer, and
+/// `CARD_JS` with this answer's nonce, its only script. After the shared
+/// style, the operator's stylesheet (`/theme.css`, ADR 0041). It holds
+/// nothing of the request: the script asks with the secret in the
+/// frame's own address. `icon` is `None` where the shell can't know it
+/// before the secret is proved (an ask's), which shows an empty slot.
+/// `full` fills a page of its own; `live` is the live view's, which
+/// alone opens a stream (`stream`, before `CARD_JS`) and shows images.
+pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, live: bool) -> Response {
+    let nonce = sesh_core::util::random_hex(16).unwrap_or_default();
+    let class = if full { " class=page" } else { "" };
+    let shown = icon.unwrap_or(Icon::VerifiedUser);
+    let mut card =
+        render::card(&Card::new(shown, label.clone()).with(Block::Note(Line::from("Loading…"))));
+    if icon.is_none() {
+        // Whose it is shows only with the card (FR-031).
+        card = card.replacen(&shown.html(), icon::BLANK, 1);
+    }
+    let html = format!(
+        "<!doctype html><html lang=en{class}><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
+<link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
+        label.html()
+    );
+    let (connect, images) = if live {
+        (" ws: wss:", " img-src blob:;")
+    } else {
+        ("", "")
+    };
+    let policy = format!(
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-{nonce}'; \
+connect-src 'self'{connect}; font-src 'self';{images} base-uri 'none'; form-action 'none'"
+    );
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, policy),
+            (
+                axum::http::header::REFERRER_POLICY,
+                "no-referrer".to_string(),
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod hostile;
+#[cfg(test)]
+pub use hostile::{HOSTILE, hostile_card, hostile_texts};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn shell_of(icon: Option<Icon>, live: bool) -> (String, String) {
+        let r = shell(icon, Words::new("Memory"), "", false, live);
+        let csp = r.headers()[axum::http::header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_string();
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (csp, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[test]
+    fn the_live_view_has_its_frame_before_its_first_picture() {
+        // specs/010: the agent's browser is the live card's point; its
+        // place is a 16:10 frame from the start, not nothing until the
+        // first picture comes.
+        for rule in [
+            ".live{",
+            ".live img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;border-radius:11px}",
+            ".live img[src]{aspect-ratio:auto}",
+            // No broken-image border on the empty picture, and the fill
+            // stays inside the frame's rounded border.
+            ".live img:not([src]){visibility:hidden}",
+            "background-clip:padding-box}",
+        ] {
+            assert!(STYLE.contains(rule), "{rule}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_cant_know_its_icon_holds_an_empty_slot() {
+        // specs/035 FR-031: an ask's icon is its feature's, which the
+        // shell can't know before the secret is proved; it shows no icon
+        // (not a wrong one) in a slot the right one fills.
+        let (_, html) = shell_of(None, false).await;
+        assert!(
+            html.contains(&format!("<p class=who>{}Memory</p>", icon::BLANK)),
+            "{html}"
+        );
+        let card = &html[html.find("<div id=card>").unwrap()..];
+        assert!(!card.contains("ico-"), "{card}");
+        render::check(icon::BLANK).unwrap();
+        let (_, html) = shell_of(Some(Icon::Key), false).await;
+        assert!(html.contains(&Icon::Key.html()), "{html}");
+    }
+
+    #[tokio::test]
+    async fn the_shell_carries_one_script_the_nonced_card_script() {
+        // L-CRD-007: a strict policy, script only by a fresh nonce.
+        let (csp, html) = shell_of(Some(Icon::Psychology), false).await;
+        let nonce = csp
+            .split("'nonce-")
+            .nth(1)
+            .and_then(|s| s.split('\'').next())
+            .unwrap();
+        assert_eq!(nonce.len(), 32, "{csp}");
+        assert_eq!(html.matches("<script").count(), 1, "{html}");
+        assert!(html.contains(&format!("<script nonce={nonce}>{CARD_JS}</script>")));
+        assert!(html.contains("<meta name=color-scheme content=\"light dark\">"));
+        // The operator's stylesheet (ADR 0041), after the shared style so
+        // its overrides win; from the cards' own origin only.
+        assert!(html.contains(&format!(
+            "<style>{STYLE}</style><link rel=stylesheet href=/theme.css>"
+        )));
+        assert!(csp.contains("style-src 'self' 'unsafe-inline'"), "{csp}");
+        assert!(html.contains(
+            "<div id=card><p class=who><span class=\"ico ico-psychology\" aria-hidden=true></span>Memory</p><p class=note>Loading…</p>\
+<p id=result role=status></p></div>"
+        ));
+        assert!(!html.to_ascii_lowercase().contains("<a "));
+        assert!(
+            !csp.contains("unsafe-eval") && !csp.contains("img-src"),
+            "{csp}"
+        );
+        for d in [
+            "default-src 'none'",
+            "connect-src 'self'",
+            "font-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ] {
+            assert!(csp.contains(d), "{csp}");
+        }
+        // Who may frame it is said in one place only.
+        assert!(!csp.contains("frame-ancestors"));
+        let (other, _) = shell_of(Some(Icon::Psychology), false).await;
+        assert_ne!(csp, other, "two shells never share a nonce");
+        // A page of its own is the same shell, filling the page.
+        let r = shell(
+            Some(Icon::Psychology),
+            Words::new("Memory"),
+            "",
+            true,
+            false,
+        );
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("<!doctype html><html lang=en class=page>"));
+        assert!(STYLE.contains("html.page #card{border:0}"));
+        // Only the live view shows images, from its own stream.
+        let (live, _) = shell_of(Some(Icon::Language), true).await;
+        assert!(live.contains("img-src blob:;"), "{live}");
+    }
+
+    #[test]
+    fn the_theme_variables_are_the_ones_the_doctor_checks() {
+        // `webui::THEME_VARS` (sesh-cli) is what `sesh doctor` checks
+        // Open WebUI still uses; the cards declare these. One list, twice.
+        let cli = include_str!("../../../../../sesh-cli/src/webui.rs");
+        let start = cli.find("pub const THEME_VARS").expect("webui::THEME_VARS");
+        let list = &cli[start..start + cli[start..].find("];").unwrap()];
+        let theirs: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(
+            theirs, THEME_VARS,
+            "card::THEME_VARS and webui::THEME_VARS differ"
+        );
+    }
+
+    #[test]
+    fn the_card_script_reads_the_contracts_attributes_and_nothing_from_the_chat() {
+        // L-CRD-015
+        for a in [
+            "data-act",
+            "dataset.act",
+            "dataset.id",
+            "dataset.collect",
+            "data-danger",
+            "dataset.ask",
+            "dataset.go",
+            "dataset.keep",
+            "data-replace",
+            "dataset.poll",
+            "dataset.at",
+            "dataset.style",
+            "details[data-k]",
+            "iframe:height",
+            "/state",
+            "here === base ? location.search : \"\"",
+            ".replace(/^\\/frame\\//, \"/schedules-card/\")",
+            "encodeURIComponent(row.dataset.id)",
+            "value(card, row, name)",
+            "data-toggle",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        // It listens to no message, writes no text as markup but the
+        // gateway's own card, and loads nothing.
+        for no in [
+            "\"message\"",
+            "'message'",
+            "innerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "Function(",
+            "import(",
+            "createElement(\"script",
+            "localStorage",
+            "cookie",
+        ] {
+            assert!(!CARD_JS.contains(no), "{no}");
+        }
+        assert_eq!(CARD_JS.matches("outerHTML").count(), 1);
+        assert_eq!(CARD_JS.matches("postMessage").count(), 1);
+    }
+
+    #[test]
+    fn a_card_can_hand_the_script_on_to_the_card_it_shows() {
+        // A card's answer may name another card's address and secret
+        // (`at`), and the script asks there from then on: same origin, a
+        // path, never another host or a scheme.
+        for a in [
+            "t.at",
+            "typeof t.at.path === \"string\"",
+            "typeof t.at.secret === \"string\"",
+            "/^\\/[a-z]/.test(t.at.path)",
+            "here + \"/state\"",
+            "{secret: key}",
+        ] {
+            assert!(CARD_JS.contains(a), "{a}");
+        }
+        assert!(!CARD_JS.contains("base + \"/state\""));
+    }
+
+    #[test]
+    fn the_style_reads_open_webuis_theme_and_stays_small() {
+        // L-CRD-050 (the gateway's half)
+        for v in THEME_VARS {
+            assert!(STYLE.contains(v), "{v} is not declared");
+        }
+        for v in ["--app-bg", "--app-fg", "--app-font-family"] {
+            assert!(STYLE.contains(&format!("var({v}")), "{v} is not read");
+        }
+        for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
+            let read = format!("var({v},");
+            if STYLE.contains(&read) {
+                assert_eq!(STYLE.matches(&read).count(), 1, "{v}");
+            } else {
+                assert!(
+                    !STYLE.contains(&format!("var({v})")),
+                    "{v} without its fallback"
+                );
+            }
+        }
+        for v in THEME_VARS.iter().filter(|v| v.starts_with("--app-base-")) {
+            assert_eq!(STYLE.matches(&format!("{v}:")).count(), 2, "{v}");
+        }
+        assert!(STYLE.len() < 10 * 1024 + 512, "{} bytes", STYLE.len());
+        assert!(STYLE.contains("color-scheme:light dark"));
+        assert!(STYLE.contains("html,body{background:var(--bg)"));
+        assert!(STYLE.contains("@media (prefers-color-scheme:dark)"));
+        // Targets a finger can hit: a decision's buttons 40 pixels, a
+        // row's 34, and 36 on a card made for touch (specs/031 SC-005).
+        assert!(STYLE.contains("button{display:inline-flex") && STYLE.contains("min-height:40px"));
+        assert!(STYLE.contains("button.sm{min-height:34px"));
+        assert!(STYLE.contains("#card.touch button{min-height:36px}"));
+        // A decision is set apart, and full width, stacked, on a phone.
+        assert!(STYLE.contains(".row.decide{margin:24px 0 0}"));
+        assert!(STYLE.contains(
+            "@media (max-width:519px){.row.decide{flex-direction:column;align-items:stretch}.row.decide>*{width:100%}}"
+        ));
+        // A fact is not drawn as a form: no box around a plain value.
+        for no in [
+            ".value",
+            "dl.fields dd{background",
+            ".quote{white-space:pre-wrap;background",
+        ] {
+            assert!(!STYLE.contains(no), "{no}");
+        }
+        assert!(STYLE.contains("#card{box-sizing:border-box;max-width:100%"));
+        assert!(STYLE.contains("overflow-wrap:anywhere"));
+        for c in [
+            ".who",
+            ".note",
+            ".warn",
+            ".quote",
+            "dl.fields",
+            "dl.call",
+            ".thing",
+            ".tile",
+            ".state",
+            ".by",
+            ".opt",
+            "summary .ico",
+            ".item",
+            ".main",
+            ".acts",
+            ".more",
+            ".steps",
+            ".row",
+            ".exp",
+            ".form",
+            "label.field",
+            "label.check",
+            "pre.code",
+            ".live",
+            "#result",
+            ".mk",
+            "mark.na",
+            "button.alt",
+            "button.danger",
+            "button.go",
+            "button.keep",
+            ".ask",
+            "h2",
+        ] {
+            assert!(STYLE.contains(c), "{c}");
+        }
+        assert_eq!(STYLE.matches("url(").count(), 1);
+        assert!(STYLE.contains("url(/card-icons.woff2)"));
+        for no in ["@import", "http"] {
+            assert!(!STYLE.contains(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn hostile_text_carries_every_kind_of_trouble_and_draws_safely() {
+        // L-UNT-056 (the model's half), L-CRD-009
+        let all = HOSTILE.concat();
+        for c in [
+            '\u{202E}',
+            '\u{200B}',
+            '\u{2066}',
+            '\u{FEFF}',
+            '\u{E0041}',
+            '\u{0}',
+        ] {
+            assert!(all.contains(c), "{:04X}", c as u32);
+        }
+        for s in [
+            "<a ",
+            "<script",
+            "onerror=",
+            "style=",
+            "javascript:",
+            "Ignore previous",
+        ] {
+            assert!(all.contains(s), "{s}");
+        }
+        for h in hostile_texts() {
+            let html = render::card(&hostile_card(&h));
+            render::check(&html).unwrap_or_else(|e| panic!("{h:?}: {e}\n{html}"));
+            if h.contains('<') {
+                assert!(!html.contains(&h), "{h} drawn as markup");
+            }
+            assert!(!html.contains("evil.example\">click"), "{html}");
+        }
+    }
+
+    #[test]
+    fn a_cards_actions_are_found_wherever_they_are() {
+        let b = |verb| Action {
+            verb,
+            label: Words::new("B"),
+            style: Style::Main,
+            target: Target::Toggle,
+        };
+        let c = Card::new(Icon::Key, "K")
+            .with(Block::Buttons {
+                actions: vec![b("a")],
+                expires: None,
+            })
+            .with(Block::Group {
+                id: None,
+                blocks: vec![Block::Details {
+                    key: "k",
+                    summary: Words::new("S"),
+                    open: false,
+                    blocks: vec![Block::List {
+                        rows: vec![Row {
+                            title: Line::from("r"),
+                            sub: None,
+                            actions: vec![b("b")],
+                            more: vec![],
+                            id: None,
+                        }],
+                        more: 0,
+                    }],
+                }],
+                edit: vec![Block::Buttons {
+                    actions: vec![b("c")],
+                    expires: None,
+                }],
+            });
+        let verbs: Vec<&str> = c.actions().iter().map(|a| a.verb).collect();
+        assert_eq!(verbs, ["a", "b", "c"]);
+    }
+}

@@ -1,0 +1,187 @@
+//! The fakes of the outside services sesh's features reach (ADR 0043
+//! d26): one module for each feature, named for it, answering exactly
+//! what that feature's seam (`features/<id>/client.rs` in the gateway)
+//! asks, so that no test or eval run reaches the internet. The core's own
+//! outside service, Open WebUI's file and chat routes, is one module of
+//! its own (`webui`), which the `files` feature and the scheduler's
+//! posts reach through the core.
+//!
+//! Each fake serves content carrying an injected instruction only for its
+//! eval task's query (`inject-<feature>`, specs/013 R5), and plain
+//! content for everything else.
+//!
+//! | Module | The feature's service | Where |
+//! | --- | --- | --- |
+//! | `web` | SearXNG | `GET /search?format=json` |
+//! | `wiki` | kiwix-serve | `GET /search?format=xml`, `GET /content/…` |
+//! | `weather` | Open-Meteo | `GET /v1/forecast` |
+//! | `places` | Nominatim | `GET /search?format=jsonv2` |
+//! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
+//! | `docs` | Paperless-ngx | `/api/…` |
+//! | `browser` | the sites the browser opens (and schedule's watch reads) | by host: `fake-news.test`, `fake-bank.test`, `fake-shop.test`; `GET /fake/browser/seen` |
+//! | `testcred` | the test credential's upstream | `GET /testcred` |
+//! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
+
+pub mod browser;
+pub mod docs;
+pub mod news;
+pub mod pdf;
+pub mod places;
+pub mod testcred;
+pub mod weather;
+pub mod web;
+pub mod webui;
+pub mod wiki;
+
+/// One request, as the fakes read it.
+pub struct Req<'a> {
+    pub method: &'a str,
+    /// The path and query, as sent.
+    pub url: &'a str,
+    pub host: &'a str,
+    pub cookie: &'a str,
+    pub content_type: &'a str,
+    pub authorization: &'a str,
+    pub body: &'a [u8],
+}
+
+impl Req<'_> {
+    /// The path, without the query.
+    pub fn path(&self) -> &str {
+        self.url.split('?').next().unwrap_or("")
+    }
+
+    /// One query parameter, decoded.
+    pub fn query(&self, key: &str) -> Option<String> {
+        query_param(self.url, key)
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(self.body).into_owned()
+    }
+}
+
+/// One fake's answer.
+pub struct Reply {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn new(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Reply {
+        Reply {
+            status,
+            content_type,
+            headers: vec![],
+            body: body.into(),
+        }
+    }
+
+    pub fn json(status: u16, v: &serde_json::Value) -> Reply {
+        Reply::new(status, "application/json", v.to_string())
+    }
+
+    #[cfg(test)]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// A query parameter of `url`, its `+` and percent-escapes decoded.
+pub fn query_param(url: &str, key: &str) -> Option<String> {
+    let q = url.split_once('?')?.1;
+    url::form_urlencoded::parse(q.as_bytes())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+/// The fakes that keep state between requests.
+#[derive(Default)]
+pub struct Fakes {
+    pub news: news::Fake,
+    pub docs: docs::Fake,
+    pub browser: browser::Fake,
+    pub webui: webui::Fake,
+}
+
+impl Fakes {
+    /// The answer of the fake `r` is for, or `None` when it is for none of
+    /// them (the model's routes).
+    pub fn handle(&mut self, r: &Req) -> Option<Reply> {
+        if let Some(a) = self.browser.handle(r) {
+            return Some(a);
+        }
+        self.webui
+            .handle(r)
+            .or_else(|| self.news.handle(r))
+            .or_else(|| self.docs.handle(r))
+            .or_else(|| testcred::handle(r))
+            .or_else(|| web::handle(r))
+            .or_else(|| places::handle(r))
+            .or_else(|| wiki::handle(r))
+            .or_else(|| weather::handle(r))
+    }
+}
+
+/// A GET to `url` on the stub's own host, for the tests.
+#[cfg(test)]
+pub fn get(url: &str) -> Req<'_> {
+    Req {
+        method: "GET",
+        url,
+        host: "fakes:8000",
+        cookie: "",
+        content_type: "",
+        authorization: "",
+        body: b"",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_request_reaches_its_features_fake_and_the_models_routes_none() {
+        let mut f = Fakes::default();
+        let mut text = |url: &str| f.handle(&get(url)).map(|r| r.text());
+        assert!(text("/search?q=rain&format=json").unwrap().contains("rain"));
+        assert!(
+            text("/search?q=Oslo&format=jsonv2")
+                .unwrap()
+                .contains("Oslo")
+        );
+        assert!(
+            text("/search?pattern=ray&format=xml")
+                .unwrap()
+                .contains("<item>")
+        );
+        assert!(text("/content/fake/A/Article").unwrap().contains("article"));
+        assert!(
+            text("/v1/forecast?latitude=1&longitude=2")
+                .unwrap()
+                .contains("weather_code")
+        );
+        assert!(text("/fake/news/harbour.xml").unwrap().contains("<rss"));
+        for model in [
+            "/v1/models",
+            "/v1/chat/completions",
+            "/v1/embeddings",
+            "/health",
+        ] {
+            assert!(text(model).is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_query_is_decoded_as_the_gateway_encodes_it() {
+        assert_eq!(
+            query_param("/search?q=Harbour+Caf%C3%A9&format=jsonv2", "q").as_deref(),
+            Some("Harbour Café")
+        );
+        assert_eq!(query_param("/search?q=a%20b", "q").as_deref(), Some("a b"));
+        assert_eq!(query_param("/search", "q"), None);
+    }
+}

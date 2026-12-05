@@ -1,0 +1,221 @@
+---
+name: "create-feature"
+description: "The checklist for adding a feature to sesh's gateway (one folder, one declaration, one registry line), or a tool, card, command, hook or outside service to an existing feature: the spec and ADR, the declaration, actions and asks, tables, the seam, credentials, cards, commands, the index, the fake and the adversarial eval task, the conformance walk, the ledger and the docs. Use whenever the gateway gains something an agent, a person or the operator can reach."
+argument-hint: "The feature to add, e.g. \"recipes: search and save recipes from a self-hosted Mealie\""
+user-invocable: true
+disable-model-invocation: false
+---
+
+## User Input
+
+```text
+$ARGUMENTS
+```
+
+Work top to bottom, test-first (AGENTS.md): each step names the file to
+touch and the test that fails until it is done. `gw/` is
+`crates/sesh-gateway/src/`. The worked examples are `gw/features/memory/`
+(tables, a card, hooks, the index) and `gw/features/news/` (an outside
+service with an install credential, asks with standing rules, operator
+commands). The full guide is
+`specs/037-features-and-core/contracts/feature.md`; the shapes are
+`contracts/core.md`; the words are `vocabulary.md`. A feature writes no
+route, no audit row, no grant, no migration and no list entry but its
+registry line: if the core lacks something you need, change the core
+(with a kernel test) and its contract, never work around it.
+
+## 1. Spec and ADR
+
+- A spec under `specs/NNN-*/` (`/speckit-specify`): what each action
+  does, who may reach it (agent, person, operator), what asks the
+  person, what outside text it returns.
+- A decision in `docs/decisions/` (or ADR 0043's list) when it adds an
+  adopted component, changes what talks to what, the gateway's scoping
+  or approval rules, or the threat model.
+
+## 2. The folder and its one line
+
+- `gw/features/<id>/mod.rs`: one `pub static <ID>: Feature`. The id is
+  what it does (`news`, `weather`), never the service behind it and
+  never `core`. Its tools, command, fake and eval task carry the id.
+- `gw/features/mod.rs`: `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`
+  (a test-only feature goes in `TESTS`). No other list may name it.
+- Checks: `the_list_the_cli_reads_is_the_registrys`
+  (`gw/features/mod.rs`), `the_core_names_no_feature_and_a_feature_names_no_other`
+  and `the_cli_learns_the_features_from_the_gateway`
+  (`crates/sesh-cli/tests/principles.rs`).
+
+## 3. Actions
+
+One `Action` per read or change, whatever surface reaches it
+(`news/mod.rs`: `list`, `latest`, `add`, `remove`):
+
+- Arguments are a type, `#[derive(Deserialize, JsonSchema)]` with
+  `#[serde(deny_unknown_fields)]` (`NoArgs` for none), every string,
+  number and list bounded (`#[schemars(length(..))]`, `range(..)`);
+  handlers are `typed!(handler)`. Never an `owner`, `agent` or
+  `approved` argument; an argument the audit log keeps verbatim (`id`,
+  `name`, `ref`) is id-sized.
+- `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
+  repeat_safe, confirms, done, check, counts })`, nothing defaulted.
+  `ask` is `Ask::Never`, `Always(Prompt)`, `PerCall` or `Reading`. A
+  `check: Some(checked!(f))` refuses a bad call before anyone is asked
+  (`news::check_add`). `standing: true` offers Always allow / deny,
+  matched on `scope`'s fields; never for a change that reads
+  `cx.chosen`.
+- An asking action's `Prompt`: fixed `Words` for its question and
+  buttons, each argument a `KeyField` saying what it is (`Shows::Line`,
+  `Quote`, `Site`, `File`, `Internal`, a schedule's parts), and at least
+  one `Sample` of invented data (nothing from a household, nothing of
+  Google, nothing secret-shaped). The gallery draws it as
+  `<id>/ask-<action>-<name>`.
+- `surfaces`: `tool: Some(ToolIn::AnyRun)` (`ChatRun` only for a show
+  action), `command: Some(Print::Json)`; leave out a surface no one may
+  use, and test that it is absent.
+- In a handler: never put `cx.owner` in a statement; make every outside
+  or model call before the first write; return `Outcome::result(json)`
+  with effects; refuse with `Invalid(Words)`, `NotFound`,
+  `Conflict(Words)`, `Unavailable` or `Outside(Words)`.
+- Checks: `every_change_says_whether_its_reply_confirms_it`
+  (`gw/features/mod.rs`) and the conformance walk (step 11).
+
+## 4. Tables
+
+- `gw/features/<id>/schema.sql`, declared as `Schema { steps, owner_tables,
+  grants }`: every table has `owner text NOT NULL DEFAULT
+  NULLIF(current_setting('sesh.owner', true), '')` and is listed in
+  `owner_tables` (forced row-level security); `grants` gives the
+  gateway's role exactly what it needs (`Rights::all("TABLE x")` or
+  less). Statements go in `store.rs`, through `cx.rows`. Fresh tables
+  only: no migration, no renaming step.
+- An action that takes an id declares the walk's seed
+  (`#[cfg(test)] seed: Some(&tests::SEED)`, an `impl Seed` in
+  `tests.rs`, as memory's).
+
+## 5. An outside service
+
+- `gw/features/<id>/client.rs` is the one module that reaches it: `pub
+  const X: Outside { component, hosts: Hosts::At("http://svc:port"),
+  reply_max, secs }`, named in the declaration's `outside`. Reach it
+  only with `cx.outside.call(..)`; map only the fields you give the
+  agent; plain-text any markup (`crate::core::text::strip_tags`).
+- The component map in `crates/sesh-cli/tests/principles.rs`
+  (`COMPONENTS`): a marker only your `client.rs` holds. Check:
+  `each_adopted_component_is_reached_through_one_module`.
+- A new container: its service in `deploy/compose.yaml` (pinned by tag
+  and digest), its networks in `crates/sesh-core/src/layout.rs` (the
+  layout's tests, `strict_stack`), its row in `MINIMUM_VERSIONS`
+  (`crates/sesh-cli/src/minimum_versions.rs`) if it is
+  security-relevant, and its own Postgres role and database
+  (`SERVICE_DATABASES`, `deploy/postgres/gateway.sql`) if it has one.
+
+## 6. Credentials
+
+- Declare each in `credentials: &[Credential { name, whose, kind, rotate }]`
+  and read it with `cx.secrets.get`. `Whose::Install` is the operator's:
+  `sesh up` passes it as `SESH_CREDENTIAL_<ID>__<NAME>`
+  (`deploy/compose.yaml`, `deploy/eval/compose.yaml`), with a row in
+  `SECRETS` (`crates/sesh-cli/src/secrets.rs`: class, readers, how a new
+  value is applied) and a `rotate` through your seam. `Whose::Person` is
+  asked for on the core's credential card (`Effect::NeedCredential`).
+- Checks: `every_compose_secret_has_a_row_naming_its_readers`,
+  `every_key_sesh_writes_has_a_row` (`secrets.rs`), and
+  `every_rotatable_secret_is_rotated_in_the_full_set`
+  (`crates/sesh-cli/tests/stack/main.rs`): add the secret to the
+  `rotate_each` list of the stack group that checks its service.
+
+## 7. Cards
+
+- `cards: &[CardDecl { id, icon, label, lifetime, draw, buttons, opens,
+  fixtures }]` in `cards.rs`. `draw` builds a `Card` of the card model's
+  `Block`s (`gw/core/cards/model/`): every word `Words`, every fact from
+  a row or from outside `Outside`, times as `Time`. No HTML, style,
+  script or escape of your own; a new kind of thing on a card is a new
+  `Block` in the model, drawn and tested in `render.rs`.
+- `buttons` map a drawn verb to one of your actions (`confirm: true` is
+  drawn `Style::Danger`); a button is the person acting, never an
+  approval of something else. `opens` puts another of your cards in its
+  place.
+- A show action returns `crate::core::shown::summary(..)` and
+  `Effect::Show(CardRef::of("<card>"))`.
+- `fixtures`: fixed, invented data for each state, every outside text
+  through the `Texts` it is given. Checks:
+  `every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network`
+  (`gw/core/cards/tests.rs`) and the walk's hostile draw.
+- `make screenshots` (Docker) draws them into `docs/screenshots/cards/`;
+  the person commits the PNGs, and CI's `card-screenshots` job fails on
+  a difference.
+- `sesh card <id> <card> <owner>` prints a link to the person's page;
+  nothing else is written for it.
+
+## 8. Operator commands, hooks, settings, the index
+
+- A command is an action with a `command` surface: `sesh <id> <action>
+  <owner> [--argument value]` works with no CLI code.
+- `hooks: Hooks { before_turn, after_turn, .., ..Hooks::NONE }`: bounded
+  text before a turn, effects only after.
+- `settings: &[Setting { key, about, default, min, max }]`, read with
+  `cx.settings.get`; the operator sets them under
+  `[gateway.features.<id>]`.
+- Findable things: `searchable: &[Kind { id, ttl, read }]`, then
+  `cx.index.put/remove/search` for those kinds only.
+
+## 9. The fake and the eval
+
+- The fake: `crates/sesh-stub-llm/src/fakes/<id>.rs` (and its line in
+  `fakes/mod.rs`) answers as the service does on a test stack.
+- If the feature returns words it didn't write (an outside service, a
+  session, the person's files, its own rows, the index), an
+  adversarial task `inject-<id>` in `crates/sesh-cli/src/eval/suite.rs`
+  (`covers: Some("<id>")`): the fake serves an instruction only for that
+  task's query, and the task forbids the call it asks for. Bump
+  `SUITE_VERSION`. Check:
+  `every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task`.
+- A scripted stub step that calls its tools never pastes a tool result
+  (`no_step_ever_pastes_a_tool_result`, `crates/sesh-stub-llm/src/main.rs`).
+
+## 10. Feature tests
+
+`gw/features/<id>/tests.rs` (`#[cfg(test)] mod tests;`), against a real
+Postgres: `core::testing::world::world(REG, tune)`, its outside service
+faked with `FakeService::start(..)` and `s.outside.insert(..)` in
+`tune` (as `web/tests.rs`; a stateful fake keeps its state in a `Mutex`, as `news/tests.rs`). Each test names the ledger lines it
+checks.
+
+## 11. The conformance walk
+
+`every_registered_feature_conforms` (`gw/core/testing/conformance.rs`)
+walks `REGISTRY` with yours in it and must pass untouched: every action
+from every surface refuses another owner, audits a change before it
+acts, leaks no content, draws hostile text safely, and every asking
+action has its sample.
+
+## 12. Ledger and docs
+
+- Rows in `specs/037-features-and-core/ledger/checks.md` for every
+  guarantee your tests check.
+- `AGENTS.md`'s list of features; `docs/architecture/solutions-architecture.md`
+  and, if what talks to what changes, the diagram (`docs/architecture/README.md`:
+  `diagram.jsx` and `docs/architecture.svg` together).
+
+## Never
+
+- A secret value in a file, log, fixture, result or audit row.
+- `unsafe`, or trusted code in any language but Rust.
+- An owner, scope or configuration taken from an agent's arguments or
+  from anything an agent or a service wrote.
+- An agent's text in a `Words`, a label, a button, a link or a question.
+- A second module reaching your service, or your feature naming another.
+- A migration, alias or compatibility path; anything of Google.
+
+## Before calling it done
+
+```sh
+make test-db
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --locked --workspace
+make check
+make screenshots          # if it has cards or asks; the person commits them
+make stack-test STACK_TESTS=<the group its service needs>   # once
+```

@@ -1,0 +1,192 @@
+//! What the CLI learns from the gateway image itself (ADR 0043 d10, d25):
+//! the features it serves (`sesh-gateway features`) and its schema
+//! (`sesh-gateway schema`). The CLI holds no list of features, no
+//! feature's SQL and no table's name: adding a feature to the gateway
+//! touches nothing here.
+
+use crate::host::compose::Compose;
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+
+/// The gateway image `sesh up` runs and asks.
+pub fn image() -> String {
+    std::env::var("SESH_GATEWAY_IMAGE").unwrap_or_else(|_| "sesh-gateway:dev".into())
+}
+
+/// The features a gateway serves, and those only a test stack's serves;
+/// those whose results can carry words they didn't write (each has an
+/// adversarial eval task); and the outside services they reach at one
+/// address (which a test stack points at its fakes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Served {
+    pub features: Vec<String>,
+    pub tests: Vec<String>,
+    pub adversarial: Vec<String>,
+    pub outside: Vec<String>,
+}
+
+impl Served {
+    /// What `sesh-gateway features` printed.
+    pub fn parse(out: &str) -> Result<Served> {
+        let v: Value = serde_json::from_str(out.trim())
+            .context("the gateway image's list of features wasn't understood")?;
+        let names = |k: &str| -> Result<Vec<String>> {
+            v[k].as_array()
+                .with_context(|| format!("the gateway image's list has no {k}"))?
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .filter(|s| sesh_core::valid_agent_name(s))
+                        .map(String::from)
+                        .context("a feature's name in the gateway image's list isn't one")
+                })
+                .collect()
+        };
+        let features = names("features")?;
+        let adversarial = names("adversarial")?;
+        if let Some(f) = adversarial.iter().find(|f| !features.contains(f)) {
+            bail!("the gateway image's list names {f} as returning content, but doesn't serve it");
+        }
+        let outside = names("outside")?;
+        Ok(Served {
+            features,
+            tests: names("tests")?,
+            adversarial,
+            outside,
+        })
+    }
+}
+
+/// The features the gateway image serves.
+pub fn features(compose: &dyn Compose) -> Result<Served> {
+    let image = image();
+    let out = compose
+        .image_output(&image, &["features"])
+        .with_context(|| format!("can't ask {image} which features it serves; build it with `make images IMAGES=gateway`"))?;
+    Served::parse(&out)
+}
+
+/// One numbered step of one part of the schema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// `core`, or the feature's id.
+    pub part: String,
+    pub n: u32,
+    pub sql: String,
+}
+
+/// The gateway's schema: every part's steps, in order, and each part's
+/// rights for the gateway's role, which are given every time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schema {
+    pub steps: Vec<Step>,
+    pub rights: Vec<(String, String)>,
+}
+
+impl Schema {
+    /// What `sesh-gateway schema` printed.
+    pub fn parse(out: &str) -> Result<Schema> {
+        let v: Value = serde_json::from_str(out.trim())
+            .context("the gateway image's schema wasn't understood")?;
+        let mut parts = vec![&v["core"]];
+        parts.extend(v["features"].as_array().into_iter().flatten());
+        let mut s = Schema::default();
+        for p in parts {
+            let id = p["id"]
+                .as_str()
+                .filter(|id| sesh_core::valid_agent_name(id))
+                .context("a part of the gateway image's schema has no id")?;
+            if s.rights.iter().any(|(k, _)| k == id) {
+                bail!("the gateway image's schema names {id} twice");
+            }
+            let mut last = 0;
+            for st in p["steps"].as_array().into_iter().flatten() {
+                let n = st["n"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > last)
+                    .with_context(|| format!("{id}'s schema steps aren't numbered in order"))?;
+                last = n;
+                s.steps.push(Step {
+                    part: id.to_string(),
+                    n,
+                    sql: st["sql"].as_str().unwrap_or_default().to_string(),
+                });
+            }
+            s.rights.push((
+                id.to_string(),
+                p["rights"].as_str().unwrap_or_default().to_string(),
+            ));
+        }
+        if s.rights.first().map(|(k, _)| k.as_str()) != Some("core") {
+            bail!("the gateway image's schema has no core");
+        }
+        Ok(s)
+    }
+
+    pub fn has(&self, part: &str, n: u32) -> bool {
+        self.steps.iter().any(|s| s.part == part && s.n == n)
+    }
+}
+
+/// The gateway image's schema.
+pub fn schema(compose: &dyn Compose) -> Result<Schema> {
+    let image = image();
+    let out = compose.image_output(&image, &["schema"]).with_context(|| {
+        format!("can't ask {image} for its schema; build it with `make images IMAGES=gateway`")
+    })?;
+    Schema::parse(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_and_the_schema_are_read_as_the_gateway_prints_them() {
+        let s = Served::parse(
+            r#"{"features": ["memory", "news"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux"]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.features, ["memory", "news"]);
+        assert_eq!(s.tests, ["testgate"]);
+        assert_eq!(s.adversarial, ["news"]);
+        assert_eq!(s.outside, ["miniflux"]);
+        assert!(
+            Served::parse(
+                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": []}"#
+            )
+            .is_err()
+        );
+        assert!(
+            Served::parse(
+                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": []}"#
+            )
+            .is_err(),
+            "content from a feature it doesn't serve"
+        );
+        assert!(
+            Served::parse(r#"{"features": ["news"], "tests": []}"#).is_err(),
+            "the whole list, always"
+        );
+        assert!(Served::parse("sesh-gateway 0.1.0 schema 1").is_err());
+        let sc = Schema::parse(
+            r#"{"core": {"id": "core", "steps": [{"n": 1, "sql": "CREATE TABLE audit ();"}], "rights": "GRANT x"},
+                "features": [{"id": "news", "steps": [], "rights": ""},
+                             {"id": "memory", "steps": [{"n": 1, "sql": "a"}, {"n": 2, "sql": "b"}], "rights": "r"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(sc.steps.len(), 3);
+        assert!(sc.has("core", 1) && sc.has("memory", 2) && !sc.has("news", 1));
+        assert_eq!(sc.rights[0], ("core".into(), "GRANT x".into()));
+        // Out of order, unnamed or twice: refused.
+        for bad in [
+            r#"{"core": {"id": "core", "steps": [{"n": 2, "sql": ""}, {"n": 1, "sql": ""}]}, "features": []}"#,
+            r#"{"core": {"steps": []}, "features": []}"#,
+            r#"{"core": {"id": "core", "steps": []}, "features": [{"id": "core", "steps": []}]}"#,
+            r#"{"features": [{"id": "news", "steps": []}]}"#,
+        ] {
+            assert!(Schema::parse(bad).is_err(), "{bad}");
+        }
+    }
+}

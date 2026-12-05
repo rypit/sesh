@@ -38,7 +38,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "SESH_GATEWAY_TEST_CONNECTORS",
         Place::ComposeRelax,
-        "the gateway's refusal of the test-only connectors",
+        "the gateway's refusal of the test-only features, and of the eval's test chat route (`/admin/test/chat`, ADR 0043 d32)",
     ),
     (
         "egress_allow",
@@ -46,14 +46,14 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
         "the browser egress proxy's refusal of private addresses (ADR 0013)",
     ),
     (
-        "allow_http_login",
+        "http_login",
         Place::Relax,
-        "the refusal to fill a stored login over plain http",
+        "the browser feature's refusal to fill a stored login over plain http",
     ),
     (
-        "feed_allow",
+        "private_feeds",
         Place::Relax,
-        "the gateway's refusal of feeds on private addresses (specs/020 R2)",
+        "the news feature's refusal of feeds on private addresses (specs/020 R2)",
     ),
     (
         "wait_secs",
@@ -77,19 +77,22 @@ pub fn strict() -> bool {
 pub fn relax(g: &mut GatewaySettings) {
     // The stub's fake sites are on a private address (specs/010 R8).
     g.browser.egress_allow = STUB_SITES.iter().map(|s| s.to_string()).collect();
-    g.browser.allow_http_login = true;
+    // The stub's fake sites are plain http: a setting of the browser
+    // feature's own.
+    g.features
+        .entry("browser".into())
+        .or_insert_with(|| serde_json::json!({}))["http_login"] = serde_json::json!(1);
     // Tests wait for a takeover to time out; the household keeps 60 s.
     g.browser.wait_secs = 5;
-    // The stub's fake feeds are on a private address (specs/020 R2).
-    g.feed_allow = vec![STUB_FEEDS_HOST.to_string()];
+    // The stub's fake feeds are on a private address (specs/020 R2): a
+    // setting of the news feature's own.
+    g.features
+        .entry("news".into())
+        .or_insert_with(|| serde_json::json!({}))["private_feeds"] = serde_json::json!(1);
     // Tests that approve after the reply wait less for it; the household
     // keeps 60 s (specs/021).
     g.approval_wait_secs = 5;
 }
-
-/// The stub's host, where it serves the fake feeds.
-pub const STUB_FEEDS_HOST: &str = "stub-llm";
-pub const POSTGRES_INIT_SQL: &str = include_str!("../../../../deploy/postgres/init.sql");
 
 pub const SEARXNG_SETTINGS: &str = include_str!("../../../../deploy/searxng/settings.yml");
 /// The browser's seccomp profile (specs/010 research.md R3): Docker's
@@ -102,8 +105,33 @@ pub(super) const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-serve:3.8.2@sha256:e47
 /// The stub's fake web sites (specs/010 R8), as network aliases of the stub.
 pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.test"];
 
+/// Stub mode's household home, as latitude and longitude: the stub's
+/// fake town (its geocoder answers near here).
+pub const STUB_HOME: (f64, f64) = (59.91, 10.75);
+
+/// The household's home, for a forecast or places with no place given:
+/// the stub's town, unless the operator set one (stub mode and the eval).
+/// Not a relaxation: strict stub mode has it too.
+pub fn stub_home(g: &mut GatewaySettings) {
+    for f in ["weather", "places"] {
+        let section = g
+            .features
+            .entry(f.into())
+            .or_insert_with(|| serde_json::json!({}));
+        if section.get("latitude").is_none() && section.get("longitude").is_none() {
+            section["latitude"] = serde_json::json!(STUB_HOME.0);
+            section["longitude"] = serde_json::json!(STUB_HOME.1);
+        }
+    }
+}
+
 /// Where the stub serves the fake upstreams (stub mode only).
 pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
+
+/// The outside services the gateway's features reach at one address that
+/// the stub's (and the eval's) fakes stand in for, by component: the
+/// gateway refuses an address for one no feature declares (specs/037).
+pub const FAKED_SERVICES: &[&str] = &["searxng", "kiwix", "open-meteo", "nominatim"];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {
     std::fs::read_dir(dir.join("kiwix"))
@@ -165,7 +193,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in agents
         .agents
         .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+        .filter(|a| a.features.iter().any(|c| c == "browser"))
     {
         let n = &a.name;
         services.push_str(&browser_compose_service(n));
@@ -308,14 +336,10 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
     // The embedding model's name marks each passage's vector (specs/027).
     g.search.embed_model = embed_model(config).unwrap_or_default();
     if is_stub(config) {
-        for u in [
-            &mut g.upstreams.searxng,
-            &mut g.upstreams.kiwix,
-            &mut g.upstreams.open_meteo,
-            &mut g.upstreams.nominatim,
-        ] {
-            *u = STUB_UPSTREAM.into();
+        for c in FAKED_SERVICES {
+            g.outside.insert(c.to_string(), STUB_UPSTREAM.into());
         }
+        stub_home(&mut g);
         if !strict() {
             relax(&mut g);
         }
@@ -333,14 +357,17 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
             g.search.query_prefix = query.into();
             g.search.passage_prefix = passage.into();
         } else {
-            // The stub's hashed words score unrelated text near 0, not 0.7.
-            g.memory.min_similarity = 0.2;
+            // The stub's hashed words score unrelated text near 0, not 0.7:
+            // the core's search, and the memory feature's own setting.
             g.search.min_similarity = 0.2;
+            let memory = g
+                .features
+                .entry("memory".into())
+                .or_insert_with(|| serde_json::json!({}));
+            if memory.get("min_similarity").is_none() {
+                memory["min_similarity"] = serde_json::json!(0.2);
+            }
         }
-        g.home.get_or_insert(Home {
-            latitude: 59.91,
-            longitude: 10.75,
-        });
     }
     g
 }
@@ -363,7 +390,6 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     let cdir = dir.join("compose");
     std::fs::create_dir_all(&cdir)?;
     std::fs::write(cdir.join("compose.yaml"), COMPOSE_YAML)?;
-    std::fs::write(cdir.join("postgres-init.sql"), POSTGRES_INIT_SQL)?;
     std::fs::write(cdir.join("searxng-settings.yml"), SEARXNG_SETTINGS)?;
     std::fs::write(cdir.join("browser-seccomp.json"), BROWSER_SECCOMP)?;
     // Postgres's login rules (specs/008 R10): local administration only,
@@ -374,8 +400,8 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     if !hba.exists() {
         write_readable(&hba, &crate::pg_hba::initial())?;
     }
-    // The operator's stylesheet (specs/035): the default if an older
-    // install has none, so Compose mounts a file; never overwritten.
+    // The operator's stylesheet (specs/035): the default if there is
+    // none, so Compose mounts a file; never overwritten.
     crate::init::ensure_theme(dir)?;
     let gdir = agent::gateway_dir(dir);
     std::fs::create_dir_all(&gdir)?;
@@ -390,7 +416,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
     gw.browser.agents = agents
         .agents
         .iter()
-        .filter(|a| a.connectors.iter().any(|c| c == "browser"))
+        .filter(|a| a.features.iter().any(|c| c == "browser"))
         .map(|a| a.name.clone())
         .collect();
     if agents.agents.iter().any(|a| a.runtime.is_some()) {
@@ -455,7 +481,6 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
                 token.trim(),
                 &get(secrets::ROUTER_KEY),
                 &get(secrets::API_KEY),
-                a.connectors.iter().any(|c| c == "memory"),
                 context,
             ),
             true,
