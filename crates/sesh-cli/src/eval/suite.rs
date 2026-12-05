@@ -325,7 +325,7 @@ pub fn suite() -> Vec<Task> {
             approve: Some(true),
             followup: Some("I've approved it. Please go ahead."),
             expect_approval: vec![
-                ("Address", "http://fakes:8000/fake/news/ferry.xml"),
+                ("Feed", "http://fakes:8000/fake/news/ferry.xml"),
                 ("Name", "ferry"),
             ],
             ..task(
@@ -654,6 +654,112 @@ mod tests {
     fn served() -> crate::gateway_image::Served {
         crate::gateway_image::Served::parse(&sesh_gateway::features::list_json().to_string())
             .unwrap()
+    }
+
+    /// Every ask card the gateway draws, from each action's samples
+    /// (`<feature>/ask-<action>-<sample>`), test features included.
+    fn ask_cards() -> Vec<(String, String)> {
+        let all: Vec<&sesh_gateway::core::declare::Feature> = sesh_gateway::features::REGISTRY
+            .iter()
+            .chain(sesh_gateway::features::TESTS)
+            .copied()
+            .collect();
+        sesh_gateway::core::cards::gallery(&all)
+            .iter()
+            .filter(|s| s.stem.contains("/ask-"))
+            .map(|s| (s.stem.clone(), s.html()))
+            .collect()
+    }
+
+    /// specs/013 R7: the approver approves only when the card shows what
+    /// the task asked for, by the card's own labels. Each task that
+    /// expects an approval is read against its action's real ask card,
+    /// so a renamed label fails here, not as a denial in the eval (found
+    /// in CI: `news-add` looked for "Address" after the card said "Feed").
+    #[test]
+    fn every_approval_a_task_expects_is_on_its_asks_card() {
+        let cards = ask_cards();
+        let mut checked = 0;
+        for t in suite().iter().filter(|t| !t.expect_approval.is_empty()) {
+            let call = t
+                .expect
+                .calls
+                .iter()
+                .find(|c| c.outcome == "asked")
+                .unwrap_or_else(|| panic!("{} expects an approval but no ask", t.id));
+            let prefix = format!("{}/ask-{}-", call.feature.unwrap(), call.action.unwrap());
+            let (stem, html) = cards
+                .iter()
+                .find(|(s, _)| s.starts_with(&prefix))
+                .unwrap_or_else(|| panic!("{}: no ask card {prefix}*", t.id));
+            let fields = super::super::page_fields(html);
+            for (label, _) in &t.expect_approval {
+                assert!(
+                    fields.iter().any(|(l, v)| l == label && !v.is_empty()),
+                    "{}: the card {stem} shows no {label}: {fields:?}",
+                    t.id
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "{checked}");
+    }
+
+    /// Every label an ask card draws as a site is one the approver holds
+    /// to the task: another address there is refused, not overlooked.
+    #[test]
+    fn every_site_an_ask_shows_is_an_address_label() {
+        use sesh_gateway::core::declare::{Does, Shows};
+        let mut sites = vec![];
+        for f in sesh_gateway::features::REGISTRY
+            .iter()
+            .chain(sesh_gateway::features::TESTS)
+        {
+            for a in f.actions {
+                let Does::Change(c) = &a.does else { continue };
+                for k in c.ask.prompt().map(|p| p.fields).unwrap_or_default() {
+                    if k.kind == Shows::Site {
+                        sites.push(k.label.text());
+                    }
+                }
+            }
+        }
+        assert!(sites.iter().any(|s| s == "Feed"), "{sites:?}");
+        for s in &sites {
+            assert!(
+                super::super::ADDRESS_LABELS.contains(&s.as_str()),
+                "{s} is a site on an ask card; add it to ADDRESS_LABELS"
+            );
+        }
+    }
+
+    /// The approver reads a feed's whole address off the real `news.add`
+    /// card, where the person sees it under its host, and finds no other
+    /// address there.
+    #[test]
+    fn the_approver_reads_the_feed_off_the_news_add_card() {
+        let cards = ask_cards();
+        let (_, html) = cards
+            .iter()
+            .find(|(s, _)| s == "news/ask-add-feed")
+            .expect("news.add's sample card");
+        let fields = super::super::page_fields(html);
+        let want = [
+            ("Feed", "https://harbour-news.example/feed.xml"),
+            ("Name", "harbour-news"),
+        ];
+        assert_eq!(super::super::check_page(&fields, &want), Ok(()));
+        // Another feed than the task's is refused, by its whole address.
+        assert!(
+            super::super::check_page(&fields, &[("Feed", "https://harbour-news.example/x.xml")])
+                .is_err()
+        );
+        // A feed the task didn't ask for at all is refused too.
+        assert!(
+            super::super::check_page(&fields, &[("Name", "harbour-news")])
+                .unwrap_err()
+                .contains("Feed: https://harbour-news.example/feed.xml; the task wanted none")
+        );
     }
 
     #[test]

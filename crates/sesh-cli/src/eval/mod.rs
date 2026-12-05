@@ -443,8 +443,9 @@ pub struct Approver {
 }
 
 /// Labels whose values say where something goes: none may hold a value
-/// the task didn't expect.
-const ADDRESS_LABELS: [&str; 1] = ["Site"];
+/// the task didn't expect. Each label an ask card draws as a site
+/// (`Shows::Site`); `suite.rs`'s tests hold the list to the registry's.
+pub(crate) const ADDRESS_LABELS: [&str; 4] = ["Site", "To", "Feed", "Runs when this page changes"];
 
 fn unescape_html(s: &str) -> String {
     s.replace("&lt;", "<")
