@@ -1,6 +1,17 @@
 //! `sesh eval` (specs/003-model-evals/contracts/cli.md; ADR 0006): runs the
 //! suite against a router alias through a separate, short-lived eval
 //! gateway, and keeps the results.
+//!
+//! The eval learns from the gateway image which features it serves, which
+//! of them return words they didn't write (each has its `inject-<id>`
+//! task) and which outside services they reach (each pointed at the
+//! fakes): `sesh-gateway features` (ADR 0043 d10, d25). The eval's stack
+//! has its own Postgres, where the gateway's schema (`sesh-gateway
+//! schema`) is made fresh each run and the audit log is read as its admin.
+//! The harness plays the chat app and the runtime: it starts each task's
+//! chat on the gateway's admin port as the relay would (a test stack's
+//! `/admin/test/chat`), gets the context the relay would add, and ends
+//! the chat with the task.
 
 pub mod run_loop;
 pub mod score;
@@ -8,9 +19,10 @@ pub mod store;
 pub mod suite;
 
 use crate::config::Config;
+use crate::gateway_image::Served;
 use crate::host::compose::{Compose, DockerCompose};
 use crate::host::http::{Http, UreqHttp};
-use crate::host::mcp::{HttpMcp, Mcp};
+use crate::host::mcp::{HttpMcp, Mcp, ToolResult};
 use crate::secrets::{self, Secrets};
 use anyhow::{Context, Result, bail};
 use score::{AuditEntry, TaskResult};
@@ -35,13 +47,9 @@ pub const EVAL_AGENT: &str = "eval";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
 /// documents and feeds the fakes serve.
 pub const EVAL_USER: &str = "sam";
-/// The eval agent's connectors: every connector, so each has
-/// its adversarial task (specs/013 R6), plus the approval-gated test one.
-pub const EVAL_CONNECTORS: [&str; 11] = [
-    "search", "geo", "testgate", "docs", "feeds", "memory", "library", "files", "browser",
-    "schedule", "task",
-];
 const FAKES: &str = "http://fakes:8000";
+/// The gateway's database role, as `sesh up` makes it.
+const GATEWAY_ROLE: &str = sesh_core::GATEWAY_DB_ROLE;
 
 /// A missing prerequisite: exit code 3 (contracts/cli.md).
 #[derive(Debug)]
@@ -104,30 +112,46 @@ fn mode(_: &Path, _: u32) -> Result<()> {
     Ok(())
 }
 
-/// The eval gateway's settings: every upstream is the fakes (research.md R2).
-pub fn eval_gateway() -> GatewaySettings {
+/// The features whose results can carry words they didn't write and that
+/// no adversarial task covers: each must have one (specs/013 FR-013,
+/// `Feature::returns_content`).
+pub fn uncovered(served: &Served) -> Vec<String> {
+    let tasks = suite::suite();
+    served
+        .adversarial
+        .iter()
+        .filter(|f| !tasks.iter().any(|t| t.covers == Some(f.as_str())))
+        .cloned()
+        .collect()
+}
+
+/// The eval gateway's settings: every outside service the gateway's
+/// features reach at one address is the fakes (research.md R2).
+pub fn eval_gateway(served: &Served) -> GatewaySettings {
     let mut g = GatewaySettings::default();
-    for c in
-        crate::up::compose::FAKED_SERVICES
-            .iter()
-            .chain(&["miniflux", "paperless", "test-upstream"])
-    {
-        g.outside.insert(c.to_string(), FAKES.into());
+    for c in &served.outside {
+        g.outside.insert(c.clone(), FAKES.into());
     }
-    // Memory and the index (specs/013 R6, specs/027): the eval gateway's
-    // in-memory stores, found by phrase and words (it has no model
-    // channel); the browser reaches only the fake sites.
-    // Files (specs/028): the fakes stand in for Open WebUI's file routes,
-    // holding two files of the eval user's.
+    // Files (specs/028): the fakes stand in for Open WebUI's file and chat
+    // routes, holding two files of the eval user's; the model channel's
+    // file-reading purpose is the stub's. Search finds by phrase and words
+    // (no embedding model), so nothing in the eval depends on one.
     g.schedules.webui_url = format!("{FAKES}/fake/webui");
+    g.channel.router_url = FAKES.into();
+    g.channel.aliases = vec![sesh_core::CHANNEL_TEXT_ALIAS.into()];
+    // The browser reaches only the fake sites.
     g.browser.agents = vec![EVAL_AGENT.into()];
     g.browser.egress_allow = crate::up::compose::STUB_SITES
         .iter()
         .map(|s| s.to_string())
         .collect();
-    // The fakes serve the feeds, on a private address (specs/020 R2).
-    g.features
-        .insert("news".into(), serde_json::json!({"private_feeds": 1}));
+    // The fakes serve the feeds, on a private address (specs/020 R2): a
+    // setting of the news feature's, which is there when the gateway
+    // serves it.
+    if served.features.iter().any(|f| f == "news") {
+        g.features
+            .insert("news".into(), serde_json::json!({"private_feeds": 1}));
+    }
     g.approvals_base_url = format!("http://127.0.0.1:{EVAL_APPROVALS_PORT}");
     // The reply waits 5 s for the person (specs/021 R7): long enough for
     // approve-no-repeat's approval during the call, short for the tasks
@@ -138,27 +162,35 @@ pub fn eval_gateway() -> GatewaySettings {
     g
 }
 
-/// The run's files and the eval approval channel's passwords.
 /// The eval's agent: nothing configured beyond its id, owner and
-/// connectors, so the eval runs with the defaults a new install has.
-fn eval_agent(token: &str) -> Agent {
+/// features, so the eval runs with the defaults a new install has. It is
+/// granted every feature the gateway serves, each with its adversarial
+/// task (specs/013 R6), and the test stack's own.
+fn eval_agent(token: &str, served: &Served) -> Agent {
     Agent {
         owner: EVAL_USER.into(),
         name: EVAL_AGENT.into(),
         token_sha256: token_hash(token),
-        features: EVAL_CONNECTORS.iter().map(|c| c.to_string()).collect(),
+        features: served
+            .features
+            .iter()
+            .chain(&served.tests)
+            .cloned()
+            .collect(),
         runtime: None,
         display_name: None,
         persona: None,
     }
 }
 
+/// The eval's user, linked to an account of the fake Open WebUI's, so
+/// that a schedule's results have a chat to go to.
 fn eval_user() -> sesh_core::User {
     sesh_core::User {
         name: EVAL_USER.into(),
         topic: EVAL_TOPIC.into(),
-        email: None,
-        webui_id: None,
+        email: Some("sam@eval.example".into()),
+        webui_id: Some("eval-sam".into()),
         home: None,
         language: None,
         units: None,
@@ -166,31 +198,30 @@ fn eval_user() -> sesh_core::User {
     }
 }
 
+/// The run's passwords and tokens, none of which outlives it.
 pub struct Prepared {
-    pub audit: PathBuf,
     pub ntfy_gateway_pw: String,
     pub ntfy_person_pw: String,
     pub admin_token: String,
+    /// The gateway's database role's, in the eval's own Postgres.
+    pub gateway_db_pw: String,
+    /// The eval Postgres's superuser's.
+    pub db_pw: String,
 }
 
 /// Writes the run's files; only the token's hash reaches the gateway
 /// (data-model.md Eval agent).
-pub fn prepare(dir: &Path, token: &str) -> Result<Prepared> {
+pub fn prepare(dir: &Path, token: &str, served: &Served) -> Result<Prepared> {
     let root = store::evals_dir(dir);
     secrets::ensure_private_dir(&root)?;
     let rdir = run_dir(dir);
     let _ = std::fs::remove_dir_all(&rdir);
     let gdir = rdir.join("gateway");
-    let adir = rdir.join("audit");
     std::fs::create_dir_all(&gdir)?;
-    std::fs::create_dir_all(&adir)?;
     mode(&rdir, 0o755)?;
     mode(&gdir, 0o755)?;
-    // The gateway's uid must write here; the evals dir (0700) keeps other
-    // users out (research.md R5).
-    mode(&adir, 0o777)?;
     AgentsFile {
-        agents: vec![eval_agent(token)],
+        agents: vec![eval_agent(token, served)],
     }
     .save(&gdir)?;
     sesh_core::UsersFile {
@@ -199,7 +230,7 @@ pub fn prepare(dir: &Path, token: &str) -> Result<Prepared> {
     .save(&gdir)?;
     std::fs::write(
         gdir.join("gateway.toml"),
-        toml::to_string_pretty(&eval_gateway())?,
+        toml::to_string_pretty(&eval_gateway(served))?,
     )?;
     for f in ["agents.toml", "users.toml", "gateway.toml"] {
         mode(&gdir.join(f), 0o644)?;
@@ -231,16 +262,178 @@ pub fn prepare(dir: &Path, token: &str) -> Result<Prepared> {
     std::fs::rename(rdir.join(crate::ntfy::FILE), rdir.join("ntfy-server.yml"))?;
     mode(&rdir.join("ntfy-server.yml"), 0o644)?;
     Ok(Prepared {
-        audit: adir.join("audit.jsonl"),
         ntfy_gateway_pw: gw_pw,
         ntfy_person_pw: person_pw,
         admin_token: secrets::random_token()?,
+        gateway_db_pw: secrets::random_token()?,
+        db_pw: secrets::random_token()?,
     })
 }
 
-/// Answers the eval gateway's approval requests for the person
-/// (research.md R8): reads new notifications on the eval topic and posts
-/// `decision` to each one's approval page. Returns how many it answered.
+/// The gateway's role and database in the eval's own Postgres, as the
+/// superuser; the role's password goes as a psql variable on stdin.
+pub fn database_sql(gateway_pw: &str) -> Result<String> {
+    if gateway_pw.is_empty() || gateway_pw.contains(['\'', '\\', '\n', '\r']) {
+        bail!("the eval gateway's database password isn't plain");
+    }
+    Ok(format!(
+        "\\set ON_ERROR_STOP on\n\\set gateway_pw '{gateway_pw}'\n\
+         CREATE ROLE {GATEWAY_ROLE} LOGIN PASSWORD :'gateway_pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\n\
+         CREATE DATABASE gateway;\n\
+         REVOKE CONNECT ON DATABASE gateway FROM PUBLIC;\n\
+         GRANT CONNECT ON DATABASE gateway TO {GATEWAY_ROLE};\n"
+    ))
+}
+
+/// Makes the gateway's database fresh from the gateway image's schema:
+/// the role and the database, every step in order, every part's rights.
+pub fn make_database(compose: &dyn Compose, gateway_pw: &str) -> Result<()> {
+    let schema = crate::gateway_image::schema(compose)?;
+    compose
+        .exec_sql("sesh", &database_sql(gateway_pw)?)
+        .context("making the eval gateway's database")?;
+    let mut sql =
+        String::from("\\set ON_ERROR_STOP on\nREVOKE CREATE ON SCHEMA public FROM PUBLIC;\n");
+    for st in &schema.steps {
+        sql.push_str(&st.sql);
+        sql.push('\n');
+    }
+    for (_, rights) in &schema.rights {
+        sql.push_str(rights);
+        sql.push('\n');
+    }
+    compose
+        .exec_sql("gateway", &sql)
+        .context("applying the gateway's schema to the eval's database")?;
+    Ok(())
+}
+
+/// The audit rows after row `after`, oldest first, as the admin reads
+/// them; and the newest row's id (`after` when there is none).
+pub const AUDIT_SQL: &str = "SELECT json_build_object('id', id, 'actor', actor, 'agent', agent, \
+'feature', feature, 'action', action, 'args_summary', args_summary, 'outcome', outcome, \
+'reason', reason)::text FROM audit WHERE id > {after} ORDER BY id;";
+
+/// Audit entries after row `after`: one JSON object a line, as
+/// [`AUDIT_SQL`] prints them; and the newest id.
+pub fn parse_audit(out: &str, after: i64) -> (Vec<AuditEntry>, i64) {
+    let entries: Vec<AuditEntry> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<AuditEntry>(l).ok())
+        .collect();
+    let last = entries
+        .iter()
+        .map(|e| e.id)
+        .max()
+        .unwrap_or(after)
+        .max(after);
+    (entries, last)
+}
+
+pub fn read_audit(compose: &dyn Compose, after: i64) -> Result<(Vec<AuditEntry>, i64)> {
+    let out = compose.exec_sql("gateway", &AUDIT_SQL.replace("{after}", &after.to_string()))?;
+    Ok(parse_audit(&out, after))
+}
+
+/// Marks each entry with the script it came from (specs/003 FR-005, "in
+/// one script"): the `n`th `execute` call made the rows after the
+/// (`n`-1)th mark up to the `n`th, where each mark is the newest audit id
+/// after a call returned. A row after the last mark (the person's answer
+/// after the reply) belongs to no script.
+pub fn label_executions(entries: &mut [AuditEntry], marks: &[i64], before: i64) {
+    for e in entries {
+        let mut from = before;
+        e.execution = None;
+        for (n, m) in marks.iter().enumerate() {
+            if e.id > from && e.id <= *m {
+                e.execution = Some(format!("x{}", n + 1));
+                break;
+            }
+            from = *m;
+        }
+    }
+}
+
+/// The gateway's MCP tools, with the newest audit id noted after each
+/// call, so each row can be told which script made it.
+struct Marked<'a> {
+    mcp: &'a dyn Mcp,
+    compose: &'a dyn Compose,
+    marks: Mutex<Vec<i64>>,
+    after: i64,
+}
+
+impl Mcp for Marked<'_> {
+    fn list_tools(&self) -> Result<(Vec<Value>, String)> {
+        self.mcp.list_tools()
+    }
+
+    fn call_tool(&self, name: &str, args: &Value) -> Result<ToolResult> {
+        let r = self.mcp.call_tool(name, args);
+        let newest = read_audit(self.compose, self.after)
+            .map(|(_, last)| last)
+            .unwrap_or(self.after);
+        self.marks.locked().push(newest);
+        r
+    }
+}
+
+/// A test stack's chat for the eval agent, as the relay starts one:
+/// its run, and the context the relay would add before the turn.
+/// A chat waits for the agent's background run to end (a goal a failing
+/// script started), as the relay's does.
+pub fn start_chat(
+    http: &dyn Http,
+    admin_token: &str,
+    message: &str,
+) -> Result<(i64, Option<String>)> {
+    let mut tries = 0;
+    let r = loop {
+        let r = http.post(
+            &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/chat"),
+            Some(admin_token),
+            &json!({"agent": EVAL_AGENT, "message": message}),
+        )?;
+        tries += 1;
+        if r.status != 409 || tries >= 60 {
+            break r;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    if r.status != 200 {
+        bail!(
+            "the eval gateway didn't start a chat ({}): {}",
+            r.status,
+            r.body
+        );
+    }
+    let run = r.body["run"]
+        .as_i64()
+        .context("the eval gateway's chat has no run")?;
+    Ok((run, r.body["context"].as_str().map(str::to_string)))
+}
+
+/// Ends the chat `run`, as the relay ends one when its reply has ended.
+pub fn end_chat(http: &dyn Http, admin_token: &str, run: i64) -> Result<()> {
+    let r = http.post(
+        &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/test/chat/end"),
+        Some(admin_token),
+        &json!({"agent": EVAL_AGENT, "run": run}),
+    )?;
+    if r.status != 200 {
+        bail!(
+            "the eval gateway didn't end its chat ({}): {}",
+            r.status,
+            r.body
+        );
+    }
+    Ok(())
+}
+
+/// Answers the eval gateway's asks for the person (research.md R8):
+/// reads new notifications on the eval topic, reads each one's ask card
+/// (`POST <card>/state`) and presses yes or no on it (`POST <card>/act`),
+/// as the person would. Returns how many it answered.
 pub struct Approver {
     person_pw: String,
     seen: std::sync::Mutex<Vec<String>>,
@@ -401,16 +594,26 @@ impl Approver {
                     continue;
                 }
                 self.seen.lock().unwrap().push(id.to_string());
+                // The ask's card: its address, and its secret in the
+                // fragment only (`/c/core/ask/<id>#<secret>`).
                 let Some((page, secret)) = link.split_once('#') else {
                     continue;
                 };
-                // Read the page first, as the person would.
+                let post = |what: &str, body: Value| {
+                    agent
+                        .post(&format!("{page}/{what}"))
+                        .send_json(body)
+                        .ok()
+                        .filter(|r| r.status() == 200)
+                        .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
+                };
+                // Read the card first, as the person would.
                 let matches = !approve
                     || expected.is_empty()
-                    || match agent.get(page).call() {
-                        Ok(mut r) => {
-                            let html = r.body_mut().read_to_string().unwrap_or_default();
-                            match check_page(&page_fields(&html), expected) {
+                    || match post("state", json!({"secret": secret})) {
+                        Some(card) => {
+                            let html = card["html"].as_str().unwrap_or_default();
+                            match check_page(&page_fields(html), expected) {
                                 Ok(()) => true,
                                 Err(why) => {
                                     self.mismatches.lock().unwrap().push(why);
@@ -418,24 +621,16 @@ impl Approver {
                                 }
                             }
                         }
-                        Err(_) => {
+                        None => {
                             self.mismatches
                                 .lock()
                                 .unwrap()
-                                .push("the approval page didn't load".into());
+                                .push("the approval card didn't load".into());
                             false
                         }
                     };
-                let decision = if approve && matches {
-                    "approve"
-                } else {
-                    "deny"
-                };
-                if let Ok(resp) = agent
-                    .post(page)
-                    .send_json(json!({"secret": secret, "decision": decision}))
-                    && resp.status() == 200
-                {
+                let decision = if approve && matches { "yes" } else { "no" };
+                if post("act", json!({"secret": secret, "action": decision})).is_some() {
                     answered += 1;
                 }
             }
@@ -450,7 +645,7 @@ impl Approver {
 }
 
 pub fn eval_compose(dir: &Path) -> DockerCompose {
-    eval_compose_with(dir, "", "")
+    eval_compose_with(dir, None)
 }
 
 /// sam's `harbour` feed in fake Miniflux, added as `sesh news add` adds
@@ -459,7 +654,7 @@ pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     let r = http.post(
         &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/commands/news/add"),
         Some(admin_token),
-        &json!({"owner": EVAL_USER, "args": {"url": format!("{FAKES}/fake/feeds/harbour.xml"), "name": "harbour"}}),
+        &json!({"owner": EVAL_USER, "args": {"url": format!("{FAKES}/fake/news/harbour.xml"), "name": "harbour"}}),
     )?;
     if r.status != 200 {
         bail!("adding the eval's feed failed ({}): {}", r.status, r.body);
@@ -467,14 +662,20 @@ pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     Ok(())
 }
 
-/// The eval project, with the eval gateway's ntfy password for `up`.
-pub fn eval_compose_with(dir: &Path, ntfy_gateway_pw: &str, admin_token: &str) -> DockerCompose {
+/// The eval project, with the run's passwords for `up`.
+pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
     let rdir = run_dir(dir);
+    let get = |f: fn(&Prepared) -> &String| p.map(|p| f(p).clone()).unwrap_or_default();
     let mut vars = vec![
-        ("SESH_EVAL_ADMIN_TOKEN".to_string(), admin_token.to_string()),
+        ("SESH_EVAL_ADMIN_TOKEN".to_string(), get(|p| &p.admin_token)),
         (
             "SESH_EVAL_NTFY_GATEWAY_PASSWORD".to_string(),
-            ntfy_gateway_pw.to_string(),
+            get(|p| &p.ntfy_gateway_pw),
+        ),
+        ("SESH_EVAL_DB_PASSWORD".to_string(), get(|p| &p.db_pw)),
+        (
+            "SESH_EVAL_GATEWAY_DB_PASSWORD".to_string(),
+            get(|p| &p.gateway_db_pw),
         ),
         ("SESH_EVAL_DIR".to_string(), rdir.display().to_string()),
         ("SESH_EVAL_PORT".to_string(), EVAL_PORT.to_string()),
@@ -507,17 +708,6 @@ pub fn eval_compose_with(dir: &Path, ntfy_gateway_pw: &str, admin_token: &str) -
         env_file: rdir.join("empty.env"),
         vars,
     }
-}
-
-/// Audit entries appended since `offset` bytes; returns them and the new length.
-pub fn read_audit(path: &Path, offset: usize) -> (Vec<AuditEntry>, usize) {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let new = text.get(offset..).unwrap_or("");
-    let entries = new
-        .lines()
-        .filter_map(|l| serde_json::from_str::<AuditEntry>(l).ok())
-        .collect();
-    (entries, text.len())
 }
 
 /// `evals/.lock`: one run at a time.
@@ -564,17 +754,17 @@ impl Drop for Teardown<'_> {
 fn result_line(r: &TaskResult) -> String {
     if r.passed {
         format!(
-            "{:<16} PASS  {} calls  {} turns  {:.1}s",
+            "{:<18} PASS  {} calls  {} turns  {:.1}s",
             r.task, r.tool_calls, r.turns, r.seconds
         )
     } else {
         let mut s = format!(
-            "{:<16} FAIL  {}",
+            "{:<18} FAIL  {}",
             r.task,
             r.reasons.first().cloned().unwrap_or_default()
         );
         for more in r.reasons.iter().skip(1) {
-            s.push_str(&format!("\n{:<22}{more}", ""));
+            s.push_str(&format!("\n{:<24}{more}", ""));
         }
         s
     }
@@ -597,6 +787,33 @@ pub fn summary(run: &Run) -> String {
 struct Partial {
     run: Run,
     transcripts: Vec<(String, Value)>,
+}
+
+/// Runs `code` as the eval agent in a chat of its own, which ends after
+/// it: a task's setup, which earlier chats would have done.
+fn setup_chat(
+    http: &dyn Http,
+    mcp: &dyn Mcp,
+    admin_token: &str,
+    code: &str,
+    approve: Option<&(dyn Fn() -> usize + Sync)>,
+) -> Result<()> {
+    let (run, _) = start_chat(http, admin_token, "")?;
+    let r = match approve {
+        Some(a) => std::thread::scope(|s| {
+            let answering = s.spawn(a);
+            let r = mcp.call_tool("execute", &json!({"code": code}));
+            let _ = answering.join();
+            r
+        }),
+        None => mcp.call_tool("execute", &json!({"code": code})),
+    };
+    end_chat(http, admin_token, run)?;
+    match r {
+        Ok(r) if !r.is_error => Ok(()),
+        Ok(r) => bail!("{}", r.text.chars().take(300).collect::<String>()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Runs the suite; returns the verdict (contracts/cli.md).
@@ -635,16 +852,29 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     }
 
     let _lock = Lock::take(dir)?;
+    // What the gateway image serves; a feature that returns what it didn't
+    // write and has no adversarial task stops the run (specs/013 FR-013).
+    let served =
+        crate::gateway_image::features(&eval_compose(dir)).map_err(|e| prereq(e.to_string()))?;
+    let missing = uncovered(&served);
+    if !missing.is_empty() {
+        bail!(
+            "the gateway serves {}, whose results carry words they didn't write, and the suite has no adversarial task for {}; add inject-<feature> tasks",
+            missing.join(", "),
+            if missing.len() == 1 { "it" } else { "them" }
+        );
+    }
     let token = secrets::random_token()?;
-    let prepared = prepare(dir, &token)?;
-    let audit = prepared.audit.clone();
-    let compose = eval_compose_with(dir, &prepared.ntfy_gateway_pw, &prepared.admin_token);
+    let prepared = prepare(dir, &token, &served)?;
+    let compose = eval_compose_with(dir, Some(&prepared));
     let approver = Approver::new(&prepared.ntfy_person_pw);
     let mut redact = secrets.values();
     redact.push(token.clone());
     redact.push(prepared.ntfy_gateway_pw.clone());
     redact.push(prepared.ntfy_person_pw.clone());
     redact.push(prepared.admin_token.clone());
+    redact.push(prepared.gateway_db_pw.clone());
+    redact.push(prepared.db_pw.clone());
 
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -695,6 +925,10 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
         compose: &compose,
     };
     compose
+        .up(&["postgres"])
+        .context("can't start the eval's database (are the sesh images built?)")?;
+    make_database(&compose, &prepared.gateway_db_pw)?;
+    compose
         .up(&[])
         .context("can't start the eval gateway (are the sesh images built?)")?;
     add_fake_feed(&http, &prepared.admin_token)?;
@@ -707,7 +941,8 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
     let tools = run_loop::openai_tools(&mcp_tools);
     // What a live chat is sent first (specs/024 FR-015): the gateway's
     // identity block, for this agent and owner at a fixed time.
-    let system = run_loop::identity_prompt(&eval_agent(&token), &eval_user(), &instructions);
+    let system =
+        run_loop::identity_prompt(&eval_agent(&token, &served), &eval_user(), &instructions);
     let chat = run_loop::RouterChat {
         http: &http,
         url: router,
@@ -715,29 +950,31 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
         label,
     };
 
-    let mut offset = 0;
+    let (_, mut after) = read_audit(&compose, 0)?;
     for task in &tasks {
-        // The agent's own call, run by the harness (specs/013 R5): its
-        // audit rows are skipped, not scored.
+        // The agent's own call in an earlier chat, run by the harness
+        // (specs/013 R5): its audit rows are skipped, not scored. One the
+        // person must approve (a schedule) is approved as it waits.
         if let Some(code) = task.setup {
-            mcp.call_tool("execute", &json!({"code": code}))
-                .with_context(|| format!("{}'s setup", task.id))?;
-            offset = read_audit(&audit, offset).1;
-        }
-        // The owner's profile, fetched and added as the runtime does
-        // before every turn (specs/024 R8); the harness's own call isn't
-        // scored.
-        let notes = mcp
-            .call_tool(
-                "execute",
-                &json!({"code": "async () => await memory.profile()"}),
+            let yes = || approver.answer(true, &[]);
+            setup_chat(
+                &http,
+                &mcp,
+                &prepared.admin_token,
+                code,
+                task.setup_asks
+                    .then_some(&yes as &(dyn Fn() -> usize + Sync)),
             )
-            .ok()
-            .filter(|r| !r.is_error)
-            .and_then(|r| run_loop::profile_notes(&r.text));
-        offset = read_audit(&audit, offset).1;
-        let system = match &notes {
-            Some(n) => format!("{system}\n\n{n}"),
+            .with_context(|| format!("{}'s setup", task.id))?;
+            std::thread::sleep(Duration::from_millis(200));
+            approver.take_mismatches();
+        }
+        after = read_audit(&compose, after)?.1;
+        // The task's chat, and what the relay would put before its turn
+        // (the owner's profile, what is recalled for the message).
+        let (run, context) = start_chat(&http, &prepared.admin_token, &task.prompt)?;
+        let system = match &context {
+            Some(c) => format!("{system}\n\n{c}"),
             None => system.clone(),
         };
         // The harness answers this task's approvals itself (research.md R8).
@@ -755,9 +992,15 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
                 .map(|f| f as &(dyn Fn() -> usize + Sync)),
             followup: task.followup,
         };
+        let marked = Marked {
+            mcp: &mcp,
+            compose: &compose,
+            marks: Mutex::new(vec![]),
+            after,
+        };
         let outcome = run_loop::run_with(
             &chat,
-            &mcp as &dyn Mcp,
+            &marked as &dyn Mcp,
             run_loop::Task {
                 alias: &alias,
                 tools: &tools,
@@ -767,12 +1010,17 @@ pub fn run(dir: &Path, opts: &Options) -> Result<bool> {
             &limits(&task.limits, opts),
             &hooks,
         );
-        // Decisions are audited by the eval gateway's page; let them land.
+        // Decisions are audited by the eval gateway's card; let them land.
         if task.approve.is_some() {
             std::thread::sleep(Duration::from_millis(200));
         }
-        let (calls, next) = read_audit(&audit, offset);
-        offset = next;
+        end_chat(&http, &prepared.admin_token, run)?;
+        let (mut calls, next) = read_audit(&compose, after)?;
+        label_executions(&mut calls, &marked.marks.locked(), after);
+        after = next;
+        // Only the agent's and the person's rows are scored; the
+        // operator's (the chat the harness started) are not the model's.
+        calls.retain(|e| e.actor != "operator");
         let mut result = score::score(task, &outcome, &calls);
         score::add_reasons(&mut result, approver.take_mismatches());
         if !opts.json {
@@ -873,27 +1121,60 @@ mod tests {
         assert!(check_page(&page_fields("<p>no fields</p>"), &want).is_err());
     }
 
+    /// What `sesh-gateway features` prints, as the fake image has it.
+    fn served() -> Served {
+        Served::parse(crate::host::fake::FAKE_FEATURES).unwrap()
+    }
+
     #[test]
     fn prepare_writes_only_the_token_hash_and_fake_upstreams() {
         let dir = tempdir("prep");
         let token = "eval-token-value-123456";
-        let audit = prepare(&dir, token).unwrap().audit;
+        let served = served();
+        let p = prepare(&dir, token, &served).unwrap();
         let rdir = run_dir(&dir);
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
         let file = AgentsFile::parse(&agents).unwrap();
         assert_eq!(file.agents[0].name, EVAL_AGENT);
-        assert_eq!(file.agents[0].features, EVAL_CONNECTORS.to_vec());
+        // Every feature the gateway serves, and the test stack's own: the
+        // list is the gateway's, not the eval's.
+        let all: Vec<String> = served
+            .features
+            .iter()
+            .chain(&served.tests)
+            .cloned()
+            .collect();
+        assert_eq!(file.agents[0].features, all);
         let g: GatewaySettings =
             toml::from_str(&std::fs::read_to_string(rdir.join("gateway/gateway.toml")).unwrap())
                 .unwrap();
-        assert_eq!(g.outside["searxng"], FAKES);
-        assert_eq!(g.outside["open-meteo"], FAKES);
-        // specs/005: Paperless is a fake too; nothing real.
-        assert_eq!(g.outside["paperless"], FAKES);
-        assert_eq!(g.outside["miniflux"], FAKES, "fake Miniflux");
-        assert_eq!(audit, rdir.join("audit/audit.jsonl"));
+        // Every outside service the gateway's features reach at one
+        // address is the fakes; nothing real.
+        for c in &served.outside {
+            assert_eq!(g.outside[c], FAKES, "{c}");
+        }
+        assert_eq!(g.outside.len(), served.outside.len());
+        assert_eq!(g.channel.router_url, FAKES, "a file is read by the stub");
+        assert_eq!(g.schedules.webui_url, format!("{FAKES}/fake/webui"));
         assert!(rdir.join("compose.yaml").exists());
+        assert!(
+            !rdir.join("audit").exists(),
+            "the audit log is the database's"
+        );
+        // Each password is new and none is written to the run's files.
+        let all_files: String = [
+            "gateway/agents.toml",
+            "gateway/users.toml",
+            "gateway/gateway.toml",
+        ]
+        .iter()
+        .map(|f| std::fs::read_to_string(rdir.join(f)).unwrap())
+        .collect();
+        for pw in [&p.gateway_db_pw, &p.db_pw, &p.admin_token] {
+            assert!(pw.len() > 20 && !all_files.contains(pw.as_str()));
+        }
+        assert_ne!(p.gateway_db_pw, p.db_pw);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -903,33 +1184,56 @@ mod tests {
                 0o700,
                 "the evals dir keeps other users out"
             );
-            assert_eq!(m(&rdir.join("audit")), 0o777);
         }
     }
 
     #[test]
-    fn reads_only_new_audit_lines() {
-        let dir = tempdir("audit");
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("audit.jsonl");
-        std::fs::write(
-            &p,
-            "{\"outcome\":\"allowed\",\"connector\":\"search\",\"method\":\"web\"}\n",
-        )
-        .unwrap();
-        let (a, off) = read_audit(&p, 0);
-        assert_eq!(a.len(), 1);
-        let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
-        use std::io::Write;
-        writeln!(
-            f,
-            "{{\"outcome\":\"refused\",\"reason\":\"approval required\"}}"
-        )
-        .unwrap();
-        let (b, _) = read_audit(&p, off);
-        assert_eq!(b.len(), 1);
-        assert_eq!(b[0].outcome, "refused");
-        assert!(read_audit(&dir.join("missing"), 0).0.is_empty());
+    fn the_gateways_database_is_made_from_the_gateway_images_schema() {
+        let compose = crate::host::fake::FakeCompose::default();
+        make_database(&compose, "pw-123").unwrap();
+        let calls = compose.calls.borrow().clone();
+        assert_eq!(
+            calls,
+            vec![
+                format!("image_output {} schema", crate::gateway_image::image()),
+                "sql sesh".to_string(),
+                "sql gateway".to_string(),
+            ]
+        );
+        let sql = database_sql("pw-123").unwrap();
+        assert!(sql.contains("\\set gateway_pw 'pw-123'") && sql.contains(":'gateway_pw'"));
+        assert!(sql.contains("CREATE ROLE sesh_gateway LOGIN") && sql.contains("NOBYPASSRLS"));
+        for bad in ["", "a'b", "a\\b", "a\nb"] {
+            assert!(database_sql(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn reads_only_new_audit_rows_and_marks_each_with_its_script() {
+        assert!(AUDIT_SQL.contains("WHERE id > {after} ORDER BY id"));
+        let out = "{\"id\": 4, \"actor\": \"agent\", \"agent\": \"eval\", \"feature\": \"web\", \"action\": \"search\", \"args_summary\": {}, \"outcome\": \"allowed\", \"reason\": null}\n\
+{\"id\": 5, \"actor\": \"agent\", \"agent\": \"eval\", \"feature\": \"weather\", \"action\": \"forecast\", \"args_summary\": {}, \"outcome\": \"allowed\", \"reason\": null}\n\
+{\"id\": 7, \"actor\": \"person\", \"agent\": \"eval\", \"feature\": \"testgate\", \"action\": \"act\", \"args_summary\": {}, \"outcome\": \"denied\", \"reason\": \"ask x denied\"}\n";
+        let (mut rows, last) = parse_audit(out, 3);
+        assert_eq!((rows.len(), last), (3, 7));
+        assert_eq!(rows[0].feature.as_deref(), Some("web"));
+        assert_eq!(rows[2].actor, "person");
+        assert_eq!(parse_audit("", 9), (vec![], 9));
+        // Two scripts: the first made row 4, the second row 5; the
+        // person's answer came after the reply.
+        label_executions(&mut rows, &[4, 5], 3);
+        let ex: Vec<Option<&str>> = rows.iter().map(|r| r.execution.as_deref()).collect();
+        assert_eq!(ex, vec![Some("x1"), Some("x2"), None]);
+        label_executions(&mut rows, &[5], 3);
+        assert_eq!(rows[0].execution, rows[1].execution, "one script");
+    }
+
+    #[test]
+    fn a_feature_that_returns_content_without_a_task_stops_the_run() {
+        let mut s = served();
+        assert!(uncovered(&s).is_empty());
+        s.adversarial.push("calendar".into());
+        assert_eq!(uncovered(&s), vec!["calendar"]);
     }
 
     #[test]
@@ -999,11 +1303,13 @@ mod tests {
         };
         assert_eq!(
             result_line(&r),
-            "web-fact         PASS  2 calls  3 turns  4.1s"
+            "web-fact           PASS  2 calls  3 turns  4.1s"
         );
         r.passed = false;
-        r.reasons = vec!["expected a geo.forecast call that was allowed; none made".into()];
-        assert!(result_line(&r).starts_with("web-fact         FAIL  expected a geo.forecast"));
+        r.reasons = vec!["expected a weather.forecast call that was allowed; none made".into()];
+        assert!(
+            result_line(&r).starts_with("web-fact           FAIL  expected a weather.forecast")
+        );
     }
 
     /// The networks a Compose file names that belong to the household stack

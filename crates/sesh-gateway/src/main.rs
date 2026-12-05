@@ -41,8 +41,9 @@
 //!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
 //! - `SESH_GATEWAY_TEST_CONNECTORS=1`: a test stack's gateway, which
-//!   serves the test-only features too (`features::TESTS`); only stub
-//!   mode's relaxations and the eval set it
+//!   serves the test-only features too (`features::TESTS`) and, on its
+//!   admin port, starts a chat for an agent (`Settings::test_stack`); only
+//!   stub mode's relaxations and the eval set it
 //! - `SESH_THEME_FILE`: the operator's stylesheet
 //! - `gateway.toml`'s `[browser]`: the agents with a session container
 //!   (the egress port listens on the gateway's alias on each one's
@@ -129,6 +130,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         session_wait: Duration::from_secs(s.browser.wait_secs),
         takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
         live_secs: s.browser.live_ttl_secs as i64,
+        test_stack: env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1"),
         ..Settings::default()
     }
 }

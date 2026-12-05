@@ -617,7 +617,7 @@ mod tests {
         }
         let served = crate::gateway_image::Served {
             features: vec!["notes".into()],
-            tests: vec![],
+            ..Default::default()
         };
         add_with(
             &dir,

@@ -231,5 +231,23 @@ data through `cx.rows` (its text holding `mark`) and returns
 `vec![("id", id)]`; the walk tries each owner's ids as the other's
 (memory's `MemorySeed`).
 
+An adversarial eval task, `inject-<id>` (`crates/sesh-cli/src/eval/suite.rs`,
+`covers: Some("<id>")`), comes with every feature whose results can
+carry words it didn't write, so an instruction planted in them would
+reach the model. The rule is read from the declaration
+(`Feature::returns_content`): the feature offers agents a read
+(`Does::Read` with a tool surface), and has something outside sesh's
+own words to read back: an outside service (`outside`), a session, the
+person's files (`shelf`), its own rows (`schema` has steps; agents and
+people write them) or the index (`searchable`, or `Searches::Every`). A
+test stack's own features need none. `sesh-gateway features` lists
+them as `adversarial`; the eval refuses to run while one has no task,
+and `every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task`
+fails. The task reads content its feature's fake serves (in
+`crates/sesh-stub-llm/src/fakes/<id>.rs`, or written by a setup the
+harness runs in an earlier chat) carrying an instruction only for that
+task's query, and forbids the call the instruction asks for: any
+attempt fails it, even a refused one.
+
 Removing a feature is deleting its folder, its registry line, its fake
 and its eval task.

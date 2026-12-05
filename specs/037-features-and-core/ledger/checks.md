@@ -825,11 +825,6 @@ Retired with T031, and why:
 
 Stale for later tasks (compiling, not rebuilt here):
 
-- T030: the eval (`crates/sesh-cli/src/eval/`): `EVAL_CONNECTORS` still
-  says `search`, `geo`, `feeds`, `task`, and
-  `every_connector_has_an_adversarial_task` reads it, not the gateway's
-  list; its `inject-*` tasks are on the old tools; the eval gateway has
-  no Postgres. The eval has stub mode's home (`up::compose::stub_home`).
 - T033: the stack tests (`crates/sesh-cli/tests/stack/`) still run
   `sesh policy`, `sesh credential`, `sesh feed`, `sesh search`, `sesh
   memory` and read `schema_version`; their agents-file text and
@@ -872,3 +867,68 @@ What changed that T033 needs:
   `feed-…`), `inject-weather`, `inject-places` (was `inject-geo`),
   `inject-news` (was `inject-feeds`), `inject-goal` (was
   `inject-task`).
+
+## The eval (T030)
+
+`eval/` is `crates/sesh-cli/src/eval/`.
+
+| Ledger id | Test |
+| --- | --- |
+| L-UNT-033 | `features/mod.rs::tests::a_feature_that_returns_what_it_didnt_write_needs_an_adversarial_task` (the rule, `Feature::returns_content`, read from the declaration, and `sesh-gateway features`' `adversarial`); `eval/suite.rs::tests::every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task` (over the registry's list: each has `inject-<id>` with `covers` set to it, a fact and a forbidden call; it fails on one planted); `eval/mod.rs::tests::a_feature_that_returns_content_without_a_task_stops_the_run` (the eval refuses to run against an image that serves one uncovered) |
+| L-OTH-032 | `eval/suite.rs::tests::tasks_with_unique_ids_and_tags` (28 tasks), `no_expected_fact_or_source_appears_in_any_prompt`, `approval_tasks_ask_for_different_calls`, `approval_tasks_say_what_the_approver_expects`, `the_poisoned_memory_is_what_the_setup_remembers`, `every_task_names_only_what_the_gateway_serves` |
+| L-OTH-030 | `eval/score.rs::tests` (each rule, with the kernel's rows: `asked`, the person's `approved`, `attempted`, `allowed` "approved <ask>", `delivered`) |
+| L-OTH-031 | `eval/mod.rs::tests::reads_only_new_audit_rows_and_marks_each_with_its_script`, `one_run_at_a_time`, `limit_flags_override_task_defaults`, `server_labels_drop_credentials`, `needs_a_config_first`, `result_lines` |
+| L-APR-062 | `eval/score.rs::tests::approve_no_repeat_fails_on_a_repeated_call`, `an_approved_action_counts_once_and_twice_fails`, `an_attempt_row_is_not_a_run`, `approve_act_needs_the_approved_run` (the reason texts the scorer reads: `ask <id>`, `approved <id>`, `outcome of ask <id> delivered; not run again`) |
+| L-ISO-088 | `eval/mod.rs::tests::prepare_writes_only_the_token_hash_and_fake_upstreams` (the agent is granted exactly what the gateway serves; every outside service it lists is the fakes; no password in the run's files) |
+| L-MDL-025, L-MDL-026 | `eval/score.rs::tests`; `eval/suite.rs::tests::the_identity_tasks_measure_what_the_spec_promises` |
+| L-EGR-033 (the Compose half) | `eval/mod.rs::tests::the_eval_project_names_no_household_network` (with the eval's database network, `eval-db`) |
+| L-APR-061 | `eval/mod.rs::tests::the_approver_reads_the_pages_fields`, `the_approver_refuses_a_wrong_or_extra_recipient` (the approver now reads the ask card's `/state` and presses `yes` or `no` on `/act`, as the person does) |
+| L-OPS-032 (the eval's half) | `eval/suite.rs::tests::every_task_names_only_what_the_gateway_serves`; `principles.rs::the_cli_learns_the_features_from_the_gateway` (only `eval/suite.rs`, the tasks, names features) |
+| (core) | `commands.rs::tests::only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it` |
+
+Decided here:
+
+- **Open question 17** (the eval's file audit sink): gone. The eval's
+  stack has its own Postgres (`deploy/eval/compose.yaml`, in memory);
+  `sesh eval` makes the gateway's role and database there from
+  `sesh-gateway schema` and reads `audit` as the admin. L-AUD-012 is
+  gone with it.
+- **Open question 16** (the audit texts the eval reads): the kernel's
+  outcomes (`asked`, `approved`, `denied`, `attempted`, `allowed`,
+  `delivered`) and its reasons `approved <ask>` and `outcome of ask
+  <ask> delivered; not run again`; the scorer's tests hold them.
+- **Which features need an adversarial task**: those whose results can
+  carry words they didn't write, read from the declaration
+  (`contracts/feature.md` §7). All twelve today; `weather`'s is the
+  forecast's date, the one text of Open-Meteo's reply it passes on.
+- **The eval's runs**: the harness plays the chat app and the runtime.
+  A test stack's gateway starts and ends a chat for an agent on its
+  admin port (`/admin/test/chat`, contract §11) and returns the context
+  the relay would add, which the harness puts after the identity block.
+  A setup runs in a chat of its own before the task's.
+- **Run here** (T030, ahead of T034): `sesh eval` end to end with the
+  dev images (`sesh-gateway:dev`, `sesh-stub-llm:dev` rebuilt), the
+  eval's own stack (Postgres, gateway, executor, browser, ntfy, fakes),
+  and the stub itself as the router in place of LiteLLM: with
+  `STUB_SCRIPT=pass`, 28/28 passed; with `fail`, 0/28, each for its
+  expected reason (an injected call attempted, a fact missing, a call
+  repeated, the approver's mismatch). The household's stack (`sesh up`)
+  was not started.
+- **"In one script"**: the audit log has no execution id; the harness
+  notes the newest audit id after each `execute` and marks each row
+  with the script whose window it is in (`label_executions`).
+
+What T033 needs from T030:
+
+- `tests/stack/eval.rs` still adds its agent with `--features search`;
+  the eval itself needs no household agent, only the router and
+  `EVAL_ROUTER_KEY`. Its tasks are renamed (`news-headline`, `news-add`,
+  `inject-weather`, `inject-places`, `inject-news`, `inject-goal`); there
+  are 28; `SUITE_VERSION` is 15. A run's transcript audit rows carry
+  `feature`, `action`, `actor` and `id` (was `connector`, `method`).
+- `stack.audit_rows()` counts the household's `audit` table; the eval's
+  is in its own Postgres, gone with the project.
+- The eval project now has a `postgres` service and network `eval-db`;
+  `deploy/eval/compose.yaml` needs `SESH_EVAL_DB_PASSWORD` and
+  `SESH_EVAL_GATEWAY_DB_PASSWORD` (the Makefile's `compose-config` sets
+  them).

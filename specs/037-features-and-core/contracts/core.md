@@ -482,9 +482,15 @@ call (`cx::not_holding`). Make the call first, then write.
   newer than this sesh) or one from before this schema. The CLI holds
   no feature's SQL, table or name: `sesh-gateway features` prints the
   features served and the test-only ones, which `sesh agent add
-  --features` checks against.
-- **No in-memory twins.** Every store is written once. The eval
-  gateway, which has none today, gets a Postgres.
+  --features` checks against; those whose results carry words they
+  didn't write (`adversarial`, each with its eval task); and the outside
+  services they reach at one address (`outside`), which the eval points
+  at its fakes.
+- **No in-memory twins.** Every store is written once. The eval's stack
+  has its own Postgres (in memory, made fresh each run): `sesh eval`
+  makes the gateway's role and database there and applies every step
+  of `sesh-gateway schema` and every part's rights, then reads the
+  audit log as the admin.
 
 ## 6. Runs
 
@@ -929,6 +935,16 @@ The vector column names no size.
   schema served) and `POST /admin/credentials/<feature>/<name>` (§2's
   `rotate`). Each needs the admin token
   (`Kernel::admin`); an agent's token is refused and audited.
+- A test stack's gateway only (`Settings::test_stack`, set by
+  `SESH_GATEWAY_TEST_CONNECTORS=1`: stub mode's relaxations and the
+  eval): `POST /admin/test/chat` with `{agent, message}` starts a chat
+  for the agent as the relay does (`Kernel::start_chat`, a temporary
+  chat), audited as the operator's, and returns its run and the context
+  the relay would add before the turn (`Kernel::before_turn`); `POST
+  /admin/test/chat/end` with `{agent, run}` ends it as the relay does
+  (`Kernel::end_chat`). The eval's harness plays both the chat app and
+  the runtime with them, so an agent's `execute` has its run in
+  progress. A household's gateway answers 404.
 - The core's own commands are listed and run in the same shape:
   `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
   --action browser.submit --site shop.example`), a person's standing

@@ -718,8 +718,9 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
         "browser",
         &["up/compose.rs", "up/mod.rs", "main.rs", "agent.rs"],
     ),
-    // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`).
-    ("news", &["up/compose.rs"]),
+    // Stub mode's relaxation of one of its settings (`TEST_RELAXATIONS`),
+    // and the eval's same one, for its fake feeds' private address.
+    ("news", &["up/compose.rs", "eval/mod.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
     // Stub mode's household home.
@@ -732,13 +733,15 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
 ];
 
 /// Each feature id the CLI's or the shared types' code names as a string
-/// where `CLI_NAMES_A_FEATURE` doesn't allow it. The eval (rebuilt on the
-/// gateway's list in T030) and the test fakes are left out.
+/// where `CLI_NAMES_A_FEATURE` doesn't allow it. The eval's tasks (each
+/// named for a feature, and checked against the gateway's list) and the
+/// test fakes are left out.
 fn cli_feature_names(ids: &[String], srcs: &[(&str, Sources)]) -> Vec<String> {
     let mut out = vec![];
     for (krate, files) in srcs {
         for (file, code) in files {
-            if file.starts_with("eval/") || file == "host/fake.rs" {
+            // The suite's tasks are each a feature's (ADR 0043 d26).
+            if file == "eval/suite.rs" || file == "host/fake.rs" {
                 continue;
             }
             let code = without_comments(code);

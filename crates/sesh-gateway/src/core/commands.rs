@@ -23,6 +23,14 @@
 //!   through the feature's own seam (`Credential::rotate`), install-wide:
 //!   `sesh secret rotate` then gives the gateway the new value. Audited
 //!   before and after with the feature and the name, never the value.
+//! - A test stack's only (`Settings::test_stack`): `POST /admin/test/chat`
+//!   with `{agent, message}` starts a chat for the agent as the relay does
+//!   (a temporary chat, its run the agent's one in progress) and returns
+//!   the run and the context the relay would add before the turn
+//!   (`Kernel::before_turn`); `POST /admin/test/chat/end` with `{agent,
+//!   run}` ends it as the relay does. The eval's harness plays the chat
+//!   app and the runtime with them. A household's gateway serves neither
+//!   (404). Starting one is audited as the operator's.
 //! - The core's own commands, served beside the features' by the same
 //!   client: `rules` (`sesh rules list|allow|deny|revoke <owner>`), a
 //!   person's standing rules, made and revoked as the operator's.
@@ -31,6 +39,7 @@
 //! refused and audited against that agent.
 
 use super::audit::{Entry, Outcome as Logged, Who};
+use super::cx::{AgentId, Owner, RunId};
 use super::declare::{Does, Print};
 use super::deferred::{JobState, Supervisor};
 use super::kernel::{Kernel, Refused};
@@ -58,6 +67,8 @@ pub fn router(admin: Admin) -> Router {
         .route("/admin/secret-store", get(secret_store))
         .route("/admin/version", get(version))
         .route("/admin/credentials/{feature}/{name}", post(rotate))
+        .route("/admin/test/chat", post(test_chat))
+        .route("/admin/test/chat/end", post(test_chat_end))
         .with_state(Arc::new(admin))
 }
 
@@ -595,6 +606,91 @@ async fn rotate(
     }
 }
 
+/// A test stack's chat for `agent`: its owner, or why not (404 on a
+/// household's gateway, as if the route weren't there).
+async fn test_agent(a: &Admin, h: &HeaderMap, agent: &str) -> Result<Owner, Refused> {
+    a.kernel.admin(bearer(h)).await?;
+    if !a.kernel.settings.test_stack {
+        return Err(Refused {
+            status: 404,
+            message: "not found".into(),
+        });
+    }
+    a.kernel
+        .directory
+        .agent(agent)
+        .map(|x| Owner(x.owner))
+        .ok_or(Refused {
+            status: 404,
+            message: "no such agent".into(),
+        })
+}
+
+/// `POST /admin/test/chat` with `{agent, message}`: a test stack's chat,
+/// started as the relay starts one, and the context the relay would add.
+async fn test_chat(State(a): State<Arc<Admin>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    let agent = b["agent"].as_str().unwrap_or("");
+    let owner = match test_agent(&a, &h, agent).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let id = AgentId(agent.to_string());
+    let started = match a.kernel.start_chat(&id, None).await {
+        Ok(s) => s,
+        Err(r) => return refused(r),
+    };
+    let mut e = Entry::new(Who::Operator, Logged::Allowed);
+    e.agent = Some(agent.to_string());
+    e.owner = Some(owner.0.clone());
+    e.run = Some(started.run.0);
+    e.reason = Some("a test stack's chat started".into());
+    if a.kernel.audit.write(&e).await.is_err() {
+        let _ = a.kernel.end_chat(&owner, started.run, true).await;
+        return refused(Refused {
+            status: 503,
+            message: "audit log unavailable".into(),
+        });
+    }
+    let message = b["message"].as_str().unwrap_or("");
+    let context = a
+        .kernel
+        .before_turn(&owner, started.run, message, false)
+        .await;
+    Json(json!({
+        "run": started.run.0,
+        "context": context,
+        "notices": started.notices.iter().map(|w| w.text()).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// `POST /admin/test/chat/end` with `{agent, run}`: ended as the relay
+/// ends a chat's run when its reply has ended.
+async fn test_chat_end(
+    State(a): State<Arc<Admin>>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> Response {
+    let agent = b["agent"].as_str().unwrap_or("");
+    let owner = match test_agent(&a, &h, agent).await {
+        Ok(o) => o,
+        Err(r) => return refused(r),
+    };
+    let Some(run) = b["run"].as_i64() else {
+        return refused(Refused {
+            status: 400,
+            message: "no run".into(),
+        });
+    };
+    match a.kernel.end_chat(&owner, RunId(run), false).await {
+        Ok(end) => Json(json!({"end": end.as_str()})).into_response(),
+        Err(_) => refused(Refused {
+            status: 503,
+            message: "the database is unavailable".into(),
+        }),
+    }
+}
+
 /// `GET /admin/model/check`: the channel's self-checks (L-OPS-015).
 async fn model_check(State(a): State<Arc<Admin>>, h: HeaderMap) -> Response {
     if let Err(r) = a.kernel.admin(bearer(&h)).await {
@@ -645,6 +741,54 @@ mod tests {
             .await
             .unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn only_a_test_stacks_admin_starts_a_chat_with_the_context_and_ends_it() {
+        // The eval's harness plays the chat app and the runtime (T030).
+        let w = world(REG, |s| s.test_stack = true).await;
+        let base = serve(&w, None).await;
+        let start = format!("{base}/admin/test/chat");
+        let end = format!("{base}/admin/test/chat/end");
+        let body = json!({"agent": "a1", "message": "hello"});
+        assert_eq!(post(&start, "tok-a1", body.clone()).await.0, 403);
+        assert_eq!(post(&start, "wrong", body.clone()).await.0, 401);
+        let (s, v) = post(&start, ADMIN, json!({"agent": "nobody"})).await;
+        assert_eq!(s, 404, "{v}");
+        let (s, v) = post(&start, ADMIN, body.clone()).await;
+        assert_eq!(s, 200, "{v}");
+        let run = v["run"].as_i64().unwrap();
+        // The agent's run in progress is this one, its owner's.
+        let now = w
+            .kernel
+            .run_in_progress(&AgentId("a1".into()))
+            .await
+            .unwrap();
+        assert_eq!((now.id.0, now.owner.0.as_str()), (run, "ana"));
+        assert!(now.is_chat());
+        let rows = w.db.audit_rows().await;
+        let started = rows.last().unwrap();
+        assert_eq!(
+            (
+                &started["actor"],
+                &started["agent"],
+                &started["owner"],
+                &started["run"]
+            ),
+            (&json!("operator"), &json!("a1"), &json!("ana"), &json!(run))
+        );
+        let (s, v) = post(&end, ADMIN, json!({"agent": "a1", "run": run})).await;
+        assert_eq!((s, v["end"].as_str()), (200, Some("finished")), "{v}");
+        // (The world's own chats, runs 1 to 9, are still in progress.)
+        let left = w.kernel.run_in_progress(&AgentId("a1".into())).await;
+        assert!(left.is_some_and(|r| r.id.0 < run));
+        // A household's gateway has no such route.
+        let home = world(REG, |_| {}).await;
+        let base = serve(&home, None).await;
+        let (s, _) = post(&format!("{base}/admin/test/chat"), ADMIN, body).await;
+        assert_eq!(s, 404);
+        let left = home.kernel.run_in_progress(&AgentId("a1".into())).await;
+        assert!(left.is_some_and(|r| r.id.0 < 1000), "no run started");
     }
 
     #[tokio::test]

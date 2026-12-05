@@ -70,6 +70,29 @@ pub struct Feature {
     pub seed: Option<&'static dyn Seed>,
 }
 
+impl Feature {
+    /// Whether what it gives an agent can carry words it didn't write, so
+    /// an instruction planted in them would reach the model: it offers
+    /// agents a read, and has something outside sesh's own words to read
+    /// back (an outside service, a session, the person's files, its own
+    /// rows, which agents and people write, or the index). Such a feature
+    /// has an adversarial eval task, `inject-<id>` (specs/013 FR-013;
+    /// `contracts/feature.md` §7). A test stack's own features have none.
+    pub fn returns_content(&self) -> bool {
+        let reads = self
+            .actions
+            .iter()
+            .any(|a| matches!(a.does, Does::Read) && a.surfaces.tool.is_some());
+        let content = !self.outside.is_empty()
+            || self.session.is_some()
+            || self.shelf
+            || !self.schema.steps.is_empty()
+            || !self.searchable.is_empty()
+            || self.searches == Searches::Every;
+        !self.test_only && reads && content
+    }
+}
+
 /// One owner's data for the conformance walk (test builds only): written
 /// through `cx` (the core's, bound to that owner, committed after), its
 /// text holding `mark` where it has text, and for each argument that

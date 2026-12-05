@@ -61,12 +61,30 @@ pub fn registry(tests: bool) -> &'static [&'static Feature] {
 }
 
 /// What `sesh-gateway features` prints: the features every gateway
-/// serves, and those only a test stack's does. The CLI and the eval learn
-/// the names from here (ADR 0043 d10, d25).
+/// serves, and those only a test stack's does; those whose results can
+/// carry words they didn't write, each of which has its adversarial eval
+/// task ([`Feature::returns_content`]); and the outside services they
+/// reach at one address, which a test stack points at its fakes. The CLI
+/// and the eval learn the names from here (ADR 0043 d10, d25).
 pub fn list_json() -> serde_json::Value {
+    let mut outside: Vec<&str> = REGISTRY
+        .iter()
+        .chain(TESTS)
+        .flat_map(|f| f.outside)
+        .filter(|o| matches!(o.hosts, crate::core::declare::Hosts::At(_)))
+        .map(|o| o.component)
+        .collect();
+    outside.sort_unstable();
+    outside.dedup();
     serde_json::json!({
         "features": REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>(),
         "tests": TESTS.iter().map(|f| f.id).collect::<Vec<_>>(),
+        "adversarial": REGISTRY
+            .iter()
+            .filter(|f| f.returns_content())
+            .map(|f| f.id)
+            .collect::<Vec<_>>(),
+        "outside": outside,
     })
 }
 
@@ -90,6 +108,56 @@ mod tests {
             REGISTRY.iter().map(|f| f.id).collect::<Vec<_>>()
         );
         assert_eq!(ids("tests"), TESTS.iter().map(|f| f.id).collect::<Vec<_>>());
+        let outside = ids("outside");
+        for c in [
+            "searxng",
+            "kiwix",
+            "open-meteo",
+            "nominatim",
+            "miniflux",
+            "paperless",
+        ] {
+            assert!(outside.contains(&c.to_string()), "{c}");
+        }
+    }
+
+    /// L-UNT-037 (the declarations' half, T030): which features must have
+    /// an adversarial eval task is read from the declaration
+    /// (`Feature::returns_content`), and `sesh-gateway features` says so.
+    #[test]
+    fn a_feature_that_returns_what_it_didnt_write_needs_an_adversarial_task() {
+        let listed: Vec<String> = list_json()["adversarial"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
+        let want: Vec<String> = REGISTRY
+            .iter()
+            .filter(|f| f.returns_content())
+            .map(|f| f.id.to_string())
+            .collect();
+        assert_eq!(listed, want);
+        // Every feature today reads something sesh didn't write: an
+        // outside service, a session, the person's files, its own rows or
+        // the index.
+        assert_eq!(listed.len(), REGISTRY.len(), "{listed:?}");
+        assert!(TESTS.iter().all(|f| !f.returns_content()));
+        // One that only computes from its arguments needs none; nor does
+        // one that reads but offers agents no read.
+        let computes = crate::core::declare::Feature {
+            about: super::weather::WEATHER.about.clone(),
+            outside: &[],
+            ..super::weather::WEATHER
+        };
+        assert!(!computes.returns_content());
+        let no_read = crate::core::declare::Feature {
+            about: super::web::WEB.about.clone(),
+            actions: &[],
+            ..super::web::WEB
+        };
+        assert!(!no_read.returns_content());
+        assert!(super::web::WEB.returns_content());
     }
 
     /// L-ISO-020 (the registry half: a test-only feature is in no

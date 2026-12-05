@@ -62,7 +62,8 @@ compose-config:
 	# With the test-only inference stack overlay (specs/025).
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
-	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
+	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
+	  docker compose -f deploy/eval/compose.yaml config -q
 
 # specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0027
 # replaced, is named nowhere in the repository. The pattern's character
