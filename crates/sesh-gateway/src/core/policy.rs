@@ -11,7 +11,8 @@
 //!   standing rule never takes one, whatever is stored.
 //! - A rule covers a call only if every value the call has for every
 //!   field matches one of the rule's values: a host exactly, or `*.host`
-//!   for it and its subdomains. A value that doesn't parse matches
+//!   for it and its subdomains; a mail address whole, in lowercase, never
+//!   by its domain (specs/041). A value that doesn't parse matches
 //!   nothing.
 //! - Rules are written only by the kernel, for a person or the operator
 //!   (never an agent's call); they are never changed but to be revoked
@@ -28,6 +29,9 @@ pub enum Kind {
     Host,
     /// The string as it is.
     Exact,
+    /// One mail address, compared whole and in lowercase. Nothing wider
+    /// is ever offered or taken: no domain, no pattern (specs/041).
+    Address,
 }
 
 /// Where a call's value for a field comes from: always its arguments.
@@ -39,6 +43,11 @@ pub enum Source {
     ArgHost(&'static str),
     /// This argument, as it is.
     Arg(&'static str),
+    /// Every string in these arguments, each a list (a message's
+    /// recipients: to, cc and bcc). A list that is missing gives none;
+    /// anything in one that isn't a string, or an argument that isn't a
+    /// list, is a value that doesn't parse.
+    Lists(&'static [&'static str]),
 }
 
 /// One field a standing rule matches on.
@@ -65,7 +74,31 @@ pub fn normalize(kind: Kind, v: &str) -> Option<String> {
             ok.then_some(h)
         }
         Kind::Exact => (!v.is_empty()).then(|| v.to_string()),
+        Kind::Address => address(v),
     }
+}
+
+/// One plain mail address in lowercase: a local part and a host, in
+/// ASCII, with no display name, comment, quote or space. Stricter than
+/// what mail allows: what isn't plainly one address matches no rule.
+pub fn address(v: &str) -> Option<String> {
+    let (local, host) = v.split_once('@')?;
+    let local_ok = (1..=64).contains(&local.len())
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+/=?^_`{|}~.-".contains(c));
+    let host_ok = v.len() <= 254
+        && host.contains('.')
+        && host.split('.').all(|l| {
+            (1..=63).contains(&l.len())
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    (local_ok && host_ok).then(|| v.to_ascii_lowercase())
 }
 
 /// A rule's value, valid for its kind: a host or `*.host`; any string.
@@ -78,7 +111,7 @@ pub fn rule_value(kind: Kind, v: &str) -> Option<String> {
                 .map(|h| format!("*.{h}")),
             None => normalize(Kind::Host, v),
         },
-        Kind::Exact => normalize(Kind::Exact, v),
+        Kind::Exact | Kind::Address => normalize(kind, v),
     }
 }
 
@@ -89,7 +122,7 @@ pub fn value_matches(kind: Kind, rule: &str, value: &str) -> bool {
             Some(h) => value == h || value.strip_suffix(h).is_some_and(|p| p.ends_with('.')),
             None => value == rule,
         },
-        Kind::Exact => value == rule,
+        Kind::Exact | Kind::Address => value == rule,
     }
 }
 
@@ -114,6 +147,20 @@ pub fn scope_of(fields: &[ScopeField], args: &Value) -> Scope {
             Source::ArgHost(n) | Source::Arg(n) => {
                 args[n].as_str().map(String::from).into_iter().collect()
             }
+            Source::Lists(names) => names
+                .iter()
+                .flat_map(|n| match &args[*n] {
+                    Value::Null => vec![],
+                    Value::Array(xs) => xs
+                        .iter()
+                        .map(|x| match x.as_str() {
+                            Some(s) => s.to_string(),
+                            None => format!("{UNPARSED}{x}"),
+                        })
+                        .collect(),
+                    other => vec![format!("{UNPARSED}{other}")],
+                })
+                .collect(),
         };
         let mut vals: Vec<String> = raw
             .iter()
@@ -166,7 +213,7 @@ pub fn widenings(kind: Kind, value: &str) -> Vec<String> {
                 vec![]
             }
         }
-        Kind::Exact => vec![],
+        Kind::Exact | Kind::Address => vec![],
     }
 }
 
@@ -619,5 +666,117 @@ mod tests {
         ] {
             assert!(chosen_by_operator(FIELDS, &bad).is_err(), "{bad}");
         }
+    }
+
+    const TO: &[ScopeField] = &[ScopeField {
+        name: "recipient",
+        kind: Kind::Address,
+        source: Source::Lists(&["to", "cc", "bcc"]),
+    }];
+
+    fn people(vals: &[&str]) -> Scope {
+        Scope::from([(
+            "recipient".to_string(),
+            vals.iter().map(|v| v.to_string()).collect(),
+        )])
+    }
+
+    #[test]
+    fn an_address_is_one_plain_address_compared_whole() {
+        // specs/041 FR-001
+        let k = Kind::Address;
+        assert_eq!(
+            normalize(k, " Mira.Holm+club@Harbour.Example "),
+            Some("mira.holm+club@harbour.example".into())
+        );
+        for bad in [
+            "",
+            "mira",
+            "@harbour.example",
+            "mira@",
+            "mira@localhost",
+            "mira@harbour..example",
+            "mira@-harbour.example",
+            "Mira <mira@harbour.example>",
+            "mira@harbour.example, eve@evil.example",
+            "mira@harbour.example\neve@evil.example",
+            "mira @harbour.example",
+            "\"mira\"@harbour.example",
+            "mira@harbour.example.",
+            ".mira@harbour.example",
+            "mi..ra@harbour.example",
+            "mira@hаrbour.example",
+        ] {
+            assert_eq!(normalize(k, bad), None, "{bad:?}");
+        }
+        // A rule is an address too: never a domain, never a pattern.
+        assert_eq!(rule_value(k, "*.harbour.example"), None);
+        assert_eq!(rule_value(k, "harbour.example"), None);
+        assert!(widenings(k, "mira@harbour.example").is_empty());
+        assert!(value_matches(
+            k,
+            "mira@harbour.example",
+            "mira@harbour.example"
+        ));
+        assert!(!value_matches(
+            k,
+            "mira@harbour.example",
+            "mira@harbour.example.evil.org"
+        ));
+        // A star is a letter of an address like any other, never a pattern.
+        assert!(!value_matches(
+            k,
+            "*@harbour.example",
+            "mira@harbour.example"
+        ));
+    }
+
+    #[test]
+    fn a_send_is_covered_only_when_every_recipient_is_in_the_rule() {
+        // specs/041 FR-001: to, cc and bcc are one set.
+        let rule = people(&["mira@harbour.example", "sam@harbour.example"]);
+        let call = |v: Value| scope_of(TO, &v);
+        let one = call(json!({"to": ["Mira@Harbour.example"]}));
+        assert_eq!(one, people(&["mira@harbour.example"]));
+        assert!(covers(TO, &rule, &one));
+        assert!(covers(
+            TO,
+            &rule,
+            &call(json!({"to": ["mira@harbour.example"], "cc": ["sam@harbour.example"]}))
+        ));
+        for (uncovered, why) in [
+            (
+                json!({"to": ["mira@harbour.example"], "bcc": ["eve@evil.example"]}),
+                "one more in bcc",
+            ),
+            (
+                json!({"to": ["mira@harbour.example"], "cc": ["eve@evil.example"]}),
+                "one more in cc",
+            ),
+            (json!({}), "nobody"),
+            (json!({"to": []}), "nobody"),
+            (
+                json!({"to": ["mira@harbour.example, eve@evil.example"]}),
+                "two in one",
+            ),
+            (json!({"to": "mira@harbour.example"}), "not a list"),
+            (json!({"to": ["mira@harbour.example", 7]}), "not a string"),
+            (
+                json!({"to": ["mira@harbour.example"], "cc": {"x": "eve@evil.example"}}),
+                "not a list",
+            ),
+        ] {
+            assert!(!covers(TO, &rule, &call(uncovered)), "{why}");
+        }
+        // What is offered is the call's own recipients and nothing wider.
+        let both = call(json!({"to": ["mira@harbour.example"], "cc": ["sam@harbour.example"]}));
+        let o = offer(TO, true, &both).unwrap();
+        assert_eq!(o.narrow, o.wide);
+        assert_eq!(o.narrow, rule);
+        assert!(offer(TO, true, &call(json!({"to": ["not an address"]}))).is_none());
+        assert!(offer(TO, true, &call(json!({}))).is_none());
+        assert!(chosen_from_answer(TO, &one, &json!({"recipient": ["eve@evil.example"]})).is_err());
+        assert!(chosen_by_operator(TO, &json!({"recipient": ["harbour.example"]})).is_err());
+        assert!(chosen_by_operator(TO, &json!({"recipient": ["mira@harbour.example"]})).is_ok());
     }
 }

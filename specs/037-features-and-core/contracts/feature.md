@@ -141,7 +141,8 @@ calls the service's hosted MCP server with `cx.mcp(component, tool,
 arguments)`, never holds a token, and passes `Refusal::NeedGrant` and
 `Refusal::Confirm` up for the core's connect card and confirmation
 card (`google_calendar`; `google_docs`, which declares two servers
-under its one grant). `docs` is the first to provide
+under its one grant; `google_mail`, whose send takes a standing rule
+for exactly its recipients and whose ask lists the files attached). `docs` is the first to provide
 files from its service (a `FileSource` that reads a document's original
 as the reference's owner, checking the owner again), to take a
 reference (`cx.files.resolve`, its type and size checked, then

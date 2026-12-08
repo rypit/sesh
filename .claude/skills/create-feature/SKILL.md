@@ -125,7 +125,9 @@ One `Action` per read or change, whatever surface reaches it
   feature, with the least scopes its actions need (`google_calendar`;
   specs/039 contracts/grant.md), even when the feature reaches two of
   the service's servers (`google_docs`: Drive and Docs, each a declared
-  outside service, both held by its one `client.rs`). You never see a token: call the
+  outside service, both held by its one `client.rs`; `google_mail`:
+  a standing rule by recipient, `Kind::Address` over `Source::Lists`,
+  and a list of file references on an ask). You never see a token: call the
   service's hosted MCP server with `cx.mcp(component, tool, arguments)`
   and pass `Refusal::NeedGrant` and `Refusal::Confirm` up untouched;
   the core shows the connect card or the service's own confirmation

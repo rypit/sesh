@@ -165,13 +165,12 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/google_docs/client.rs"],
         cli: &[],
     },
-    // ADR 0045 d14: Gmail comes with its own spec. Until then its
-    // markers stay with no module allowed to hold them, so any reach
-    // fails.
+    // specs/041 (ADR 0045 d5): Google's hosted MCP server for Gmail,
+    // held by the one feature that maps its tools.
     Component {
-        name: "Google's Gmail MCP server (no spec yet)",
+        name: "Gmail's MCP server",
         markers: &["gmailmcp.googleapis.com", "googleapis.com/auth/gmail"],
-        gateway: &[],
+        gateway: &["features/google_mail/client.rs"],
         cli: &[],
     },
     // specs/026 (ADR 0033): the gateway reaches the alias router for

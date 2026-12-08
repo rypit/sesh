@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Feature**: specs/039-google-calendar, specs/040-google-docs (then `google_mail`, a spec of its own)
+- **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
@@ -136,7 +136,22 @@ documentation, read on 2026-12-08:
     with a test account.
 14. **Three specs:** the grant with `google_calendar` (specs/039),
     which proves it on the smallest surface; `google_docs` (specs/040,
-    built second: it sends nothing to anyone); `google_mail` last.
+    built second: it sends nothing to anyone); `google_mail` last
+    (specs/041).
+15. **Mail is sent as the person, so a send is theirs to allow.**
+    `google_mail`'s draft asks nobody: it stays in the account. A send
+    asks every time with the whole message, its recipients and the
+    name of each file attached. The one standing rule it offers is for
+    exactly the call's recipients (`Kind::Address`: every address in
+    to, cc and bcc, each compared whole; never a domain, never a
+    widening): a later send to those people, whatever it says, isn't
+    asked, and one more address is. Archiving, labelling and trashing
+    ask every time with no rule. Its grant is `gmail.modify` alone. It
+    makes no filter and no label, forwards nothing as Gmail does,
+    reads neither spam nor trash, and deletes nothing for good (Google
+    refuses that to an agent as well). An attachment that arrives is
+    named and never read; one that leaves is a file the person gave
+    the chat, by its reference, bounded.
 
 ## Alternatives
 
