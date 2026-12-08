@@ -1555,7 +1555,7 @@ fn mail_through_a_grant(h: &H) {
     );
     let allowed = |action: &str| {
         format!(
-            "agent = 'sam-agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
+            "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
         )
     };
     let sent = allowed("send");

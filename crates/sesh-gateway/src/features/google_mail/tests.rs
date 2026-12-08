@@ -816,6 +816,23 @@ async fn a_rule_covers_its_recipients_alone() {
         )
         .await;
     assert_eq!(g.count("send_message"), 2, "{r:?}");
+    // The same from the card's own button: the rule is the ask's offer.
+    let before = g.count("send_message");
+    let other = json!({"to": ["sam@harbour.example"], "subject": "s", "text": "t"});
+    g.act("a1", "send", other.clone()).await.unwrap();
+    let d = g.w.kernel.deliveries(&Owner("ana".into()), RunId(1)).await;
+    let ask = g.w.delivered("ana", "a1", d.last().unwrap()).await.unwrap();
+    let pressed =
+        g.w.press(
+            &ask,
+            "always_allow",
+            json!({"scope": "narrow", "mine": true}),
+        )
+        .await;
+    assert!(matches!(pressed, Ok(Pressed::Said(_))), "the card's rule");
+    assert_eq!(g.count("send_message"), before + 1);
+    let r = g.act("a1", "send", other).await.unwrap();
+    assert_eq!(r["sent"]["id"], "m9", "{r}");
     // A draft never takes a rule and never sends.
     assert!(matches!(
         action("draft").does,
