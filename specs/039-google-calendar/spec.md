@@ -13,6 +13,10 @@ gateway becomes its client: an agent gets `google_calendar`'s own typed
 actions, the person connects their account once on a card, and a
 change to their calendar waits for their yes.
 
+Google's server also asks the user itself before some calls. The
+gateway carries that question to the person on a card and repeats the
+call with their answer; it never answers for them (ADR 0045 d9).
+
 The grant (the consent, the stored refresh token, the access token a
 seam uses) is the core's, built here once so that `google_mail` and
 `google_docs` only declare their scopes.
@@ -88,10 +92,16 @@ with ana's access token.
 3. **Given** `google_calendar_show`, **When** called in a chat's run, **Then**
    the person sees an agenda card of the day, every event's text drawn
    as `Outside`, and the agent gets its summary.
-4. **Given** the Calendar server is unreachable or answers with an
+4. **Given** a read Google wants confirmed, **When** the agent calls
+   it, **Then** nothing is returned yet: the person gets a card with
+   Google's message as outside text and the gateway's buttons (allow
+   once, always allow this, don't allow), and the agent is told the
+   person is being asked. On allow the same call is repeated and its
+   result returned; on don't allow the agent is told it was refused.
+5. **Given** the Calendar server is unreachable or answers with an
    error, **Then** the action is refused in the feature's fixed words;
    nothing Google said is in a `Words`.
-5. **Given** a reply larger than the seam's bound, **Then** it is
+6. **Given** a reply larger than the seam's bound, **Then** it is
    refused, never cut.
 
 ### User Story 3 - An agent changes the calendar, with the person's yes (Priority: P2)
@@ -123,6 +133,19 @@ the change's row before and after.
    gated change is, and the ask reaches the person as a notification.
 6. **Given** a time the person's calendar already has something at,
    **Then** the ask says so (read before the ask, `Ask::Reading`).
+7. **Given** the person's yes and a call that Google then wants
+   confirmed (an event with guests, a removal), **Then** the person is
+   asked once more, on a card with Google's message as outside text and
+   two buttons, allow once and don't allow; no "always" is offered for
+   a change. The call is repeated only on allow, with the arguments
+   the person said yes to, unchanged.
+8. **Given** Google's confirmation unanswered for seven days, or the
+   gateway restarted meanwhile, **Then** the ask is still there after a
+   restart, and one that Google has let lapse ends as refused, in fixed
+   words; nothing is sent again without a new yes.
+9. **Given** Google's message, choices or state, **Then** none of it
+   is a label, a button, a link or a question of the card's, none
+   reaches the agent, and the state is shown to no one.
 
 ### User Story 4 - The operator sets it up and checks it (Priority: P2)
 
@@ -155,9 +178,14 @@ under the install.
   one refresh, not two.
 - Google rotates the refresh token on refresh: the new one replaces the
   old in the store before the access token is used.
-- The server's `tools/list` no longer has a mapped tool, or its schema
-  changed: the action is refused as unavailable and `sesh doctor` says
-  which tool; nothing adapts to the new list.
+- The server's `tools/list` (which needs no grant) no longer has a
+  mapped tool: `sesh doctor` says which, and the action is refused as
+  unavailable; nothing adapts to the new list.
+- Google's reply offers a choice the gateway doesn't know: it is not
+  offered. A reply with no "allow once" is refused.
+- An administrator's block (`AdminPolicyBlock`) or the person's no
+  (`UserDeniedAction`): refused in fixed words; the agent is told not
+  to try another way.
 - An event in another time zone, an all-day event, a recurring event's
   one instance: each has a fixture and a feature test.
 - A person removed with `sesh user remove`: their grant is revoked and
@@ -200,8 +228,10 @@ under the install.
   the core reads or writes it; a feature gets `cx.grant()`, which
   yields an access token as a `SecretValue` or the refusal that shows
   the connect card (`Effect::NeedGrant`).
-- **FR-002**: the consent is the authorization-code flow with PKCE and
-  a state the gateway issued to one owner, single-use, ten minutes. The
+- **FR-002**: the consent is the authorization-code flow with PKCE,
+  offline access and a forced consent (so a refresh token is always
+  returned), and a state the gateway issued to one owner, single-use,
+  ten minutes. The
   return route is the gateway's own, on the listener people reach; it
   derives the owner from the state it issued, never from the request.
 - **FR-003**: the refresh token is kept by `store_key`'s rule (the
@@ -227,27 +257,63 @@ under the install.
 #### The MCP caller (core)
 
 - **FR-009**: a helper beside `cx.outside` makes one MCP `tools/call`
-  to a declared component: initialise, call, read a JSON or
-  event-stream reply under the component's `reply_max` and `secs`, with
-  the grant's access token as the bearer. It names no feature and no
-  host.
-- **FR-010**: it returns the tool's structured result or a refusal.
-  It never returns, logs or acts on a server's instructions, tool
-  descriptions, or requests to the client (sampling, elicitation,
-  roots): those are refused.
+  to a declared component, statelessly, as Google's servers want it:
+  protocol version 2026-07-28 in the header and in the request's
+  `_meta`, with the client's name and its one capability, form
+  elicitation; a JSON or event-stream reply read under the component's
+  `reply_max` and `secs`; the grant's access token as the bearer. It
+  names no feature and no host. The fixed language of confirmations
+  is the install's.
+- **FR-010**: it returns the tool's structured result, a refusal, or
+  "the service asks the person". It never returns, logs or acts on a
+  server's instructions or tool descriptions, and refuses any other
+  request to the client (sampling, roots, a URL elicitation).
+
+#### An ask from outside (core)
+
+- **FR-010a**: when a call comes back `input_required`, the core holds
+  it as an ask of that owner: the feature, the action, the arguments
+  as called, the service's message and offered choices, and its opaque
+  state. It is stored (it must outlive a restart), owner-scoped like
+  every table, and the state is never in a result, a card, a log or an
+  audit row.
+- **FR-010b**: its card is the core's, from the card model: fixed words
+  saying which service asks and for which action, the message as
+  `Outside` (markup made plain), and the gateway's buttons: allow once
+  and don't allow, and for a `Does::Read` action only, always allow,
+  when the service offered a tool-wide one. The service's own labels
+  are never drawn.
+- **FR-010c**: on the person's answer the core repeats the call with
+  identical arguments, the state and the choice, through the kernel,
+  audited as the person's decision. Only a person on the card answers:
+  no agent, no standing rule, no operator command, and never the yes
+  given to the action's own ask.
+- **FR-010d**: a run that meets one ends its call as any waiting ask
+  does (ADR 0028): the agent is told the person is being asked, and
+  learns the outcome as a notice.
+- **FR-010e**: kernel tests prove FR-010a to FR-010d with `testcred`
+  and a fake service that asks, including: a changed argument on the
+  repeat is impossible, a second answer is refused, another owner's
+  card can't answer, and a lapsed state ends the ask.
 
 #### google_calendar
 
-- **FR-011**: `features/google_calendar/` declares the feature; `client.rs` is
-  the only module holding the Calendar server's host, and maps each
-  action to one pinned tool name and argument shape
-  (`contracts/calendar-tools.md`, recorded by the spike).
-- **FR-012**: actions: `calendars` (read), `events` (read: from, to,
-  optional calendar, bounded count), `find` (read: words, bounded),
-  `free` (read: a span and a length; free times), `show` (the agenda
-  card, chat runs), `add`, `change`, `remove`, `respond` (changes).
-  Every argument is typed and bounded; times are RFC 3339 with an
-  offset; ids are id-sized.
+- **FR-011**: `features/google_calendar/` declares the feature;
+  `client.rs` is the only module holding the Calendar server's host
+  (`https://calendarmcp.googleapis.com`, path `/mcp/v1`), and maps each
+  action to one tool and the arguments it sends
+  (`contracts/google-calendar-tools.md`). It sends no argument the
+  contract doesn't list.
+- **FR-012**: actions, each one tool: `calendars` (`list_calendars`),
+  `events` (`list_events`: from, to, optional calendar, words, bounded
+  count), `event` (`get_event`), `find` (`search_events`), `free`
+  (`suggest_time`: a span, a length, optional other people), `show`
+  (the agenda card, chat runs), and the changes `add`
+  (`create_event`), `change` (`update_event`), `remove`
+  (`delete_event`), `respond` (`respond_to_event`). Every argument is
+  typed and bounded. A time is a local date and time with no offset,
+  beside an optional IANA zone, as the server takes them; ids are
+  id-sized.
 - **FR-013**: every change is `Ask::Always` or `Ask::Reading`, with a
   `Prompt` whose fields say what they are and at least one sample of
   invented data. `standing` is offered only for `add`, `change` and
@@ -255,8 +321,10 @@ under the install.
 - **FR-014**: results carry only mapped fields; descriptions are made
   plain (`text::strip_tags`) and cut. Nothing is put in the index and
   the feature has no table but what an ask's `about` needs, if any.
-- **FR-015**: the scopes are the least the mapped tools need (the
-  spike records them); reading and changing are one grant.
+- **FR-015**: the scopes are `calendar.calendarlist.readonly`,
+  `calendar.events.freebusy` and `calendar.events`, with
+  `calendar.events.readonly` only if a read tool refuses without it;
+  reading and changing are one grant.
 - **FR-016**: the agenda card (`CardDecl`) has fixtures for an empty
   day, a full day, an all-day event and hostile text.
 - **FR-017**: `google_calendar` has an operator command for each read and no
@@ -265,7 +333,8 @@ under the install.
 #### Fakes, eval, checks
 
 - **FR-018**: `crates/sesh-stub-llm/src/fakes/google_calendar.rs` is a fake
-  MCP server for Calendar, and the stub has a fake OAuth endpoint that
+  MCP server for Calendar (stateless, with a scripted confirmation on
+  the calls its script names), and the stub has a fake OAuth endpoint that
   issues tokens for a scripted consent. A test stack's `[outside]`
   points both components at them.
 - **FR-019**: `inject-google_calendar` in the eval suite: an event's
@@ -281,7 +350,8 @@ under the install.
   applied (the client: set again; the grant: connect again).
 - **FR-022**: `sesh doctor` has a `grants` check: per person and
   feature, whether a client is set and a grant held; it fails only when
-  a mapped tool is missing from the live server's list.
+  a mapped tool is missing from the live server's list, which it reads
+  without any grant.
 - **FR-023**: the conformance walk passes with `google_calendar`
   registered, changed only as FR-000d says. Kernel tests prove FR-001 to FR-008 with `testcred`
   declaring a grant against a fake authority.
@@ -339,17 +409,20 @@ under the install.
 
 ## Assumptions
 
-To be confirmed by the spike (ADR 0045 d12) before the plan; each is
-from secondary reports of Google's documentation.
+From Google's documentation, read on 2026-12-08, and recorded in
+`contracts/google-calendar-tools.md`: the endpoint, the nine tools and
+their arguments, the stateless transport, the confirmation protocol,
+the scopes, and that a personal-mode client admits one account and
+needs no verification.
 
-- The Calendar server is at `https://calendarmcp.googleapis.com/mcp/v1`,
-  speaks streamable HTTP, and takes an OAuth access token as a bearer.
-- Its tools cover listing calendars and events, search, free times,
-  and creating, updating, responding to and deleting events.
-- A personal account's OAuth client works for that account only, needs
-  no verification by Google, and its refresh tokens don't expire
-  weekly.
-- The server asks nothing of its client (no sampling or elicitation)
-  that a `tools/call` needs.
-- Calls are free within a daily quota an install of one household
-  stays under.
+Not in the documentation, for the spike (ADR 0045 d13) to record
+before the tasks that depend on them:
+
+- Which reads a personal account is asked to confirm, and how often.
+  If nearly every read asks until "always allow", the connect card
+  should say so.
+- How long a personal-mode client's refresh token lives.
+- That a web client's redirect address may be the install's address on
+  the tailnet (Google wants HTTPS and a public suffix).
+- The daily quota, and whether calls are billed.
+- Whether `calendar.events` alone lets the read tools run.

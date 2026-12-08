@@ -12,18 +12,37 @@ the gateway became features and a core, and said mail and calendar
 "come back later as features of the new shape, with the vendor in one
 place". That reorganisation is done (ADR 0043, ADR 0044).
 
-Since 24 November 2026 Google hosts MCP servers for Workspace, one per
-product, each at its own host under `googleapis.com` with the path
-`/mcp/v1`: Gmail (`gmailmcp`), Calendar (`calendarmcp`), Drive
-(`drivemcp`) and Docs (`docsmcp`). A client authenticates with OAuth 2.0
-using its own Google Cloud project and OAuth client, with scopes per
-server. Personal Google accounts are admitted; a client made in
-"personal mode" is reported to work for one Google account only. The
-household's accounts are personal ones.
+Google hosts MCP servers for Workspace, generally available, one per
+product, each at its own host with the path `/mcp/v1`: Calendar
+(`calendarmcp.googleapis.com`, 9 tools), Gmail (`gmailmcp`, 30 tools,
+among them `send_message`, `reply` and `forward`), Drive (`drivemcp`,
+18 tools) and Docs (`docsmcp`: `read_doc`, and `update_doc`, which
+takes the Docs API's batch-update requests). From Google's
+documentation, read on 2026-12-08:
 
-These facts come from secondary reports of Google's documentation,
-which this change's author could not open. Decision 12 makes confirming
-them the first task.
+- **Transport**: stateless streamable HTTP, MCP protocol version
+  2026-07-28; a reply is JSON or an event stream. `tools/list` needs no
+  token; `tools/call` needs an OAuth 2.0 access token with the tool's
+  scopes.
+- **OAuth**: the authorization server is `accounts.google.com`, with no
+  dynamic client registration: a client is made by hand in a Google
+  Cloud project, with the MCP service and the product's API enabled,
+  and marked "Use this client for an AI-powered agent". A web client
+  gets a refresh token only when it asks for offline access.
+- **Personal accounts**: "Personal mode" makes a client that works for
+  one Google account only and needs no verification by Google. The
+  household's accounts are personal ones.
+- **Google asks the user itself.** A call may come back unfinished
+  (`input_required`) with a confirmation for the user: a message, a
+  question, a set of choices (allow once, don't allow, and sometimes
+  "always allow" for a tool, a resource, a recipient or an owner) and
+  an opaque state. The client shows it and repeats the same call with
+  the answer. Sends, invitations and changes to shared things ask by
+  default; moving to trash asks every time; a private change usually
+  doesn't; a read can. A pending confirmation lasts seven days. A
+  client must declare that it can do this ("form elicitation") or use
+  the smaller `/mcp/v1self` endpoint, which leaves out the tools that
+  always ask (`send_message`, `delete_event`, sharing a file).
 
 ## Decision
 
@@ -66,34 +85,49 @@ them the first task.
    logged, audited, returned or shown. A feature asks for the least
    scope its actions need, and each feature has its own grant: granting
    `google_calendar` gives nothing to `google_mail`.
-7. **Each person has their own OAuth client.** The operator sets a
+7. **Each person has their own OAuth client,** made in Google's
+   personal mode, which admits one account. The operator sets a
    person's client id and secret with a command that reads the secret
    from standard input; it lives in the secret store and in no file.
-   One shared client would need Google's verification for Gmail's
-   scopes, or lose its refresh tokens weekly while unverified.
-8. **Reads never ask; what leaves the person's account asks.**
+8. **sesh asks nothing for a read, and asks for every change.**
    `google_mail.send` asks every time and offers standing rules by recipient
    (the scope ADR 0043 d29 dropped). A change to a calendar asks, and
    one that invites or notifies someone else is a send. Creating or
    editing a Google document asks. A mail draft asks nobody: it stays
    in the person's account until they or an approved send sends it.
-9. **What Google returns is untrusted, stays local, and is not
+9. **Google's own confirmation is shown to the person by the gateway,
+   and only the person answers it.** The gateway uses `/mcp/v1` and
+   declares form elicitation. When a call comes back unfinished, the
+   core holds it as an ask: a card with Google's message as outside
+   text and the gateway's own two buttons, allow once and don't allow,
+   and the call is repeated with the person's answer. The gateway
+   never answers for the person, and the yes they gave to sesh's own
+   ask is not passed on as Google's. A read that Google wants confirmed
+   also offers the person Google's "always allow", so reading a
+   calendar doesn't ask each time; a change never does: what stands for
+   a change is the person's standing rule in sesh. The opaque state is
+   kept by the core and shown to no one. A person may so be asked
+   twice for one change, once by sesh and once by Google; sesh's ask
+   stays because Google asks nothing for a private change and
+   constitution V does.
+10. **What Google returns is untrusted, stays local, and is not
    indexed.** Every result is `Outside`; each feature has its
    adversarial eval task. Mail, events and documents reach only the
    install's own models. They are not put in the index in these specs.
-10. **Built as fresh.** A Google grant left in the secret store from
+11. **Built as fresh.** A Google grant left in the secret store from
    before ADR 0042 is still neither read nor listed.
-11. **Tests reach no Google.** The stub serves a fake MCP server per
+12. **Tests reach no Google.** The stub serves a fake MCP server per
     feature and a fake OAuth endpoint; a test stack points the
     components at them (`[outside]`).
-12. **A spike against the live servers comes first.** With a test
-    account, a person records each server's `tools/list`. It settles
-    what this ADR assumes: whether Gmail offers a send tool (if not,
-    `google_mail` stops at drafts and decision 8's send has no action),
-    Docs' tools and their schema, the scopes each tool needs, and
-    whether a personal-mode client is one account's. The recorded lists
-    become the specs' contracts.
-13. **Three specs, in this order:** the grant with `google_calendar`
+13. **A spike with a real personal account comes before the code
+    that depends on it.** The documentation settles the tools, their
+    arguments and the transport (specs/039's contract). It does not
+    say, for a personal account: which reads Google wants confirmed and
+    how often, how long a personal-mode client's refresh token lives,
+    whether one project's client may be used from an address on the
+    household's tailnet, or what the quota is. A person records these
+    with a test account.
+14. **Three specs, in this order:** the grant with `google_calendar`
     (specs/039), `google_mail`, `google_docs`. Calendar proves the grant on the
     smallest surface.
 
@@ -108,6 +142,12 @@ them the first task.
 - **Run a community Workspace MCP server in the stack.** One more
   adopted component holding every person's tokens, with no gain over
   the gateway holding them.
+- **Use `/mcp/v1self` and answer no confirmation.** No send, no
+  delete, and searches that silently leave out what would have asked.
+- **Answer Google's confirmation with the yes sesh's ask got.** One
+  question fewer, but the gateway would be answering a question the
+  person never saw, and Google's may say what sesh's didn't (a
+  recipient outside, a shared file).
 - **Pass Google's tool list through the gateway to the agent.** The
   agent's tools would be whatever Google's servers say they are today:
   unpinned, unreviewed text in the model's instructions, with no typed
@@ -128,8 +168,10 @@ them the first task.
   split one. The stub and the eval suite, which did, change.
 - The core gains a credential kind, consent routes, a card and an
   OAuth seam; the contracts (`core.md`, `feature.md`) gain them.
-- The operator needs a Google Cloud project per person with the MCP
-  services enabled, and Google may bill for calls from April 2027.
+- The operator needs a Google Cloud project per person, in personal
+  mode, with a web client whose redirect address is the install's.
+- The core gains an ask that comes from outside: Google's message is
+  outside text on a card of the core's, with fixed buttons.
 - A person's mail, events and documents pass through the gateway's
   memory and the local model. Nothing of them is written to the audit
   log, which keeps ids only.
