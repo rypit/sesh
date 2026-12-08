@@ -313,7 +313,19 @@ pub struct Standing {
 pub enum Answered {
     /// The stored call ran: `done`, `refused`, `failed` or `unknown`.
     Ran(&'static str),
+    /// The stored call ran and was answered, not done: the person is
+    /// asked for something more first.
+    Waits(Waits),
     Denied,
+}
+
+/// What an approved call still waits on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// The person connecting the feature's account.
+    Connect,
+    /// The person's answer to the service's own confirmation, by its id.
+    Confirm(String),
 }
 
 /// A standing rule the operator asks for.
@@ -1735,7 +1747,7 @@ impl Kernel {
         // person chose.
         let mut ask = ask;
         ask.chosen = Some(chosen);
-        let (kind, result) = self.run_stored(&ask).await;
+        let (kind, result, waits) = self.run_stored(&ask).await;
         let hold_until = self.now() + self.settings.outcome_hold_secs;
         let finish_id = ask.id.clone();
         let _ = self
@@ -1748,13 +1760,17 @@ impl Kernel {
         self.decided.notify_waiters();
         // A run that ended waiting gets its follow-up (d19).
         self.follow_up(&owner, &ask).await;
-        Ok(Answered::Ran(kind))
+        Ok(match waits {
+            Some(w) => Answered::Waits(w),
+            None => Answered::Ran(kind),
+        })
     }
 
     /// Runs an approved ask's stored call through the same checks as a
     /// direct call, as the agent that asked, under the ask's id. Its
-    /// outcome's kind, and the result if it was done.
-    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>) {
+    /// outcome's kind, the result if it was done, and what it waits on if
+    /// it was answered and not done (`waiting`).
+    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>, Option<Waits>) {
         let actor = Actor::Agent {
             agent: AgentId(ask.agent.clone()),
             run: RunId(ask.run),
@@ -1810,11 +1826,11 @@ impl Kernel {
                 entry.reason = Some(format!("approved {}, not run: {reason}", ask.id));
                 let _ = self.audit.write(&entry).await;
                 self.settle_stored(rec, "refused").await;
-                return ("refused", None);
+                return ("refused", None, None);
             }
             Err(Stop::Recorded(_)) => {
                 self.settle_stored(rec, "refused").await;
-                return ("refused", None);
+                return ("refused", None, None);
             }
         };
         if let Some(r) = rec.as_mut() {
@@ -1846,10 +1862,19 @@ impl Kernel {
             Ok(mut o) => {
                 // Its effects go to the run that asked if it is still in
                 // progress; otherwise nobody is there.
+                let waits = o.effects.iter().find_map(|e| match e {
+                    Effect::NeedGrant => Some(Waits::Connect),
+                    Effect::Confirm(id) => Some(Waits::Confirm(id.clone())),
+                    _ => None,
+                });
                 if let Some(r) = &rec {
                     self.deliver(&r.run, r.feature, &mut o).await;
                 }
-                return ("done", Some(o.result));
+                return match waits {
+                    // Answered, not done: the person is asked first.
+                    Some(w) => ("waiting", None, Some(w)),
+                    None => ("done", Some(o.result), None),
+                };
             }
             // It acted but couldn't be recorded: never reported as done.
             Err(_) if entry.outcome == Logged::Allowed => "unknown",
@@ -1859,7 +1884,7 @@ impl Kernel {
         if !written {
             self.settle_stored(rec, kind).await;
         }
-        (kind, None)
+        (kind, None, None)
     }
 
     /// Repeats the call a service asked the person to confirm, as the

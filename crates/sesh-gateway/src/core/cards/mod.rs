@@ -541,7 +541,7 @@ impl Kernel {
         sent: &Value,
     ) -> Result<Acted, Refused> {
         match (o.feature.as_str(), o.card.as_str()) {
-            (CORE, ASK) => return self.ask_act(o, verb, sent).await.map(Acted::Said),
+            (CORE, ASK) => return self.ask_act(o, verb, sent).await,
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
             (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
             (CORE, CONFIRM) => return self.confirm_act(o, verb).await.map(Acted::Said),

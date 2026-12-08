@@ -779,7 +779,7 @@ impl Kernel {
         o: &Opened,
         verb: &str,
         sent: &Value,
-    ) -> Result<String, Refused> {
+    ) -> Result<super::Acted, Refused> {
         let id = o.about.clone().ok_or_else(bad)?;
         let answer = match verb {
             "yes" => Answer::Yes,
@@ -830,11 +830,57 @@ impl Kernel {
             None => Proof::Card(&o.owner),
         };
         let r = self.answer_choosing(&id, proof, answer, sent).await?;
-        Ok(match r {
+        let said = match r {
             Answered::Ran("done") => "Approved, and done.",
             Answered::Ran(_) => "Approved, but it could not be done.",
             Answered::Denied => "Declined.",
+            // What it waits on takes this card's place: the person is
+            // answering now, whether or not the run that asked is.
+            Answered::Waits(w) => {
+                if let Some(link) = self.waits_link(&o.owner, &id, &w).await {
+                    return Ok(super::Acted::Open(link));
+                }
+                "Approved. It isn't done yet: there is one more thing to answer in the chat."
+            }
+        };
+        Ok(super::Acted::Said(said.into()))
+    }
+
+    /// The card for what ask `id`'s approved call waits on: the connect
+    /// card of its feature, or the service's confirmation.
+    async fn waits_link(
+        &self,
+        owner: &crate::core::cx::Owner,
+        id: &str,
+        w: &crate::core::kernel::Waits,
+    ) -> Option<super::CardLink> {
+        use crate::core::kernel::Waits;
+        let read = id.to_string();
+        let ask = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { crate::core::asks::get(&rows, &read).await })
+            })
+            .await
+            .ok()
+            .flatten()?;
+        let agent = crate::core::cx::AgentId(ask.agent.clone());
+        match w {
+            Waits::Connect => self.connect_link(owner, &ask.feature, Some(&agent)).await,
+            Waits::Confirm(c) => {
+                let c = self.confirmation(owner, c).await.ok().flatten()?;
+                let left = (c.expires_at - self.now()).max(60);
+                self.grant_card(
+                    owner,
+                    super::CORE,
+                    super::CONFIRM,
+                    Some(&c.id),
+                    Some(&agent),
+                    left,
+                    false,
+                )
+                .await
+                .ok()
+            }
         }
-        .into())
     }
 }

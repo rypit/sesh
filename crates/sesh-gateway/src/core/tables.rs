@@ -169,7 +169,7 @@ CREATE TABLE asks (
   reason        text,
   decided_at    bigint,
   args          jsonb,
-  outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown')),
+  outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown', 'waiting')),
   result        jsonb,
   hold_until    bigint,
   delivered_at  bigint,

@@ -159,6 +159,7 @@ pub mod words {
     pub const NOT_DONE: &str = "Your owner approved {}.{}, but it could not be done.";
     pub const UNKNOWN: &str =
         "Your owner approved {}.{}, but whether it was done is unknown; check before trying again.";
+    pub const WAITING: &str = "Your owner approved {}.{}; it is not done yet: they are now asked to connect their account or to confirm it at the service. Don't make the call again until you are told how that ended.";
     pub const DENIED: &str = "Your owner declined {}.{}; don't retry it.";
     pub const EXPIRED: &str =
         "Your request for {}.{} expired unanswered; making the call again asks again.";
@@ -501,6 +502,7 @@ impl Kernel {
                 let template = match (s.state.as_str(), s.outcome.as_deref()) {
                     ("done", Some("done")) => words::DONE,
                     ("done", Some("unknown")) => words::UNKNOWN,
+                    ("done", Some("waiting")) => words::WAITING,
                     ("done", _) => words::NOT_DONE,
                     ("denied", _) => words::DENIED,
                     _ => words::EXPIRED,
