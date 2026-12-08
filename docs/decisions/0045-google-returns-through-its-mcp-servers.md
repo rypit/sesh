@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-12-08
 - **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail, specs/042-one-client-a-person
+- **Amended by**: ADR 0046 (decisions 1, 3 and 5: contacts return as `google_contacts`, through the People API)
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
@@ -64,7 +65,7 @@ documentation, read on 2026-12-08:
    tells the person and the agent whose calendar it is, leaves `mail`
    and `calendar` free for a feature that isn't Google's, and keeps
    `docs` the person's archive of papers (Paperless). Contacts do not
-   return.
+   return. (They do since ADR 0046, as `google_contacts`.)
 4. **A feature's id may hold underscores.** It is lowercase words
    joined by single underscores. A tool's name is still
    `<feature>_<action>` (ADR 0044 d1), but the gateway resolves it by
