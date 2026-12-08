@@ -12,8 +12,10 @@ name is `<id>_<action>`, unique over the registry.
 - `Authority { component, authorize, token, revoke }`: fixed
   addresses; the operator's `[outside] <component>` moves all three to
   one base (a test stack).
-- `Refusal::Confirm(Box<Pending>)`: `Pending { component, tool,
-  message, offered, state }`.
+- `Refusal::Confirm(Box<Pending>)`: `Pending { tool, message, always,
+  state }` (`always`: the service offers "always allow this tool").
+- `Refusal::NeedGrant` and `Effect::NeedGrant`: the call needs a grant
+  its owner hasn't given.
 
 ## Stored
 
@@ -24,11 +26,8 @@ name is `<id>_<action>`, unique over the registry.
 | `FEATURE__NAME__G<digest(owner, "client")>` | the client's id and secret, as JSON |
 | `FEATURE__NAME__G<digest(owner, "refresh")>` | the refresh token |
 
-### `grants` (core, owner-scoped)
-
-`owner`, `feature`, `connected_at`. A row exactly while a refresh
-token is stored. Never a token, a scope list from outside, or an
-account's address.
+There is no table of grants: a person is connected exactly while
+their refresh token is in the secret store, and the store is asked.
 
 ### `confirmations` (core, owner-scoped)
 
@@ -40,15 +39,20 @@ account's address.
 | `reads` | the action is a read |
 | `tool` | the one tool call the state is bound to |
 | `message` | the service's message, made plain, cut to 2,000 characters |
-| `offered` | which of the choices sesh knows the service offered |
+| `always` | the service offered "always allow this tool" |
 | `state` | the opaque state; erased once answered |
-| `created_at`, `expires_at` | seven days at most |
+| `created_at`, `expires_at`, `answered_at` | seven days at most |
 | `status` | `pending` → `allowed` \| `denied` \| `expired` |
 | `outcome` | `done`, `refused` or `failed`, once the repeat ran |
-| `told_at` | when the agent was told, once |
 
 `pending → allowed` and `pending → denied` are a compare-and-set; one
-answer wins.
+answer wins. The agent is told once, by a notice (`core/effects.rs`).
+
+### `asks.outcome`
+
+Gains `waiting`: the person said yes to the action's own ask, and the
+call then needs them to connect, or the service's own confirmation.
+The ask's card gives way to that card (`Answered::Waits`).
 
 ## In memory
 
@@ -62,4 +66,9 @@ answer wins.
   `all_day`, `place`, `notes`, `people[] { name, address, answer }`,
   `repeats`. Never stored.
 - **Calendar**: `id`, `name`.
-- **Free time**: `start`, `end`.
+- **Free time**: `free[] { start, end }`, and `unchecked[]`: the
+  addresses of this call's that the service left out.
+
+An event's id is at most 200 characters; a time is 1 to 40 characters
+in the schema and checked by the handler (`YYYY-MM-DDTHH:MM[:SS]`, no
+offset).

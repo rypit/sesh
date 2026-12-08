@@ -29,7 +29,7 @@ the contracts, the architecture document and its diagram.
 
 **Primary Dependencies**: none new (`reqwest` through `core/outside.rs`, `sha2`, `base64`, `url` are in the workspace)
 
-**Storage**: Postgres: two core tables, `grants` (who is connected to what, since when; never a token) and `confirmations`; the secret store: a person's OAuth client and refresh token per feature
+**Storage**: Postgres: one core table, `confirmations` (a person is connected exactly while the secret store holds their refresh token; there is no table of grants); the secret store: a person's OAuth client and refresh token per feature
 
 **Testing**: `make check` (unit, kernel, conformance, feature tests against `make test-db`); the stack groups in CI
 

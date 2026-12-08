@@ -120,6 +120,16 @@ One `Action` per read or change, whatever surface reaches it
   `SECRETS` (`crates/sesh-cli/src/secrets.rs`: class, readers, how a new
   value is applied) and a `rotate` through your seam. `Whose::Person` is
   asked for on the core's credential card (`Effect::NeedCredential`).
+- A person's account at an outside service is a grant:
+  `CredentialKind::Grant(&Grant { authority, scopes, service })`, one a
+  feature, with the least scopes its actions need (`google_calendar`;
+  specs/039 contracts/grant.md). You never see a token: call the
+  service's hosted MCP server with `cx.mcp(component, tool, arguments)`
+  and pass `Refusal::NeedGrant` and `Refusal::Confirm` up untouched;
+  the core shows the connect card or the service's own confirmation
+  and runs your action again on the person's answer. Send only the
+  arguments you list and map only the fields you name. A grant's
+  values have no row in `SECRETS`.
 - Checks: `every_compose_secret_has_a_row_naming_its_readers`,
   `every_key_sesh_writes_has_a_row` (`secrets.rs`), and
   `every_rotatable_secret_is_rotated_in_the_full_set`
@@ -212,7 +222,9 @@ action has its sample.
   from anything an agent or a service wrote.
 - An agent's text in a `Words`, a label, a button, a link or a question.
 - A second module reaching your service, or your feature naming another.
-- A migration, alias or compatibility path; anything of Google.
+- A migration, alias or compatibility path.
+- Anything of Google but one of its hosted MCP servers, reached by one
+  feature's `client.rs` with the person's grant (ADR 0045).
 
 ## Before calling it done
 

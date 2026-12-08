@@ -965,6 +965,56 @@ impl Card {
     }
 }
 
+/// A person's consent on the connect page at `link` (specs/039): the
+/// `client` (its id and its secret) saved, Connect pressed, the window's
+/// first address followed to the authority's, and the gateway's own way
+/// back opened with the state and the fake authority's code. The
+/// authority's page itself is skipped: it is inside the stack's network,
+/// and all it does is send the browser back.
+pub(crate) fn consent(link: &str, client: (&str, &str)) {
+    let (page, secret) = link.split_once('#').expect("the page's secret");
+    let origin = &page[..page.find("/p/").expect("a person's page")];
+    let card = Card {
+        page: page.to_string(),
+        secret: secret.to_string(),
+    };
+    let (st, v) = card.act(
+        "save",
+        json!({"client_id": client.0, "client_secret": client.1}),
+    );
+    assert_eq!(st, 200, "saving the client: {v}");
+    let (st, v) = card.act("connect", json!({}));
+    assert_eq!(st, 200, "pressing Connect: {v}");
+    let go = v["leave"]["address"]
+        .as_str()
+        .unwrap_or_else(|| panic!("Connect opened no window: {v}"));
+    let once: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let r = once.get(&format!("{origin}{go}")).call().unwrap();
+    let to = r
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .expect("the consent window goes to the authority");
+    let state = to
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("state="))
+        .expect("the consent's address carries a state");
+    let mut r = once
+        .get(&format!("{origin}/grant/back?state={state}&code=stub-code"))
+        .call()
+        .unwrap();
+    let said = r.body_mut().read_to_string().unwrap_or_default();
+    assert!(
+        said.contains("is connected"),
+        "the consent's way back: {said}"
+    );
+}
+
 /// The model ids Open WebUI lists for `token`'s user, sorted.
 pub(crate) fn model_ids(token: &str) -> Vec<String> {
     let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);

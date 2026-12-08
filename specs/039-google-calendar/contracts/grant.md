@@ -54,7 +54,7 @@ typed is echoed.
 - `GET /grant/back?state&code`: the state must be one issued, unused,
   unexpired; its owner is the grant's owner. Exchanges the code, checks
   the granted scopes hold every declared one, stores the refresh
-  token, writes `grants`, tells the waiting agent. Answers with a page
+  token, tells the waiting agent. Answers with a page
   of fixed words. Never framed; no script.
 
 ## The confirmation's card (`/c/core/confirm/<grant>`, about: its id)

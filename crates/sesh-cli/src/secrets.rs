@@ -142,6 +142,13 @@ const fn setup_only(name: &'static str, purpose: &'static str, change: &'static 
 const SET_BY_SETUP: &str = "an identifier set by the secret store's setup, not a secret";
 
 /// Every secret in `secrets.env` (specs/014 FR-006, FR-017).
+///
+/// What a person types on a card or consents to is not here and has no
+/// row: a site's login, a person's OAuth client and the refresh token of
+/// their grant (specs/039 FR-021) are the secret store's own entries,
+/// written and read by the gateway alone. `sesh up` never writes them,
+/// `sesh secret list` doesn't list them, and they change only on the
+/// person's own card.
 pub const SECRETS: &[Secret] = &[
     Secret {
         apply: Apply::PostgresSuperuser,

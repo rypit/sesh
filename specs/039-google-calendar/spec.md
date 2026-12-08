@@ -122,10 +122,12 @@ the change's row before and after.
    time, with the title, the time and the calendar as a summary, and
    the event's stored title for a change or a removal (`Prompt::about`).
 2. **Given** an event with attendees, or a change to one that has
-   them, **Then** the ask says other people will be told, lists them,
-   and no standing rule answers it.
-3. **Given** an event with no attendees, **Then** the ask offers a
-   standing rule matched on the calendar.
+   them, **Then** the ask says other people will be told and lists
+   them.
+3. **Given** any change to a calendar, **Then** no standing rule
+   answers it: the ask offers none (a calendar is no scope a person
+   can judge a rule by, and the event's guests aren't known before the
+   call).
 4. **Given** `google_calendar_respond` (yes, no, maybe to an invitation),
    **Then** it asks every time: the organiser is told.
 5. **Given** a background run, **Then** the changes are offered as any
@@ -319,8 +321,10 @@ connected, and that every mapped tool is in the server's list.
   id-sized.
 - **FR-013**: every change is `Ask::Always`, with a
   `Prompt` whose fields say what they are and at least one sample of
-  invented data. `standing` is offered only for `add`, `change` and
-  `remove` of an event with no attendees, scoped by calendar.
+  invented data. No change offers a standing rule (`standing: false`,
+  no scope). A yes to a call that then needs the person to connect, or
+  the service's own confirmation, ends the ask as `waiting` and its
+  card gives way to that card.
 - **FR-014**: results carry only mapped fields; descriptions are made
   plain (`text::strip_tags`) and cut. Nothing is put in the index and
   the feature has no table.
@@ -331,7 +335,10 @@ connected, and that every mapped tool is in the server's list.
 - **FR-016**: the feature has no card of its own: events are not
   stored, and a card is drawn from the owner's rows.
 - **FR-017**: `google_calendar` has an operator command for each read and no
-  command that changes a calendar.
+  command that changes a calendar. A command that needs a grant the
+  person hasn't given answers `{"connected": false}` with a link to
+  their connect page, which `sesh card google_calendar connect <owner>`
+  also prints.
 
 #### Fakes, eval, checks
 

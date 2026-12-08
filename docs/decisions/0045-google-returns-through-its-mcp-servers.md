@@ -1,6 +1,6 @@
 # 0045. Google returns, through its hosted MCP servers
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-08
 - **Feature**: specs/039-google-calendar (then `google_mail` and `google_docs`, a spec each)
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
@@ -92,8 +92,10 @@ documentation, read on 2026-12-08:
    (constitution III). They live in the secret store and in no file.
 8. **sesh asks nothing for a read, and asks for every change.**
    `google_mail.send` asks every time and offers standing rules by recipient
-   (the scope ADR 0043 d29 dropped). A change to a calendar asks, and
-   one that invites or notifies someone else is a send. Creating or
+   (the scope ADR 0043 d29 dropped). A change to a calendar asks every
+   time, with no standing rule offered: one that invites or notifies
+   someone else is a send, and who an event tells isn't known before
+   the call. Creating or
    editing a Google document asks. A mail draft asks nobody: it stays
    in the person's account until they or an approved send sends it.
 9. **Google's own confirmation is shown to the person by the gateway,
@@ -105,7 +107,7 @@ documentation, read on 2026-12-08:
    The gateway never answers for the person, and the yes they gave to
    sesh's own ask is not passed on as Google's. For a change the
    buttons are allow once and don't allow: what stands for a change is
-   the person's standing rule in sesh. For a read they are always
+   the person's standing rule in sesh, where a feature offers one. For a read they are always
    allow and don't allow, so reading a calendar doesn't ask each time.
    The opaque state is kept by the core and shown to no one. A person
    may so be asked twice for one change, once by sesh and once by

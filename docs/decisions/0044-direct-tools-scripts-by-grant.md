@@ -4,7 +4,7 @@
 - **Date**: 2026-12-05
 - **Feature**: specs/038-direct-tools
 - **Supersedes / Amends**: ADR 0004 (decision 2: the gateway starts an execution only for an agent granted scripts; decision 3: an executor per granted agent, not per agent), ADR 0017 (the executor port is bound only where an executor exists), ADR 0043 (decision 3: the agent's surface)
-- **Amended by**: ADR 0045 (proposed: decision 1; a feature's id may hold underscores, and a tool's name is looked up, not split)
+- **Amended by**: ADR 0045 (decision 1; a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
 
