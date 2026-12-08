@@ -511,6 +511,11 @@ pub enum Target {
     /// card's declaration names which (`CardDecl::opens`), and the core
     /// issues its grant for the same person.
     Open,
+    /// Post to the card's own handler; the answer's `leave` address,
+    /// which must be the gateway's own and start with `to`, is opened in
+    /// a new window (a consent page, which can't be framed). The card
+    /// stays and is drawn again.
+    Leave { to: &'static str },
 }
 
 /// A card's shell (contracts/card-page.md): the shared style, the card
@@ -712,6 +717,9 @@ mod tests {
             "encodeURIComponent(row.dataset.id)",
             "value(card, row, name)",
             "data-toggle",
+            "data-leave",
+            "u.host !== location.host || !u.pathname.startsWith(prefix)",
+            "window.open(u.pathname, \"_blank\", \"noopener\")",
         ] {
             assert!(CARD_JS.contains(a), "{a}");
         }

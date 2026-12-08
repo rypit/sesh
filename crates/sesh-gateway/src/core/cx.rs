@@ -88,6 +88,10 @@ pub struct Cx<'a> {
     /// any other call, so `Some` is the person's yes ([`Cx::on_yes`]).
     /// Never from the arguments.
     pub chosen: Option<Chosen>,
+    /// The person's answer to a service's confirmation, when this call is
+    /// its repeat: `cx.mcp` sends it with the one tool call it was asked
+    /// of. Only the kernel sets it.
+    pub(in crate::core) confirmed: Option<super::mcp_out::Confirmed>,
     feature: &'static Feature,
     k: &'a Kernel,
 }
@@ -242,8 +246,19 @@ impl<'a> Cx<'a> {
             index: Index::new(k, f, rows, now, added.clone()),
             files: Files::new(k, f, owner, actor, rows, now, added),
             chosen: None,
+            confirmed: None,
             feature: f,
             k,
+        }
+    }
+
+    /// The feature's grant, for this owner (contracts/grant.md).
+    pub fn grant(&self) -> super::grants::GrantOf<'_> {
+        super::grants::GrantOf {
+            k: self.k,
+            f: self.feature,
+            owner: self.owner,
+            rows: self.rows,
         }
     }
 
@@ -367,6 +382,15 @@ pub enum Refusal {
     /// An outside service refused, failed or answered too much: nothing of
     /// its reply is used (L-UNT-042).
     Outside(Words),
+    /// The person hasn't connected the feature's grant (or it is gone):
+    /// nothing was sent. For an agent's call the kernel answers that the
+    /// person is asked to, and puts the core's connect card on the run.
+    NeedGrant,
+    /// The service asks the person to confirm this call itself
+    /// (`cx.mcp`): nothing was done. For an agent's call the kernel
+    /// stores it and shows the core's card; the person's answer repeats
+    /// the action.
+    Confirm(Box<super::mcp_out::Pending>),
 }
 
 impl From<data::Error> for Refusal {
@@ -432,6 +456,12 @@ pub enum Effect {
     // Asking: the work waits. An approval's ask is the kernel's own, at
     // the gate; a handler never returns one.
     NeedCredential(Host),
+    /// The feature's grant is needed: the core's connect card. The kernel
+    /// makes it from `Refusal::NeedGrant`; a handler never returns one.
+    NeedGrant,
+    /// A service's own confirmation, stored by the kernel: its id. The
+    /// kernel makes it from `Refusal::Confirm`.
+    Confirm(String),
     Ask(AskRef),
 }
 

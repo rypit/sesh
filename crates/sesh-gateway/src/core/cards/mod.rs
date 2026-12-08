@@ -23,6 +23,8 @@
 //!   `/c/core/login/…`; no feature may be called `core`.
 
 pub mod ask;
+pub mod confirm;
+pub mod connect;
 pub mod login;
 pub mod model;
 pub mod routes;
@@ -49,6 +51,10 @@ pub const ASK: &str = "ask";
 pub const LOGIN: &str = "login";
 /// A session's live view (`core/sessions.rs`).
 pub const LIVE: &str = "live";
+/// Where a person gives a feature its grant ([`connect`]).
+pub const CONNECT: &str = "connect";
+/// A service's own confirmation ([`confirm`]).
+pub const CONFIRM: &str = "confirm";
 
 /// A card a feature declares.
 pub struct CardDecl {
@@ -105,6 +111,9 @@ pub struct Opens {
 pub enum Acted {
     Said(String),
     Open(CardLink),
+    /// A window of the gateway's own to open, by its path
+    /// (`Target::Leave`); the card stays.
+    Leave(String),
 }
 
 /// One state of a card, for its screenshot.
@@ -206,7 +215,7 @@ impl Kernel {
     /// Whether `/c/<feature>/<card>/` is a card's address: a declared card
     /// or one of the core's.
     pub(in crate::core) fn is_card(&self, feature: &str, card: &str) -> bool {
-        (feature == CORE && matches!(card, ASK | LOGIN | LIVE))
+        (feature == CORE && matches!(card, ASK | LOGIN | LIVE | CONNECT | CONFIRM))
             || self.card_decl(feature, card).is_some()
     }
 
@@ -289,6 +298,14 @@ impl Kernel {
                 self.login_link(owner, &d.feature, &host, agent).await
             }
             DeliveryKind::Session => self.live_link(owner, agent, &d.feature).await,
+            DeliveryKind::Connect => self.connect_link(owner, &d.feature, agent).await,
+            DeliveryKind::Confirm => {
+                let c = self.confirmation(owner, &d.key).await.ok().flatten()?;
+                let left = (c.expires_at - self.now()).max(60);
+                self.grant_card(owner, CORE, CONFIRM, Some(&c.id), agent, left, false)
+                    .await
+                    .ok()
+            }
             DeliveryKind::Attach => None,
         }
     }
@@ -314,6 +331,29 @@ impl Kernel {
             agent,
             self.settings.login_card_secs,
             true,
+        )
+        .await
+        .ok()
+    }
+
+    /// A connect card for `owner`'s grant to `feature`, which declares
+    /// one. `agent` is the one told how it ended.
+    pub(in crate::core) async fn connect_link(
+        &self,
+        owner: &Owner,
+        feature: &str,
+        agent: Option<&AgentId>,
+    ) -> Option<CardLink> {
+        let f = self.registry.iter().find(|f| f.id == feature)?;
+        f.grant()?;
+        self.grant_card(
+            owner,
+            CORE,
+            CONNECT,
+            Some(f.id),
+            agent,
+            self.settings.login_card_secs,
+            false,
         )
         .await
         .ok()
@@ -423,6 +463,8 @@ impl Kernel {
             (CORE, ASK) => self.ask_card(o).await,
             (CORE, LOGIN) => self.login_card(o).await,
             (CORE, LIVE) => self.live_card(o).await,
+            (CORE, CONNECT) => self.connect_card(o).await,
+            (CORE, CONFIRM) => self.confirm_card(o).await,
             _ => self.feature_card(o).await,
         };
         let card = match card {
@@ -501,6 +543,8 @@ impl Kernel {
         match (o.feature.as_str(), o.card.as_str()) {
             (CORE, ASK) => return self.ask_act(o, verb, sent).await.map(Acted::Said),
             (CORE, LOGIN) => return self.login_act(o, verb, sent).await.map(Acted::Said),
+            (CORE, CONNECT) => return self.connect_act(o, verb, sent).await,
+            (CORE, CONFIRM) => return self.confirm_act(o, verb).await.map(Acted::Said),
             // The live view's one button opens its window in the browser:
             // nothing is posted for it.
             (CORE, LIVE) => {
@@ -832,7 +876,7 @@ pub fn shots(registry: &[&Feature], t: &Texts) -> Vec<Shot> {
 
 /// The core's own credential card, by its id, in each state its
 /// screenshots show (the host is the core's sample, never outside text).
-pub fn core_fixtures(_: &Texts) -> Vec<(&'static str, Fixture)> {
+pub fn core_fixtures(t: &Texts) -> Vec<(&'static str, Fixture)> {
     let host = model::words::Host::new("shop.example").expect("a host name");
     [
         (None, login::Stands::Missing),
@@ -849,6 +893,52 @@ pub fn core_fixtures(_: &Texts) -> Vec<(&'static str, Fixture)> {
             },
         )
     })
+    .chain(
+        // The connect card: the service's name is a feature's declared
+        // words, here the core's sample.
+        [
+            (None, connect::Stands::NoClient),
+            (Some("client"), connect::Stands::Client),
+            (Some("connected"), connect::Stands::Connected),
+        ]
+        .into_iter()
+        .map(|(state, stands)| {
+            (
+                CONNECT,
+                Fixture {
+                    state,
+                    card: connect::draw(&Words::new("Example Calendar"), stands),
+                },
+            )
+        }),
+    )
+    .chain(
+        // A service's confirmation: its message is outside text.
+        [
+            (None, confirm::Stands::Pending, false),
+            (Some("read"), confirm::Stands::Pending, true),
+            (Some("allowed"), confirm::Stands::Allowed, false),
+            (Some("denied"), confirm::Stands::Denied, false),
+            (Some("expired"), confirm::Stands::Expired, false),
+        ]
+        .into_iter()
+        .map(|(state, stands, always)| {
+            (
+                CONFIRM,
+                Fixture {
+                    state,
+                    card: confirm::draw(&confirm::View {
+                        service: Words::new("Example Calendar"),
+                        about: Words::new("Adds an event to a calendar."),
+                        message: t.t("Dinner with Sam\nFri 16 Jan · 19:00 - 21:00\nYou, sam@example.com\n\nAllow sesh to use create_event for these guests?"),
+                        always,
+                        stands,
+                        expires_at: SAMPLE_EXPIRES,
+                    }),
+                },
+            )
+        }),
+    )
     .collect()
 }
 

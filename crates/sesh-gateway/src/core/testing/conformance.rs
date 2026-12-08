@@ -475,6 +475,22 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     f.id, c.name
                 ));
             }
+            if let CredentialKind::Grant(g) = c.kind
+                && (c.whose != Whose::Person || g.scopes.is_empty() || c.rotate.is_some())
+            {
+                problems.push(format!(
+                    "{}: grant {} must be a person's, with a scope and no rotation",
+                    f.id, c.name
+                ));
+            }
+        }
+        if f.credentials
+            .iter()
+            .filter(|c| matches!(c.kind, CredentialKind::Grant(_)))
+            .count()
+            > 1
+        {
+            problems.push(format!("{}: declares more than one grant", f.id));
         }
         // One module per adopted component (constitution VIII): no two
         // features reach the same service, and each one's address is one.
@@ -635,6 +651,14 @@ fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
                     CredentialKind::Key => mark.clone(),
                     CredentialKind::SiteLogin => {
                         json!({"username": mark, "password": mark}).to_string()
+                    }
+                    // A grant: the person's client beside its refresh token.
+                    CredentialKind::Grant(_) => {
+                        w.store.set(
+                            &crate::core::credentials::client_key(f.id, c, owner),
+                            &json!({"id": mark, "secret": mark}).to_string(),
+                        );
+                        mark.clone()
                     }
                 };
                 w.store.set(&store_key(f.id, c, owner, host), &value);

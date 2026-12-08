@@ -350,6 +350,8 @@ impl Kernel {
             | super::cx::Refusal::Unavailable(w)
             | super::cx::Refusal::Outside(w) => w.text(),
             super::cx::Refusal::NotFound => "not found".to_string(),
+            super::cx::Refusal::NeedGrant => "not connected".to_string(),
+            super::cx::Refusal::Confirm(_) => "the service asks the person".to_string(),
             super::cx::Refusal::Data(_) => "the database failed".to_string(),
         };
         let reason = match &r {

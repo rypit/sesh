@@ -183,6 +183,12 @@ pub(crate) async fn world_serving(
             settings.outside.insert(o.component.into(), CLOSED.into());
         }
     }
+    // Nor an authority a grant is at.
+    for (_, g) in registry.iter().filter_map(|f| f.grant()) {
+        settings
+            .outside
+            .insert(g.authority.component.into(), CLOSED.into());
+    }
     tune(&mut settings);
     let store = Arc::new(FakeStore::default());
     let (url, router) = FakeRouter::start().await;
@@ -302,10 +308,12 @@ pub(crate) enum Pressed {
     Said(String),
     /// Another card in this one's place.
     Opened(TestCard),
+    /// A window of the gateway's own to open, by its path.
+    Left(String),
 }
 
 impl TestCard {
-    fn of(link: &crate::core::cards::CardLink) -> Option<TestCard> {
+    pub(crate) fn of(link: &crate::core::cards::CardLink) -> Option<TestCard> {
         let mut parts = link.path.strip_prefix("/c/")?.split('/');
         Some(TestCard {
             feature: parts.next()?.to_string(),
@@ -392,6 +400,7 @@ impl World {
             crate::core::cards::Acted::Open(link) => {
                 Pressed::Opened(TestCard::of(&link).expect("a card's address"))
             }
+            crate::core::cards::Acted::Leave(path) => Pressed::Left(path),
         })
     }
 
