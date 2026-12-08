@@ -44,4 +44,4 @@ description: "Task list for spec 041: a person's Gmail"
 
 - [x] T016 [P] `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `specs/037-features-and-core/contracts/core.md`, `contracts/feature.md`, `docs/decisions/0045-google-returns-through-its-mcp-servers.md` (d15), `docs/decisions/0044-direct-tools-scripts-by-grant.md` (the bound).
 - [x] T017 [P] `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx`, `docs/architecture.svg`.
-- [ ] T018 `make check`; the stack groups in CI.
+- [x] T018 `make check`; the stack groups in CI.
