@@ -22,6 +22,7 @@
 //! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1`, its own tools |
 //! | `google_docs` | Google's MCP servers for Drive and for Docs | `POST /mcp/v1`, their own tools |
 //! | `google_mail` | Google's MCP server for Gmail | `POST /mcp/v1`, its own tools |
+//! | `google_contacts` | Google's People API | `/v1/people…` |
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
@@ -29,6 +30,7 @@
 pub mod browser;
 pub mod docs;
 pub mod google_calendar;
+pub mod google_contacts;
 pub mod google_docs;
 pub mod google_mail;
 pub mod news;
@@ -130,6 +132,7 @@ impl Fakes {
             .or_else(|| google_calendar::handle(r))
             .or_else(|| google_docs::handle(r))
             .or_else(|| google_mail::handle(r))
+            .or_else(|| google_contacts::handle(r))
             .or_else(|| oauth::handle(r))
             .or_else(|| web::handle(r))
             .or_else(|| places::handle(r))

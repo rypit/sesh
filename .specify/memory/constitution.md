@@ -1,5 +1,18 @@
 <!--
 Sync Impact Report
+- Version: 3.0.0 → 4.0.0 (MAJOR: a named exception is widened).
+- Modified: VII. Local-first. A person's Google contacts join their
+  calendar, mail and documents, and are reached through Google's
+  People API, the one REST API of Google's the gateway calls, because
+  Google's hosted server for contacts cannot write (ADR 0046,
+  specs/043).
+- Added or removed sections: none. Templates: no change.
+- Checks: the component map's row "Google's People API", held by
+  `features/google_contacts/client.rs` alone; `google_contacts`'s
+  feature tests and its stack step.
+- Follow-up: ADR 0046 d3 (move to Google's server when it can write).
+
+Previous amendment
 - Version: 2.3.1 → 3.0.0 (MAJOR: a principle is weakened by a named
   exception).
 - Modified: VII. Local-first. Google's hosted MCP servers for Calendar,
@@ -202,10 +215,11 @@ waiting; promoting them must be a human decision.
 All inference and household data stay on the home server. Exceptions are
 named and minimal: search engines and feed publishers, reached only
 through the search and feed services, weather and map services,
-content-free push wake-ups, and a person's own Google calendar, mail
-and documents, reached only by the gateway through Google's hosted MCP
-servers on that person's grant. No outbound telemetry
-from sesh's own code.
+content-free push wake-ups, and a person's own Google calendar, mail,
+documents and contacts, reached only by the gateway on that person's
+grant: through Google's hosted MCP servers, and for contacts, which
+Google's server cannot write, through its People API. No outbound
+telemetry from sesh's own code.
 
 *Rationale*: the household's data is the thing being protected.
 
@@ -303,4 +317,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 3.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08
+**Version**: 4.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08

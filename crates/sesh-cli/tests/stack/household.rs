@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar,google_docs,google_mail",
+        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts",
         true,
     );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
@@ -106,6 +106,7 @@ pub(crate) fn household_work_stack() {
     a_calendar_through_a_grant(&h);
     drive_files_through_a_grant(&h);
     mail_through_a_grant(&h);
+    contacts_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1660,6 +1661,104 @@ fn mail_through_a_grant(h: &H) {
         );
     }
     for word in ["suits us", "See you then", "jonas@plumbing", "mira@harbour"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{word}%'")),
+            0,
+            "{word} is in the audit log"
+        );
+    }
+}
+
+/// specs/043 FR-015: a person connects Google Contacts on the core's
+/// card with the client they already typed, against the stub's fake
+/// authority and fake People API; sam's agent finds and reads sam's
+/// contacts, adds one only on sam's yes; ben, who connected nothing,
+/// reaches none of it; no value of the grant and no word of a contact
+/// is where the audit log or a log keeps it.
+fn contacts_through_a_grant(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/043 FR-015, FR-004",
+        "no other grant is the contacts': a person connects it on its own card, typing nothing",
+    );
+    let unconnected = s.call(SAM, "google_contacts_find", json!({"words": "Jonas"}));
+    assert!(
+        !unconnected.contains("22 33 44 55"),
+        "sam's contacts were read with another feature's grant: {unconnected}"
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_contacts", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    consent(link, None);
+    let status = h.printed(s.sesh_ok(&["google_contacts", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+
+    s.step(
+        "specs/043 FR-015, FR-005",
+        "the agent finds and reads its owner's contacts; another person's agent reads nothing of them",
+    );
+    let found = s.call(SAM, "google_contacts_find", json!({"words": "Jonas"}));
+    assert!(found.contains("22 33 44 55"), "sam's contact: {found}");
+    let read = s.call(SAM, "google_contacts_get", json!({"id": "c1001"}));
+    assert!(
+        read.contains("jonas@plumbing.example"),
+        "the contact: {read}"
+    );
+    let theirs = s.call(BEN, "google_contacts_find", json!({"words": "Jonas"}));
+    let theirs_read = s.call(BEN, "google_contacts_get", json!({"id": "c1001"}));
+    assert!(
+        !theirs.contains("22 33 44 55") && !theirs_read.contains("jonas@plumbing"),
+        "ben's agent read sam's contacts: {theirs} {theirs_read}"
+    );
+
+    s.step(
+        "specs/043 FR-015, FR-006",
+        "an add is asked, and made on the person's yes",
+    );
+    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_contacts' AND action = 'add' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let asked = s.call(
+        SAM,
+        "google_contacts_add",
+        json!({"given": "Mona", "family": "Vik", "phones": ["41 52 63 74"]}),
+    );
+    assert!(!asked.contains("c1900"), "added unasked: {asked}");
+    assert_eq!(s.audit_count(added), 0, "added unasked");
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    wait_until(30, "the approved contact is added", || {
+        s.audit_count(added) == 1
+    });
+
+    s.step(
+        "specs/043 FR-015, SC-004",
+        "no token and no word of a contact in the audit log; no grant value in an agent's reply, what sesh printed or a log",
+    );
+    for value in [CLIENT.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !found.contains(value)
+                && !read.contains(value)
+                && !status.contains(value)
+                && !out.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
+    for word in ["Mona", "41 52 63", "plumbing.example", "Jonas"] {
         assert_eq!(
             s.audit_count(&format!("audit::text LIKE '%{word}%'")),
             0,

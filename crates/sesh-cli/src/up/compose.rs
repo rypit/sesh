@@ -145,6 +145,8 @@ pub const FAKED_SERVICES: &[&str] = &[
     "google-docs",
     // specs/041: nor Gmail's.
     "google-mail",
+    // specs/043: nor its People API.
+    "google-contacts",
 ];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {

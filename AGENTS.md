@@ -37,14 +37,22 @@ sesh is developed spec-first. Before changing anything:
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs`, and its OAuth endpoints only by
   `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
-  Drive and Docs by `google_docs`, Gmail by `google_mail`.
+  Drive and Docs by `google_docs`, Gmail by `google_mail`. The one
+  exception is the People REST API, by `google_contacts`' `client.rs`,
+  because Google's server for contacts cannot write; it ends when
+  that server can (ADR 0046). No other REST API of Google's is
+  reached.
+- `google_contacts` adds, changes and removes a contact only on the
+  person's yes, every time, with no standing rule; a change carries
+  the mark of a read made in the same call. It reads no "Other
+  contacts", directory, group or photo.
 - `google_mail` sends as the person: a send is asked every time, or
   covered by the person's standing rule for exactly its recipients
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
   It makes no filter, forwards nothing as Gmail does, deletes nothing
   for good and reads no attachment's bytes.
 - A person's grant (their OAuth client, refresh token, access token)
-  is the core's: a feature gets `cx.mcp`, never a token, and none is
+  is the core's: a feature gets `cx.mcp` or `cx.rest`, never a token, and none is
   logged, audited, drawn on a card or returned to an agent. The client
   is kept once a person and an authority, typed once; each feature's
   grant (its consent, scopes and refresh token) is its own, and one
@@ -95,20 +103,22 @@ the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
 (`core/notify.rs`), a person's grants at an outside authority and the
 connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
-caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`), a service's
+caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its
+sibling for a REST request with the grant (`core/rest_out.rs`:
+`cx.rest`), a service's
 own confirmation, stored and answered only by the person on the core's
 card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
 runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
-`cx.outside`, `cx.mcp`, `cx.secrets`, `cx.model`, `cx.index`,
+`cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
 `cx.files`, `cx.session()`.
 
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
 `files`, `browser`, `schedule`, `goal`, `google_calendar`,
-`google_docs` and `google_mail`, and on a test stack only
+`google_docs`, `google_mail` and `google_contacts`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it

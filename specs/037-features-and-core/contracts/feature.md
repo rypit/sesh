@@ -142,7 +142,11 @@ arguments)`, never holds a token, and passes `Refusal::NeedGrant` and
 `Refusal::Confirm` up for the core's connect card and confirmation
 card (`google_calendar`; `google_docs`, which declares two servers
 under its one grant; `google_mail`, whose send takes a standing rule
-for exactly its recipients and whose ask lists the files attached). `docs` is the first to provide
+for exactly its recipients and whose ask lists the files attached). Where an
+ADR names a service whose server can't do the job, the feature makes
+one REST request with `cx.rest(component, Rest { method, path, query,
+json })` instead, the token still the core's (`google_contacts`, ADR
+0046). `docs` is the first to provide
 files from its service (a `FileSource` that reads a document's original
 as the reference's owner, checking the owner again), to take a
 reference (`cx.files.resolve`, its type and size checked, then

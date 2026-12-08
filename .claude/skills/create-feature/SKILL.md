@@ -129,6 +129,10 @@ One `Action` per read or change, whatever surface reaches it
   a standing rule by recipient, `Kind::Address` over `Source::Lists`,
   and a list of file references on an ask). You never see a token: call the
   service's hosted MCP server with `cx.mcp(component, tool, arguments)`
+  (or, only where an ADR names a service whose server can't do the
+  job, one REST request with `cx.rest(component, Rest { .. })`:
+  `google_contacts`, ADR 0046; it gives you the reply for any status
+  but 401, 403, 429 and 5xx, of which you read a status, never text)
   and pass `Refusal::NeedGrant` and `Refusal::Confirm` up untouched;
   the core shows the connect card or the service's own confirmation
   and runs your action again on the person's answer. Send only the

@@ -19,6 +19,7 @@ pub mod docs;
 pub mod files;
 pub mod goal;
 pub mod google_calendar;
+pub mod google_contacts;
 pub mod google_docs;
 pub mod google_mail;
 pub mod library;
@@ -50,6 +51,7 @@ pub static REGISTRY: &[&Feature] = &[
     &google_calendar::GOOGLE_CALENDAR,
     &google_docs::GOOGLE_DOCS,
     &google_mail::GOOGLE_MAIL,
+    &google_contacts::GOOGLE_CONTACTS,
 ];
 
 /// The features only a test stack has: an action that always asks, and a
