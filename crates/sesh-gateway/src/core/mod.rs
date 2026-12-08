@@ -35,6 +35,7 @@ pub mod policy;
 pub mod ports;
 pub mod refs;
 pub mod relay;
+pub mod rest_out;
 pub mod runs;
 pub mod seams;
 pub mod sessions;

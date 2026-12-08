@@ -510,8 +510,9 @@ pub struct GrantOf<'a> {
 
 impl GrantOf<'_> {
     /// An access token, refreshed if need be. `Refusal::NeedGrant` when
-    /// the person hasn't connected: the kernel then asks them to.
-    pub async fn token(&self) -> Result<SecretValue, Refusal> {
+    /// the person hasn't connected: the kernel then asks them to. The
+    /// core's alone (`cx.mcp`, `cx.rest`): a feature never holds one.
+    pub(in crate::core) async fn token(&self) -> Result<SecretValue, Refusal> {
         super::cx::not_holding(&self.rows, "a grant's token");
         self.k.grant_token(self.f, self.owner).await
     }

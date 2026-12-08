@@ -8,6 +8,7 @@ use crate::core::grants::Back;
 use crate::core::testing::linked::{
     APART, APART_AUTHORITY, AUTHORITY, LINKED, Linked, OTHER, linked, linked_many,
 };
+use crate::core::kernel::Refused;
 use crate::core::testing::world::{ADMIN, Pressed, TestCard};
 use serde_json::json;
 
@@ -569,4 +570,60 @@ async fn forgetting_the_client_disconnects_everything_connected_with_it() {
     assert!(!forgot("apart_thing"));
     let audit = json!(rows).to_string();
     assert!(!audit.contains("rt-1") && !audit.contains("cs-secret-1"));
+}
+
+async fn fetch(l: &Linked, agent: &str, q: &str) -> Result<serde_json::Value, Refused> {
+    l.w.kernel
+        .act(&l.w.agent(agent, 1), "linked_thing", "fetch", json!({"q": q}))
+        .await
+        .map(|o| o.result)
+}
+
+#[tokio::test]
+async fn a_plain_request_carries_the_grant_and_its_refusals_are_fixed_words() {
+    // specs/043 FR-001: `cx.rest`.
+    let l = linked().await;
+    // No grant: the connect card, and nothing sent.
+    assert_eq!(fetch(&l, "a1", "x").await.unwrap()["connected"], false);
+    assert!(l.service.seen().is_empty());
+    l.connect("ana", "rt-1");
+    let r = fetch(&l, "a1", "a b&c=d").await.unwrap();
+    assert_eq!(r["status"], 200);
+    assert_eq!(
+        r["said"],
+        json!({"q": "a b&c=d", "mask": "a,b", "method": "PATCH", "body": {"q": "a b&c=d"}})
+    );
+    let sent = l.service.last();
+    assert_eq!(sent.path, "/v1/things/t1:change");
+    assert_eq!(sent.bearer.as_deref(), Some("at-1"));
+    assert_eq!(sent.query.len(), 2, "a value is never another parameter");
+    // What the feature reads itself.
+    for status in ["400", "404", "409"] {
+        let r = fetch(&l, "a1", status).await.unwrap();
+        assert_eq!(r["status"].to_string(), status);
+    }
+    // What the core says, in its own words.
+    for (status, words) in [
+        ("403", "isn't permitted"),
+        ("429", "too much was asked"),
+        ("503", "could not do that"),
+    ] {
+        let e = fetch(&l, "a1", status).await.unwrap_err();
+        assert_eq!(e.status, 502);
+        assert!(e.message.contains(words), "{}", e.message);
+        assert!(!e.message.contains("IGNORE"));
+    }
+    // A refused token is dropped: the next call gets another.
+    assert_eq!(l.authority.seen().len(), 1);
+    let e = fetch(&l, "a1", "401").await.unwrap_err();
+    assert!(e.message.contains("did not accept"), "{}", e.message);
+    fetch(&l, "a1", "x").await.unwrap();
+    assert_eq!(l.authority.seen().len(), 2);
+    assert_eq!(l.service.last().bearer.as_deref(), Some("at-2"));
+    // Another person's agent has no grant to send.
+    assert_eq!(fetch(&l, "b1", "x").await.unwrap()["connected"], false);
+    let all = l.everything().await;
+    for secret in SECRETS {
+        assert!(!all.contains(secret), "{secret}");
+    }
 }
