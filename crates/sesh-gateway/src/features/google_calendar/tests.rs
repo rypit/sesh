@@ -214,8 +214,7 @@ impl Cal {
             .seen()
             .iter()
             .map(Asked::json)
-            .filter(|b| b["method"] == "tools/call" && b["params"]["name"] == tool)
-            .next_back()
+            .rfind(|b| b["method"] == "tools/call" && b["params"]["name"] == tool)
             .map(|b| b["params"]["arguments"].clone())
             .unwrap_or(Value::Null)
     }

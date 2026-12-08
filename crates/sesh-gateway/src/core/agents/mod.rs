@@ -180,15 +180,7 @@ pub fn resolve(
 /// underscores (`google_calendar`), not `core`, and not the script
 /// tool's name (ADR 0045 d4).
 pub fn feature_id(id: &str) -> bool {
-    let word = |w: &str| {
-        !w.is_empty()
-            && w.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    };
-    id.starts_with(|c: char| c.is_ascii_lowercase())
-        && id.split('_').all(word)
-        && id != EXECUTE
-        && id != crate::core::cards::CORE
+    sesh_core::valid_feature_id(id) && id != EXECUTE && id != crate::core::cards::CORE
 }
 
 /// The offered actions as tools, in the registry's order.

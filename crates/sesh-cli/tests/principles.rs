@@ -135,11 +135,35 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/places/client.rs"],
         cli: &[],
     },
-    // specs/036 (ADR 0042): Google is removed for now. Its markers stay
-    // with no module allowed to hold them, so any reach fails.
+    // specs/039 (ADR 0045 d5): Google's hosted MCP server for Calendar,
+    // held by the one feature that maps its tools.
     Component {
-        name: "Google (removed, ADR 0042)",
-        markers: &["googleapis.com", "accounts.google.com"],
+        name: "Google Calendar's MCP server",
+        markers: &["calendarmcp.googleapis.com", "googleapis.com/auth/calendar"],
+        gateway: &["features/google_calendar/client.rs"],
+        cli: &[],
+    },
+    // specs/039 (ADR 0045 d5, d6): Google's OAuth endpoints, held by the
+    // core's one seam for a person's grant.
+    Component {
+        name: "Google's OAuth endpoints",
+        markers: &["accounts.google.com", "oauth2.googleapis.com"],
+        gateway: &["core/seams/oauth.rs"],
+        cli: &[],
+    },
+    // ADR 0045 d14: Gmail, Drive and Docs come with their own specs.
+    // Until then their markers stay with no module allowed to hold them,
+    // so any reach fails.
+    Component {
+        name: "Google's Gmail, Drive and Docs MCP servers (no spec yet)",
+        markers: &[
+            "gmailmcp.googleapis.com",
+            "drivemcp.googleapis.com",
+            "docsmcp.googleapis.com",
+            "googleapis.com/auth/gmail",
+            "googleapis.com/auth/drive",
+            "googleapis.com/auth/documents",
+        ],
         gateway: &[],
         cli: &[],
     },
@@ -253,6 +277,8 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/webui.rs",
     "core/seams/runtime.rs",
     "core/seams/executor.rs",
+    // specs/039: the authority a person's grant is made at.
+    "core/seams/oauth.rs",
     "core/outside.rs",
 ];
 

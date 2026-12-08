@@ -66,8 +66,10 @@ pub fn registry(tests: bool) -> &'static [&'static Feature] {
 /// serves, and those only a test stack's does; those whose results can
 /// carry words they didn't write, each of which has its adversarial eval
 /// task ([`Feature::returns_content`]); and the outside services they
-/// reach at one address, which a test stack points at its fakes. The CLI
-/// and the eval learn the names from here (ADR 0043 d10, d25).
+/// reach at one address, which a test stack points at its fakes; and
+/// those a person connects with a grant of their own, which the eval
+/// connects for its person against the fake authority. The CLI and the
+/// eval learn the names from here (ADR 0043 d10, d25).
 pub fn list_json() -> serde_json::Value {
     let mut outside: Vec<&str> = REGISTRY
         .iter()
@@ -75,6 +77,14 @@ pub fn list_json() -> serde_json::Value {
         .flat_map(|f| f.outside)
         .filter(|o| matches!(o.hosts, crate::core::declare::Hosts::At(_)))
         .map(|o| o.component)
+        // And the authority of each grant, which is at one address too.
+        .chain(
+            REGISTRY
+                .iter()
+                .chain(TESTS)
+                .filter_map(|f| f.grant())
+                .map(|(_, g)| g.authority.component),
+        )
         .collect();
     outside.sort_unstable();
     outside.dedup();
@@ -87,6 +97,11 @@ pub fn list_json() -> serde_json::Value {
             .map(|f| f.id)
             .collect::<Vec<_>>(),
         "outside": outside,
+        "grants": REGISTRY
+            .iter()
+            .filter(|f| f.grant().is_some())
+            .map(|f| f.id)
+            .collect::<Vec<_>>(),
     })
 }
 

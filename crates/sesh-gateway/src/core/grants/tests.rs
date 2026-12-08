@@ -100,13 +100,39 @@ async fn with_no_grant_an_agent_is_answered_and_the_person_asked_to_connect() {
             .len();
     assert_eq!(n, 1);
     let op = l.w.kernel.operator(ADMIN, "ana").await.unwrap();
-    let e =
+    // The operator's command is answered with the card's page to hand
+    // the person: only they connect.
+    let o =
         l.w.kernel
             .act(&op, "linked_thing", "peek", json!({"q": "x"}))
             .await
-            .unwrap_err();
-    assert_eq!(e.status, 409);
-    assert!(e.message.starts_with("Not connected"));
+            .unwrap();
+    assert_eq!(o.result["connected"], false);
+    assert!(
+        o.result["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not connected")
+    );
+    assert!(matches!(
+        o.effects.as_slice(),
+        [crate::core::cx::Effect::NeedGrant]
+    ));
+    assert!(l.service.seen().is_empty());
+    // `sesh card linked_thing connect ana`: the same card as her page.
+    let page =
+        l.w.kernel
+            .issue_card(&op, "linked_thing", "connect", None)
+            .await
+            .unwrap();
+    assert!(page.path.starts_with("/p/core/connect/") && !page.secret.is_empty());
+    let agent = l.w.agent("a1", 1);
+    assert!(
+        l.w.kernel
+            .issue_card(&agent, "linked_thing", "connect", None)
+            .await
+            .is_err()
+    );
     let o =
         l.w.kernel
             .act(&op, "linked_thing", "status", json!({}))

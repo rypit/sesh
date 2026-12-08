@@ -131,7 +131,16 @@ pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
 /// The outside services the gateway's features reach at one address that
 /// the stub's (and the eval's) fakes stand in for, by component: the
 /// gateway refuses an address for one no feature declares (specs/037).
-pub const FAKED_SERVICES: &[&str] = &["searxng", "kiwix", "open-meteo", "nominatim"];
+pub const FAKED_SERVICES: &[&str] = &[
+    "searxng",
+    "kiwix",
+    "open-meteo",
+    "nominatim",
+    // specs/039: a test stack reaches no Google. The Calendar server and
+    // the authority a person's grant is made at are the stub's.
+    "google-calendar",
+    "google-oauth",
+];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {
     std::fs::read_dir(dir.join("kiwix"))

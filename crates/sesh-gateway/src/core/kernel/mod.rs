@@ -1403,6 +1403,15 @@ impl Kernel {
                     vec![Effect::NeedGrant],
                 ))
             }
+            // The operator's command is answered too, with the card's
+            // page to hand the person: only they can connect.
+            Err(Refusal::NeedGrant) if matches!(actor, Actor::Operator { .. }) => {
+                waits = true;
+                Ok(Outcome::with(
+                    json!({"connected": false, "note": NOT_CONNECTED}),
+                    vec![Effect::NeedGrant],
+                ))
+            }
             // A service asks the person itself: the call is kept, in
             // this transaction, and the core's card goes on the run. A
             // repeat that is asked again is refused: one answer, one try.
@@ -2326,8 +2335,7 @@ const ASKED_TO_CONFIRM: &str = "The service asks your owner to confirm this them
 
 /// What anyone but an agent is told when a feature's grant is missing:
 /// only the person can connect it, on the card their agent's call shows.
-const NOT_CONNECTED: &str =
-    "Not connected: the person connects this on the card shown in a chat with their agent.";
+const NOT_CONNECTED: &str = "Not connected: only the person can connect this, on the card their agent's call shows or the page this command gives.";
 /// What an agent is told in its place.
 const ASKED_TO_CONNECT: &str = "This needs your owner to connect their account first. They have been asked. Make the call again once you are told they connected; don't describe what they are shown.";
 
