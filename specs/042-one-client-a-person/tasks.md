@@ -25,4 +25,4 @@ description: "Task list for spec 042: one client a person, for every grant at an
 
 - [x] T006 `cli/tests/stack/support.rs`, `cli/tests/stack/household.rs`: sam's client is typed once; Docs and Mail connect with Connect alone, and typing one again is refused (FR-007).
 - [x] T007 [P] `docs/decisions/0045-google-returns-through-its-mcp-servers.md` (d7), `AGENTS.md`, `specs/037-features-and-core/contracts/core.md`, `docs/architecture/solutions-architecture.md` (FR-008).
-- [ ] T008 `cli/src/eval/mod.rs`: the eval types its person's client once; `make screenshots`; `make check`; `household_work_stack` locally; the stack groups in CI.
+- [x] T008 `cli/src/eval/mod.rs`: the eval types its person's client once; `make screenshots`; `make check`; `household_work_stack` locally; the stack groups in CI.
