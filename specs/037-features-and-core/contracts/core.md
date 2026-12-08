@@ -31,6 +31,9 @@ gw/
     index/           the index and its deferred embedding (§9a)
     refs.rs          file references and the person's stored files (§9)
     credentials.rs   cx.secrets: a feature's declared credentials
+    grants.rs        a person's grant at an authority: consent, the refresh token, access tokens (specs/039)
+    mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant
+    confirm.rs       an outside service's own confirmation: stored, answered by the person, the action run again
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)
     egress.rs        the egress port: the one way out of a session's container, under the same rule
     sessions.rs      sessions: cx.session(), who controls each, the live view (its card, window and socket)
@@ -111,8 +114,11 @@ checked at start by `declare::check_addresses`; a test's world puts
 every one on a closed port until the test puts its fake there) or
 `Public` (any host whose every address is public). `Credential { name, whose, kind }`: a person's
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
-card sets one), one value (`Key`) or a site's login per host
-(`SiteLogin`), and for an install's key that is a service's own admin
+card sets one), one value (`Key`), a site's login per host
+(`SiteLogin`) or a person's grant at an authority (`Grant { authority,
+scopes, service }`, specs/039 contracts/grant.md: at most one a
+feature, a person's only, obtained and kept by the core, reached by a
+feature only as `cx.mcp`), and for an install's key that is a service's own admin
 password, `rotate` (`Option<Rotate>`): how its new value is set in the
 service, through the feature's seam, with the current one; the core runs
 it for the install (owner `sesh`, no person's rows) on
@@ -657,6 +663,7 @@ pub enum Effect {
     OpenSession(SessionRef),
     // asking: the work waits
     NeedCredential(Host),
+    NeedGrant,              // the kernel's own: the connect card (specs/039)
     Ask(AskRef),            // the kernel's own, at the gate; never a handler's
 }
 ```
@@ -855,6 +862,15 @@ pub struct CardDecl {
   credential card for it: in the card's place for the person, its
   page's address (`/p/core/login/…#secret`) in the command's answer
   (`cards`) for the operator to hand them (`sesh browser add_login`).
+- specs/039 adds two of the core's own cards: `/c/core/connect/<grant>`
+  (a person's OAuth client typed once, then their consent in a window
+  the gateway opens on its own address, `/grant/go/<nonce>`, ending at
+  `/grant/back`; disconnecting) and `/c/core/confirm/<grant>` (an
+  outside service's own question about one tool call: its message as
+  `Outside`, the gateway's buttons, answered only by the person, after
+  which the kernel runs the same action again). An ask whose approved
+  call then needs either ends as `waiting` and its card gives way to
+  that one (`Answered::Waits`).
 - The core's own cards, at `/c/core/ask/<grant>`, `/c/core/live/<grant>`
   (§7a) and `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
   under its labels, each drawn as what it is (§3), every argument raw in

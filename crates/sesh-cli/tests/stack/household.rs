@@ -49,10 +49,15 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar",
         true,
     );
-    stack.agent(BEN, "ben", "web,docs,memory,library,files", true);
+    stack.agent(
+        BEN,
+        "ben",
+        "web,docs,memory,library,files,google_calendar",
+        true,
+    );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
     // has an executor and the `execute` tool, sam's has neither.
     stack.grant_scripts(BEN);
@@ -87,7 +92,8 @@ pub(crate) fn household_stack() {
 }
 
 /// A file through Open WebUI, a document through Paperless, a background
-/// run's post, a login through the secret store, agent text that changes
+/// run's post, a login through the secret store, a person's calendar
+/// through their own grant, agent text that changes
 /// nothing, an agent's name and home, and the household's rotations.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
@@ -97,6 +103,7 @@ pub(crate) fn household_work_stack() {
     a_document_through_paperless(&h);
     a_background_run_posts_to_its_owner(&h);
     a_login_through_the_secret_store(&h);
+    a_calendar_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1246,6 +1253,116 @@ fn rotations(h: &H) {
             }
         },
     );
+}
+
+/// specs/039: sam connects a calendar on the connect card, against the
+/// stub's fake authority and fake Calendar server; sam's agent reads it
+/// and changes it only on sam's yes, and on the service's own
+/// confirmation where it asks; ben, who connected nothing, reaches none
+/// of it; nothing sam typed or the authority issued is anywhere an agent
+/// or the audit log can read.
+fn a_calendar_through_a_grant(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/039 FR-024, FR-001",
+        "a person connects their own calendar on a card; the client and the tokens go to the secret store only",
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_calendar", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    // The test's client, as the fake authority takes it: worth nothing
+    // anywhere else.
+    let client = ("stack-client", "stack-client-value");
+    consent(link, client);
+    let status = h.printed(s.sesh_ok(&["google_calendar", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+    let bens = h.printed(s.sesh_ok(&["google_calendar", "status", "ben"]));
+    assert!(
+        !bens.contains("\"connected\":true") && !bens.contains("\"connected\": true"),
+        "ben connected nothing: {bens}"
+    );
+
+    s.step(
+        "specs/039 FR-024, FR-012",
+        "the agent reads its owner's calendar; another person's agent reads nothing of it",
+    );
+    let events = s.call(SAM, "google_calendar_events", json!({}));
+    assert!(events.contains("Dentist"), "sam's events: {events}");
+    let theirs = s.call(BEN, "google_calendar_events", json!({}));
+    assert!(
+        !theirs.contains("Dentist") && !theirs.contains("Boat club"),
+        "ben's agent read sam's calendar: {theirs}"
+    );
+
+    s.step(
+        "specs/039 FR-024, FR-013",
+        "a change is asked of the person every time, and runs on their yes",
+    );
+    let allowed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'add' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let done = s.audit_count(allowed);
+    let add =
+        json!({"title": "Stack supper", "start": "2027-03-04T18:00", "end": "2027-03-04T19:00"});
+    let out = s.call(SAM, "google_calendar_add", add);
+    assert!(!out.contains("ev-new"), "the add ran unasked: {out}");
+    assert_eq!(s.audit_count(allowed), done, "the add ran unasked");
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    wait_until(30, "the approved add runs", || {
+        s.audit_count(allowed) == done + 1
+    });
+
+    s.step(
+        "specs/039 FR-024, FR-010a",
+        "where the service asks the person itself, its question is on a card of the core's, and the call ends on their answer there",
+    );
+    let removed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'remove' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let done = s.audit_count(removed);
+    s.call(SAM, "google_calendar_remove", json!({"id": "ev-asks"}));
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    let confirm = v["replace"]["address"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the ask gave way to no confirmation: {v}"));
+    assert!(confirm.contains("/c/core/confirm/"), "{confirm}");
+    assert_eq!(
+        s.audit_count(removed),
+        done,
+        "removed before the confirmation"
+    );
+    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    assert_eq!(st, 200, "sam's answer to the service: {v}");
+    wait_until(30, "the confirmed removal runs", || {
+        s.audit_count(removed) == done + 1
+    });
+
+    s.step(
+        "specs/039 FR-024, FR-021",
+        "no client secret, code or token in the audit log, an agent's reply or what sesh printed",
+    );
+    // The fake authority's values (`fakes/oauth.rs`) and what sam typed.
+    for value in [client.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !events.contains(value) && !status.contains(value) && !out.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
 }
 
 fn no_secret_anywhere(h: &H) {

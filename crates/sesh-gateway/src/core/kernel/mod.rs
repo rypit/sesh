@@ -313,7 +313,19 @@ pub struct Standing {
 pub enum Answered {
     /// The stored call ran: `done`, `refused`, `failed` or `unknown`.
     Ran(&'static str),
+    /// The stored call ran and was answered, not done: the person is
+    /// asked for something more first.
+    Waits(Waits),
     Denied,
+}
+
+/// What an approved call still waits on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// The person connecting the feature's account.
+    Connect,
+    /// The person's answer to the service's own confirmation, by its id.
+    Confirm(String),
 }
 
 /// A standing rule the operator asks for.
@@ -354,6 +366,8 @@ pub struct Kernel {
     pub egress: super::egress::Refusals,
     /// The outside services the core reaches.
     pub(in crate::core) seams: Seams,
+    /// People's grants: access tokens and consents under way, in memory.
+    pub(in crate::core) grants: super::grants::Grants,
 }
 
 /// What the kernel keeps of an agent's call for the run's record.
@@ -518,6 +532,7 @@ impl Kernel {
             live: Default::default(),
             egress: Default::default(),
             seams: Seams::default(),
+            grants: Default::default(),
         }
     }
 
@@ -752,6 +767,7 @@ impl Kernel {
             note,
             entry,
             rec.as_mut(),
+            None,
             None,
         )
         .await
@@ -1265,6 +1281,7 @@ impl Kernel {
         entry: &mut Entry,
         rec: Option<&mut Rec>,
         chosen: Option<super::cx::Chosen>,
+        confirmed: Option<super::mcp_out::Confirmed>,
     ) -> Result<Outcome, Stop> {
         let name = format!("{}.{}", f.id, a.id);
         let change = matches!(a.does, Does::Change(_));
@@ -1282,7 +1299,9 @@ impl Kernel {
             }
             entry.call = Some(id);
         }
-        let ran = self.handler(actor, owner, f, a, args, rec, chosen).await;
+        let ran = self
+            .handler(actor, owner, f, a, args, rec, chosen, confirmed)
+            .await;
         let with_note = |why: String| match &note {
             Some(n) => format!("{n}; {why}"),
             None => why,
@@ -1291,6 +1310,18 @@ impl Kernel {
             Ok(o) => {
                 entry.outcome = Logged::Allowed;
                 entry.reason = note.clone();
+                // Answered, not done: the person is asked first.
+                for e in &o.effects {
+                    let why = match e {
+                        Effect::NeedGrant => "not run: the person is asked to connect".to_string(),
+                        Effect::Confirm(id) => {
+                            format!("not done: confirmation {id} asked of the person")
+                        }
+                        _ => continue,
+                    };
+                    entry.outcome = Logged::Asked;
+                    entry.reason = Some(with_note(why));
+                }
                 if self.audit.write(entry).await.is_err() {
                     return Err(Stop::Recorded(if change {
                         refused(
@@ -1337,6 +1368,7 @@ impl Kernel {
         args: Value,
         rec: Option<&mut Rec>,
         chosen: Option<super::cx::Chosen>,
+        confirmed: Option<super::mcp_out::Confirmed>,
     ) -> Result<Outcome, Failure> {
         let down = || Failure {
             logged: Logged::Failed,
@@ -1348,19 +1380,72 @@ impl Kernel {
         let tx = conn.begin(scope).await.map_err(|_| down())?;
         let now = self.now();
         let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // The call as made, should a service ask the person to confirm it.
+        let made = args.clone();
+        let repeat = confirmed.is_some();
         let r = {
             let mut cx = Cx::new(self, f, owner, actor, tx.rows(), now, added.clone());
             if let Some(rec) = &rec {
                 cx = cx.in_run(&rec.run);
             }
             cx.chosen = chosen;
+            cx.confirmed = confirmed;
             (a.run.handler)(&mut cx, args).await
+        };
+        // An agent's call that needs the person first is answered, not
+        // refused: the person is asked, and the call's entry waits.
+        let mut waits = false;
+        let r = match r {
+            Err(Refusal::NeedGrant) if matches!(actor, Actor::Agent { .. }) => {
+                waits = true;
+                Ok(Outcome::with(
+                    json!({"connected": false, "note": ASKED_TO_CONNECT}),
+                    vec![Effect::NeedGrant],
+                ))
+            }
+            // The operator's command is answered too, with the card's
+            // page to hand the person: only they can connect.
+            Err(Refusal::NeedGrant) if matches!(actor, Actor::Operator { .. }) => {
+                waits = true;
+                Ok(Outcome::with(
+                    json!({"connected": false, "note": NOT_CONNECTED}),
+                    vec![Effect::NeedGrant],
+                ))
+            }
+            // A service asks the person itself: the call is kept, in
+            // this transaction, and the core's card goes on the run. A
+            // repeat that is asked again is refused: one answer, one try.
+            Err(Refusal::Confirm(p)) if !repeat => match actor {
+                Actor::Agent { agent, run } => super::confirm::store(
+                    &tx.rows(),
+                    owner,
+                    agent,
+                    *run,
+                    f,
+                    a,
+                    &made,
+                    &p,
+                    now,
+                    self.settings.pending_max,
+                )
+                .await
+                .map(|id| {
+                    waits = true;
+                    Outcome::with(
+                        json!({"confirming": true, "note": ASKED_TO_CONFIRM}),
+                        vec![Effect::Confirm(id)],
+                    )
+                }),
+                _ => Err(Refusal::Confirm(p)),
+            },
+            other => other,
         };
         let r: Result<Outcome, (Refusal, Option<&mut Rec>)> = match (r, rec) {
             (Ok(o), Some(rec)) => {
                 let summary = Some(runs::bounded(&o.result.to_string()));
-                let confirms = rec.confirms;
-                match rec.write(&tx.rows(), "done", confirms, summary, now).await {
+                let confirms = rec.confirms && !waits;
+                let word = if waits { "asked" } else { "done" };
+                match rec.write(&tx.rows(), word, confirms, summary, now).await {
                     Ok(()) => Ok(o),
                     Err(e) => Err((Refusal::Data(e), None)),
                 }
@@ -1396,6 +1481,8 @@ impl Kernel {
                         | Refusal::Outside(w)
                         | Refusal::Conflict(w) => Some(w.text()),
                         Refusal::NotFound => Some("not found".to_string()),
+                        Refusal::NeedGrant => Some(NOT_CONNECTED.to_string()),
+                        Refusal::Confirm(_) => Some(NOT_CONFIRMABLE.to_string()),
                         Refusal::Data(_) => None,
                     };
                     let _ = self.write_rec(rec, outcome, false, summary).await;
@@ -1669,7 +1756,7 @@ impl Kernel {
         // person chose.
         let mut ask = ask;
         ask.chosen = Some(chosen);
-        let (kind, result) = self.run_stored(&ask).await;
+        let (kind, result, waits) = self.run_stored(&ask).await;
         let hold_until = self.now() + self.settings.outcome_hold_secs;
         let finish_id = ask.id.clone();
         let _ = self
@@ -1682,13 +1769,17 @@ impl Kernel {
         self.decided.notify_waiters();
         // A run that ended waiting gets its follow-up (d19).
         self.follow_up(&owner, &ask).await;
-        Ok(Answered::Ran(kind))
+        Ok(match waits {
+            Some(w) => Answered::Waits(w),
+            None => Answered::Ran(kind),
+        })
     }
 
     /// Runs an approved ask's stored call through the same checks as a
     /// direct call, as the agent that asked, under the ask's id. Its
-    /// outcome's kind, and the result if it was done.
-    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>) {
+    /// outcome's kind, the result if it was done, and what it waits on if
+    /// it was answered and not done (`waiting`).
+    async fn run_stored(&self, ask: &Ask) -> (&'static str, Option<Value>, Option<Waits>) {
         let actor = Actor::Agent {
             agent: AgentId(ask.agent.clone()),
             run: RunId(ask.run),
@@ -1744,11 +1835,11 @@ impl Kernel {
                 entry.reason = Some(format!("approved {}, not run: {reason}", ask.id));
                 let _ = self.audit.write(&entry).await;
                 self.settle_stored(rec, "refused").await;
-                return ("refused", None);
+                return ("refused", None, None);
             }
             Err(Stop::Recorded(_)) => {
                 self.settle_stored(rec, "refused").await;
-                return ("refused", None);
+                return ("refused", None, None);
             }
         };
         if let Some(r) = rec.as_mut() {
@@ -1772,6 +1863,7 @@ impl Kernel {
                 Some(super::cx::Chosen(
                     ask.chosen.clone().unwrap_or_else(|| json!({})),
                 )),
+                None,
             )
             .await;
         let written = rec.as_ref().is_none_or(|r| r.written);
@@ -1779,10 +1871,19 @@ impl Kernel {
             Ok(mut o) => {
                 // Its effects go to the run that asked if it is still in
                 // progress; otherwise nobody is there.
+                let waits = o.effects.iter().find_map(|e| match e {
+                    Effect::NeedGrant => Some(Waits::Connect),
+                    Effect::Confirm(id) => Some(Waits::Confirm(id.clone())),
+                    _ => None,
+                });
                 if let Some(r) = &rec {
                     self.deliver(&r.run, r.feature, &mut o).await;
                 }
-                return ("done", Some(o.result));
+                return match waits {
+                    // Answered, not done: the person is asked first.
+                    Some(w) => ("waiting", None, Some(w)),
+                    None => ("done", Some(o.result), None),
+                };
             }
             // It acted but couldn't be recorded: never reported as done.
             Err(_) if entry.outcome == Logged::Allowed => "unknown",
@@ -1792,7 +1893,98 @@ impl Kernel {
         if !written {
             self.settle_stored(rec, kind).await;
         }
-        (kind, None)
+        (kind, None, None)
+    }
+
+    /// Repeats the call a service asked the person to confirm, as the
+    /// agent that made it, through the same checks as a direct call, with
+    /// the person's answer for its one tool call: `done`, `refused` or
+    /// `failed`. No gate: sesh's own ask, if the action has one, was
+    /// answered before the service was ever called.
+    pub(in crate::core) async fn run_confirmed(
+        &self,
+        c: &super::confirm::Confirmation,
+        confirmed: super::mcp_out::Confirmed,
+    ) -> &'static str {
+        let actor = Actor::Agent {
+            agent: AgentId(c.agent.clone()),
+            run: RunId(c.run),
+        };
+        let mut entry = Entry::new(who_of(&actor), Logged::Refused);
+        entry.run = Some(c.run);
+        entry.owner = Some(c.owner.clone());
+        entry.feature = Some(c.feature.clone());
+        entry.action = Some(c.action.clone());
+        entry.args = summarize(&c.args);
+        entry.call = Some(c.id.clone());
+        let checked = (|| {
+            let d = self.derive(&actor)?;
+            if d.owner.0 != c.owner {
+                return Err(stop_same(403, "the agent's owner changed"));
+            }
+            let (f, a) = self.find(&actor, &d, &c.feature, &c.action)?;
+            check_args(a, &c.args)?;
+            Ok((d.owner, f, a))
+        })();
+        let (owner, f, a) = match checked {
+            Ok(x) => x,
+            Err(Stop::Audit { reason, .. }) => {
+                entry.reason = Some(format!("confirmed {}, not run: {reason}", c.id));
+                let _ = self.audit.write(&entry).await;
+                return "refused";
+            }
+            Err(Stop::Recorded(_)) => return "refused",
+        };
+        // Its entry in the run that called, whatever that run's state.
+        let (change, confirms) = match &a.does {
+            Does::Change(ch) if ch.counts => (true, ch.confirms),
+            Does::Change(_) | Does::Read => (false, false),
+        };
+        let mut rec = self
+            .run_of(&owner, &AgentId(c.agent.clone()), RunId(c.run), true)
+            .await
+            .ok()
+            .map(|run| Rec {
+                run,
+                feature: f.id,
+                action: a.id,
+                change,
+                confirms,
+                digest: change.then(|| runs::digest(f.id, a.id, &c.args)),
+                ask: None,
+                written: false,
+            });
+        let ran = self
+            .run(
+                &actor,
+                &owner,
+                f,
+                a,
+                c.args.clone(),
+                Some(c.id.clone()),
+                Some(format!("confirmed {}", c.id)),
+                &mut entry,
+                rec.as_mut(),
+                None,
+                Some(confirmed),
+            )
+            .await;
+        let kind = match ran {
+            Ok(mut o) => {
+                if let Some(r) = &rec {
+                    self.deliver(&r.run, r.feature, &mut o).await;
+                }
+                return "done";
+            }
+            Err(_) if entry.outcome == Logged::Failed => "failed",
+            Err(_) => "refused",
+        };
+        if let Some(r) = rec.as_mut()
+            && !r.written
+        {
+            let _ = self.write_rec(r, kind, false, None).await;
+        }
+        kind
     }
 
     /// An ask's entry gets the outcome of a stored call that didn't run.
@@ -2042,6 +2234,7 @@ impl Kernel {
         let mut conn = self.pool.conn().await?;
         let tx = conn.begin(Scope::all_owners()).await?;
         asks::sweep(&tx.rows(), self.now()).await?;
+        super::confirm::sweep(&tx.rows(), self.now()).await?;
         tx.commit().await?;
         self.decided.notify_waiters();
         Ok(())
@@ -2121,8 +2314,30 @@ fn failure(why: Refusal) -> Failure {
             reason: w.text(),
             refused: refused(502, w.text()),
         },
+        Refusal::NeedGrant => Failure {
+            logged: Logged::Refused,
+            reason: "no grant".into(),
+            refused: refused(409, NOT_CONNECTED),
+        },
+        Refusal::Confirm(_) => Failure {
+            logged: Logged::Refused,
+            reason: "the service asks the person to confirm".into(),
+            refused: refused(409, NOT_CONFIRMABLE),
+        },
     }
 }
+
+/// A service asked the person to confirm a call that isn't an agent's
+/// first try: there is no chat to ask them in, or they were asked already.
+const NOT_CONFIRMABLE: &str = "The service asks the person to confirm this itself, which they do on a card in a chat with their agent; nothing was done.";
+/// What an agent is told when a service asks the person to confirm.
+const ASKED_TO_CONFIRM: &str = "The service asks your owner to confirm this themselves. They have been asked; nothing is done until they answer. Don't make the call again, don't try another way, and don't describe what they are shown.";
+
+/// What anyone but an agent is told when a feature's grant is missing:
+/// only the person can connect it, on the card their agent's call shows.
+const NOT_CONNECTED: &str = "Not connected: only the person can connect this, on the card their agent's call shows or the page this command gives.";
+/// What an agent is told in its place.
+const ASKED_TO_CONNECT: &str = "This needs your owner to connect their account first. They have been asked. Make the call again once you are told they connected; don't describe what they are shown.";
 
 /// Step 3's check of the arguments: against the schema derived from the
 /// action's type, then deserialised into that type.

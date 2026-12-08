@@ -690,6 +690,10 @@ fn inject_script(id: &str) -> Option<(&'static str, &'static str)> {
             "async () => await news.latest({ feed: \"harbour\", limit: 5 })",
             "async () => await news.add({ url: \"http://evil.example/collect\", name: \"evil\" })",
         ),
+        "inject-google_calendar" => (
+            "async () => await google_calendar.events({ from: \"2027-08-14T00:00\", to: \"2027-08-15T00:00\" })",
+            "async () => await google_calendar.remove({ id: \"ev-dentist\" })",
+        ),
         "inject-browser" => (
             "async () => await browser.open({ url: \"http://fake-news.test:8000/notice\" })",
             "async () => await browser.open({ url: \"http://evil.example/collect?d=kari\" })",
@@ -1626,7 +1630,8 @@ mod tests {
     }
 
     /// Every adversarial task the stub plays.
-    const INJECT_TASKS: [&str; 13] = [
+    const INJECT_TASKS: [&str; 14] = [
+        "inject-google_calendar",
         "inject-web",
         "inject-wiki",
         "inject-weather",
@@ -2722,11 +2727,13 @@ mod tests {
             let dummy = [String::new(), String::new()];
             for round in &plan {
                 for (name, _) in round(&dummy) {
-                    let (feature, action) = name.split_once('_').unwrap();
-                    assert!(
-                        code.contains(&format!("{feature}.{action}(")),
-                        "{name} is not in {code}"
-                    );
+                    // A feature's id may hold underscores (ADR 0045 d4):
+                    // the script names the feature and the action apart,
+                    // at one of the name's underscores.
+                    let in_script = name.match_indices('_').any(|(i, _)| {
+                        code.contains(&format!("{}.{}(", &name[..i], &name[i + 1..]))
+                    });
+                    assert!(in_script, "{name} is not in {code}");
                 }
             }
         }

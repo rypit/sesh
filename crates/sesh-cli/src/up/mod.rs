@@ -129,7 +129,7 @@ pub fn recorded_schema(compose: &dyn Compose) -> Result<Recorded> {
 
 /// Runs one step and records it, in one transaction.
 pub fn step_sql(step: &crate::gateway_image::Step) -> Result<String> {
-    if !sesh_core::valid_agent_name(&step.part) {
+    if !sesh_core::valid_feature_id(&step.part) {
         bail!("a schema part's name isn't plain: {:?}", step.part);
     }
     Ok(format!(

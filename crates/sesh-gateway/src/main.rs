@@ -73,7 +73,9 @@ use sesh_gateway::core::seams::keys::Keys;
 use sesh_gateway::core::seams::model::Channel;
 use sesh_gateway::core::seams::ntfy::Ntfy;
 use sesh_gateway::core::seams::runtime::Runtimes;
-use sesh_gateway::core::seams::secrets::{Given, Infisical, NoStore, SecretStore, SecretValue};
+use sesh_gateway::core::seams::secrets::{
+    Given, InMemory, Infisical, NoStore, SecretStore, SecretValue,
+};
 use sesh_gateway::core::seams::webui::Webui;
 use sesh_gateway::core::tables;
 use sesh_gateway::features;
@@ -135,7 +137,9 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
     }
 }
 
-/// The secret store: Infisical when all four are set, else none.
+/// The secret store: Infisical when all four are set. Without it, none;
+/// or, on a test stack only (the eval's project, which runs no
+/// Infisical and holds only the fakes' values), this process's memory.
 fn secret_store() -> Arc<dyn SecretStore> {
     match (
         env("SESH_INFISICAL_URL"),
@@ -145,6 +149,9 @@ fn secret_store() -> Arc<dyn SecretStore> {
     ) {
         (Some(u), Some(id), Some(secret), Some(p)) => {
             Arc::new(Infisical::new(&u, &id, SecretValue::new(secret), &p))
+        }
+        _ if env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1") => {
+            Arc::new(InMemory::default())
         }
         _ => Arc::new(NoStore),
     }

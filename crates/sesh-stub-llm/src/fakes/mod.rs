@@ -19,12 +19,16 @@
 //! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
 //! | `docs` | Paperless-ngx | `/api/…` |
 //! | `browser` | the sites the browser opens (and schedule's watch reads) | by host: `fake-news.test`, `fake-bank.test`, `fake-shop.test`; `GET /fake/browser/seen` |
+//! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1` |
+//! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
 
 pub mod browser;
 pub mod docs;
+pub mod google_calendar;
 pub mod news;
+pub mod oauth;
 pub mod pdf;
 pub mod places;
 pub mod testcred;
@@ -118,6 +122,8 @@ impl Fakes {
             .or_else(|| self.news.handle(r))
             .or_else(|| self.docs.handle(r))
             .or_else(|| testcred::handle(r))
+            .or_else(|| google_calendar::handle(r))
+            .or_else(|| oauth::handle(r))
             .or_else(|| web::handle(r))
             .or_else(|| places::handle(r))
             .or_else(|| wiki::handle(r))

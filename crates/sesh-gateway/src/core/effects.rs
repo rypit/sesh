@@ -43,6 +43,10 @@ pub enum DeliveryKind {
     Login,
     /// An approval's card (asking).
     Ask,
+    /// The card where the person connects a feature's grant (asking).
+    Connect,
+    /// A service's own confirmation, on the core's card (asking).
+    Confirm,
 }
 
 impl DeliveryKind {
@@ -54,6 +58,8 @@ impl DeliveryKind {
             DeliveryKind::Session => "session",
             DeliveryKind::Login => "login",
             DeliveryKind::Ask => "ask",
+            DeliveryKind::Connect => "connect",
+            DeliveryKind::Confirm => "confirm",
         }
     }
 
@@ -65,6 +71,8 @@ impl DeliveryKind {
             DeliveryKind::Session,
             DeliveryKind::Login,
             DeliveryKind::Ask,
+            DeliveryKind::Connect,
+            DeliveryKind::Confirm,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -72,7 +80,10 @@ impl DeliveryKind {
 
     /// An asking effect: the work waits for the person.
     pub fn asks(self) -> bool {
-        matches!(self, DeliveryKind::Login | DeliveryKind::Ask)
+        matches!(
+            self,
+            DeliveryKind::Login | DeliveryKind::Ask | DeliveryKind::Connect | DeliveryKind::Confirm
+        )
     }
 }
 
@@ -148,6 +159,7 @@ pub mod words {
     pub const NOT_DONE: &str = "Your owner approved {}.{}, but it could not be done.";
     pub const UNKNOWN: &str =
         "Your owner approved {}.{}, but whether it was done is unknown; check before trying again.";
+    pub const WAITING: &str = "Your owner approved {}.{}; it is not done yet: they are now asked to connect their account or to confirm it at the service. Don't make the call again until you are told how that ended.";
     pub const DENIED: &str = "Your owner declined {}.{}; don't retry it.";
     pub const EXPIRED: &str =
         "Your request for {}.{} expired unanswered; making the call again asks again.";
@@ -354,6 +366,8 @@ impl Kernel {
                 Effect::OpenSession(s) => (DeliveryKind::Session, s.0.clone(), true),
                 Effect::NeedCredential(h) => (DeliveryKind::Login, h.as_str().to_string(), false),
                 Effect::Ask(a) => (DeliveryKind::Ask, a.id.clone(), false),
+                Effect::NeedGrant => (DeliveryKind::Connect, feature.to_string(), false),
+                Effect::Confirm(id) => (DeliveryKind::Confirm, id.clone(), false),
                 Effect::Notify(n) => {
                     let note = Notification::Said {
                         owner: run.owner.clone(),
@@ -395,6 +409,11 @@ impl Kernel {
                     o.effects.push(e);
                     continue;
                 }
+                // The call's own note says the person is asked to connect.
+                (Added::New | Added::Already, Effect::NeedGrant | Effect::Confirm(_)) => {
+                    o.effects.push(e);
+                    continue;
+                }
                 (Added::Gone, _) => words::DROPPED,
                 (Added::Already, _) => words::ALREADY_SHOWN,
                 (Added::Full, _) => words::TOO_MANY,
@@ -407,6 +426,7 @@ impl Kernel {
                 (Added::New, Effect::NeedCredential(h)) => {
                     Words::fill(words::ASKED_LOGIN, vec![Slot::Host(h.clone())])
                 }
+
                 // The hold's note already says the person is asked.
                 (Added::New, Effect::Ask(_)) => {
                     o.effects.push(e);
@@ -482,6 +502,7 @@ impl Kernel {
                 let template = match (s.state.as_str(), s.outcome.as_deref()) {
                     ("done", Some("done")) => words::DONE,
                     ("done", Some("unknown")) => words::UNKNOWN,
+                    ("done", Some("waiting")) => words::WAITING,
                     ("done", _) => words::NOT_DONE,
                     ("denied", _) => words::DENIED,
                     _ => words::EXPIRED,

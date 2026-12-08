@@ -8,7 +8,9 @@
 //!
 //! Where a value is kept is the core's rule, [`store_key`]: the feature's
 //! name and the credential's, and for a person's own a digest of whose
-//! (and of which site, for a site login). No feature can name another's.
+//! (and of which site, for a site login; a grant keeps the person's
+//! client and refresh token, `core/grants.rs`). No feature can name
+//! another's.
 
 use super::cx::{Owner, Refusal};
 use super::declare::{Credential, CredentialKind, Feature, Whose, Words};
@@ -70,7 +72,17 @@ pub fn store_key(feature: &str, c: &Credential, owner: &str, host: Option<&str>)
         (Whose::Person, CredentialKind::SiteLogin, h) => {
             format!("{base}__S{}", digest(&[owner, h.unwrap_or("")]))
         }
+        (Whose::Person, CredentialKind::Grant(_), _) => {
+            format!("{base}__G{}", digest(&[owner, "refresh"]))
+        }
     }
+}
+
+/// Where the person's own client at a grant's authority is kept (its id
+/// and secret): beside the grant's refresh token, under another digest.
+pub fn client_key(feature: &str, c: &Credential, owner: &str) -> String {
+    let base = sesh_core::credential_key(feature, c.name);
+    format!("{base}__G{}", digest(&[owner, "client"]))
 }
 
 /// Whether a credential's name is one the store can keep.

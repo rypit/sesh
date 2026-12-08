@@ -125,9 +125,10 @@ async fn only_granted_tools_offered_in_this_kind_of_run_are_listed() {
         listed.iter().all(|t| t.input.is_object()),
         "every tool has an input schema"
     );
-    assert_eq!(split_name("probe_login_at"), Some(("probe", "login_at")));
-    assert_eq!(split_name("execute"), None);
-    assert_eq!(split_name("_x"), None);
+    assert_eq!(resolve(REG, "probe_login_at"), Some(("probe", "login_at")));
+    assert_eq!(resolve(REG, "probe_nothing_such"), None);
+    assert_eq!(resolve(REG, "execute"), None);
+    assert_eq!(resolve(REG, "_x"), None);
     let s = surface(&w, Duration::ZERO);
     let names = |a: &sesh_core::Agent| -> Vec<String> {
         s.listed(a, None)
@@ -604,8 +605,8 @@ fn the_whole_tool_list_fits_a_turn() {
     let mut names = std::collections::BTreeSet::new();
     for t in &listed {
         assert!(names.insert(t.name.clone()), "{} twice", t.name);
-        let (f, _) = split_name(&t.name).expect("a feature and an action");
-        assert!(registry.iter().any(|x| x.id == f), "{}", t.name);
+        let (f, a) = resolve(registry, &t.name).expect("a feature and an action");
+        assert_eq!(tool_name(f, a), t.name);
         assert!(
             t.name.len() <= 48
                 && t.name
@@ -747,4 +748,92 @@ async fn the_agent_port_takes_a_known_token_and_limits_a_flood_of_bad_ones() {
     // A removed agent's token is refused at its next request.
     w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
     assert_ne!(get("tok-a1").await, 200);
+}
+
+// ---------------------------------------------------------------------------
+// A feature's id may hold underscores (specs/039 FR-000a, FR-000b; ADR 0045 d4)
+
+fn two_read<'a>(
+    _: &'a mut crate::core::cx::Cx<'_>,
+    _: crate::core::input::NoArgs,
+) -> BoxFuture<'a, Result<crate::core::cx::Outcome, crate::core::cx::Refusal>> {
+    Box::pin(async { Ok(crate::core::cx::Outcome::result(json!({"two": true}))) })
+}
+
+static TWO_WORDS: Feature = Feature {
+    id: "two_words",
+    about: crate::core::declare::Words::new("A feature whose id is two words."),
+    actions: &[crate::core::declare::Action {
+        id: "read_it",
+        about: crate::core::declare::Words::new("Reads it."),
+        does: crate::core::declare::Does::Read,
+        surfaces: crate::core::declare::Surfaces {
+            tool: Some(crate::core::declare::ToolIn::AnyRun),
+            command: Some(crate::core::declare::Print::Json),
+        },
+        run: crate::typed!(two_read),
+    }],
+    cards: &[],
+    hooks: crate::core::declare::Hooks::NONE,
+    schema: crate::core::declare::Schema::NONE,
+    outside: &[],
+    credentials: &[],
+    purposes: &[],
+    searchable: &[],
+    searches: crate::core::declare::Searches::Own,
+    files: None,
+    shelf: false,
+    deferred: &[],
+    runs: None,
+    settings: &[],
+    session: None,
+    test_only: true,
+    seed: None,
+};
+
+static TWO: &[&Feature] = &[&PROBE, &TWO_WORDS];
+
+#[test]
+fn a_features_id_is_lowercase_words_joined_by_single_underscores() {
+    for ok in ["memory", "google_calendar", "a1_b2_c3"] {
+        assert!(feature_id(ok), "{ok}");
+    }
+    for bad in [
+        "", "a__b", "_a", "a_", "A_b", "a-b", "a.b", "1a", "core", "execute", "a b",
+    ] {
+        assert!(!feature_id(bad), "{bad}");
+    }
+}
+
+#[test]
+fn a_tools_name_is_looked_up_never_split() {
+    // The id holds an underscore and so does the action's: only a lookup
+    // says where one ends.
+    assert_eq!(
+        resolve(TWO, "two_words_read_it"),
+        Some(("two_words", "read_it"))
+    );
+    assert_eq!(resolve(TWO, "two_words"), None);
+    assert_eq!(resolve(TWO, "two_read_it"), None);
+    assert_eq!(resolve(TWO, "probe_login_at"), Some(("probe", "login_at")));
+}
+
+#[tokio::test]
+async fn an_agent_calls_a_tool_of_a_feature_whose_id_has_an_underscore() {
+    let w = world(TWO, |s| s.hold = Duration::ZERO).await;
+    let s = surface(&w, Duration::ZERO);
+    let a1 = AgentId("a1".into());
+    let listed = tools(&offered(TWO, &w.dir_agent("a1"), true));
+    assert!(listed.iter().any(|t| t.name == "two_words_read_it"));
+    let (err, out) = s
+        .direct(
+            &a1,
+            "two_words_read_it",
+            json!({}),
+            std::future::pending::<()>(),
+            &Plain,
+        )
+        .await;
+    assert!(!err, "{out}");
+    assert_eq!(body(&out)["result"]["two"], true);
 }

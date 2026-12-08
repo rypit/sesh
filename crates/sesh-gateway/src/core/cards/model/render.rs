@@ -381,6 +381,12 @@ fn action(a: &Action) -> String {
             attrs.push_str(" data-replace=/c/");
             &"act"
         }
+        // The core answers with a window's address of its own, under
+        // `to`; the script opens nothing else.
+        Target::Leave { to } => {
+            attrs.push_str(&format!(" data-leave={}", escape_value(to)));
+            &"act"
+        }
     };
     if !path.is_empty() {
         attrs.push_str(&format!(" data-path={}", escape_value(path)));

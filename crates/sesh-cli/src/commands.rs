@@ -91,7 +91,7 @@ pub fn run(dir: &Path, http: &dyn Http, words: &[String]) -> Result<Vec<String>>
         .collect();
     if !cards.is_empty() {
         out.push(format!(
-            "Hand this link to {owner} only; it works once, and what they type there goes to the secret store, never here:"
+            "Hand this link to {owner} only; what they type there goes to the secret store, never here:"
         ));
         out.extend(cards.iter().map(|c| c.to_string()));
     }

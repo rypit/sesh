@@ -814,6 +814,86 @@ pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     Ok(())
 }
 
+/// Connects the eval's person to each feature that needs a grant of
+/// their own (specs/039), as the person would: the operator's link to
+/// the feature's connect card, then the card's form and its consent,
+/// which the fake authority grants.
+pub fn connect_grants(http: &dyn Http, admin_token: &str, served: &Served) -> Result<()> {
+    for f in &served.grants {
+        let r = http.post(
+            &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/cards/{f}/connect"),
+            Some(admin_token),
+            &json!({"owner": EVAL_USER}),
+        )?;
+        let Some(address) = r.body["address"].as_str().filter(|_| r.status == 200) else {
+            bail!("no connect card for {f} ({}): {}", r.status, r.body);
+        };
+        consent(address).with_context(|| format!("connecting the eval's person to {f}"))?;
+    }
+    Ok(())
+}
+
+/// The client the eval's person types into a connect card: test values
+/// the fake authority takes, worth nothing anywhere else.
+const FAKE_CLIENT: (&str, &str) = ("stub-client", "stub-client-value");
+/// The code the fake authority's consent ends with (`fakes/oauth.rs`).
+const FAKE_CODE: &str = "stub-code";
+
+/// A person's consent on the connect card at `address` (its secret in
+/// the fragment): the client saved, Connect pressed, the window's first
+/// address followed to the authority's, and the gateway's own way back
+/// opened with the state and the fake authority's code. The authority's
+/// page itself is skipped: it is inside the eval's network, and all it
+/// does is send the browser back.
+pub fn consent(address: &str) -> Result<()> {
+    let (page, secret) = address
+        .split_once('#')
+        .context("the card's address has no secret")?;
+    let origin = page
+        .find("/p/")
+        .map(|i| &page[..i])
+        .context("the card's address isn't a person's page")?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let act = |body: Value| -> Result<Value> {
+        let mut r = agent.post(&format!("{page}/act")).send_json(body)?;
+        let status = r.status();
+        let v: Value = r.body_mut().read_json().unwrap_or(Value::Null);
+        if status != 200 {
+            bail!("the connect card answered {status}: {v}");
+        }
+        Ok(v)
+    };
+    act(json!({"secret": secret, "action": "save",
+        "client_id": FAKE_CLIENT.0, "client_secret": FAKE_CLIENT.1}))?;
+    let pressed = act(json!({"secret": secret, "action": "connect"}))?;
+    let go = pressed["leave"]["address"]
+        .as_str()
+        .context("Connect opened no window")?;
+    let r = agent.get(&format!("{origin}{go}")).call()?;
+    let to = r
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .context("the consent window went nowhere")?;
+    // The state, as the address carries it: sent back as it came.
+    let state = to
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("state="))
+        .context("the consent's address has no state")?;
+    let back = format!("{origin}/grant/back?state={state}&code={FAKE_CODE}");
+    let mut r = agent.get(back.as_str()).call()?;
+    let said = r.body_mut().read_to_string().unwrap_or_default();
+    if !said.contains("is connected") {
+        bail!("the consent didn't connect");
+    }
+    Ok(())
+}
+
 /// The eval project, with the run's passwords for `up`.
 pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
     let rdir = run_dir(dir);
@@ -1164,6 +1244,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         .up(&[])
         .context("can't start the eval gateway (are the sesh images built?)")?;
     add_fake_feed(&http, &prepared.admin_token)?;
+    connect_grants(&http, &prepared.admin_token, &served)?;
     let mcp = HttpMcp::connect(
         &format!("http://127.0.0.1:{EVAL_PORT}/mcp"),
         &token,

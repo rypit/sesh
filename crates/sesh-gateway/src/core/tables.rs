@@ -33,6 +33,10 @@
 //!   the feature whose site-login credential holds it: the host, when it
 //!   was saved and by whom. Never a login: the secret store keeps it under
 //!   a digest, so it can't say what it holds.
+//! - `confirmations` holds each question a service asked a person of an
+//!   agent's call (`core/confirm.rs`): the call, the service's message
+//!   made plain, and its opaque state only while it waits (a check
+//!   constraint).
 //! - `notify_prefs` holds each person's notification settings (quiet
 //!   hours, the daily limit for results, results on or off), today's
 //!   count and what waits for their quiet hours to end: kinds, never
@@ -60,6 +64,7 @@ pub static SCHEMA: Schema = Schema {
         "notes",
         "notify_prefs",
         "site_logins",
+        "confirmations",
     ],
     grants: &[
         Rights {
@@ -106,6 +111,7 @@ pub static SCHEMA: Schema = Schema {
             rights: "SELECT, INSERT, UPDATE",
         },
         Rights::all("TABLE site_logins"),
+        Rights::all("TABLE confirmations"),
     ],
 };
 
@@ -163,7 +169,7 @@ CREATE TABLE asks (
   reason        text,
   decided_at    bigint,
   args          jsonb,
-  outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown')),
+  outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown', 'waiting')),
   result        jsonb,
   hold_until    bigint,
   delivered_at  bigint,
@@ -387,4 +393,28 @@ CREATE TABLE site_logins (
   PRIMARY KEY (owner, feature, host)
 );
 REVOKE ALL ON site_logins FROM PUBLIC;
+
+CREATE TABLE confirmations (
+  id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+  owner       text NOT NULL,
+  agent       text NOT NULL,
+  run         bigint NOT NULL,
+  feature     text NOT NULL,
+  action      text NOT NULL,
+  args        jsonb NOT NULL,
+  reads       boolean NOT NULL,
+  tool        text NOT NULL,
+  message     text NOT NULL CHECK (char_length(message) <= 2000),
+  always      boolean NOT NULL,
+  state       text,
+  status      text NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
+  outcome     text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed')),
+  created_at  bigint NOT NULL,
+  expires_at  bigint NOT NULL,
+  answered_at bigint,
+  -- The service's opaque state is kept only while it waits.
+  CHECK (status = 'pending' OR state IS NULL)
+);
+CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
+REVOKE ALL ON confirmations FROM PUBLIC;
 "#;

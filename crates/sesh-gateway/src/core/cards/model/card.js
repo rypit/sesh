@@ -162,6 +162,16 @@ function replace(prefix, address) {
   return true;
 }
 
+// A window of the gateway's own (a consent's first address): never
+// another host's, never outside the button's prefix, never with a
+// query or a fragment of the answer's.
+function leave(prefix, address) {
+  let u;
+  try { u = new URL(address, location.href); } catch (e) { return; }
+  if (u.host !== location.host || !u.pathname.startsWith(prefix)) return;
+  window.open(u.pathname, "_blank", "noopener");
+}
+
 async function run(b, at) {
   const card = document.getElementById("card"), path = b.dataset.path || "";
   const row = at.closest("[data-id]");
@@ -191,6 +201,8 @@ async function run(b, at) {
   const [s, t] = await post(path ? here + "/" + path : here, body);
   if (b.hasAttribute("data-replace") && s === 200 && t.replace && typeof t.replace.address === "string"
       && replace(b.dataset.replace, t.replace.address)) return;
+  if (b.hasAttribute("data-leave") && s === 200 && t.leave && typeof t.leave.address === "string")
+    leave(b.dataset.leave, t.leave.address);
   if (s === 200 && typeof t.html === "string") draw(s, t, t.message);
   else await load(t.message || (s ? "Error " + s : "The gateway can't be reached."));
 }

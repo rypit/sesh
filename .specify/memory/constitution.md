@@ -1,5 +1,20 @@
 <!--
 Sync Impact Report
+- Version: 2.3.1 → 3.0.0 (MAJOR: a principle is weakened by a named
+  exception).
+- Modified: VII. Local-first. Google's hosted MCP servers for Calendar,
+  Gmail, Drive and Docs, and its OAuth endpoints, are a named exception
+  again, reached by the gateway alone on a person's own grant (ADR 0045,
+  proposed; specs/039). It permits them; no code reaches them until
+  specs/039.
+- Added or removed sections: none. Templates: no change.
+- Checks: unchanged in this amendment. The component map still lets no
+  module hold Google's markers; specs/039's first task replaces that row
+  with one per host, each held by one module, with `AGENTS.md`'s rule.
+- Follow-up: specs/039 T001 (the component map, `AGENTS.md`, the
+  `create-feature` skill).
+
+Previous amendment
 - Version: 2.3.0 → 2.3.1 (PATCH: wording only; no principle changes).
 - Modified: I. The control plane is the only trusted zone. Model-written
   scripts and their executor exist only where the operator grants an
@@ -186,8 +201,10 @@ waiting; promoting them must be a human decision.
 
 All inference and household data stay on the home server. Exceptions are
 named and minimal: search engines and feed publishers, reached only
-through the search and feed services, weather and map services, and
-content-free push wake-ups. No outbound telemetry
+through the search and feed services, weather and map services,
+content-free push wake-ups, and a person's own Google calendar, mail
+and documents, reached only by the gateway through Google's hosted MCP
+servers on that person's grant. No outbound telemetry
 from sesh's own code.
 
 *Rationale*: the household's data is the thing being protected.
@@ -286,4 +303,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.3.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-05
+**Version**: 3.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08

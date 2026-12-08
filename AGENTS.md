@@ -34,8 +34,14 @@ sesh is developed spec-first. Before changing anything:
   configuration (constitution VI).
 - The gateway derives every scope from the calling agent's owner, never
   from arguments.
-- Nothing of Google is in sesh (ADR 0042, ADR 0043 d29): its markers stay
-  in the component map with no module allowed to hold them.
+- Google is reached only through its hosted MCP servers, each by one
+  feature's `client.rs`, and its OAuth endpoints only by
+  `core/seams/oauth.rs` (ADR 0045). Gmail's, Drive's and Docs' markers
+  stay in the component map with no module allowed to hold them until
+  their features exist.
+- A person's grant (their OAuth client, refresh token, access token)
+  is the core's: a feature gets `cx.mcp`, never a token, and none is
+  logged, audited, drawn on a card or returned to an agent.
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a
@@ -80,23 +86,30 @@ the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), asks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
-(`core/notify.rs`), sessions and the egress port (`core/sessions.rs`,
+(`core/notify.rs`), a person's grants at an outside authority and the
+connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
+caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`), a service's
+own confirmation, stored and answered only by the person on the core's
+card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
-runtimes, the executor). A feature gets only narrowed handles: `cx.rows`,
-`cx.outside`, `cx.secrets`, `cx.model`, `cx.index`, `cx.files`,
-`cx.session()`.
+runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
+`cx.outside`, `cx.mcp`, `cx.secrets`, `cx.model`, `cx.index`,
+`cx.files`, `cx.session()`.
 
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule` and `goal`, and on a test stack only
+`files`, `browser`, `schedule`, `goal` and `google_calendar`, and on a
+test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it
 reaches (its seam is its own `client.rs`), its credentials, cards,
 hooks, searchable kinds, files it provides, deferred work, settings,
-runs it starts and session. Its tools, command, fake and eval task carry
+runs it starts and session. Its id is lowercase words joined by single
+underscores (`sesh_core::valid_feature_id`); a tool's name is looked
+up, never split. Its tools, command, fake and eval task carry
 its name. It names no other feature except through what that one
 declares, and it is removed by deleting its folder, its registry line,
 its fake and its eval task.
@@ -187,7 +200,9 @@ The operator's side:
   status <owner>`, `sesh news add <owner> --url …`); the CLI holds no
   feature's code. `sesh rules list|allow|deny|revoke <owner>` manages a
   person's standing rules.
-- `sesh card <feature> <card> <owner>` prints a link to a person's page.
+- `sesh card <feature> <card> <owner>` prints a link to a person's page;
+  `sesh card <feature> connect <owner>` to the page where they connect
+  their account (a feature that declares a grant).
 - `sesh secret list|rotate <NAME>|reset-store`; values are never shown.
 - `sesh audit [--owner|--agent|--feature|--outcome|--since|--until]`,
   `sesh audit prune`.

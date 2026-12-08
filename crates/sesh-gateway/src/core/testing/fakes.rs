@@ -402,6 +402,8 @@ pub(crate) struct Asked {
     pub bearer: Option<String>,
     /// Its `Content-Type`.
     pub content_type: Option<String>,
+    /// Every header, its name in lower case.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -412,6 +414,29 @@ impl Asked {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The value of header `name` (lower case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The body as a form's pairs, decoded.
+    pub fn form(&self) -> Vec<(String, String)> {
+        url::form_urlencoded::parse(&self.body)
+            .into_owned()
+            .collect()
+    }
+
+    /// The form's value of `key`.
+    pub fn field(&self, key: &str) -> Option<String> {
+        self.form()
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
     }
 
     /// The body as JSON (`Null` when it isn't).
@@ -465,6 +490,12 @@ impl FakeService {
                     .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string)),
                 basic,
                 content_type: header("content-type"),
+                headers: h
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))
+                    })
+                    .collect(),
                 body: body.to_vec(),
                 path: uri.path().to_string(),
                 query: url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())

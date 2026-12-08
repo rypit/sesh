@@ -102,7 +102,7 @@ pub fn query(dir: &Path, f: &Filter) -> Result<String> {
     // Any plain name: a feature's, or the core's own (`rules`, `run`). The
     // gateway is the list of features; a name it never wrote matches none.
     if let Some(c) = &f.feature {
-        if !sesh_core::valid_agent_name(c) {
+        if !sesh_core::valid_feature_id(c) {
             return Err(refuse(format!("no feature named {c:?}")));
         }
         wh.push(format!("feature = '{c}'"));
