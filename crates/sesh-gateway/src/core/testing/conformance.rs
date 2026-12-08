@@ -590,14 +590,15 @@ fn samples(f: &Feature) -> Vec<String> {
                     f.id, a.id, s.name
                 ));
             }
-            // A file field's file: one for each the sample's call fills.
-            let filled = p
+            // A file field's files: one for each reference the sample's
+            // call holds (a field may hold a list).
+            let filled: usize = p
                 .fields
                 .iter()
-                .filter(|k| {
-                    k.kind == crate::core::declare::Shows::File && args.get(k.arg).is_some()
-                })
-                .count();
+                .filter(|k| k.kind == crate::core::declare::Shows::File)
+                .filter_map(|k| args.get(k.arg))
+                .map(|v| crate::core::cards::ask::file_refs(v).len())
+                .sum();
             if filled != s.files.len() {
                 problems.push(format!(
                     "{}.{}: sample `{}` names {} files for {} file fields",

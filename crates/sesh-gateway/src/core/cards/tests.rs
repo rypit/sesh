@@ -1232,3 +1232,71 @@ fn what_an_ask_is_about_is_drawn_as_outside_text_under_the_features_labels() {
         "{html}"
     );
 }
+
+#[test]
+fn a_file_field_that_holds_a_list_draws_each_file_and_never_a_reference() {
+    // specs/041 FR-002: one file for each reference, in order; one whose
+    // reference names nothing is drawn as unknown; a missing field draws
+    // none and takes none.
+    static FILES: crate::core::declare::Prompt = crate::core::declare::Prompt {
+        question: Words::new("Send these?"),
+        note: None,
+        yes: Words::new("Send"),
+        no: Words::new("Don't send"),
+        fields: &[
+            crate::core::declare::KeyField {
+                arg: "cover",
+                label: Words::new("Cover"),
+                kind: crate::core::declare::Shows::File,
+            },
+            crate::core::declare::KeyField {
+                arg: "files",
+                label: Words::new("Attached"),
+                kind: crate::core::declare::Shows::File,
+            },
+        ],
+        choices: &[],
+        about: None,
+        samples: &[],
+    };
+    let file = |name: &str| {
+        Some(ask::AskFile {
+            name: name.into(),
+            mime: "application/pdf".into(),
+            size: 2048,
+        })
+    };
+    let view = |args, files| ask::AskView {
+        prompt: &FILES,
+        change: &ABOUT_CHANGE,
+        icon: Icon::VerifiedUser,
+        who: ask::Who::Agent {
+            shown: "Robin".into(),
+            id: "robin".into(),
+        },
+        args,
+        expires_at: START + 600,
+        state: ask::Settled::Pending,
+        here: false,
+        files,
+        about: None,
+    };
+    let html = model::render::card(&ask::draw(&view(
+        json!({"files": ["r-one", "r-gone", "r-three"]}),
+        vec![file("quote <b>one</b>.pdf"), None, file("plan-three.pdf")],
+    )));
+    model::render::check(&html).unwrap();
+    assert!(html.contains("quote &lt;b&gt;one&lt;/b&gt;.pdf") && html.contains("plan-three.pdf"));
+    assert!(!html.contains("Cover"), "an empty field draws nothing");
+    // The references themselves are only under "Exactly what will be done".
+    let facts = html.split("Exactly what will be done").next().unwrap();
+    assert_eq!(facts.matches("Attached").count(), 3, "{facts}");
+    assert!(facts.contains("No longer available"));
+    assert!(
+        !facts.contains("r-one") && !facts.contains("r-gone"),
+        "{facts}"
+    );
+    assert_eq!(ask::file_refs(&json!("r")).len(), 1);
+    assert_eq!(ask::file_refs(&json!(["a", 7])), vec![Some("a"), None]);
+    assert!(ask::file_refs(&Value::Null).is_empty());
+}

@@ -348,7 +348,8 @@ pub struct Sample {
     /// "This chat"): only where the prompt has that choice.
     pub here: bool,
     /// The files its `Shows::File` fields name, in order, as the core
-    /// would resolve them: one for each such field the call fills.
+    /// would resolve them: one for each reference such a field holds (a
+    /// field may hold a list of them).
     pub files: &'static [SampleFile],
 }
 
@@ -429,8 +430,8 @@ pub enum Shows {
     Quote,
     /// A web address or a host name: the site, its host first.
     Site,
-    /// A file reference: the core resolves it and draws the file (its
-    /// name, type and size), never the reference.
+    /// A file reference, or a list of them: the core resolves each and
+    /// draws the file (its name, type and size), never the reference.
     File,
     /// The name of the schedule the call makes or is about: with the
     /// `Every`, `At`, `Days`, `Until` and `Runs` fields, one schedule.

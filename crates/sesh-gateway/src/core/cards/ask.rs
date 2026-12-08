@@ -143,9 +143,20 @@ pub(in crate::core) struct AskView<'a> {
     /// What the call is about, read from the owner's rows
     /// (`Prompt::about`); `None` when it couldn't be read.
     pub about: Option<Vec<crate::core::declare::Described>>,
-    /// The files its `Shows::File` fields name, in order; `None` for one
-    /// whose reference names none (gone, expired, another's).
+    /// The files its `Shows::File` fields name, in order, one for each
+    /// reference a field holds (a field may hold a list of them); `None`
+    /// for a reference that names none (gone, expired, another's).
     pub files: Vec<Option<AskFile>>,
+}
+
+/// How many references a `Shows::File` field's value holds: one for a
+/// string, one for each element of a list, whatever the element is.
+pub(in crate::core) fn file_refs(v: &Value) -> Vec<Option<&str>> {
+    match v {
+        Value::Array(xs) => xs.iter().map(Value::as_str).collect(),
+        Value::Null => vec![],
+        one => vec![one.as_str()],
+    }
 }
 
 /// The days of the week as a schedule takes them, Monday first, and how a
@@ -361,9 +372,6 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     let mut files = v.files.iter();
     for k in prompt.fields {
         let Some(a) = obj.get(k.arg) else {
-            if k.kind == Shows::File {
-                files.next();
-            }
             continue;
         };
         call.push(CallRow {
@@ -373,22 +381,24 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         match k.kind {
             Shows::Internal => {}
             Shows::File => {
-                let file = files.next().cloned().flatten();
-                facts.push(Fact::new(
-                    k.label.clone(),
-                    Shown::File(match file {
-                        Some(f) => FileView {
-                            kind: FileType::of(&f.mime, &f.name),
-                            name: Some(Outside::whole(&f.name, FieldKind::Other)),
-                            size: Some(f.size),
-                        },
-                        None => FileView {
-                            name: None,
-                            kind: FileType::Other,
-                            size: None,
-                        },
-                    }),
-                ));
+                for _ in file_refs(a) {
+                    let file = files.next().cloned().flatten();
+                    facts.push(Fact::new(
+                        k.label.clone(),
+                        Shown::File(match file {
+                            Some(f) => FileView {
+                                kind: FileType::of(&f.mime, &f.name),
+                                name: Some(Outside::whole(&f.name, FieldKind::Other)),
+                                size: Some(f.size),
+                            },
+                            None => FileView {
+                                name: None,
+                                kind: FileType::Other,
+                                size: None,
+                            },
+                        }),
+                    ));
+                }
             }
             kind if kind.schedule() => {
                 when_at.get_or_insert(facts.len());
@@ -648,9 +658,9 @@ impl Kernel {
         }))
     }
 
-    /// The files an ask's `Shows::File` fields name, in order, read from
-    /// the references the asking agent holds for this owner; none for a
-    /// reference that names nothing (any more).
+    /// The files an ask's `Shows::File` fields name, in order, one for
+    /// each reference, read from the references the asking agent holds
+    /// for this owner; none for a reference that names nothing (any more).
     async fn ask_files(
         &self,
         o: &Opened,
@@ -659,8 +669,14 @@ impl Kernel {
         args: &Value,
     ) -> Vec<Option<AskFile>> {
         let mut out = vec![];
-        for k in prompt.fields.iter().filter(|k| k.kind == Shows::File) {
-            let Some(r) = args.get(k.arg).and_then(Value::as_str) else {
+        let refs = prompt
+            .fields
+            .iter()
+            .filter(|k| k.kind == Shows::File)
+            .filter_map(|k| args.get(k.arg))
+            .flat_map(file_refs);
+        for r in refs {
+            let Some(r) = r else {
                 out.push(None);
                 continue;
             };
