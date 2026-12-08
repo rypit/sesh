@@ -192,17 +192,23 @@ both servers; `sesh card google_docs connect ana` prints her page.
   token), `recent` (`list_recent_files`: a bounded count), `read`
   (`read_file_content`: an id, an offset; no comments).
 - **FR-005**: the changes, each `Ask::Always` with `standing: false`
-  and no scope, each offered as a tool in a chat's run only:
+  and no scope, each an agent's tool in any run (as the calendar's
+  changes are) and never an operator's command:
   `create` (Drive's `create_file`: a title, text as `text/plain`,
   converted to a Google Doc, no parent, nothing else), `append` (Docs'
   `update_doc` with one `insertText` at `endOfSegmentLocation` of the
   body), `replace` (`update_doc` with one `replaceAllText`: the text,
   whether case matters, never a regular expression). `writeControl` is
   never sent: an edit is a direct edit.
-- **FR-006**: before an edit is asked, the handler's check reads the
-  file's metadata (`get_file_metadata`) as the owner: the kind must be
-  a Google Doc, and its title is the ask's `Prompt::about`. An agent's
-  words never name the document on the ask.
+- **FR-006**: an edit's check reaches nothing outside (a check that
+  met a missing grant would refuse where the person should be shown
+  how to connect): it refuses only what could never run. The ask's
+  `Prompt::about` reads the file's metadata (`get_file_metadata`) as
+  the person when their card is drawn, so the document is named on
+  the ask by Drive's title and kind, never by an agent's words. After
+  the person's yes and before anything is written, the handler reads
+  the metadata again as the owner: the file must be a Google Doc and
+  not in the trash, or nothing is sent to Docs.
 - **FR-007**: every argument is typed and bounded: an id is id-sized
   and of Drive's alphabet; words at most 200 characters; a title at
   most 300; text to create at most 100,000 characters, to append at
@@ -225,7 +231,10 @@ both servers; `sesh card google_docs connect ana` prints her page.
 #### Fakes, eval, checks
 
 - **FR-012**: `crates/sesh-stub-llm/src/fakes/google_docs.rs` is a
-  fake of both servers (two paths, as two hosts on a test stack): a
+  fake of both servers. A test stack puts every faked service at
+  the stub's one address, and every MCP server's path is `/mcp/v1`, so
+  each fake answers only its own tools and the fakes' lists of tools
+  are one list (`fakes::mcp_list`). It holds a
   few files, one whose text carries an instruction, a document whose
   edit asks the person first, and a shared file whose read asks. A
   test stack's `[outside]` points both components at it, and the
@@ -263,9 +272,10 @@ both servers; `sesh card google_docs connect ana` prints her page.
   `modified`, `owner`, `snippet`, `link`. Never stored.
 - **Text**: what `read` returns: `id`, `title`, `text`, `next` (the
   offset to read on from, absent at the end). Never stored.
-- **Made**: what `create` returns: `id`, `title`, `link`.
-- **Changed**: what `append` and `replace` return: `id`, and for
-  `replace` `changed` (a count) when Google gives one.
+- **Made**: what `create` returns: `created` (`id`, `title`, `link`).
+- **Changed**: what an edit returns: `appended` or `replaced` (the
+  document's id), and for `replace` `changed` (a count) when Google
+  gives one.
 
 ## Out of scope
 

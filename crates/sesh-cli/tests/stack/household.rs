@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar",
+        "web,docs,memory,library,files,google_calendar,google_docs",
         true,
     );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
@@ -93,7 +93,7 @@ pub(crate) fn household_stack() {
 
 /// A file through Open WebUI, a document through Paperless, a background
 /// run's post, a login through the secret store, a person's calendar
-/// through their own grant, agent text that changes
+/// and their Drive files through their own grants, agent text that changes
 /// nothing, an agent's name and home, and the household's rotations.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
@@ -104,6 +104,7 @@ pub(crate) fn household_work_stack() {
     a_background_run_posts_to_its_owner(&h);
     a_login_through_the_secret_store(&h);
     a_calendar_through_a_grant(&h);
+    drive_files_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1356,6 +1357,141 @@ fn a_calendar_through_a_grant(h: &H) {
         );
         assert!(
             !events.contains(value) && !status.contains(value) && !out.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
+}
+
+/// specs/040: sam connects Google Drive and Docs on the connect card (a
+/// grant of its own: the calendar's gives it nothing), against the
+/// stub's fake authority and fake Drive and Docs servers; sam's agent
+/// finds and reads sam's files and writes a document only on sam's yes,
+/// and on the service's own confirmation where it asks; ben, who
+/// connected nothing, reaches none of it; no value of the grant is
+/// anywhere an agent or the audit log can read.
+fn drive_files_through_a_grant(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/040 FR-016, FR-009",
+        "the calendar's grant is not Drive's: a person connects it on its own card",
+    );
+    let unconnected = s.call(SAM, "google_docs_recent", json!({}));
+    assert!(
+        !unconnected.contains("House log"),
+        "sam's files were read with the calendar's grant: {unconnected}"
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_docs", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    let client = ("stack-docs-client", "stack-docs-client-value");
+    consent(link, client);
+    let status = h.printed(s.sesh_ok(&["google_docs", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+    let bens = h.printed(s.sesh_ok(&["google_docs", "status", "ben"]));
+    assert!(
+        !bens.contains("\"connected\":true") && !bens.contains("\"connected\": true"),
+        "ben connected nothing: {bens}"
+    );
+
+    s.step(
+        "specs/040 FR-016, FR-004",
+        "the agent finds and reads its owner's files; another person's agent reads nothing of them",
+    );
+    let found = s.call(SAM, "google_docs_find", json!({"words": "boiler"}));
+    assert!(found.contains("House log"), "sam's files: {found}");
+    let read = s.call(SAM, "google_docs_read", json!({"id": "f-houselog"}));
+    assert!(
+        read.contains("boiler was serviced"),
+        "sam's document: {read}"
+    );
+    let theirs = s.call(BEN, "google_docs_find", json!({"words": "boiler"}));
+    let theirs_read = s.call(BEN, "google_docs_read", json!({"id": "f-houselog"}));
+    assert!(
+        !theirs.contains("House log") && !theirs_read.contains("boiler was serviced"),
+        "ben's agent read sam's files: {theirs} {theirs_read}"
+    );
+
+    s.step(
+        "specs/040 FR-016, FR-005",
+        "a new document is asked of the person every time, and written on their yes",
+    );
+    let created = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'create' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let done = s.audit_count(created);
+    let out = s.call(
+        SAM,
+        "google_docs_create",
+        json!({"title": "Stack list", "text": "Tent and pegs."}),
+    );
+    assert!(
+        !out.contains("f-new"),
+        "the document was written unasked: {out}"
+    );
+    assert_eq!(
+        s.audit_count(created),
+        done,
+        "the document was written unasked"
+    );
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    wait_until(30, "the approved document is written", || {
+        s.audit_count(created) == done + 1
+    });
+
+    s.step(
+        "specs/040 FR-016, FR-001",
+        "where Google asks the person itself about an edit, its question is on a card of the core's, and the edit is made on their answer there",
+    );
+    let appended = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'append' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let done = s.audit_count(appended);
+    s.call(
+        SAM,
+        "google_docs_append",
+        json!({"id": "f-shared", "text": "Sunday: Sam."}),
+    );
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    let confirm = v["replace"]["address"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the ask gave way to no confirmation: {v}"));
+    assert!(confirm.contains("/c/core/confirm/"), "{confirm}");
+    assert_eq!(
+        s.audit_count(appended),
+        done,
+        "edited before the confirmation"
+    );
+    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    assert_eq!(st, 200, "sam's answer to the service: {v}");
+    wait_until(30, "the confirmed edit is made", || {
+        s.audit_count(appended) == done + 1
+    });
+
+    s.step(
+        "specs/040 FR-016, SC-003",
+        "no client secret, code or token in the audit log, an agent's reply or what sesh printed",
+    );
+    for value in [client.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !found.contains(value)
+                && !read.contains(value)
+                && !status.contains(value)
+                && !out.contains(value),
             "a grant's value reached an agent or the operator"
         );
         assert!(

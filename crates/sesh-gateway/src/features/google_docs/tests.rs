@@ -278,7 +278,7 @@ fn action(id: &str) -> &'static crate::core::declare::Action {
 
 #[test]
 fn the_declaration_is_what_it_should_be() {
-    // FR-002 to FR-005, FR-010; ADR 0045 d3, d6, d8
+    // FR-003 to FR-005, FR-009, FR-010; ADR 0045 d3, d6, d8
     let f = &GOOGLE_DOCS;
     assert_eq!(f.id, "google_docs");
     assert!(f.cards.is_empty() && f.schema.steps.is_empty() && f.searchable.is_empty());
@@ -336,7 +336,7 @@ fn the_declaration_is_what_it_should_be() {
 
 #[tokio::test]
 async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields() {
-    // FR-003, FR-008, FR-009; contracts/google-docs-tools.md
+    // FR-004, FR-008; contracts/google-docs-tools.md
     let g = served().await;
     let r = g
         .act("a1", "find", json!({"words": "  boiler service "}))
@@ -473,7 +473,7 @@ async fn each_read_sends_only_its_contracts_arguments_and_maps_only_its_fields()
 
 #[tokio::test]
 async fn arguments_are_checked_before_anything_is_sent() {
-    // FR-008: typed and bounded; an agent writes no query and no token.
+    // FR-007: typed and bounded; an agent writes no query and no token.
     let g = served().await;
     for (action, args) in [
         ("find", json!({})),
@@ -524,7 +524,7 @@ async fn arguments_are_checked_before_anything_is_sent() {
 
 #[tokio::test]
 async fn it_is_the_persons_own_grant_or_a_card_to_connect() {
-    // FR-002, SC-002: ben has no grant, and ana's is never his.
+    // FR-009, FR-011: ben has no grant, and ana's is never his.
     let g = served().await;
     let r = g.act("b1", "find", json!({"words": "log"})).await.unwrap();
     assert_eq!(r["connected"], false);
@@ -590,7 +590,7 @@ async fn the_servers_failing_is_said_in_fixed_words() {
 
 #[tokio::test]
 async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
-    // FR-004 to FR-008; ADR 0045 d8
+    // FR-005, FR-006; ADR 0045 d8
     let g = served().await;
     let create = json!({"title": " Packing list ", "text": "Tent\n\nStove"});
     // Asked: nothing is sent until the person says yes.
