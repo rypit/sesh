@@ -52,6 +52,9 @@ pub struct Req<'a> {
     pub cookie: &'a str,
     pub content_type: &'a str,
     pub authorization: &'a str,
+    /// Its `Mcp-Method` and `Mcp-Name` headers.
+    pub mcp_method: &'a str,
+    pub mcp_name: &'a str,
     pub body: &'a [u8],
 }
 
@@ -128,6 +131,7 @@ impl Fakes {
             .or_else(|| self.news.handle(r))
             .or_else(|| self.docs.handle(r))
             .or_else(|| testcred::handle(r))
+            .or_else(|| mcp_mismatch(r))
             .or_else(|| mcp_list(r))
             .or_else(|| google_calendar::handle(r))
             .or_else(|| google_docs::handle(r))
@@ -139,6 +143,30 @@ impl Fakes {
             .or_else(|| wiki::handle(r))
             .or_else(|| weather::handle(r))
     }
+}
+
+/// What Google's MCP servers answer a request whose headers do not
+/// repeat its body (specs/044 contracts/mcp-request.md): `Mcp-Method`
+/// is the body's method, and `Mcp-Name` a call's tool. Every fake MCP
+/// server is behind it, so a stack fails if the gateway drops them.
+fn mcp_mismatch(r: &Req) -> Option<Reply> {
+    if r.method != "POST" || r.path() != "/mcp/v1" {
+        return None;
+    }
+    let b: serde_json::Value = serde_json::from_slice(r.body).unwrap_or_default();
+    let method = b["method"].as_str().unwrap_or("");
+    let name = match method {
+        "tools/call" => b["params"]["name"].as_str().unwrap_or(""),
+        _ => "",
+    };
+    if !method.is_empty() && r.mcp_method == method && r.mcp_name == name {
+        return None;
+    }
+    Some(Reply::json(
+        400,
+        &serde_json::json!({"jsonrpc": "2.0", "id": b["id"],
+            "error": {"code": -32020, "message": "Header mismatch"}}),
+    ))
 }
 
 /// The fake MCP servers are one address on the stub (a test stack puts
@@ -175,6 +203,8 @@ pub fn get(url: &str) -> Req<'_> {
         cookie: "",
         content_type: "",
         authorization: "",
+        mcp_method: "",
+        mcp_name: "",
         body: b"",
     }
 }
@@ -182,6 +212,47 @@ pub fn get(url: &str) -> Req<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_mcp_request_whose_headers_do_not_repeat_its_body_is_refused() {
+        // specs/044 FR-005
+        let mut f = Fakes::default();
+        let call = br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_calendars","arguments":{}}}"#;
+        let list = br#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}"#;
+        let mut asked = |body: &[u8], method: &str, name: &str| {
+            let r = f
+                .handle(&Req {
+                    method: "POST",
+                    body,
+                    authorization: "Bearer stub-access",
+                    mcp_method: method,
+                    mcp_name: name,
+                    ..get("/mcp/v1")
+                })
+                .unwrap();
+            (r.status, r.text())
+        };
+        for (body, method, name) in [
+            (&call[..], "", ""),
+            (call, "tools/call", ""),
+            (call, "tools/call", "list_events"),
+            (call, "tools/list", "list_calendars"),
+            (list, "", ""),
+            (list, "tools/call", ""),
+            (list, "tools/list", "list_calendars"),
+            (b"not json", "tools/list", ""),
+        ] {
+            let (status, said) = asked(body, method, name);
+            assert_eq!(status, 400, "{method} {name}");
+            assert!(said.contains("-32020") && said.contains("\"id\":7") || body == b"not json");
+        }
+        let (status, said) = asked(call, "tools/call", "list_calendars");
+        assert!(status == 200 && said.contains("calendars"), "{said}");
+        let (status, said) = asked(list, "tools/list", "");
+        assert!(status == 200 && said.contains("list_calendars"), "{said}");
+        // Only the MCP path is held to it.
+        assert!(f.handle(&get("/search?q=rain&format=json")).is_some());
+    }
 
     #[test]
     fn each_request_reaches_its_features_fake_and_the_models_routes_none() {

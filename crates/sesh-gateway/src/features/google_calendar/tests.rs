@@ -77,6 +77,9 @@ struct Mode {
 
 fn calendar(mode: &Mutex<Mode>, a: &Asked) -> (u16, Vec<u8>) {
     let m = mode.lock().unwrap();
+    if let Some(refused) = a.mcp_mismatch() {
+        return refused;
+    }
     let b = a.json();
     let ok = |result: Value| {
         (

@@ -236,6 +236,9 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     assert_eq!(call.path, "/mcp/v1");
     assert_eq!(call.header("mcp-protocol-version"), Some("2026-07-28"));
     assert!(call.header("accept").unwrap().contains("text/event-stream"));
+    // specs/044 FR-001, FR-002: the headers repeat the body.
+    assert_eq!(call.header("mcp-method"), Some("tools/call"));
+    assert_eq!(call.header("mcp-name"), Some("peek_tool"));
     let body = call.json();
     assert_eq!(body["method"], "tools/call");
     assert_eq!(

@@ -14,7 +14,7 @@ never adopted.
 | --- | --- |
 | Address | `https://calendarmcp.googleapis.com`, path `/mcp/v1` |
 | Transport | stateless streamable HTTP; no `initialize` session |
-| Request headers | `Authorization: Bearer <access token>`, `Content-Type: application/json`, `Accept: application/json, text/event-stream`, `MCP-Protocol-Version: 2026-07-28`, `Accept-Language` |
+| Request headers | `Authorization: Bearer <access token>`, `Content-Type: application/json`, `Accept: application/json, text/event-stream`, `MCP-Protocol-Version: 2026-07-28`, `Accept-Language`, and `Mcp-Method` and `Mcp-Name` repeating the body (specs/044 `contracts/mcp-request.md`) |
 | Request `_meta` | `io.modelcontextprotocol/protocolVersion` `2026-07-28`; `…/clientInfo` `{name, version}`; `…/clientCapabilities` `{"elicitation": {"form": {}}}` |
 | Reply | JSON, or an event stream whose `data:` lines are JSON-RPC |
 | `tools/list` | needs no token |

@@ -25,6 +25,10 @@ documentation, read on 2026-12-08:
   2026-07-28; a reply is JSON or an event stream. `tools/list` needs no
   token; `tools/call` needs an OAuth 2.0 access token with the tool's
   scopes.
+  Not in the documentation, seen of the servers the same day
+  (specs/044): a request's `Mcp-Method` header must repeat its body's
+  method and a call's `Mcp-Name` its tool, or the server answers 400
+  "Header mismatch" before it looks at the token.
 - **OAuth**: the authorization server is `accounts.google.com`, with no
   dynamic client registration: a client is made by hand in a Google
   Cloud project, with the MCP service and the product's API enabled,
