@@ -77,6 +77,9 @@ struct Mode {
 /// Either server: each lists and answers only its own tools.
 fn google(mode: &Mutex<Mode>, own: &'static [&'static str], a: &Asked) -> (u16, Vec<u8>) {
     let m = mode.lock().unwrap();
+    if let Some(refused) = a.mcp_mismatch() {
+        return refused;
+    }
     let b = a.json();
     let ok = |result: Value| {
         (

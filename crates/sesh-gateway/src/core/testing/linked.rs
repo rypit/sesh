@@ -323,6 +323,9 @@ fn service(asks: &Mutex<Asks>, a: &Asked) -> (u16, Vec<u8>) {
     if a.path.starts_with("/v1/") {
         return plain(a);
     }
+    if let Some(refused) = a.mcp_mismatch() {
+        return refused;
+    }
     let b = a.json();
     let ok = |result: Value| {
         (

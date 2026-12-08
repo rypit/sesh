@@ -32,7 +32,7 @@ gw/
     refs.rs          file references and the person's stored files (§9)
     credentials.rs   cx.secrets: a feature's declared credentials
     grants.rs        a person's grant at an authority: consent, the refresh token, access tokens (specs/039)
-    mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant
+    mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant; its headers repeat its method and tool (specs/044)
     rest_out.rs      cx.rest: one HTTPS request to a declared service, with the person's grant (specs/043)
     confirm.rs       an outside service's own confirmation: stored, answered by the person; a change run again, a read's answer kept for the agent's next same call
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)

@@ -424,6 +424,28 @@ impl Asked {
             .map(|(_, v)| v.as_str())
     }
 
+    /// What Google's MCP servers answer a request whose headers do not
+    /// repeat its body (specs/044 contracts/mcp-request.md): `Mcp-Method`
+    /// is the body's method, and `Mcp-Name` a call's tool. `None` when
+    /// they match.
+    pub fn mcp_mismatch(&self) -> Option<(u16, Vec<u8>)> {
+        let b: serde_json::Value = serde_json::from_slice(&self.body).unwrap_or_default();
+        let method = b["method"].as_str();
+        let name = match method {
+            Some("tools/call") => b["params"]["name"].as_str(),
+            _ => None,
+        };
+        if method.is_some()
+            && self.header("mcp-method") == method
+            && self.header("mcp-name") == name
+        {
+            return None;
+        }
+        let said = serde_json::json!({"jsonrpc": "2.0", "id": b["id"],
+            "error": {"code": -32020, "message": "Header mismatch"}});
+        Some((400, said.to_string().into_bytes()))
+    }
+
     /// The body as a form's pairs, decoded.
     pub fn form(&self) -> Vec<(String, String)> {
         url::form_urlencoded::parse(&self.body)

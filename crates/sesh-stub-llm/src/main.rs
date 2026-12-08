@@ -1534,6 +1534,7 @@ fn main() {
             head(&request, "Content-Type"),
             head(&request, "Authorization"),
         );
+        let (mcp_method, mcp_name) = (head(&request, "Mcp-Method"), head(&request, "Mcp-Name"));
         let mut body = vec![];
         let _ = std::io::Read::read_to_end(request.as_reader(), &mut body);
         let asked = fakes::Req {
@@ -1543,6 +1544,8 @@ fn main() {
             cookie: &cookie,
             content_type: &ctype,
             authorization: &auth,
+            mcp_method: &mcp_method,
+            mcp_name: &mcp_name,
             body: &body,
         };
         if let Some(r) = fakes.handle(&asked) {

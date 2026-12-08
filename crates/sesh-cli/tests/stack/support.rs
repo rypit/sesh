@@ -479,11 +479,23 @@ impl Stack {
     /// its admin port (`/admin/test/chat`, d32), which a household's
     /// gateway doesn't serve.
     pub(crate) fn in_run<T>(&self, agent: &str, f: impl FnOnce(&mut Mcp) -> T) -> T {
-        let (st, v) = self.admin_call(
-            "POST",
-            "/admin/test/chat",
-            Some(json!({"agent": agent, "message": "a stack test's chat"})),
-        );
+        // A person's answer on a card starts a background run that tells
+        // the agent; a chat can't start during it (409), so the test
+        // waits for it to end, as a person's next message would.
+        let start = || {
+            self.admin_call(
+                "POST",
+                "/admin/test/chat",
+                Some(json!({"agent": agent, "message": "a stack test's chat"})),
+            )
+        };
+        let mut started = start();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while started.0 == 409 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            started = start();
+        }
+        let (st, v) = started;
         assert_eq!(st, 200, "starting a test chat's run for {agent}: {v}");
         let run = v["run"].as_i64().expect("the run's id");
         let mut m = self.mcp(agent);
