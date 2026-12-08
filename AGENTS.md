@@ -45,7 +45,10 @@ sesh is developed spec-first. Before changing anything:
   for good and reads no attachment's bytes.
 - A person's grant (their OAuth client, refresh token, access token)
   is the core's: a feature gets `cx.mcp`, never a token, and none is
-  logged, audited, drawn on a card or returned to an agent.
+  logged, audited, drawn on a card or returned to an agent. The client
+  is kept once a person and an authority, typed once; each feature's
+  grant (its consent, scopes and refresh token) is its own, and one
+  feature's gives another nothing (specs/042).
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a

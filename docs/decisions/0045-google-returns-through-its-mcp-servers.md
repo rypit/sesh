@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail
+- **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail, specs/042-one-client-a-person
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
@@ -89,7 +89,13 @@ documentation, read on 2026-12-08:
    personal mode, which admits one account. The operator makes it and
    gives the person its id and secret; the person types them into the
    connect card's one-time form, as a site's login is typed
-   (constitution III). They live in the secret store and in no file.
+   (constitution III). They live in the secret store and in no file,
+   once a person and an authority (specs/042): typed on the first
+   feature's card, the client is there for every feature after it,
+   whose card shows Connect alone. The client says who sesh is to
+   Google; what a feature may reach is still its own grant, its own
+   consent for its own scopes (d6). Forgetting the client disconnects
+   every feature connected with it, and says so.
 8. **sesh asks nothing for a read, and asks for every change.**
    `google_mail.send` asks every time and offers standing rules by recipient
    (the scope ADR 0043 d29 dropped). A change to a calendar asks every

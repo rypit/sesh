@@ -118,7 +118,7 @@ pub(in crate::core) fn draw(service: &Words, stands: Stands) -> Card {
                         "Forget the client",
                         Style::Danger {
                             ask: Words::new(
-                                "Forget the client? You will need its id and secret again to connect.",
+                                "Forget the client? Everything you connected with it is disconnected, and you will need its id and secret again.",
                             ),
                             go: Words::new("Forget it"),
                             keep: Words::new("Keep"),
@@ -256,11 +256,11 @@ impl Kernel {
                 .await
                 .map(Acted::Leave),
             ("forget", _) => self
-                .grant_forget(f, &o.owner, true)
+                .grant_forget_client(f, &o.owner)
                 .await
                 .map(|()| Acted::Said("Forgotten.".into())),
             _ => self
-                .grant_forget(f, &o.owner, false)
+                .grant_forget(f, &o.owner)
                 .await
                 .map(|()| Acted::Said("Disconnected.".into())),
         };

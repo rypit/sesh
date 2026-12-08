@@ -840,7 +840,7 @@ const FAKE_CLIENT: (&str, &str) = ("stub-client", "stub-client-value");
 const FAKE_CODE: &str = "stub-code";
 
 /// A person's consent on the connect card at `address` (its secret in
-/// the fragment): the client saved, Connect pressed, the window's first
+/// the fragment): the client saved if none is yet, Connect pressed, the window's first
 /// address followed to the authority's, and the gateway's own way back
 /// opened with the state and the fake authority's code. The authority's
 /// page itself is skipped: it is inside the eval's network, and all it
@@ -859,18 +859,24 @@ pub fn consent(address: &str) -> Result<()> {
         .max_redirects(0)
         .build()
         .into();
-    let act = |body: Value| -> Result<Value> {
+    let act = |body: Value, or: u16| -> Result<Value> {
         let mut r = agent.post(&format!("{page}/act")).send_json(body)?;
-        let status = r.status();
+        let status = r.status().as_u16();
         let v: Value = r.body_mut().read_json().unwrap_or(Value::Null);
-        if status != 200 {
+        if status != 200 && status != or {
             bail!("the connect card answered {status}: {v}");
         }
         Ok(v)
     };
-    act(json!({"secret": secret, "action": "save",
-        "client_id": FAKE_CLIENT.0, "client_secret": FAKE_CLIENT.1}))?;
-    let pressed = act(json!({"secret": secret, "action": "connect"}))?;
+    // The client is typed once a person (specs/042): on a later
+    // feature's card there is no form, and Save is not one of its
+    // buttons (409).
+    act(
+        json!({"secret": secret, "action": "save",
+        "client_id": FAKE_CLIENT.0, "client_secret": FAKE_CLIENT.1}),
+        409,
+    )?;
+    let pressed = act(json!({"secret": secret, "action": "connect"}), 200)?;
     let go = pressed["leave"]["address"]
         .as_str()
         .context("Connect opened no window")?;

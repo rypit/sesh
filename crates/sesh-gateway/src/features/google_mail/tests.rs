@@ -177,7 +177,7 @@ struct Gm {
 fn keys(owner: &str) -> (String, String) {
     let c = &GOOGLE_MAIL.credentials[0];
     (
-        client_key("google_mail", c, owner),
+        client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_mail", c, owner, None),
     )
 }

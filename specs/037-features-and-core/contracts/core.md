@@ -867,7 +867,8 @@ pub struct CardDecl {
   page's address (`/p/core/login/…#secret`) in the command's answer
   (`cards`) for the operator to hand them (`sesh browser add_login`).
 - specs/039 adds two of the core's own cards: `/c/core/connect/<grant>`
-  (a person's OAuth client typed once, then their consent in a window
+  (a person's OAuth client typed once for every feature at that
+  authority, specs/042, then their consent for the one feature in a window
   the gateway opens on its own address, `/grant/go/<nonce>`, ending at
   `/grant/back`; disconnecting) and `/c/core/confirm/<grant>` (an
   outside service's own question about one tool call: its message as

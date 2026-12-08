@@ -1,10 +1,13 @@
 //! A person's grant, end to end against a fake authority (specs/039
 //! FR-001 to FR-008; contracts/grant.md).
 
+use crate::core::credentials::client_key;
 use crate::core::cx::Owner;
 use crate::core::effects::DeliveryKind;
 use crate::core::grants::Back;
-use crate::core::testing::linked::{Linked, linked};
+use crate::core::testing::linked::{
+    APART, APART_AUTHORITY, AUTHORITY, LINKED, Linked, OTHER, linked, linked_many,
+};
 use crate::core::testing::world::{ADMIN, Pressed, TestCard};
 use serde_json::json;
 
@@ -173,7 +176,11 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     assert_eq!(said, "Saved.");
     assert_eq!(l.w.press(&c, "save", sent).await.unwrap_err().status, 409);
     let (client_at, token_at) = Linked::keys("ana");
-    assert!(client_at.starts_with("LINKED_THING__ACCOUNT__G") && !client_at.contains("ana"));
+    // specs/042 FR-001: the client's place is the authority's and the
+    // person's, never a feature's, and no feature's credential's.
+    assert!(client_at.starts_with("GRANT__CLIENT__LINKED_AUTHORITY__G"));
+    assert!(!client_at.contains("ana") && !client_at.contains("THING"));
+    assert!(token_at.starts_with("LINKED_THING__ACCOUNT__G"));
     assert_ne!(client_at, token_at);
     assert!(l.stored(&client_at).is_some() && l.stored(&token_at).is_none());
     let html = l.w.draw(&c).await.unwrap();
@@ -406,4 +413,160 @@ async fn a_grant_is_one_persons_and_disconnecting_revokes_and_forgets_it() {
     assert!(l.stored(&client_at).is_none());
     let audit = json!(l.w.db.audit_rows().await).to_string();
     assert!(audit.contains("connect card: disconnect done") && !audit.contains("rt-1"));
+}
+
+/// `owner`'s connect card for `feature`, as `sesh card` issues it.
+async fn card_of(l: &Linked, owner: &str, feature: &str) -> TestCard {
+    l.w.kernel
+        .connect_link(&Owner(owner.into()), feature, None)
+        .await
+        .map(|link| TestCard::of(&link).unwrap())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
+    // specs/042 FR-001 to FR-003, SC-001, SC-002
+    let l = linked_many().await;
+    let first = card_of(&l, "ana", "linked_thing").await;
+    assert!(l.w.draw(&first).await.unwrap().contains("Client id"));
+    let sent = json!({"client_id": "cid-1", "client_secret": "cs-secret-1"});
+    l.w.press(&first, "save", sent.clone()).await.unwrap();
+
+    // Another feature at the same authority: no form, only Connect.
+    let other = card_of(&l, "ana", "linked_other").await;
+    let html = l.w.draw(&other).await.unwrap();
+    assert!(html.contains("Connect Linked Other") && html.contains("data-leave=/grant/go/"));
+    assert!(!html.contains("Client id") && !html.contains("cs-secret-1"));
+    assert_eq!(
+        l.w.press(&other, "save", sent.clone())
+            .await
+            .unwrap_err()
+            .status,
+        409,
+        "there is nothing to type twice"
+    );
+    assert_eq!(
+        l.w.store.all().len(),
+        1,
+        "one client, whichever card it was typed on"
+    );
+    // Not another person's, and not another authority's.
+    let bens = card_of(&l, "ben", "linked_other").await;
+    assert!(l.w.draw(&bens).await.unwrap().contains("Client id"));
+    let apart = card_of(&l, "ana", "apart_thing").await;
+    assert!(l.w.draw(&apart).await.unwrap().contains("Client id"));
+    assert_ne!(
+        client_key(&AUTHORITY, "ana"),
+        client_key(&APART_AUTHORITY, "ana")
+    );
+    assert_ne!(client_key(&AUTHORITY, "ana"), client_key(&AUTHORITY, "ben"));
+
+    // Its consent is its own: the one client, its own scopes, its own
+    // grant, and nothing for the feature the client was typed on.
+    let Pressed::Left(path) = l.w.press(&other, "connect", json!({})).await.unwrap() else {
+        panic!("a window")
+    };
+    let to =
+        l.w.kernel
+            .grant_go(path.strip_prefix("/grant/go/").unwrap())
+            .await
+            .unwrap();
+    let u = url::Url::parse(&to).unwrap();
+    let q = |k: &str| {
+        u.query_pairs()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        (q("client_id").as_str(), q("scope").as_str()),
+        ("cid-1", "s.read")
+    );
+    let Back::Connected(service) = l.w.kernel.grant_back(&q("state"), Some("good-code")).await
+    else {
+        panic!("connected")
+    };
+    assert_eq!(service.text(), "Linked Other");
+    assert!(l.stored(&Linked::token_of(&OTHER, "ana")).is_some());
+    assert!(l.stored(&Linked::token_of(&LINKED, "ana")).is_none());
+    assert!(l.stored(&Linked::token_of(&APART, "ana")).is_none());
+    assert_eq!(peek(&l, "a1", 1).await["connected"], false);
+    assert!(
+        l.service.seen().is_empty(),
+        "connecting one connects no other"
+    );
+    assert!(
+        l.w.draw(&first)
+            .await
+            .unwrap()
+            .contains("data-leave=/grant/go/")
+    );
+    assert!(l.w.draw(&other).await.unwrap().contains("is connected"));
+    let everything = l.everything().await;
+    assert!(!everything.contains("cs-secret-1") && !everything.contains("rt-1"));
+}
+
+#[tokio::test]
+async fn forgetting_the_client_disconnects_everything_connected_with_it() {
+    // specs/042 FR-004, SC-003
+    let l = linked_many().await;
+    let (client_at, thing_at) = Linked::keys("ana");
+    let other_at = Linked::token_of(&OTHER, "ana");
+    let apart_at = Linked::token_of(&APART, "ana");
+    l.connect("ana", "rt-1");
+    l.w.store.set(&other_at, "rt-2");
+    l.w.store.set(&apart_at, "rt-apart");
+    l.connect("ben", "rt-1");
+
+    // Disconnect is one feature's: the other and the client stay.
+    let other = card_of(&l, "ana", "linked_other").await;
+    l.w.press(&other, "disconnect", json!({})).await.unwrap();
+    assert!(l.stored(&other_at).is_none());
+    assert!(l.stored(&thing_at).is_some() && l.stored(&client_at).is_some());
+    assert_eq!(peek(&l, "a1", 1).await["tool"], "peek_tool");
+
+    // The card that now offers Forget says what it does.
+    let html = l.w.draw(&other).await.unwrap();
+    assert!(
+        html.contains("Everything you connected with it is disconnected"),
+        "{html}"
+    );
+    let revoked = |l: &Linked| {
+        l.authority
+            .seen()
+            .iter()
+            .filter(|a| a.path == "/revoke")
+            .filter_map(|a| a.field("token"))
+            .collect::<Vec<_>>()
+    };
+    let before = revoked(&l).len();
+    let Pressed::Said(said) = l.w.press(&other, "forget", json!({})).await.unwrap() else {
+        panic!("words")
+    };
+    assert_eq!(said, "Forgotten.");
+    assert_eq!(revoked(&l)[before..], ["rt-1".to_string()]);
+    assert!(l.stored(&thing_at).is_none() && l.stored(&client_at).is_none());
+    // The access token in memory went too: nothing runs until she
+    // connects again.
+    assert_eq!(peek(&l, "a1", 2).await["connected"], false);
+    // Another authority's grant and another person's are untouched.
+    assert_eq!(l.stored(&apart_at).as_deref(), Some("rt-apart"));
+    let (bens_client, bens_token) = Linked::keys("ben");
+    assert!(l.stored(&bens_client).is_some() && l.stored(&bens_token).is_some());
+    // Each feature's forgetting is audited by owner and feature, no value.
+    let rows = l.w.db.audit_rows().await;
+    let forgot = |feature: &str| {
+        rows.iter().any(|r| {
+            let r = json!(r);
+            r["owner"] == "ana"
+                && r["feature"] == feature
+                && r["outcome"] == "allowed"
+                && r["reason"].as_str().is_some_and(|w| w.contains("forget"))
+        })
+    };
+    assert!(forgot("linked_thing") && forgot("linked_other"));
+    assert!(!forgot("apart_thing"));
+    let audit = json!(rows).to_string();
+    assert!(!audit.contains("rt-1") && !audit.contains("cs-secret-1"));
 }

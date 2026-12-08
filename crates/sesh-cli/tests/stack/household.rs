@@ -1257,6 +1257,10 @@ fn rotations(h: &H) {
     );
 }
 
+/// sam's client at the fake authority: typed once, on the first Google
+/// feature's connect card, and used by every one after it (specs/042).
+const CLIENT: (&str, &str) = ("stack-client", "stack-client-value");
+
 /// specs/039: sam connects a calendar on the connect card, against the
 /// stub's fake authority and fake Calendar server; sam's agent reads it
 /// and changes it only on sam's yes, and on the service's own
@@ -1277,8 +1281,8 @@ fn a_calendar_through_a_grant(h: &H) {
         .trim();
     // The test's client, as the fake authority takes it: worth nothing
     // anywhere else.
-    let client = ("stack-client", "stack-client-value");
-    consent(link, client);
+    let client = CLIENT;
+    consent(link, Some(client));
     let status = h.printed(s.sesh_ok(&["google_calendar", "status", "sam"]));
     assert!(
         status.contains("\"connected\":true") || status.contains("\"connected\": true"),
@@ -1391,8 +1395,9 @@ fn drive_files_through_a_grant(h: &H) {
         .find(|l| l.contains("/p/core/connect/"))
         .unwrap_or_else(|| panic!("no connect page: {out}"))
         .trim();
-    let client = ("stack-docs-client", "stack-docs-client-value");
-    consent(link, client);
+    // specs/042 FR-007: sam typed their client once, for the calendar.
+    let client = CLIENT;
+    consent(link, None);
     let status = h.printed(s.sesh_ok(&["google_docs", "status", "sam"]));
     assert!(
         status.contains("\"connected\":true") || status.contains("\"connected\": true"),
@@ -1526,8 +1531,9 @@ fn mail_through_a_grant(h: &H) {
         .find(|l| l.contains("/p/core/connect/"))
         .unwrap_or_else(|| panic!("no connect page: {out}"))
         .trim();
-    let client = ("stack-mail-client", "stack-mail-client-value");
-    consent(link, client);
+    // specs/042 FR-007: sam typed their client once, for the calendar.
+    let client = CLIENT;
+    consent(link, None);
     let status = h.printed(s.sesh_ok(&["google_mail", "status", "sam"]));
     assert!(
         status.contains("\"connected\":true") || status.contains("\"connected\": true"),

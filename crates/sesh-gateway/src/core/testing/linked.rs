@@ -150,6 +150,66 @@ pub(crate) static LINKED: Feature = Feature {
 
 pub(crate) static REG: &[&Feature] = &[&LINKED];
 
+/// An authority of its own, for a feature whose grant is elsewhere.
+pub(crate) const APART_AUTHORITY: Authority = Authority {
+    component: "apart-authority",
+    authorize: "http://127.0.0.1:9/authorize",
+    token: "http://127.0.0.1:9/token",
+    revoke: "http://127.0.0.1:9/revoke",
+    params: &[],
+};
+
+/// A feature that only says where its grant stands.
+macro_rules! granted {
+    ($id:literal, $service:literal, $authority:expr, $scopes:expr) => {
+        Feature {
+            id: $id,
+            about: Words::new("Tests only: another thing reached with a grant."),
+            actions: &[Action {
+                id: "status",
+                about: Words::new("Says whether the thing is connected."),
+                does: Does::Read,
+                surfaces: BOTH,
+                run: crate::typed!(status),
+            }],
+            cards: &[],
+            hooks: Hooks::NONE,
+            schema: Schema::NONE,
+            outside: &[],
+            credentials: &[Credential {
+                name: "ACCOUNT",
+                whose: Whose::Person,
+                kind: CredentialKind::Grant(&Grant {
+                    authority: $authority,
+                    scopes: $scopes,
+                    service: Words::new($service),
+                }),
+                rotate: None,
+            }],
+            purposes: &[],
+            searchable: &[],
+            searches: Searches::Own,
+            files: None,
+            shelf: false,
+            deferred: &[],
+            runs: None,
+            settings: &[],
+            session: None,
+            test_only: true,
+            seed: None,
+        }
+    };
+}
+
+/// A second feature at `linked_thing`'s authority, with scopes of its
+/// own (specs/042), and one at another authority.
+pub(crate) static OTHER: Feature =
+    granted!("linked_other", "Linked Other", &AUTHORITY, &["s.read"]);
+pub(crate) static APART: Feature =
+    granted!("apart_thing", "Apart Thing", &APART_AUTHORITY, &["a.read"]);
+
+pub(crate) static REG_MANY: &[&Feature] = &[&LINKED, &OTHER, &APART];
+
 /// Which tools the fake server asks the person about first.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Asks {
@@ -266,13 +326,25 @@ fn service(asks: &Mutex<Asks>, a: &Asked) -> (u16, Vec<u8>) {
 /// A world serving `linked_thing`, its authority and its server faked,
 /// the gateway's own address `https://sesh.example`.
 pub(crate) async fn linked() -> Linked {
+    linked_with(REG).await
+}
+
+/// The same world serving every feature of the tests' own that
+/// declares a grant: two at one authority, one at another.
+pub(crate) async fn linked_many() -> Linked {
+    linked_with(REG_MANY).await
+}
+
+async fn linked_with(reg: &'static [&'static Feature]) -> Linked {
     let n = AtomicUsize::new(0);
     let authority_svc = FakeService::start(move |a| authority(&n, a)).await;
     let asks = Arc::new(Mutex::new(Asks::Nothing));
     let mode = asks.clone();
     let service_svc = FakeService::start(move |a| service(&mode, a)).await;
     let (au, su) = (authority_svc.url.clone(), service_svc.url.clone());
-    let w = world(REG, move |s| {
+    let w = world(reg, move |s| {
+        s.outside
+            .insert(APART_AUTHORITY.component.into(), au.clone());
         s.outside.insert(AUTHORITY.component.into(), au);
         s.outside.insert(SERVICE.component.into(), su);
         s.cards_base = "https://sesh.example".into();
@@ -289,11 +361,15 @@ pub(crate) async fn linked() -> Linked {
 impl Linked {
     /// Where `owner`'s client and refresh token are kept.
     pub fn keys(owner: &str) -> (String, String) {
-        let c = &LINKED.credentials[0];
         (
-            client_key(LINKED.id, c, owner),
-            store_key(LINKED.id, c, owner, None),
+            client_key(&AUTHORITY, owner),
+            Self::token_of(&LINKED, owner),
         )
+    }
+
+    /// Where `owner`'s refresh token for `f` is kept.
+    pub fn token_of(f: &Feature, owner: &str) -> String {
+        store_key(f.id, &f.credentials[0], owner, None)
     }
 
     /// Stores `owner`'s client and this refresh token, as a finished
