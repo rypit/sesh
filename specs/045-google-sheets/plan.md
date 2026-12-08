@@ -68,6 +68,7 @@ crates/sesh-cli/tests/{principles.rs,stack/household.rs,stack/eval.rs}
 - **The card's title and "There now"** are read as the person when
   the card is drawn (`about`), as `google_docs` names its document.
 - **`insert`** finds the tab's `sheetId` by its name in the same
-  call; a missing tab is refused before the ask (`check`).
+  call, after the yes; a missing tab is refused there, and its card
+  is not drawn.
 - **Outputs** are small and rebuilt from checked fields; Google's
   own strings are returned only as cells and titles, made plain.

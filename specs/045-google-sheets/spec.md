@@ -86,8 +86,8 @@ with the spreadsheet's and the tab's name, and done on the yes.
    and on yes the tab is added and the agent gets its name.
 2. **Given** `insert` of rows or columns in a tab, before a row
    number or a column letter, **Then** the person is asked with the
-   tab's name as Google has it; a tab the spreadsheet doesn't have
-   is refused before the ask.
+   spreadsheet's name as Google has it; for a tab the spreadsheet
+   doesn't have, nothing is inserted and the agent is told so.
 
 ### Edge Cases
 

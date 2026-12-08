@@ -103,9 +103,10 @@ some. That is a tool list a turn's budget can carry (specs/030).
   without scripts, and each result reaches the model. An action that
   returns much must fit a turn (the runtime's `fitted`, specs/030).
 - The tool list counts against each turn's budget; a test bounds the
-  whole registry's list at 40 KiB (`MAX_TOOL_LIST_BYTES`; 32 KiB until
-  specs/041 added `google_mail`). As the runtime counts (three bytes a
-  token, specs/030), every feature's tools are at most about 13,600
+  whole registry's list at 48 KiB (`MAX_TOOL_LIST_BYTES`; 32 KiB until
+  specs/041 added `google_mail`, 40 KiB until specs/045 added
+  `google_sheets`). As the runtime counts (three bytes a token,
+  specs/030), every feature's tools are at most about 16,400
   tokens: a chat model with an 8,192-token window can't carry them
   all, and its agent is granted fewer features. Stub mode's chat limit
   is 32,768 for that reason.

@@ -151,9 +151,11 @@ pub const EXECUTE: &str = "execute";
 /// granted every registered feature (specs/038 FR-007): every turn
 /// carries the list, so a feature that would crowd a small model's
 /// window is seen here first. Raised from 32 KiB with `google_mail`
-/// (specs/041), the registry's largest set of tools: as the runtime
-/// counts, the whole list is at most about 13,600 tokens.
-pub const MAX_TOOL_LIST_BYTES: usize = 40 * 1024;
+/// (specs/041), the registry's largest set of tools, and from 40 KiB
+/// with `google_sheets` (specs/045, ADR 0047), which makes sixteen
+/// features: as the runtime counts, the whole list is at most about
+/// 16,400 tokens.
+pub const MAX_TOOL_LIST_BYTES: usize = 48 * 1024;
 
 /// A tool's name for `feature`'s `action`.
 pub fn tool_name(feature: &str, action: &str) -> String {
