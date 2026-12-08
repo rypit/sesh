@@ -2722,11 +2722,13 @@ mod tests {
             let dummy = [String::new(), String::new()];
             for round in &plan {
                 for (name, _) in round(&dummy) {
-                    let (feature, action) = name.split_once('_').unwrap();
-                    assert!(
-                        code.contains(&format!("{feature}.{action}(")),
-                        "{name} is not in {code}"
-                    );
+                    // A feature's id may hold underscores (ADR 0045 d4):
+                    // the script names the feature and the action apart,
+                    // at one of the name's underscores.
+                    let in_script = name.match_indices('_').any(|(i, _)| {
+                        code.contains(&format!("{}.{}(", &name[..i], &name[i + 1..]))
+                    });
+                    assert!(in_script, "{name} is not in {code}");
                 }
             }
         }

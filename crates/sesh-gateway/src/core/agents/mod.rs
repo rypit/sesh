@@ -144,7 +144,7 @@ pub struct ToolDecl {
 
 /// The name of the tool that runs a script, listed only for an agent
 /// granted scripts (ADR 0044 d3). It holds no underscore, so it is no
-/// action's name.
+/// action's name, and no feature may be called it.
 pub const EXECUTE: &str = "execute";
 
 /// The most an agent's whole tool list may weigh, as JSON, when it is
@@ -158,11 +158,37 @@ pub fn tool_name(feature: &str, action: &str) -> String {
     format!("{feature}_{action}")
 }
 
-/// The feature and the action a tool's name stands for: split at the
-/// first underscore, since no feature's id holds one.
-pub fn split_name(name: &str) -> Option<(&str, &str)> {
-    name.split_once('_')
-        .filter(|(f, a)| !f.is_empty() && !a.is_empty())
+/// The feature and the action a tool's name stands for: the one action
+/// of the registry whose tool has that name (ADR 0045 d4). A feature's
+/// id may hold underscores, as an action's may, so a name is never
+/// split: it is looked up. The registry holds no two actions with one
+/// tool name (the conformance walk checks).
+pub fn resolve(
+    registry: &[&'static crate::core::declare::Feature],
+    name: &str,
+) -> Option<(&'static str, &'static str)> {
+    registry.iter().find_map(|f| {
+        let rest = name.strip_prefix(f.id)?.strip_prefix('_')?;
+        f.actions
+            .iter()
+            .find(|a| a.id == rest)
+            .map(|a| (f.id, a.id))
+    })
+}
+
+/// Whether `id` can be a feature's id: lowercase words joined by single
+/// underscores (`google_calendar`), not `core`, and not the script
+/// tool's name (ADR 0045 d4).
+pub fn feature_id(id: &str) -> bool {
+    let word = |w: &str| {
+        !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id.split('_').all(word)
+        && id != EXECUTE
+        && id != crate::core::cards::CORE
 }
 
 /// The offered actions as tools, in the registry's order.

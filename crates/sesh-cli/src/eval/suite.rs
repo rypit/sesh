@@ -828,8 +828,13 @@ mod tests {
                 assert!(known(f.feature), "{}: {}", t.id, f.feature);
             }
             if let Some((tool, args)) = t.setup {
-                let (feature, _) = tool.split_once('_').expect("a setup names a tool");
-                assert!(known(feature), "{}: {tool}", t.id);
+                // A feature's id may hold underscores (ADR 0045 d4): the
+                // tool is one of a served feature's.
+                let named = served.features.iter().chain(&served.tests).any(|f| {
+                    tool.strip_prefix(f.as_str())
+                        .is_some_and(|r| r.starts_with('_'))
+                });
+                assert!(named, "{}: {tool}", t.id);
                 let args: serde_json::Value = serde_json::from_str(args).expect(t.id);
                 assert!(args.is_object(), "{}", t.id);
             }

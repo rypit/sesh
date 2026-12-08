@@ -360,18 +360,26 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
     let mut kinds = std::collections::BTreeSet::new();
     let mut purposes = std::collections::BTreeSet::new();
     let mut components = std::collections::BTreeSet::new();
+    let mut tool_names = std::collections::BTreeSet::new();
     for f in registry {
         if f.id == CORE {
             problems.push(format!("{}: a feature may not be called `core`", f.id));
         }
-        // A tool is `<feature>_<action>`, split at the first underscore
-        // (specs/038 FR-002): a feature's id holds none, and is not the
-        // script tool's name.
-        if f.id.contains('_') || f.id == crate::core::agents::EXECUTE {
+        // A feature's id is lowercase words joined by single underscores,
+        // and not the script tool's name (ADR 0045 d4).
+        if !crate::core::agents::feature_id(f.id) {
             problems.push(format!(
-                "{}: a feature's id holds no underscore and is not `execute`",
+                "{}: a feature's id is lowercase words joined by single underscores, and not `execute`",
                 f.id
             ));
+        }
+        // A tool is `<feature>_<action>`, looked up, never split: no two
+        // actions of the registry may have one tool name.
+        for a in f.actions {
+            let name = crate::core::agents::tool_name(f.id, a.id);
+            if !tool_names.insert(name.clone()) {
+                problems.push(format!("{name}: two actions have this tool name"));
+            }
         }
         let mut cards = std::collections::BTreeSet::new();
         for c in f.cards {

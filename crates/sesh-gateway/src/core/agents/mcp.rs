@@ -21,7 +21,7 @@
 //! waiting at once.
 
 use super::caps::new_execution_id;
-use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, split_name, tools};
+use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
 use crate::core::audit::{Entry, Outcome as Logged, Who};
 use crate::core::cx::AgentId;
 use crate::core::effects::DeliveryKind;
@@ -232,9 +232,16 @@ impl Surface {
                 "no run in progress for this agent; nothing was run".into(),
             );
         };
-        // A name that is no `<feature>_<action>` names no feature: the
-        // kernel says so, and audits it.
-        let (feature, action) = split_name(name).unwrap_or((name, ""));
+        // A name that is no action's tool is still the kernel's to
+        // refuse and audit: under the feature whose id it starts with,
+        // if any (the longest), so the refusal names what was missing.
+        let (feature, action) = resolve(k.registry, name).unwrap_or_else(|| {
+            k.registry
+                .iter()
+                .filter_map(|f| Some((f.id, name.strip_prefix(f.id)?.strip_prefix('_')?)))
+                .max_by_key(|(id, _)| id.len())
+                .unwrap_or((name, ""))
+        });
         let (feature, action) = (feature.to_string(), action.to_string());
         let who = Kernel::agent_in(agent.clone(), run.id);
         let kernel = k.clone();
