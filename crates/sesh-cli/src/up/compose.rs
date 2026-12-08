@@ -143,6 +143,8 @@ pub const FAKED_SERVICES: &[&str] = &[
     // specs/040: nor Google's Drive and Docs servers.
     "google-drive",
     "google-docs",
+    // specs/041: nor Gmail's.
+    "google-mail",
 ];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {

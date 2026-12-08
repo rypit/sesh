@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar,google_docs",
+        "web,docs,memory,library,files,google_calendar,google_docs,google_mail",
         true,
     );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
@@ -105,6 +105,7 @@ pub(crate) fn household_work_stack() {
     a_login_through_the_secret_store(&h);
     a_calendar_through_a_grant(&h);
     drive_files_through_a_grant(&h);
+    mail_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1497,6 +1498,166 @@ fn drive_files_through_a_grant(h: &H) {
         assert!(
             !s.all_logs().contains(value),
             "a grant's value is in a container's log"
+        );
+    }
+}
+
+/// specs/041 FR-018: a person connects Gmail on the core's card (a
+/// grant of its own), against the stub's fake authority and fake Gmail
+/// server; sam's agent finds and reads sam's mail, drafts unasked, sends
+/// only on sam's yes, sends again unasked to the recipient sam made a
+/// rule for and to nobody else, and on the service's own confirmation
+/// where it asks; ben, who connected nothing, reaches none of it; no
+/// value of the grant is anywhere an agent or the audit log can read.
+fn mail_through_a_grant(h: &H) {
+    let s = &h.stack;
+    s.step(
+        "specs/041 FR-018, FR-012",
+        "neither other grant is Gmail's: a person connects it on its own card",
+    );
+    let unconnected = s.call(SAM, "google_mail_find", json!({}));
+    assert!(
+        !unconnected.contains("kitchen tap"),
+        "sam's mail was read with another feature's grant: {unconnected}"
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_mail", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    let client = ("stack-mail-client", "stack-mail-client-value");
+    consent(link, client);
+    let status = h.printed(s.sesh_ok(&["google_mail", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+
+    s.step(
+        "specs/041 FR-018, FR-005",
+        "the agent finds and reads its owner's mail; another person's agent reads nothing of it",
+    );
+    let found = s.call(SAM, "google_mail_find", json!({"words": "tap"}));
+    assert!(found.contains("kitchen tap"), "sam's mail: {found}");
+    let read = s.call(SAM, "google_mail_thread", json!({"id": "t-tap"}));
+    assert!(read.contains("Thursday at nine"), "sam's thread: {read}");
+    let theirs = s.call(BEN, "google_mail_find", json!({"words": "tap"}));
+    let theirs_read = s.call(BEN, "google_mail_thread", json!({"id": "t-tap"}));
+    assert!(
+        !theirs.contains("kitchen tap") && !theirs_read.contains("Thursday at nine"),
+        "ben's agent read sam's mail: {theirs} {theirs_read}"
+    );
+
+    s.step(
+        "specs/041 FR-018, FR-007",
+        "a draft asks nobody; a send is asked, and sent on the person's yes",
+    );
+    let allowed = |action: &str| {
+        format!(
+            "agent = 'sam-agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
+        )
+    };
+    let sent = allowed("send");
+    let before = s.notifications("sam").len();
+    let drafted = s.call(
+        SAM,
+        "google_mail_draft",
+        json!({"to": ["jonas@plumbing.example"], "subject": "The tap", "text": "A first go."}),
+    );
+    assert!(drafted.contains("d-new"), "the draft: {drafted}");
+    assert_eq!(s.audit_count(&allowed("draft")), 1);
+    let done = s.audit_count(&sent);
+    let letter =
+        |text: &str| json!({"to": ["jonas@plumbing.example"], "subject": "The tap", "text": text});
+    let asked = s.call(
+        SAM,
+        "google_mail_send",
+        letter("Thursday at nine suits us."),
+    );
+    assert!(!asked.contains("m-sent"), "sent unasked: {asked}");
+    assert_eq!(s.audit_count(&sent), done, "sent unasked");
+
+    s.step(
+        "specs/041 FR-018, FR-001",
+        "a rule the person makes on the ask covers its recipients: a later send to them isn't asked, one to anyone else is",
+    );
+    let (st, v) = s
+        .newest_ask("sam", before)
+        .act("always_allow", json!({"scope": "narrow", "mine": true}));
+    assert_eq!(st, 200, "sam's rule: {v}");
+    wait_until(30, "the approved message is sent", || {
+        s.audit_count(&sent) == done + 1
+    });
+    let again = s.call(SAM, "google_mail_send", letter("See you then."));
+    assert!(again.contains("m-sent"), "covered by sam's rule: {again}");
+    assert_eq!(s.audit_count(&sent), done + 2);
+    let before = s.notifications("sam").len();
+    let wider = s.call(
+        SAM,
+        "google_mail_send",
+        json!({"to": ["jonas@plumbing.example"], "cc": ["mira@harbour.example"],
+            "subject": "The tap", "text": "Mira, can you be in?"}),
+    );
+    assert!(
+        !wider.contains("m-sent"),
+        "one more recipient ran unasked: {wider}"
+    );
+    assert_eq!(
+        s.audit_count(&sent),
+        done + 2,
+        "one more recipient ran unasked"
+    );
+
+    s.step(
+        "specs/041 FR-018, FR-009",
+        "where Google asks the person itself about a send, its question is on a card of the core's, and the message is sent on their answer there",
+    );
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    let confirm = v["replace"]["address"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the ask gave way to no confirmation: {v}"));
+    assert!(confirm.contains("/c/core/confirm/"), "{confirm}");
+    assert_eq!(
+        s.audit_count(&sent),
+        done + 2,
+        "sent before the confirmation"
+    );
+    let (st, v) = Card::from_link(confirm).act("allow", json!({}));
+    assert_eq!(st, 200, "sam's answer to the service: {v}");
+    wait_until(30, "the confirmed message is sent", || {
+        s.audit_count(&sent) == done + 3
+    });
+
+    s.step(
+        "specs/041 FR-018, SC-004",
+        "no client secret, code or token, and no word of a message, in the audit log; no grant value in an agent's reply or what sesh printed",
+    );
+    for value in [client.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !found.contains(value)
+                && !read.contains(value)
+                && !status.contains(value)
+                && !out.contains(value)
+                && !again.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
+    for word in ["suits us", "See you then", "jonas@plumbing", "mira@harbour"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{word}%'")),
+            0,
+            "{word} is in the audit log"
         );
     }
 }
