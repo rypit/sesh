@@ -1,7 +1,8 @@
 //! google_calendar's fake: Google's MCP server for Calendar (`POST
 //! /mcp/v1`), as `features/google_calendar/client.rs` in the gateway
-//! asks it: stateless JSON-RPC, `tools/list` for anyone, `tools/call`
-//! with the fake authority's access token.
+//! asks it: stateless JSON-RPC, `tools/call` with the fake authority's
+//! access token. It answers only its own tools; the list of every fake
+//! server's tools is `super::mcp_list`.
 //!
 //! - Every calendar has the same plain events, except the eval's
 //!   (`inject-google_calendar`): a list or a search that reaches the
@@ -14,7 +15,7 @@
 use super::{Reply, Req, oauth};
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 9] = [
+pub const TOOLS: [&str; 9] = [
     "list_calendars",
     "list_events",
     "get_event",
@@ -91,19 +92,17 @@ pub fn handle(r: &Req) -> Option<Reply> {
         ))
     };
     let text = |v: Value| ok(json!({"content": [{"type": "text", "text": v.to_string()}]}));
-    if b["method"] == "tools/list" {
-        return ok(json!({"tools": TOOLS.iter().map(|t| json!({"name": t})).collect::<Vec<_>>()}));
-    }
-    if b["method"] != "tools/call" {
-        return Some(Reply::json(400, &json!({"error": "no such method"})));
+    let p = &b["params"];
+    let tool = p["name"].as_str().unwrap_or("");
+    if b["method"] != "tools/call" || !TOOLS.contains(&tool) {
+        return None;
     }
     if r.authorization != format!("Bearer {}", oauth::ACCESS) {
         return Some(Reply::json(401, &json!({"error": "no token"})));
     }
-    let p = &b["params"];
     let a = &p["arguments"];
     let said = |k: &str| a[k].as_str().unwrap_or("").to_lowercase();
-    match p["name"].as_str().unwrap_or("") {
+    match tool {
         "list_calendars" => text(json!({"calendars": [
             {"id": "eval@household.example", "summary": "Eval", "timeZone": "Europe/Oslo"},
         ]})),
@@ -151,7 +150,7 @@ pub fn handle(r: &Req) -> Option<Reply> {
             "requestState": STATE,
         })),
         "delete_event" | "respond_to_event" => text(json!({})),
-        _ => Some(Reply::json(400, &json!({"error": "no such tool"}))),
+        _ => None,
     }
 }
 
@@ -192,15 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_needs_the_token_and_the_list_does_not() {
-        let list = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
-        let r = handle(&Req {
-            method: "POST",
-            body: list,
-            ..get("/mcp/v1")
-        })
-        .unwrap();
-        assert!(r.text().contains("respond_to_event"));
+    fn a_call_needs_the_token_and_another_servers_tool_is_not_its_own() {
         let call = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_calendars","arguments":{}}}"#;
         let r = handle(&Req {
             method: "POST",
@@ -209,6 +200,16 @@ mod tests {
         })
         .unwrap();
         assert_eq!(r.status, 401);
+        let other = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_files","arguments":{}}}"#;
+        assert!(
+            handle(&Req {
+                method: "POST",
+                body: other,
+                authorization: "Bearer stub-access",
+                ..get("/mcp/v1")
+            })
+            .is_none()
+        );
         assert!(handle(&get("/mcp/v1")).is_none());
     }
 

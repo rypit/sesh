@@ -140,6 +140,9 @@ pub const FAKED_SERVICES: &[&str] = &[
     // the authority a person's grant is made at are the stub's.
     "google-calendar",
     "google-oauth",
+    // specs/040: nor Google's Drive and Docs servers.
+    "google-drive",
+    "google-docs",
 ];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {
