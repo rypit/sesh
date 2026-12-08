@@ -86,9 +86,10 @@ documentation, read on 2026-12-08:
    scope its actions need, and each feature has its own grant: granting
    `google_calendar` gives nothing to `google_mail`.
 7. **Each person has their own OAuth client,** made in Google's
-   personal mode, which admits one account. The operator sets a
-   person's client id and secret with a command that reads the secret
-   from standard input; it lives in the secret store and in no file.
+   personal mode, which admits one account. The operator makes it and
+   gives the person its id and secret; the person types them into the
+   connect card's one-time form, as a site's login is typed
+   (constitution III). They live in the secret store and in no file.
 8. **sesh asks nothing for a read, and asks for every change.**
    `google_mail.send` asks every time and offers standing rules by recipient
    (the scope ADR 0043 d29 dropped). A change to a calendar asks, and
@@ -98,18 +99,18 @@ documentation, read on 2026-12-08:
 9. **Google's own confirmation is shown to the person by the gateway,
    and only the person answers it.** The gateway uses `/mcp/v1` and
    declares form elicitation. When a call comes back unfinished, the
-   core holds it as an ask: a card with Google's message as outside
-   text and the gateway's own two buttons, allow once and don't allow,
-   and the call is repeated with the person's answer. The gateway
-   never answers for the person, and the yes they gave to sesh's own
-   ask is not passed on as Google's. A read that Google wants confirmed
-   also offers the person Google's "always allow", so reading a
-   calendar doesn't ask each time; a change never does: what stands for
-   a change is the person's standing rule in sesh. The opaque state is
-   kept by the core and shown to no one. A person may so be asked
-   twice for one change, once by sesh and once by Google; sesh's ask
-   stays because Google asks nothing for a private change and
-   constitution V does.
+   kernel stores a confirmation and shows a card of the core's:
+   Google's message as outside text and the gateway's own buttons.
+   On the person's answer the same action runs again with the answer.
+   The gateway never answers for the person, and the yes they gave to
+   sesh's own ask is not passed on as Google's. For a change the
+   buttons are allow once and don't allow: what stands for a change is
+   the person's standing rule in sesh. For a read they are always
+   allow and don't allow, so reading a calendar doesn't ask each time.
+   The opaque state is kept by the core and shown to no one. A person
+   may so be asked twice for one change, once by sesh and once by
+   Google; sesh's ask stays because Google asks nothing for a private
+   change and constitution V does.
 10. **What Google returns is untrusted, stays local, and is not
    indexed.** Every result is `Outside`; each feature has its
    adversarial eval task. Mail, events and documents reach only the
@@ -170,6 +171,8 @@ documentation, read on 2026-12-08:
   OAuth seam; the contracts (`core.md`, `feature.md`) gain them.
 - The operator needs a Google Cloud project per person, in personal
   mode, with a web client whose redirect address is the install's.
+- The card model gains one button target, a window of the gateway's
+  own, because Google's consent page can't be framed.
 - The core gains an ask that comes from outside: Google's message is
   outside text on a card of the core's, with fixed buttons.
 - A person's mail, events and documents pass through the gateway's

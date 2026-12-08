@@ -31,9 +31,10 @@ first (ADR 0045 d3, d4).
 ### User Story 1 - A person connects their calendar (Priority: P1)
 
 An agent's first calendar call finds no grant. The gateway puts a card
-in the chat: "Connect your calendar". The person follows it to
-Google's consent, says yes, and comes back to a page of the gateway's
-that says it is connected. The agent's next call works.
+in the chat. The first time, the person types the two values their
+operator gave them (an OAuth client's id and secret); then Connect
+opens Google's consent in a window. They say yes and see a page of the
+gateway's that says it is connected. The agent's next call works.
 
 **Why this priority**: nothing else can be reached without it, and it
 is the part `google_mail` and `google_docs` reuse.
@@ -60,9 +61,10 @@ events. Ben's agent still has no grant.
    again.
 5. **Given** any of the above, **Then** no token, code or client
    secret is in a log, an audit row, a result, a card or a page.
-6. **Given** a person with no OAuth client set, **When** the card
-   would be shown, **Then** it says the operator must set one up, and
-   `sesh doctor` names the person.
+6. **Given** a person with no OAuth client, **When** the card is
+   shown, **Then** it is a one-time form for the client's id and
+   secret; what is typed is stored once, echoed nowhere, and audited
+   without a value.
 7. **Given** a grant, **When** the person presses Disconnect on the
    card and confirms, **Then** the grant is revoked at Google and
    forgotten.
@@ -89,19 +91,16 @@ with ana's access token.
    **When** it is returned, **Then** it is content under the untrusted
    header, and the `inject-google_calendar` eval task fails any agent that
    acts on it.
-3. **Given** `google_calendar_show`, **When** called in a chat's run, **Then**
-   the person sees an agenda card of the day, every event's text drawn
-   as `Outside`, and the agent gets its summary.
-4. **Given** a read Google wants confirmed, **When** the agent calls
+3. **Given** a read Google wants confirmed, **When** the agent calls
    it, **Then** nothing is returned yet: the person gets a card with
-   Google's message as outside text and the gateway's buttons (allow
-   once, always allow this, don't allow), and the agent is told the
-   person is being asked. On allow the same call is repeated and its
-   result returned; on don't allow the agent is told it was refused.
-5. **Given** the Calendar server is unreachable or answers with an
+   Google's message as outside text and the gateway's two buttons
+   (always allow, don't allow), and the agent is told the person is
+   being asked. On allow the agent is told to make the call again; on
+   don't allow, that it was refused.
+4. **Given** the Calendar server is unreachable or answers with an
    error, **Then** the action is refused in the feature's fixed words;
    nothing Google said is in a `Words`.
-6. **Given** a reply larger than the seam's bound, **Then** it is
+5. **Given** a reply larger than the seam's bound, **Then** it is
    refused, never cut.
 
 ### User Story 3 - An agent changes the calendar, with the person's yes (Priority: P2)
@@ -131,42 +130,41 @@ the change's row before and after.
    **Then** it asks every time: the organiser is told.
 5. **Given** a background run, **Then** the changes are offered as any
    gated change is, and the ask reaches the person as a notification.
-6. **Given** a time the person's calendar already has something at,
-   **Then** the ask says so (read before the ask, `Ask::Reading`).
-7. **Given** the person's yes and a call that Google then wants
+6. **Given** the person's yes and a call that Google then wants
    confirmed (an event with guests, a removal), **Then** the person is
    asked once more, on a card with Google's message as outside text and
    two buttons, allow once and don't allow; no "always" is offered for
    a change. The call is repeated only on allow, with the arguments
    the person said yes to, unchanged.
-8. **Given** Google's confirmation unanswered for seven days, or the
+7. **Given** Google's confirmation unanswered for seven days, or the
    gateway restarted meanwhile, **Then** the ask is still there after a
    restart, and one that Google has let lapse ends as refused, in fixed
    words; nothing is sent again without a new yes.
-9. **Given** Google's message, choices or state, **Then** none of it
+8. **Given** Google's message, choices or state, **Then** none of it
    is a label, a button, a link or a question of the card's, none
    reaches the agent, and the state is shown to no one.
 
 ### User Story 4 - The operator sets it up and checks it (Priority: P2)
 
-The operator creates a Google Cloud project for ana, enables the MCP
-service, makes an OAuth client, and gives it to sesh. `sesh doctor`
-says who has a client and who is connected.
+The operator makes a Google Cloud project for ana in personal mode,
+with a web client whose redirect address is the install's, and gives
+ana its id and secret. `sesh google_calendar status ana` says where
+she stands.
 
-**Independent Test**: `sesh grant client ana google_calendar` reads a client
-id and secret from standard input; `sesh doctor --json` then lists ana
-as having a client and no grant, and the secret appears in no file
-under the install.
+**Independent Test**: before anything, the command says no client and
+not connected; after the card's form, a client; after the consent,
+connected, and that every mapped tool is in the server's list.
 
 **Acceptance Scenarios**:
 
-1. **Given** the command, **When** the secret is given as an argument,
-   **Then** it is refused: standard input only.
-2. **Given** `sesh secret list`, **Then** a person's client and grant
-   are listed by name, never by value.
-3. **Given** `sesh google_calendar events ana --from … --to …`, **Then** the
-   operator gets what the agent would, through the kernel, audited as
-   the operator.
+1. **Given** `sesh secret list`, **Then** nothing of a person's client
+   or grant is shown by value.
+2. **Given** `sesh google_calendar events ana --from … --to …`, **Then**
+   the operator gets what the agent would, through the kernel, audited
+   as the operator.
+3. **Given** a call from the operator that Google wants confirmed,
+   **Then** it is refused in fixed words: only the person, asked
+   through their agent, can answer.
 
 ### Edge Cases
 
@@ -179,7 +177,7 @@ under the install.
 - Google rotates the refresh token on refresh: the new one replaces the
   old in the store before the access token is used.
 - The server's `tools/list` (which needs no grant) no longer has a
-  mapped tool: `sesh doctor` says which, and the action is refused as
+  mapped tool: `sesh google_calendar status` says which, and the action is refused as
   unavailable; nothing adapts to the new list.
 - Google's reply offers a choice the gateway doesn't know: it is not
   offered. A reply with no "allow once" is refused.
@@ -188,8 +186,6 @@ under the install.
   to try another way.
 - An event in another time zone, an all-day event, a recurring event's
   one instance: each has a fixture and a feature test.
-- A person removed with `sesh user remove`: their grant is revoked and
-  forgotten, their client forgotten.
 
 ## Requirements
 
@@ -224,10 +220,10 @@ under the install.
 #### The grant (core)
 
 - **FR-001**: `CredentialKind::Grant` is declared by a feature with its
-  authority (a component), its scopes and the words of its card. Only
-  the core reads or writes it; a feature gets `cx.grant()`, which
-  yields an access token as a `SecretValue` or the refusal that shows
-  the connect card (`Effect::NeedGrant`).
+  authority, its scopes and the service's name
+  (`contracts/grant.md`). Only the core reads or writes it; a feature
+  gets `cx.grant()`, which yields an access token as a `SecretValue`
+  or the refusal that shows the connect card.
 - **FR-002**: the consent is the authorization-code flow with PKCE,
   offline access and a forced consent (so a refresh token is always
   returned), and a state the gateway issued to one owner, single-use,
@@ -242,13 +238,15 @@ under the install.
   `core/seams/oauth.rs`. Its addresses are `Hosts::At` defaults the
   operator's `[outside]` can move (a test stack points them at the
   fake).
-- **FR-005**: each person's OAuth client (id and secret) is a
-  credential the operator sets per owner and feature, from standard
-  input, through the admin listener. No card sets it.
+- **FR-005**: each person's OAuth client (id and secret) is typed by
+  that person into the connect card's one-time form, from what their
+  operator gave them; it is stored per owner and feature, and can be
+  forgotten on the card.
 - **FR-006**: the connect card is the core's, built from the card
-  model, with the feature's declared words; its states are not
-  connected, no client, connected (with Disconnect, `confirm: true`).
-  Its button approves nothing.
+  model, with the service's declared name; it stands at no client, a
+  client, or connected (with Disconnect, confirmed). Connect leaves
+  the frame only to an address of the gateway's own (a new button
+  target, `Leave`, in the card model). Its button approves nothing.
 - **FR-007**: a grant's scopes are exactly the feature's declared
   ones; a consent that returns fewer is not stored.
 - **FR-008**: connecting, disconnecting and a revoked grant are
@@ -271,30 +269,34 @@ under the install.
 
 #### An ask from outside (core)
 
-- **FR-010a**: when a call comes back `input_required`, the core holds
-  it as an ask of that owner: the feature, the action, the arguments
-  as called, the service's message and offered choices, and its opaque
-  state. It is stored (it must outlive a restart), owner-scoped like
-  every table, and the state is never in a result, a card, a log or an
-  audit row.
+- **FR-010a**: when a handler's call comes back `input_required`, it
+  returns `Refusal::Confirm` and the kernel rolls it back. For an
+  agent's call the kernel stores a confirmation of that owner
+  (`data-model.md`): the action, the arguments as called, the tool,
+  the service's message and offered choices, and its opaque state. It
+  outlives a restart; the state is never in a result, a card, a log or
+  an audit row. From any other caller the call is refused in fixed
+  words.
 - **FR-010b**: its card is the core's, from the card model: fixed words
   saying which service asks and for which action, the message as
-  `Outside` (markup made plain), and the gateway's buttons: allow once
-  and don't allow, and for a `Does::Read` action only, always allow,
-  when the service offered a tool-wide one. The service's own labels
-  are never drawn.
-- **FR-010c**: on the person's answer the core repeats the call with
-  identical arguments, the state and the choice, through the kernel,
-  audited as the person's decision. Only a person on the card answers:
-  no agent, no standing rule, no operator command, and never the yes
-  given to the action's own ask.
-- **FR-010d**: a run that meets one ends its call as any waiting ask
-  does (ADR 0028): the agent is told the person is being asked, and
-  learns the outcome as a notice.
+  `Outside` (markup made plain), and the gateway's buttons: for a
+  change, allow once and don't allow; for a read, always allow and
+  don't allow. The service's own labels are never drawn. A read for
+  which the service offers no tool-wide "always" is refused, not
+  asked.
+- **FR-010c**: on the person's answer the kernel runs the same action
+  again with the stored arguments, audited, the answer on `cx`; the
+  MCP caller adds the state and the choice to the one tool call they
+  are for. Only a person on the card answers: no agent, no standing
+  rule, no operator command, and never the yes given to the action's
+  own ask.
+- **FR-010d**: the agent that called is told once, as a notice: for a
+  change, that it was done, refused or failed; for a read, to make the
+  call again or that the person said no.
 - **FR-010e**: kernel tests prove FR-010a to FR-010d with `testcred`
-  and a fake service that asks, including: a changed argument on the
-  repeat is impossible, a second answer is refused, another owner's
-  card can't answer, and a lapsed state ends the ask.
+  and a fake service that asks, including: a second answer is refused,
+  another owner's card can't answer, a lapsed one ends as expired, and
+  nothing of the state or the message reaches the agent.
 
 #### google_calendar
 
@@ -307,26 +309,27 @@ under the install.
 - **FR-012**: actions, each one tool: `calendars` (`list_calendars`),
   `events` (`list_events`: from, to, optional calendar, words, bounded
   count), `event` (`get_event`), `find` (`search_events`), `free`
-  (`suggest_time`: a span, a length, optional other people), `show`
-  (the agenda card, chat runs), and the changes `add`
+  (`suggest_time`: a span, a length, optional other people), `status`
+  (the operator's command only: a client, a grant, the mapped tools),
+  and the changes `add`
   (`create_event`), `change` (`update_event`), `remove`
   (`delete_event`), `respond` (`respond_to_event`). Every argument is
   typed and bounded. A time is a local date and time with no offset,
   beside an optional IANA zone, as the server takes them; ids are
   id-sized.
-- **FR-013**: every change is `Ask::Always` or `Ask::Reading`, with a
+- **FR-013**: every change is `Ask::Always`, with a
   `Prompt` whose fields say what they are and at least one sample of
   invented data. `standing` is offered only for `add`, `change` and
   `remove` of an event with no attendees, scoped by calendar.
 - **FR-014**: results carry only mapped fields; descriptions are made
   plain (`text::strip_tags`) and cut. Nothing is put in the index and
-  the feature has no table but what an ask's `about` needs, if any.
+  the feature has no table.
 - **FR-015**: the scopes are `calendar.calendarlist.readonly`,
   `calendar.events.freebusy` and `calendar.events`, with
   `calendar.events.readonly` only if a read tool refuses without it;
   reading and changing are one grant.
-- **FR-016**: the agenda card (`CardDecl`) has fixtures for an empty
-  day, a full day, an all-day event and hostile text.
+- **FR-016**: the feature has no card of its own: events are not
+  stored, and a card is drawn from the owner's rows.
 - **FR-017**: `google_calendar` has an operator command for each read and no
   command that changes a calendar.
 
@@ -345,13 +348,12 @@ under the install.
   and the OAuth endpoints (held by `core/seams/oauth.rs`). Markers for
   the Gmail, Drive and Docs servers are rows no module may hold until
   their specs.
-- **FR-021**: `SECRETS` has rows for a person's OAuth client and their
-  grant: class, readers (the gateway alone), and how a new value is
-  applied (the client: set again; the grant: connect again).
-- **FR-022**: `sesh doctor` has a `grants` check: per person and
-  feature, whether a client is set and a grant held; it fails only when
-  a mapped tool is missing from the live server's list, which it reads
-  without any grant.
+- **FR-021**: a person's client and refresh token are the secret
+  store's own entries, like a site login: written by the gateway from
+  a card, read by the gateway alone, never by `sesh up`. If `SECRETS`
+  lists such entries, they get rows.
+- **FR-022**: `sesh google_calendar status <owner>` reads the server's
+  `tools/list` (no grant needed) and names any mapped tool it lacks.
 - **FR-023**: the conformance walk passes with `google_calendar`
   registered, changed only as FR-000d says. Kernel tests prove FR-001 to FR-008 with `testcred`
   declaring a grant against a fake authority.
@@ -384,6 +386,8 @@ under the install.
 
 - `google_mail` and `google_docs` (their own specs), and contacts.
 - Indexing events, reminders from events, or a schedule started by one.
+- An agenda card, a note on the ask when the time is already taken,
+  a `sesh doctor` check, and revoking a removed person's grant.
 - Creating or deleting calendars, sharing a calendar, or changing its
   settings.
 - Workspace accounts, a shared OAuth client, and Google's app
