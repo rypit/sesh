@@ -151,19 +151,26 @@ const COMPONENTS: &[Component] = &[
         gateway: &["core/seams/oauth.rs"],
         cli: &[],
     },
-    // ADR 0045 d14: Gmail, Drive and Docs come with their own specs.
-    // Until then their markers stay with no module allowed to hold them,
-    // so any reach fails.
+    // specs/040 (ADR 0045 d5): Google's hosted MCP servers for Drive and
+    // for Docs, held by the one feature that maps their tools.
     Component {
-        name: "Google's Gmail, Drive and Docs MCP servers (no spec yet)",
-        markers: &[
-            "gmailmcp.googleapis.com",
-            "drivemcp.googleapis.com",
-            "docsmcp.googleapis.com",
-            "googleapis.com/auth/gmail",
-            "googleapis.com/auth/drive",
-            "googleapis.com/auth/documents",
-        ],
+        name: "Google Drive's MCP server",
+        markers: &["drivemcp.googleapis.com", "googleapis.com/auth/drive"],
+        gateway: &["features/google_docs/client.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "Google Docs' MCP server",
+        markers: &["docsmcp.googleapis.com", "googleapis.com/auth/documents"],
+        gateway: &["features/google_docs/client.rs"],
+        cli: &[],
+    },
+    // ADR 0045 d14: Gmail comes with its own spec. Until then its
+    // markers stay with no module allowed to hold them, so any reach
+    // fails.
+    Component {
+        name: "Google's Gmail MCP server (no spec yet)",
+        markers: &["gmailmcp.googleapis.com", "googleapis.com/auth/gmail"],
         gateway: &[],
         cli: &[],
     },
