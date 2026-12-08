@@ -33,7 +33,7 @@ gw/
     credentials.rs   cx.secrets: a feature's declared credentials
     grants.rs        a person's grant at an authority: consent, the refresh token, access tokens (specs/039)
     mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant
-    confirm.rs       an outside service's own confirmation: stored, answered by the person, the action run again
+    confirm.rs       an outside service's own confirmation: stored, answered by the person; a change run again, a read's answer kept for the agent's next same call
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)
     egress.rs        the egress port: the one way out of a session's container, under the same rule
     sessions.rs      sessions: cx.session(), who controls each, the live view (its card, window and socket)
@@ -868,7 +868,12 @@ pub struct CardDecl {
   `/grant/back`; disconnecting) and `/c/core/confirm/<grant>` (an
   outside service's own question about one tool call: its message as
   `Outside`, the gateway's buttons, answered only by the person, after
-  which the kernel runs the same action again). An ask whose approved
+  which the kernel runs the same change again). For a read nothing
+  runs on the answer (specs/040): it goes, once, with the agent's next
+  call of the same action with the same arguments, and the card offers
+  "Always allow" when the service offers it for the tool and "Allow
+  once" otherwise; an answer by resource, owner or audience is never
+  drawn or sent. An ask whose approved
   call then needs either ends as `waiting` and its card gives way to
   that one (`Answered::Waits`).
 - The core's own cards, at `/c/core/ask/<grant>`, `/c/core/live/<grant>`

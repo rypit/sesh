@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Feature**: specs/039-google-calendar (then `google_mail` and `google_docs`, a spec each)
+- **Feature**: specs/039-google-calendar, specs/040-google-docs (then `google_mail`, a spec of its own)
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
@@ -134,9 +134,9 @@ documentation, read on 2026-12-08:
     whether one project's client may be used from an address on the
     household's tailnet, or what the quota is. A person records these
     with a test account.
-14. **Three specs, in this order:** the grant with `google_calendar`
-    (specs/039), `google_mail`, `google_docs`. Calendar proves the grant on the
-    smallest surface.
+14. **Three specs:** the grant with `google_calendar` (specs/039),
+    which proves it on the smallest surface; `google_docs` (specs/040,
+    built second: it sends nothing to anyone); `google_mail` last.
 
 ## Alternatives
 
