@@ -37,8 +37,12 @@ sesh is developed spec-first. Before changing anything:
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs`, and its OAuth endpoints only by
   `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
-  Drive and Docs by `google_docs`. Gmail's markers stay in the component
-  map with no module allowed to hold them until its feature exists.
+  Drive and Docs by `google_docs`, Gmail by `google_mail`.
+- `google_mail` sends as the person: a send is asked every time, or
+  covered by the person's standing rule for exactly its recipients
+  (`Kind::Address`, every address in to, cc and bcc; never a domain).
+  It makes no filter, forwards nothing as Gmail does, deletes nothing
+  for good and reads no attachment's bytes.
 - A person's grant (their OAuth client, refresh token, access token)
   is the core's: a feature gets `cx.mcp`, never a token, and none is
   logged, audited, drawn on a card or returned to an agent.
@@ -100,8 +104,8 @@ runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule`, `goal`, `google_calendar` and
-`google_docs`, and on a test stack only
+`files`, `browser`, `schedule`, `goal`, `google_calendar`,
+`google_docs` and `google_mail`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it

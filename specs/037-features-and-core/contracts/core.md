@@ -204,7 +204,8 @@ value, kind }`: what `Prompt::about` would read, rows exactly when the
 prompt has an `about`), `here` (made in a stored chat, so a `PostIn`
 choice offers "This chat"; only with such a choice) and `files`
 (`SampleFile { name, mime, size }`: what each `Shows::File` field its
-call fills would resolve to, one each). The gallery
+call fills would resolve to, one each, or one an element where the
+field holds a list of references: specs/041). The gallery
 (`cards::shots`) draws each as the ask's pending card,
 `<feature>/ask-<action>-<name>` (`cards::sample_ask`: the agent Robin,
 expiring an hour after the screenshots' "now"), and the ask's settled
@@ -271,9 +272,12 @@ arguments, never read by the gate alone (`browser.submit` names the
 site and the button; the handler runs only if the live page still shows
 them), so a call's identity is what was shown.
 `ScopeField { name, kind, source }` is the core's (`core/policy.rs`):
-a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
-`Exact`; a source is an argument, a URL argument's host, or a bare host
-argument. There is no address kind (d29).
+a kind is `Host` (exactly, or `*.host` for it and its subdomains),
+`Exact` or `Address` (one plain mail address, compared whole and never
+widened); a source is an argument, a URL argument's host, a bare host
+argument, or `Lists` (every element of several list arguments: a call
+is covered only when each is in the rule). The address kind returned
+with `google_mail` (ADR 0045 d15, amending d29).
 
 A change's `check` (`checked!(f)`, `f` taking the handler's arguments'
 type and returning `Result<(), Refusal>`) is run for an agent's call

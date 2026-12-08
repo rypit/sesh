@@ -46,8 +46,10 @@ permanent deletion (`https://mail.google.com/`) nor settings
 The query: each given field becomes one term, joined by spaces:
 the words (with `: ( ) { } " -` and control characters made spaces),
 `from:<address>`, `to:<address>`, `after:YYYY/MM/DD`,
-`before:YYYY/MM/DD`, `label:<id>`, `is:unread`, `has:attachment`,
-`in:inbox` or `in:sent`. `includeTrash` is never sent.
+`before:YYYY/MM/DD`, `is:unread`, `has:attachment`,
+`in:inbox` or `in:sent`. `includeTrash` is never sent. There is no
+label term: Gmail's `label:` takes a label's name, which is the
+person's own text, and `labels` gives ids.
 
 Never sent: `htmlBody`, `includeSignature`, `draftId`,
 `replyThreadId`, `inline`, `includeTrash`, any other view or format,

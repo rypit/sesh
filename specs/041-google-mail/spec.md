@@ -38,7 +38,7 @@ agent gets neither.
 **Acceptance Scenarios**:
 
 1. **Given** ana is connected, **When** her agent calls
-   `google_mail_find` with words, a sender, dates or a label, **Then**
+   `google_mail_find` with words, a sender or dates, **Then**
    it gets at most the asked number of threads: id, subject, who it is
    from, when, a cut snippet, how many messages, whether unread, and
    nothing else Google sent.
@@ -162,9 +162,11 @@ card that names the thread as Gmail does.
   references: the card draws each file (name, type, size), never a
   reference; one that names nothing is drawn as unknown. A sample
   names one file an element.
-- **FR-003**: nothing else of the core changes. The conformance walk
-  passes with `google_mail` registered, untouched but for FR-002's
-  count of a sample's files.
+- **FR-003**: nothing else of the core changes, but one bound: the
+  whole tool list an agent is given may be 40 KiB (it was 32 KiB;
+  with nine more tools it is 36 KiB; ADR 0044's consequences say so).
+  The conformance walk passes with `google_mail` registered, untouched
+  but for FR-002's count of a sample's files.
 
 #### google_mail
 
@@ -176,7 +178,7 @@ card that names the thread as Gmail does.
   argument the contract doesn't list.
 - **FR-005**: the reads, each an agent's tool in any run and an
   operator's command: `find` (`search_threads`: words, from, to,
-  after, before, a label, unread only, with an attachment, where
+  after, before, unread only, with an attachment, where
   (inbox, sent, anywhere but spam and trash), a bounded count, a page
   token), `thread` (`get_thread`, plain text), `labels`
   (`list_labels`). `status` is the operator's command only.
