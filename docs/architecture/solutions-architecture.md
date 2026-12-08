@@ -62,9 +62,9 @@ implementation choice conflicts with one, the rule wins.
    These exceptions are named:
    - search engines, behind SearXNG;
    - the content-free iOS wake-up through ntfy.sh;
-   - a person's own Google Calendar, reached only by the gateway
-     through Google's hosted MCP server, with that person's own grant
-     (ADR 0045).
+   - a person's own Google Calendar, Drive files and Google Docs,
+     reached only by the gateway through Google's hosted MCP servers,
+     with that person's own grants (ADR 0045).
 7. **Adopt before build.** Use existing open-source components. Build
    only the gateway and the features no project provides.
 8. **Swappable inference.** Clients call model aliases (`agent-main`), so
@@ -146,6 +146,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
 | Weather + places | Resources | Forecasts; places and addresses | Open-Meteo, Nominatim (OpenStreetMap) | Reached by the `weather` and `places` features | No keys; the household's home is a setting of each feature |
 | Google Calendar | Resources | A person's own calendar: events, free time, and changes on their yes | Google's hosted Calendar MCP server and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_calendar` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | A grant per person from their own OAuth client, typed and consented to on the core's connect card; the client and the refresh token in Infisical, read only by the gateway; Google's own confirmation shown on the core's card and answered only by the person |
+| Google Drive and Docs | Resources | A person's own files: found and read, and a Google Doc written or edited on their yes | Google's hosted Drive and Docs MCP servers and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_docs` feature (`client.rs`, the one module holding both hosts) and the core's one OAuth seam | A grant of its own per person (the calendar's gives it nothing): reading any file they can, editing a Google Doc, creating a file; nothing is stored or indexed; no sharing, moving or trashing; Google's own confirmation, for an edit or for a read of what others shared, shown on the core's card and answered only by the person |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
@@ -895,6 +896,7 @@ Everything else is configuration.
 | `schedule` (ADR 0029) | `propose`, `list`, `show`, `cancel`, `nothing` | `propose` (always; no standing rule) |
 | `goal` (ADR 0030) | `start`, `checkpoint`, `status` | never: a goal's own record |
 | `google_calendar` (ADR 0045) | `calendars`, `events`, `event`, `find`, `free`, `add`, `change`, `remove`, `respond` | every change (always; no standing rule), and Google's own confirmation where Google asks |
+| `google_docs` (ADR 0045) | `find`, `recent`, `read`, `create`, `append`, `replace` | every change (always; no standing rule), and Google's own confirmation where Google asks, for a read too |
 
 **Document ingestion**
 

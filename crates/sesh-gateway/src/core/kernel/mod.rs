@@ -1375,14 +1375,36 @@ impl Kernel {
             reason: "database unavailable".into(),
             refused: refused(503, DB_DOWN),
         };
+        let now = self.now();
+        let repeat = confirmed.is_some();
+        // A read the person allowed at the service: this call, if it is
+        // the same one, carries their answer, taken first and in its own
+        // transaction so that it goes with one call only and no row is
+        // held while the service is called. Asked again, it is a new
+        // question, not a repeat.
+        let confirmed = match (&confirmed, actor, &a.does) {
+            (None, Actor::Agent { agent, .. }, Does::Read)
+                if f.credentials
+                    .iter()
+                    .any(|c| matches!(c.kind, super::declare::CredentialKind::Grant(_))) =>
+            {
+                let (agent, made) = (agent.clone(), args.clone());
+                self.in_tx(owner, |rows| {
+                    Box::pin(
+                        async move { super::confirm::take(&rows, &agent, f, a, &made, now).await },
+                    )
+                })
+                .await
+                .map_err(|_| down())?
+            }
+            _ => confirmed,
+        };
         let mut conn = self.pool.conn().await.map_err(|_| down())?;
         let scope = Scope::owner(owner.as_str()).map_err(|_| down())?;
         let tx = conn.begin(scope).await.map_err(|_| down())?;
-        let now = self.now();
         let added = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // The call as made, should a service ask the person to confirm it.
         let made = args.clone();
-        let repeat = confirmed.is_some();
         let r = {
             let mut cx = Cx::new(self, f, owner, actor, tx.rows(), now, added.clone());
             if let Some(rec) = &rec {

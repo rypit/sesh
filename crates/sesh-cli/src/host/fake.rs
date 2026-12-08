@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::cell::RefCell;
 
 /// What a fake gateway image's `features` prints.
-pub const FAKE_FEATURES: &str = r#"{"features": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar"], "tests": ["testgate", "testcred"], "adversarial": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar"], "outside": ["google-calendar", "google-oauth", "kiwix", "miniflux", "nominatim", "open-meteo", "paperless", "searxng", "test-upstream"], "grants": ["google_calendar"]}"#;
+pub const FAKE_FEATURES: &str = r#"{"features": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar", "google_docs"], "tests": ["testgate", "testcred"], "adversarial": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar", "google_docs"], "outside": ["google-calendar", "google-docs", "google-drive", "google-oauth", "kiwix", "miniflux", "nominatim", "open-meteo", "paperless", "searxng", "test-upstream"], "grants": ["google_calendar", "google_docs"]}"#;
 
 /// What a fake gateway image's `schema` prints: the core's one step and
 /// one feature's two.

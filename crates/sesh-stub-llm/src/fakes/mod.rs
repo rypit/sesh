@@ -19,7 +19,8 @@
 //! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
 //! | `docs` | Paperless-ngx | `/api/…` |
 //! | `browser` | the sites the browser opens (and schedule's watch reads) | by host: `fake-news.test`, `fake-bank.test`, `fake-shop.test`; `GET /fake/browser/seen` |
-//! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1` |
+//! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1`, its own tools |
+//! | `google_docs` | Google's MCP servers for Drive and for Docs | `POST /mcp/v1`, their own tools |
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
 //! | `testcred` | the test credential's upstream | `GET /testcred` |
 //! | `webui` | Open WebUI's file and chat routes (the core's) | `/fake/webui/api/v1/…` |
@@ -27,6 +28,7 @@
 pub mod browser;
 pub mod docs;
 pub mod google_calendar;
+pub mod google_docs;
 pub mod news;
 pub mod oauth;
 pub mod pdf;
@@ -122,13 +124,38 @@ impl Fakes {
             .or_else(|| self.news.handle(r))
             .or_else(|| self.docs.handle(r))
             .or_else(|| testcred::handle(r))
+            .or_else(|| mcp_list(r))
             .or_else(|| google_calendar::handle(r))
+            .or_else(|| google_docs::handle(r))
             .or_else(|| oauth::handle(r))
             .or_else(|| web::handle(r))
             .or_else(|| places::handle(r))
             .or_else(|| wiki::handle(r))
             .or_else(|| weather::handle(r))
     }
+}
+
+/// The fake MCP servers are one address on the stub (a test stack puts
+/// every faked service there), so their lists of tools are one list: a
+/// feature looks in it only for the names it maps. Listed for anyone, as
+/// Google's are.
+fn mcp_list(r: &Req) -> Option<Reply> {
+    if r.method != "POST" || r.path() != "/mcp/v1" {
+        return None;
+    }
+    let b: serde_json::Value = serde_json::from_slice(r.body).ok()?;
+    if b["method"] != "tools/list" {
+        return None;
+    }
+    let tools: Vec<_> = google_calendar::TOOLS
+        .iter()
+        .chain(&google_docs::TOOLS)
+        .map(|t| serde_json::json!({"name": t}))
+        .collect();
+    Some(Reply::json(
+        200,
+        &serde_json::json!({"jsonrpc": "2.0", "id": b["id"], "result": {"tools": tools}}),
+    ))
 }
 
 /// A GET to `url` on the stub's own host, for the tests.

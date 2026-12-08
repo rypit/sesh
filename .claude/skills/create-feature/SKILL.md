@@ -123,7 +123,9 @@ One `Action` per read or change, whatever surface reaches it
 - A person's account at an outside service is a grant:
   `CredentialKind::Grant(&Grant { authority, scopes, service })`, one a
   feature, with the least scopes its actions need (`google_calendar`;
-  specs/039 contracts/grant.md). You never see a token: call the
+  specs/039 contracts/grant.md), even when the feature reaches two of
+  the service's servers (`google_docs`: Drive and Docs, each a declared
+  outside service, both held by its one `client.rs`). You never see a token: call the
   service's hosted MCP server with `cx.mcp(component, tool, arguments)`
   and pass `Refusal::NeedGrant` and `Refusal::Confirm` up untouched;
   the core shows the connect card or the service's own confirmation
