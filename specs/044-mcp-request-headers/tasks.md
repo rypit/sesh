@@ -23,4 +23,4 @@ description: "Task list for spec 044: an MCP request says its method and its too
 ## Phase 3: The documents and the checks
 
 - [x] T005 [P] `specs/039-google-calendar/contracts/google-calendar-tools.md` points at `contracts/mcp-request.md`; `docs/decisions/0045-google-returns-through-its-mcp-servers.md` d2 and `specs/037-features-and-core/contracts/core.md` say the headers where they say the version (FR-006).
-- [ ] T006 `make check`; `household_work_stack` and `eval_stack` locally; SC-002 replayed against Google's servers with no token; the stack groups in CI.
+- [x] T006 `make check`; `household_work_stack` and `eval_stack` locally; SC-002 replayed against Google's servers with no token; the stack groups in CI.
