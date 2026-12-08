@@ -160,15 +160,19 @@ both servers; `sesh card google_docs connect ana` prints her page.
 
 #### A confirmation about a read (core)
 
-- **FR-001**: specs/039 FR-010b refused a read for which the service
-  offers no tool-wide "always". Drive offers, for a read of a shared
-  file, "allow once" and choices by owner or by file, which sesh does
-  not pass on. The confirmation card for a read therefore offers
-  "Allow once" and "Don't allow", and "Always allow" only when the
-  service offers `ALLOW_TOOL_ALWAYS`. Choices by resource, owner or
-  audience are never offered and never sent. ADR 0045 d9 is amended
-  in the same change, and the card's fixtures gain the read asked
-  once.
+- **FR-001**: when Google asks about a read, Drive offers "allow
+  once" and choices by owner or by file, often with no tool-wide
+  "always". Since specs/039 the core ran a read again on the person's
+  answer, dropped what it read and told the agent to call again; an
+  answer good for one call was so spent on nobody, and the agent's
+  call was asked again. Now nothing is read on a read's answer: the
+  confirmation keeps its state, and the agent's next call of the same
+  action with the same arguments carries the answer, once (taken
+  before the call, whether or not it then succeeds). The card offers
+  "Always allow" when the service offers `ALLOW_TOOL_ALWAYS` and
+  "Allow once" otherwise. Choices by resource, owner or audience are
+  never drawn and never sent. An unused answer loses its state when
+  it lapses. ADR 0045 d9 says so in the same change.
 - **FR-002**: nothing else of the core changes. The conformance walk
   passes with `google_docs` registered, untouched.
 
@@ -243,8 +247,7 @@ both servers; `sesh card google_docs connect ana` prints her page.
   an edit that Google asks about answered on the confirmation card,
   the other person reaching nothing, and no grant value in the audit
   log or any log.
-- **FR-017**: the new asks' and the changed confirmation card's
-  pictures are drawn (`make screenshots`) and committed.
+- **FR-017**: the new asks' pictures are drawn (`make screenshots`) and committed.
 
 #### Documents
 

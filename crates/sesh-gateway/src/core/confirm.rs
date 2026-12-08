@@ -125,6 +125,46 @@ pub(in crate::core) async fn store(
     Ok(id)
 }
 
+/// The person's allowed answer to `agent`'s read `f.a` with exactly
+/// `args`, if one waits: taken, so that it goes with one call only,
+/// whether or not that call then succeeds.
+pub(in crate::core) async fn take(
+    rows: &Rows<'_>,
+    agent: &AgentId,
+    f: &Feature,
+    a: &Action,
+    args: &Value,
+    now: i64,
+) -> Result<Option<Confirmed>, data::Error> {
+    let Some(r) = rows
+        .query_opt(
+            "WITH picked AS ( \
+               SELECT id, state FROM confirmations WHERE agent = $1 AND feature = $2 \
+                 AND action = $3 AND args = $4::text::jsonb AND reads AND status = 'allowed' \
+                 AND outcome IS NULL AND state IS NOT NULL AND expires_at > $5 \
+               ORDER BY answered_at DESC LIMIT 1 FOR UPDATE) \
+             UPDATE confirmations c SET state = NULL, outcome = 'done' FROM picked \
+             WHERE c.id = picked.id RETURNING c.tool, c.always, picked.state",
+            &[&agent.0, &f.id, &a.id, &args.to_string(), &now],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(state) = col::<Option<String>>(&r, "state")? else {
+        return Ok(None);
+    };
+    Ok(Some(Confirmed {
+        tool: col(&r, "tool")?,
+        state,
+        choice: if col(&r, "always")? {
+            Choice::AllowTool
+        } else {
+            Choice::AllowOnce
+        },
+    }))
+}
+
 pub(in crate::core) async fn get(
     rows: &Rows<'_>,
     id: &str,
@@ -163,6 +203,13 @@ pub(in crate::core) async fn sweep(rows: &Rows<'_>, now: i64) -> Result<(), data
     rows.execute(
         "UPDATE confirmations SET status = 'expired', state = NULL \
          WHERE status = 'pending' AND expires_at <= $1",
+        &[&now],
+    )
+    .await?;
+    // An allowed read nobody made again.
+    rows.execute(
+        "UPDATE confirmations SET state = NULL \
+         WHERE state IS NOT NULL AND expires_at <= $1",
         &[&now],
     )
     .await?;
@@ -232,9 +279,17 @@ impl Kernel {
         let moved = tx
             .rows()
             .execute(
-                "UPDATE confirmations SET status = $2, state = NULL, answered_at = $3 \
+                "UPDATE confirmations SET status = $2, answered_at = $3, \
+                   state = CASE WHEN $4 THEN state ELSE NULL END \
                  WHERE id = $1 AND status = 'pending'",
-                &[&c.id, &if allow { "allowed" } else { "denied" }, &now],
+                &[
+                    &c.id,
+                    &if allow { "allowed" } else { "denied" },
+                    &now,
+                    // A read's allowed answer waits, with its state, for
+                    // the agent's next same call ([`take`]).
+                    &(allow && c.reads),
+                ],
             )
             .await
             .map_err(down)?;
@@ -272,6 +327,15 @@ impl Kernel {
         let Some(state) = c.state.clone() else {
             return Err(refused(410, "This has expired."));
         };
+        if c.reads {
+            // Nothing is read for the answer itself: what was read would
+            // reach nobody. The agent's next same call carries it.
+            self.sessions.say(
+                &c.agent,
+                named("Your owner allowed {}.{} at the service. Make the call again."),
+            );
+            return Ok("Allowed.");
+        }
         let confirmed = Confirmed {
             tool: c.tool.clone(),
             state,

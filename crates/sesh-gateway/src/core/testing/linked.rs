@@ -156,6 +156,8 @@ pub(crate) enum Asks {
     Nothing,
     Pokes,
     Peeks,
+    /// Peeks, with no "always allow this tool" on offer.
+    PeeksOnce,
     /// Pokes, and again whatever the answer.
     PokesForever,
 }
@@ -232,14 +234,16 @@ fn service(asks: &Mutex<Asks>, a: &Asked) -> (u16, Vec<u8>) {
     let asked = match mode {
         Asks::Nothing => false,
         Asks::Pokes | Asks::PokesForever => tool == "poke_tool",
-        Asks::Peeks => tool == "peek_tool",
+        Asks::Peeks | Asks::PeeksOnce => tool == "peek_tool",
     };
     let answered = mode != Asks::PokesForever
         && p["requestState"] == format!("state-of-{tool}")
         && p["inputResponses"]["approval_choice"]["action"] == "accept";
     if asked && !answered {
         let mut choices = vec!["ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS"];
-        if tool == "peek_tool" {
+        if mode == Asks::PeeksOnce {
+            choices.push("ALLOW_OWNER_ALWAYS");
+        } else if tool == "peek_tool" {
             choices.push("ALLOW_TOOL_ALWAYS");
         }
         choices.push("DENY_ONCE");

@@ -108,7 +108,11 @@ documentation, read on 2026-12-08:
    sesh's own ask is not passed on as Google's. For a change the
    buttons are allow once and don't allow: what stands for a change is
    the person's standing rule in sesh, where a feature offers one. For a read they are always
-   allow and don't allow, so reading a calendar doesn't ask each time.
+   allow and don't allow where the service offers it for the whole
+   tool, so reading a calendar doesn't ask each time, and allow once
+   and don't allow otherwise (Drive, for a file others shared). Nothing
+   is read on a read's answer: the agent's next same call carries it,
+   once (specs/040).
    The opaque state is kept by the core and shown to no one. A person
    may so be asked twice for one change, once by sesh and once by
    Google; sesh's ask stays because Google asks nothing for a private

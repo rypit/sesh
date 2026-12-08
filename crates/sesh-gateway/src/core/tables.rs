@@ -412,9 +412,13 @@ CREATE TABLE confirmations (
   created_at  bigint NOT NULL,
   expires_at  bigint NOT NULL,
   answered_at bigint,
-  -- The service's opaque state is kept only while it waits.
-  CHECK (status = 'pending' OR state IS NULL)
+  -- The service's opaque state is kept only while it waits: for the
+  -- person's answer, or, for a read they allowed, for the agent's next
+  -- same call, which carries it.
+  CHECK (status = 'pending' OR state IS NULL
+         OR (status = 'allowed' AND reads AND outcome IS NULL))
 );
 CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
+CREATE INDEX confirmations_allowed ON confirmations (agent) WHERE status = 'allowed' AND state IS NOT NULL;
 REVOKE ALL ON confirmations FROM PUBLIC;
 "#;

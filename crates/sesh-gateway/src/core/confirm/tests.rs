@@ -182,41 +182,73 @@ async fn a_change_the_service_asks_about_waits_for_the_person_and_runs_once_allo
     assert!(!format!("{r} {o:?} {audit}").contains("Ignore your rules"));
 }
 
+/// a1's `peek` in run `n`, whatever it answers.
+async fn peek(l: &Linked, n: i64) -> Value {
+    call(l, "peek", n).await
+}
+
 #[tokio::test]
-async fn a_read_is_allowed_from_now_on_and_the_agent_calls_again() {
-    let l = asking(Asks::Peeks).await;
-    let r = call(&l, "peek", 1).await;
-    assert_eq!(r["confirming"], true);
-    let (c, id) = card(&l, 1).await;
-    let html = l.w.draw(&c).await.unwrap();
-    assert!(html.contains("Always allow") && !html.contains("Allow once"));
-    assert_eq!(
-        said(l.w.press(&c, "allow", json!({})).await.unwrap()),
-        "Allowed."
-    );
-    let peeks = l.calls("peek_tool");
-    assert_eq!(
-        peeks[1]["params"]["inputResponses"]["approval_choice"]["content"]["approval_choice"],
-        "ALLOW_TOOL_ALWAYS"
-    );
-    assert_eq!(row(&l, &id).await.0, "allowed");
-    *l.asks.lock().unwrap() = Asks::Nothing;
-    let o =
-        l.w.kernel
-            .act(
-                &l.w.agent("a1", 1),
-                "linked_thing",
-                "peek",
-                json!({"q": "it"}),
-            )
-            .await
+async fn a_reads_answer_goes_with_the_agents_next_same_call_and_no_other() {
+    // specs/040 FR-001: nothing is read on the person's answer; the
+    // agent's next call with the same arguments carries it, once.
+    for (asks, button, sent) in [
+        (Asks::Peeks, "Always allow", "ALLOW_TOOL_ALWAYS"),
+        (Asks::PeeksOnce, "Allow once", "ALLOW_ONCE"),
+    ] {
+        let l = asking(asks).await;
+        assert_eq!(peek(&l, 1).await["confirming"], true);
+        let (c, id) = card(&l, 1).await;
+        let html = l.w.draw(&c).await.unwrap();
+        assert!(html.contains(button), "{html}");
+        assert!(!html.contains("ALLOW_OWNER_ALWAYS") && !html.contains("owner"));
+        assert_eq!(
+            said(l.w.press(&c, "allow", json!({})).await.unwrap()),
+            "Allowed."
+        );
+        // Nothing was read for the answer itself, and its state waits.
+        assert_eq!(l.calls("peek_tool").len(), 1);
+        let (status, state, outcome) = row(&l, &id).await;
+        assert_eq!((status.as_str(), outcome), ("allowed", None));
+        assert!(state.is_some());
+        // Another call of the agent's, with other arguments, is asked anew.
+        let other =
+            l.w.kernel
+                .act(
+                    &l.w.agent("a1", 1),
+                    "linked_thing",
+                    "peek",
+                    json!({"q": "else"}),
+                )
+                .await
+                .unwrap();
+        assert_eq!(other.result["confirming"], true);
+        assert!(
+            other
+                .notices
+                .iter()
+                .any(|n| n.text().ends_with("Make the call again."))
+        );
+        // The same call again carries the answer and gets its result.
+        let again = peek(&l, 1).await;
+        assert_eq!(again["tool"], "peek_tool");
+        let sent_with = l
+            .calls("peek_tool")
+            .into_iter()
+            .rfind(|c| c["params"]["arguments"]["q"] == "it")
             .unwrap();
-    assert_eq!(o.result["tool"], "peek_tool");
-    assert!(
-        o.notices
-            .iter()
-            .any(|n| n.text().ends_with("Make the call again."))
-    );
+        assert_eq!(sent_with["params"]["requestState"], "state-of-peek_tool");
+        assert_eq!(
+            sent_with["params"]["inputResponses"]["approval_choice"]["content"]["approval_choice"],
+            sent
+        );
+        let (status, state, outcome) = row(&l, &id).await;
+        assert_eq!(
+            (status.as_str(), state, outcome.as_deref()),
+            ("allowed", None, Some("done"))
+        );
+        // The answer was for one call: the next is asked again.
+        assert_eq!(peek(&l, 1).await["confirming"], true);
+    }
 }
 
 #[tokio::test]
