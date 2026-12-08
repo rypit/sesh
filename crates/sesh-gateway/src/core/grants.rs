@@ -5,9 +5,11 @@
 //! - A feature declares one (`CredentialKind::Grant`). The person gives
 //!   the client their operator made for them, and their consent, on the
 //!   core's connect card (`core/cards/connect.rs`).
-//! - The secret store keeps two values for a person and a feature: the
-//!   client (its id and secret) and the refresh token, each under a
-//!   digest of whose. Only the gateway reads them. An access token is
+//! - The secret store keeps the person's client (its id and secret)
+//!   once for an authority, and a refresh token for each feature they
+//!   connected, each under a digest of whose (specs/042). The client
+//!   says who sesh is to the authority; what a feature may reach is its
+//!   own grant. Only the gateway reads them. An access token is
 //!   kept in memory until a minute before it lapses.
 //! - The consent is an authorization code with PKCE. Its state and the
 //!   one-use address of its window live in memory for [`CONSENT_SECS`]:
@@ -42,6 +44,7 @@ const GO_SECS: i64 = 120;
 pub const GO: &str = "/grant/go/";
 pub const BACK: &str = "/grant/back";
 
+const AUDIT_DOWN: Words = Words::new("The audit log is unavailable; nothing more was done.");
 const UNREACHED: &str = "{} could not be reached for your sign-in; nothing was done.";
 const CLIENT_REFUSED: &str =
     "{} refused the client sesh holds for this person; their operator checks its id and secret.";
@@ -92,9 +95,9 @@ fn down() -> Refusal {
 }
 
 impl Kernel {
-    fn grant_keys(f: &Feature, c: &Credential, owner: &Owner) -> (String, String) {
+    fn grant_keys(f: &Feature, c: &Credential, g: &Grant, owner: &Owner) -> (String, String) {
         (
-            client_key(f.id, c, owner.as_str()),
+            client_key(g.authority, owner.as_str()),
             store_key(f.id, c, owner.as_str(), None),
         )
     }
@@ -116,8 +119,8 @@ impl Kernel {
         f: &'static Feature,
         owner: &Owner,
     ) -> Result<Status, Refusal> {
-        let (c, _) = f.grant().ok_or(Refusal::NeedGrant)?;
-        let (client, refresh) = Self::grant_keys(f, c, owner);
+        let (c, g) = f.grant().ok_or(Refusal::NeedGrant)?;
+        let (client, refresh) = Self::grant_keys(f, c, g, owner);
         let get = |k: String| async move { self.seams.secrets.get(&k).await.map_err(|_| down()) };
         Ok(Status {
             client: get(client).await?.is_some(),
@@ -153,7 +156,7 @@ impl Kernel {
         if let Some(t) = fresh(self) {
             return Ok(t);
         }
-        let (client_at, refresh_at) = Self::grant_keys(f, c, owner);
+        let (client_at, refresh_at) = Self::grant_keys(f, c, g, owner);
         let Some(refresh) = self
             .seams
             .secrets
@@ -218,8 +221,8 @@ impl Kernel {
         id: &str,
         secret: &str,
     ) -> Result<(), Refusal> {
-        let (c, _) = f.grant().ok_or(Refusal::NotFound)?;
-        let (client_at, _) = Self::grant_keys(f, c, owner);
+        let (c, g) = f.grant().ok_or(Refusal::NotFound)?;
+        let (client_at, _) = Self::grant_keys(f, c, g, owner);
         let v = SecretValue::new(json!({"id": id, "secret": secret}).to_string());
         self.seams
             .secrets
@@ -278,7 +281,7 @@ impl Kernel {
         };
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let (c, g) = f.grant()?;
-        let (client_at, _) = Self::grant_keys(f, c, &owner);
+        let (client_at, _) = Self::grant_keys(f, c, g, &owner);
         let client = self.grant_client(&client_at).await.ok()??;
         oauth::consent_address(
             g.authority,
@@ -374,7 +377,7 @@ impl Kernel {
                 "Nothing was connected: the sign-in was not finished.",
             ));
         };
-        let (client_at, refresh_at) = Self::grant_keys(f, c, &consent.owner);
+        let (client_at, refresh_at) = Self::grant_keys(f, c, g, &consent.owner);
         let client = match self.grant_client(&client_at).await {
             Ok(Some(c)) => c,
             Ok(None) => {
@@ -434,25 +437,66 @@ impl Kernel {
 
     /// Forgets `owner`'s grant for `f`, revoked at the authority first if
     /// it answers (a grant it can't reach is forgotten here all the
-    /// same); with `client`, the person's client too.
+    /// same). The person's client stays.
     pub(in crate::core) async fn grant_forget(
         &self,
         f: &'static Feature,
         owner: &Owner,
-        client: bool,
     ) -> Result<(), Refusal> {
         let (c, g) = f.grant().ok_or(Refusal::NotFound)?;
-        let (client_at, refresh_at) = Self::grant_keys(f, c, owner);
+        let (_, refresh_at) = Self::grant_keys(f, c, g, owner);
         let secrets = &self.seams.secrets;
         if let Some(t) = secrets.get(&refresh_at).await.map_err(|_| down())? {
             let _ = oauth::revoke(g.authority, &self.settings.outside, &t).await;
             secrets.delete(&refresh_at).await.map_err(|_| down())?;
         }
         self.grant_stale(f, owner);
-        if client {
-            secrets.delete(&client_at).await.map_err(|_| down())?;
-        }
         Ok(())
+    }
+
+    /// Forgets `owner`'s client at `f`'s authority, and first every
+    /// grant made with it: each feature of the registry at that
+    /// authority, audited before it is done by owner and feature (`f`'s
+    /// own is the caller's to audit). The client is deleted last, so a
+    /// failure part-way leaves it and the card that forgets it.
+    pub(in crate::core) async fn grant_forget_client(
+        &self,
+        f: &'static Feature,
+        owner: &Owner,
+    ) -> Result<(), Refusal> {
+        let (c, g) = f.grant().ok_or(Refusal::NotFound)?;
+        let (client_at, _) = Self::grant_keys(f, c, g, owner);
+        let fellows = self.registry.iter().copied().filter(|o| {
+            o.id != f.id
+                && o.grant()
+                    .is_some_and(|(_, og)| og.authority.component == g.authority.component)
+        });
+        for other in fellows {
+            let mut e = Entry::new(Who::Person, Logged::Attempted);
+            e.owner = Some(owner.0.clone());
+            e.feature = Some(other.id.into());
+            e.action = Some("connect".into());
+            e.reason = Some("grant: forget, with the client".into());
+            self.audit
+                .write(&e)
+                .await
+                .map_err(|_| Refusal::Unavailable(AUDIT_DOWN))?;
+            let done = self.grant_forget(other, owner).await;
+            e.outcome = if done.is_ok() {
+                Logged::Allowed
+            } else {
+                Logged::Failed
+            };
+            e.reason = Some("grant: forget, with the client: done".into());
+            let _ = self.audit.write(&e).await;
+            done?;
+        }
+        self.grant_forget(f, owner).await?;
+        self.seams
+            .secrets
+            .delete(&client_at)
+            .await
+            .map_err(|_| down())
     }
 }
 

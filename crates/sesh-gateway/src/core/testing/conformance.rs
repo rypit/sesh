@@ -654,9 +654,9 @@ fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
                         json!({"username": mark, "password": mark}).to_string()
                     }
                     // A grant: the person's client beside its refresh token.
-                    CredentialKind::Grant(_) => {
+                    CredentialKind::Grant(g) => {
                         w.store.set(
-                            &crate::core::credentials::client_key(f.id, c, owner),
+                            &crate::core::credentials::client_key(g.authority, owner),
                             &json!({"id": mark, "secret": mark}).to_string(),
                         );
                         mark.clone()

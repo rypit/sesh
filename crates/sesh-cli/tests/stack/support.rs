@@ -971,18 +971,23 @@ impl Card {
 /// back opened with the state and the fake authority's code. The
 /// authority's page itself is skipped: it is inside the stack's network,
 /// and all it does is send the browser back.
-pub(crate) fn consent(link: &str, client: (&str, &str)) {
+///
+/// With no `client` the person typed theirs before, on another
+/// feature's card (specs/042): typing one now is refused, and Connect
+/// alone is pressed.
+pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
     let (page, secret) = link.split_once('#').expect("the page's secret");
     let origin = &page[..page.find("/p/").expect("a person's page")];
     let card = Card {
         page: page.to_string(),
         secret: secret.to_string(),
     };
-    let (st, v) = card.act(
-        "save",
-        json!({"client_id": client.0, "client_secret": client.1}),
-    );
-    assert_eq!(st, 200, "saving the client: {v}");
+    let (id, value) = client.unwrap_or(("another-client", "another-client-value"));
+    let (st, v) = card.act("save", json!({"client_id": id, "client_secret": value}));
+    match client {
+        Some(_) => assert_eq!(st, 200, "saving the client: {v}"),
+        None => assert_eq!(st, 409, "a client was asked for twice: {v}"),
+    }
     let (st, v) = card.act("connect", json!({}));
     assert_eq!(st, 200, "pressing Connect: {v}");
     let go = v["leave"]["address"]

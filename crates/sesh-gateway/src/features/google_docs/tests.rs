@@ -164,7 +164,7 @@ struct Gd {
 fn keys(owner: &str) -> (String, String) {
     let c = &GOOGLE_DOCS.credentials[0];
     (
-        client_key("google_docs", c, owner),
+        client_key(&crate::core::seams::oauth::GOOGLE, owner),
         store_key("google_docs", c, owner, None),
     )
 }
