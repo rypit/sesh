@@ -5,10 +5,10 @@ use crate::core::credentials::client_key;
 use crate::core::cx::Owner;
 use crate::core::effects::DeliveryKind;
 use crate::core::grants::Back;
+use crate::core::kernel::Refused;
 use crate::core::testing::linked::{
     APART, APART_AUTHORITY, AUTHORITY, LINKED, Linked, OTHER, linked, linked_many,
 };
-use crate::core::kernel::Refused;
 use crate::core::testing::world::{ADMIN, Pressed, TestCard};
 use serde_json::json;
 
@@ -574,7 +574,12 @@ async fn forgetting_the_client_disconnects_everything_connected_with_it() {
 
 async fn fetch(l: &Linked, agent: &str, q: &str) -> Result<serde_json::Value, Refused> {
     l.w.kernel
-        .act(&l.w.agent(agent, 1), "linked_thing", "fetch", json!({"q": q}))
+        .act(
+            &l.w.agent(agent, 1),
+            "linked_thing",
+            "fetch",
+            json!({"q": q}),
+        )
         .await
         .map(|o| o.result)
 }

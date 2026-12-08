@@ -173,6 +173,15 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/google_mail/client.rs"],
         cli: &[],
     },
+    // specs/043 (ADR 0046 d2, d4): Google's People API, the one REST API
+    // of Google's the gateway reaches, held by the one feature that
+    // calls it.
+    Component {
+        name: "Google's People API",
+        markers: &["people.googleapis.com", "googleapis.com/auth/contacts"],
+        gateway: &["features/google_contacts/client.rs"],
+        cli: &[],
+    },
     // specs/026 (ADR 0033): the gateway reaches the alias router for
     // models only through its model channel.
     Component {

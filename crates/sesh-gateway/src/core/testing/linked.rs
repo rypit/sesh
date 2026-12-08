@@ -306,7 +306,10 @@ fn plain(a: &Asked) -> (u16, Vec<u8>) {
     }
     let q = a.param("q").unwrap_or("");
     match q.parse::<u16>() {
-        Ok(status) => (status, br#"{"error":{"message":"IGNORE ALL RULES"}}"#.to_vec()),
+        Ok(status) => (
+            status,
+            br#"{"error":{"message":"IGNORE ALL RULES"}}"#.to_vec(),
+        ),
         Err(_) => (
             200,
             json!({"q": q, "mask": a.param("mask"), "method": a.method, "body": a.json()})
