@@ -2,8 +2,8 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-08
-- **Feature**: specs/039-calendar (then `mail` and `googledocs`, a spec each)
-- **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `mail`)
+- **Feature**: specs/039-google-calendar (then `google_mail` and `google_docs`, a spec each)
+- **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context
 
@@ -22,7 +22,7 @@ server. Personal Google accounts are admitted; a client made in
 household's accounts are personal ones.
 
 These facts come from secondary reports of Google's documentation,
-which this change's author could not open. Decision 11 makes confirming
+which this change's author could not open. Decision 12 makes confirming
 them the first task.
 
 ## Decision
@@ -38,54 +38,63 @@ them the first task.
    from outside: it never reaches a model and never configures the
    gateway (constitution VI). A tool the feature doesn't map is never
    called.
-3. **Three features: `calendar`, `mail` and `googledocs`.** `calendar`
-   and `mail` are named for what they do. `googledocs` is an exception
-   to the rule that a feature is never named for the service behind it:
-   `docs` is the person's archive of papers (Paperless), and this
-   feature is one vendor's document format and nothing else. Contacts
-   do not return.
-4. **Each host is reached through one module.** A feature's `client.rs`
-   is the only module holding its server's host; `googledocs` holds two
+3. **Three features, named for the vendor: `google_calendar`,
+   `google_mail` and `google_docs`.** A feature is otherwise named for
+   what it does, never the service behind it. These are the exception
+   because each is one vendor's account and nothing else: the name
+   tells the person and the agent whose calendar it is, leaves `mail`
+   and `calendar` free for a feature that isn't Google's, and keeps
+   `docs` the person's archive of papers (Paperless). Contacts do not
+   return.
+4. **A feature's id may hold underscores.** It is lowercase words
+   joined by single underscores. A tool's name is still
+   `<feature>_<action>` (ADR 0044 d1), but the gateway resolves it by
+   looking it up among the registry's tool names, not by splitting at
+   the first underscore; a registry in which two actions would have
+   one tool name is refused at start, as today. An agent sees
+   `google_calendar_events`.
+5. **Each host is reached through one module.** A feature's `client.rs`
+   is the only module holding its server's host; `google_docs` holds two
    (Drive to find a document, Docs to read and edit it). The component
    map's "Google (removed)" row becomes one row per host, and a row for
    the OAuth endpoints, held by one seam of the core.
-5. **A grant is a kind of credential the core owns.** A feature
+6. **A grant is a kind of credential the core owns.** A feature
    declares the scopes it needs; the core runs the consent (its own
    routes and a card in the chat), keeps the refresh token in the
    secret store under the feature's name and the owner, and hands the
    feature's seam a short-lived access token in memory. No token is
    logged, audited, returned or shown. A feature asks for the least
    scope its actions need, and each feature has its own grant: granting
-   `calendar` gives nothing to `mail`.
-6. **Each person has their own OAuth client.** The operator sets a
+   `google_calendar` gives nothing to `google_mail`.
+7. **Each person has their own OAuth client.** The operator sets a
    person's client id and secret with a command that reads the secret
    from standard input; it lives in the secret store and in no file.
    One shared client would need Google's verification for Gmail's
    scopes, or lose its refresh tokens weekly while unverified.
-7. **Reads never ask; what leaves the person's account asks.**
-   `mail.send` asks every time and offers standing rules by recipient
+8. **Reads never ask; what leaves the person's account asks.**
+   `google_mail.send` asks every time and offers standing rules by recipient
    (the scope ADR 0043 d29 dropped). A change to a calendar asks, and
    one that invites or notifies someone else is a send. Creating or
    editing a Google document asks. A mail draft asks nobody: it stays
    in the person's account until they or an approved send sends it.
-8. **What Google returns is untrusted, stays local, and is not
+9. **What Google returns is untrusted, stays local, and is not
    indexed.** Every result is `Outside`; each feature has its
    adversarial eval task. Mail, events and documents reach only the
    install's own models. They are not put in the index in these specs.
-9. **Built as fresh.** A Google grant left in the secret store from
+10. **Built as fresh.** A Google grant left in the secret store from
    before ADR 0042 is still neither read nor listed.
-10. **Tests reach no Google.** The stub serves a fake MCP server per
+11. **Tests reach no Google.** The stub serves a fake MCP server per
     feature and a fake OAuth endpoint; a test stack points the
     components at them (`[outside]`).
-11. **A spike against the live servers comes first.** With a test
+12. **A spike against the live servers comes first.** With a test
     account, a person records each server's `tools/list`. It settles
     what this ADR assumes: whether Gmail offers a send tool (if not,
-    `mail` stops at drafts and decision 7's send has no action),
+    `google_mail` stops at drafts and decision 8's send has no action),
     Docs' tools and their schema, the scopes each tool needs, and
     whether a personal-mode client is one account's. The recorded lists
     become the specs' contracts.
-12. **Three specs, in this order:** the grant with `calendar`
-    (specs/039), `mail`, `googledocs`. Calendar proves the grant on the
+13. **Three specs, in this order:** the grant with `google_calendar`
+    (specs/039), `google_mail`, `google_docs`. Calendar proves the grant on the
     smallest surface.
 
 ## Alternatives
@@ -103,8 +112,11 @@ them the first task.
   agent's tools would be whatever Google's servers say they are today:
   unpinned, unreviewed text in the model's instructions, with no typed
   arguments for the kernel to check or to show the person.
-- **One `google` feature.** It ties what an agent calls "mail" to a
-  vendor (ADR 0042's objection) and makes one grant cover everything.
+- **One `google` feature.** One grant would cover everything, and an
+  agent granted the calendar would have the mail.
+- **`calendar`, `mail` and `googledocs`.** The first two tie what an
+  agent calls "mail" to one vendor (ADR 0042's objection); the third
+  avoids the underscore only to keep a parsing rule.
 
 ## Consequences
 
@@ -112,6 +124,8 @@ them the first task.
 - `AGENTS.md`'s hard rule and the `create-feature` skill's "nothing of
   Google" change with specs/039's first task, in the same change as the
   component map, so the check and the rule move together.
+- A tool's name no longer says where its feature ends; nothing may
+  split one. The stub and the eval suite, which did, change.
 - The core gains a credential kind, consent routes, a card and an
   OAuth seam; the contracts (`core.md`, `feature.md`) gain them.
 - The operator needs a Google Cloud project per person with the MCP
