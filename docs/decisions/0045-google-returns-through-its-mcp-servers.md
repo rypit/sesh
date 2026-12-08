@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-12-08
 - **Feature**: specs/039-google-calendar, specs/040-google-docs, specs/041-google-mail, specs/042-one-client-a-person
-- **Amended by**: ADR 0046 (decisions 1, 3 and 5: contacts return as `google_contacts`, through the People API)
+- **Amended by**: ADR 0046 (decisions 1, 3 and 5: contacts return as `google_contacts`, through the People API); ADR 0047 (decisions 3 and 5: `google_sheets` and `google_slides`, each by its own server)
 - **Supersedes / Amends**: ADR 0042 (decision 2: nothing in sesh's code reaches Google; decision 5: the constitution), ADR 0043 (decision 29: nothing of Google is carried into the new code; the recipient scope returns with `google_mail`), ADR 0044 (decision 1: a feature's id may hold underscores, and a tool's name is looked up, not split)
 
 ## Context

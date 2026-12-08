@@ -1,5 +1,16 @@
 <!--
 Sync Impact Report
+- Version: 4.0.0 → 4.0.1 (PATCH: wording only; no principle changes).
+- Modified: VII. Local-first. A person's documents at Google are named:
+  text documents, spreadsheets and presentations, each through
+  Google's hosted MCP server for it (ADR 0047, specs/045).
+- Added or removed sections: none. Templates: no change.
+- Checks: the component map's row "Google Sheets' MCP server", held by
+  `features/google_sheets/client.rs` alone; `google_sheets`'s feature
+  tests and its stack step.
+- Follow-up: `google_slides` (ADR 0047 d1), its own spec.
+
+Previous amendment
 - Version: 3.0.0 → 4.0.0 (MAJOR: a named exception is widened).
 - Modified: VII. Local-first. A person's Google contacts join their
   calendar, mail and documents, and are reached through Google's
@@ -216,8 +227,8 @@ All inference and household data stay on the home server. Exceptions are
 named and minimal: search engines and feed publishers, reached only
 through the search and feed services, weather and map services,
 content-free push wake-ups, and a person's own Google calendar, mail,
-documents and contacts, reached only by the gateway on that person's
-grant: through Google's hosted MCP servers, and for contacts, which
+documents (text documents, spreadsheets and presentations) and
+contacts, reached only by the gateway on that person's grant: through Google's hosted MCP servers, and for contacts, which
 Google's server cannot write, through its People API. No outbound
 telemetry from sesh's own code.
 
@@ -317,4 +328,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 4.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08
+**Version**: 4.0.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08
