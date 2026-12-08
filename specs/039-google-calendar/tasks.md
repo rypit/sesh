@@ -68,7 +68,7 @@ description: "Task list for spec 039: a person's grant, and their calendar"
 - [x] T026 `specs/037-features-and-core/contracts/core.md`, `contracts/feature.md`, `vocabulary.md`, `ledger/checks.md`: the grant, the MCP caller, the confirmation, the id rule, and a row for each guarantee tested.
 - [x] T027 `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx`, `docs/architecture.svg`: the feature, the core's new parts, Google in the diagram.
 - [x] T028 `make screenshots`: the new cards' and asks' pictures in `docs/screenshots/cards/`.
-- [ ] T029 `make check`, then the stack group of T024, then CI; ADR 0045 to Accepted in the same change that passes.
+- [x] T029 `make check`, then the stack group of T024, then CI; ADR 0045 to Accepted in the same change that passes.
 
 ## Dependencies
 
