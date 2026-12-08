@@ -115,6 +115,10 @@ docs/screenshots/cards/google_contacts/               the three asks
   404.** The first are the same for every REST service; the second
   mean something only to the one asked.
 
+- **The tool list's bound stays 40 KiB.** Five more tools make the
+  list 39.6 KiB (71 tools); the next feature with tools raises it or
+  trims descriptions.
+
 ## Not known until it runs against Google
 
 The spec's Assumptions.

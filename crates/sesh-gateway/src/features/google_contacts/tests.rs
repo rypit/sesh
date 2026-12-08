@@ -684,8 +684,9 @@ async fn a_change_names_the_contact_and_writes_only_what_it_was_given() {
         // What it will hold.
         "Berg-Holm",
         "+47 901 23 456",
-        "Notes",
-        "Title",
+        "Phone becomes",
+        "Notes become",
+        "Title becomes",
     ] {
         assert!(html.contains(shown), "{shown}: {html}");
     }

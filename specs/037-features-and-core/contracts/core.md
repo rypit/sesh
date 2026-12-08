@@ -33,6 +33,7 @@ gw/
     credentials.rs   cx.secrets: a feature's declared credentials
     grants.rs        a person's grant at an authority: consent, the refresh token, access tokens (specs/039)
     mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant
+    rest_out.rs      cx.rest: one HTTPS request to a declared service, with the person's grant (specs/043)
     confirm.rs       an outside service's own confirmation: stored, answered by the person; a change run again, a read's answer kept for the agent's next same call
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)
     egress.rs        the egress port: the one way out of a session's container, under the same rule
@@ -118,7 +119,7 @@ card sets one), one value (`Key`), a site's login per host
 (`SiteLogin`) or a person's grant at an authority (`Grant { authority,
 scopes, service }`, specs/039 contracts/grant.md: at most one a
 feature, a person's only, obtained and kept by the core, reached by a
-feature only as `cx.mcp`), and for an install's key that is a service's own admin
+feature only as `cx.mcp` or `cx.rest`), and for an install's key that is a service's own admin
 password, `rotate` (`Option<Rotate>`): how its new value is set in the
 service, through the feature's seam, with the current one; the core runs
 it for the install (owner `sesh`, no person's rows) on
