@@ -1,6 +1,6 @@
 # 0019. Every connector has one shape, and the gateway reaches it only through that shape
 
-- **Status**: Accepted
+- **Status**: Superseded by 0043
 - **Date**: 2026-11-29
 - **Supersedes / Amends**: none. It changes how the gateway's code reaches the connectors (ADR 0004), not what reaches what.
 

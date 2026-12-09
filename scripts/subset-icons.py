@@ -5,7 +5,7 @@ Fetches Material Symbols Outlined (Apache-2.0) from Google's
 material-design-icons repository at a pinned commit, checks its SHA-256,
 instances the variable font at FILL 0, wght 400, GRAD 0, opsz 20, keeps
 only the codepoints of the icons the cards use (the `Icon` enum in
-crates/sesh-gateway/src/pages/card/icon.rs), drops the ligatures and
+crates/sesh-gateway/src/core/cards/model/icon.rs), drops the ligatures and
 writes WOFF2, with its licence and source beside it:
 
   crates/sesh-gateway/assets/card-icons.woff2
@@ -58,6 +58,17 @@ ICONS = [
     "check_circle",
     "cancel",
     "pause_circle",
+    "draft",
+    "description",
+    "picture_as_pdf",
+    "image",
+    "table",
+    "folder_zip",
+    "event",
+    "expand_more",
+    "smart_toy",
+    "touch_app",
+    "link_off",
 ]
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "crates/sesh-gateway/assets"

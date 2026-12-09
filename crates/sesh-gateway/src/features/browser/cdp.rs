@@ -1,0 +1,949 @@
+//! The browser feature's seam to Chromium (constitution VIII; specs/010
+//! research.md R5; ADR 0013): the one module that speaks the Chrome
+//! DevTools Protocol. Commands by id over one WebSocket, events broadcast,
+//! flat sessions (`sessionId`) for a page; the debugger's address from
+//! the browser's own `/json/version`, read here under a limit.
+//!
+//! - [`Page`] is one agent's browser as the gateway drives it: its page,
+//!   the gateway's own script ([`PAGE_JS`], in an isolated world the
+//!   page can't see), the live view's pictures, and the downloads it
+//!   captures. The agent supplies no script: every expression evaluated
+//!   is `PAGE_JS` called with one of its fixed operations.
+//! - [`read_fresh`] reads a page in a fresh browser context, with none of
+//!   the agent's logins, through the egress port, and disposes of it.
+//! - Downloads never land in the container: a document response that is
+//!   a download is taken here (its body read in pieces, refused past the
+//!   limit) and the request failed, so the page never gets it.
+//! - Pages are kept by the container's address ([`HUB`]): one connection
+//!   an agent's browser, made again when it closed.
+
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::downloads::{self, Captured};
+
+/// The gateway's own page script: the only script ever evaluated in the
+/// agent's browser.
+pub const PAGE_JS: &str = include_str!("page.js");
+const B64: base64::engine::general_purpose::GeneralPurpose =
+    base64::engine::general_purpose::STANDARD;
+
+// ---------------------------------------------------------------------------
+// The protocol
+
+/// One CDP event: its method, params and session.
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub method: String,
+    pub params: Value,
+    pub session: Option<String>,
+}
+
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+
+/// A connection to one browser.
+#[derive(Clone)]
+pub struct Cdp {
+    next: Arc<AtomicU64>,
+    out: mpsc::Sender<String>,
+    pending: Pending,
+    events: broadcast::Sender<Event>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Cdp {
+    /// Connects to a browser's WebSocket debugger address.
+    pub async fn connect(ws_url: &str) -> Result<Cdp, String> {
+        let (ws, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio_tungstenite::connect_async(ws_url),
+        )
+        .await
+        .map_err(|_| "the browser didn't answer".to_string())?
+        .map_err(|_| "the browser can't be reached".to_string())?;
+        let (mut sink, mut stream) = ws.split();
+        let (out, mut rx) = mpsc::channel::<String>(256);
+        let pending: Pending = Arc::default();
+        let (events, _) = broadcast::channel(1024);
+        let closed = Arc::new(AtomicBool::new(false));
+        tokio::spawn(async move {
+            while let Some(m) = rx.recv().await {
+                if sink.send(Message::Text(m.into())).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let (p, ev, c) = (pending.clone(), events.clone(), closed.clone());
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = stream.next().await {
+                let Message::Text(t) = msg else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                    continue;
+                };
+                if let Some(id) = v.get("id").and_then(Value::as_u64) {
+                    if let Some(tx) = p.lock().await.remove(&id) {
+                        let r = match v.get("error") {
+                            Some(e) => {
+                                Err(e["message"].as_str().unwrap_or("CDP error").to_string())
+                            }
+                            None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
+                        };
+                        let _ = tx.send(r);
+                    }
+                } else if let Some(m) = v.get("method").and_then(Value::as_str) {
+                    let _ = ev.send(Event {
+                        method: m.to_string(),
+                        params: v.get("params").cloned().unwrap_or(Value::Null),
+                        session: v.get("sessionId").and_then(Value::as_str).map(String::from),
+                    });
+                }
+            }
+            c.store(true, Ordering::SeqCst);
+            for (_, tx) in p.lock().await.drain() {
+                let _ = tx.send(Err("the browser connection closed".into()));
+            }
+        });
+        Ok(Cdp {
+            next: Arc::new(AtomicU64::new(1)),
+            out,
+            pending,
+            events,
+            closed,
+        })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// Sends a command (to a page's session when `session` is set) and
+    /// waits up to `timeout` for its result.
+    pub async fn call_in(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        if self.is_closed() {
+            return Err("the browser connection closed".into());
+        }
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id, tx);
+        let mut msg = json!({"id": id, "method": method, "params": params});
+        if let Some(s) = session {
+            msg["sessionId"] = json!(s);
+        }
+        if self.out.send(msg.to_string()).await.is_err() {
+            self.pending.lock().await.remove(&id);
+            return Err("the browser connection closed".into());
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err("the browser connection closed".into()),
+            Err(_) => {
+                self.pending.lock().await.remove(&id);
+                Err(format!("the browser didn't answer {method} in time"))
+            }
+        }
+    }
+
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_in(None, method, params, Duration::from_secs(30))
+            .await
+    }
+}
+
+/// The most of the browser's `/json/version` answer read.
+const VERSION_MAX: usize = 64 * 1024;
+
+/// The browser's WebSocket debugger address, from its `/json/version` at
+/// `at` (`host:port`). Chromium takes only an address or `localhost` as
+/// the Host, so the host is resolved first and the debugger's address
+/// rewritten to it. The answer is read under a limit; one past it is
+/// refused, never cut.
+pub async fn ws_url(at: &str) -> Result<String, String> {
+    let addr = tokio::net::lookup_host(at)
+        .await
+        .map_err(|_| "the browser can't be found".to_string())?
+        .find(|a| a.is_ipv4())
+        .ok_or_else(|| "the browser has no address".to_string())?;
+    let read = async {
+        let mut s = tokio::net::TcpStream::connect(addr).await.ok()?;
+        s.write_all(
+            format!("GET /json/version HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .ok()?;
+        let mut body = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = s.read(&mut chunk).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..n]);
+            if body.len() > VERSION_MAX {
+                return None;
+            }
+            // Chromium may keep the connection open: its answer is whole
+            // once its announced length has come.
+            if let Some(end) = body.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&body[..end]).to_ascii_lowercase();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok());
+                if len.is_some_and(|n| body.len() >= end + 4 + n) {
+                    break;
+                }
+            }
+        }
+        Some(body)
+    };
+    let raw = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "the browser isn't running".to_string())?;
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| "the browser's answer wasn't understood".to_string())?;
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return Err("the browser's answer wasn't understood".into());
+    }
+    let v: Value = serde_json::from_str(body.trim())
+        .map_err(|_| "the browser's answer wasn't understood".to_string())?;
+    let ws = v["webSocketDebuggerUrl"]
+        .as_str()
+        .ok_or("the browser gave no debugger address")?;
+    let path = ws
+        .split_once("/devtools/")
+        .map(|(_, p)| p)
+        .ok_or("unexpected debugger address")?;
+    Ok(format!("ws://{addr}/devtools/{path}"))
+}
+
+// ---------------------------------------------------------------------------
+// One agent's browser
+
+/// Captured downloads and refusals since the last call took them.
+#[derive(Default)]
+struct Taken {
+    fresh: Vec<Captured>,
+    refused: Vec<String>,
+}
+
+/// One agent's browser, as the gateway drives it.
+pub struct Page {
+    pub cdp: Cdp,
+    page: String,
+    world: Mutex<Option<(String, i64)>>,
+    /// JPEG pictures for the live view.
+    pub frames: broadcast::Sender<Arc<Vec<u8>>>,
+    last_frame: StdMutex<Option<Arc<Vec<u8>>>>,
+    viewers: AtomicUsize,
+    taken: StdMutex<Taken>,
+}
+
+enum BodyError {
+    TooLarge,
+    Failed,
+}
+
+fn header<'a>(headers: &'a Value, name: &str) -> &'a str {
+    headers
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| {
+            h["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+        .and_then(|h| h["value"].as_str())
+        .unwrap_or("")
+}
+
+impl Page {
+    /// Connects to the browser at `ws_url` and prepares its page.
+    pub async fn open(ws_url: &str) -> Result<Arc<Page>, String> {
+        let cdp = Cdp::connect(ws_url).await?;
+        let targets = cdp.call("Target.getTargets", json!({})).await?;
+        let found = targets["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|t| t["type"] == "page" && t["browserContextId"].is_string())
+            .and_then(|t| t["targetId"].as_str().map(String::from));
+        let target = match found {
+            Some(t) => t,
+            None => cdp
+                .call("Target.createTarget", json!({"url": "about:blank"}))
+                .await?["targetId"]
+                .as_str()
+                .ok_or("no page")?
+                .to_string(),
+        };
+        let page = cdp
+            .call(
+                "Target.attachToTarget",
+                json!({"targetId": target, "flatten": true}),
+            )
+            .await?["sessionId"]
+            .as_str()
+            .ok_or("the page can't be attached to")?
+            .to_string();
+        // Downloads never land in the container: the gateway takes them.
+        let _ = cdp
+            .call("Browser.setDownloadBehavior", json!({"behavior": "deny"}))
+            .await;
+        let p = Arc::new(Page {
+            cdp,
+            page,
+            world: Mutex::new(None),
+            frames: broadcast::channel(4).0,
+            last_frame: StdMutex::new(None),
+            viewers: AtomicUsize::new(0),
+            taken: StdMutex::default(),
+        });
+        for m in ["Page.enable", "Runtime.enable"] {
+            p.page_call(m, json!({})).await?;
+        }
+        p.page_call(
+            "Fetch.enable",
+            json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"}]}),
+        )
+        .await?;
+        let me = Arc::downgrade(&p);
+        let mut events = p.cdp.subscribe();
+        tokio::spawn(async move {
+            while let Ok(ev) = events.recv().await {
+                let Some(p) = me.upgrade() else { break };
+                if ev.session.as_deref() != Some(p.page.as_str()) {
+                    continue;
+                }
+                p.on_event(ev).await;
+            }
+        });
+        Ok(p)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.cdp.is_closed()
+    }
+
+    async fn page_call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.cdp
+            .call_in(Some(&self.page), method, params, Duration::from_secs(30))
+            .await
+    }
+
+    async fn on_event(self: &Arc<Self>, ev: Event) {
+        match ev.method.as_str() {
+            "Fetch.requestPaused" => {
+                let p = self.clone();
+                tokio::spawn(async move { p.on_response(ev.params).await });
+            }
+            "Page.screencastFrame" => {
+                let id = ev.params["sessionId"].clone();
+                let _ = self
+                    .cdp
+                    .call_in(
+                        Some(&self.page),
+                        "Page.screencastFrameAck",
+                        json!({"sessionId": id}),
+                        Duration::from_secs(5),
+                    )
+                    .await;
+                if let Some(Ok(jpeg)) = ev.params["data"].as_str().map(|d| B64.decode(d)) {
+                    let f = Arc::new(jpeg);
+                    *self.last_frame.lock().unwrap_or_else(|p| p.into_inner()) = Some(f.clone());
+                    let _ = self.frames.send(f);
+                }
+            }
+            "Page.frameNavigated" if ev.params["frame"]["parentId"].is_null() => {
+                *self.world.lock().await = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn refuse(&self, why: String) {
+        self.taken
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .refused
+            .push(why);
+    }
+
+    /// A document response: taken as a download, or passed on to the page.
+    async fn on_response(&self, p: Value) {
+        let id = p["requestId"].clone();
+        let headers = &p["responseHeaders"];
+        let disposition = header(headers, "content-disposition");
+        let content_type = header(headers, "content-type");
+        let url = p["request"]["url"].as_str().unwrap_or("");
+        if !downloads::is_download(disposition, content_type) {
+            let _ = self
+                .page_call("Fetch.continueRequest", json!({"requestId": id}))
+                .await;
+            return;
+        }
+        let name = downloads::name(disposition, url);
+        let fail = || async {
+            let _ = self
+                .page_call(
+                    "Fetch.failRequest",
+                    json!({"requestId": id, "errorReason": "Aborted"}),
+                )
+                .await;
+        };
+        let Some(mime) = downloads::kind(content_type, &name) else {
+            self.refuse(format!("{name}: that kind of file isn't allowed"));
+            return fail().await;
+        };
+        let declared: u64 = header(headers, "content-length").parse().unwrap_or(0);
+        if declared > downloads::MAX_BYTES {
+            self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            return fail().await;
+        }
+        // Read as a stream, 1 MB at a time, stopping past the limit: a
+        // server may not say the size (research.md R9).
+        match self.read_body(&id).await {
+            Ok(bytes) if bytes.len() as u64 <= downloads::MAX_BYTES => {
+                self.taken
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .fresh
+                    .push(Captured {
+                        name,
+                        mime: mime.to_string(),
+                        bytes,
+                    });
+            }
+            Ok(_) | Err(BodyError::TooLarge) => {
+                self.refuse(format!("{name}: that download is too large (limit 25 MB)"));
+            }
+            Err(BodyError::Failed) => {
+                self.refuse(format!("{name}: the download didn't arrive"));
+            }
+        }
+        fail().await;
+    }
+
+    /// A paused response's body through a stream, in pieces small enough
+    /// for one CDP message each.
+    async fn read_body(&self, id: &Value) -> Result<Vec<u8>, BodyError> {
+        let handle = self
+            .page_call("Fetch.takeResponseBodyAsStream", json!({"requestId": id}))
+            .await
+            .map_err(|_| BodyError::Failed)?["stream"]
+            .clone();
+        let mut out = Vec::new();
+        let result = loop {
+            let chunk = match self
+                .page_call("IO.read", json!({"handle": handle, "size": 1024 * 1024}))
+                .await
+            {
+                Ok(c) => c,
+                Err(_) => break Err(BodyError::Failed),
+            };
+            let data = chunk["data"].as_str().unwrap_or("");
+            if chunk["base64Encoded"] == true {
+                match B64.decode(data) {
+                    Ok(b) => out.extend_from_slice(&b),
+                    Err(_) => break Err(BodyError::Failed),
+                }
+            } else {
+                out.extend_from_slice(data.as_bytes());
+            }
+            if out.len() as u64 > downloads::MAX_BYTES {
+                break Err(BodyError::TooLarge);
+            }
+            if chunk["eof"] == true {
+                break Ok(out);
+            }
+        };
+        let _ = self.page_call("IO.close", json!({"handle": handle})).await;
+        result
+    }
+
+    /// The downloads taken, and the refusals, since the last call.
+    pub fn take_downloads(&self) -> (Vec<Captured>, Vec<String>) {
+        let mut t = self.taken.lock().unwrap_or_else(|p| p.into_inner());
+        (std::mem::take(&mut t.fresh), std::mem::take(&mut t.refused))
+    }
+
+    /// The gateway's isolated world in the current document.
+    async fn world(&self) -> Result<i64, String> {
+        let tree = self.page_call("Page.getFrameTree", json!({})).await?;
+        let frame = &tree["frameTree"]["frame"];
+        let loader = frame["loaderId"].as_str().unwrap_or("").to_string();
+        let mut w = self.world.lock().await;
+        if let Some((l, id)) = w.as_ref()
+            && *l == loader
+        {
+            return Ok(*id);
+        }
+        let ctx = self
+            .page_call(
+                "Page.createIsolatedWorld",
+                json!({"frameId": frame["id"], "worldName": "sesh", "grantUniveralAccess": false}),
+            )
+            .await?["executionContextId"]
+            .as_i64()
+            .ok_or("no script context")?;
+        *w = Some((loader, ctx));
+        Ok(ctx)
+    }
+
+    /// Runs one of `PAGE_JS`'s operations: `op` is the gateway's, `args`
+    /// plain values. An `error` it returns is its own fixed words.
+    pub async fn run(&self, op: &str, args: Value) -> Result<Value, String> {
+        let mut last = String::new();
+        for _ in 0..3 {
+            let ctx = self.world().await?;
+            let expr = expression(op, &args);
+            let r = self
+                .page_call(
+                    "Runtime.evaluate",
+                    json!({"expression": expr, "contextId": ctx, "returnByValue": true, "awaitPromise": false}),
+                )
+                .await;
+            match r {
+                Ok(v) if v.get("exceptionDetails").is_none() => {
+                    let out = v["result"]["value"].clone();
+                    if let Some(e) = out.get("error").and_then(Value::as_str) {
+                        return Err(e.to_string());
+                    }
+                    return Ok(out);
+                }
+                // The document changed under it: a new world next time.
+                Ok(_) => last = "script error".into(),
+                Err(e) => last = e,
+            }
+            *self.world.lock().await = None;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Err(format!("the page couldn't be read ({last})"))
+    }
+
+    /// Waits until the document has loaded, up to `limit`.
+    pub async fn settle(&self, limit: Duration) {
+        let start = Instant::now();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        while start.elapsed() < limit {
+            if let Ok(v) = self.run("ready", json!({})).await
+                && v["state"] == "complete"
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// Opens `url` in the agent's page.
+    pub async fn navigate(&self, url: &str, timeout: Duration) -> Result<(), String> {
+        let r = self.page_call("Page.navigate", json!({"url": url})).await?;
+        if let Some(e) = r["errorText"].as_str()
+            && !e.is_empty()
+            && e != "net::ERR_ABORTED"
+        {
+            return Err("the page didn't load".into());
+        }
+        self.settle(timeout).await;
+        Ok(())
+    }
+
+    pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
+        for t in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            self.page_call(
+                "Input.dispatchMouseEvent",
+                json!({"type": t, "x": x, "y": y, "button": "left", "clickCount": 1}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn insert_text(&self, text: &str) -> Result<(), String> {
+        self.page_call("Input.insertText", json!({"text": text}))
+            .await
+            .map(|_| ())
+    }
+
+    /// Presses and lets go of a special key.
+    pub async fn key(&self, key: &str, vk: i64, text: Option<&str>) -> Result<(), String> {
+        let mut down = json!({"type": if text.is_some() { "keyDown" } else { "rawKeyDown" }, "key": key, "code": key, "windowsVirtualKeyCode": vk});
+        if let Some(t) = text {
+            down["text"] = json!(t);
+        }
+        self.page_call("Input.dispatchKeyEvent", down).await?;
+        self.page_call(
+            "Input.dispatchKeyEvent",
+            json!({"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": vk}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The page's visible size in CSS pixels, for the live view's input.
+    pub async fn viewport(&self) -> Result<(f64, f64), String> {
+        let m = self.page_call("Page.getLayoutMetrics", json!({})).await?;
+        let v = &m["cssVisualViewport"];
+        Ok((
+            v["clientWidth"].as_f64().unwrap_or(1280.0),
+            v["clientHeight"].as_f64().unwrap_or(800.0),
+        ))
+    }
+
+    pub async fn scroll(&self, x: f64, y: f64, dy: f64) -> Result<(), String> {
+        self.page_call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// A viewer joined: the pictures start with the first.
+    pub async fn add_viewer(&self) -> Result<(), String> {
+        if self.viewers.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.page_call(
+                "Page.startScreencast",
+                json!({"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1}),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn remove_viewer(&self) {
+        if self
+            .viewers
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            == Ok(1)
+        {
+            let _ = self.page_call("Page.stopScreencast", json!({})).await;
+        }
+    }
+
+    /// The latest picture, or a one-off one.
+    pub async fn picture(&self) -> Option<Vec<u8>> {
+        if let Some(f) = self
+            .last_frame
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+        {
+            return Some(f.as_ref().clone());
+        }
+        let v = self
+            .page_call(
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 60}),
+            )
+            .await
+            .ok()?;
+        B64.decode(v["data"].as_str().unwrap_or("")).ok()
+    }
+}
+
+/// The one expression ever evaluated: `PAGE_JS` with one of its fixed
+/// operations and plain arguments.
+fn expression(op: &str, args: &Value) -> String {
+    format!("({PAGE_JS})({}, {})", json!(op), args)
+}
+
+/// Reads `url` in a fresh browser context that shares nothing with the
+/// agent's profile, through `proxy` (the egress port), and disposes of it:
+/// the page's main text as Markdown, at most `max_bytes` of it.
+pub async fn read_fresh(
+    cdp: &Cdp,
+    proxy: &str,
+    url: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let ctx = cdp
+        .call(
+            "Target.createBrowserContext",
+            json!({"disposeOnDetach": true, "proxyServer": proxy}),
+        )
+        .await?["browserContextId"]
+        .as_str()
+        .ok_or("no browser context")?
+        .to_string();
+    let out = async {
+        let _ = cdp
+            .call(
+                "Browser.setDownloadBehavior",
+                json!({"behavior": "deny", "browserContextId": ctx}),
+            )
+            .await;
+        let target = cdp
+            .call(
+                "Target.createTarget",
+                json!({"url": "about:blank", "browserContextId": ctx}),
+            )
+            .await?["targetId"]
+            .as_str()
+            .ok_or("no page")?
+            .to_string();
+        let sess = cdp
+            .call(
+                "Target.attachToTarget",
+                json!({"targetId": target, "flatten": true}),
+            )
+            .await?["sessionId"]
+            .as_str()
+            .ok_or("the page can't be attached to")?
+            .to_string();
+        let call = |m: &'static str, p: Value| {
+            let sess = sess.clone();
+            async move {
+                cdp.call_in(Some(&sess), m, p, Duration::from_secs(30))
+                    .await
+            }
+        };
+        let nav = call("Page.navigate", json!({"url": url})).await?;
+        if nav["errorText"].as_str().is_some_and(|e| !e.is_empty()) {
+            return Err("the page didn't load".to_string());
+        }
+        let start = Instant::now();
+        loop {
+            let r = call(
+                "Runtime.evaluate",
+                json!({"expression": expression("ready", &json!({})), "returnByValue": true}),
+            )
+            .await;
+            if r.as_ref()
+                .is_ok_and(|v| v["result"]["value"]["state"] == "complete")
+                || start.elapsed() > timeout
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let frame = call("Page.getFrameTree", json!({})).await?;
+        let world = call(
+            "Page.createIsolatedWorld",
+            json!({"frameId": frame["frameTree"]["frame"]["id"], "worldName": "sesh"}),
+        )
+        .await?["executionContextId"]
+            .clone();
+        let v = call(
+            "Runtime.evaluate",
+            json!({"expression": expression("extract", &json!({"max_bytes": max_bytes})), "contextId": world, "returnByValue": true}),
+        )
+        .await?;
+        let page = v["result"]["value"].clone();
+        if page["url"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("chrome-error:"))
+        {
+            return Err("the page didn't load".into());
+        }
+        Ok(page)
+    };
+    let r = out.await;
+    let _ = cdp
+        .call(
+            "Target.disposeBrowserContext",
+            json!({"browserContextId": ctx}),
+        )
+        .await;
+    r
+}
+
+// ---------------------------------------------------------------------------
+// The pages, by their container's address
+
+/// Every agent's browser the gateway holds open, by its container's
+/// address.
+#[derive(Default)]
+pub struct Hub {
+    pages: Mutex<HashMap<String, Arc<Page>>>,
+}
+
+/// The gateway's pages.
+pub static HUB: LazyLock<Hub> = LazyLock::new(Hub::default);
+
+impl Hub {
+    /// The page at `at`, connecting (again) as needed.
+    pub async fn page(&self, at: &str) -> Result<Arc<Page>, String> {
+        let mut m = self.pages.lock().await;
+        if let Some(p) = m.get(at)
+            && !p.is_closed()
+        {
+            return Ok(p.clone());
+        }
+        let ws = ws_url(at).await?;
+        let p = Page::open(&ws).await?;
+        m.insert(at.to_string(), p.clone());
+        Ok(p)
+    }
+
+    /// The page at `at`, if it is open now.
+    pub async fn existing(&self, at: &str) -> Option<Arc<Page>> {
+        self.pages
+            .lock()
+            .await
+            .get(at)
+            .filter(|p| !p.is_closed())
+            .cloned()
+    }
+}
+
+/// A special key's CDP code and text.
+pub fn key_code(key: crate::core::sessions::Key) -> (i64, Option<&'static str>) {
+    use crate::core::sessions::Key as K;
+    match key {
+        K::Enter => (13, Some("\r")),
+        K::Backspace => (8, None),
+        K::Tab => (9, None),
+        K::Escape => (27, None),
+        K::Delete => (46, None),
+        K::ArrowLeft => (37, None),
+        K::ArrowUp => (38, None),
+        K::ArrowRight => (39, None),
+        K::ArrowDown => (40, None),
+        K::Home => (36, None),
+        K::End => (35, None),
+        K::PageUp => (33, None),
+        K::PageDown => (34, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// A fake browser: answers `Echo` with its params, `Fail` with an
+    /// error, sends one event first, and never answers `Slow`.
+    async fn fake() -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            while let Some(Ok(Message::Text(t))) = ws.next().await {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                let id = v["id"].clone();
+                let reply = match v["method"].as_str().unwrap() {
+                    "Echo" => {
+                        ws.send(Message::Text(
+                            json!({"method": "Page.loaded", "params": {"n": 1}, "sessionId": v["sessionId"]})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                        json!({"id": id, "result": {"got": v["params"], "session": v["sessionId"]}})
+                    }
+                    "Slow" => continue,
+                    _ => json!({"id": id, "error": {"code": -32000, "message": "no such thing"}}),
+                };
+                ws.send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        });
+        format!("ws://{addr}/devtools/browser/x")
+    }
+
+    #[tokio::test]
+    async fn commands_get_their_results_and_events_are_broadcast() {
+        // L-OTH-016 (the CDP client)
+        let c = Cdp::connect(&fake().await).await.unwrap();
+        let mut ev = c.subscribe();
+        let r = c
+            .call_in(Some("s1"), "Echo", json!({"a": 1}), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(r, json!({"got": {"a": 1}, "session": "s1"}));
+        let e = ev.recv().await.unwrap();
+        assert_eq!(
+            (e.method.as_str(), e.session.as_deref()),
+            ("Page.loaded", Some("s1"))
+        );
+        assert_eq!(
+            c.call("Fail", json!({})).await.unwrap_err(),
+            "no such thing"
+        );
+        let slow = c
+            .call_in(None, "Slow", json!({}), Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(slow.contains("in time"), "{slow}");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_browser_is_an_error() {
+        assert!(
+            Cdp::connect("ws://127.0.0.1:9/devtools/browser/x")
+                .await
+                .is_err()
+        );
+        assert!(ws_url("127.0.0.1:9").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_debuggers_address_is_read_under_a_limit_and_pointed_at_the_address() {
+        async fn answer(body: Vec<u8>) -> String {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = l.local_addr().unwrap().to_string();
+            tokio::spawn(async move {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(&body).await;
+            });
+            at
+        }
+        let ok = answer(
+            b"HTTP/1.1 200 OK\r\n\r\n{\"webSocketDebuggerUrl\":\"ws://localhost:9222/devtools/browser/abc\"}".to_vec(),
+        )
+        .await;
+        let got = ws_url(&ok).await.unwrap();
+        assert_eq!(got, format!("ws://{ok}/devtools/browser/abc"));
+        let mut big = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+        big.resize(VERSION_MAX + 100, b' ');
+        assert!(ws_url(&answer(big).await).await.is_err(), "past its limit");
+        let bad = answer(b"HTTP/1.1 500 Oops\r\n\r\n{}".to_vec()).await;
+        assert!(ws_url(&bad).await.is_err());
+    }
+
+    #[test]
+    fn only_the_gateways_own_script_is_ever_evaluated() {
+        // L-UNT-031: every expression is `PAGE_JS` called with an
+        // operation and its arguments as JSON values.
+        let e = expression("focus", &json!({"n": 3}));
+        assert!(e.starts_with(&format!("({PAGE_JS})(\"focus\", ")));
+        assert!(e.ends_with("{\"n\":3})"));
+        let hostile = expression("x\"); alert(1); (\"", &json!({}));
+        assert!(
+            hostile.contains(r#"("x\"); alert(1); (\"", {})"#),
+            "{hostile}"
+        );
+        assert!(PAGE_JS.contains("default: return { error: 'unknown op' }"));
+        assert!(!PAGE_JS.contains("eval(") && !PAGE_JS.contains("Function("));
+    }
+}

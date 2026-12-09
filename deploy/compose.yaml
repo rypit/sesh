@@ -16,9 +16,8 @@ name: sesh
 # with that client, and is on no other network.
 x-redis: &redis
   image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
-  # Through the image's entrypoint: it gives /data back to `redis` (also
-  # files an older sesh wrote as root) and drops to that user. A bare
-  # `sh -c redis-server` skipped it, so Redis ran as root.
+  # Through the image's entrypoint: it gives /data to `redis` and drops
+  # to that user (a bare `sh -c redis-server` would run Redis as root).
   command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
   healthcheck:
     test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
@@ -31,8 +30,8 @@ x-redis: &redis
   tmpfs: [/tmp]
   cap_drop: [ALL]
   # Root only while the entrypoint fixes /data's owner: DAC_OVERRIDE lets
-  # it reach a folder an older sesh's root Redis left unreadable; Redis
-  # itself then runs as `redis`, with no capabilities.
+  # it walk folders Redis made private; Redis itself then runs as
+  # `redis`, with no capabilities.
   cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
   security_opt: ["no-new-privileges:true"]
   mem_limit: 256m
@@ -54,7 +53,6 @@ services:
     command: ["postgres", "-c", "hba_file=/etc/sesh-pg/pg_hba.conf"]
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ${SESH_DATA_DIR:?}/compose/postgres-init.sql:/docker-entrypoint-initdb.d/10-sesh.sql:ro
       # A directory, not a file: a file mount would keep the old rules
       # after `sesh up` replaces them.
       - ${SESH_DATA_DIR:?}/postgres-conf:/etc/sesh-pg:ro
@@ -261,14 +259,14 @@ services:
       SESH_INFISICAL_CLIENT_ID: ${INFISICAL_GATEWAY_CLIENT_ID:-}
       SESH_INFISICAL_CLIENT_SECRET: ${INFISICAL_GATEWAY_CLIENT_SECRET:-}
       SESH_INFISICAL_PROJECT_ID: ${INFISICAL_PROJECT_ID:-}
-      # Documents (specs/005 research.md R6): the gateway is Paperless's
-      # admin and enforces owners itself.
-      SESH_PAPERLESS_USER: sesh-gateway
-      SESH_PAPERLESS_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
-      # Feeds (specs/006, ADR 0009): the gateway is Miniflux's admin and
+      # Documents (ADR 0008): the install's credential of the docs
+      # feature, Paperless's admin (`sesh-gateway`) password; the gateway
       # enforces owners itself.
-      SESH_MINIFLUX_USER: sesh-gateway
-      SESH_MINIFLUX_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
+      SESH_CREDENTIAL_DOCS__ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?run sesh init}
+      # News (ADR 0009, ADR 0043 d27): the install's credential of the
+      # news feature, Miniflux's admin (`sesh-gateway`) password; the
+      # gateway enforces owners itself.
+      SESH_CREDENTIAL_NEWS__ADMIN_PASSWORD: ${MINIFLUX_ADMIN_PASSWORD:?run sesh init}
       # Its own router key, for its model channel (specs/026, ADR 0033):
       # limited to the sesh- aliases. Set by `sesh up`.
       SESH_CHANNEL_KEY: ${GATEWAY_ROUTER_KEY:-}

@@ -4,7 +4,7 @@
 
 COMPOSE_FILES := -f deploy/compose.yaml -f deploy/compose.stub.yaml -f deploy/compose.relax.yaml
 
-.PHONY: check fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
+.PHONY: check fmt clippy test test-db test-db-stop deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production stack-test images screenshots screenshots-check
 
 check: fmt clippy test deny npm-check diagram compose-config no-instance-data no-old-runtime no-inference-stack-in-production
 
@@ -19,6 +19,25 @@ test:
 
 deny:
 	cargo deny check
+
+# specs/037 (ADR 0043 d23): a Postgres for the kernel, conformance and
+# feature tests: the stack's own pinned pgvector image (read from
+# deploy/compose.yaml, never pinned twice) on 127.0.0.1:55432, its data
+# on tmpfs. `sesh-test` is a fixed local test password, not a secret.
+# Each test takes a fresh database from it (core/testing.rs).
+TEST_DB_IMAGE := $(shell sed -n 's|^ *image: *\(pgvector/pgvector:[^ ]*\).*|\1|p' deploy/compose.yaml | head -n 1)
+test-db:
+	@test -n "$(TEST_DB_IMAGE)" || { echo "no pgvector image in deploy/compose.yaml" >&2; exit 1; }
+	-@docker container rm --force sesh-test-db >/dev/null 2>&1
+	docker run -d --name sesh-test-db -e POSTGRES_PASSWORD=sesh-test \
+	  -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data $(TEST_DB_IMAGE) >/dev/null
+	@for i in $$(seq 1 60); do \
+	  if docker exec sesh-test-db pg_isready -q -h 127.0.0.1 -U postgres; then echo "sesh-test-db is ready on 127.0.0.1:55432"; exit 0; fi; \
+	  sleep 1; \
+	done; docker logs sesh-test-db >&2; echo "sesh-test-db did not start" >&2; exit 1
+
+test-db-stop:
+	-docker container rm --force sesh-test-db
 
 # The executor's and the agent runtime's npm packages: licences, the Node
 # version, advisories and the runtime's imports,
@@ -43,7 +62,15 @@ compose-config:
 	# With the test-only inference stack overlay (specs/025).
 	SESH_DATA_DIR=$(CURDIR)/target/compose-check SESH_WEBUI_PORT=3000 SESH_ROUTER_PORT=4000 \
 	  SESH_WEBUI_CSP="img-src 'self'" docker compose --env-file target/compose-check/secrets.env $(COMPOSE_FILES) -f deploy/compose.inference.yaml config -q
-	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x docker compose -f deploy/eval/compose.yaml config -q
+	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
+	  docker compose -f deploy/eval/compose.yaml config -q
+	# With the eval's executor (`sesh eval --scripts`, ADR 0044 d6).
+	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
+	  docker compose -f deploy/eval/compose.yaml -f deploy/eval/compose.scripts.yaml config -q
+	# With the eval's own router (test-only, ADR 0043 d34).
+	SESH_EVAL_DIR=$(CURDIR)/target/compose-check SESH_EVAL_NTFY_GATEWAY_PASSWORD=x SESH_EVAL_DB_PASSWORD=x SESH_EVAL_GATEWAY_DB_PASSWORD=x \
+	  SESH_EVAL_LITELLM_MASTER_KEY=x SESH_EVAL_LITELLM_SALT_KEY=x SESH_EVAL_LITELLM_DB_PASSWORD=x \
+	  docker compose -f deploy/eval/compose.yaml -f deploy/eval/compose.router.yaml config -q
 
 # specs/019 FR-017: the agent runtime ADR 0012 adopted, which ADR 0027
 # replaced, is named nowhere in the repository. The pattern's character
@@ -104,12 +131,18 @@ screenshots-check:
 	  git status --short --untracked-files=all -- docs/screenshots/cards; \
 	  echo "docs/screenshots/cards differs from what the cards draw: run make screenshots and commit it (specs/035 FR-029)" >&2; exit 1; fi
 
-# STACK_TESTS picks stack tests by name, space-separated (CI runs one per
-# job), e.g.
-#   make stack-test STACK_TESTS="secrets_stack feeds_stack"
-# A name matches the test in its module (`feeds::feeds_stack`); no stack
+# STACK_TESTS picks stack tests by name, space-separated: each is one
+# group, one stack start (crates/sesh-cli/tests/stack/main.rs), and CI
+# runs one group a job, e.g.
+#   make stack-test STACK_TESTS=household_stack
+#   make stack-test STACK_TESTS="inference_stack browser_chrome_stack"
+# A name matches the test in its module (`strict::strict_stack`); no stack
 # test's name is part of another's (the CI guard checks). Running no test
-# fails: a name that matches nothing must not pass.
+# fails: a name that matches nothing must not pass. SESH_STACK_KEEP=1
+# leaves the stack running and SESH_STACK_DIR=<dir> reuses it, for a
+# developer's loop. Each group rotates one secret per way of applying a
+# new value; SESH_STACK_ROTATIONS=all rotates every secret, as CI does on
+# pushes to main and on manual runs.
 STACK_TESTS ?=
 stack-test:
 	@mkdir -p target

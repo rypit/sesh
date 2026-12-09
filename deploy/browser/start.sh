@@ -10,6 +10,10 @@ ADDR="$(hostname -i | awk '{print $1}')"
 # --remote-debugging-address), so socat exposes it on the container's
 # address, which is only on the network shared with the gateway.
 socat "TCP-LISTEN:9222,bind=$ADDR,fork,reuseaddr" TCP:127.0.0.1:9223 &
+# The profile is this container's alone (one volume an agent): a lock an
+# earlier container left (a restored backup, a crash) names another host,
+# and Chromium would refuse the profile for good.
+rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie"
 exec chromium \
   --headless=new \
   --remote-debugging-port=9223 \

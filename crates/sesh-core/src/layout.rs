@@ -2,7 +2,7 @@
 //! which networks exist, who is on each, and what each service listens on.
 //! It is the one source of truth for the Compose files' unit test, the
 //! doctor's `network-layout` check and the `network_stack` reachability
-//! test. Executors (`exec-<agent>`) and Kiwix are added per install by
+//! test. Executors (`exec-<agent>`, for an agent granted scripts) and Kiwix are added per install by
 //! the generated overlay and checked by their own tests. Agent runtimes
 //! (specs/009) are per install too, but their networks are here
 //! ([`agent_nets`]) because they change who reaches the gateway.

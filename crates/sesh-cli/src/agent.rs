@@ -10,11 +10,6 @@ use anyhow::{Result, bail};
 use sesh_core::{Agent, AgentsFile, token_hash, valid_agent_name};
 use std::path::{Path, PathBuf};
 
-pub const KNOWN_CONNECTORS: [&str; 10] = [
-    "search", "geo", "docs", "feeds", "browser", "memory", "library", "files", "schedule", "task",
-];
-/// Test-only connectors (specs/004 research.md R7), allowed in stub mode only.
-pub const TEST_CONNECTORS: [&str; 2] = ["testgate", "testcred"];
 /// The agent runtimes sesh can run (specs/009).
 pub const RUNTIMES: [&str; 1] = [crate::runtime::NAME];
 
@@ -36,47 +31,28 @@ pub fn load(dir: &Path) -> Result<AgentsFile> {
     AgentsFile::load(&gateway_dir(dir))
 }
 
-/// specs/019 FR-014: an agent recorded with any runtime but the current
-/// one moves to it. Returns the agents moved; `agents.toml` is saved only
-/// when one did. The previous runtime is never named: any other value is
-/// an older runtime.
-pub fn move_to_current_runtime(dir: &Path) -> Result<Vec<String>> {
-    let mut agents = load(dir)?;
-    let mut moved = vec![];
-    for a in &mut agents.agents {
-        if a.runtime
-            .as_deref()
-            .is_some_and(|r| r != crate::runtime::NAME)
-        {
-            a.runtime = Some(crate::runtime::NAME.into());
-            moved.push(a.name.clone());
-        }
-    }
-    if !moved.is_empty() {
-        agents.save(&gateway_dir(dir))?;
-    }
-    Ok(moved)
-}
-
-/// An older runtime's data volume for `agent`, among the project's
-/// volumes: `<x>-<agent>-data` where `<x>` isn't the current runtime's
-/// service prefix (specs/019 research.md R10).
-pub fn old_runtime_volumes(agent: &str, volumes: &[String]) -> Vec<String> {
-    let current = format!("{}-data", crate::runtime::service(agent));
-    let suffix = format!("-{agent}-data");
-    volumes
+/// Agents recorded with a runtime sesh doesn't run, each with the fix;
+/// `sesh up` stops on any (ADR 0043 d30: no older `agents.toml` is read
+/// as another).
+pub fn unknown_runtimes(dir: &Path) -> Result<Vec<String>> {
+    Ok(load(dir)?
+        .agents
         .iter()
-        .filter(|v| v.ends_with(&suffix) && **v != current)
-        .filter(|v| {
-            let prefix = &v[..v.len() - suffix.len()];
-            !prefix.is_empty() && !prefix.contains('-') && prefix != "browser"
+        .filter(|a| a.runtime.as_deref().is_some_and(|r| r != crate::runtime::NAME))
+        .map(|a| {
+            format!(
+                "agent {} has runtime {:?}, which sesh doesn't run (only {}): `sesh agent remove {}`, then add it again",
+                a.name,
+                a.runtime.as_deref().unwrap_or_default(),
+                crate::runtime::NAME,
+                a.name
+            )
         })
-        .cloned()
-        .collect()
+        .collect())
 }
 
-/// Why `owner` can't own an agent, listing the users (specs/016: every
-/// agent is one user's; there is no Household).
+/// Why `owner` can't own an agent, listing the users (every agent is one
+/// user's).
 fn not_a_user(owner: &str, users: &sesh_core::UsersFile) -> String {
     let names: Vec<&str> = users.users.iter().map(|u| u.name.as_str()).collect();
     let known = if names.is_empty() {
@@ -95,8 +71,8 @@ fn not_a_user(owner: &str, users: &sesh_core::UsersFile) -> String {
     }
 }
 
-/// Agents whose owner isn't a user (from before specs/016, or whose user
-/// was removed by hand), each with the fix; `sesh up` stops on any.
+/// Agents whose owner isn't a user (one removed by hand), each with the
+/// fix; `sesh up` stops on any.
 pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
     let users = sesh_core::UsersFile::load(&gateway_dir(dir))?;
     Ok(load(dir)?
@@ -104,16 +80,9 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .filter(|a| !users.knows(&a.owner))
         .map(|a| {
-            let had = match a.owner.as_str() {
-                "" => "no owner (sesh no longer has a Household)".to_string(),
-                "household" => {
-                    "the Household as its owner, which sesh no longer has".to_string()
-                }
-                o => format!("owner {o:?}, which isn't a user"),
-            };
             format!(
-                "agent {} has {had}: `sesh agent remove {}`, then add it again with `--owner <user>`",
-                a.name, a.name
+                "agent {} has owner {:?}, which isn't a user: `sesh agent remove {}`, then add it again with `--owner <user>`",
+                a.name, a.owner, a.name
             )
         })
         .collect())
@@ -123,18 +92,30 @@ pub fn ownerless(dir: &Path) -> Result<Vec<String>> {
 pub fn add(
     dir: &Path,
     name: &str,
-    connectors: &[String],
+    features: &[String],
     owner: &str,
     runtime: Option<&str>,
 ) -> Result<String> {
-    add_with(dir, name, connectors, owner, runtime, &Identity::default())
+    let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES)?;
+    add_with(
+        dir,
+        name,
+        features,
+        &served,
+        owner,
+        runtime,
+        &Identity::default(),
+    )
 }
 
-/// [`add`], with a display name and a persona (specs/024).
+/// [`add`], with a display name and a persona (specs/024). The features
+/// it may be granted are those the gateway image serves (`served`): the
+/// CLI holds no list of them (ADR 0043 d25).
 pub fn add_with(
     dir: &Path,
     name: &str,
-    connectors: &[String],
+    features: &[String],
+    served: &crate::gateway_image::Served,
     owner: &str,
     runtime: Option<&str>,
     identity: &Identity,
@@ -154,21 +135,17 @@ pub fn add_with(
     if !valid_agent_name(name) {
         bail!("agent names are 1-32 characters of a-z, 0-9 and - (not starting with -)");
     }
-    if connectors.is_empty() {
-        bail!(
-            "give at least one connector: {}",
-            KNOWN_CONNECTORS.join(", ")
-        );
+    if features.is_empty() {
+        bail!("give at least one feature: {}", served.features.join(", "));
     }
-    // Not under SESH_STUB_STRICT=1, whose gateway doesn't serve them (specs/013 R8).
+    // A test-only feature only in stub mode, and not under
+    // SESH_STUB_STRICT=1, whose gateway doesn't serve them (specs/013 R8).
     let test_ok = stub_mode(dir) && !crate::up::compose::strict();
-    for c in connectors {
-        if !KNOWN_CONNECTORS.contains(&c.as_str())
-            && !(test_ok && TEST_CONNECTORS.contains(&c.as_str()))
-        {
+    for f in features {
+        if !served.features.contains(f) && !(test_ok && served.tests.contains(f)) {
             bail!(
-                "unknown connector {c:?}; known: {}",
-                KNOWN_CONNECTORS.join(", ")
+                "the gateway serves no feature {f:?}; it serves: {}",
+                served.features.join(", ")
             );
         }
     }
@@ -181,8 +158,9 @@ pub fn add_with(
     let mut new = Agent {
         name: name.to_string(),
         token_sha256: token_hash(&token),
-        connectors: connectors.to_vec(),
+        features: features.to_vec(),
         runtime: runtime.map(str::to_string),
+        scripts: false,
         owner: owner.to_string(),
         display_name: None,
         persona: None,
@@ -197,10 +175,13 @@ pub fn add_with(
     std::fs::create_dir_all(gateway_dir(dir))?;
     file.save(&gateway_dir(dir))?;
     let mut msg = format!(
-        "added agent {name} for {owner} ({}); token in {} (not shown). Run `sesh up` to start its executor.",
-        connectors.join(", "),
+        "added agent {name} for {owner} ({}); token in {} (not shown). Run `sesh up` to apply it.",
+        features.join(", "),
         path.display()
     );
+    if identity.scripts == Some(true) {
+        msg.push_str("\nit may send scripts, and gets an executor at the next `sesh up`");
+    }
     if let Some(r) = runtime {
         // The key Open WebUI sends to the runtime (specs/009 research.md R7).
         let mut s = Secrets::load(dir)?;
@@ -241,11 +222,11 @@ pub fn remove(dir: &Path, name: &str) -> Result<String> {
         s.save(dir)?;
     }
     Ok(format!(
-        "removed agent {name}; its token no longer works. Run `sesh up` to remove its executor."
+        "removed agent {name}; its token no longer works. Run `sesh up` to remove what ran for it."
     ))
 }
 
-/// One line an agent: its id, owner, connectors, runtime and the name
+/// One line an agent: its id, owner, features, runtime and the name
 /// it is shown under (specs/024; `sesh` unless the operator set one).
 pub fn list(dir: &Path) -> Result<Vec<String>> {
     Ok(load(dir)?
@@ -253,11 +234,12 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .map(|a| {
             format!(
-                "{}  {}  {}  {}  shown as {}{}",
+                "{}  {}  {}  {}  {}  shown as {}{}",
                 a.name,
                 a.owner,
-                a.connectors.join(","),
+                a.features.join(","),
                 a.runtime.as_deref().unwrap_or("-"),
+                if a.scripts { "scripts" } else { "no-scripts" },
                 a.shown(),
                 if a.persona.is_some() {
                     ", with a persona"
@@ -276,9 +258,18 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 pub struct Identity {
     pub display_name: Option<Option<String>>,
     pub persona: Option<Option<String>>,
+    /// Whether the agent may send scripts (specs/038, ADR 0044); `None`
+    /// leaves it.
+    pub scripts: Option<bool>,
 }
 
 impl Identity {
+    /// With the scripts grant turned on or off, or left.
+    pub fn with_scripts(mut self, scripts: Option<bool>) -> Self {
+        self.scripts = scripts;
+        self
+    }
+
     /// From the command line's options: a value, or the flag that clears.
     pub fn from_options(
         display_name: Option<String>,
@@ -297,11 +288,12 @@ impl Identity {
             } else {
                 persona.map(Some)
             },
+            scripts: None,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.display_name.is_none() && self.persona.is_none()
+        self.display_name.is_none() && self.persona.is_none() && self.scripts.is_none()
     }
 
     fn apply(&self, a: &mut Agent) {
@@ -310,6 +302,9 @@ impl Identity {
         }
         if let Some(p) = &self.persona {
             a.persona = p.clone();
+        }
+        if let Some(on) = self.scripts {
+            a.scripts = on;
         }
     }
 }
@@ -323,13 +318,13 @@ fn identity_limits(dir: &Path) -> sesh_core::IdentitySettings {
 }
 
 /// Sets or clears an agent's display name and persona. Nothing else of
-/// the agent changes: its id, token, owner, connectors, runtime, secrets
+/// the agent changes: its id, token, owner, features, runtime, secrets
 /// and data stay as they are (specs/024 FR-006). A value that breaks its
 /// rule is refused and nothing is written.
 pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
     if change.is_empty() {
         bail!(
-            "nothing to change: give --display-name, --no-display-name, --persona or --no-persona"
+            "nothing to change: give --display-name, --no-display-name, --persona, --no-persona or --scripts on|off"
         );
     }
     let mut file = load(dir)?;
@@ -339,11 +334,16 @@ pub fn set(dir: &Path, name: &str, change: &Identity) -> Result<String> {
     change.apply(a);
     a.validate_identity(&identity_limits(dir))?;
     let line = format!(
-        "agent {name} is shown as {}{}. Run `sesh up` to apply it.",
+        "agent {name} is shown as {}{}{}. Run `sesh up` to apply it.",
         a.shown(),
         match &a.persona {
             Some(_) => ", with the persona you gave",
             None => ", with the default persona",
+        },
+        match change.scripts {
+            Some(true) => ", and may send scripts (it gets an executor)",
+            Some(false) => ", and may not send scripts (its executor is removed)",
+            None => "",
         }
     );
     file.save(&gateway_dir(dir))?;
@@ -364,24 +364,33 @@ fn restrict(_path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn an_agent_can_be_given_every_connector_the_gateway_serves() {
-        // A new connector fails this until `agent add` accepts it.
-        let mut known: Vec<&str> = KNOWN_CONNECTORS.to_vec();
-        known.extend(TEST_CONNECTORS);
-        known.sort();
-        let mut served: Vec<&str> = sesh_core::CONNECTOR_NAMES.to_vec();
-        served.sort();
-        assert_eq!(known, served);
-        assert_eq!(
-            TEST_CONNECTORS.to_vec(),
-            sesh_core::TEST_CONNECTOR_NAMES.to_vec()
-        );
-    }
-
     use super::*;
 
     /// A fresh data dir with the user ana.
+    #[test]
+    fn scripts_are_off_until_the_operator_turns_them_on() {
+        // specs/038 FR-008 (data-model.md Agent.scripts).
+        let d = tempdir("scripts");
+        add(&d, "ana-main", &["web".into()], "ana", None).unwrap();
+        assert!(!load(&d).unwrap().get("ana-main").unwrap().scripts);
+        let text = std::fs::read_to_string(gateway_dir(&d).join("agents.toml")).unwrap();
+        assert!(!text.contains("scripts"), "omitted when off: {text}");
+        assert!(list(&d).unwrap()[0].contains("  no-scripts  "));
+        let on = Identity::default().with_scripts(Some(true));
+        let line = set(&d, "ana-main", &on).unwrap();
+        assert!(line.contains("may send scripts"), "{line}");
+        assert!(load(&d).unwrap().get("ana-main").unwrap().scripts);
+        assert!(list(&d).unwrap()[0].contains("  scripts  "));
+        let off = Identity::default().with_scripts(Some(false));
+        assert!(set(&d, "ana-main", &off).unwrap().contains("may not send"));
+        assert!(!load(&d).unwrap().get("ana-main").unwrap().scripts);
+        // Granted when it is added.
+        let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
+        let msg = add_with(&d, "ana-two", &["web".into()], &served, "ana", None, &on).unwrap();
+        assert!(msg.contains("gets an executor"), "{msg}");
+        assert!(load(&d).unwrap().get("ana-two").unwrap().scripts);
+    }
+
     #[test]
     fn set_changes_only_how_an_agent_is_shown() {
         // specs/024 US4 scenarios 1, 2 and 4; FR-006.
@@ -418,14 +427,14 @@ mod tests {
                 &after.name,
                 &after.token_sha256,
                 &after.owner,
-                &after.connectors,
+                &after.features,
                 &after.runtime
             ),
             (
                 &before.name,
                 &before.token_sha256,
                 &before.owner,
-                &before.connectors,
+                &before.features,
                 &before.runtime
             )
         );
@@ -491,10 +500,11 @@ mod tests {
     fn add_takes_a_display_name_and_refuses_a_bad_one_before_writing() {
         let d = tempdir("addid");
         let id = Identity::from_options(Some("max".into()), false, None, false);
-        add_with(&d, "ana-main", &["docs".into()], "ana", None, &id).unwrap();
+        let served = crate::gateway_image::Served::parse(crate::host::fake::FAKE_FEATURES).unwrap();
+        add_with(&d, "ana-main", &["docs".into()], &served, "ana", None, &id).unwrap();
         assert_eq!(load(&d).unwrap().agents[0].shown(), "max");
         let bad = Identity::from_options(Some("x".repeat(40)), false, None, false);
-        assert!(add_with(&d, "ana-two", &["docs".into()], "ana", None, &bad).is_err());
+        assert!(add_with(&d, "ana-two", &["docs".into()], &served, "ana", None, &bad).is_err());
         assert!(load(&d).unwrap().get("ana-two").is_none());
         assert!(!token_path(&d, "ana-two").exists(), "no token was written");
     }
@@ -508,56 +518,45 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_on_an_older_runtime_moves_to_the_current_one() {
-        // specs/019 FR-014.
-        let dir = tempdir("move");
-        add(
-            &dir,
-            "old",
-            &["search".into()],
-            "ana",
-            Some(crate::runtime::NAME),
-        )
-        .unwrap();
-        add(&dir, "plain", &["search".into()], "ana", None).unwrap();
-        add(
-            &dir,
-            "cur",
-            &["search".into()],
-            "ana",
-            Some(crate::runtime::NAME),
-        )
-        .unwrap();
+    fn an_agent_on_a_runtime_sesh_doesnt_run_is_reported_with_the_fix() {
+        // ADR 0043 d30: nothing moves an agent from another runtime.
+        let dir = tempdir("runtime");
+        for (name, rt) in [
+            ("old", Some(crate::runtime::NAME)),
+            ("plain", None),
+            ("cur", Some(crate::runtime::NAME)),
+        ] {
+            add(&dir, name, &["web".into()], "ana", rt).unwrap();
+        }
+        assert!(unknown_runtimes(&dir).unwrap().is_empty());
         let mut f = load(&dir).unwrap();
         f.agents[0].runtime = Some("an-older-runtime".into());
         f.save(&gateway_dir(&dir)).unwrap();
-        assert_eq!(move_to_current_runtime(&dir).unwrap(), vec!["old"]);
-        let f = load(&dir).unwrap();
-        assert_eq!(f.agents[0].runtime.as_deref(), Some(crate::runtime::NAME));
-        assert_eq!(f.agents[1].runtime, None, "no runtime stays none");
-        assert!(move_to_current_runtime(&dir).unwrap().is_empty(), "once");
-    }
-
-    #[test]
-    fn an_older_runtimes_volume_is_found_by_its_shape_only() {
-        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let vols = v(&[
-            "older-bob-data",
-            "runtime-bob-data",
-            "browser-bob-profile",
-            "paperless-data",
-            "runtime-x-bob-data",
-            "older-bobby-data",
-            "-bob-data",
-        ]);
-        assert_eq!(old_runtime_volumes("bob", &vols), v(&["older-bob-data"]));
-        assert!(old_runtime_volumes("ann", &vols).is_empty());
+        let r = unknown_runtimes(&dir).unwrap();
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(
+            r[0].contains("agent old has runtime \"an-older-runtime\"")
+                && r[0].contains("sesh agent remove old"),
+            "{r:?}"
+        );
+        assert_eq!(
+            load(&dir).unwrap().agents[0].runtime.as_deref(),
+            Some("an-older-runtime"),
+            "nothing is rewritten"
+        );
     }
 
     #[test]
     fn add_stores_only_the_hash_for_the_gateway() {
         let dir = tempdir("add");
-        let msg = add(&dir, "alice", &["search".into(), "geo".into()], "ana", None).unwrap();
+        let msg = add(
+            &dir,
+            "alice",
+            &["web".into(), "weather".into()],
+            "ana",
+            None,
+        )
+        .unwrap();
         let token = std::fs::read_to_string(token_path(&dir, "alice")).unwrap();
         assert!(!msg.contains(&token), "the token must never be printed");
         let gw = std::fs::read_to_string(gateway_dir(&dir).join("agents.toml")).unwrap();
@@ -573,7 +572,7 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         assert!(
-            add(&dir, "alice", &["search".into()], "ana", None).is_err(),
+            add(&dir, "alice", &["web".into()], "ana", None).is_err(),
             "duplicate"
         );
     }
@@ -581,19 +580,12 @@ mod tests {
     #[test]
     fn every_agent_is_a_users_and_may_have_a_runtime() {
         // specs/016: the relay checks the owner, so personal runtimes are
-        // fine; there is no Household to own an agent.
+        // fine; only a user owns an agent.
         let dir = tempdir("personal-rt");
-        let msg = add(
-            &dir,
-            "anabot",
-            &["search".into()],
-            "ana",
-            Some("agents-sdk"),
-        )
-        .unwrap();
+        let msg = add(&dir, "anabot", &["web".into()], "ana", Some("agents-sdk")).unwrap();
         assert!(msg.contains("sesh user link ana --email"), "{msg}");
         for owner in ["household", "ben", ""] {
-            let e = add(&dir, "x", &["search".into()], owner, None).unwrap_err();
+            let e = add(&dir, "x", &["web".into()], owner, None).unwrap_err();
             let e = e.to_string();
             assert!(
                 e.contains("agents are personal") && e.contains("users: ana"),
@@ -602,32 +594,50 @@ mod tests {
         }
         assert!(ownerless(&dir).unwrap().is_empty());
         let mut f = load(&dir).unwrap();
-        f.agents[0].owner = "household".into();
-        f.agents.push(Agent {
-            owner: String::new(),
-            name: "old".into(),
-            ..f.agents[0].clone()
-        });
+        f.agents[0].owner = "gone".into();
         f.save(&gateway_dir(&dir)).unwrap();
         let o = ownerless(&dir).unwrap();
-        assert_eq!(o.len(), 2, "{o:?}");
-        assert!(o[0].contains("anabot") && o[0].contains("sesh agent remove anabot"));
-        assert!(o[1].contains("has no owner"));
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert!(
+            o[0].contains("anabot")
+                && o[0].contains("owner \"gone\", which isn't a user")
+                && o[0].contains("sesh agent remove anabot")
+        );
     }
 
     #[test]
-    fn validates_names_and_connectors() {
+    fn validates_names_and_features_from_the_gateways_list() {
+        // L-OPS-032: the names are the gateway image's; none is the CLI's.
         let dir = tempdir("val");
-        assert!(add(&dir, "Bad Name", &["search".into()], "ana", None).is_err());
+        assert!(add(&dir, "Bad Name", &["web".into()], "ana", None).is_err());
         assert!(add(&dir, "bob", &[], "ana", None).is_err());
-        assert!(add(&dir, "bob", &["email".into()], "ana", None).is_err());
+        // An old name, or a test-only feature outside stub mode: refused.
+        for f in ["email", "search", "feeds", "task", "testgate"] {
+            let e = add(&dir, "bob", &[f.into()], "ana", None).unwrap_err();
+            assert!(e.to_string().contains("serves no feature"), "{e}");
+        }
+        let served = crate::gateway_image::Served {
+            features: vec!["notes".into()],
+            ..Default::default()
+        };
+        add_with(
+            &dir,
+            "bob",
+            &["notes".into()],
+            &served,
+            "ana",
+            None,
+            &Identity::default(),
+        )
+        .unwrap();
+        assert_eq!(load(&dir).unwrap().agents[0].features, ["notes"]);
     }
 
     #[test]
     fn a_runtime_agent_gets_an_api_key_and_loses_it_on_removal() {
         let dir = tempdir("rt");
         assert!(
-            add(&dir, "h", &["search".into()], "ana", Some("other"))
+            add(&dir, "h", &["web".into()], "ana", Some("other"))
                 .unwrap_err()
                 .to_string()
                 .contains("the agent runtime is agents-sdk")
@@ -635,7 +645,7 @@ mod tests {
         let msg = add(
             &dir,
             "house-hold",
-            &["search".into()],
+            &["web".into()],
             "ana",
             Some("agents-sdk"),
         )
@@ -656,7 +666,7 @@ mod tests {
                 .as_deref(),
             Some("agents-sdk")
         );
-        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  shown as sesh"));
+        assert!(list(&dir).unwrap()[0].ends_with("  agents-sdk  no-scripts  shown as sesh"));
         remove(&dir, "house-hold").unwrap();
         assert!(Secrets::load(&dir).unwrap().get(key).is_none());
     }
@@ -664,7 +674,7 @@ mod tests {
     #[test]
     fn remove_revokes() {
         let dir = tempdir("rm");
-        add(&dir, "bob", &["search".into()], "ana", None).unwrap();
+        add(&dir, "bob", &["web".into()], "ana", None).unwrap();
         let token = std::fs::read_to_string(token_path(&dir, "bob")).unwrap();
         remove(&dir, "bob").unwrap();
         assert!(load(&dir).unwrap().by_token(&token).is_none());
