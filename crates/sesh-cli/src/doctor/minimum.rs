@@ -171,10 +171,10 @@ mod tests {
         assert!(!below);
         for want in [
             "Postgres 16",
-            "Infisical v0.167.15",
+            "Infisical v0.167.18",
             "Open WebUI v0.13.5",
-            "LiteLLM v1.111.0",
-            "ntfy v2.38.2",
+            "LiteLLM 1.112.2",
+            "ntfy v2.38.3",
             "Chromium 156",
             "workerd 1.20261125",
         ] {
