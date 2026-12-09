@@ -40,7 +40,7 @@ description: "Task list for spec 045: a person's Google Sheets"
 ## Phase 6: Documents
 
 - [x] T013 `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `specs/037-features-and-core/contracts/feature.md`, `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx`, `docs/architecture.svg` (FR-013).
-- [ ] T014 `make check`; `household_work_stack`, `eval_stack` and `eval_failing_stack` locally; the stack groups in CI.
+- [x] T014 `make check`; `household_work_stack`, `eval_stack` and `eval_failing_stack` locally; the stack groups in CI.
 
 ## Dependencies
 
