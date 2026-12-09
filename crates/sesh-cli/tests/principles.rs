@@ -184,6 +184,17 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/google_sheets/client.rs"],
         cli: &[],
     },
+    // specs/046 (ADR 0047 d1): Google's hosted MCP server for Slides,
+    // held by the one feature that maps its tools.
+    Component {
+        name: "Google Slides' MCP server",
+        markers: &[
+            "slidesmcp.googleapis.com",
+            "googleapis.com/auth/presentations",
+        ],
+        gateway: &["features/google_slides/client.rs"],
+        cli: &[],
+    },
     // specs/043 (ADR 0046 d2, d4): Google's People API, the one REST API
     // of Google's the gateway reaches, held by the one feature that
     // calls it.

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Feature**: specs/045-google-sheets; a later spec for `google_slides`
+- **Feature**: specs/045-google-sheets; specs/046-google-slides
 - **Supersedes / Amends**: ADR 0045 (decision 3: two more features; decision 5: two more hosts, one module each)
 
 ## Context

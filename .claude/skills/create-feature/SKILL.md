@@ -127,7 +127,9 @@ One `Action` per read or change, whatever surface reaches it
   the service's servers (`google_docs`: Drive and Docs, each a declared
   outside service, both held by its one `client.rs`; `google_sheets`:
   a grid of cells as an argument, `Vec<Vec<core::input::Cell>>`, shown
-  on its ask by `about`; `google_mail`:
+  on its ask by `about`; `google_slides`: a batch update built in
+  `client.rs`, one function a request kind, and ids it makes itself;
+  `google_mail`:
   a standing rule by recipient, `Kind::Address` over `Source::Lists`,
   and a list of file references on an ask). You never see a token: call the
   service's hosted MCP server with `cx.mcp(component, tool, arguments)`

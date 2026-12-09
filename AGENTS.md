@@ -38,7 +38,7 @@ sesh is developed spec-first. Before changing anything:
   feature's `client.rs`, and its OAuth endpoints only by
   `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
   Drive and Docs by `google_docs`, Gmail by `google_mail`, Sheets by
-  `google_sheets` (ADR 0047). The one
+  `google_sheets`, Slides by `google_slides` (ADR 0047). The one
   exception is the People REST API, by `google_contacts`' `client.rs`,
   because Google's server for contacts cannot write; it ends when
   that server can (ADR 0046). No other REST API of Google's is
@@ -51,6 +51,11 @@ sesh is developed spec-first. Before changing anything:
   every time, with no standing rule and every cell on the card. No
   action takes a batch-update request: each builds its own (ADR 0047
   d3). It finds, creates, shares and deletes no file.
+- `google_slides` changes a presentation only on the person's yes,
+  every time, with no standing rule and every word on the card. A
+  change is one batch update of requests its `client.rs` builds; no
+  action takes one (ADR 0047 d3). It moves or removes only an id that
+  is a slide, and finds, creates, shares and deletes no file.
 - `google_mail` sends as the person: a send is asked every time, or
   covered by the person's standing rule for exactly its recipients
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
@@ -123,8 +128,8 @@ runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
 `files`, `browser`, `schedule`, `goal`, `google_calendar`,
-`google_docs`, `google_mail`, `google_contacts` and `google_sheets`, and on
-a test stack only
+`google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
+`google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it
