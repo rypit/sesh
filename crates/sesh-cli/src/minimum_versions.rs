@@ -57,7 +57,7 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "Infisical",
-        minimum: "0.167.15",
+        minimum: "0.167.18",
         why: "is the secret store, holding every credential sesh keeps",
         image: Some(("infisical", "")),
         read: Read::Tag,
@@ -71,14 +71,14 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "LiteLLM",
-        minimum: "1.111.0",
+        minimum: "1.112.2",
         why: "routes every model call, holding the inference keys and limiting each key to its aliases",
         image: Some(("litellm", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "ntfy",
-        minimum: "2.38.2",
+        minimum: "2.38.3",
         why: "carries approval notices to phones, each person's topic read only by them",
         image: Some(("ntfy", "")),
         read: Read::Tag,
@@ -414,7 +414,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("ntfy v2.1.0 is below"), "{e}");
-        let floating = crate::up::COMPOSE_YAML.replace("ntfy:v2.38.2@", "ntfy:latest@");
+        let floating = crate::up::COMPOSE_YAML.replace("ntfy:v2.38.3@", "ntfy:latest@");
         let e = require_pins(&[&floating]).unwrap_err().to_string();
         assert!(e.contains("names no version"), "{e}");
         let e = require_pins(&[]).unwrap_err().to_string();
