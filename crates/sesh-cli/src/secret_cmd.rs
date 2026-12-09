@@ -25,6 +25,8 @@ pub struct Listed {
     pub class: &'static str,
     pub readers: Vec<String>,
     pub purpose: &'static str,
+    /// How a new value is applied (`Apply::label`).
+    pub apply: &'static str,
     pub last_rotated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_to_change: Option<&'static str>,
@@ -61,6 +63,7 @@ pub fn list(dir: &Path) -> Result<Vec<Listed>> {
                 readers: readers_of(row, &n),
                 class: row.class.label(),
                 purpose: row.purpose,
+                apply: row.apply.label(),
                 last_rotated: meta.keys.get(&n).and_then(|t| t.rotated),
                 where_to_change: row.where_to_change,
                 name: n,
@@ -143,7 +146,7 @@ fn gateway_post(ctx: &Ctx, s: &Secrets, path: &str, body: &Value) -> Result<Valu
         .get("SESH_GATEWAY_ADMIN_TOKEN")
         .context("SESH_GATEWAY_ADMIN_TOKEN missing; run `sesh init`")?;
     let r = ctx.http.post(
-        &format!("{}{path}", crate::credential::admin_url()),
+        &format!("{}{path}", crate::admin::admin_url()),
         Some(token),
         body,
     )?;
@@ -151,17 +154,16 @@ fn gateway_post(ctx: &Ctx, s: &Secrets, path: &str, body: &Value) -> Result<Valu
         bail!(
             "the gateway refused ({}): {}",
             r.status,
-            r.body["reason"].as_str().unwrap_or("")
+            r.body["message"].as_str().unwrap_or("")
         );
     }
     Ok(r.body)
 }
 
 fn gateway_get(ctx: &Ctx, token: &str, path: &str) -> Result<(u16, Value)> {
-    let r = ctx.http.get(
-        &format!("{}{path}", crate::credential::admin_url()),
-        Some(token),
-    )?;
+    let r = ctx
+        .http
+        .get(&format!("{}{path}", crate::admin::admin_url()), Some(token))?;
     Ok((r.status, r.body))
 }
 
@@ -216,11 +218,19 @@ fn apply(ctx: &Ctx, key: &str, row: &Secret, s: &Secrets, new: &str) -> Result<S
             ))
         }
         Apply::ServiceAdmin(svc) => {
+            // The install's credential of the feature whose seam reaches
+            // the service, set there by the gateway (L-OPS-013).
             let (path, what) = match svc {
-                Admin::Paperless => ("/paperless/admin-password", "Paperless's admin account"),
-                _ => ("/feeds/admin-password", "Miniflux's admin account"),
+                Admin::Paperless => (
+                    "/credentials/docs/ADMIN_PASSWORD",
+                    "Paperless's admin account",
+                ),
+                _ => (
+                    "/credentials/news/ADMIN_PASSWORD",
+                    "Miniflux's admin account",
+                ),
             };
-            gateway_post(ctx, s, path, &json!({"password": new}))?;
+            gateway_post(ctx, s, path, &json!({"value": new}))?;
             Ok(format!(
                 "applied the new {key} ({what}, through the gateway)"
             ))
@@ -335,7 +345,7 @@ fn retire(
         Apply::InfisicalClientSecret => {
             let admin = crate::infisical::admin_token(ctx.http, s)?;
             let admin = admin.as_str();
-            let identity = crate::infisical::gateway_identity(ctx.http, s)?;
+            let identity = crate::infisical::gateway_identity(s)?;
             let keep = s
                 .get(secrets::INFISICAL_GATEWAY_CLIENT_SECRET_ID)
                 .unwrap_or_default();
@@ -425,7 +435,7 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
             Apply::InfisicalClientSecret => {
                 let admin = crate::infisical::admin_token(ctx.http, &s)?;
                 let admin = admin.as_str();
-                let identity = crate::infisical::gateway_identity(ctx.http, &s)?;
+                let identity = crate::infisical::gateway_identity(&s)?;
                 let (secret, id) = crate::infisical::new_client_secret(ctx.http, admin, &identity)?;
                 (
                     Some(secret),
@@ -586,6 +596,7 @@ mod tests {
                 state: "running".into(),
                 health: "healthy".into(),
                 published: vec![],
+                image: String::new(),
             })
             .collect();
         f
@@ -713,12 +724,14 @@ mod tests {
         apply(&ctx, "MINIFLUX_ADMIN_PASSWORD", row, &s, "the-new-one").unwrap();
         let seen = seen.borrow();
         assert!(
-            seen[0].0.ends_with("/admin/feeds/admin-password"),
+            seen[0]
+                .0
+                .ends_with("/admin/credentials/news/ADMIN_PASSWORD"),
             "{:?}",
             seen[0].0
         );
         assert!(!seen[0].0.contains("the-new-one"));
-        assert_eq!(seen[0].1.as_ref().unwrap()["password"], "the-new-one");
+        assert_eq!(seen[0].1.as_ref().unwrap()["value"], "the-new-one");
     }
 
     #[test]
@@ -742,6 +755,10 @@ mod tests {
         assert!(text.contains("(change in Infisical's settings, as admin@sesh.local)"));
         let json = serde_json::to_string(&rows).unwrap();
         assert!(json.contains("\"class\":\"rotate, signs out\""));
+        // The stack tests pick one rotation per way of applying a value.
+        assert_eq!(row("POSTGRES_PASSWORD").apply, "postgres superuser");
+        assert_eq!(row("GATEWAY_DB_PASSWORD").apply, "settings");
+        assert!(json.contains("\"apply\":\"service admin: paperless\""));
     }
 
     #[test]

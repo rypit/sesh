@@ -72,6 +72,7 @@ attribute or a link: no `Block` field accepts it there.
 | `title` | `Line` |
 | `sub` | `Option<Line>` |
 | `actions` | `Vec<Action>` |
+| `more` | `Vec<Action>`: the less-used ones, behind the row's own "More" disclosure (drawn as `Details` is) |
 | `id` | a string the handler gives back (a fact id, a schedule id, a site) |
 
 ## Action

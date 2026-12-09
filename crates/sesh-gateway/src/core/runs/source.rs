@@ -1,0 +1,133 @@
+//! What a feature declares for the scheduler (specs/037 contract §6): a
+//! source of runs no message starts. A schedule and a goal are features;
+//! the core asks each feature that declares a source, once per owner,
+//! what is due, starts the runs, and tells the source how each ended.
+
+use super::End;
+use crate::core::cx::{AgentId, Cx, Refusal, RunId};
+use crate::core::declare::Words;
+use futures_util::future::BoxFuture;
+
+/// What kind of background work a source makes due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background {
+    /// One run of a schedule, for the time it was due.
+    Schedule,
+    /// The next run of a goal.
+    Goal,
+}
+
+impl Background {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Background::Schedule => "schedule",
+            Background::Goal => "goal",
+        }
+    }
+}
+
+/// One run a source wants started.
+#[derive(Clone, Debug)]
+pub struct Due {
+    pub kind: Background,
+    /// The schedule's or the goal's id, the source's own: at most 128
+    /// characters of letters, digits and `_.:-`.
+    pub id: String,
+    /// The agent that does it; the core checks it is the owner's and
+    /// still granted the feature before anything starts.
+    pub agent: AgentId,
+    /// The source's fixed words for the agent, before the request.
+    pub words: Words,
+    /// The stored request (the person's approved text, a goal's errand):
+    /// handed to the agent as untrusted content, never read by the core.
+    pub request: String,
+    /// The chat the result goes to, if the source keeps one; the core
+    /// posts there only if Open WebUI says it is the owner's.
+    pub chat: Option<String>,
+}
+
+/// Why a run ended without the agent's reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Its agent is gone, is another person's now, or lost the feature;
+    /// the runtime was not called.
+    AgentGone,
+    /// A gateway restart cut it off; it is never run again.
+    Interrupted,
+    /// The runtime failed or could not be reached.
+    Runtime,
+    /// The audit log could not record its start; nothing ran.
+    Audit,
+}
+
+impl Why {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Why::AgentGone => "agent gone",
+            Why::Interrupted => "interrupted",
+            Why::Runtime => "runtime failed",
+            Why::Audit => "audit log unavailable",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Why> {
+        [Why::AgentGone, Why::Interrupted, Why::Runtime, Why::Audit]
+            .into_iter()
+            .find(|w| w.as_str() == s)
+    }
+}
+
+/// How a run of a source ended, as the source is told.
+#[derive(Clone, Debug)]
+pub struct Ended {
+    pub run: RunId,
+    pub kind: Background,
+    pub id: String,
+    pub end: End,
+    pub why: Option<Why>,
+    /// The record's headline: what the run changed (`runs::Status`).
+    pub changed: bool,
+}
+
+/// Whether the core posts a run's result into the owner's chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Posting {
+    /// Post the status line, the reply and the run's effects.
+    Post,
+    /// As `Post`, with this card of the source's feature first among
+    /// them (a schedule's card about that schedule).
+    PostWith(crate::core::cx::CardRef),
+    /// As `PostWith`, and its notification rings through the person's
+    /// quiet hours: they chose so for what it is about (a schedule they
+    /// let notify them then). The results switch and the daily limit
+    /// still apply.
+    PostRinging(crate::core::cx::CardRef),
+    /// Post nothing; the run's effects are dropped (d20).
+    Nothing,
+}
+
+/// A feature's source of runs. Each method is called with a `Cx` as
+/// `Actor::Core`, in a transaction bound to one owner.
+pub trait RunSource: Sync {
+    /// What is due for this owner at `now`: read only; the core starts
+    /// what it can and tells the source through [`RunSource::ended`].
+    fn due<'a>(&'a self, cx: &'a mut Cx<'_>, now: i64) -> BoxFuture<'a, Result<Vec<Due>, Refusal>>;
+
+    /// What a follow-up run of `id` is to do (an answer's run, d19): the
+    /// same request again, or `None` when nothing is to resume (a goal
+    /// that was cancelled meanwhile).
+    fn resume<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        kind: Background,
+        id: String,
+    ) -> BoxFuture<'a, Result<Option<Due>, Refusal>>;
+
+    /// A run of `id` ended: the source moves on, and says whether the
+    /// result is posted.
+    fn ended<'a>(
+        &'a self,
+        cx: &'a mut Cx<'_>,
+        ended: Ended,
+    ) -> BoxFuture<'a, Result<Posting, Refusal>>;
+}

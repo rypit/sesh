@@ -4,16 +4,17 @@
 
 A local-first AI agent platform for one household, being built: the
 aim is always-on agents for each person, each agent one person's, that
-can handle documents, browsing, feeds and errands (mail and calendar
-were removed for now and return later).
+can handle documents, browsing, news and errands.
 Every agent reaches the world through **one trusted gateway**, so no
 agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
 
 - **Assistant mode**: each person chats with their own agents (an
-  Agents SDK runtime per agent, in Open WebUI), and nobody else can. Agents use search (SearXNG,
-  Kiwix), weather and maps, their owner's documents (Paperless-ngx), feeds (Miniflux), a sandboxed
-  browser and memory, all through the gateway. Planned: Telegram.
+  Agents SDK runtime per agent, in Open WebUI), and nobody else can. Agents use web search
+  (SearXNG), Wikipedia (Kiwix), weather, places, their owner's documents (Paperless-ngx), news
+  (Miniflux), files, a sandboxed browser, schedules, goals and memory, and, once their owner
+  connects a Google account, its calendar, mail, contacts, Drive files, documents, spreadsheets
+  and presentations, all through the gateway.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
   agents and credentials, rotates any secret (`sesh secret rotate`), and
   backs up and restores everything (`sesh backup`, `sesh restore`).
@@ -25,7 +26,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI or Telegram; agents, and the per-agent code executor that runs their scripts, reach search, weather and maps, Paperless-ngx, a sandboxed browser and their memory only through the Code Mode gateway, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux, a sandboxed browser and their owner's Google account (calendar, mail, files, contacts) only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -59,7 +60,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 002 Gateway core ([`specs/002-gateway-core/`](specs/002-gateway-core/)): the gateway, sandboxed scripts, search and weather, audit
 - [x] 003 Model evals ([`specs/003-model-evals/`](specs/003-model-evals/)): a pass rate for any model as a tool caller
 - [x] 004 Secrets and approvals ([`specs/004-secrets-approvals/`](specs/004-secrets-approvals/)): a secret store only the gateway reads; approvals on your phone
-- [x] 005 Google and Paperless, with per-user identity ([`specs/005-google-paperless/`](specs/005-google-paperless/)): your documents, never anyone else's (its mail, calendar and contacts were removed for now in 036)
+- [x] 005 Paperless, with per-user identity ([`specs/005-google-paperless/`](specs/005-google-paperless/)): your documents, never anyone else's
 - [x] 006 RSS feeds (Miniflux) ([`specs/006-rss-feeds/`](specs/006-rss-feeds/)): feeds per person, added with approval
 - [x] 007 Service isolation ([`specs/007-service-isolation/`](specs/007-service-isolation/)): a database login and a Redis per service
 - [x] 008 Network isolation ([`specs/008-network-isolation/`](specs/008-network-isolation/)): no shared network; each service reaches only its neighbours
@@ -81,19 +82,27 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 024 Identity and profile ([`specs/024-identity-and-memory/`](specs/024-identity-and-memory/)): each agent knows its name, who it helps and what day it is; it saves what you tell it about yourself, keeps a small profile of you on every turn, and you have a page to see and forget what it remembers
 - [x] 025 Inference stack for tests ([`specs/025-inference-stack/`](specs/025-inference-stack/)): a tiny chat, embedding and reranking model the tests can run against, never part of an install
 - [x] 026 Model channel ([`specs/026-model-channel/`](specs/026-model-channel/)): the gateway's own restricted way to a model for single-purpose jobs such as reading a file, with fixed instructions, no tools, and a key that reaches nothing else
-- [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh search check`.
+- [x] 027 Search ([`specs/027-search/`](specs/027-search/)): one search across everything of yours that sesh keeps, by exact phrase, by words and by meaning, best first. The embedding and reranking models run on your inference server; sesh no longer runs one of its own. Quality on real models is measured with `sesh library check`.
 - [x] 028 Files ([`specs/028-files/`](specs/028-files/)): attach a document or a photo to a chat and your agent can read it, find passages in it and answer from it; your files stay in Open WebUI, where you already see and delete them. Your agent can hand files back as cards under its reply: a text, Markdown or CSV file it writes, a PDF or a spreadsheet the gateway makes from its content, or a file it holds (a mail attachment, a stored document, a download). `sesh files list|remove <owner>` is the operator's side, and `[gateway.files] max_age_days` removes files past an age.
 - [x] 029 Inference setup ([`specs/029-inference-setup/`](specs/029-inference-setup/)): setup asks for every model sesh needs and how much each takes, an incomplete install doesn't start, and the gateway keeps its own model calls within each model's limit
 - [x] 030 Turn budget ([`specs/030-turn-budget/`](specs/030-turn-budget/)): each agent keeps a turn within its model's context limit: the newest part of a long chat, tool results cut to fit and saying so, and a plain reply when a message is too long
 - [x] 031 Memory cards ([`specs/031-memory-cards/`](specs/031-memory-cards/)): ask your agent what it remembers and a card appears in the chat where you correct or forget each fact; each one says who changed it last, the agent or you, with its history. Only sesh's own frames appear in a chat, and a previewed page can send nothing out
 - [x] 032 Approval summaries ([`specs/032-approval-summaries/`](specs/032-approval-summaries/)): an approval reads as a question and a short summary in sesh's own words, with the whole call one tap away
 - [x] 034 Cards in place of links ([`specs/034-cards-in-place-of-links/`](specs/034-cards-in-place-of-links/)): every frame sesh adds to a chat is a card with one look; under a scheduled result or a task's result you pause, extend or cancel it right there, and you can ask your agent to show your schedules and tasks
-- [x] 036 Google removed for now ([`specs/036-remove-google/`](specs/036-remove-google/)): the `mail`, `calendar` and `contacts` connectors and their cards are taken out before the gateway is reorganised, and return later
+- [x] 036 Mail, calendar and contacts removed for now ([`specs/036-remove-google/`](specs/036-remove-google/)): taken out before the gateway was reorganised, to return later
+- [x] 037 Features and a core ([`specs/037-features-and-core/`](specs/037-features-and-core/), [ADR 0043](docs/decisions/0043-features-and-a-core.md)): the gateway is a core that runs every action the same way, from an agent, a card or the operator, and features, each one folder: `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`, `files`, `browser`, `schedule` and `goal`. `sesh <feature> <action> <owner>` runs any feature's command
+- [x] 038 Direct tools, scripts by grant ([`specs/038-direct-tools/`](specs/038-direct-tools/), [ADR 0044](docs/decisions/0044-direct-tools-scripts-by-grant.md)): an agent calls each action as a tool of its own; running scripts is a grant, off unless the operator turns it on
+- [x] 039 A person's grant, and their calendar ([`specs/039-google-calendar/`](specs/039-google-calendar/), [ADR 0045](docs/decisions/0045-google-returns-through-its-mcp-servers.md)): you connect your own Google account on a card, and your agent reads your calendar and changes it on your yes. Google is reached only through its hosted MCP servers, and no agent ever holds a token
+- [x] 040 Drive files and documents ([`specs/040-google-docs/`](specs/040-google-docs/)): your agent finds and reads your Drive files, and creates and edits a Google Doc on your yes
+- [x] 041 Gmail ([`specs/041-google-mail/`](specs/041-google-mail/)): your agent reads your mail and sends as you; a send is asked every time, or covered by a rule of yours for exactly its recipients
+- [x] 042 One client a person ([`specs/042-one-client-a-person/`](specs/042-one-client-a-person/)): you type your Google client once; each feature still asks for its own consent
+- [x] 043 Contacts ([`specs/043-google-contacts/`](specs/043-google-contacts/), [ADR 0046](docs/decisions/0046-contacts-return-through-the-people-api.md)): your agent finds your contacts, and adds, changes or removes one only on your yes
+- [x] 044 MCP request headers ([`specs/044-mcp-request-headers/`](specs/044-mcp-request-headers/)): every request to a hosted MCP server names its method and tool as the protocol now requires
+- [x] 045 Sheets ([`specs/045-google-sheets/`](specs/045-google-sheets/), [ADR 0047](docs/decisions/0047-sheets-and-slides-through-their-mcp-servers.md)): your agent reads a range exactly and writes cells, adds rows, empties a range and adds a tab, each on your yes with every cell on the card
+- [x] 046 Slides ([`specs/046-google-slides/`](specs/046-google-slides/)): your agent reads a presentation slide by slide and adds a slide, changes or replaces text, and moves or removes a slide, each on your yes
 
 Planned, in no fixed order:
 
-- [ ] Mail and calendar again, in the gateway's new shape (removed for now in 036, [ADR 0042](docs/decisions/0042-google-removed.md))
-- [ ] Google Docs (read-only): search and read your Google Docs
 - [ ] Operator skills
 - [ ] What the functional review lists ([#68](https://github.com/rypit/sesh/issues/68)): more mail and calendar actions, a way to connect outside apps, schedules that start on an event, and a page of your own for connections and logins
 
@@ -106,9 +115,9 @@ With Docker and Rust installed, no model needed:
 ```bash
 make images IMAGES="stub gateway executor"   # make images builds all five
 cargo install --path crates/sesh-cli
-sesh init --stub --home 59.91,10.75
+sesh init --stub
 sesh user add me
-sesh agent add test --connectors search,geo --owner me
+sesh agent add test --features web,weather --owner me
 sesh up
 sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
@@ -147,10 +156,10 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   shows it).
   Tapping it opens a page that shows exactly what will run. Approve, and
   the agent's identical call runs once.
-- **Credentials:** they reach the secret store, Infisical, only through
-  a one-time form, created with
-  `sesh credential request <connector> <NAME>`. Only the gateway can
-  read them.
+- **Credentials:** a person types a site's login on a card in the chat
+  when their agent needs it; it goes straight to the secret store,
+  Infisical, and only the gateway can read it. The install's own keys
+  are made by `sesh init` and `sesh up`.
 - **Your phone:** run `tailscale serve` for ports 7002 (approvals) and
   8090 (ntfy), and set `approvals_base_url` in `sesh.toml`. Then
   subscribe in the ntfy app as `u-<user>`, with `NTFY_PASSWORD_<USER>`
@@ -168,6 +177,12 @@ needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.
+
+An agent acts by calling its features' tools. To let one also send a
+script that uses several tools in one turn, grant it scripts (`sesh
+agent set <id> --scripts on`, then `sesh up`): only then does it get an
+executor. `sesh eval --scripts` runs the eval that way, so `sesh eval
+compare` shows what scripts are worth for your model.
 
 ## Repository
 

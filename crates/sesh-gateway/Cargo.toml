@@ -14,7 +14,9 @@ axum = { workspace = true, features = ["ws"] }
 base64.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+schemars.workspace = true
 sesh-core.workspace = true
 sha2.workspace = true
 tokio.workspace = true

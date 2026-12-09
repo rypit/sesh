@@ -1,0 +1,34 @@
+# The eval agent's executor (specs/038, ADR 0044 d6): `sesh eval --scripts`
+# adds this file to deploy/eval/compose.yaml, and grants the eval's agent
+# scripts, so a run can be compared with one that calls tools directly.
+# Without it the eval project has no executor, and its gateway listens
+# for none.
+services:
+  gateway-eval:
+    environment:
+      SESH_EXECUTOR_URL: http://executor-eval:8000
+      SESH_EXECUTOR_LISTEN: 0.0.0.0:7001
+    networks:
+      eval-exec: {}
+
+  # The untrusted executor: its only network holds the eval gateway (ADR 0004).
+  executor-eval:
+    image: ${SESH_EXECUTOR_IMAGE:-sesh-executor:dev}
+    environment:
+      SESH_GATEWAY_ADDRESS: gateway-eval:7001
+    networks: [eval-exec]
+    read_only: true
+    tmpfs: [/var/lib/sesh-executor]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sesh-executor-supervisor", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+networks:
+  eval-exec:
+    internal: true

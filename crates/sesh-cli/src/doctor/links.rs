@@ -9,6 +9,7 @@ pub(super) fn links_check(
     config: &Config,
     secrets: &Secrets,
     http: &dyn Http,
+    admin: &crate::webui::AdminSession,
     users: &UsersFile,
     owners: &[String],
 ) -> Check {
@@ -24,7 +25,8 @@ pub(super) fn links_check(
             "run `sesh init`",
         );
     };
-    let accounts = match crate::webui::sign_in(http, &base, email, pw)
+    let accounts = match admin
+        .token(http, &base, email, pw)
         .and_then(|t| crate::webui::list_users(http, &base, &t))
     {
         Ok(a) => a,
@@ -123,7 +125,7 @@ mod tests {
             ],
         };
         let owners = vec!["ana".to_string(), "cy".into()];
-        let ch = links_check(&c, &s, &webui(), &users, &owners);
+        let ch = links_check(&c, &s, &webui(), &Default::default(), &users, &owners);
         assert_eq!(ch.status, Status::Warn, "{ch:?}");
         assert!(
             ch.detail.contains("ben has no Open WebUI account")
@@ -138,13 +140,13 @@ mod tests {
             users: vec![user("ana", Some("ana@x.org"), Some("id-ana"))],
         };
         assert_eq!(
-            links_check(&c, &s, &webui(), &ok, &owners).status,
+            links_check(&c, &s, &webui(), &Default::default(), &ok, &owners).status,
             Status::Pass
         );
         let stale = UsersFile {
             users: vec![user("ana", Some("ana@x.org"), Some("old"))],
         };
-        let ch = links_check(&c, &s, &webui(), &stale, &owners);
+        let ch = links_check(&c, &s, &webui(), &Default::default(), &stale, &owners);
         assert!(ch.fix.unwrap_or_default().contains("run `sesh up`"));
     }
 
@@ -152,7 +154,14 @@ mod tests {
     fn a_refused_sign_in_fails_without_a_value() {
         let (c, s) = setup();
         let http = FakeHttp::new(|_, _, _| (400, json!({})));
-        let ch = links_check(&c, &s, &http, &UsersFile::default(), &[]);
+        let ch = links_check(
+            &c,
+            &s,
+            &http,
+            &Default::default(),
+            &UsersFile::default(),
+            &[],
+        );
         assert_eq!(ch.status, Status::Fail);
         assert!(!ch.detail.contains("pw-admin-1"));
     }

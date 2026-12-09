@@ -1,6 +1,7 @@
--- Hands a service database, and everything in it, to the database's owner
--- (specs/007 research.md R2, ADR 0010). `sesh up` runs it as the superuser
--- connected to each service database in turn, on every run. Only objects
+-- Gives everything in a service database to the database's owner
+-- (specs/007 research.md R2, ADR 0010): `sesh restore` puts the objects
+-- back as the superuser. `sesh up` and `sesh restore` run it as the
+-- superuser connected to each service database in turn, on every run. Only objects
 -- owned by anyone else are changed, so a second run changes nothing and
 -- takes no locks. It never reassigns everything a role owns, which would
 -- also move objects outside this database (the `sesh` and `gateway`
