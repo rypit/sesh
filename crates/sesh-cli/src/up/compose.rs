@@ -149,6 +149,8 @@ pub const FAKED_SERVICES: &[&str] = &[
     "google-contacts",
     // specs/045: nor its Sheets server.
     "google-sheets",
+    // specs/046: nor its Slides server.
+    "google-slides",
 ];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {

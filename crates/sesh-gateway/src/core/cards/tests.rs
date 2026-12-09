@@ -1038,13 +1038,21 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
                     let mut each = vec![];
                     each_of(v, &mut each, 0);
                     for v in each {
-                        let shown = match &v {
-                            Value::String(x) => {
-                                model::words::escape(x, sesh_core::FieldKind::Other)
-                            }
-                            other => other.to_string(),
+                        // Text of several lines is drawn as a quote, its
+                        // line breaks kept.
+                        let (shown, quoted) = match &v {
+                            Value::String(x) => (
+                                model::words::escape(x, sesh_core::FieldKind::Other),
+                                model::words::escape(x, sesh_core::FieldKind::Text),
+                            ),
+                            other => (other.to_string(), other.to_string()),
                         };
-                        assert!(h.contains(&shown), "{}.{}: {k} = {shown}", f.id, a.id);
+                        assert!(
+                            h.contains(&shown) || h.contains(&quoted),
+                            "{}.{}: {k} = {shown}",
+                            f.id,
+                            a.id
+                        );
                     }
                 }
             }

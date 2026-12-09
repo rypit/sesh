@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets",
+        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets,google_slides",
         true,
     );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
@@ -108,6 +108,7 @@ pub(crate) fn household_work_stack() {
     mail_through_a_grant(&h);
     contacts_through_a_grant(&h);
     sheets_through_a_grant(&h);
+    slides_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1871,6 +1872,118 @@ fn sheets_through_a_grant(h: &H) {
         );
     }
     for word in ["Ferrypass", "Meter readings", "Power"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{word}%'")),
+            0,
+            "{word} is in the audit log"
+        );
+    }
+}
+
+/// specs/046 FR-012: a person connects Google Slides on the core's card
+/// with the client they already typed, against the stub's fake
+/// authority and fake Slides server; sam's agent reads a slide of sam's
+/// presentation and adds a slide only on sam's yes; ben, who connected
+/// nothing, reaches none of it; no value of the grant and no slide's
+/// text is where the audit log or a log keeps it.
+fn slides_through_a_grant(h: &H) {
+    let s = &h.stack;
+    const DECK: &str = "p-meeting-2027";
+    s.step(
+        "specs/046 FR-012, FR-002",
+        "no other grant is Slides': a person connects it on its own card, typing nothing",
+    );
+    let unconnected = s.call(SAM, "google_slides_get", json!({"id": DECK}));
+    assert!(
+        !unconnected.contains("Accounts 2026"),
+        "sam's presentation was read with another feature's grant: {unconnected}"
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_slides", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    consent(link, None);
+    let status = h.printed(s.sesh_ok(&["google_slides", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+    assert!(
+        status.contains("\"missing\":[]") || status.contains("\"missing\": []"),
+        "the server lists every tool sesh maps: {status}"
+    );
+
+    s.step(
+        "specs/046 FR-012, FR-003",
+        "the agent reads its owner's presentation; another person's agent reads nothing of it",
+    );
+    let deck = s.call(SAM, "google_slides_get", json!({"id": DECK}));
+    assert!(deck.contains("Accounts 2026"), "sam's slides: {deck}");
+    let read = s.call(
+        SAM,
+        "google_slides_read",
+        json!({"id": DECK, "slide": "s3"}),
+    );
+    assert!(
+        read.contains("surplus") && read.contains("s3_b"),
+        "the slide's boxes: {read}"
+    );
+    let theirs = s.call(BEN, "google_slides_get", json!({"id": DECK}));
+    let theirs_read = s.call(
+        BEN,
+        "google_slides_read",
+        json!({"id": DECK, "slide": "s3"}),
+    );
+    assert!(
+        !theirs.contains("Accounts 2026") && !theirs_read.contains("surplus"),
+        "ben's agent read sam's presentation: {theirs} {theirs_read}"
+    );
+
+    s.step(
+        "specs/046 FR-012, FR-005",
+        "a new slide is asked, and added on the person's yes",
+    );
+    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_slides' AND action = 'add_slide' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let asked = s.call(
+        SAM,
+        "google_slides_add_slide",
+        json!({"id": DECK, "layout": "title_and_body", "title": "Slipway",
+            "body": "Rebuilt in Mayweek"}),
+    );
+    assert!(!asked.contains("sesh_"), "added unasked: {asked}");
+    assert_eq!(s.audit_count(added), 0, "added unasked");
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    wait_until(30, "the approved slide is added", || {
+        s.audit_count(added) == 1
+    });
+
+    s.step(
+        "specs/046 FR-012, SC-004",
+        "no token and no slide's text in the audit log; no grant value in an agent's reply, what sesh printed or a log",
+    );
+    for value in [CLIENT.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !deck.contains(value)
+                && !read.contains(value)
+                && !status.contains(value)
+                && !out.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
+    for word in ["Slipway", "Mayweek", "Accounts 2026", "surplus"] {
         assert_eq!(
             s.audit_count(&format!("audit::text LIKE '%{word}%'")),
             0,

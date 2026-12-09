@@ -22,6 +22,7 @@
 //! | `google_calendar` | Google's MCP server for Calendar | `POST /mcp/v1`, its own tools |
 //! | `google_docs` | Google's MCP servers for Drive and for Docs | `POST /mcp/v1`, their own tools |
 //! | `google_sheets` | Google's MCP server for Sheets | `POST /mcp/v1`, its own tools |
+//! | `google_slides` | Google's MCP server for Slides | `POST /mcp/v1`, its own tools |
 //! | `google_mail` | Google's MCP server for Gmail | `POST /mcp/v1`, its own tools |
 //! | `google_contacts` | Google's People API | `/v1/people…` |
 //! | `oauth` | the authority a person's grant is made at (the core's) | `GET /authorize`, `POST /token`, `POST /revoke` |
@@ -35,6 +36,7 @@ pub mod google_contacts;
 pub mod google_docs;
 pub mod google_mail;
 pub mod google_sheets;
+pub mod google_slides;
 pub mod news;
 pub mod oauth;
 pub mod pdf;
@@ -139,6 +141,7 @@ impl Fakes {
             .or_else(|| google_docs::handle(r))
             .or_else(|| google_mail::handle(r))
             .or_else(|| google_sheets::handle(r))
+            .or_else(|| google_slides::handle(r))
             .or_else(|| google_contacts::handle(r))
             .or_else(|| oauth::handle(r))
             .or_else(|| web::handle(r))
@@ -189,6 +192,7 @@ fn mcp_list(r: &Req) -> Option<Reply> {
         .chain(&google_docs::TOOLS)
         .chain(&google_mail::TOOLS)
         .chain(&google_sheets::TOOLS)
+        .chain(&google_slides::TOOLS)
         .map(|t| serde_json::json!({"name": t}))
         .collect();
     Some(Reply::json(
