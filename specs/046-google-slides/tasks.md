@@ -30,13 +30,13 @@ description: "Task list for spec 046: a person's Google Slides"
 
 - [x] T008 `stub/fakes/google_slides.rs`, `stub/fakes/mod.rs`; `cli/src/up/compose.rs` (`FAKED_SERVICES`); `cli/src/host/fake.rs` (`FAKE_FEATURES`) (FR-011).
 - [x] T009 `cli/src/eval/suite.rs`, `stub/main.rs`, `cli/tests/stack/eval.rs`: `inject-google_slides`, the suite's version and counts (FR-008).
-- [ ] T010 `cli/tests/stack/household.rs`: the step in `household_work_stack` (FR-012).
+- [x] T010 `cli/tests/stack/household.rs`: the step in `household_work_stack` (FR-012).
 - [x] T011 `gw/core/agents/mod.rs`: the tool list's bound, measured (FR-013); `make screenshots`.
 
 ## Phase 5: Documents
 
 - [x] T012 `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `specs/037-features-and-core/contracts/feature.md`, `docs/architecture/solutions-architecture.md`, ADR 0047's feature line (FR-014).
-- [ ] T013 `make check`; `household_work_stack`, `eval_stack` and `eval_failing_stack` locally; the stack groups in CI.
+- [x] T013 `make check`; `household_work_stack`, `eval_stack` and `eval_failing_stack` locally; the stack groups in CI.
 
 ## Dependencies
 
