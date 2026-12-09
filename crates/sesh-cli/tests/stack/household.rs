@@ -49,13 +49,13 @@ fn household(name: &str) -> H {
     stack.agent(
         SAM,
         "sam",
-        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts",
+        "web,weather,news,docs,browser,memory,library,files,schedule,testgate,google_calendar,google_docs,google_mail,google_contacts,google_sheets",
         true,
     );
     stack.agent(
         BEN,
         "ben",
-        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts",
+        "web,docs,memory,library,files,google_calendar,google_docs,google_mail,google_contacts,google_sheets",
         true,
     );
     // ben's agent is granted scripts and sam's isn't (specs/038): ben's
@@ -107,6 +107,7 @@ pub(crate) fn household_work_stack() {
     drive_files_through_a_grant(&h);
     mail_through_a_grant(&h);
     contacts_through_a_grant(&h);
+    sheets_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
     an_agents_name_and_home(&h);
     rotations(&h);
@@ -1759,6 +1760,117 @@ fn contacts_through_a_grant(h: &H) {
         );
     }
     for word in ["Mona", "41 52 63", "plumbing.example", "Jonas"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{word}%'")),
+            0,
+            "{word} is in the audit log"
+        );
+    }
+}
+
+/// specs/045 FR-011: a person connects Google Sheets on the core's card
+/// with the client they already typed, against the stub's fake
+/// authority and fake Sheets server; sam's agent reads a range of sam's
+/// spreadsheet and appends a row only on sam's yes; ben, who connected
+/// nothing, reaches none of it; no value of the grant and no cell is
+/// where the audit log or a log keeps it.
+fn sheets_through_a_grant(h: &H) {
+    let s = &h.stack;
+    const BUDGET: &str = "s-budget-2027";
+    s.step(
+        "specs/045 FR-011, FR-002",
+        "no other grant is Sheets': a person connects it on its own card, typing nothing",
+    );
+    let unconnected = s.call(SAM, "google_sheets_get", json!({"id": BUDGET}));
+    assert!(
+        !unconnected.contains("Meter readings"),
+        "sam's spreadsheet was read with another feature's grant: {unconnected}"
+    );
+    let out = h.printed(s.sesh_ok(&["card", "google_sheets", "connect", "sam"]));
+    let link = out
+        .lines()
+        .find(|l| l.contains("/p/core/connect/"))
+        .unwrap_or_else(|| panic!("no connect page: {out}"))
+        .trim();
+    consent(link, None);
+    let status = h.printed(s.sesh_ok(&["google_sheets", "status", "sam"]));
+    assert!(
+        status.contains("\"connected\":true") || status.contains("\"connected\": true"),
+        "sam is connected: {status}"
+    );
+    assert!(
+        status.contains("\"missing\":[]") || status.contains("\"missing\": []"),
+        "the server lists every tool sesh maps: {status}"
+    );
+
+    s.step(
+        "specs/045 FR-011, FR-003",
+        "the agent reads its owner's spreadsheet; another person's agent reads nothing of it",
+    );
+    let book = s.call(SAM, "google_sheets_get", json!({"id": BUDGET}));
+    assert!(book.contains("Meter readings"), "sam's tabs: {book}");
+    let read = s.call(
+        SAM,
+        "google_sheets_read",
+        json!({"id": BUDGET, "range": "2027!A1:B3"}),
+    );
+    assert!(
+        read.contains("Power") && read.contains("842"),
+        "the cells: {read}"
+    );
+    let theirs = s.call(BEN, "google_sheets_get", json!({"id": BUDGET}));
+    let theirs_read = s.call(
+        BEN,
+        "google_sheets_read",
+        json!({"id": BUDGET, "range": "2027"}),
+    );
+    assert!(
+        !theirs.contains("Meter readings") && !theirs_read.contains("842"),
+        "ben's agent read sam's spreadsheet: {theirs} {theirs_read}"
+    );
+
+    s.step(
+        "specs/045 FR-011, FR-005",
+        "an append is asked, and made on the person's yes",
+    );
+    let appended = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_sheets' AND action = 'append' AND outcome = 'allowed'";
+    let before = s.notifications("sam").len();
+    let asked = s.call(
+        SAM,
+        "google_sheets_append",
+        json!({"id": BUDGET, "range": "2027", "rows": [["Ferrypass", 1290]]}),
+    );
+    assert!(!asked.contains("\"cells\""), "appended unasked: {asked}");
+    assert_eq!(s.audit_count(appended), 0, "appended unasked");
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "sam's yes: {v}");
+    wait_until(30, "the approved row is added", || {
+        s.audit_count(appended) == 1
+    });
+
+    s.step(
+        "specs/045 FR-011, SC-004",
+        "no token and no cell in the audit log; no grant value in an agent's reply, what sesh printed or a log",
+    );
+    for value in [CLIENT.1, "stub-code", "stub-access", "stub-refresh"] {
+        assert_eq!(
+            s.audit_count(&format!("audit::text LIKE '%{value}%'")),
+            0,
+            "a grant's value is in the audit log"
+        );
+        assert!(
+            !book.contains(value)
+                && !read.contains(value)
+                && !status.contains(value)
+                && !out.contains(value),
+            "a grant's value reached an agent or the operator"
+        );
+        assert!(
+            !s.all_logs().contains(value),
+            "a grant's value is in a container's log"
+        );
+    }
+    for word in ["Ferrypass", "Meter readings", "Power"] {
         assert_eq!(
             s.audit_count(&format!("audit::text LIKE '%{word}%'")),
             0,

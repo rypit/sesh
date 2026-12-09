@@ -37,7 +37,8 @@ sesh is developed spec-first. Before changing anything:
 - Google is reached only through its hosted MCP servers, each by one
   feature's `client.rs`, and its OAuth endpoints only by
   `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
-  Drive and Docs by `google_docs`, Gmail by `google_mail`. The one
+  Drive and Docs by `google_docs`, Gmail by `google_mail`, Sheets by
+  `google_sheets` (ADR 0047). The one
   exception is the People REST API, by `google_contacts`' `client.rs`,
   because Google's server for contacts cannot write; it ends when
   that server can (ADR 0046). No other REST API of Google's is
@@ -46,6 +47,10 @@ sesh is developed spec-first. Before changing anything:
   person's yes, every time, with no standing rule; a change carries
   the mark of a read made in the same call. It reads no "Other
   contacts", directory, group or photo.
+- `google_sheets` changes a spreadsheet only on the person's yes,
+  every time, with no standing rule and every cell on the card. No
+  action takes a batch-update request: each builds its own (ADR 0047
+  d3). It finds, creates, shares and deletes no file.
 - `google_mail` sends as the person: a send is asked every time, or
   covered by the person's standing rule for exactly its recipients
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
@@ -118,7 +123,8 @@ runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
 `files`, `browser`, `schedule`, `goal`, `google_calendar`,
-`google_docs`, `google_mail` and `google_contacts`, and on a test stack only
+`google_docs`, `google_mail`, `google_contacts` and `google_sheets`, and on
+a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it

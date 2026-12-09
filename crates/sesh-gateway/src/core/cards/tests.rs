@@ -1026,10 +1026,17 @@ fn an_asks_card_draws_each_field_as_what_it_is_and_every_argument_somewhere() {
                 let h = html(&format!("{}/ask-{}-{}", f.id, a.id, s.name));
                 let args = (s.args)();
                 for (k, v) in args.as_object().unwrap() {
-                    let each = match v {
-                        Value::Array(xs) => xs.clone(),
-                        one => vec![one.clone()],
-                    };
+                    // A list's items, and a grid's cells, each on its own.
+                    fn each_of(v: &Value, out: &mut Vec<Value>, depth: u8) {
+                        match v {
+                            Value::Array(xs) if depth < 2 => {
+                                xs.iter().for_each(|x| each_of(x, out, depth + 1))
+                            }
+                            one => out.push(one.clone()),
+                        }
+                    }
+                    let mut each = vec![];
+                    each_of(v, &mut each, 0);
                     for v in each {
                         let shown = match &v {
                             Value::String(x) => {
