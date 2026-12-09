@@ -402,6 +402,8 @@ pub(crate) struct Asked {
     pub bearer: Option<String>,
     /// Its `Content-Type`.
     pub content_type: Option<String>,
+    /// Every header, its name in lower case.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -412,6 +414,51 @@ impl Asked {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The value of header `name` (lower case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// What Google's MCP servers answer a request whose headers do not
+    /// repeat its body (specs/044 contracts/mcp-request.md): `Mcp-Method`
+    /// is the body's method, and `Mcp-Name` a call's tool. `None` when
+    /// they match.
+    pub fn mcp_mismatch(&self) -> Option<(u16, Vec<u8>)> {
+        let b: serde_json::Value = serde_json::from_slice(&self.body).unwrap_or_default();
+        let method = b["method"].as_str();
+        let name = match method {
+            Some("tools/call") => b["params"]["name"].as_str(),
+            _ => None,
+        };
+        if method.is_some()
+            && self.header("mcp-method") == method
+            && self.header("mcp-name") == name
+        {
+            return None;
+        }
+        let said = serde_json::json!({"jsonrpc": "2.0", "id": b["id"],
+            "error": {"code": -32020, "message": "Header mismatch"}});
+        Some((400, said.to_string().into_bytes()))
+    }
+
+    /// The body as a form's pairs, decoded.
+    pub fn form(&self) -> Vec<(String, String)> {
+        url::form_urlencoded::parse(&self.body)
+            .into_owned()
+            .collect()
+    }
+
+    /// The form's value of `key`.
+    pub fn field(&self, key: &str) -> Option<String> {
+        self.form()
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
     }
 
     /// The body as JSON (`Null` when it isn't).
@@ -465,6 +512,12 @@ impl FakeService {
                     .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string)),
                 basic,
                 content_type: header("content-type"),
+                headers: h
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))
+                    })
+                    .collect(),
                 body: body.to_vec(),
                 path: uri.path().to_string(),
                 query: url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())

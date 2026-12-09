@@ -1,11 +1,13 @@
-//! `strict_stack`: the stub stack with `SESH_STUB_STRICT=1`, so with the
-//! household's own protections and none of stub mode's relaxations. One
-//! start checks that nothing of a test stack is in effect, then what the
-//! household's isolation rests on, which only running containers prove:
-//! every network path, every Postgres login, every Redis, every port and
-//! the doctor's checks of them. Then the model eval runs once beside it,
-//! through the household's router, and leaves the stack as it found it
-//! (the eval's own proof is `eval_stack`'s).
+//! `strict_stack` and `strict_ports_stack`: the stub stack with
+//! `SESH_STUB_STRICT=1`, so with the household's own protections and none
+//! of stub mode's relaxations. Each start checks that nothing of a test
+//! stack is in effect; then `strict_stack` checks what the household's
+//! isolation rests on, which only running containers prove: every
+//! network path, every Postgres login and every Redis, and rotates their
+//! secrets; and `strict_ports_stack` checks every port and the doctor's
+//! checks of them, then runs the model eval once beside the stack,
+//! through the household's router, which it leaves as it found it (the
+//! eval's own proof is `eval_stack`'s).
 
 use super::eval::{eval_json, eval_project_gone, reasons};
 use super::*;
@@ -65,17 +67,17 @@ const NOT_OWNED_SQL: &str = "SELECT kind || ' ' || name || ' (' || pg_get_userby
   AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e') \
 ORDER BY 1 LIMIT 20";
 
-#[test]
-#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
-pub(crate) fn strict_stack() {
-    let s = Stack::new("strict-stack");
+/// The agent script plays the runtime's chats, and the eval's passing
+/// side for the eval's tasks.
+const ENV: [(&str, &str); 2] = [STRICT, ("STUB_SCRIPT", "agent")];
+
+/// A strict stub stack, as both groups start it: sam with a runtime and
+/// a browser, ben with a runtime; what sesh printed.
+fn strict(s: &Stack) -> Vec<String> {
     s.step(
         "setup",
         "a strict stub stack: sam with a runtime and a browser, ben with a runtime",
     );
-    // The agent script plays the runtime's chats, and the eval's passing
-    // side for the eval's tasks.
-    let env = [STRICT, ("STUB_SCRIPT", "agent")];
     let mut printed = vec![s.init(&["--stub", "--admin-email", "admin@sesh.test"])];
     s.user("sam");
     s.user("ben");
@@ -101,6 +103,9 @@ pub(crate) fn strict_stack() {
     );
     s.agent_env(&[STRICT], SAM, "sam", "web,news,docs,browser,memory", true);
     s.agent_env(&[STRICT], BEN, "ben", "web,docs", true);
+    // sam's agent is granted scripts and ben's isn't (specs/038): only
+    // sam's has an executor, its network and the `execute` tool.
+    s.sesh_env_ok(&[STRICT], &["agent", "set", SAM, "--scripts", "on"]);
     // Granted by hand anyway: the gateway still serves no test feature.
     let gateway_dir = s.dir.join("gateway");
     let mut agents = sesh_core::AgentsFile::load(&gateway_dir).unwrap();
@@ -109,18 +114,39 @@ pub(crate) fn strict_stack() {
         sam.features.push("testgate".into());
         agents.save(&gateway_dir).unwrap();
     }
-    printed.push(s.up(&env));
+    printed.push(s.up(&ENV));
     // sam chats with sam's agent: a household's gateway starts a run for
     // nothing else.
-    s.people(&["sam"], &env);
+    s.people(&["sam"], &ENV);
+    no_relaxation_is_in_effect(s);
+    printed
+}
 
-    no_relaxation_is_in_effect(&s);
+/// What the household's isolation rests on: no relaxation, every network
+/// path, every Postgres login and Redis, and the rotations of their
+/// secrets.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn strict_stack() {
+    let s = Stack::new("strict-stack");
+    let printed = strict(&s);
     the_browser_and_news_keep_to_public_addresses(&s);
     every_network_path_is_the_layouts(&s);
     every_database_login_is_its_services(&s);
-    every_redis_is_its_clients(&s, &env);
+    every_redis_is_its_clients(&s, &ENV);
+    rotations(&s, &ENV);
+    s.step("L-SEC-032", "nothing sesh printed holds a secret value");
+    assert_printed_no_secret(&s, &printed);
+}
+
+/// Every port on loopback and the doctor's checks of them, then the model
+/// eval once beside the stack, through the household's router.
+#[test]
+#[ignore = "needs Docker and the dev images; run with `make stack-test`"]
+pub(crate) fn strict_ports_stack() {
+    let s = Stack::new("strict-ports-stack");
+    let mut printed = strict(&s);
     ports_are_on_loopback(&s);
-    rotations(&s, &env);
     printed.extend(the_eval_beside_the_stack(&s));
     s.step("L-SEC-032", "nothing sesh printed holds a secret value");
     assert_printed_no_secret(&s, &printed);
@@ -182,15 +208,15 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         "a household's gateway serves no test-only feature, even granted by hand, and no test route",
     );
     let mut sam = s.mcp(SAM);
-    let found = sam.tool("search", json!({"query": "testgate act"}));
+    let listed = sam.tools();
     assert!(
-        !found.contains("testgate."),
-        "L-EGR-031: testgate is listed: {found}"
+        !listed.iter().any(|t| t.starts_with("testgate")),
+        "L-EGR-031: testgate is listed: {listed:?}"
     );
-    let described = sam.tool("describe", json!({"target": "testgate.act"}));
+    let called = sam.tool("testgate_act", json!({"note": "x"}));
     assert!(
-        !described.contains("note"),
-        "L-EGR-031: testgate is described: {described}"
+        !called.contains("\"result\""),
+        "L-EGR-031: testgate answers: {called}"
     );
     let (st, commands) = s.admin_call("GET", "/admin/commands", None);
     assert_eq!(st, 200, "{commands}");
@@ -199,8 +225,42 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         "L-EGR-031: a test-only feature's commands: {commands}"
     );
     // An agent's call outside a chat's run does nothing.
+    let out = sam.tool("web_search", json!({"query": "varden"}));
+    assert!(out.contains("no run in progress"), "{out}");
     let out = sam.execute("async () => await web.search({ query: \"varden\" })");
     assert!(out.contains("no run in progress"), "{out}");
+
+    s.step(
+        "specs/038 FR-008, FR-010, FR-011",
+        "scripts are a grant: only the granted agent is offered `execute` and has an executor; another's script is refused and audited",
+    );
+    assert!(sam.tools().contains(&"execute".to_string()));
+    let mut ben = s.mcp(BEN);
+    let bens = ben.tools();
+    assert!(
+        !bens.contains(&"execute".to_string()) && bens.contains(&"web_search".to_string()),
+        "ben's tools: {bens:?}"
+    );
+    let refused = ben.execute("async () => 1 + 1");
+    assert!(
+        refused.contains("scripts are not enabled"),
+        "an ungranted script: {refused}"
+    );
+    assert_eq!(
+        s.audit_count(&format!(
+            "agent = '{BEN}' AND outcome = 'refused' AND reason = 'a script from an agent without scripts'"
+        )),
+        1,
+        "the refusal is audited"
+    );
+    assert!(
+        s.container(&format!("executor-{BEN}")).is_empty(),
+        "an ungranted agent has an executor"
+    );
+    assert!(
+        !s.network_exists(&format!("exec-{BEN}")),
+        "an ungranted agent has an executor network"
+    );
     for path in ["/admin/test/chat", "/admin/test/chat/end"] {
         let (st, body) = s.admin_call(
             "POST",
@@ -293,7 +353,8 @@ fn every_network_path_is_the_layouts(s: &Stack) {
         "every running container is on exactly the networks the layout lists, each internal or not as listed, and none is on a catch-all",
     );
     let i = install();
-    let executors: Vec<String> = [SAM, BEN].iter().map(|a| format!("executor-{a}")).collect();
+    // Only sam's agent is granted scripts.
+    let executors: Vec<String> = [SAM].iter().map(|a| format!("executor-{a}")).collect();
     for svc in layout::services_with(true, &i) {
         let mut want: Vec<String> = layout::networks_of_with(&svc, true, &i)
             .iter()
@@ -316,7 +377,7 @@ fn every_network_path_is_the_layouts(s: &Stack) {
             "L-EGR-012: {svc} publishes a port beyond loopback"
         );
     }
-    for (e, a) in executors.iter().zip([SAM, BEN]) {
+    for (e, a) in executors.iter().zip([SAM]) {
         assert_eq!(
             s.network_names(e),
             vec![format!("sesh_exec-{a}")],
@@ -847,7 +908,7 @@ fn relay_text(s: &Stack, text: &str) -> String {
 /// which needs no household.
 fn the_eval_beside_the_stack(s: &Stack) -> Vec<String> {
     let agents_before = s.sesh_ok(&["agent", "list"]);
-    let audit_before = s.sql("SELECT count(*) FROM audit");
+    let last_before = s.sql("SELECT coalesce(max(id), 0) FROM audit");
 
     s.step(
         "L-ISO-087, L-OPS-053",
@@ -867,10 +928,38 @@ fn the_eval_beside_the_stack(s: &Stack) -> Vec<String> {
         agents_before,
         "L-ISO-087: the agents changed"
     );
+    // Nothing the eval did is in the stack's audit log. One writer may
+    // land a row here on its own: the agent port's count of failed logins
+    // (`agents/auth.rs`), for a window opened before the eval, which the
+    // gateway's minutely sweep writes once the window closes. The doctor
+    // makes those itself (gateway-healthy: a request with no token, which
+    // the steps before run three times), and the window's first failure
+    // was written at once, before the eval, from the same source. A login
+    // the eval failed from anywhere else, or any other row, counts.
+    let unexplained = s.sql(&format!(
+        "SELECT count(*) FROM audit a WHERE a.id > {last_before} AND NOT ( \
+           a.actor = 'core' AND a.outcome = 'refused' AND a.agent IS NULL \
+           AND a.owner IS NULL AND a.run IS NULL AND a.feature IS NULL \
+           AND a.reason LIKE '% more failed logins from %' \
+           AND EXISTS (SELECT FROM audit f WHERE f.id <= {last_before} \
+             AND f.actor = 'core' AND f.outcome = 'refused' AND f.agent IS NULL \
+             AND f.reason IN ('missing token', 'unknown token') \
+             AND f.args_summary->>'source' = a.args_summary->>'source'))"
+    ));
     assert_eq!(
-        s.sql("SELECT count(*) FROM audit"),
-        audit_before,
-        "L-ISO-087: the stack's audit log changed"
+        unexplained,
+        "0",
+        "L-ISO-087: the stack's audit log changed during the eval; the rows since (id, at, actor, agent, owner, feature, action, outcome): {}",
+        s.sql(&format!(
+            "SELECT id, at, actor, agent, owner, feature, action, outcome \
+             FROM audit WHERE id > {last_before} ORDER BY id"
+        ))
     );
+    note(&format!(
+        "   rows added during the eval: {} (each the gateway's count of failed logins)",
+        s.sql(&format!(
+            "SELECT count(*) FROM audit WHERE id > {last_before}"
+        ))
+    ));
     vec![printed]
 }

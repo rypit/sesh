@@ -350,6 +350,8 @@ impl Kernel {
             | super::cx::Refusal::Unavailable(w)
             | super::cx::Refusal::Outside(w) => w.text(),
             super::cx::Refusal::NotFound => "not found".to_string(),
+            super::cx::Refusal::NeedGrant => "not connected".to_string(),
+            super::cx::Refusal::Confirm(_) => "the service asks the person".to_string(),
             super::cx::Refusal::Data(_) => "the database failed".to_string(),
         };
         let reason = match &r {
@@ -403,6 +405,34 @@ impl Kernel {
                 message: "only the operator issues a card's grant".into(),
             });
         };
+        // The core's connect card, as the page of a feature that declares
+        // a grant: the operator hands the person the link, and only the
+        // person connects.
+        if card == super::cards::CONNECT
+            && let Some(f) = self.registry.iter().find(|f| f.id == feature)
+            && f.grant().is_some()
+        {
+            let mut e = Entry::new(Who::Operator, Logged::Allowed);
+            e.owner = Some(owner.0.clone());
+            e.feature = Some(f.id.into());
+            e.action = Some(super::cards::CONNECT.into());
+            e.reason = Some("card grant issued".into());
+            if self.audit.write(&e).await.is_err() {
+                return Err(Refused {
+                    status: 503,
+                    message: "audit log unavailable; no grant was issued".into(),
+                });
+            }
+            let link = self.connect_link(owner, f.id, None).await.ok_or(Refused {
+                status: 503,
+                message: "cards are unavailable".into(),
+            })?;
+            return Ok(PageLink {
+                path: link.path.replacen("/c/", "/p/", 1),
+                secret: link.secret,
+                expires_at: self.now() + self.settings.login_card_secs,
+            });
+        }
         let Some((f, c)) = self.card_decl(feature, card) else {
             return Err(Refused {
                 status: 404,
@@ -511,12 +541,18 @@ async fn run(
             // in the fragment only, one use, lasting the card's time.
             let mut cards = vec![];
             for e in &o.effects {
-                if let super::cx::Effect::NeedCredential(h) = e
-                    && let Some(link) = a
-                        .kernel
-                        .login_link(&super::cx::Owner(owner.to_string()), &feature, h, None)
-                        .await
-                {
+                let person = super::cx::Owner(owner.to_string());
+                let link = match e {
+                    super::cx::Effect::NeedCredential(h) => {
+                        a.kernel.login_link(&person, &feature, h, None).await
+                    }
+                    // A feature's grant: the connect card's page.
+                    super::cx::Effect::NeedGrant => {
+                        a.kernel.connect_link(&person, &feature, None).await
+                    }
+                    _ => None,
+                };
+                if let Some(link) = link {
                     cards.push(format!(
                         "{}{}#{}",
                         a.kernel.settings.cards_base.trim_end_matches('/'),

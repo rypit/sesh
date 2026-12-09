@@ -4,7 +4,7 @@
 - **Date**: 2026-12-04
 - **Feature**: specs/036-remove-google
 - **Supersedes / Amends**: ADR 0008 (decision 2: the gateway calls the Google APIs; the Google grant in decision 1), ADR 0039 (Google's card), ADR 0041 (decision on the agenda and draft cards, and Send as the person's approval)
-- **Amended by**: ADR 0043 (decisions 29, 30: the recipient scope and the `mail.send` samples are not rebuilt, and an `agents.toml` that still lists a removed connector is no longer tolerated)
+- **Amended by**: ADR 0043 (decisions 29, 30: the recipient scope and the `mail.send` samples are not rebuilt, and an `agents.toml` that still lists a removed connector is no longer tolerated), ADR 0045 (proposed: decisions 2 and 5; Google returns through its hosted MCP servers), ADR 0046 (contacts return, as `google_contacts`)
 
 ## Context
 

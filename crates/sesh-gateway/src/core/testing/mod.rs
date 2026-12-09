@@ -257,5 +257,6 @@ pub(crate) mod conformance;
 pub(crate) mod fakes;
 #[cfg(test)]
 mod handles;
+pub(crate) mod linked;
 pub(crate) mod probe;
 pub(crate) mod world;

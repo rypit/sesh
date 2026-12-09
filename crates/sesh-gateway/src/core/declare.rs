@@ -162,7 +162,12 @@ pub fn check_addresses(
         let declared = registry
             .iter()
             .flat_map(|f| f.outside)
-            .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)));
+            .any(|o| o.component == component.as_str() && matches!(o.hosts, Hosts::At(_)))
+            // Or an authority some feature's grant is at.
+            || registry
+                .iter()
+                .filter_map(|f| f.grant())
+                .any(|(_, g)| g.authority.component == component.as_str());
         if !declared {
             return Err(format!(
                 "an address for {component}, which no feature reaches at one address"
@@ -343,7 +348,8 @@ pub struct Sample {
     /// "This chat"): only where the prompt has that choice.
     pub here: bool,
     /// The files its `Shows::File` fields name, in order, as the core
-    /// would resolve them: one for each such field the call fills.
+    /// would resolve them: one for each reference such a field holds (a
+    /// field may hold a list of them).
     pub files: &'static [SampleFile],
 }
 
@@ -424,8 +430,8 @@ pub enum Shows {
     Quote,
     /// A web address or a host name: the site, its host first.
     Site,
-    /// A file reference: the core resolves it and draws the file (its
-    /// name, type and size), never the reference.
+    /// A file reference, or a list of them: the core resolves each and
+    /// draws the file (its name, type and size), never the reference.
     File,
     /// The name of the schedule the call makes or is about: with the
     /// `Every`, `At`, `Days`, `Until` and `Runs` fields, one schedule.
@@ -604,6 +610,54 @@ pub enum CredentialKind {
     Key,
     /// A site's login (user name, password, a code's seed), one per host.
     SiteLogin,
+    /// The person's grant at an authority (OAuth 2.0), which the core
+    /// obtains and keeps (ADR 0045 d6): one a feature, a person's only.
+    Grant(&'static Grant),
+}
+
+/// What a feature asks a person to grant it at an authority: the least
+/// scopes its actions need, and the service's name as the core's cards
+/// say it.
+#[derive(Debug)]
+pub struct Grant {
+    pub authority: &'static Authority,
+    pub scopes: &'static [&'static str],
+    pub service: Words,
+}
+
+impl PartialEq for Grant {
+    fn eq(&self, other: &Grant) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Grant {}
+
+/// An OAuth 2.0 authorization server, at fixed addresses. Only the
+/// core's seam (`core/seams/oauth.rs`) holds one: a feature names the
+/// seam's constant. The operator's `[outside] <component>` moves its
+/// three addresses under one base (a test stack's fake).
+#[derive(Debug)]
+pub struct Authority {
+    pub component: &'static str,
+    /// Where the person's browser is sent to consent.
+    pub authorize: &'static str,
+    /// Where a code or a refresh token is exchanged.
+    pub token: &'static str,
+    /// Where a token is revoked.
+    pub revoke: &'static str,
+    /// What its authorization request needs besides the standard ones.
+    pub params: &'static [(&'static str, &'static str)],
+}
+
+impl Feature {
+    /// The grant this feature declares, with its credential.
+    pub fn grant(&self) -> Option<(&'static Credential, &'static Grant)> {
+        self.credentials.iter().find_map(|c| match c.kind {
+            CredentialKind::Grant(g) => Some((c, g)),
+            _ => None,
+        })
+    }
 }
 
 /// Which kinds of the index a feature's search reads.
@@ -1018,7 +1072,8 @@ mod tests {
                 "main_chats",
                 "notes",
                 "notify_prefs",
-                "site_logins"
+                "site_logins",
+                "confirmations"
             ])
         );
     }

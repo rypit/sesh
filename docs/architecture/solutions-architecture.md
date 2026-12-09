@@ -44,7 +44,7 @@ Every design choice below traces to one of these eight rules. When an
 implementation choice conflicts with one, the rule wins.
 
 1. **One way out.** Agents reach accounts, data, memory, documents and
-   the browser only through the Code Mode gateway. Agents have no
+   the browser only through the gateway's tools. Agents have no
    built-in terminal, file or web tools.
 2. **Agents never see secrets.** Credentials live in Infisical and are
    used by the gateway alone. Logins are filled into the browser by the
@@ -61,7 +61,14 @@ implementation choice conflicts with one, the rule wins.
 6. **Local-first.** All inference and data stay on the home server.
    These exceptions are named:
    - search engines, behind SearXNG;
-   - the content-free iOS wake-up through ntfy.sh.
+   - the content-free iOS wake-up through ntfy.sh;
+   - a person's own Google Calendar, Gmail, Drive files, Google Docs,
+     Google Sheets and Google Slides, reached only by the gateway through Google's
+     hosted MCP servers, with that person's own grants (ADR 0045,
+     ADR 0047);
+   - a person's own Google contacts, reached only by the gateway
+     through Google's People API, because Google's server for
+     contacts cannot write (ADR 0046).
 7. **Adopt before build.** Use existing open-source components. Build
    only the gateway and the features no project provides.
 8. **Swappable inference.** Clients call model aliases (`agent-main`), so
@@ -99,8 +106,9 @@ is two parts:
   before it acts, executes in one transaction bound to the owner and
   records. Around it: runs (a chat, a schedule, a goal or a person's
   answer starts one; one background run at a time, never during a
-  chat's) and the scheduler; the chat relay; the agent's surface (the
-  Code Mode MCP tools and the executor's `/call`); effects and notices;
+  chat's) and the scheduler; the chat relay; the agent's surface (one
+  MCP tool per action and, for an agent granted scripts, `execute` and
+  the executor's `/call`; ADR 0044); effects and notices;
   the card model, its grants and routes; the index; file references;
   hooks; deferred work under one supervisor; the operator's generic
   commands; standing rules, asks and the audit log; sessions and the
@@ -135,12 +143,18 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Open WebUI | Channels | Accounts and chat front end for each person's agents | Open WebUI | Container | Built-in Memory off; model access control on: `sesh up` shows each agent only to its owner's linked account (and the admin, who makes the entries) and `agent-main` to everyone; the chat relay refuses everyone but the owner (ADR 0022); admin chat access off; task model = `agent-main`; its own ways out pinned off (`webui::PINS`: plugins, tool servers, machines, code execution, automations, channels, apps, webhooks, community sharing, skill sharing) and checked by `sesh doctor`'s `webui-features`; sesh's model entries have built-in tools off; a content-security policy limits a reply's images and media to Open WebUI, its frames to the gateway's approvals address alone, and a script's requests to Open WebUI (ADR 0025, ADR 0037); an HTML preview gets a policy of its own (`IFRAME_CSP`, `webui::IFRAME_POLICY`) under which it can send nothing; sesh's framed pages name the install's Open WebUI addresses (`[gateway] webui_origins`) as the only site that may frame them, and its other pages refuse every frame; the operator's `custom.css` (written once by `sesh init`) is mounted read-only at `/static/custom.css`, and its rule gives every frame Open WebUI's light or dark setting; the gateway serves the same file to cards (ADR 0041); API keys on and limited to the chat routes (`webui::CHAT_KEY_SETTINGS`), so the gateway can post a schedule's results into its owner's chats with a key issued for that person (ADR 0029) |
 | ntfy | Channels | Approvals, one-time links and alerts, from the gateway only | ntfy (self-hosted) | Container | Auth required, deny by default; topic per user; action buttons; iOS upstream = ntfy.sh |
 | Agent runtime | Agents | Agent runtime for each user's agents | The Agents SDK in workerd (`runtime/`, ADR 0027) | Container per agent (`runtime-<agent>`), read-only, stateless | Three workers: `ingress` (the API key), `agent` (no secret), `egress` (the gateway token and router key; reaches only the gateway's agent port and the model router); no built-in tools, the gateway's MCP tools only; optional SDK modules refused at build |
-| Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in per-agent workerd executors | Container | Token per agent; MCP over Streamable HTTP; scripts run in an untrusted workerd executor container per agent, with no network or secrets; see The gateway: a core and features (**build**) |
+| Gateway | Control plane | Single path to every resource: a core that runs every action (scoping, gates, audit before a change) and features, each one folder (ADR 0043) | Rust; `@cloudflare/codemode` runtime in a workerd executor for each agent granted scripts | Container | Token per agent; MCP over Streamable HTTP, one tool per action; a granted agent's scripts run in its own untrusted workerd executor container, with no network or secrets (ADR 0044); see The gateway: a core and features (**build**) |
 | Infisical | Control plane | Secrets and site logins, per agent | Infisical (self-hosted) | Container | Project + machine identity per agent; read only by the gateway |
 | Audit log | Control plane | Append-only record of every gateway action | Postgres table | Shared Postgres | Insert-only grants; 90-day full retention; agents cannot read |
 | SearXNG | Resources | Web search | SearXNG | Container | JSON output; reachable from the gateway only |
 | Kiwix | Resources | Offline Wikipedia | kiwix-serve + ZIM files | Container | Text-only English Wikipedia (~50GB); quarterly refresh |
 | Weather + places | Resources | Forecasts; places and addresses | Open-Meteo, Nominatim (OpenStreetMap) | Reached by the `weather` and `places` features | No keys; the household's home is a setting of each feature |
+| Google Calendar | Resources | A person's own calendar: events, free time, and changes on their yes | Google's hosted Calendar MCP server and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_calendar` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | A grant per person from their own OAuth client, consented to on the core's connect card; the client is typed once and serves every Google feature, each of which still has its own consent and refresh token; all in Infisical, read only by the gateway; Google's own confirmation shown on the core's card and answered only by the person |
+| Google Drive and Docs | Resources | A person's own files: found and read, and a Google Doc written or edited on their yes | Google's hosted Drive and Docs MCP servers and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_docs` feature (`client.rs`, the one module holding both hosts) and the core's one OAuth seam | A grant of its own per person (the calendar's gives it nothing): reading any file they can, editing a Google Doc, creating a file; nothing is stored or indexed; no sharing, moving or trashing; Google's own confirmation, for an edit or for a read of what others shared, shown on the core's card and answered only by the person |
+| Gmail | Resources | A person's own mail: found and read, drafted, sent on their yes or under their rule for those recipients, archived, labelled or trashed on their yes | Google's hosted Gmail MCP server and Google's OAuth endpoints (ADR 0045) | Outside the home; reached by the `google_mail` feature (`client.rs`) and the core's one OAuth seam | A grant of its own per person (`gmail.modify` alone: never settings, never deletion for good); nothing is stored or indexed; an attachment that arrives is named, never read; a file the person gave the chat may be attached, each named on the ask; no filter, no forwarding as Gmail does it, no spam or trash read; Google's own confirmation, for a send or a trashing, shown on the core's card and answered only by the person |
+| Google Sheets | Resources | A person's own spreadsheets: a range read exactly, and cells written, rows added, a range emptied, a tab or rows and columns added, each on their yes | Google's hosted Sheets MCP server and Google's OAuth endpoints (ADR 0047) | Outside the home; reached by the `google_sheets` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | The person's own grant, scope `spreadsheets` only; a spreadsheet is found and created through Drive, not here; cells are outside text; no action takes a batch-update request |
+| Google Slides | Resources | A person's own presentations: the slides listed, one slide's text boxes and notes read, and a slide added, a box's text replaced, a text replaced everywhere, a slide moved or removed, each on their yes | Google's hosted Slides MCP server and Google's OAuth endpoints (ADR 0047) | Outside the home; reached by the `google_slides` feature (`client.rs`) and the core's one OAuth seam (`core/seams/oauth.rs`) | The person's own grant, scope `presentations` only; a presentation is found and created through Drive, not here; slide text is outside text; every request of a batch update is built by the feature, none taken from an agent; no thumbnail |
+| Google Contacts | Resources | A person's own contacts: found and read, and added, changed or removed on their yes | Google's People REST API and Google's OAuth endpoints (ADR 0046) | Outside the home; reached by the `google_contacts` feature (`client.rs`) through the core's `cx.rest`, and the core's one OAuth seam | A grant of its own per person (`contacts` alone: never "Other contacts", never a directory); the one REST API of Google's the gateway calls, until Google's server for contacts can write; nothing is stored or indexed; a change carries the mark of a read made in the same call, so it overwrites nothing it didn't read; no group, photo or merge |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
 | Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
@@ -170,12 +184,19 @@ and the audit log.
 - The model never passes a user or scope. The gateway derives it from
   the token.
 
-**Code Mode sandbox**
+**Tools, and scripts by grant (ADR 0044)**
 
+- An agent's tools are MCP tools, one per action of its features
+  (`<feature>_<action>`), each one call the kernel runs. A default
+  install runs no model-written code and has no executor.
+- Only an agent the operator grants scripts (`sesh agent add
+  --scripts`, `sesh agent set <id> --scripts on|off`) is also offered
+  `execute`: a script that calls the same tools as
+  `feature.action(input)`, to use several in one turn.
 - Model-written code runs in an isolated executor with no environment,
   filesystem, process or network access.
 - The only callable surface is the feature globals for that token.
-- The executor is untrusted and runs one per agent. The gateway re-checks
+- The executor is untrusted and runs one per granted agent. The gateway re-checks
   scope on every call, and runs a gated action only with a one-time
   approval, whatever the executor reports.
 
@@ -219,10 +240,10 @@ and the audit log.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
-- **The reply waits (ADR 0028):** once the script has finished, the
-  gateway's `execute` reply waits up to `approval_wait_secs` (60 s) for
-  the person to decide the script's requests, and carries each outcome,
-  with the call's result for one that was done. The script's deadline
+- **The reply waits (ADR 0028):** a tool call's reply (and a script's,
+  once the script has finished) waits up to `approval_wait_secs` (60 s)
+  for the person to decide what it asked, and carries each outcome,
+  with the call's result for one that was done. A script's deadline
   doesn't include the wait. A decision after the wait reaches the
   agent's next reply as a notice, once; notices go only to the agent
   that asked.
@@ -645,8 +666,9 @@ Each store has one job:
 
 **Recall across stores**
 
-- One Code Mode script searches the user's memory, the user's
-  Paperless documents and Kiwix, then merges the results with source
+- The agent searches the user's memory, the user's Paperless
+  documents and Kiwix with their tools (in one turn, or in one script
+  where it is granted them), then merges the results with source
   labels.
 - No combined search service is built.
 
@@ -665,12 +687,13 @@ Each store has one job:
 Only the inference server runs on bare metal, when it needs the GPU.
 Long-lived services run in Docker from one Compose file. Agent work
 that touches untrusted content runs in hardened containers with no
-route out except through the gateway (the code executor, the browser).
+route out except through the gateway (the browser and, for an agent
+granted scripts, its code executor).
 
 | Placement | Components | Why |
 | --- | --- | --- |
 | Bare metal (macOS) | Inference server, when it needs the GPU (for example oMLX) | Needs the Metal GPU |
-| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
+| Docker (Compose) | Open WebUI, the agent runtime (container per agent with a runtime, stateless, no route out), gateway, workerd executor per agent granted scripts (only its own network to the gateway), Infisical, ntfy, Paperless, Miniflux, SearXNG, Kiwix, LiteLLM, Postgres, Redis (one per service) | Long-lived services; one Compose file moves to the Mac mini unchanged; no shared network (see Network layout) |
 
 **Memory budget on a 64GB Mac mini (estimates)**
 
@@ -765,7 +788,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 
 - The resource networks (`search`, `docs`, `feeds`), the egress
   networks (`searxng-egress`, `feeds-egress`), each Redis's own network
-  and each executor's `exec-<agent>` network are as before.
+  and each executor's `exec-<agent>` network are as before (an
+  executor and its network exist only for an agent granted scripts,
+  ADR 0044).
 - Postgres is on database networks only. No service is on more than
   one non-internal network, so its only way out is unambiguous.
 - An internal `gateway-model` network joins the gateway with LiteLLM
@@ -811,7 +836,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
   proxy (`:7004`) only on each `browser-<agent>` network. Its executor
   listener (`:7001`) binds only on each `exec-<agent>` network, by its
   alias there (`gateway-exec-<agent>`), and still refuses every call that
-  isn't from the calling agent's own executor (ADR 0017).
+  isn't from the calling agent's own executor (ADR 0017). With no
+  agent granted scripts there is no such network and the gateway binds
+  no executor listener (ADR 0044).
 - The approvals listener (`:7002`) is the phone's port: it serves only
   approval pages, cards, forms and the live view,
   and two files every card loads from its own origin: the operator's
@@ -854,8 +881,10 @@ Everything else is configuration.
 
 **1. `sesh-gateway` (Rust)**
 
-- An MCP server (Streamable HTTP). Scripts run on `@cloudflare/codemode`'s
-  runtime in per-agent workerd executors (see Code execution below).
+- An MCP server (Streamable HTTP): one tool per action an agent is
+  offered. For an agent granted scripts, `execute` too: scripts run on
+  `@cloudflare/codemode`'s runtime in that agent's workerd executor
+  (see Code execution below; ADR 0044).
 - Auth: a bearer token per agent maps to the agent record in
   `agents.toml` (its owner and the features it may use); every scope is
   derived from the owner.
@@ -874,6 +903,12 @@ Everything else is configuration.
 | `browser` | `open`, `read`, `snapshot`, `click`, `type`, `submit`, `login`, `upload`, `download`, `logins` | form submits, first login per site |
 | `schedule` (ADR 0029) | `propose`, `list`, `show`, `cancel`, `nothing` | `propose` (always; no standing rule) |
 | `goal` (ADR 0030) | `start`, `checkpoint`, `status` | never: a goal's own record |
+| `google_calendar` (ADR 0045) | `calendars`, `events`, `event`, `find`, `free`, `add`, `change`, `remove`, `respond` | every change (always; no standing rule), and Google's own confirmation where Google asks |
+| `google_docs` (ADR 0045) | `find`, `recent`, `read`, `create`, `append`, `replace` | every change (always; no standing rule), and Google's own confirmation where Google asks, for a read too |
+| `google_mail` (ADR 0045) | `find`, `thread`, `labels`, `draft`, `send`, `archive`, `label`, `trash` | `send` (always, or the person's standing rule for exactly its recipients), `archive`, `label` and `trash` (always; no standing rule); never `draft`, which stays in the account; and Google's own confirmation where Google asks |
+| `google_sheets` (ADR 0047) | `get`, `read`, `write`, `append`, `clear`, `add_tab`, `insert` | every change (always; no standing rule), and Google's own confirmation where Google asks |
+| `google_slides` (ADR 0047) | `get`, `read`, `add_slide`, `set_text`, `replace_text`, `move_slide`, `remove_slide` | every change (always; no standing rule), and Google's own confirmation where Google asks |
+| `google_contacts` (ADR 0046) | `find`, `get`, `add`, `change`, `remove` | `add`, `change` and `remove` (always; no standing rule); Google asks nothing itself on its People API |
 
 **Document ingestion**
 
@@ -964,8 +999,11 @@ Everything else is configuration.
   open-source Workers runtime, with a fresh V8 isolate for each run.
 - **Deadlines:** local workerd enforces no CPU limits, so the gateway
   enforces a deadline per run and restarts an executor that overruns.
+- **Only by grant (ADR 0044):** all of this exists only for an agent
+  the operator grants scripts. Without the grant an agent calls its
+  tools directly and nothing of the executor runs.
 - **The executor:** workerd runs as its own container (`sesh-executor`),
-  one per agent, with no network and no secrets. It is untrusted.
+  one per granted agent, with no network and no secrets. It is untrusted.
   - It runs the Code Mode runtime: the call log and search. Approvals
     are decided in the gateway, not by pausing the script (ADR 0007,
     ADR 0018).

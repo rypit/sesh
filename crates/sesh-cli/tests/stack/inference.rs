@@ -1,11 +1,14 @@
-//! `inference_stack`: the stub stack with the test-only inference stack
-//! serving every alias (`SESH_INFERENCE_STACK=all`: llama.cpp with three
-//! tiny pinned models). One start checks what only real models prove: the
-//! router's aliases answer well formed and the same each time, the model
-//! channel's self-checks, search and memory on a real multilingual
-//! embedding model, one agent turn on a real chat model, the inference
-//! container's isolation, and a change of embedding model under a live
-//! index.
+//! `inference_stack` and `inference_rotations_stack`: the stub stack
+//! with the test-only inference stack serving every alias
+//! (`SESH_INFERENCE_STACK=all`: llama.cpp with three tiny pinned models).
+//! `inference_stack` checks what only real models prove: the router's
+//! aliases answer well formed and the same each time, the model channel's
+//! self-checks, search and memory on a real multilingual embedding model,
+//! one agent turn on a real chat model, the inference container's
+//! isolation, and a change of embedding model under a live index.
+//! `inference_rotations_stack`, a start of its own, rotates the router's,
+//! Open WebUI's and Paperless's secrets with the real models behind the
+//! router.
 
 use super::*;
 
@@ -51,24 +54,22 @@ fn message(reply: &Value) -> &Value {
     m
 }
 
-/// The JSON a tool result carries, after the gateway's header.
-fn result_json(out: &str) -> Value {
-    out.char_indices()
-        .filter(|(_, c)| *c == '{')
-        .find_map(|(i, _)| {
-            serde_json::Deserializer::from_str(&out[i..])
-                .into_iter::<Value>()
-                .next()?
-                .ok()
-        })
-        .map(|v| {
-            if v["result"].is_object() {
-                v["result"].clone()
-            } else {
-                v
-            }
-        })
-        .unwrap_or(Value::Null)
+/// The test image's default limit on a chat reply: `-n` on the chat
+/// model's line in `deploy/inference/start.sh`.
+fn chat_reply_limit() -> u32 {
+    let script = include_str!("../../../../deploy/inference/start.sh");
+    let line = script
+        .lines()
+        .find(|l| !l.trim_start().starts_with('#') && l.contains("SmolVLM-256M-Instruct"))
+        .expect("the chat model's line");
+    let mut words = line.split_whitespace();
+    words
+        .find(|w| *w == "-n")
+        .expect("-n on the chat model's line");
+    words
+        .next()
+        .and_then(|n| n.parse().ok())
+        .expect("-n's value")
 }
 
 /// `sesh <feature> <action> sam` as JSON.
@@ -90,10 +91,10 @@ impl Stack {
     }
 }
 
-#[test]
-#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
-pub(crate) fn inference_stack() {
-    let s = Stack::new("inference-stack").with_env(&[STACK]);
+/// A stub stack whose aliases the inference stack serves, with sam's
+/// agent (memory, library, docs), as both groups start it.
+fn inference(name: &str) -> Stack {
+    let s = Stack::new(name).with_env(&[STACK]);
     s.step(
         "setup",
         "a stub stack whose aliases the inference stack serves",
@@ -101,13 +102,20 @@ pub(crate) fn inference_stack() {
     s.init(&["--stub", "--admin-email", "admin@sesh.test"]);
     s.user("sam");
     s.agent(SAM, "sam", "memory,library,docs", true);
-    let env = [STACK];
-    let up = s.up(&env);
+    let up = s.up(&[STACK]);
     assert!(
         up.is_empty()
             || up.contains("the test-only inference stack serves agent-main, sesh-embed, sesh-rerank, sesh-vision"),
         "{up}"
     );
+    s
+}
+
+#[test]
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
+pub(crate) fn inference_stack() {
+    let env = [STACK];
+    let s = inference("inference-stack");
     let master = s.secret("LITELLM_MASTER_KEY");
 
     s.step(
@@ -407,13 +415,7 @@ pub(crate) fn inference_stack() {
     ];
     let remember = |facts: &[(&str, &str, &str, &str)]| {
         for (lang, fact, _, _) in facts {
-            let out = s.execute(
-                SAM,
-                &format!(
-                    "async () => await memory.remember({{ fact: {} }})",
-                    serde_json::to_string(fact).unwrap()
-                ),
-            );
+            let out = s.call(SAM, "memory_remember", json!({"fact": fact}));
             assert!(
                 out.contains("\"added\""),
                 "L-IDX-018 ({lang}): {fact:?} was merged or refused: {out}"
@@ -429,9 +431,10 @@ pub(crate) fn inference_stack() {
         "L-IDX-019",
         "on the real models a question in other words finds its passage by meaning, and an unrelated one finds nothing",
     );
-    let found = result_json(&s.execute(
+    let found = result_json(&s.call(
         SAM,
-        "async () => await library.search({ query: \"when must the automobile be maintained\" })",
+        "library_search",
+        json!({"query": "when must the automobile be maintained"}),
     ));
     let first = found["results"][0]["passage"].as_str().unwrap_or_default();
     assert!(
@@ -439,9 +442,10 @@ pub(crate) fn inference_stack() {
         "L-IDX-019: by meaning: {found}"
     );
     assert_eq!(found["meaning"], true, "L-IDX-019: {found}");
-    let none = result_json(&s.execute(
+    let none = result_json(&s.call(
         SAM,
-        "async () => await library.search({ query: \"quantum chromodynamics lattice gauge\" })",
+        "library_search",
+        json!({"query": "quantum chromodynamics lattice gauge"}),
     ));
     assert_eq!(
         none["results"],
@@ -454,13 +458,7 @@ pub(crate) fn inference_stack() {
     );
     remember(&facts[2..]);
     for (lang, _, q, want) in facts {
-        let out = s.execute(
-            SAM,
-            &format!(
-                "async () => await memory.recall({{ query: {} }})",
-                serde_json::to_string(q).unwrap()
-            ),
-        );
+        let out = s.call(SAM, "memory_recall", json!({"query": q}));
         assert!(out.contains(want), "L-IDX-018 ({lang}): {q}: {out}");
     }
 
@@ -495,6 +493,29 @@ pub(crate) fn inference_stack() {
 
     s.step(
         "L-RUN-055",
+        "a chat reply that names no limit of its own, as an agent's turn doesn't, ends at the test image's limit with a length finish",
+    );
+    let (st, v) = router(
+        &master,
+        "/v1/chat/completions",
+        // `ignore_eos` (llama.cpp's own): the reply runs to the limit.
+        json!({"model": "agent-main", "ignore_eos": true,
+            "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(st, 200, "L-RUN-055: {v}");
+    assert_eq!(
+        (
+            v.pointer("/choices/0/finish_reason"),
+            v.pointer("/usage/completion_tokens")
+                .and_then(Value::as_u64)
+        ),
+        (Some(&json!("length")), Some(u64::from(chat_reply_limit()))),
+        "L-RUN-055: {}",
+        v["usage"]
+    );
+
+    s.step(
+        "L-RUN-055",
         "one agent turn through the relay and the runtime on the real chat model ends with a well-formed reply",
     );
     s.people(&["sam"], &env);
@@ -508,6 +529,53 @@ pub(crate) fn inference_stack() {
     let v: Value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("not JSON: {body}"));
     message(&v);
 
+    s.step(
+        "L-IDX-020",
+        "when `sesh up` puts another embedding model behind sesh-embed, every passage is embedded again unasked, search works throughout, and the status names the new model",
+    );
+    let before = command(&s, &env, "library", "status");
+    // (An empty value overrides the stack's own: none of the aliases.)
+    let without = [("SESH_INFERENCE_STACK", "")];
+    s.up(&without);
+    let during = result_json(&s.call(
+        SAM,
+        "library_search",
+        json!({"query": "\"service in March\""}),
+    ));
+    assert!(
+        during["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("service in March"),
+        "L-IDX-020: search while re-embedding: {during}"
+    );
+    s.wait_embedded("L-IDX-020: every passage embedded by the new model");
+    let after = command(&s, &without, "library", "status");
+    assert_ne!(
+        after["meaning"]["model"], before["meaning"]["model"],
+        "L-IDX-020: {before} {after}"
+    );
+    let found = result_json(&s.call(SAM, "library_search", json!({"query": "Kari birthday"})));
+    assert!(
+        found["results"][0]["passage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("3 May"),
+        "L-IDX-020: {found}"
+    );
+    assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
+}
+
+/// The router's, Open WebUI's and Paperless's secrets rotate on the real
+/// models: after each, the model channel, a client's and the admin's
+/// chats and Paperless work.
+#[test]
+#[ignore = "needs Docker and the dev images (with sesh-inference:dev); run with `make stack-test`"]
+pub(crate) fn inference_rotations_stack() {
+    let env = [STACK];
+    let s = inference("inference-rotations-stack");
+    // sam is linked, as on the stack the rotations ran on before.
+    s.people(&["sam"], &env);
     s.step(
         "L-OPS-022",
         "the router's, Open WebUI's and Paperless's secrets rotate; after each, the model channel, a client's and the admin's chats and Paperless work",
@@ -565,52 +633,11 @@ pub(crate) fn inference_stack() {
                 st, 200,
                 "L-OPS-022: the admin's chat after rotating {name}: {body}"
             );
-            let found = s.execute(
-                SAM,
-                "async () => await docs.search({ query: \"anything\" })",
-            );
+            let found = s.call(SAM, "docs_search", json!({"query": "anything"}));
             assert!(
-                found.contains("\"completed\"") && !found.contains("isError"),
+                found.contains("\"result\""),
                 "L-OPS-022: Paperless through the gateway after rotating {name}: {found}"
             );
         },
     );
-
-    s.step(
-        "L-IDX-020",
-        "when `sesh up` puts another embedding model behind sesh-embed, every passage is embedded again unasked, search works throughout, and the status names the new model",
-    );
-    let before = command(&s, &env, "library", "status");
-    // (An empty value overrides the stack's own: none of the aliases.)
-    let without = [("SESH_INFERENCE_STACK", "")];
-    s.up(&without);
-    let during = result_json(&s.execute(
-        SAM,
-        "async () => await library.search({ query: \"\\\"service in March\\\"\" })",
-    ));
-    assert!(
-        during["results"][0]["passage"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("service in March"),
-        "L-IDX-020: search while re-embedding: {during}"
-    );
-    s.wait_embedded("L-IDX-020: every passage embedded by the new model");
-    let after = command(&s, &without, "library", "status");
-    assert_ne!(
-        after["meaning"]["model"], before["meaning"]["model"],
-        "L-IDX-020: {before} {after}"
-    );
-    let found = result_json(&s.execute(
-        SAM,
-        "async () => await library.search({ query: \"Kari birthday\" })",
-    ));
-    assert!(
-        found["results"][0]["passage"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("3 May"),
-        "L-IDX-020: {found}"
-    );
-    assert_eq!(found["meaning"], true, "L-IDX-020: {found}");
 }

@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::cell::RefCell;
 
 /// What a fake gateway image's `features` prints.
-pub const FAKE_FEATURES: &str = r#"{"features": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal"], "tests": ["testgate", "testcred"], "adversarial": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal"], "outside": ["kiwix", "miniflux", "nominatim", "open-meteo", "paperless", "searxng", "test-upstream"]}"#;
+pub const FAKE_FEATURES: &str = r#"{"features": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar", "google_docs", "google_mail", "google_contacts", "google_sheets", "google_slides"], "tests": ["testgate", "testcred"], "adversarial": ["memory", "library", "web", "weather", "places", "news", "docs", "files", "browser", "schedule", "goal", "google_calendar", "google_docs", "google_mail", "google_contacts", "google_sheets", "google_slides"], "outside": ["google-calendar", "google-contacts", "google-docs", "google-drive", "google-mail", "google-oauth", "google-sheets", "google-slides", "kiwix", "miniflux", "nominatim", "open-meteo", "paperless", "searxng", "test-upstream"], "grants": ["google_calendar", "google_docs", "google_mail", "google_contacts", "google_sheets", "google_slides"]}"#;
 
 /// What a fake gateway image's `schema` prints: the core's one step and
 /// one feature's two.
@@ -326,7 +326,11 @@ impl FakeMcp {
     pub fn answering(text: &'static str) -> Self {
         let tool = |n: &str| serde_json::json!({"name": n, "description": n, "inputSchema": {"type": "object"}});
         FakeMcp {
-            tools: vec![tool("execute"), tool("search"), tool("describe")],
+            tools: vec![
+                tool("execute"),
+                tool("web_search"),
+                tool("weather_forecast"),
+            ],
             calls: RefCell::default(),
             answer: Box::new(move |_, _| super::mcp::ToolResult {
                 is_error: false,

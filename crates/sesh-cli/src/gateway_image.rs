@@ -23,6 +23,8 @@ pub struct Served {
     pub tests: Vec<String>,
     pub adversarial: Vec<String>,
     pub outside: Vec<String>,
+    /// The features a person connects with a grant of their own.
+    pub grants: Vec<String>,
 }
 
 impl Served {
@@ -30,13 +32,20 @@ impl Served {
     pub fn parse(out: &str) -> Result<Served> {
         let v: Value = serde_json::from_str(out.trim())
             .context("the gateway image's list of features wasn't understood")?;
+        // A feature's id may hold underscores; a component's name (an
+        // outside service's) holds hyphens.
         let names = |k: &str| -> Result<Vec<String>> {
+            let plain: fn(&str) -> bool = if k == "outside" {
+                sesh_core::valid_agent_name
+            } else {
+                sesh_core::valid_feature_id
+            };
             v[k].as_array()
                 .with_context(|| format!("the gateway image's list has no {k}"))?
                 .iter()
                 .map(|x| {
                     x.as_str()
-                        .filter(|s| sesh_core::valid_agent_name(s))
+                        .filter(|s| plain(s))
                         .map(String::from)
                         .context("a feature's name in the gateway image's list isn't one")
                 })
@@ -48,11 +57,16 @@ impl Served {
             bail!("the gateway image's list names {f} as returning content, but doesn't serve it");
         }
         let outside = names("outside")?;
+        let grants = names("grants")?;
+        if let Some(f) = grants.iter().find(|f| !features.contains(f)) {
+            bail!("the gateway image's list names {f} as needing a grant, but doesn't serve it");
+        }
         Ok(Served {
             features,
             tests: names("tests")?,
             adversarial,
             outside,
+            grants,
         })
     }
 }
@@ -94,7 +108,7 @@ impl Schema {
         for p in parts {
             let id = p["id"]
                 .as_str()
-                .filter(|id| sesh_core::valid_agent_name(id))
+                .filter(|id| sesh_core::valid_feature_id(id))
                 .context("a part of the gateway image's schema has no id")?;
             if s.rights.iter().any(|(k, _)| k == id) {
                 bail!("the gateway image's schema names {id} twice");
@@ -145,26 +159,36 @@ mod tests {
     #[test]
     fn the_list_and_the_schema_are_read_as_the_gateway_prints_them() {
         let s = Served::parse(
-            r#"{"features": ["memory", "news"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux"]}"#,
+            r#"{"features": ["memory", "news", "google_calendar"], "tests": ["testgate"], "adversarial": ["news"], "outside": ["miniflux", "google-oauth"], "grants": ["google_calendar"]}"#,
         )
         .unwrap();
-        assert_eq!(s.features, ["memory", "news"]);
+        assert_eq!(s.features, ["memory", "news", "google_calendar"]);
+        assert_eq!(s.grants, ["google_calendar"]);
         assert_eq!(s.tests, ["testgate"]);
         assert_eq!(s.adversarial, ["news"]);
-        assert_eq!(s.outside, ["miniflux"]);
+        assert_eq!(s.outside, ["miniflux", "google-oauth"]);
         assert!(
             Served::parse(
-                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": []}"#
+                r#"{"features": ["no way"], "tests": [], "adversarial": [], "outside": [], "grants": []}"#
             )
             .is_err()
         );
         assert!(
             Served::parse(
-                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": []}"#
+                r#"{"features": ["news"], "tests": [], "adversarial": ["weather"], "outside": [], "grants": []}"#
             )
             .is_err(),
             "content from a feature it doesn't serve"
         );
+        for bad in [
+            // A grant for a feature it doesn't serve; a feature named as
+            // a component is, and a component named as a feature is.
+            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": [], "grants": ["google_calendar"]}"#,
+            r#"{"features": ["google-calendar"], "tests": [], "adversarial": [], "outside": [], "grants": []}"#,
+            r#"{"features": ["news"], "tests": [], "adversarial": [], "outside": ["google_oauth"], "grants": []}"#,
+        ] {
+            assert!(Served::parse(bad).is_err(), "{bad}");
+        }
         assert!(
             Served::parse(r#"{"features": ["news"], "tests": []}"#).is_err(),
             "the whole list, always"

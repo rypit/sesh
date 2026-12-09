@@ -2,20 +2,23 @@
 //! 0004, ADR 0007): what an agent's runtime and its executor reach.
 //!
 //! - **The MCP tools** ([`mcp`]) on the agent port, behind the agent's
-//!   token ([`auth`]): `execute` (one script that calls the agent's
-//!   tools), `search` and `describe`. They list only the actions of the
-//!   features the agent is granted that are offered as tools in its run's
-//!   kind (a change offered in a chat's run only is not listed in a
-//!   background run; a read always is) ([`Surface::offered`]).
-//! - **Which run.** A script runs in the run its agent has in progress
-//!   when it is sent (`Kernel::run_in_progress`): the core keeps an agent
-//!   to one run at a time, so there is exactly one. Without one, nothing
-//!   runs. Its execution's capability is bound to that run.
+//!   token ([`auth`]): one tool for each action of the features the agent
+//!   is granted that is offered as a tool in its run's kind (a change
+//!   offered in a chat's run only is not listed in a background run; a
+//!   read always is) ([`Surface::offered`], [`tools`]), called directly
+//!   (specs/038, ADR 0044).
+//! - **Scripts, by grant.** An agent whose entry says `scripts` is also
+//!   listed `execute`: one script that calls the same tools, run by its
+//!   executor. Without the grant there is no `execute` and no `/call`.
+//! - **Which run.** A call or a script runs in the run its agent has in
+//!   progress when it is sent (`Kernel::run_in_progress`): the core keeps
+//!   an agent to one run at a time, so there is exactly one. Without one,
+//!   nothing runs. A script's capability is bound to that run.
 //! - **The executor's `/call`** ([`call`]): the execution's capability,
 //!   accepted only from the agent's own executor's address, then
 //!   `Kernel::act` as that agent in that run. Every refusal is audited.
 //! - **Asks.** A gated call holds in the kernel (`Settings::hold`); the
-//!   `execute` reply carries the core's words about effects and the
+//!   reply carries the core's words about effects and the
 //!   agent's notices, and a client that takes URL elicitation is pointed at
 //!   the ask's status page ([`status`]), which cannot decide.
 
@@ -84,8 +87,8 @@ impl Surface {
         }
     }
 
-    /// The features `agent` may use in `run`, as the executor's stubs and
-    /// as `search` and `describe` show them: granted, in the registry, and
+    /// The features `agent` may use in `run`, as its tools and as the
+    /// executor's stubs: granted, in the registry, and
     /// each action offered as a tool in this kind of run.
     pub fn offered(&self, agent: &Agent, run: Option<&Run>) -> Vec<ConnectorDescriptor> {
         let chat = run.is_none_or(Run::is_chat);
@@ -129,60 +132,83 @@ pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<Connecto
         .collect()
 }
 
-/// The offered actions ranked by how many of the query's words they match.
-pub fn search(features: &[ConnectorDescriptor], query: &str) -> Value {
-    let words: Vec<String> = query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_string)
-        .collect();
-    let mut hits: Vec<(usize, Value)> = vec![];
-    for c in features {
-        for (name, m) in &c.methods {
-            let hay =
-                format!("{} {} {} {}", c.name, name, m.description, c.instructions).to_lowercase();
-            let score = words.iter().filter(|w| hay.contains(w.as_str())).count();
-            if score > 0 || words.is_empty() {
-                hits.push((
-                    score,
-                    json!({"path": format!("{}.{name}", c.name), "description": m.description,
-                        "requires_approval": m.requires_approval}),
-                ));
-            }
-        }
-    }
-    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
-    Value::Array(hits.into_iter().map(|(_, v)| v).collect())
+/// One tool as an agent's MCP client lists it (specs/038
+/// contracts/tools.md): an offered action under the name
+/// `<feature>_<action>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolDecl {
+    pub name: String,
+    pub description: String,
+    pub input: Value,
 }
 
-/// TypeScript declarations for a feature or one of its actions.
-pub fn describe(features: &[ConnectorDescriptor], target: &str) -> Option<String> {
-    let (fname, aname) = match target.split_once('.') {
-        Some((f, a)) => (f, Some(a)),
-        None => (target, None),
-    };
-    let c = features.iter().find(|c| c.name == fname)?;
-    let mut out = format!("// {}\ndeclare const {}: {{\n", c.instructions, c.name);
-    let mut any = false;
-    for (name, m) in &c.methods {
-        if aname.is_some_and(|x| x != name) {
-            continue;
+/// The name of the tool that runs a script, listed only for an agent
+/// granted scripts (ADR 0044 d3). It holds no underscore, so it is no
+/// action's name, and no feature may be called it.
+pub const EXECUTE: &str = "execute";
+
+/// The most an agent's whole tool list may weigh, as JSON, when it is
+/// granted every registered feature (specs/038 FR-007): every turn
+/// carries the list, so a feature that would crowd a small model's
+/// window is seen here first. Raised from 32 KiB with `google_mail`
+/// (specs/041), the registry's largest set of tools, and from 40 KiB
+/// with `google_sheets` (specs/045, ADR 0047). With `google_slides`
+/// (specs/046), the seventeenth feature, the list measures 46.7 KiB
+/// and the bound stands: as the runtime counts, the whole list is at
+/// most about 16,400 tokens.
+pub const MAX_TOOL_LIST_BYTES: usize = 48 * 1024;
+
+/// A tool's name for `feature`'s `action`.
+pub fn tool_name(feature: &str, action: &str) -> String {
+    format!("{feature}_{action}")
+}
+
+/// The feature and the action a tool's name stands for: the one action
+/// of the registry whose tool has that name (ADR 0045 d4). A feature's
+/// id may hold underscores, as an action's may, so a name is never
+/// split: it is looked up. The registry holds no two actions with one
+/// tool name (the conformance walk checks).
+pub fn resolve(
+    registry: &[&'static crate::core::declare::Feature],
+    name: &str,
+) -> Option<(&'static str, &'static str)> {
+    registry.iter().find_map(|f| {
+        let rest = name.strip_prefix(f.id)?.strip_prefix('_')?;
+        f.actions
+            .iter()
+            .find(|a| a.id == rest)
+            .map(|a| (f.id, a.id))
+    })
+}
+
+/// Whether `id` can be a feature's id: lowercase words joined by single
+/// underscores (`google_calendar`), not `core`, and not the script
+/// tool's name (ADR 0045 d4).
+pub fn feature_id(id: &str) -> bool {
+    sesh_core::valid_feature_id(id) && id != EXECUTE && id != crate::core::cards::CORE
+}
+
+/// The offered actions as tools, in the registry's order.
+pub fn tools(features: &[ConnectorDescriptor]) -> Vec<ToolDecl> {
+    let mut out = vec![];
+    for c in features {
+        for (name, m) in &c.methods {
+            let gated = if m.requires_approval {
+                " May ask the person."
+            } else {
+                ""
+            };
+            out.push(ToolDecl {
+                name: tool_name(&c.name, name),
+                description: format!("{}{gated}", m.description),
+                input: match &m.input {
+                    Value::Object(_) => m.input.clone(),
+                    _ => json!({"type": "object"}),
+                },
+            });
         }
-        any = true;
-        let gated = if m.requires_approval {
-            " May ask the person."
-        } else {
-            ""
-        };
-        out.push_str(&format!(
-            "  /** {}{gated} */\n  {name}(input: {}): Promise<unknown>;\n",
-            m.description,
-            super::input::typescript(&m.input)
-        ));
     }
-    out.push_str("};\n");
-    any.then_some(out)
+    out
 }
 
 /// Cuts a reply to `max` bytes on a character boundary, and says so.

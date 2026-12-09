@@ -1,23 +1,31 @@
-//! The agent's MCP tools (contracts/mcp.md; ADR 0043 d3): `execute`,
-//! `search` and `describe`, on the agent port, for the agent its token
-//! named. Nothing in a request can change which agent, owner or run.
+//! The agent's MCP tools (specs/038 contracts/tools.md; ADR 0044), on
+//! the agent port, for the agent its token named. Nothing in a request
+//! can change which agent, owner or run.
 //!
-//! `execute` runs one script in the agent's run in progress: its
-//! execution gets a capability bound to that run, the executor runs it
-//! with stubs for the offered tools, and every call comes back through
-//! `/call` and the kernel. A gated call holds there (`Settings::hold`);
+//! **A tool** is one offered action, `<feature>_<action>`, and a call of
+//! it is one `Kernel::act` as the agent in its run in progress. The reply
+//! is the action's result under the untrusted header, with the core's
+//! words about what it did with the call's effects (`told`) and the
+//! agent's notices.
+//!
+//! **`execute`**, only for an agent granted scripts, runs one script in
+//! the agent's run in progress: its execution gets a capability bound to
+//! that run, the executor runs it with stubs for the same tools, and
+//! every call comes back through `/call` and the kernel.
+//!
+//! Either way a gated call holds in the kernel (`Settings::hold`);
 //! answered meanwhile it returns the outcome, otherwise the call's result
-//! says the person is being asked. The reply is the script's outcome,
-//! under the untrusted header, with the core's words about what it did
-//! with the calls' effects (`told`) and the agent's notices. A client
-//! that takes URL elicitation is pointed at each new ask's status page
-//! while the script runs; its answer is ignored, and form mode is never
-//! sent. A cancelled request stops waiting at once.
+//! says the person is being asked. A client that takes URL elicitation is
+//! pointed at each new ask's status page while it waits; its answer is
+//! ignored, and form mode is never sent. A cancelled request stops
+//! waiting at once.
 
 use super::caps::new_execution_id;
-use super::{Surface, UNTRUSTED_HEADER, cap_text, describe, search};
+use super::{EXECUTE, Surface, UNTRUSTED_HEADER, cap_text, resolve, tools};
+use crate::core::audit::{Entry, Outcome as Logged, Who};
 use crate::core::cx::AgentId;
 use crate::core::effects::DeliveryKind;
+use crate::core::kernel::Kernel;
 use crate::core::seams::executor::{GRACE, Ran, Script};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -39,33 +47,20 @@ fn schema_obj(v: Value) -> Arc<JsonObject> {
     Arc::new(serde_json::from_value(v).unwrap_or_default())
 }
 
-/// The three tools.
-pub fn tool_list() -> Vec<Tool> {
-    vec![
-        Tool::new(
-            "execute",
-            "Run a JavaScript async arrow function that calls your tools (each feature is a global, e.g. `await weather.forecast({})`). Use `search` and `describe` first to learn them. Returns the function's result and console output.",
-            schema_obj(
-                json!({"type": "object", "required": ["code"], "properties": {
-                "code": {"type": "string", "description": "e.g. async () => { return await weather.forecast({}); }"}}}),
-            ),
+/// The tool that runs a script, for an agent granted scripts.
+pub fn execute_tool() -> Tool {
+    Tool::new(
+        EXECUTE,
+        "Run a JavaScript async arrow function that calls several of your tools in one go. Each tool `feature_action` is `feature.action(input)` there, with the same input (e.g. `await weather.forecast({})`). Returns the function's result and console output.",
+        schema_obj(
+            json!({"type": "object", "required": ["code"], "properties": {
+                "code": {"type": "string", "description": "e.g. async () => { const all = await files.list({}); return await files.read({ id: all[0].id }); }"}}}),
         ),
-        Tool::new(
-            "search",
-            "Find the tools available to you by keyword.",
-            schema_obj(
-                json!({"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}}}),
-            ),
-        ),
-        Tool::new(
-            "describe",
-            "Get TypeScript declarations for a feature (e.g. \"weather\") or one tool (e.g. \"weather.forecast\").",
-            schema_obj(
-                json!({"type": "object", "required": ["target"], "properties": {"target": {"type": "string"}}}),
-            ),
-        ),
-    ]
+    )
 }
+
+/// What the gateway says when an agent without the grant sends a script.
+pub const NO_SCRIPTS: &str = "scripts are not enabled for this agent";
 
 fn text(s: String, is_error: bool) -> CallToolResponse {
     let content = vec![ContentBlock::text(s)];
@@ -157,6 +152,130 @@ impl Drop for Elicit {
 }
 
 impl Surface {
+    /// The tools `agent` is listed in `run`: its offered actions, and
+    /// `execute` when it is granted scripts.
+    pub fn listed(
+        &self,
+        agent: &sesh_core::Agent,
+        run: Option<&crate::core::runs::Run>,
+    ) -> Vec<Tool> {
+        let mut out: Vec<Tool> = tools(&self.offered(agent, run))
+            .into_iter()
+            .map(|t| Tool::new(t.name, t.description, schema_obj(t.input)))
+            .collect();
+        if agent.scripts {
+            out.push(execute_tool());
+        }
+        out
+    }
+
+    /// Waits for `go` while pointing `courtesy` at each new ask of
+    /// `run`'s; `None` when `cancelled` came first.
+    async fn watching<T>(
+        &self,
+        run: &crate::core::runs::Run,
+        go: impl std::future::Future<Output = T>,
+        cancelled: impl std::future::Future<Output = ()>,
+        courtesy: &dyn Courtesy,
+    ) -> Option<T> {
+        let k = &self.kernel;
+        tokio::pin!(go);
+        tokio::pin!(cancelled);
+        let mut asked: Vec<String> = vec![];
+        let out = loop {
+            let woken = k.delivered.notified();
+            tokio::select! {
+                r = &mut go => break Some(r),
+                () = &mut cancelled => break None,
+                () = woken => {}
+                () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+            for d in k.deliveries(&run.owner, run.id).await {
+                if d.kind == DeliveryKind::Ask && !asked.contains(&d.key) {
+                    asked.push(d.key.clone());
+                    courtesy.waiting(&d.key, &d.feature);
+                }
+            }
+        };
+        out.as_ref()?;
+        for d in k.deliveries(&run.owner, run.id).await {
+            if d.kind == DeliveryKind::Ask
+                && k.ask_state(&run.owner, &d.key)
+                    .await
+                    .is_some_and(|s| s != "pending")
+            {
+                courtesy.settled(&d.key);
+            }
+        }
+        out
+    }
+
+    /// Calls the tool `name` for `agent` in its run in progress: whether
+    /// the reply is an error, and the reply. The kernel refuses and
+    /// audits whatever the agent may not do; a call already under way
+    /// when the request is cancelled is finished, unwatched.
+    pub async fn direct(
+        &self,
+        agent: &AgentId,
+        name: &str,
+        args: Value,
+        cancelled: impl std::future::Future<Output = ()>,
+        courtesy: &dyn Courtesy,
+    ) -> (bool, String) {
+        let k = &self.kernel;
+        if k.directory.agent(&agent.0).is_none() {
+            return (true, "this agent no longer exists".into());
+        }
+        let Some(run) = k.run_in_progress(agent).await else {
+            return (
+                true,
+                "no run in progress for this agent; nothing was run".into(),
+            );
+        };
+        // A name that is no action's tool is still the kernel's to
+        // refuse and audit: under the feature whose id it starts with,
+        // if any (the longest), so the refusal names what was missing.
+        let (feature, action) = resolve(k.registry, name).unwrap_or_else(|| {
+            k.registry
+                .iter()
+                .filter_map(|f| Some((f.id, name.strip_prefix(f.id)?.strip_prefix('_')?)))
+                .max_by_key(|(id, _)| id.len())
+                .unwrap_or((name, ""))
+        });
+        let (feature, action) = (feature.to_string(), action.to_string());
+        let who = Kernel::agent_in(agent.clone(), run.id);
+        let kernel = k.clone();
+        let act = tokio::spawn(async move { kernel.act(&who, &feature, &action, args).await });
+        let Some(done) = self.watching(&run, act, cancelled, courtesy).await else {
+            return (true, "the request was cancelled".into());
+        };
+        let outcome = match done {
+            Ok(Ok(o)) => o,
+            Ok(Err(refused)) => return (true, refused.message),
+            Err(_) => return (true, "the call failed".into()),
+        };
+        let mut body = json!({"result": outcome.result});
+        if !outcome.told.is_empty() {
+            let mut told: Vec<String> = vec![];
+            for t in outcome.told.iter().map(|w| w.text()) {
+                if !told.contains(&t) {
+                    told.push(t);
+                }
+            }
+            body["told"] = json!(told);
+        }
+        if !outcome.notices.is_empty() {
+            body["notices"] = json!(outcome.notices.iter().map(|w| w.text()).collect::<Vec<_>>());
+        }
+        (
+            false,
+            cap_text(
+                format!("{UNTRUSTED_HEADER}\n{body}"),
+                self.settings.max_result_bytes,
+            ),
+        )
+    }
+
     /// Runs `code` for `agent` in its run in progress: whether the reply
     /// is an error, and the reply.
     pub async fn execute(
@@ -170,6 +289,15 @@ impl Surface {
         let Some(record) = k.directory.agent(&agent.0) else {
             return (true, "this agent no longer exists".into());
         };
+        if !record.scripts {
+            // Scripts are a grant (ADR 0044 d3): refused, and audited.
+            let mut e = Entry::new(Who::Agent(agent.0.clone()), Logged::Refused);
+            e.reason = Some("a script from an agent without scripts".into());
+            return match k.audit.write(&e).await {
+                Ok(()) => (true, NO_SCRIPTS.into()),
+                Err(_) => (true, "audit log unavailable; nothing was run".into()),
+            };
+        }
         let Some(run) = k.run_in_progress(agent).await else {
             return (
                 true,
@@ -188,27 +316,14 @@ impl Surface {
             deadline,
         };
         // While the script runs: each ask it makes is pointed at.
-        let ran = {
-            let go = self.executor.run(&agent.0, &script);
-            tokio::pin!(go);
-            tokio::pin!(cancelled);
-            let mut asked: Vec<String> = vec![];
-            loop {
-                let woken = k.delivered.notified();
-                tokio::select! {
-                    r = &mut go => break Some(r),
-                    () = &mut cancelled => break None,
-                    () = woken => {}
-                    () = tokio::time::sleep(Duration::from_millis(500)) => {}
-                }
-                for d in k.deliveries(&run.owner, run.id).await {
-                    if d.kind == DeliveryKind::Ask && !asked.contains(&d.key) {
-                        asked.push(d.key.clone());
-                        courtesy.waiting(&d.key, &d.feature);
-                    }
-                }
-            }
-        };
+        let ran = self
+            .watching(
+                &run,
+                self.executor.run(&agent.0, &script),
+                cancelled,
+                courtesy,
+            )
+            .await;
         let said = self.caps.revoke(&cap);
         let Some(ran) = ran else {
             return (
@@ -216,15 +331,6 @@ impl Surface {
                 "the request was cancelled; the script was stopped".into(),
             );
         };
-        for d in k.deliveries(&run.owner, run.id).await {
-            if d.kind == DeliveryKind::Ask
-                && k.ask_state(&run.owner, &d.key)
-                    .await
-                    .is_some_and(|s| s != "pending")
-            {
-                courtesy.settled(&d.key);
-            }
-        }
         let (is_error, mut body) = match ran {
             Ran::Completed { result, logs } => (
                 false,
@@ -276,21 +382,39 @@ impl crate::core::kernel::Kernel {
     }
 }
 
+/// The agent the request's token named.
+fn agent_of(context: &RequestContext<RoleServer>) -> Result<AgentId, McpError> {
+    context
+        .extensions
+        .get::<axum::http::request::Parts>()
+        .and_then(|p| p.extensions.get::<AgentId>())
+        .cloned()
+        .ok_or_else(|| McpError::invalid_request("not authenticated", None))
+}
+
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("sesh-gateway", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Use search and describe to learn your tools, then execute one script that does the whole task.",
+                "Call your tools to act. Each one is something you can do for your owner; you have no others.",
             )
     }
 
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Ok(ListToolsResult::with_all_items(tool_list()))
+        let agent = agent_of(&context)?;
+        let s = &self.surface;
+        let Some(record) = s.kernel.directory.agent(&agent.0) else {
+            return Ok(ListToolsResult::with_all_items(vec![]));
+        };
+        let run = s.kernel.run_in_progress(&agent).await;
+        Ok(ListToolsResult::with_all_items(
+            s.listed(&record, run.as_ref()),
+        ))
     }
 
     async fn call_tool(
@@ -298,52 +422,28 @@ impl ServerHandler for Tools {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let agent = context
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|p| p.extensions.get::<AgentId>())
-            .cloned()
-            .ok_or_else(|| McpError::invalid_request("not authenticated", None))?;
-        let args = request.arguments.unwrap_or_default();
-        let arg = |k: &str| {
-            args.get(k)
+        let agent = agent_of(&context)?;
+        let s = &self.surface;
+        let courtesy = Elicit {
+            peer: context.peer.clone(),
+            base: s.settings.status_base.clone(),
+            open: Default::default(),
+        };
+        let cancelled = context.ct.cancelled();
+        let (is_error, out) = if request.name == EXECUTE {
+            let code = request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get("code"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
-                .to_string()
+                .to_string();
+            s.execute(&agent, &code, cancelled, &courtesy).await
+        } else {
+            let args = Value::Object(request.arguments.unwrap_or_default());
+            s.direct(&agent, request.name.as_ref(), args, cancelled, &courtesy)
+                .await
         };
-        let s = &self.surface;
-        let Some(record) = s.kernel.directory.agent(&agent.0) else {
-            return Ok(text("this agent no longer exists".into(), true));
-        };
-        let run = s.kernel.run_in_progress(&agent).await;
-        let mine = s.offered(&record, run.as_ref());
-        Ok(match request.name.as_ref() {
-            "execute" => {
-                let courtesy = Elicit {
-                    peer: context.peer.clone(),
-                    base: s.settings.status_base.clone(),
-                    open: Default::default(),
-                };
-                let (is_error, out) = s
-                    .execute(&agent, &arg("code"), context.ct.cancelled(), &courtesy)
-                    .await;
-                text(out, is_error)
-            }
-            "search" => text(
-                format!("{UNTRUSTED_HEADER}\n{}", search(&mine, &arg("query"))),
-                false,
-            ),
-            "describe" => match describe(&mine, &arg("target")) {
-                Some(d) => text(d, false),
-                None => text(
-                    format!(
-                        "no feature or tool named {:?} is available to you",
-                        arg("target")
-                    ),
-                    true,
-                ),
-            },
-            other => text(format!("unknown tool {other}"), true),
-        })
+        Ok(text(out, is_error))
     }
 }

@@ -1,5 +1,56 @@
 <!--
 Sync Impact Report
+- Version: 4.0.0 → 4.0.1 (PATCH: wording only; no principle changes).
+- Modified: VII. Local-first. A person's documents at Google are named:
+  text documents, spreadsheets and presentations, each through
+  Google's hosted MCP server for it (ADR 0047, specs/045).
+- Added or removed sections: none. Templates: no change.
+- Checks: the component map's row "Google Sheets' MCP server", held by
+  `features/google_sheets/client.rs` alone; `google_sheets`'s feature
+  tests and its stack step.
+- Follow-up: `google_slides` (ADR 0047 d1), its own spec.
+
+Previous amendment
+- Version: 3.0.0 → 4.0.0 (MAJOR: a named exception is widened).
+- Modified: VII. Local-first. A person's Google contacts join their
+  calendar, mail and documents, and are reached through Google's
+  People API, the one REST API of Google's the gateway calls, because
+  Google's hosted server for contacts cannot write (ADR 0046,
+  specs/043).
+- Added or removed sections: none. Templates: no change.
+- Checks: the component map's row "Google's People API", held by
+  `features/google_contacts/client.rs` alone; `google_contacts`'s
+  feature tests and its stack step.
+- Follow-up: ADR 0046 d3 (move to Google's server when it can write).
+
+Previous amendment
+- Version: 2.3.1 → 3.0.0 (MAJOR: a principle is weakened by a named
+  exception).
+- Modified: VII. Local-first. Google's hosted MCP servers for Calendar,
+  Gmail, Drive and Docs, and its OAuth endpoints, are a named exception
+  again, reached by the gateway alone on a person's own grant (ADR 0045,
+  proposed; specs/039). It permits them; no code reaches them until
+  specs/039.
+- Added or removed sections: none. Templates: no change.
+- Checks: unchanged in this amendment. The component map still lets no
+  module hold Google's markers; specs/039's first task replaces that row
+  with one per host, each held by one module, with `AGENTS.md`'s rule.
+- Follow-up: specs/039 T001 (the component map, `AGENTS.md`, the
+  `create-feature` skill).
+
+Previous amendment
+- Version: 2.3.0 → 2.3.1 (PATCH: wording only; no principle changes).
+- Modified: I. The control plane is the only trusted zone. Model-written
+  scripts and their executor exist only where the operator grants an
+  agent scripts (specs/038, ADR 0044); where they exist they are
+  untrusted exactly as before.
+- Added or removed sections: none. Templates: no change.
+- Checks: `scripts_are_a_grant` (a script, or a script's call, for an
+  agent without the grant is refused and audited); the compose tests
+  (an executor and its network only for a granted agent).
+- Follow-up: none.
+
+Previous amendment
 - Version: 2.2.0 → 2.3.0 (MINOR: a principle's exception is removed and
   another principle's wording is made exact; nothing is weakened).
 - Modified: III. Agents never see secrets. "Never through an agent or a
@@ -106,7 +157,8 @@ change. When a principle and a convenience conflict, the principle wins.
 The control plane (the gateway, the secret store, the approval channel,
 the audit log) and the operator's host account are trusted. Everything
 else is untrusted: every agent, the model's output, model-written
-scripts **and the executor that runs them**, and all content an agent
+scripts **and the executor that runs them** (which exist only where the
+operator grants an agent scripts), and all content an agent
 reads (email, web pages, documents, other agents' requests). Authority
 (scope, secrets, approvals, audit) is exercised only by the gateway,
 whatever any other component reports. Isolation and approvals are
@@ -173,9 +225,12 @@ waiting; promoting them must be a human decision.
 
 All inference and household data stay on the home server. Exceptions are
 named and minimal: search engines and feed publishers, reached only
-through the search and feed services, weather and map services, and
-content-free push wake-ups. No outbound telemetry
-from sesh's own code.
+through the search and feed services, weather and map services,
+content-free push wake-ups, and a person's own Google calendar, mail,
+documents (text documents, spreadsheets and presentations) and
+contacts, reached only by the gateway on that person's grant: through Google's hosted MCP servers, and for contacts, which
+Google's server cannot write, through its People API. No outbound
+telemetry from sesh's own code.
 
 *Rationale*: the household's data is the thing being protected.
 
@@ -273,4 +328,4 @@ updates any affected checks and templates. Versioning:
 
 All reviews check compliance with this constitution.
 
-**Version**: 2.3.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-04
+**Version**: 4.0.1 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-12-08

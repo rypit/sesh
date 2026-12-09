@@ -4,6 +4,7 @@
 - **Date**: 2026-12-04
 - **Feature**: specs/037-features-and-core
 - **Supersedes / Amends**: ADR 0019 (decisions 1 to 3: the `Connector` trait as the one shape), ADR 0041 (decision 2: a card's handlers and audit rows stay as they are)
+- **Amended by**: ADR 0044 (decision 3: an agent's surface is one MCP tool per offered action; `search` and `describe` are gone and `execute` is a grant)
 
 ## Context
 
@@ -347,10 +348,32 @@ terms below are used as defined there.
     environment. So the suite's proof (each task passes against the
     passing script and fails against the failing one for its own
     reason, two runs alike, an interrupt, the saved files) needs no
-    household stack: `eval_stack` runs it in a CI job beside the other
-    groups. `strict_stack` keeps one run through the household's router,
-    the operator's path, for what only a stack beside it proves (the
-    eval leaves its agents and audit log as they were, L-ISO-087).
+    household stack: `eval_stack` and `eval_failing_stack` run it in CI
+    jobs beside the other groups. `strict_ports_stack` keeps one run
+    through the household's router, the operator's path, for what only
+    a stack beside it proves (the eval leaves its agents and audit log
+    as they were, L-ISO-087).
+
+35. **A stack group is kept short; a long one is split.** A pull
+    request's wall time is its images job (about 2.5 minutes, which
+    every stack job waits for) plus its slowest group, and a group pays
+    its runner's setup (about 3 minutes) and a start (about 1.5) before
+    its steps. Runner minutes matter less than wall time, so a
+    configuration whose steps run past about five minutes is split at
+    a seam into groups that each start it, side by side in CI:
+    `household_stack` and `household_work_stack`, `strict_stack` and
+    `strict_ports_stack`, `lifecycle_stack`, `secret_store_stack` and
+    `restore_stack`, `inference_stack` and `inference_rotations_stack`,
+    `eval_stack` and `eval_failing_stack`. A split moves steps, never
+    drops one: each group checks that its start is the configuration
+    it names (the strict ones, that no relaxation is in effect) and
+    that nothing it printed holds a secret. The account runs at most
+    20 jobs at once, so the groups stay at most 12
+    (`the_stack_jobs_are_the_groups`). Each stage's time is printed in
+    the job's summary on every run (`SESH_STACK_STEPS`), so a split is
+    read from a run, not guessed. A manual run on a branch
+    (`workflow_dispatch`) rotates every secret, as main does, without
+    slowing the pull request's own run.
 
 The shapes these decisions take in code are in
 `specs/037-features-and-core/contracts/core.md`.

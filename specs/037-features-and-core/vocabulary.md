@@ -27,8 +27,9 @@ line in the gateway, plus its same-named fake and eval task.
 **Surface.** How a feature shows up to someone. Exactly three, one per
 audience.
 
-- **Tools**, for the agent: exactly what the Code Mode MCP exposes to
-  scripts. *Today*: `memory.forget`, in `Connector::effects()` of
+- **Tools**, for the agent: one MCP tool per action,
+  `<feature>_<action>`, and the same as `feature.action(input)` in a
+  granted agent's script (specs/038). *Today*: `memory.forget`, in `Connector::effects()` of
   `gw/connectors/memory.rs`.
 - **Cards**, for the person. A full page is the same card in a larger
   shell. *Today*: the memory card (`/memory-card/{grant}`) and the
@@ -147,6 +148,17 @@ authors, sees or addresses it.
 - **Asking**: approve a change, provide a login, make a choice. The
   work waits until the person answers or the ask expires. *Today*: the
   approval of `feeds.add`; a site login's credential card.
+
+**Grant** (specs/039, ADR 0045). A person's own consent at an outside
+authority, for one feature and its declared scopes. The core obtains
+it on the connect card and keeps it; a feature reaches the service
+with it only through `cx.mcp`. Not a card's grant (`card_grants`),
+which opens a card.
+
+**Confirmation** (specs/039). An outside service's own question about
+one tool call. The core stores it, shows it on its own card and runs
+the action again on the person's answer. It is not the action's ask,
+and a yes to one is never a yes to the other.
 
 **Session.** Something a feature opens that outlives a call and carries
 its own surface.

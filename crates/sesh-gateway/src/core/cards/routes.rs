@@ -22,7 +22,7 @@
 use super::model::icon::{FONT, Icon};
 use super::model::words::Words;
 use super::model::{render, shell};
-use super::{ASK, CORE, LIVE, LOGIN};
+use super::{ASK, CONFIRM, CONNECT, CORE, LIVE, LOGIN};
 use crate::core::kernel::{Kernel, Refused};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -84,6 +84,8 @@ pub fn router(site: Site) -> Router {
         )
         .route("/c/{feature}/{card}/{grant}/control", get(live_control))
         .route("/c/{feature}/{card}/{grant}/ws", get(live_ws))
+        .route("/grant/go/{nonce}", get(grant_go))
+        .route(crate::core::grants::BACK, get(grant_back))
         .route("/theme.css", get(theme_css))
         .layer(axum::middleware::from_fn_with_state(
             site.clone(),
@@ -209,6 +211,20 @@ fn shell_of(k: &Kernel, feature: &str, card: &str, full: bool) -> Response {
             full,
             false,
         ),
+        (CORE, CONFIRM) => shell(
+            Some(super::confirm::ICON),
+            super::confirm::LABEL,
+            "",
+            full,
+            false,
+        ),
+        (CORE, CONNECT) => shell(
+            Some(super::connect::ICON),
+            super::connect::LABEL,
+            "",
+            full,
+            false,
+        ),
         // A live view's shell knows nothing of its session until the
         // secret is proved; its stream comes before the card script.
         (CORE, LIVE) => shell(
@@ -256,8 +272,14 @@ async fn card_act(
         Err(r) => return refused(r),
     };
     let verb = b["action"].as_str().unwrap_or("");
+    let mut leave = None;
     let message = match k.act_on_card(&o, verb, &b).await {
         Ok(super::Acted::Said(m)) => m,
+        // A window of the gateway's own opens; the card stays.
+        Ok(super::Acted::Leave(path)) => {
+            leave = Some(json!({"address": path}));
+            "A window has opened for you to sign in.".to_string()
+        }
         // Another card in this one's place: its address, the secret in
         // the fragment only.
         Ok(super::Acted::Open(link)) => {
@@ -271,9 +293,95 @@ async fn card_act(
         Ok(o) => o,
         Err(_) => return Json(json!({"message": message})).into_response(),
     };
-    match k.draw_card(&o).await {
-        Ok(c) => Json(json!({"html": render::card(&c), "message": message})).into_response(),
-        Err(_) => Json(json!({"message": message})).into_response(),
+    let mut answer = match k.draw_card(&o).await {
+        Ok(c) => json!({"html": render::card(&c), "message": message}),
+        Err(_) => json!({"message": message}),
+    };
+    if let Some(l) = leave {
+        answer["leave"] = l;
+    }
+    Json(answer).into_response()
+}
+
+/// A page of the gateway's own fixed words, with no script, no style
+/// from elsewhere and nothing of the request: what a consent window
+/// shows when it isn't sent on.
+fn plain_page(status: StatusCode, heading: Words, said: Words) -> Response {
+    let html = format!(
+        "<!doctype html><html lang=en><meta charset=utf-8>\
+<meta name=viewport content='width=device-width,initial-scale=1'>\
+<meta name=color-scheme content=\"light dark\"><meta name=referrer content=no-referrer>\
+<title>sesh</title><body style=\"font:16px system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 1em\">\
+<h1 style=\"font-size:1.25em\">{}</h1><p>{}</p>",
+        heading.html(),
+        said.html()
+    );
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+/// `GET /grant/go/<nonce>`: a consent window's first address, good once:
+/// on to the authority's consent page for the consent the card began.
+async fn grant_go(State(site): State<Arc<Site>>, Path(nonce): Path<String>) -> Response {
+    match site.kernel.grant_go(&nonce).await {
+        Some(to) => (
+            StatusCode::SEE_OTHER,
+            [
+                (header::LOCATION, to.as_str()),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+        )
+            .into_response(),
+        None => plain_page(
+            StatusCode::GONE,
+            Words::new("This link has lapsed"),
+            Words::new("Close this window and press Connect on the card again."),
+        ),
+    }
+}
+
+/// `GET /grant/back?state=…&code=…`: the authority sent the person back.
+/// Only the state and the code are read; the answer is fixed words.
+async fn grant_back(
+    State(site): State<Arc<Site>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    use crate::core::cards::model::words::Slot;
+    use crate::core::grants::Back;
+    let state = q.get("state").map(String::as_str).unwrap_or("");
+    let code = q.get("code").map(String::as_str);
+    if state.is_empty() || state.len() > 128 {
+        return plain_page(
+            StatusCode::BAD_REQUEST,
+            Words::new("Nothing was connected"),
+            Words::new("Close this window and press Connect on the card again."),
+        );
+    }
+    match site.kernel.grant_back(state, code).await {
+        Back::Connected(service) => plain_page(
+            StatusCode::OK,
+            Words::fill("{} is connected", vec![Slot::Words(service)]),
+            Words::new("You can close this window and go back to your chat."),
+        ),
+        Back::Not(why) => plain_page(
+            StatusCode::OK,
+            Words::new("Nothing was connected"),
+            Words::new(why),
+        ),
     }
 }
 

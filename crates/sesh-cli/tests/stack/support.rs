@@ -61,11 +61,11 @@ impl Stack {
     /// test has run: the log then names the guarantee a failure broke,
     /// and how long each part takes.
     pub(crate) fn step(&self, lines: &str, what: &str) {
-        eprintln!(
+        note(&format!(
             "== [{} +{}s] {lines}: {what}",
             self.name,
             self.started.elapsed().as_secs()
-        );
+        ));
     }
 
     pub(crate) fn sesh(&self, args: &[&str]) -> Output {
@@ -101,7 +101,10 @@ impl Stack {
     pub(crate) fn up(&self, env: &[(&str, &str)]) -> String {
         let started = std::time::Instant::now();
         let out = self.sesh_env_ok(env, &["up"]);
-        eprintln!("   sesh up took {} s", started.elapsed().as_secs());
+        note(&format!(
+            "   sesh up took {} s",
+            started.elapsed().as_secs()
+        ));
         out
     }
 
@@ -476,11 +479,23 @@ impl Stack {
     /// its admin port (`/admin/test/chat`, d32), which a household's
     /// gateway doesn't serve.
     pub(crate) fn in_run<T>(&self, agent: &str, f: impl FnOnce(&mut Mcp) -> T) -> T {
-        let (st, v) = self.admin_call(
-            "POST",
-            "/admin/test/chat",
-            Some(json!({"agent": agent, "message": "a stack test's chat"})),
-        );
+        // A person's answer on a card starts a background run that tells
+        // the agent; a chat can't start during it (409), so the test
+        // waits for it to end, as a person's next message would.
+        let start = || {
+            self.admin_call(
+                "POST",
+                "/admin/test/chat",
+                Some(json!({"agent": agent, "message": "a stack test's chat"})),
+            )
+        };
+        let mut started = start();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while started.0 == 409 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            started = start();
+        }
+        let (st, v) = started;
         assert_eq!(st, 200, "starting a test chat's run for {agent}: {v}");
         let run = v["run"].as_i64().expect("the run's id");
         let mut m = self.mcp(agent);
@@ -494,9 +509,42 @@ impl Stack {
         out
     }
 
-    /// One `execute` script of `agent`'s in a run of its own.
+    /// One tool call of `agent`'s in a run of its own (specs/038): the
+    /// reply's text.
+    pub(crate) fn call(&self, agent: &str, tool: &str, args: Value) -> String {
+        self.in_run(agent, |m| m.tool(tool, args))
+    }
+
+    /// One `execute` script of `agent`'s in a run of its own, for an agent
+    /// granted scripts.
     pub(crate) fn execute(&self, agent: &str, code: &str) -> String {
         self.in_run(agent, |m| m.execute(code))
+    }
+
+    /// `sesh agent set <name> --scripts on`, before the `sesh up` that
+    /// starts its executor (ADR 0044).
+    pub(crate) fn grant_scripts(&self, name: &str) {
+        self.sesh_ok(&["agent", "set", name, "--scripts", "on"]);
+    }
+
+    /// `agent` makes a one-page file, takes its reference and uploads it
+    /// to Paperless: the last call's reply.
+    pub(crate) fn upload_document(
+        &self,
+        agent: &str,
+        filename: &str,
+        title: &str,
+        text: &str,
+        doc_title: &str,
+    ) -> String {
+        self.in_run(agent, |m| {
+            let made = result_json(&m.tool(
+                "files_make",
+                json!({"filename": filename, "title": title, "content": [{"text": text}]}),
+            ));
+            let r = result_json(&m.tool("files_ref", json!({"id": made["id"]})));
+            m.tool("docs_upload", json!({"ref": r["ref"], "title": doc_title}))
+        })
     }
 
     /// The stub's record of the chat requests it got, read from inside the
@@ -569,6 +617,24 @@ impl Stack {
     }
 }
 
+/// A line of the test's progress: on stderr, which shows only when the
+/// test fails, and appended to `SESH_STACK_STEPS` if set, which CI puts
+/// in the job's summary on every run, so each stage's time can be read
+/// from a passing run too.
+pub(crate) fn note(line: &str) {
+    eprintln!("{line}");
+    if let Ok(path) = std::env::var("SESH_STACK_STEPS") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
 impl Drop for Stack {
     fn drop(&mut self) {
         // Each container's memory at the end of the test, for the household's
@@ -593,11 +659,11 @@ impl Drop for Stack {
             eprintln!("---- container memory ----\n{table}");
             let _ = std::fs::write(path, table);
         }
-        eprintln!(
+        note(&format!(
             "== [{}] ended after {} s",
             self.name,
             self.started.elapsed().as_secs()
-        );
+        ));
         // The stack is gone once this returns, so show its logs on failure.
         if std::thread::panicking() {
             let out = self.compose(&[], &[], &["logs", "--no-color", "--tail", "100"]);
@@ -736,8 +802,15 @@ pub(crate) fn chat(model: &str, key: &str) -> (u16, Value) {
         "POST",
         &format!("{ROUTER}/v1/chat/completions"),
         Some(key),
-        Some(json!({"model": model, "messages": [{"role": "user", "content": "hi"}]})),
+        Some(chat_body(model)),
     )
+}
+
+/// What `chat` asks: a short reply, so the check waits on the router and
+/// the key, never on how long a real model chooses to talk.
+pub(crate) fn chat_body(model: &str) -> Value {
+    json!({"model": model, "max_tokens": 8,
+        "messages": [{"role": "user", "content": "hi"}]})
 }
 
 pub(crate) fn signin(email: &str, password: &str) -> String {
@@ -902,6 +975,61 @@ impl Card {
         }
         call("POST", &format!("{}/act", self.page), None, Some(body))
     }
+}
+
+/// A person's consent on the connect page at `link` (specs/039): the
+/// `client` (its id and its secret) saved, Connect pressed, the window's
+/// first address followed to the authority's, and the gateway's own way
+/// back opened with the state and the fake authority's code. The
+/// authority's page itself is skipped: it is inside the stack's network,
+/// and all it does is send the browser back.
+///
+/// With no `client` the person typed theirs before, on another
+/// feature's card (specs/042): typing one now is refused, and Connect
+/// alone is pressed.
+pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
+    let (page, secret) = link.split_once('#').expect("the page's secret");
+    let origin = &page[..page.find("/p/").expect("a person's page")];
+    let card = Card {
+        page: page.to_string(),
+        secret: secret.to_string(),
+    };
+    let (id, value) = client.unwrap_or(("another-client", "another-client-value"));
+    let (st, v) = card.act("save", json!({"client_id": id, "client_secret": value}));
+    match client {
+        Some(_) => assert_eq!(st, 200, "saving the client: {v}"),
+        None => assert_eq!(st, 409, "a client was asked for twice: {v}"),
+    }
+    let (st, v) = card.act("connect", json!({}));
+    assert_eq!(st, 200, "pressing Connect: {v}");
+    let go = v["leave"]["address"]
+        .as_str()
+        .unwrap_or_else(|| panic!("Connect opened no window: {v}"));
+    let once: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let r = once.get(&format!("{origin}{go}")).call().unwrap();
+    let to = r
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .expect("the consent window goes to the authority");
+    let state = to
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("state="))
+        .expect("the consent's address carries a state");
+    let mut r = once
+        .get(&format!("{origin}/grant/back?state={state}&code=stub-code"))
+        .call()
+        .unwrap();
+    let said = r.body_mut().read_to_string().unwrap_or_default();
+    assert!(
+        said.contains("is connected"),
+        "the consent's way back: {said}"
+    );
 }
 
 /// The model ids Open WebUI lists for `token`'s user, sorted.
@@ -1250,6 +1378,27 @@ impl Mcp {
     }
 }
 
+/// The first JSON object in a tool's reply, or its `result` when it has
+/// one: what the action returned.
+pub(crate) fn result_json(out: &str) -> Value {
+    out.char_indices()
+        .filter(|(_, c)| *c == '{')
+        .find_map(|(i, _)| {
+            serde_json::Deserializer::from_str(&out[i..])
+                .into_iter::<Value>()
+                .next()?
+                .ok()
+        })
+        .map(|v| {
+            if v["result"].is_object() {
+                v["result"].clone()
+            } else {
+                v
+            }
+        })
+        .unwrap_or(Value::Null)
+}
+
 /// Every file under `dir`.
 pub(crate) fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
@@ -1382,7 +1531,7 @@ impl Stack {
             took < Duration::from_secs(120),
             "L-OPS-022: {name} took {took:?}"
         );
-        eprintln!("   rotated {name} in {} s", took.as_secs());
+        note(&format!("   rotated {name} in {} s", took.as_secs()));
         let new = self.secret_opt(name);
         assert_ne!(old, new, "L-OPS-022: {name} wasn't changed");
         for v in [&old, &new].into_iter().flatten() {
@@ -1430,7 +1579,7 @@ impl Stack {
             };
             short_set(names, way)
         };
-        eprintln!(
+        note(&format!(
             "   rotating {} of {} ({})",
             chosen.len(),
             names.len(),
@@ -1439,7 +1588,7 @@ impl Stack {
             } else {
                 "one per way of applying; SESH_STACK_ROTATIONS=all for every one"
             }
-        );
+        ));
         for name in chosen {
             self.rotate(env, name);
             check(name);

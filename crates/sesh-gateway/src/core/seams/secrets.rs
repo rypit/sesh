@@ -74,6 +74,41 @@ impl SecretStore for NoStore {
     }
 }
 
+/// A test stack with no store configured (the eval's own project, which
+/// runs no Infisical): values are kept in this process's memory and are
+/// gone when it ends. Only the fakes' values are ever put here; a
+/// household's gateway is never given one (`main.rs`).
+#[derive(Default)]
+pub struct InMemory(std::sync::Mutex<std::collections::HashMap<String, SecretValue>>);
+
+impl SecretStore for InMemory {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<SecretValue>, StoreDown>> {
+        Box::pin(async move { Ok(self.0.lock().map_err(|_| StoreDown)?.get(key).cloned()) })
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            self.0
+                .lock()
+                .map_err(|_| StoreDown)?
+                .insert(key.to_string(), value.clone());
+            Ok(())
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreDown>> {
+        Box::pin(async move {
+            self.0.lock().map_err(|_| StoreDown)?.remove(key);
+            Ok(())
+        })
+    }
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Infisical, through the gateway's own machine identity (universal
 /// auth), its v4 secrets API.
 pub struct Infisical {
@@ -470,6 +505,14 @@ mod tests {
         // No store: nothing is set, nothing can be stored.
         assert_eq!(NoStore.get("X").await, Ok(None));
         assert_eq!(NoStore.put("X", &v("y")).await, Err(StoreDown));
+        // A test stack's own memory: set, read, replaced, deleted.
+        let m = InMemory::default();
+        assert_eq!(m.get("X").await, Ok(None));
+        m.put("X", &v("y")).await.unwrap();
+        m.put("X", &v("z")).await.unwrap();
+        assert_eq!(m.get("X").await, Ok(Some(v("z"))));
+        m.delete("X").await.unwrap();
+        assert_eq!(m.get("X").await, Ok(None));
         // A value's debug form shows nothing of it.
         assert_eq!(format!("{:?}", v("hunter2")), "SecretValue(…)");
     }

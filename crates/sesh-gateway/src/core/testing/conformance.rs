@@ -360,9 +360,26 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
     let mut kinds = std::collections::BTreeSet::new();
     let mut purposes = std::collections::BTreeSet::new();
     let mut components = std::collections::BTreeSet::new();
+    let mut tool_names = std::collections::BTreeSet::new();
     for f in registry {
         if f.id == CORE {
             problems.push(format!("{}: a feature may not be called `core`", f.id));
+        }
+        // A feature's id is lowercase words joined by single underscores,
+        // and not the script tool's name (ADR 0045 d4).
+        if !crate::core::agents::feature_id(f.id) {
+            problems.push(format!(
+                "{}: a feature's id is lowercase words joined by single underscores, and not `execute`",
+                f.id
+            ));
+        }
+        // A tool is `<feature>_<action>`, looked up, never split: no two
+        // actions of the registry may have one tool name.
+        for a in f.actions {
+            let name = crate::core::agents::tool_name(f.id, a.id);
+            if !tool_names.insert(name.clone()) {
+                problems.push(format!("{name}: two actions have this tool name"));
+            }
         }
         let mut cards = std::collections::BTreeSet::new();
         for c in f.cards {
@@ -458,6 +475,22 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
                     f.id, c.name
                 ));
             }
+            if let CredentialKind::Grant(g) = c.kind
+                && (c.whose != Whose::Person || g.scopes.is_empty() || c.rotate.is_some())
+            {
+                problems.push(format!(
+                    "{}: grant {} must be a person's, with a scope and no rotation",
+                    f.id, c.name
+                ));
+            }
+        }
+        if f.credentials
+            .iter()
+            .filter(|c| matches!(c.kind, CredentialKind::Grant(_)))
+            .count()
+            > 1
+        {
+            problems.push(format!("{}: declares more than one grant", f.id));
         }
         // One module per adopted component (constitution VIII): no two
         // features reach the same service, and each one's address is one.
@@ -557,14 +590,15 @@ fn samples(f: &Feature) -> Vec<String> {
                     f.id, a.id, s.name
                 ));
             }
-            // A file field's file: one for each the sample's call fills.
-            let filled = p
+            // A file field's files: one for each reference the sample's
+            // call holds (a field may hold a list).
+            let filled: usize = p
                 .fields
                 .iter()
-                .filter(|k| {
-                    k.kind == crate::core::declare::Shows::File && args.get(k.arg).is_some()
-                })
-                .count();
+                .filter(|k| k.kind == crate::core::declare::Shows::File)
+                .filter_map(|k| args.get(k.arg))
+                .map(|v| crate::core::cards::ask::file_refs(v).len())
+                .sum();
             if filled != s.files.len() {
                 problems.push(format!(
                     "{}.{}: sample `{}` names {} files for {} file fields",
@@ -618,6 +652,14 @@ fn plant_secrets(w: &World, registry: &[&Feature]) -> Vec<String> {
                     CredentialKind::Key => mark.clone(),
                     CredentialKind::SiteLogin => {
                         json!({"username": mark, "password": mark}).to_string()
+                    }
+                    // A grant: the person's client beside its refresh token.
+                    CredentialKind::Grant(g) => {
+                        w.store.set(
+                            &crate::core::credentials::client_key(g.authority, owner),
+                            &json!({"id": mark, "secret": mark}).to_string(),
+                        );
+                        mark.clone()
                     }
                 };
                 w.store.set(&store_key(f.id, c, owner, host), &value);

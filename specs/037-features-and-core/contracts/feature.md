@@ -9,7 +9,8 @@ audit row, no grant, no migration and no list entry but one.
 
 `features/<id>/mod.rs` holds one `pub static <ID>: Feature`, and
 `features/mod.rs` gets `pub mod <id>;` and `&<id>::<ID>` in `REGISTRY`.
-That is the only list that names it. The id is what it does (`memory`,
+That is the only list that names it. An agent's tool is
+`<id>_<action>` (specs/038), so the id holds no underscore. The id is what it does (`memory`,
 `news`), never the service behind it, and never `core`.
 
 | File | Holds | Memory's |
@@ -134,7 +135,20 @@ service sends is made plain with `crate::core::text::strip_tags` (and
 with `cx.secrets.get`; `sesh up` gives it as
 `SESH_CREDENTIAL_<FEATURE>__<NAME>`, and its `rotate` sets a new value
 in the service through your seam (`sesh secret rotate`; `news` and
-`docs`). `docs` is the first to provide
+`docs`). A person's account at a service is a grant
+(`CredentialKind::Grant`, specs/039 contracts/grant.md): the feature
+calls the service's hosted MCP server with `cx.mcp(component, tool,
+arguments)`, never holds a token, and passes `Refusal::NeedGrant` and
+`Refusal::Confirm` up for the core's connect card and confirmation
+card (`google_calendar`; `google_docs`, which declares two servers
+under its one grant; `google_sheets`, whose changes each build one
+typed request and never pass on an agent's; `google_slides`, whose
+batch update is built request by request in its `client.rs`; `google_mail`, whose send takes a standing rule
+for exactly its recipients and whose ask lists the files attached). Where an
+ADR names a service whose server can't do the job, the feature makes
+one REST request with `cx.rest(component, Rest { method, path, query,
+json })` instead, the token still the core's (`google_contacts`, ADR
+0046). `docs` is the first to provide
 files from its service (a `FileSource` that reads a document's original
 as the reference's owner, checking the owner again), to take a
 reference (`cx.files.resolve`, its type and size checked, then

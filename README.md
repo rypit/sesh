@@ -12,7 +12,9 @@ person's yes. See [Status](#status) for what works today.
 - **Assistant mode**: each person chats with their own agents (an
   Agents SDK runtime per agent, in Open WebUI), and nobody else can. Agents use web search
   (SearXNG), Wikipedia (Kiwix), weather, places, their owner's documents (Paperless-ngx), news
-  (Miniflux), files, a sandboxed browser, schedules, goals and memory, all through the gateway.
+  (Miniflux), files, a sandboxed browser, schedules, goals and memory, and, once their owner
+  connects a Google account, its calendar, mail, contacts, Drive files, documents, spreadsheets
+  and presentations, all through the gateway.
 - **Operator mode**: the `sesh` admin CLI sets up the stack, users,
   agents and credentials, rotates any secret (`sesh secret rotate`), and
   backs up and restores everything (`sesh backup`, `sesh restore`).
@@ -24,7 +26,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the per-agent code executor that runs their scripts, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux and a sandboxed browser only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux, a sandboxed browser and their owner's Google account (calendar, mail, files, contacts) only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -89,10 +91,18 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 034 Cards in place of links ([`specs/034-cards-in-place-of-links/`](specs/034-cards-in-place-of-links/)): every frame sesh adds to a chat is a card with one look; under a scheduled result or a task's result you pause, extend or cancel it right there, and you can ask your agent to show your schedules and tasks
 - [x] 036 Mail, calendar and contacts removed for now ([`specs/036-remove-google/`](specs/036-remove-google/)): taken out before the gateway was reorganised, to return later
 - [x] 037 Features and a core ([`specs/037-features-and-core/`](specs/037-features-and-core/), [ADR 0043](docs/decisions/0043-features-and-a-core.md)): the gateway is a core that runs every action the same way, from an agent, a card or the operator, and features, each one folder: `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`, `files`, `browser`, `schedule` and `goal`. `sesh <feature> <action> <owner>` runs any feature's command
+- [x] 038 Direct tools, scripts by grant ([`specs/038-direct-tools/`](specs/038-direct-tools/), [ADR 0044](docs/decisions/0044-direct-tools-scripts-by-grant.md)): an agent calls each action as a tool of its own; running scripts is a grant, off unless the operator turns it on
+- [x] 039 A person's grant, and their calendar ([`specs/039-google-calendar/`](specs/039-google-calendar/), [ADR 0045](docs/decisions/0045-google-returns-through-its-mcp-servers.md)): you connect your own Google account on a card, and your agent reads your calendar and changes it on your yes. Google is reached only through its hosted MCP servers, and no agent ever holds a token
+- [x] 040 Drive files and documents ([`specs/040-google-docs/`](specs/040-google-docs/)): your agent finds and reads your Drive files, and creates and edits a Google Doc on your yes
+- [x] 041 Gmail ([`specs/041-google-mail/`](specs/041-google-mail/)): your agent reads your mail and sends as you; a send is asked every time, or covered by a rule of yours for exactly its recipients
+- [x] 042 One client a person ([`specs/042-one-client-a-person/`](specs/042-one-client-a-person/)): you type your Google client once; each feature still asks for its own consent
+- [x] 043 Contacts ([`specs/043-google-contacts/`](specs/043-google-contacts/), [ADR 0046](docs/decisions/0046-contacts-return-through-the-people-api.md)): your agent finds your contacts, and adds, changes or removes one only on your yes
+- [x] 044 MCP request headers ([`specs/044-mcp-request-headers/`](specs/044-mcp-request-headers/)): every request to a hosted MCP server names its method and tool as the protocol now requires
+- [x] 045 Sheets ([`specs/045-google-sheets/`](specs/045-google-sheets/), [ADR 0047](docs/decisions/0047-sheets-and-slides-through-their-mcp-servers.md)): your agent reads a range exactly and writes cells, adds rows, empties a range and adds a tab, each on your yes with every cell on the card
+- [x] 046 Slides ([`specs/046-google-slides/`](specs/046-google-slides/)): your agent reads a presentation slide by slide and adds a slide, changes or replaces text, and moves or removes a slide, each on your yes
 
 Planned, in no fixed order:
 
-- [ ] Mail and calendar again, as features of the gateway (removed for now in 036, [ADR 0042](docs/decisions/0042-google-removed.md))
 - [ ] Operator skills
 - [ ] What the functional review lists ([#68](https://github.com/rypit/sesh/issues/68)): more mail and calendar actions, a way to connect outside apps, schedules that start on an event, and a page of your own for connections and logins
 
@@ -167,6 +177,12 @@ needs no internet and leaves the stack's gateway and audit log
 untouched. Results are kept under `~/.local/share/sesh/evals/`, for
 `sesh eval list`, `compare` and `show`. Run it whenever you change the
 model behind an alias.
+
+An agent acts by calling its features' tools. To let one also send a
+script that uses several tools in one turn, grant it scripts (`sesh
+agent set <id> --scripts on`, then `sesh up`): only then does it get an
+executor. `sesh eval --scripts` runs the eval that way, so `sesh eval
+compare` shows what scripts are worth for your model.
 
 ## Repository
 

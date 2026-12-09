@@ -228,6 +228,8 @@ pub struct Req<'b> {
     pub key_header: Option<(&'static str, &'b SecretValue)>,
     /// A user name and its password, as HTTP basic authentication.
     pub basic: Option<(&'b str, &'b SecretValue)>,
+    /// Fixed headers a protocol needs (never a credential).
+    pub headers: &'b [(&'static str, &'static str)],
 }
 
 impl Req<'_> {
@@ -456,6 +458,9 @@ impl<'a> Http<'a> {
                 };
             }
             rb = rb.multipart(form);
+        }
+        for (k, v) in req.headers {
+            rb = rb.header(*k, *v);
         }
         if let Some(t) = req.bearer {
             rb = rb.bearer_auth(t.expose());

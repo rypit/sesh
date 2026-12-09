@@ -31,6 +31,10 @@ gw/
     index/           the index and its deferred embedding (§9a)
     refs.rs          file references and the person's stored files (§9)
     credentials.rs   cx.secrets: a feature's declared credentials
+    grants.rs        a person's grant at an authority: consent, the refresh token, access tokens (specs/039)
+    mcp_out.rs       cx.mcp: one stateless tool call on a declared hosted MCP server, with the person's grant; its headers repeat its method and tool (specs/044)
+    rest_out.rs      cx.rest: one HTTPS request to a declared service, with the person's grant (specs/043)
+    confirm.rs       an outside service's own confirmation: stored, answered by the person; a change run again, a read's answer kept for the agent's next same call
     outside.rs       cx.outside: declared hosts, replies under a limit, the public-address rule (`pinned`)
     egress.rs        the egress port: the one way out of a session's container, under the same rule
     sessions.rs      sessions: cx.session(), who controls each, the live view (its card, window and socket)
@@ -111,8 +115,11 @@ checked at start by `declare::check_addresses`; a test's world puts
 every one on a closed port until the test puts its fake there) or
 `Public` (any host whose every address is public). `Credential { name, whose, kind }`: a person's
 own (`Whose::Person`) or the install's (`Install`, the operator's: no
-card sets one), one value (`Key`) or a site's login per host
-(`SiteLogin`), and for an install's key that is a service's own admin
+card sets one), one value (`Key`), a site's login per host
+(`SiteLogin`) or a person's grant at an authority (`Grant { authority,
+scopes, service }`, specs/039 contracts/grant.md: at most one a
+feature, a person's only, obtained and kept by the core, reached by a
+feature only as `cx.mcp` or `cx.rest`), and for an install's key that is a service's own admin
 password, `rotate` (`Option<Rotate>`): how its new value is set in the
 service, through the feature's seam, with the current one; the core runs
 it for the install (owner `sesh`, no person's rows) on
@@ -198,7 +205,8 @@ value, kind }`: what `Prompt::about` would read, rows exactly when the
 prompt has an `about`), `here` (made in a stored chat, so a `PostIn`
 choice offers "This chat"; only with such a choice) and `files`
 (`SampleFile { name, mime, size }`: what each `Shows::File` field its
-call fills would resolve to, one each). The gallery
+call fills would resolve to, one each, or one an element where the
+field holds a list of references: specs/041). The gallery
 (`cards::shots`) draws each as the ask's pending card,
 `<feature>/ask-<action>-<name>` (`cards::sample_ask`: the agent Robin,
 expiring an hour after the screenshots' "now"), and the ask's settled
@@ -265,9 +273,12 @@ arguments, never read by the gate alone (`browser.submit` names the
 site and the button; the handler runs only if the live page still shows
 them), so a call's identity is what was shown.
 `ScopeField { name, kind, source }` is the core's (`core/policy.rs`):
-a kind is `Host` (exactly, or `*.host` for it and its subdomains) or
-`Exact`; a source is an argument, a URL argument's host, or a bare host
-argument. There is no address kind (d29).
+a kind is `Host` (exactly, or `*.host` for it and its subdomains),
+`Exact` or `Address` (one plain mail address, compared whole and never
+widened); a source is an argument, a URL argument's host, a bare host
+argument, or `Lists` (every element of several list arguments: a call
+is covered only when each is in the rule). The address kind returned
+with `google_mail` (ADR 0045 d15, amending d29).
 
 A change's `check` (`checked!(f)`, `f` taking the handler's arguments'
 type and returning `Result<(), Refusal>`) is run for an agent's call
@@ -657,6 +668,7 @@ pub enum Effect {
     OpenSession(SessionRef),
     // asking: the work waits
     NeedCredential(Host),
+    NeedGrant,              // the kernel's own: the connect card (specs/039)
     Ask(AskRef),            // the kernel's own, at the gate; never a handler's
 }
 ```
@@ -855,6 +867,21 @@ pub struct CardDecl {
   credential card for it: in the card's place for the person, its
   page's address (`/p/core/login/…#secret`) in the command's answer
   (`cards`) for the operator to hand them (`sesh browser add_login`).
+- specs/039 adds two of the core's own cards: `/c/core/connect/<grant>`
+  (a person's OAuth client typed once for every feature at that
+  authority, specs/042, then their consent for the one feature in a window
+  the gateway opens on its own address, `/grant/go/<nonce>`, ending at
+  `/grant/back`; disconnecting) and `/c/core/confirm/<grant>` (an
+  outside service's own question about one tool call: its message as
+  `Outside`, the gateway's buttons, answered only by the person, after
+  which the kernel runs the same change again). For a read nothing
+  runs on the answer (specs/040): it goes, once, with the agent's next
+  call of the same action with the same arguments, and the card offers
+  "Always allow" when the service offers it for the tool and "Allow
+  once" otherwise; an answer by resource, owner or audience is never
+  drawn or sent. An ask whose approved
+  call then needs either ends as `waiting` and its card gives way to
+  that one (`Answered::Waits`).
 - The core's own cards, at `/c/core/ask/<grant>`, `/c/core/live/<grant>`
   (§7a) and `/c/core/login/<grant>`: an ask's (the question, the prompt's fields
   under its labels, each drawn as what it is (§3), every argument raw in
@@ -1121,11 +1148,16 @@ owner-scoped tables under the policy and granted to
   the agent's token (`agents/auth.rs`: by hash through the directory,
   401, 429 past 20 failures a minute from one source, a valid token
   always served, a window's first failure audited alone and the rest as
-  one count). `execute`, `search` and `describe` list only the actions
-  of granted, registered features that are offered as tools in the
-  run's kind (`agents::offered`: a `ChatRun` change only in a chat's
-  run). `execute` runs in the agent's run in progress (none: nothing
-  runs); its execution gets a capability (`agents/caps.rs`: 43
+  one count). The tools are one per action of granted, registered
+  features that is offered as a tool in the run's kind
+  (`agents::offered`: a `ChatRun` change only in a chat's run), named
+  `<feature>_<action>`; a call is one `Kernel::act` in the agent's run
+  in progress, and its reply is the result under the untrusted header
+  with `told` and `notices` (specs/038, ADR 0044, which removed
+  `search` and `describe`). An agent granted scripts (`scripts = true`
+  in the agents file) is also listed `execute`; from another it is
+  refused and audited. `execute` runs in the agent's run in progress
+  (none: nothing runs); its execution gets a capability (`agents/caps.rs`: 43
   characters, bound to the agent, the execution and the run, at most
   `max_calls` calls, revoked at the end). The executor's deadline is
   the script's plus the kernel's hold. The reply is the script's outcome
@@ -1135,7 +1167,8 @@ owner-scoped tables under the policy and granted to
   people's port: who waits for whom for which action, nothing else; GET
   only, no frame); its answer decides nothing. A cancelled request stops
   at once.
-- **The executor's `/call`** (`agents/call.rs`): the capability, only
+- **The executor's `/call`** (`agents/call.rs`), bound only when an
+  agent is granted scripts: the capability, only
   from an address the agent's executor's host resolves to, then
   `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
   expired, revoked or used-up capability, an agent's token, or another

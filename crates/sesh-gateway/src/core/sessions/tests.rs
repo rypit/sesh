@@ -474,14 +474,25 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
         win.send(Ws::Text(m.to_string().into())).await.unwrap();
         state_is(&mut win, "you").await;
     }
-    let got: Vec<Input> = SCREEN
-        .inputs
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(at, _)| at == "box-a1:9000")
-        .map(|(_, i)| i.clone())
-        .collect();
+    let inputs = || -> Vec<Input> {
+        SCREEN
+            .inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(at, _)| at == "box-a1:9000")
+            .map(|(_, i)| i.clone())
+            .collect()
+    };
+    // The window's state message can be one sent before the last input
+    // was passed on: wait for the fourth, which is the last that passes.
+    for _ in 0..100 {
+        if inputs().len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = inputs();
     assert_eq!(
         got,
         vec![

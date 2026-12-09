@@ -34,8 +34,39 @@ sesh is developed spec-first. Before changing anything:
   configuration (constitution VI).
 - The gateway derives every scope from the calling agent's owner, never
   from arguments.
-- Nothing of Google is in sesh (ADR 0042, ADR 0043 d29): its markers stay
-  in the component map with no module allowed to hold them.
+- Google is reached only through its hosted MCP servers, each by one
+  feature's `client.rs`, and its OAuth endpoints only by
+  `core/seams/oauth.rs` (ADR 0045): Calendar by `google_calendar`,
+  Drive and Docs by `google_docs`, Gmail by `google_mail`, Sheets by
+  `google_sheets`, Slides by `google_slides` (ADR 0047). The one
+  exception is the People REST API, by `google_contacts`' `client.rs`,
+  because Google's server for contacts cannot write; it ends when
+  that server can (ADR 0046). No other REST API of Google's is
+  reached.
+- `google_contacts` adds, changes and removes a contact only on the
+  person's yes, every time, with no standing rule; a change carries
+  the mark of a read made in the same call. It reads no "Other
+  contacts", directory, group or photo.
+- `google_sheets` changes a spreadsheet only on the person's yes,
+  every time, with no standing rule and every cell on the card. No
+  action takes a batch-update request: each builds its own (ADR 0047
+  d3). It finds, creates, shares and deletes no file.
+- `google_slides` changes a presentation only on the person's yes,
+  every time, with no standing rule and every word on the card. A
+  change is one batch update of requests its `client.rs` builds; no
+  action takes one (ADR 0047 d3). It moves or removes only an id that
+  is a slide, and finds, creates, shares and deletes no file.
+- `google_mail` sends as the person: a send is asked every time, or
+  covered by the person's standing rule for exactly its recipients
+  (`Kind::Address`, every address in to, cc and bcc; never a domain).
+  It makes no filter, forwards nothing as Gmail does, deletes nothing
+  for good and reads no attachment's bytes.
+- A person's grant (their OAuth client, refresh token, access token)
+  is the core's: a feature gets `cx.mcp` or `cx.rest`, never a token, and none is
+  logged, audited, drawn on a card or returned to an agent. The client
+  is kept once a person and an authority, typed once; each feature's
+  grant (its consent, scopes and refresh token) is its own, and one
+  feature's gives another nothing (specs/042).
 - sesh is built as if fresh (ADR 0043 d30): no migration, no alias, no
   compatibility with an older file, table, tool or address.
 - The project name is always lowercase, **sesh**, even at the start of a
@@ -51,7 +82,7 @@ sesh is developed spec-first. Before changing anything:
 | `crates/sesh-cli/` | `sesh`, the operator's CLI: `sesh up`, the doctor, secrets, backups, the eval |
 | `crates/sesh-stub-llm/` | the stub model server and every feature's fake (`src/fakes/<feature>.rs`) |
 | `runtime/` | the agent runtime (Agents SDK in workerd), untrusted |
-| `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted |
+| `executor/`, `crates/sesh-executor-supervisor/` | the code executor (workerd) and the supervisor that runs it in its container, untrusted; only for an agent granted scripts (ADR 0044) |
 | `deploy/` | Compose files, images and the services' configuration |
 | `specs/`, `docs/decisions/` | specs and ADRs; older ones are history |
 | `docs/architecture/solutions-architecture.md` | the design source (ADR 0001) |
@@ -70,31 +101,43 @@ owner and records. Every feature table has an `owner` column under
 forced row-level security (`core/data.rs`). Beside it: runs and the
 scheduler (`core/runs/`; a chat, a schedule, a goal or an answer starts
 a run, one background run at a time and never during a chat's), the
-chat relay (`core/relay/`), the agent's surface (`core/agents/`: the
-Code Mode MCP tools and the executor's `/call`), effects and notices
+chat relay (`core/relay/`), the agent's surface (`core/agents/`: one MCP tool
+per offered action, named `<feature>_<action>`, and, for an agent
+granted scripts, `execute` and the executor's `/call`; ADR 0044),
+effects and notices
 (`core/effects.rs`), the card model and its routes (`core/cards/`),
 the index (`core/index/`), file references (`core/refs.rs`), hooks
 (`core/hooks.rs`), deferred work and the supervisor
 (`core/deferred.rs`), the operator's generic commands
 (`core/commands.rs`), standing rules (`core/policy.rs`), asks
 (`core/asks.rs`), the audit log (`core/audit.rs`), notifications
-(`core/notify.rs`), sessions and the egress port (`core/sessions.rs`,
+(`core/notify.rs`), a person's grants at an outside authority and the
+connect card (`core/grants.rs`, `core/cards/connect.rs`), the MCP
+caller for a hosted server (`core/mcp_out.rs`: `cx.mcp`) and its
+sibling for a REST request with the grant (`core/rest_out.rs`:
+`cx.rest`), a service's
+own confirmation, stored and answered only by the person on the core's
+card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
-runtimes, the executor). A feature gets only narrowed handles: `cx.rows`,
-`cx.outside`, `cx.secrets`, `cx.model`, `cx.index`, `cx.files`,
-`cx.session()`.
+runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
+`cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
+`cx.files`, `cx.session()`.
 
 ### Features
 
 `memory`, `library`, `web`, `wiki`, `weather`, `places`, `news`, `docs`,
-`files`, `browser`, `schedule` and `goal`, and on a test stack only
+`files`, `browser`, `schedule`, `goal`, `google_calendar`,
+`google_docs`, `google_mail`, `google_contacts`, `google_sheets` and
+`google_slides`, and on a test stack only
 `testgate` and `testcred` (`features::TESTS`). A feature is one folder
 with one declaration (`pub static <ID>: Feature` in its `mod.rs`): its
 actions with typed arguments, its schema, the outside services it
 reaches (its seam is its own `client.rs`), its credentials, cards,
 hooks, searchable kinds, files it provides, deferred work, settings,
-runs it starts and session. Its tools, command, fake and eval task carry
+runs it starts and session. Its id is lowercase words joined by single
+underscores (`sesh_core::valid_feature_id`); a tool's name is looked
+up, never split. Its tools, command, fake and eval task carry
 its name. It names no other feature except through what that one
 declares, and it is removed by deleting its folder, its registry line,
 its fake and its eval task.
@@ -177,13 +220,17 @@ The operator's side:
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>
-  [--runtime agents-sdk]`, `sesh agent set|remove|list`.
+  [--runtime agents-sdk] [--scripts]`, `sesh agent set|remove|list`.
+  Scripts (`execute`, and the agent's executor) are a grant, off by
+  default: `sesh agent set <id> --scripts on|off`.
 - `sesh <feature> <action> <owner> [--argument value]...`: every
   feature's commands, as the gateway lists them (e.g. `sesh library
   status <owner>`, `sesh news add <owner> --url …`); the CLI holds no
   feature's code. `sesh rules list|allow|deny|revoke <owner>` manages a
   person's standing rules.
-- `sesh card <feature> <card> <owner>` prints a link to a person's page.
+- `sesh card <feature> <card> <owner>` prints a link to a person's page;
+  `sesh card <feature> connect <owner>` to the page where they connect
+  their account (a feature that declares a grant).
 - `sesh secret list|rotate <NAME>|reset-store`; values are never shown.
 - `sesh audit [--owner|--agent|--feature|--outcome|--since|--until]`,
   `sesh audit prune`.
@@ -192,7 +239,9 @@ The operator's side:
   sesh up` (or `fail`) makes the stub play its scripted conversations,
   and `STUB_SCRIPT=agent` the runtime's scripted chat. In stub mode,
   `SESH_EVAL_ROUTER=own STUB_SCRIPT=pass sesh eval` runs it through the
-  eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34).
+  eval project's own LiteLLM, with no `sesh up` (ADR 0043 d34). `sesh
+  eval --scripts` grants the eval's agent scripts; a run records which
+  way it ran and `compare` says when two differ (ADR 0044 d6).
 
 The developer's side:
 
@@ -206,12 +255,15 @@ The developer's side:
 - `make images` builds the dev images (`scripts/dev-images.sh`;
   `IMAGES="gateway stub"` for some). `make stack-test
   STACK_TESTS=<group>` runs one stack group, one stack start each:
-  `household_stack`, `strict_stack`, `lifecycle_stack`,
-  `inference_stack`, `eval_stack` and `browser_chrome_stack`
-  (`crates/sesh-cli/tests/stack/main.rs` says what each proves). Run
-  them locally one at a time; CI is the final check. A group rotates one
-  secret per way of applying a new value; `SESH_STACK_ROTATIONS=all`
-  rotates every one, as CI does on main. `SESH_STACK_KEEP=1` keeps a
+  `household_stack`, `household_work_stack`, `strict_stack`,
+  `strict_ports_stack`, `lifecycle_stack`, `secret_store_stack`,
+  `restore_stack`, `inference_stack`, `inference_rotations_stack`,
+  `eval_stack`, `eval_failing_stack` and `browser_chrome_stack`
+  (`crates/sesh-cli/tests/stack/main.rs` says what each proves; a long
+  group is split, ADR 0043 d35). Run them locally one at a time; CI is
+  the final check. A group rotates one secret per way of applying a new
+  value; `SESH_STACK_ROTATIONS=all` rotates every one, as CI does on
+  main and on a manual run (`gh workflow run ci.yml --ref <branch>`). `SESH_STACK_KEEP=1` keeps a
   stack and `SESH_STACK_DIR=<dir>` reuses it.
 - In a cloud session, `scripts/dev-images.sh` builds through the
   session's proxy; Docker needs `default-address-pools` of /24s (sesh

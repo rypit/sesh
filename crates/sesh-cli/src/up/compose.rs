@@ -63,7 +63,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
     (
         "approval_wait_secs",
         Place::Relax,
-        "nothing: an execute reply waits less for the person (specs/021)",
+        "nothing: a tool call's reply waits less for the person (specs/021)",
     ),
 ];
 
@@ -131,7 +131,27 @@ pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
 /// The outside services the gateway's features reach at one address that
 /// the stub's (and the eval's) fakes stand in for, by component: the
 /// gateway refuses an address for one no feature declares (specs/037).
-pub const FAKED_SERVICES: &[&str] = &["searxng", "kiwix", "open-meteo", "nominatim"];
+pub const FAKED_SERVICES: &[&str] = &[
+    "searxng",
+    "kiwix",
+    "open-meteo",
+    "nominatim",
+    // specs/039: a test stack reaches no Google. The Calendar server and
+    // the authority a person's grant is made at are the stub's.
+    "google-calendar",
+    "google-oauth",
+    // specs/040: nor Google's Drive and Docs servers.
+    "google-drive",
+    "google-docs",
+    // specs/041: nor Gmail's.
+    "google-mail",
+    // specs/043: nor its People API.
+    "google-contacts",
+    // specs/045: nor its Sheets server.
+    "google-sheets",
+    // specs/046: nor its Slides server.
+    "google-slides",
+];
 
 pub(super) fn has_zim_files(dir: &Path) -> bool {
     std::fs::read_dir(dir.join("kiwix"))
@@ -142,8 +162,9 @@ pub(super) fn has_zim_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The per-agent overlay: one executor and one internal network per agent,
-/// both joined by the gateway; plus Kiwix when ZIM files exist. Pure.
+/// The per-agent overlay: one executor and one internal network for each
+/// agent granted scripts (specs/038), both joined by the gateway; plus
+/// Kiwix when ZIM files exist. Pure.
 pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     let mut services = String::new();
     let mut networks = String::new();
@@ -203,7 +224,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         ));
         volumes.push_str(&format!("  browser-{n}-profile: {{}}\n"));
     }
-    for a in &agents.agents {
+    // An executor only for an agent granted scripts (ADR 0044 d4).
+    for a in agents.agents.iter().filter(|a| a.scripts) {
         let n = &a.name;
         services.push_str(&format!(
             "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
@@ -278,12 +300,14 @@ pub fn browser_compose_service(agent: &str) -> String {
     )
 }
 
-/// The gateway's alias on each agent's executor network, for
-/// `gateway.toml`: its executor listener binds only there (#25).
+/// The gateway's alias on each executor's network (one for each agent
+/// granted scripts), for `gateway.toml`: its executor listener binds only
+/// there (#25), and nowhere when there is none (ADR 0044 d4).
 pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
     agents
         .agents
         .iter()
+        .filter(|a| a.scripts)
         .map(|a| format!("gateway-exec-{}", a.name))
         .collect()
 }

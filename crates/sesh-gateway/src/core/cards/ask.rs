@@ -143,9 +143,20 @@ pub(in crate::core) struct AskView<'a> {
     /// What the call is about, read from the owner's rows
     /// (`Prompt::about`); `None` when it couldn't be read.
     pub about: Option<Vec<crate::core::declare::Described>>,
-    /// The files its `Shows::File` fields name, in order; `None` for one
-    /// whose reference names none (gone, expired, another's).
+    /// The files its `Shows::File` fields name, in order, one for each
+    /// reference a field holds (a field may hold a list of them); `None`
+    /// for a reference that names none (gone, expired, another's).
     pub files: Vec<Option<AskFile>>,
+}
+
+/// How many references a `Shows::File` field's value holds: one for a
+/// string, one for each element of a list, whatever the element is.
+pub(in crate::core) fn file_refs(v: &Value) -> Vec<Option<&str>> {
+    match v {
+        Value::Array(xs) => xs.iter().map(Value::as_str).collect(),
+        Value::Null => vec![],
+        one => vec![one.as_str()],
+    }
 }
 
 /// The days of the week as a schedule takes them, Monday first, and how a
@@ -361,9 +372,6 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
     let mut files = v.files.iter();
     for k in prompt.fields {
         let Some(a) = obj.get(k.arg) else {
-            if k.kind == Shows::File {
-                files.next();
-            }
             continue;
         };
         call.push(CallRow {
@@ -373,22 +381,24 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         match k.kind {
             Shows::Internal => {}
             Shows::File => {
-                let file = files.next().cloned().flatten();
-                facts.push(Fact::new(
-                    k.label.clone(),
-                    Shown::File(match file {
-                        Some(f) => FileView {
-                            kind: FileType::of(&f.mime, &f.name),
-                            name: Some(Outside::whole(&f.name, FieldKind::Other)),
-                            size: Some(f.size),
-                        },
-                        None => FileView {
-                            name: None,
-                            kind: FileType::Other,
-                            size: None,
-                        },
-                    }),
-                ));
+                for _ in file_refs(a) {
+                    let file = files.next().cloned().flatten();
+                    facts.push(Fact::new(
+                        k.label.clone(),
+                        Shown::File(match file {
+                            Some(f) => FileView {
+                                kind: FileType::of(&f.mime, &f.name),
+                                name: Some(Outside::whole(&f.name, FieldKind::Other)),
+                                size: Some(f.size),
+                            },
+                            None => FileView {
+                                name: None,
+                                kind: FileType::Other,
+                                size: None,
+                            },
+                        }),
+                    ));
+                }
             }
             kind if kind.schedule() => {
                 when_at.get_or_insert(facts.len());
@@ -648,9 +658,9 @@ impl Kernel {
         }))
     }
 
-    /// The files an ask's `Shows::File` fields name, in order, read from
-    /// the references the asking agent holds for this owner; none for a
-    /// reference that names nothing (any more).
+    /// The files an ask's `Shows::File` fields name, in order, one for
+    /// each reference, read from the references the asking agent holds
+    /// for this owner; none for a reference that names nothing (any more).
     async fn ask_files(
         &self,
         o: &Opened,
@@ -659,8 +669,14 @@ impl Kernel {
         args: &Value,
     ) -> Vec<Option<AskFile>> {
         let mut out = vec![];
-        for k in prompt.fields.iter().filter(|k| k.kind == Shows::File) {
-            let Some(r) = args.get(k.arg).and_then(Value::as_str) else {
+        let refs = prompt
+            .fields
+            .iter()
+            .filter(|k| k.kind == Shows::File)
+            .filter_map(|k| args.get(k.arg))
+            .flat_map(file_refs);
+        for r in refs {
+            let Some(r) = r else {
                 out.push(None);
                 continue;
             };
@@ -779,7 +795,7 @@ impl Kernel {
         o: &Opened,
         verb: &str,
         sent: &Value,
-    ) -> Result<String, Refused> {
+    ) -> Result<super::Acted, Refused> {
         let id = o.about.clone().ok_or_else(bad)?;
         let answer = match verb {
             "yes" => Answer::Yes,
@@ -830,11 +846,57 @@ impl Kernel {
             None => Proof::Card(&o.owner),
         };
         let r = self.answer_choosing(&id, proof, answer, sent).await?;
-        Ok(match r {
+        let said = match r {
             Answered::Ran("done") => "Approved, and done.",
             Answered::Ran(_) => "Approved, but it could not be done.",
             Answered::Denied => "Declined.",
+            // What it waits on takes this card's place: the person is
+            // answering now, whether or not the run that asked is.
+            Answered::Waits(w) => {
+                if let Some(link) = self.waits_link(&o.owner, &id, &w).await {
+                    return Ok(super::Acted::Open(link));
+                }
+                "Approved. It isn't done yet: there is one more thing to answer in the chat."
+            }
+        };
+        Ok(super::Acted::Said(said.into()))
+    }
+
+    /// The card for what ask `id`'s approved call waits on: the connect
+    /// card of its feature, or the service's confirmation.
+    async fn waits_link(
+        &self,
+        owner: &crate::core::cx::Owner,
+        id: &str,
+        w: &crate::core::kernel::Waits,
+    ) -> Option<super::CardLink> {
+        use crate::core::kernel::Waits;
+        let read = id.to_string();
+        let ask = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { crate::core::asks::get(&rows, &read).await })
+            })
+            .await
+            .ok()
+            .flatten()?;
+        let agent = crate::core::cx::AgentId(ask.agent.clone());
+        match w {
+            Waits::Connect => self.connect_link(owner, &ask.feature, Some(&agent)).await,
+            Waits::Confirm(c) => {
+                let c = self.confirmation(owner, c).await.ok().flatten()?;
+                let left = (c.expires_at - self.now()).max(60);
+                self.grant_card(
+                    owner,
+                    super::CORE,
+                    super::CONFIRM,
+                    Some(&c.id),
+                    Some(&agent),
+                    left,
+                    false,
+                )
+                .await
+                .ok()
+            }
         }
-        .into())
     }
 }

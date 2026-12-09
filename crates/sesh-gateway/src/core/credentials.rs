@@ -8,10 +8,12 @@
 //!
 //! Where a value is kept is the core's rule, [`store_key`]: the feature's
 //! name and the credential's, and for a person's own a digest of whose
-//! (and of which site, for a site login). No feature can name another's.
+//! (and of which site, for a site login; a grant keeps the person's
+//! client and refresh token, `core/grants.rs`). No feature can name
+//! another's.
 
 use super::cx::{Owner, Refusal};
-use super::declare::{Credential, CredentialKind, Feature, Whose, Words};
+use super::declare::{Authority, Credential, CredentialKind, Feature, Whose, Words};
 use super::kernel::Kernel;
 use super::seams::secrets::SecretValue;
 use crate::core::cards::model::words::Host;
@@ -70,7 +72,22 @@ pub fn store_key(feature: &str, c: &Credential, owner: &str, host: Option<&str>)
         (Whose::Person, CredentialKind::SiteLogin, h) => {
             format!("{base}__S{}", digest(&[owner, h.unwrap_or("")]))
         }
+        (Whose::Person, CredentialKind::Grant(_), _) => {
+            format!("{base}__G{}", digest(&[owner, "refresh"]))
+        }
     }
+}
+
+/// Where the person's own client at an authority is kept (its id and
+/// secret): once a person and an authority, whichever feature's card it
+/// was typed on (specs/042). Its four parts are no feature's
+/// credential's, which has at most three.
+pub fn client_key(authority: &Authority, owner: &str) -> String {
+    format!(
+        "GRANT__CLIENT__{}__G{}",
+        authority.component.to_ascii_uppercase().replace('-', "_"),
+        digest(&[owner, "client"])
+    )
 }
 
 /// Whether a credential's name is one the store can keep.

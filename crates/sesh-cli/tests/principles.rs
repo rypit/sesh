@@ -135,12 +135,73 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/places/client.rs"],
         cli: &[],
     },
-    // specs/036 (ADR 0042): Google is removed for now. Its markers stay
-    // with no module allowed to hold them, so any reach fails.
+    // specs/039 (ADR 0045 d5): Google's hosted MCP server for Calendar,
+    // held by the one feature that maps its tools.
     Component {
-        name: "Google (removed, ADR 0042)",
-        markers: &["googleapis.com", "accounts.google.com"],
-        gateway: &[],
+        name: "Google Calendar's MCP server",
+        markers: &["calendarmcp.googleapis.com", "googleapis.com/auth/calendar"],
+        gateway: &["features/google_calendar/client.rs"],
+        cli: &[],
+    },
+    // specs/039 (ADR 0045 d5, d6): Google's OAuth endpoints, held by the
+    // core's one seam for a person's grant.
+    Component {
+        name: "Google's OAuth endpoints",
+        markers: &["accounts.google.com", "oauth2.googleapis.com"],
+        gateway: &["core/seams/oauth.rs"],
+        cli: &[],
+    },
+    // specs/040 (ADR 0045 d5): Google's hosted MCP servers for Drive and
+    // for Docs, held by the one feature that maps their tools.
+    Component {
+        name: "Google Drive's MCP server",
+        markers: &["drivemcp.googleapis.com", "googleapis.com/auth/drive"],
+        gateway: &["features/google_docs/client.rs"],
+        cli: &[],
+    },
+    Component {
+        name: "Google Docs' MCP server",
+        markers: &["docsmcp.googleapis.com", "googleapis.com/auth/documents"],
+        gateway: &["features/google_docs/client.rs"],
+        cli: &[],
+    },
+    // specs/041 (ADR 0045 d5): Google's hosted MCP server for Gmail,
+    // held by the one feature that maps its tools.
+    Component {
+        name: "Gmail's MCP server",
+        markers: &["gmailmcp.googleapis.com", "googleapis.com/auth/gmail"],
+        gateway: &["features/google_mail/client.rs"],
+        cli: &[],
+    },
+    // specs/045 (ADR 0047 d1): Google's hosted MCP server for Sheets,
+    // held by the one feature that maps its tools.
+    Component {
+        name: "Google Sheets' MCP server",
+        markers: &[
+            "sheetsmcp.googleapis.com",
+            "googleapis.com/auth/spreadsheets",
+        ],
+        gateway: &["features/google_sheets/client.rs"],
+        cli: &[],
+    },
+    // specs/046 (ADR 0047 d1): Google's hosted MCP server for Slides,
+    // held by the one feature that maps its tools.
+    Component {
+        name: "Google Slides' MCP server",
+        markers: &[
+            "slidesmcp.googleapis.com",
+            "googleapis.com/auth/presentations",
+        ],
+        gateway: &["features/google_slides/client.rs"],
+        cli: &[],
+    },
+    // specs/043 (ADR 0046 d2, d4): Google's People API, the one REST API
+    // of Google's the gateway reaches, held by the one feature that
+    // calls it.
+    Component {
+        name: "Google's People API",
+        markers: &["people.googleapis.com", "googleapis.com/auth/contacts"],
+        gateway: &["features/google_contacts/client.rs"],
         cli: &[],
     },
     // specs/026 (ADR 0033): the gateway reaches the alias router for
@@ -253,6 +314,8 @@ const CLIENT_MODULES: &[&str] = &[
     "core/seams/webui.rs",
     "core/seams/runtime.rs",
     "core/seams/executor.rs",
+    // specs/039: the authority a person's grant is made at.
+    "core/seams/oauth.rs",
     "core/outside.rs",
 ];
 

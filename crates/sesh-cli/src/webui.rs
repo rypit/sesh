@@ -984,6 +984,7 @@ pub(crate) mod tests {
                 features: vec![],
                 owner: "ana".into(),
                 runtime: Some(crate::runtime::NAME.into()),
+                scripts: false,
                 display_name: None,
                 persona: None,
             }],
@@ -1017,6 +1018,7 @@ pub(crate) mod tests {
             features: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
+            scripts: false,
             display_name: None,
             persona: None,
         };

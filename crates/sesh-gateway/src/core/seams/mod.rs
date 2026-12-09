@@ -7,6 +7,7 @@ pub mod executor;
 pub mod keys;
 pub mod model;
 pub mod ntfy;
+pub mod oauth;
 pub mod runtime;
 pub mod secrets;
 pub mod webui;

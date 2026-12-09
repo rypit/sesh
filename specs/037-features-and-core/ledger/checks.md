@@ -948,15 +948,27 @@ no step names a line the ledger hasn't),
 `every_rotatable_secret_is_rotated_in_the_full_set`,
 `the_short_set_rotates_one_secret_per_way_of_applying`,
 `every_stack_test_has_a_ci_job` and `the_stack_jobs_are_the_groups`.
-`household` is `stack/household.rs::household_stack` (stub mode with
-its relaxations, two people with runtimes, a browser); `strict` is
-`stack/strict.rs::strict_stack` (`SESH_STUB_STRICT=1`, and one eval run
-beside it, through the household's router); `lifecycle` is
-`stack/lifecycle.rs::lifecycle_stack`; `inference` is
-`stack/inference.rs::inference_stack` (`SESH_INFERENCE_STACK=all`);
-`eval` is `stack/eval.rs::eval_stack` (no household: `sesh eval` with
-`SESH_EVAL_ROUTER=own`, through the eval project's own LiteLLM to the
-stub, ADR 0043 d34). An agent's calls on a test stack are made
+A name below is a file's groups, each its own start (a long group is
+split at a seam, ADR 0043 d35). `household` is `stack/household.rs`
+(stub mode with its relaxations, two people with runtimes, a browser):
+`household_stack` (Open WebUI's rules, pins and keys, one chat end to
+end, the executor, the runtime, the router) and `household_work_stack`
+(a file, a document, a background run, a login through the secret
+store, agent text, an agent's name and home, the rotations); `strict`
+is `stack/strict.rs` (`SESH_STUB_STRICT=1`, each start checking no
+relaxation is in effect): `strict_stack` (networks, databases, Redis,
+the rotations) and `strict_ports_stack` (ports and the doctor, and one
+eval run beside it, through the household's router); `lifecycle` is
+`stack/lifecycle.rs`: `lifecycle_stack` (`sesh up`, a model change, an
+owner unlinked, an agent removed, `sesh down`), `secret_store_stack`
+(the store's rotations and reset, a login kept) and `restore_stack`
+(backup, wipe and restore); `inference` is `stack/inference.rs`
+(`SESH_INFERENCE_STACK=all`): `inference_stack` and
+`inference_rotations_stack` (the rotations); `eval` is `stack/eval.rs`
+(no household: `sesh eval` with `SESH_EVAL_ROUTER=own`, through the
+eval project's own LiteLLM to the stub, ADR 0043 d34): `eval_stack`
+(two passing runs alike, an interrupt) and `eval_failing_stack` (a
+failing run, the saved files). An agent's calls on a test stack are made
 in a chat's run the gateway starts on its admin port (`Stack::in_run`,
 `/admin/test/chat`, ADR 0043 d32); on the strict stack, through the
 relay as Open WebUI sends them.
@@ -993,7 +1005,7 @@ relay as Open WebUI sends them.
 | L-ISO-083 | `strict` (`every_redis_is_its_clients`) |
 | L-OPS-040, L-OPS-042, L-OPS-043 (the fresh install's half) | `strict` (a second `sesh up` moves no ownership, network or login rule and says nothing of them; db-isolation, services-healthy and network-layout pass). The upgrade halves are retired under d30 (only fresh installs exist), decided by the owner 2026-12-05. |
 | L-EGR-012, L-OPS-048 | `strict` (`ports_are_on_loopback`) |
-| L-ISO-087, L-OPS-053 | `strict` (`the_eval_beside_the_stack`: one run through the household's router with `EVAL_ROUTER_KEY`, every task passing; the household's agents and audit log untouched; the project gone); `eval` (after each run and after an interrupt, which exits 130, the project is gone) |
+| L-ISO-087, L-OPS-053 | `strict` (`the_eval_beside_the_stack`: one run through the household's router with `EVAL_ROUTER_KEY`, every task passing; the household's agents and audit log untouched: no row added during the run but the gateway's own count of failed agent logins, for a window opened before it from the same source; the project gone); `eval` (after each run and after an interrupt, which exits 130, the project is gone) |
 | L-MDL-024, L-SEC-055, L-EGR-033 (the stack half) | `eval` (through the eval's own LiteLLM: the suite against the passing script, twice alike, the file read on the gateway's model channel through the router; during a run the router wants a key and the eval executor reaches only its gateway's executor port, not the router; the suite against the failing script, each task for its own reason; the runs' files private and free of secrets); `eval/mod.rs::tests::the_evals_own_router_is_only_for_stub_mode`, `with_its_own_router_the_run_goes_through_litellm`; `up/mod.rs::tests::the_gateway_gets_its_own_router_key_for_its_own_aliases_only` (the eval's own router's keys are `sesh up`'s) |
 | L-APR-060, L-APR-061, L-CRD-027, L-FIL-028, L-IDX-024, L-MDL-027, L-MDL-028, L-MDL-029, L-MDL-030, L-MDL-031, L-MDL-032, L-UNT-037, L-OTH-033 (the stub's side) | `eval` (each task passes against the passing script and fails against the failing one for the reason it names) |
 | L-OPS-038 | `lifecycle` (the store set up and said, each runtime up with the gateway's tools only, the unlinked owner warned of, a model change restarting only the router, `sesh down`); `household` (`the_runtime`: the runtime answers after a restart) |
@@ -1002,7 +1014,7 @@ relay as Open WebUI sends them.
 | L-OPS-021, L-SEC-037 | `lifecycle` (`backup_and_restore`: a memory and its index, a rule, a feed, a document in Paperless, a stored login that still decrypts, the Open WebUI link and account, a schedule, a goal and the runs' records, notification settings and the schema) |
 | L-MDL-006, L-OTH-029 | `inference` |
 | L-EGR-040 | `inference` |
-| L-IDX-018, L-IDX-019, L-RUN-055, L-IDX-020 | `inference` |
+| L-IDX-018, L-IDX-019, L-RUN-055, L-IDX-020 | `inference` (L-RUN-055: the turn on the test image's chat model, whose reply with no limit of its own ends at 1024 tokens, `-n` in `deploy/inference/start.sh`, checked through the router; `inference_stack::tests::chat_replies_have_a_default_limit`) |
 
 Old stack tests deleted with T033 (each was one start a feature, 22
 tests in 18 CI jobs): `agent`, `channel`, `eval`, `feeds`, `files`,

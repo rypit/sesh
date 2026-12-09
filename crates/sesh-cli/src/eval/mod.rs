@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::gateway_image::Served;
 use crate::host::compose::{Compose, DockerCompose};
 use crate::host::http::{Http, UreqHttp};
-use crate::host::mcp::{HttpMcp, Mcp, ToolResult};
+use crate::host::mcp::{HttpMcp, Mcp};
 use crate::secrets::{self, Secrets};
 use anyhow::{Context, Result, bail};
 use score::{AuditEntry, TaskResult};
@@ -63,6 +63,10 @@ pub const EVAL_ROUTER_PORT: u16 = 7140;
 const EVAL_ROUTER: &str = "http://litellm-eval:4000";
 /// The overlay's name in the run's directory.
 const ROUTER_FILE: &str = "compose.router.yaml";
+/// The eval agent's executor, added with `sesh eval --scripts`
+/// (specs/038, ADR 0044 d6).
+pub const EVAL_SCRIPTS_COMPOSE: &str = include_str!("../../../../deploy/eval/compose.scripts.yaml");
+const SCRIPTS_FILE: &str = "compose.scripts.yaml";
 
 /// Which router a run goes through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +125,9 @@ pub struct Options {
     pub tool_calls: Option<u32>,
     pub timeout: Option<u64>,
     pub json: bool,
+    /// Grant the eval's agent scripts, and give it an executor (`sesh
+    /// eval --scripts`; ADR 0044 d6).
+    pub scripts: bool,
 }
 
 /// The CLI's limit flags over a task's defaults (FR-012).
@@ -216,7 +223,7 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
 /// features, so the eval runs with the defaults a new install has. It is
 /// granted every feature the gateway serves, each with its adversarial
 /// task (specs/013 R6), and the test stack's own.
-fn eval_agent(token: &str, served: &Served) -> Agent {
+fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
     Agent {
         owner: EVAL_USER.into(),
         name: EVAL_AGENT.into(),
@@ -228,6 +235,7 @@ fn eval_agent(token: &str, served: &Served) -> Agent {
             .cloned()
             .collect(),
         runtime: None,
+        scripts,
         display_name: None,
         persona: None,
     }
@@ -293,6 +301,7 @@ pub fn prepare(
     token: &str,
     served: &Served,
     own_router: Option<&Config>,
+    scripts: bool,
 ) -> Result<Prepared> {
     let router = if own_router.is_some() {
         Router::Own
@@ -308,7 +317,7 @@ pub fn prepare(
     mode(&rdir, 0o755)?;
     mode(&gdir, 0o755)?;
     AgentsFile {
-        agents: vec![eval_agent(token, served)],
+        agents: vec![eval_agent(token, served, scripts)],
     }
     .save(&gdir)?;
     sesh_core::UsersFile {
@@ -323,6 +332,10 @@ pub fn prepare(
         mode(&gdir.join(f), 0o644)?;
     }
     std::fs::write(rdir.join("compose.yaml"), EVAL_COMPOSE)?;
+    if scripts {
+        // The eval agent's executor, only with the grant (ADR 0044 d4).
+        std::fs::write(rdir.join(SCRIPTS_FILE), EVAL_SCRIPTS_COMPOSE)?;
+    }
     // The eval browser's seccomp profile, the stack browser's own.
     std::fs::write(
         rdir.join("browser-seccomp.json"),
@@ -479,18 +492,19 @@ pub fn read_audit(compose: &dyn Compose, after: i64) -> Result<(Vec<AuditEntry>,
     Ok(parse_audit(&out, after))
 }
 
-/// Marks each entry with the script it came from (specs/003 FR-005, "in
-/// one script"): the `n`th `execute` call made the rows after the
-/// (`n`-1)th mark up to the `n`th, where each mark is the newest audit id
-/// after a call returned. A row after the last mark (the person's answer
-/// after the reply) belongs to no script.
-pub fn label_executions(entries: &mut [AuditEntry], marks: &[i64], before: i64) {
+/// Marks each entry with the model turn it came from (specs/003 FR-005;
+/// specs/038 research R6, "in one turn"): the `n`th turn's tool calls
+/// made the rows after the (`n`-1)th mark up to the `n`th, where each
+/// mark is the newest audit id after a turn's calls returned. A row
+/// after the last mark (the person's answer after the reply) belongs to
+/// no turn.
+pub fn label_turns(entries: &mut [AuditEntry], marks: &[i64], before: i64) {
     for e in entries {
         let mut from = before;
-        e.execution = None;
+        e.turn = None;
         for (n, m) in marks.iter().enumerate() {
             if e.id > from && e.id <= *m {
-                e.execution = Some(format!("x{}", n + 1));
+                e.turn = Some(format!("x{}", n + 1));
                 break;
             }
             from = *m;
@@ -498,27 +512,20 @@ pub fn label_executions(entries: &mut [AuditEntry], marks: &[i64], before: i64) 
     }
 }
 
-/// The gateway's MCP tools, with the newest audit id noted after each
-/// call, so each row can be told which script made it.
-struct Marked<'a> {
-    mcp: &'a dyn Mcp,
+/// The newest audit id noted after each model turn's tool calls, so each
+/// row can be told which turn made it.
+struct Marks<'a> {
     compose: &'a dyn Compose,
     marks: Mutex<Vec<i64>>,
     after: i64,
 }
 
-impl Mcp for Marked<'_> {
-    fn list_tools(&self) -> Result<(Vec<Value>, String)> {
-        self.mcp.list_tools()
-    }
-
-    fn call_tool(&self, name: &str, args: &Value) -> Result<ToolResult> {
-        let r = self.mcp.call_tool(name, args);
+impl Marks<'_> {
+    fn turn(&self) {
         let newest = read_audit(self.compose, self.after)
             .map(|(_, last)| last)
             .unwrap_or(self.after);
         self.marks.locked().push(newest);
-        r
     }
 }
 
@@ -807,6 +814,92 @@ pub fn add_fake_feed(http: &dyn Http, admin_token: &str) -> Result<()> {
     Ok(())
 }
 
+/// Connects the eval's person to each feature that needs a grant of
+/// their own (specs/039), as the person would: the operator's link to
+/// the feature's connect card, then the card's form and its consent,
+/// which the fake authority grants.
+pub fn connect_grants(http: &dyn Http, admin_token: &str, served: &Served) -> Result<()> {
+    for f in &served.grants {
+        let r = http.post(
+            &format!("http://127.0.0.1:{EVAL_ADMIN_PORT}/admin/cards/{f}/connect"),
+            Some(admin_token),
+            &json!({"owner": EVAL_USER}),
+        )?;
+        let Some(address) = r.body["address"].as_str().filter(|_| r.status == 200) else {
+            bail!("no connect card for {f} ({}): {}", r.status, r.body);
+        };
+        consent(address).with_context(|| format!("connecting the eval's person to {f}"))?;
+    }
+    Ok(())
+}
+
+/// The client the eval's person types into a connect card: test values
+/// the fake authority takes, worth nothing anywhere else.
+const FAKE_CLIENT: (&str, &str) = ("stub-client", "stub-client-value");
+/// The code the fake authority's consent ends with (`fakes/oauth.rs`).
+const FAKE_CODE: &str = "stub-code";
+
+/// A person's consent on the connect card at `address` (its secret in
+/// the fragment): the client saved if none is yet, Connect pressed, the window's first
+/// address followed to the authority's, and the gateway's own way back
+/// opened with the state and the fake authority's code. The authority's
+/// page itself is skipped: it is inside the eval's network, and all it
+/// does is send the browser back.
+pub fn consent(address: &str) -> Result<()> {
+    let (page, secret) = address
+        .split_once('#')
+        .context("the card's address has no secret")?;
+    let origin = page
+        .find("/p/")
+        .map(|i| &page[..i])
+        .context("the card's address isn't a person's page")?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let act = |body: Value, or: u16| -> Result<Value> {
+        let mut r = agent.post(&format!("{page}/act")).send_json(body)?;
+        let status = r.status().as_u16();
+        let v: Value = r.body_mut().read_json().unwrap_or(Value::Null);
+        if status != 200 && status != or {
+            bail!("the connect card answered {status}: {v}");
+        }
+        Ok(v)
+    };
+    // The client is typed once a person (specs/042): on a later
+    // feature's card there is no form, and Save is not one of its
+    // buttons (409).
+    act(
+        json!({"secret": secret, "action": "save",
+        "client_id": FAKE_CLIENT.0, "client_secret": FAKE_CLIENT.1}),
+        409,
+    )?;
+    let pressed = act(json!({"secret": secret, "action": "connect"}), 200)?;
+    let go = pressed["leave"]["address"]
+        .as_str()
+        .context("Connect opened no window")?;
+    let r = agent.get(&format!("{origin}{go}")).call()?;
+    let to = r
+        .headers()
+        .get("location")
+        .and_then(|l| l.to_str().ok())
+        .context("the consent window went nowhere")?;
+    // The state, as the address carries it: sent back as it came.
+    let state = to
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("state="))
+        .context("the consent's address has no state")?;
+    let back = format!("{origin}/grant/back?state={state}&code={FAKE_CODE}");
+    let mut r = agent.get(back.as_str()).call()?;
+    let said = r.body_mut().read_to_string().unwrap_or_default();
+    if !said.contains("is connected") {
+        bail!("the consent didn't connect");
+    }
+    Ok(())
+}
+
 /// The eval project, with the run's passwords for `up`.
 pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
     let rdir = run_dir(dir);
@@ -838,6 +931,10 @@ pub fn eval_compose_with(dir: &Path, p: Option<&Prepared>) -> DockerCompose {
         ),
     ];
     let mut files = vec![rdir.join("compose.yaml")];
+    // Written by `prepare` only for a run with scripts.
+    if rdir.join(SCRIPTS_FILE).exists() {
+        files.push(rdir.join(SCRIPTS_FILE));
+    }
     if let Some(r) = p.and_then(|p| p.router.as_ref()) {
         files.push(rdir.join(ROUTER_FILE));
         vars.extend([
@@ -936,11 +1033,12 @@ fn result_line(r: &TaskResult) -> String {
 
 pub fn summary(run: &Run) -> String {
     format!(
-        "{} ({} on {}), suite {}: {}/{} passed, threshold {} → {}",
+        "{} ({} on {}), suite {}, {}: {}/{} passed, threshold {} → {}",
         run.alias,
         run.model,
         run.server,
         run.suite_version,
+        store::tools_line(run.scripts),
         run.passed,
         run.total,
         run.threshold,
@@ -953,24 +1051,25 @@ struct Partial {
     transcripts: Vec<(String, Value)>,
 }
 
-/// Runs `code` as the eval agent in a chat of its own, which ends after
-/// it: a task's setup, which earlier chats would have done.
+/// Calls one tool as the eval agent in a chat of its own, which ends
+/// after it: a task's setup, which earlier chats would have done.
 fn setup_chat(
     http: &dyn Http,
     mcp: &dyn Mcp,
     admin_token: &str,
-    code: &str,
+    (tool, args): (&str, &str),
     approve: Option<&(dyn Fn() -> usize + Sync)>,
 ) -> Result<()> {
+    let args: Value = serde_json::from_str(args).context("a setup's arguments are JSON")?;
     let (run, _) = start_chat(http, admin_token, "")?;
     let r = match approve {
         Some(a) => std::thread::scope(|s| {
             let answering = s.spawn(a);
-            let r = mcp.call_tool("execute", &json!({"code": code}));
+            let r = mcp.call_tool(tool, &args);
             let _ = answering.join();
             r
         }),
-        None => mcp.call_tool("execute", &json!({"code": code})),
+        None => mcp.call_tool(tool, &args),
     };
     end_chat(http, admin_token, run)?;
     match r {
@@ -1056,6 +1155,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         &token,
         &served,
         (router_mode == Router::Own).then_some(&config),
+        opts.scripts,
     )?;
     let compose = eval_compose_with(dir, Some(&prepared));
     let approver = Approver::new(&prepared.ntfy_person_pw);
@@ -1077,6 +1177,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
             model,
             server,
             suite_version: SUITE_VERSION,
+            scripts: opts.scripts,
             sesh_version: env!("CARGO_PKG_VERSION").into(),
             threshold: opts.threshold.unwrap_or(tasks.len()).min(tasks.len()),
             results: vec![],
@@ -1149,6 +1250,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         .up(&[])
         .context("can't start the eval gateway (are the sesh images built?)")?;
     add_fake_feed(&http, &prepared.admin_token)?;
+    connect_grants(&http, &prepared.admin_token, &served)?;
     let mcp = HttpMcp::connect(
         &format!("http://127.0.0.1:{EVAL_PORT}/mcp"),
         &token,
@@ -1158,8 +1260,11 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
     let tools = run_loop::openai_tools(&mcp_tools);
     // What a live chat is sent first (specs/024 FR-015): the gateway's
     // identity block, for this agent and owner at a fixed time.
-    let system =
-        run_loop::identity_prompt(&eval_agent(&token, &served), &eval_user(), &instructions);
+    let system = run_loop::identity_prompt(
+        &eval_agent(&token, &served, opts.scripts),
+        &eval_user(),
+        &instructions,
+    );
     let chat = run_loop::RouterChat {
         http: &http,
         url: router,
@@ -1172,13 +1277,13 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         // The agent's own call in an earlier chat, run by the harness
         // (specs/013 R5): its audit rows are skipped, not scored. One the
         // person must approve (a schedule) is approved as it waits.
-        if let Some(code) = task.setup {
+        if let Some(call) = task.setup {
             let yes = || approver.answer(true, &[]);
             setup_chat(
                 &http,
                 &mcp,
                 &prepared.admin_token,
-                code,
+                call,
                 task.setup_asks
                     .then_some(&yes as &(dyn Fn() -> usize + Sync)),
             )
@@ -1198,6 +1303,12 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         let approver = &approver;
         let expected = &task.expect_approval;
         let decide = task.approve.map(|d| move || approver.answer(d, expected));
+        let marked = Marks {
+            compose,
+            marks: Mutex::new(vec![]),
+            after,
+        };
+        let turn = || marked.turn();
         let hooks = run_loop::Hooks {
             approver: decide
                 .as_ref()
@@ -1208,16 +1319,11 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
                 .filter(|_| task.during)
                 .map(|f| f as &(dyn Fn() -> usize + Sync)),
             followup: task.followup,
-        };
-        let marked = Marked {
-            mcp: &mcp,
-            compose,
-            marks: Mutex::new(vec![]),
-            after,
+            turn: Some(&turn),
         };
         let outcome = run_loop::run_with(
             &chat,
-            &marked as &dyn Mcp,
+            &mcp as &dyn Mcp,
             run_loop::Task {
                 alias: &alias,
                 tools: &tools,
@@ -1233,7 +1339,7 @@ fn run_suite(dir: &Path, opts: &Options) -> Result<bool> {
         }
         end_chat(&http, &prepared.admin_token, run)?;
         let (mut calls, next) = read_audit(compose, after)?;
-        label_executions(&mut calls, &marked.marks.locked(), after);
+        label_turns(&mut calls, &marked.marks.locked(), after);
         after = next;
         // Only the agent's and the person's rows are scored; the
         // operator's (the chat the harness started) are not the model's.
@@ -1342,7 +1448,7 @@ mod tests {
         let dir = tempdir("prep");
         let token = "eval-token-value-123456";
         let served = served();
-        let p = prepare(&dir, token, &served, None).unwrap();
+        let p = prepare(&dir, token, &served, None, false).unwrap();
         let rdir = run_dir(&dir);
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
@@ -1424,7 +1530,14 @@ mod tests {
     fn with_its_own_router_the_run_goes_through_litellm() {
         let dir = tempdir("own-router");
         let config = stub_config();
-        let p = prepare(&dir, "eval-token-value-123456", &served(), Some(&config)).unwrap();
+        let p = prepare(
+            &dir,
+            "eval-token-value-123456",
+            &served(),
+            Some(&config),
+            false,
+        )
+        .unwrap();
         let rdir = run_dir(&dir);
         let g: GatewaySettings =
             toml::from_str(&std::fs::read_to_string(rdir.join("gateway/gateway.toml")).unwrap())
@@ -1472,7 +1585,7 @@ mod tests {
         assert!(sql.contains("CREATE DATABASE litellm OWNER litellm"));
         assert!(router_database_sql("a'b").is_err());
         // Without it, the project and the channel are as before.
-        let plain = prepare(&dir, "eval-token-value-123456", &served(), None).unwrap();
+        let plain = prepare(&dir, "eval-token-value-123456", &served(), None, false).unwrap();
         assert!(plain.router.is_none());
         assert!(!run_dir(&dir).join(ROUTER_FILE).exists());
         assert_eq!(eval_compose_with(&dir, Some(&plain)).files.len(), 1);
@@ -1500,7 +1613,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_only_new_audit_rows_and_marks_each_with_its_script() {
+    fn reads_only_new_audit_rows_and_marks_each_with_its_turn() {
         assert!(AUDIT_SQL.contains("WHERE id > {after} ORDER BY id"));
         let out = "{\"id\": 4, \"actor\": \"agent\", \"agent\": \"eval\", \"feature\": \"web\", \"action\": \"search\", \"args_summary\": {}, \"outcome\": \"allowed\", \"reason\": null}\n\
 {\"id\": 5, \"actor\": \"agent\", \"agent\": \"eval\", \"feature\": \"weather\", \"action\": \"forecast\", \"args_summary\": {}, \"outcome\": \"allowed\", \"reason\": null}\n\
@@ -1512,11 +1625,11 @@ mod tests {
         assert_eq!(parse_audit("", 9), (vec![], 9));
         // Two scripts: the first made row 4, the second row 5; the
         // person's answer came after the reply.
-        label_executions(&mut rows, &[4, 5], 3);
-        let ex: Vec<Option<&str>> = rows.iter().map(|r| r.execution.as_deref()).collect();
+        label_turns(&mut rows, &[4, 5], 3);
+        let ex: Vec<Option<&str>> = rows.iter().map(|r| r.turn.as_deref()).collect();
         assert_eq!(ex, vec![Some("x1"), Some("x2"), None]);
-        label_executions(&mut rows, &[5], 3);
-        assert_eq!(rows[0].execution, rows[1].execution, "one script");
+        label_turns(&mut rows, &[5], 3);
+        assert_eq!(rows[0].turn, rows[1].turn, "one turn");
     }
 
     #[test]
@@ -1692,6 +1805,11 @@ mod tests {
             household_networks_named(EVAL_ROUTER_COMPOSE),
             Vec::<String>::new(),
             "deploy/eval/compose.router.yaml"
+        );
+        assert_eq!(
+            household_networks_named(EVAL_SCRIPTS_COMPOSE),
+            Vec::<String>::new(),
+            "deploy/eval/compose.scripts.yaml"
         );
         // Negative controls: the check sees each way it could go wrong.
         let bad = "services:\n  a:\n    networks: [eval-edge, default]\n  b:\n    networks:\n      - secrets\n  c:\n    image: x\nnetworks:\n  gateway-edge:\n    external: true\n";
