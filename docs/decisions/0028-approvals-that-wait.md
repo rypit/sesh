@@ -4,6 +4,7 @@
 - **Date**: 2026-11-30
 - **Feature**: specs/021-approvals-that-wait
 - **Supersedes / Amends**: ADR 0007 (what a gated call's reply says); ADR 0018 (how an outcome is delivered)
+- **Amended by**: ADR 0043 (decisions 13, 19: an ask the chat's run didn't see answered starts a background run in that chat carrying the notice when it is approved or provided; a declined or expired ask's notice waits for the next run)
 
 ## Context
 

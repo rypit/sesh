@@ -32,7 +32,7 @@ export function toModelMessages(messages) {
 /**
  * The prompt as the AI SDK takes it (specs/019): system text as
  * `instructions` (the SDK refuses system messages among `messages`),
- * the conversation's own first, then `extra` (the recall block); and the
+ * the conversation's own first, then `extra` (the gateway's context block); and the
  * user and assistant turns as `messages`.
  */
 export function toPrompt(conversation, extra = []) {
@@ -80,12 +80,6 @@ export function budget(messages, maxMessages = HISTORY_MESSAGES, maxChars = HIST
   if (kept.length === messages.length) return kept;
   const first = kept.findIndex((m) => m.role === "user");
   return first > 0 ? kept.slice(first) : kept;
-}
-
-/** The latest user message's text, for recall. */
-export function latestUserText(messages) {
-  const m = toModelMessages(messages).filter((x) => x.role === "user");
-  return m.length ? m[m.length - 1].content : "";
 }
 
 /** The AI SDK's finish reason as OpenAI's. */

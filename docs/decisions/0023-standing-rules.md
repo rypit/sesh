@@ -4,6 +4,7 @@
 - **Date**: 2026-11-30
 - **Feature**: specs/015-policy-core
 - **Supersedes / Amends**: constitution principle V (2.1.0); ADR 0018's approval page gains standing choices
+- **Amended by**: ADR 0043 (decision 29: the address (recipient) scope existed for mail and is not rebuilt)
 
 ## Context
 

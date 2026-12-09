@@ -48,17 +48,21 @@ export function cutTo(text, room) {
 }
 
 /**
- * The memory block's facts within `room` tokens: recalled facts give way
- * first, from the end, then profile facts, from the end (FR-005).
+ * The gateway's context block within `room` tokens (specs/030 FR-005):
+ * its heading always, then its lines from the first, whole lines only;
+ * what doesn't fit gives way from the end. "" when not even the heading
+ * fits.
  */
-export function fitMemory(profile, recalled, room, format) {
-  let p = [...(profile ?? [])];
-  let r = [...(recalled ?? [])];
-  while (tokens(format(p, r)) > room && (p.length || r.length)) {
-    if (r.length) r = r.slice(0, -1);
-    else p = p.slice(0, -1);
+export function fitContext(block, room) {
+  const lines = String(block ?? "").split("\n");
+  if (!block || tokens(lines[0]) > room) return "";
+  let kept = [lines[0]];
+  for (const line of lines.slice(1)) {
+    const next = [...kept, line];
+    if (tokens(next.join("\n")) > room) break;
+    kept = next;
   }
-  return format(p, r);
+  return kept.join("\n");
 }
 
 /**

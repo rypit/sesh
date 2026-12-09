@@ -399,10 +399,10 @@ mod tests {
     #[test]
     fn agents_need_a_known_owner_and_keep_their_user() {
         let d = tempdir("owner");
-        assert!(crate::agent::add(&d, "a1", &["search".into()], "ana", None).is_err());
+        assert!(crate::agent::add(&d, "a1", &["web".into()], "ana", None).is_err());
         add(&d, "ana", None).unwrap();
         assert!(
-            crate::agent::add(&d, "a1", &["search".into()], "ana", None)
+            crate::agent::add(&d, "a1", &["web".into()], "ana", None)
                 .unwrap()
                 .contains("for ana")
         );

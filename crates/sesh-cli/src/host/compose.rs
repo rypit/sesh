@@ -21,6 +21,9 @@ pub struct ServiceState {
     /// e.g. "healthy", "starting", "unhealthy", or "" when there is no check.
     pub health: String,
     pub published: Vec<Published>,
+    /// The image the container runs, as Compose reports it (e.g.
+    /// `ntfy:v2.38.2`): the doctor's `minimum-versions` (specs/037).
+    pub image: String,
 }
 
 /// What `remove_network_if_unused` did.
@@ -90,9 +93,6 @@ pub trait Compose {
     fn unpause(&self, services: &[&str]) -> Result<()>;
     /// The project's volumes, without the project prefix.
     fn project_volumes(&self) -> Result<Vec<String>>;
-    /// Removes a project volume no service uses any more (an older agent
-    /// runtime's, specs/019).
-    fn remove_project_volume(&self, volume: &str) -> Result<()>;
     /// A project volume's files as a tar stream into `path`, read through
     /// a throwaway container with no network and the volume read-only.
     fn volume_to_file(&self, volume: &str, image: &str, path: &Path) -> Result<()>;
@@ -102,6 +102,10 @@ pub trait Compose {
     /// gateway image's `--version`, specs/017).
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String>;
 }
+
+/// How long an image's one-shot answer (`--version`, `schema`,
+/// `features`) may take, a first pull included.
+const IMAGE_ANSWER: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Runs `docker compose -p <project> --env-file <secrets> -f <files…>`.
 pub struct DockerCompose {
@@ -249,9 +253,38 @@ impl Compose for DockerCompose {
     }
 
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
-        let mut a = vec!["run", "--rm", "--network", "none", image];
+        // Named, so an image that doesn't answer (one older than this
+        // sesh, which serves instead) is stopped, not left running.
+        let name = format!(
+            "sesh-ask-{}-{}",
+            std::process::id(),
+            crate::secrets::now_secs()
+        );
+        let mut a = vec!["run", "--rm", "--name", &name, "--network", "none", image];
         a.extend_from_slice(args);
-        let out = self.docker(&a)?;
+        let mut child = Command::new("docker")
+            .args(&a)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("can't run `docker`; is Docker installed and running?")?;
+        let deadline = std::time::Instant::now() + IMAGE_ANSWER;
+        loop {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = self.docker(&["rm", "-f", &name]);
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "{image} didn't answer `{}`: is it older than this sesh? build it with `make images IMAGES=gateway`",
+                    args.join(" ")
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let out = child.wait_with_output()?;
         if !out.status.success() {
             bail!("can't run {image}");
         }
@@ -308,18 +341,6 @@ impl Compose for DockerCompose {
         let mut args = vec!["stop"];
         args.extend_from_slice(services);
         self.run(&args).map(|_| ())
-    }
-
-    fn remove_project_volume(&self, volume: &str) -> Result<()> {
-        let name = format!("{}_{volume}", self.project);
-        let out = self.docker(&["volume", "rm", &name])?;
-        if !out.status.success() {
-            bail!(
-                "can't remove {name}: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
-        Ok(())
     }
 
     fn remove_volume(&self, service: &str, volume: &str) -> Result<()> {
@@ -539,6 +560,7 @@ fn service_state(v: &Value) -> ServiceState {
         state: s("State"),
         health: s("Health"),
         published,
+        image: s("Image"),
     }
 }
 
@@ -562,12 +584,13 @@ mod tests {
 
     #[test]
     fn parses_lines_and_arrays() {
-        let line = r#"{"Service":"open-webui","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":8080,"PublishedPort":3000,"Protocol":"tcp"}]}
+        let line = r#"{"Service":"open-webui","Image":"ghcr.io/open-webui/open-webui:v0.13.5","State":"running","Health":"healthy","Publishers":[{"URL":"127.0.0.1","TargetPort":8080,"PublishedPort":3000,"Protocol":"tcp"}]}
 {"Service":"postgres","State":"running","Health":"healthy","Publishers":[{"URL":"","TargetPort":5432,"PublishedPort":0,"Protocol":"tcp"}]}"#;
         let a = parse_ps(line).unwrap();
         assert_eq!(a.len(), 2);
         assert_eq!(a[0].published[0].address, "127.0.0.1");
         assert_eq!(a[0].published[0].host_port, 3000);
+        assert_eq!(a[0].image, "ghcr.io/open-webui/open-webui:v0.13.5");
         assert!(a[1].published.is_empty());
         let arr = format!("[{}]", line.replace('\n', ","));
         assert_eq!(parse_ps(&arr).unwrap(), a);

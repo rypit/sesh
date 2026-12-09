@@ -68,6 +68,24 @@ pub enum Apply {
     Nothing,
 }
 
+impl Apply {
+    /// The way's name in `sesh secret list --json`: the stack tests
+    /// rotate one secret per way on a pull request (`Stack::rotate_each`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Apply::Settings => "settings",
+            Apply::PostgresSuperuser => "postgres superuser",
+            Apply::RouterKey => "router key",
+            Apply::ServiceAdmin(Admin::OpenWebUi) => "service admin: open-webui",
+            Apply::ServiceAdmin(Admin::Paperless) => "service admin: paperless",
+            Apply::ServiceAdmin(Admin::Miniflux) => "service admin: miniflux",
+            Apply::InfisicalClientSecret => "infisical client secret",
+            Apply::WebuiChatKey => "webui chat key",
+            Apply::Nothing => "nothing",
+        }
+    }
+}
+
 /// One secret sesh writes (data-model.md, Secret).
 #[derive(Debug, Clone, Copy)]
 pub struct Secret {
@@ -82,8 +100,6 @@ pub struct Secret {
     pub purpose: &'static str,
     /// For setup-only values: where to change it.
     pub where_to_change: Option<&'static str>,
-    /// A key `sesh up` fills from this one's value when it's missing.
-    pub derived_from: Option<&'static str>,
 }
 
 const fn rotate(
@@ -99,7 +115,6 @@ const fn rotate(
         generated: true,
         purpose,
         where_to_change: None,
-        derived_from: None,
     }
 }
 
@@ -127,6 +142,13 @@ const fn setup_only(name: &'static str, purpose: &'static str, change: &'static 
 const SET_BY_SETUP: &str = "an identifier set by the secret store's setup, not a secret";
 
 /// Every secret in `secrets.env` (specs/014 FR-006, FR-017).
+///
+/// What a person types on a card or consents to is not here and has no
+/// row: a site's login, a person's OAuth client and the refresh token of
+/// their grant (specs/039 FR-021) are the secret store's own entries,
+/// written and read by the gateway alone. `sesh up` never writes them,
+/// `sesh secret list` doesn't list them, and they change only on the
+/// person's own card.
 pub const SECRETS: &[Secret] = &[
     Secret {
         apply: Apply::PostgresSuperuser,
@@ -190,7 +212,6 @@ pub const SECRETS: &[Secret] = &[
     Secret {
         class: Class::Keep,
         apply: Apply::Nothing,
-        derived_from: Some("LITELLM_MASTER_KEY"),
         ..rotate(
             "LITELLM_SALT_KEY",
             &["litellm"],
@@ -685,25 +706,11 @@ pub fn backup_hint(dir: &Path, key: &str) -> String {
 }
 
 /// The up guard (specs/014 FR-007, research.md R2), before anything is
-/// generated: fills derived keys, starts the key record of an install from
-/// before 014, and refuses when a key the stack already uses was lost.
+/// generated: starts the key record if there is none, and refuses when a
+/// key the stack already uses was lost.
 /// Returns what it did, for the report.
 pub fn guard(dir: &Path, secrets: &mut Secrets, has_data: bool) -> Result<Vec<String>> {
-    let mut report = vec![];
-    if has_data {
-        for row in SECRETS {
-            if let Some(src) = row.derived_from
-                && secrets.get(row.name).is_none()
-                && let Some(v) = secrets.get(src).map(str::to_string)
-            {
-                secrets.set(row.name, &v);
-                report.push(format!(
-                    "set {} from {src} (it encrypted until now)",
-                    row.name
-                ));
-            }
-        }
-    }
+    let report = vec![];
     let meta = match Meta::load(dir)? {
         Some(m) => m,
         None => {
@@ -786,7 +793,7 @@ pub struct KeyTimes {
 pub const META_FILE: &str = "secrets-meta.toml";
 
 impl Meta {
-    /// The record, or `None` for an install from before specs/014.
+    /// The record, or `None` before the first is saved.
     pub fn load(dir: &Path) -> Result<Option<Meta>> {
         let path = dir.join(META_FILE);
         if !path.exists() {
@@ -1165,13 +1172,6 @@ mod tests {
                 "{}",
                 row.name
             );
-            if let Some(src) = row.derived_from {
-                assert!(
-                    secret(src).is_some(),
-                    "{} derives from an unknown key",
-                    row.name
-                );
-            }
             if matches!(row.class, Class::Keep | Class::SetupOnly) {
                 assert_eq!(row.apply, Apply::Nothing, "{}", row.name);
             }
@@ -1187,9 +1187,9 @@ mod tests {
     }
 
     #[test]
-    fn the_guard_lets_a_new_install_and_an_upgrade_through() {
-        // specs/014 FR-007: no data, nothing guarded; a key a newer sesh
-        // adds (in neither the file nor the record) is generated as today.
+    fn the_guard_lets_a_new_install_and_a_new_key_through() {
+        // specs/014 FR-007: no data, nothing guarded; a key in neither the
+        // file nor the record is generated, not lost.
         let dir = tempdir("guard-new");
         let mut s = Secrets::default();
         assert!(guard(&dir, &mut s, false).unwrap().is_empty());
@@ -1249,18 +1249,22 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_router_key_is_made_again_and_a_derived_key_is_filled() {
+    fn a_lost_router_key_is_made_again_and_nothing_is_derived() {
         let dir = tempdir("guard-derived");
         let mut s = full(&dir);
         s.set(WEBUI_ROUTER_KEY, "sk-1");
         s.save(&dir).unwrap();
         s.values.remove(WEBUI_ROUTER_KEY);
+        assert!(
+            guard(&dir, &mut s, true).unwrap().is_empty(),
+            "a router key heals"
+        );
+        // A lost key that encrypts data is refused, never filled from
+        // another key (ADR 0043 d30).
         s.values.remove("LITELLM_SALT_KEY");
-        let master = s.get("LITELLM_MASTER_KEY").unwrap().to_string();
-        let did = guard(&dir, &mut s, true).unwrap();
-        assert_eq!(s.get("LITELLM_SALT_KEY"), Some(master.as_str()));
-        assert!(did[0].starts_with("set LITELLM_SALT_KEY from LITELLM_MASTER_KEY"));
-        assert!(!did[0].contains(&master));
+        let e = guard(&dir, &mut s, true).unwrap_err().to_string();
+        assert!(e.contains("LITELLM_SALT_KEY"), "{e}");
+        assert!(s.get("LITELLM_SALT_KEY").is_none());
     }
 
     #[test]

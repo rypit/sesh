@@ -10,6 +10,7 @@
 The gateway wrote one audit row per call, after the call had run (issue #17, the review's #2). Two things went wrong:
 - **If the audit log was unavailable, the action had already happened.** The agent was then told "audit log unavailable; call not completed", and a retry could repeat it.
 - **A crash between the action and the write left no record at all.**
+- **Amended by**: ADR 0043 (decisions 4, 5: each action declares its effect once, and the kernel writes the attempt and outcome rows for a change from every surface, cards and commands as well as an agent's call)
 
 Feature 012 covered approved actions with a decision row before the run. Ungated changes had no such cover: drafts, uploads, memory writes, and the browser's navigation and clicks.
 

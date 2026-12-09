@@ -1,0 +1,424 @@
+//! The core's own tables (specs/037 contract §5; ADR 0043 d25, d30): the
+//! audit log, the asks an agent's changes wait on, and the person's
+//! standing rules. One fresh definition, applied as a feature's schema
+//! is: `sesh-gateway schema` prints it under `core`.
+//!
+//! - `audit` has no owner policy: the gateway's role may only insert into
+//!   it and run `audit_prune`, which keeps at least 30 days.
+//! - `asks` and `standing_rules` are under the owner policy. The gateway
+//!   may never delete either; a rule's only changes are its revocation
+//!   and when it last matched (column grants).
+//! - `runs` and `run_entries` (contract §6) hold each run and its record,
+//!   under the owner policy; a posted run keeps no result text (a check
+//!   constraint), and only housekeeping deletes ended runs.
+//! - `deferred` (contract §10) holds a feature's deferred work by kind and
+//!   id, never content, under the owner policy.
+//! - `card_grants` (contract §8) holds the grants that open cards: whose,
+//!   which card, what it is about, and the hash of its secret only. The
+//!   gateway can't delete one; `card_grants_prune()` removes those
+//!   expired a day ago.
+//! - `file_refs` (contract §9) holds file references: whose, which agent's,
+//!   which feature's key, the file's name, type and size, and which of the
+//!   person's stored files it is, if it is one; never bytes.
+//! - `index_items` and `index_passages` hold the index. The vector column
+//!   names no size (`sesh up` may size it from the setting); a passage
+//!   records which model its vector came from.
+//! - `main_chats` holds each person's main chat with each agent, where
+//!   the core posts a result that has no chat of its own; one a person
+//!   and agent, replaced when Open WebUI says it is gone.
+//! - `notes` holds a feature's notes to a person (`Cx::tell`): its fixed
+//!   words, posted by the core into their chat with an agent and then
+//!   erased (a check constraint), with the card it carries by id.
+//! - `site_logins` says which sites a person has a login stored for, by
+//!   the feature whose site-login credential holds it: the host, when it
+//!   was saved and by whom. Never a login: the secret store keeps it under
+//!   a digest, so it can't say what it holds.
+//! - `confirmations` holds each question a service asked a person of an
+//!   agent's call (`core/confirm.rs`): the call, the service's message
+//!   made plain, and its opaque state only while it waits (a check
+//!   constraint).
+//! - `notify_prefs` holds each person's notification settings (quiet
+//!   hours, the daily limit for results, results on or off), today's
+//!   count and what waits for their quiet hours to end: kinds, never
+//!   content.
+
+use super::declare::{Rights, Schema, SchemaStep};
+
+/// The core's tables that hold an `owner` column but are not under the
+/// owner policy: only the audit log, which the gateway can't read.
+pub const NOT_OWNER_SCOPED: &[&str] = &["audit"];
+
+pub static SCHEMA: Schema = Schema {
+    steps: &[SchemaStep { n: 1, sql: SQL }],
+    owner_tables: &[
+        "asks",
+        "standing_rules",
+        "runs",
+        "run_entries",
+        "deferred",
+        "card_grants",
+        "file_refs",
+        "index_items",
+        "index_passages",
+        "main_chats",
+        "notes",
+        "notify_prefs",
+        "site_logins",
+        "confirmations",
+    ],
+    grants: &[
+        Rights {
+            on: "TABLE audit",
+            rights: "INSERT",
+        },
+        Rights {
+            on: "FUNCTION audit_prune(int)",
+            rights: "EXECUTE",
+        },
+        Rights {
+            on: "TABLE asks",
+            rights: "SELECT, INSERT, UPDATE",
+        },
+        Rights {
+            on: "TABLE standing_rules",
+            rights: "SELECT, INSERT, UPDATE (revoked_at, last_matched_at)",
+        },
+        Rights::all("TABLE runs"),
+        Rights::all("TABLE run_entries"),
+        Rights::all("TABLE deferred"),
+        Rights {
+            on: "TABLE card_grants",
+            // A live view's grant moves on with each use.
+            rights: "SELECT, INSERT, UPDATE (used_at, expires_at)",
+        },
+        Rights {
+            on: "FUNCTION card_grants_prune()",
+            rights: "EXECUTE",
+        },
+        Rights {
+            on: "TABLE file_refs",
+            rights: "SELECT, INSERT, DELETE",
+        },
+        Rights::all("TABLE index_items"),
+        Rights::all("TABLE index_passages"),
+        Rights {
+            on: "TABLE main_chats",
+            rights: "SELECT, INSERT, UPDATE",
+        },
+        Rights::all("TABLE notes"),
+        Rights {
+            on: "TABLE notify_prefs",
+            rights: "SELECT, INSERT, UPDATE",
+        },
+        Rights::all("TABLE site_logins"),
+        Rights::all("TABLE confirmations"),
+    ],
+};
+
+const SQL: &str = r#"
+CREATE TABLE audit (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  at           timestamptz NOT NULL DEFAULT now(),
+  actor        text NOT NULL CHECK (actor IN ('agent', 'person', 'operator', 'core')),
+  agent        text,
+  owner        text,
+  run          bigint,
+  feature      text,
+  action       text,
+  args_summary jsonb NOT NULL DEFAULT '{}'::jsonb,
+  outcome      text NOT NULL CHECK (outcome IN
+    ('allowed', 'attempted', 'failed', 'refused', 'asked', 'approved', 'denied', 'delivered')),
+  reason       text,
+  call_id      text
+);
+CREATE INDEX audit_at ON audit (at);
+CREATE INDEX audit_call_id ON audit (call_id) WHERE call_id IS NOT NULL;
+REVOKE ALL ON audit FROM PUBLIC;
+
+CREATE FUNCTION audit_prune(keep_days int) RETURNS bigint
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  n bigint;
+BEGIN
+  IF keep_days IS NULL OR keep_days < 30 THEN
+    RAISE EXCEPTION 'audit rows are kept at least 30 days';
+  END IF;
+  DELETE FROM public.audit WHERE id IN (
+    SELECT id FROM public.audit
+    WHERE at < now() - make_interval(days => keep_days)
+    ORDER BY at LIMIT 10000);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$$;
+REVOKE ALL ON FUNCTION audit_prune(int) FROM PUBLIC;
+
+CREATE TABLE asks (
+  id            text PRIMARY KEY,
+  seq           bigint GENERATED ALWAYS AS IDENTITY,
+  owner         text NOT NULL,
+  agent         text NOT NULL,
+  run           bigint NOT NULL,
+  feature       text NOT NULL,
+  action        text NOT NULL,
+  identity      text NOT NULL,
+  secret_sha256 text NOT NULL,
+  created_at    bigint NOT NULL,
+  expires_at    bigint NOT NULL,
+  state         text NOT NULL CHECK (state IN ('pending', 'running', 'done', 'denied', 'expired')),
+  reason        text,
+  decided_at    bigint,
+  args          jsonb,
+  outcome       text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed', 'unknown', 'waiting')),
+  result        jsonb,
+  hold_until    bigint,
+  delivered_at  bigint,
+  -- What the person chose with their yes (an ask's choices): never content.
+  chosen        jsonb
+);
+CREATE INDEX asks_identity ON asks (agent, identity, seq);
+REVOKE ALL ON asks FROM PUBLIC;
+
+CREATE TABLE standing_rules (
+  id              text PRIMARY KEY,
+  version         bigint GENERATED ALWAYS AS IDENTITY,
+  owner           text NOT NULL,
+  agent           text,
+  action          text NOT NULL,
+  scope           jsonb NOT NULL,
+  effect          text NOT NULL CHECK (effect IN ('allow', 'deny')),
+  expires_at      bigint,
+  created_at      bigint NOT NULL,
+  created_by      text NOT NULL CHECK (created_by IN ('person', 'operator')),
+  revoked_at      bigint,
+  last_matched_at bigint
+);
+REVOKE ALL ON standing_rules FROM PUBLIC;
+
+CREATE TABLE runs (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner       text NOT NULL,
+  agent       text NOT NULL,
+  started_by  text NOT NULL CHECK (started_by IN ('chat', 'schedule', 'goal', 'answer')),
+  source_kind text NOT NULL CHECK (source_kind IN ('chat', 'schedule', 'goal')),
+  source      text NOT NULL,
+  feature     text,
+  chat        text,
+  ask         text,
+  follows     bigint,
+  state       text NOT NULL CHECK (state IN ('queued', 'running', 'ended')),
+  end_state   text CHECK (end_state IN ('finished', 'waiting', 'limit', 'failed', 'cancelled')),
+  waiting_on  text,
+  why         text,
+  queued_at   bigint NOT NULL,
+  started_at  bigint,
+  ended_at    bigint,
+  post        boolean NOT NULL DEFAULT false,
+  result      text,
+  posted_at   bigint,
+  posted_chat text,
+  -- The person let its result notify them in quiet hours (a schedule's
+  -- own choice): never content.
+  rings       boolean NOT NULL DEFAULT false,
+  effects     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  CHECK ((state = 'ended') = (end_state IS NOT NULL)),
+  CHECK (posted_at IS NULL OR result IS NULL),
+  CHECK (started_by = 'answer' OR (ask IS NULL AND follows IS NULL)),
+  CHECK (started_by = 'answer' OR started_by = source_kind)
+);
+CREATE INDEX runs_agent_state ON runs (agent, state);
+CREATE INDEX runs_source ON runs (source_kind, source, id);
+CREATE UNIQUE INDEX runs_one_follow_up ON runs (follows) WHERE follows IS NOT NULL;
+REVOKE ALL ON runs FROM PUBLIC;
+
+CREATE TABLE run_entries (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  run      bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  at       bigint NOT NULL,
+  feature  text NOT NULL,
+  action   text NOT NULL,
+  does     text NOT NULL CHECK (does IN ('read', 'change')),
+  outcome  text NOT NULL CHECK (outcome IN
+    ('done', 'refused', 'failed', 'asked', 'repeated', 'denied', 'expired', 'unknown')),
+  confirms boolean NOT NULL DEFAULT false,
+  digest   text,
+  summary  text CHECK (summary IS NULL OR char_length(summary) <= 500),
+  ask      text
+);
+CREATE INDEX run_entries_run ON run_entries (run, id);
+CREATE INDEX run_entries_ask ON run_entries (ask) WHERE ask IS NOT NULL;
+REVOKE ALL ON run_entries FROM PUBLIC;
+
+CREATE TABLE deferred (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner    text NOT NULL,
+  feature  text NOT NULL,
+  kind     text NOT NULL,
+  item     text NOT NULL CHECK (item ~ '^[A-Za-z0-9_.:-]{1,128}$'),
+  added_at bigint NOT NULL,
+  tries    int NOT NULL DEFAULT 0,
+  next_at  bigint NOT NULL,
+  state    text NOT NULL CHECK (state IN ('waiting', 'running', 'stuck')),
+  UNIQUE (owner, feature, kind, item)
+);
+CREATE INDEX deferred_due ON deferred (feature, kind, state, next_at);
+REVOKE ALL ON deferred FROM PUBLIC;
+
+CREATE TABLE card_grants (
+  id            text PRIMARY KEY,
+  owner         text NOT NULL,
+  feature       text NOT NULL,
+  card          text NOT NULL,
+  about         text CHECK (about IS NULL OR about ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
+  agent         text,
+  secret_sha256 text NOT NULL,
+  created_at    bigint NOT NULL,
+  expires_at    bigint NOT NULL,
+  one_use       boolean NOT NULL DEFAULT false,
+  used_at       bigint
+);
+CREATE INDEX card_grants_expires ON card_grants (expires_at);
+REVOKE ALL ON card_grants FROM PUBLIC;
+
+-- The gateway may not delete a grant (L-AUD-014: forms keep no DELETE);
+-- this removes those expired a day ago, by the database's clock.
+CREATE FUNCTION card_grants_prune() RETURNS bigint
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  n bigint;
+BEGIN
+  DELETE FROM public.card_grants
+    WHERE expires_at < extract(epoch FROM now())::bigint - 86400;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$$;
+REVOKE ALL ON FUNCTION card_grants_prune() FROM PUBLIC;
+
+CREATE TABLE file_refs (
+  id         text PRIMARY KEY,
+  owner      text NOT NULL,
+  agent      text NOT NULL,
+  feature    text NOT NULL,
+  key        text NOT NULL,
+  name       text NOT NULL,
+  mime       text NOT NULL,
+  size       bigint NOT NULL CHECK (size >= 0),
+  -- The person's own stored file it is, where the core keeps them
+  -- (Open WebUI's id), if it is one: what an attachment shows.
+  stored     text CHECK (stored ~ '^[0-9a-f-]{36}$'),
+  created_at bigint NOT NULL,
+  expires_at bigint NOT NULL
+);
+CREATE INDEX file_refs_expires ON file_refs (expires_at);
+REVOKE ALL ON file_refs FROM PUBLIC;
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE index_items (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner       text NOT NULL,
+  kind        text NOT NULL,
+  ref         text NOT NULL CHECK (char_length(ref) BETWEEN 1 AND 200),
+  title       text NOT NULL DEFAULT '' CHECK (char_length(title) <= 500),
+  fields      jsonb NOT NULL DEFAULT '{}',
+  cut         boolean NOT NULL DEFAULT false,
+  expires_at  bigint,
+  updated_at  bigint NOT NULL,
+  UNIQUE (owner, kind, ref)
+);
+CREATE INDEX index_items_expires ON index_items (expires_at) WHERE expires_at IS NOT NULL;
+CREATE TABLE index_passages (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  item         bigint NOT NULL REFERENCES index_items (id) ON DELETE CASCADE,
+  owner        text NOT NULL,
+  kind         text NOT NULL,
+  seq          int NOT NULL,
+  starts       int NOT NULL,
+  ends         int NOT NULL,
+  text         text NOT NULL,
+  tsv          tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED,
+  embedding    vector,
+  embed_model  text,
+  stale        boolean NOT NULL DEFAULT false,
+  UNIQUE (item, seq)
+);
+CREATE INDEX index_passages_tsv ON index_passages USING gin (tsv);
+CREATE INDEX index_passages_owner_kind ON index_passages (owner, kind);
+REVOKE ALL ON index_items, index_passages FROM PUBLIC;
+
+CREATE TABLE main_chats (
+  owner text NOT NULL,
+  agent text NOT NULL,
+  chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 64),
+  PRIMARY KEY (owner, agent)
+);
+REVOKE ALL ON main_chats FROM PUBLIC;
+
+CREATE TABLE notes (
+  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner     text NOT NULL,
+  agent     text NOT NULL,
+  feature   text NOT NULL,
+  chat      text CHECK (chat IS NULL OR char_length(chat) BETWEEN 1 AND 64),
+  text      text CHECK (text IS NULL OR char_length(text) <= 2000),
+  card      text CHECK (card IS NULL OR card ~ '^[A-Za-z0-9_.:/-]{1,255}$'),
+  notify    boolean NOT NULL DEFAULT false,
+  made_at   bigint NOT NULL,
+  posted_at bigint,
+  CHECK (posted_at IS NULL OR text IS NULL)
+);
+CREATE INDEX notes_waiting ON notes (id) WHERE posted_at IS NULL;
+REVOKE ALL ON notes FROM PUBLIC;
+
+CREATE TABLE notify_prefs (
+  owner       text PRIMARY KEY,
+  quiet_from  text NOT NULL DEFAULT '' CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR quiet_from = ''),
+  quiet_to    text NOT NULL DEFAULT '' CHECK (quiet_to ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR quiet_to = ''),
+  daily_max   int NOT NULL DEFAULT 10 CHECK (daily_max BETWEEN 0 AND 1000),
+  results_on  boolean NOT NULL DEFAULT true,
+  day         text NOT NULL DEFAULT '',
+  sent_today  int NOT NULL DEFAULT 0,
+  held        text[] NOT NULL DEFAULT '{}',
+  CHECK ((quiet_from = '') = (quiet_to = ''))
+);
+REVOKE ALL ON notify_prefs FROM PUBLIC;
+
+CREATE TABLE site_logins (
+  owner     text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+  feature   text NOT NULL,
+  host      text NOT NULL CHECK (length(host) BETWEEN 1 AND 253),
+  saved_at  bigint NOT NULL,
+  saved_by  text NOT NULL CHECK (saved_by IN ('person', 'operator')),
+  PRIMARY KEY (owner, feature, host)
+);
+REVOKE ALL ON site_logins FROM PUBLIC;
+
+CREATE TABLE confirmations (
+  id          text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+  owner       text NOT NULL,
+  agent       text NOT NULL,
+  run         bigint NOT NULL,
+  feature     text NOT NULL,
+  action      text NOT NULL,
+  args        jsonb NOT NULL,
+  reads       boolean NOT NULL,
+  tool        text NOT NULL,
+  message     text NOT NULL CHECK (char_length(message) <= 2000),
+  always      boolean NOT NULL,
+  state       text,
+  status      text NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
+  outcome     text CHECK (outcome IS NULL OR outcome IN ('done', 'refused', 'failed')),
+  created_at  bigint NOT NULL,
+  expires_at  bigint NOT NULL,
+  answered_at bigint,
+  -- The service's opaque state is kept only while it waits: for the
+  -- person's answer, or, for a read they allowed, for the agent's next
+  -- same call, which carries it.
+  CHECK (status = 'pending' OR state IS NULL
+         OR (status = 'allowed' AND reads AND outcome IS NULL))
+);
+CREATE INDEX confirmations_waiting ON confirmations (agent, expires_at) WHERE status = 'pending';
+CREATE INDEX confirmations_allowed ON confirmations (agent) WHERE status = 'allowed' AND state IS NOT NULL;
+REVOKE ALL ON confirmations FROM PUBLIC;
+"#;

@@ -9,7 +9,8 @@ services:
   miniflux:
     environment:
       FETCHER_ALLOW_PRIVATE_NETWORKS: "1"
-  # The test-only connectors (testgate, testcred), for negative tests.
+  # The test-only features (testgate, testcred), for negative tests, and
+  # the eval's test chat route (`/admin/test/chat`, ADR 0043 d32).
   gateway:
     environment:
       SESH_GATEWAY_TEST_CONNECTORS: "1"

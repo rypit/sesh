@@ -4,7 +4,7 @@
 - **Date**: 2026-12-03
 - **Feature**: specs/033-credential-cards
 - **Supersedes / Amends**: ADR 0030 (a login was typed only on the gateway's own page in a new tab, never in a frame: that part is reversed); rests on ADR 0037 (frames in the chat)
-- **Amended by**: ADR 0041 (decision 10: `browser.logins()` returns the sites' host names, never a login; the credential, Google and logins cards are built from the one card model in `pages/card/`)
+- **Amended by**: ADR 0041 (decision 10: `browser.logins()` returns the sites' host names, never a login; the credential, Google and logins cards are built from the one card model in `pages/card/`); ADR 0042 (decision 1: the Google card and the relay's "Connect Google" line are removed); ADR 0043 (decisions 11, 19, 20: a missing login is an asking effect whose answer starts a run in that chat, and `browser.logins()` works in any run, its card riding on the posted result)
 
 ## Context
 

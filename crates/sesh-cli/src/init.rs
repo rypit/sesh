@@ -19,8 +19,6 @@ pub struct InitOptions {
     pub model: Option<String>,
     pub stub: bool,
     pub admin_email: Option<String>,
-    /// The household's home location for the gateway's `geo` connector.
-    pub home: Option<(f64, f64)>,
     /// The rest of the inference configuration (specs/029): the chat
     /// model's context limit, the embedding model with its vector size
     /// and limit, and the reranking model with its limit.
@@ -130,12 +128,6 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
     }
     if let Some(d) = opts.embed_dimensions {
         config.gateway.search.dimensions = Some(d);
-    }
-    if let Some((latitude, longitude)) = opts.home {
-        config.gateway.home = Some(sesh_core::Home {
-            latitude,
-            longitude,
-        });
     }
     config.validate()?;
     // specs/029 FR-003: a real install is set up whole, or not at all.

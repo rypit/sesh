@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-11-27
 - **Feature**: specs/003-model-evals
+- **Amended by**: ADR 0043 (decisions 14, 25, 26: the eval agent's `search` and `geo` become `web`, `wiki`, `weather` and `places`; the eval learns the features from the gateway, and each task is named for its feature)
 
 ## Context
 
