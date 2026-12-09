@@ -35,11 +35,11 @@ description: "Task list for spec 045: a person's Google Sheets"
 - [x] T009 `stub/fakes/google_sheets.rs`, `stub/fakes/mod.rs`; `cli/src/up/compose.rs` (`FAKED_SERVICES`); `cli/src/host/fake.rs` (`FAKE_FEATURES`) (FR-010).
 - [x] T010 `cli/src/eval/suite.rs`, `stub/main.rs`, `cli/tests/stack/eval.rs`: `inject-google_sheets`, the suite's version and counts (FR-008).
 - [ ] T011 `cli/tests/stack/household.rs`: the step in `household_work_stack` (FR-011).
-- [ ] T012 `gw/core/agents/mod.rs`: the tool list's bound, measured (FR-012); `make screenshots`.
+- [x] T012 `gw/core/agents/mod.rs`: the tool list's bound, measured (FR-012); `make screenshots`.
 
 ## Phase 6: Documents
 
-- [ ] T013 `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `specs/037-features-and-core/contracts/feature.md`, `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx`, `docs/architecture.svg` (FR-013).
+- [x] T013 `AGENTS.md`, `.claude/skills/create-feature/SKILL.md`, `specs/037-features-and-core/contracts/feature.md`, `docs/architecture/solutions-architecture.md`, `docs/architecture/diagram.jsx`, `docs/architecture.svg` (FR-013).
 - [ ] T014 `make check`; `household_work_stack`, `eval_stack` and `eval_failing_stack` locally; the stack groups in CI.
 
 ## Dependencies

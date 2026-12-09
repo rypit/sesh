@@ -141,7 +141,8 @@ calls the service's hosted MCP server with `cx.mcp(component, tool,
 arguments)`, never holds a token, and passes `Refusal::NeedGrant` and
 `Refusal::Confirm` up for the core's connect card and confirmation
 card (`google_calendar`; `google_docs`, which declares two servers
-under its one grant; `google_mail`, whose send takes a standing rule
+under its one grant; `google_sheets`, whose changes each build one
+typed request and never pass on an agent's; `google_mail`, whose send takes a standing rule
 for exactly its recipients and whose ask lists the files attached). Where an
 ADR names a service whose server can't do the job, the feature makes
 one REST request with `cx.rest(component, Rest { method, path, query,
