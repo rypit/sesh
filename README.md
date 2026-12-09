@@ -26,7 +26,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux, a sandboxed browser and their owner's Google account (calendar, mail, contacts, and Drive with its documents, spreadsheets and presentations) only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it: memory, library, web (SearXNG), wiki (Kiwix), weather (Open-Meteo), places (Nominatim), news (Miniflux), docs (Paperless-ngx), files, a sandboxed browser, schedule, goal, and their owner's Google Calendar, Gmail, contacts, Drive and Docs, Sheets and Slides; beside it are Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts

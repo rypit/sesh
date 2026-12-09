@@ -87,9 +87,13 @@ sesh is organized by trust. People reach untrusted agents through
 channels, and agents reach every resource only through the trusted
 control plane.
 
-![sesh architecture: six zones by trust](../architecture.svg)
+![sesh architecture: the zones by trust, with the gateway's core and features drawn inside the control plane](../architecture.svg)
 
-Requests flow top to bottom. The dashed accent paths are the control
+Requests flow top to bottom. The gateway is drawn with its core and
+its features inside it, and each feature's box names the resource it
+reaches: the Resources zone of the catalog below has no band of its own
+in the picture, because a resource is only ever reached through its
+feature. The dashed accent paths are the control
 plane's own channels: approvals and one-time links go from the gateway
 to people through ntfy, and a schedule's results go from the gateway into
 the person's own chat in Open WebUI (ADR 0029), never through an agent.
