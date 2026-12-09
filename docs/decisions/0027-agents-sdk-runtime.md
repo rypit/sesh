@@ -4,7 +4,7 @@
 - **Date**: 2026-11-30
 - **Feature**: specs/019-agents-sdk-runtime
 - **Supersedes / Amends**: supersedes ADR 0012; amends ADR 0002 (languages) and ADR 0015 (where recall runs)
-- **Amended by**: ADR 0031 (the call before a turn fetches the owner's profile too)
+- **Amended by**: ADR 0031 (the call before a turn fetches the owner's profile too); ADR 0043 (decision 6: the runtime no longer fetches memory before a turn; the gateway adds what the before-a-turn hooks return)
 
 ## Context
 

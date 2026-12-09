@@ -4,6 +4,7 @@
 - **Date**: 2026-12-01
 - **Feature**: specs/024-identity-and-memory
 - **Supersedes / Amends**: ADR 0015 (recall also returns a profile; an agent may mark a fact for it); ADR 0022 (an agent's name is split into an id and a display name); ADR 0027 (the runtime's call before a turn fetches the profile too)
+- **Amended by**: ADR 0043 (decisions 3, 6, 11: the profile reaches a turn through memory's before-a-turn hook, the memory note is an informing effect rather than relay code that counts changes, and the memories page is the memory card in a larger shell)
 
 ## Context
 

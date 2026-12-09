@@ -1,0 +1,812 @@
+//! The core's data (specs/037 contract §5; ADR 0043 d17, d24): the only
+//! code that connects to Postgres for the new core, the seam to it.
+//!
+//! - One small pool: a semaphore holds the limit, idle clients wait in a
+//!   list, and a connection's guard gives its client back when dropped,
+//!   unless the connection has closed.
+//! - Every transaction is begun for someone ([`Scope`]): one owner, whose
+//!   name is set transaction-locally as `sesh.owner`, or all owners,
+//!   which only the core may ask for. Nothing set in one transaction
+//!   reaches the next use of the pooled connection.
+//! - The owner is enforced by Postgres: each owner-scoped table has
+//!   forced row-level security and the one policy [`owner_policy_sql`]
+//!   writes. A statement that forgets `WHERE owner =` still sees one
+//!   owner's rows; a transaction begun for nobody sees none.
+//! - A feature receives [`Rows`]: statements within that transaction,
+//!   rows read by column name. It never gets the client or the
+//!   transaction.
+//! - [`Error`] never carries the database's message or detail (a
+//!   constraint's detail can hold a person's content): only the SQLSTATE
+//!   code and a fixed word for its class.
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_postgres::{Client, NoTls, Transaction};
+
+pub use tokio_postgres::Row;
+pub use tokio_postgres::types::ToSql;
+
+/// The parameters of a statement.
+pub type Params<'p> = [&'p (dyn ToSql + Sync)];
+
+// ---------------------------------------------------------------------------
+// Errors
+
+/// What went wrong, without the database's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The database couldn't be reached, or the connection closed.
+    Connect,
+    /// The database refused a statement: see [`Error::code`].
+    Statement,
+    /// A column was missing or of another type than asked for.
+    Column,
+    /// A name that isn't a plain identifier, or an owner that is empty.
+    Name,
+}
+
+/// A database error that is safe to log: its kind and SQLSTATE only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Error {
+    kind: ErrorKind,
+    code: Option<String>,
+}
+
+impl Error {
+    fn of(kind: ErrorKind) -> Error {
+        Error { kind, code: None }
+    }
+
+    fn from_pg(e: tokio_postgres::Error) -> Error {
+        match e.code() {
+            Some(code) => Error {
+                kind: ErrorKind::Statement,
+                code: Some(code.code().to_string()),
+            },
+            None if e.is_closed() => Error::of(ErrorKind::Connect),
+            // A connection or protocol failure: its message names hosts
+            // or bytes, never rows, but is kept out all the same.
+            None => Error::of(ErrorKind::Connect),
+        }
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    /// The SQLSTATE code, when the database refused a statement.
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    /// A unique constraint was violated (23505).
+    pub fn is_unique_violation(&self) -> bool {
+        self.code() == Some("23505")
+    }
+
+    /// Row-level security or a grant refused it (42501).
+    pub fn is_refused(&self) -> bool {
+        self.code() == Some("42501")
+    }
+
+    /// The fixed word for a SQLSTATE's class.
+    fn class(code: &str) -> &'static str {
+        match code.get(..2).unwrap_or("") {
+            "08" => "connection",
+            "0A" => "feature not supported",
+            "21" => "cardinality",
+            "22" => "data",
+            "23" => "integrity constraint",
+            "25" => "transaction state",
+            "28" => "authorization",
+            "40" => "transaction rollback",
+            "42" => "syntax or access rule",
+            "53" => "insufficient resources",
+            "54" => "program limit",
+            "55" => "object state",
+            "57" => "operator intervention",
+            "58" => "system",
+            "P0" => "procedure",
+            "XX" => "internal",
+            _ => "other",
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.kind, &self.code) {
+            (_, Some(code)) => write!(f, "database error {code} ({})", Error::class(code)),
+            (ErrorKind::Connect, None) => f.write_str("database connection failed"),
+            (ErrorKind::Statement, None) => f.write_str("database error"),
+            (ErrorKind::Column, None) => f.write_str("database column missing or mistyped"),
+            (ErrorKind::Name, None) => f.write_str("not a plain database name"),
+        }
+    }
+}
+
+// Debug is Display: a derived Debug is just as safe today, but this
+// stays safe if a field is added.
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for Error {}
+
+// ---------------------------------------------------------------------------
+// The pool
+
+struct Inner {
+    url: String,
+    permits: Arc<Semaphore>,
+    idle: Mutex<Vec<Client>>,
+}
+
+/// At most `max` connections to one database, reused.
+#[derive(Clone)]
+pub struct Pool {
+    inner: Arc<Inner>,
+}
+
+impl Pool {
+    /// A pool for `url`; it connects only when a connection is asked for.
+    pub fn new(url: impl Into<String>, max: usize) -> Pool {
+        Pool {
+            inner: Arc::new(Inner {
+                url: url.into(),
+                permits: Arc::new(Semaphore::new(max.max(1))),
+                idle: Mutex::new(Vec::new()),
+            }),
+        }
+    }
+
+    /// A connection: an idle one, or a new one; waits while `max` are out.
+    pub async fn conn(&self) -> Result<Conn, Error> {
+        let permit = self
+            .inner
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::of(ErrorKind::Connect))?;
+        let reused = {
+            let mut idle = self.inner.idle.lock().unwrap_or_else(|p| p.into_inner());
+            idle.retain(|c| !c.is_closed());
+            idle.pop()
+        };
+        let client = match reused {
+            Some(c) => c,
+            None => connect(&self.inner.url).await?,
+        };
+        Ok(Conn {
+            client: Some(client),
+            pool: self.inner.clone(),
+            _permit: permit,
+        })
+    }
+}
+
+async fn connect(url: &str) -> Result<Client, Error> {
+    let (client, connection) = tokio_postgres::connect(url, NoTls)
+        .await
+        .map_err(Error::from_pg)?;
+    // The connection's error is dropped: it is seen as a closed client.
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    Ok(client)
+}
+
+/// A client outside any pool, for the test harness's admin work.
+#[cfg(test)]
+pub(in crate::core) async fn connect_admin(url: &str) -> Result<Client, Error> {
+    connect(url).await
+}
+
+/// One pooled connection. Dropped, its client goes back to the pool
+/// (unless the connection closed) and its place is freed.
+pub struct Conn {
+    client: Option<Client>,
+    pool: Arc<Inner>,
+    // Dropped after `drop` has put the client back.
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        if let Some(c) = self.client.take()
+            && !c.is_closed()
+        {
+            self.pool
+                .idle
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(c);
+        }
+    }
+}
+
+impl Conn {
+    fn client(&mut self) -> &mut Client {
+        self.client
+            .as_mut()
+            .expect("a connection holds its client until dropped")
+    }
+
+    /// Begins a transaction for `scope`. Dropped without `commit`, it
+    /// rolls back; either way its settings end with it.
+    pub async fn begin(&mut self, scope: Scope) -> Result<Tx<'_>, Error> {
+        let tx = self.client().transaction().await.map_err(Error::from_pg)?;
+        let owner = match scope.0 {
+            For::Owner(owner) => {
+                tx.execute("SELECT set_config('sesh.owner', $1, true)", &[&owner])
+                    .await
+                    .map_err(Error::from_pg)?;
+                Some(owner)
+            }
+            For::AllOwners => {
+                tx.execute("SELECT set_config('sesh.all_owners', 'on', true)", &[])
+                    .await
+                    .map_err(Error::from_pg)?;
+                None
+            }
+        };
+        Ok(Tx {
+            tx,
+            owner,
+            changed: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    /// One statement outside any owner's transaction, on a table the core
+    /// owns that has no owner policy: the audit log. Only the core.
+    pub(in crate::core) async fn execute_core(
+        &mut self,
+        sql: &str,
+        params: &Params<'_>,
+    ) -> Result<u64, Error> {
+        self.client()
+            .execute(sql, params)
+            .await
+            .map_err(Error::from_pg)
+    }
+
+    /// As [`Conn::execute_core`], returning one row.
+    pub(in crate::core) async fn query_one_core(
+        &mut self,
+        sql: &str,
+        params: &Params<'_>,
+    ) -> Result<Row, Error> {
+        self.client()
+            .query_one(sql, params)
+            .await
+            .map_err(Error::from_pg)
+    }
+
+    /// The tables among `declared`, and every table in the current schema
+    /// with an `owner` column but those in `exempt`, that lack forced
+    /// row-level security with the `sesh_owner` policy (or don't exist),
+    /// sorted.
+    #[cfg_attr(not(test), allow(dead_code))] // the conformance test's
+    pub(in crate::core) async fn tables_without_owner_policy(
+        &mut self,
+        declared: &[&str],
+        exempt: &[&str],
+    ) -> Result<Vec<String>, Error> {
+        let declared: Vec<String> = declared.iter().map(|s| s.to_string()).collect();
+        let exempt: Vec<String> = exempt.iter().map(|s| s.to_string()).collect();
+        let rows = self
+            .client()
+            .query(
+                "WITH wanted AS (
+                   SELECT unnest($1::text[]) AS name
+                   UNION
+                   SELECT c.relname::text FROM pg_class c
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                   JOIN pg_attribute a ON a.attrelid = c.oid
+                   WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')
+                     AND a.attname = 'owner' AND NOT a.attisdropped
+                     AND NOT c.relname::text = ANY($2::text[])
+                 )
+                 SELECT w.name FROM wanted w
+                 LEFT JOIN (pg_class c JOIN pg_namespace n
+                   ON n.oid = c.relnamespace AND n.nspname = current_schema())
+                   ON c.relname = w.name AND c.relkind IN ('r', 'p')
+                 WHERE c.oid IS NULL OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+                   OR NOT EXISTS (SELECT 1 FROM pg_policy p
+                                  WHERE p.polrelid = c.oid AND p.polname = 'sesh_owner')
+                 ORDER BY 1",
+                &[&declared, &exempt],
+            )
+            .await
+            .map_err(Error::from_pg)?;
+        rows.iter().map(|r| col(r, "name")).collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Who a transaction is for
+
+enum For {
+    Owner(String),
+    AllOwners,
+}
+
+/// Who a transaction is for: one owner, or (the core only) all owners.
+pub struct Scope(For);
+
+impl Scope {
+    /// One owner's rows. An empty name is refused: it would name nobody.
+    pub fn owner(owner: &str) -> Result<Scope, Error> {
+        if owner.is_empty() {
+            return Err(Error::of(ErrorKind::Name));
+        }
+        Ok(Scope(For::Owner(owner.to_string())))
+    }
+
+    /// Every owner's rows: a sweep, the scheduler finding what is due.
+    /// Only the core may ask for it (d24); no feature handler holds one.
+    #[cfg_attr(not(test), allow(dead_code))] // the kernel's, from phase 2
+    pub(in crate::core) fn all_owners() -> Scope {
+        Scope(For::AllOwners)
+    }
+}
+
+/// An open transaction, for one owner or all. The core holds it; a
+/// feature is given its [`Rows`].
+pub struct Tx<'c> {
+    tx: Transaction<'c>,
+    owner: Option<String>,
+    /// A statement that writes has run in it (contract §4: no model or
+    /// outside call while a handler holds rows it has changed).
+    changed: std::sync::atomic::AtomicBool,
+}
+
+impl<'c> Tx<'c> {
+    /// What a feature's handler is given.
+    pub fn rows(&self) -> Rows<'_> {
+        Rows {
+            tx: &self.tx,
+            owner: self.owner.as_deref(),
+            changed: &self.changed,
+        }
+    }
+
+    pub async fn commit(self) -> Result<(), Error> {
+        self.tx.commit().await.map_err(Error::from_pg)
+    }
+
+    pub async fn rollback(self) -> Result<(), Error> {
+        self.tx.rollback().await.map_err(Error::from_pg)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a feature holds
+
+/// Statements within one transaction bound to its owner. There is no way
+/// to reach the client or the transaction from here.
+#[derive(Clone, Copy)]
+pub struct Rows<'a> {
+    tx: &'a Transaction<'a>,
+    owner: Option<&'a str>,
+    changed: &'a std::sync::atomic::AtomicBool,
+}
+
+/// Whether `sql` may write: anything but a plain `SELECT`.
+fn writes(sql: &str) -> bool {
+    let first: String = sql
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    !first.eq_ignore_ascii_case("select")
+}
+
+impl Rows<'_> {
+    /// The owner the transaction is bound to; `None` for all owners.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner
+    }
+
+    /// Whether a statement that may write has run in this transaction.
+    pub fn changed(&self) -> bool {
+        self.changed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn mark(&self, sql: &str) {
+        if writes(sql) {
+            self.changed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    pub async fn query(&self, sql: &str, params: &Params<'_>) -> Result<Vec<Row>, Error> {
+        self.mark(sql);
+        self.tx.query(sql, params).await.map_err(Error::from_pg)
+    }
+
+    pub async fn query_opt(&self, sql: &str, params: &Params<'_>) -> Result<Option<Row>, Error> {
+        self.mark(sql);
+        self.tx.query_opt(sql, params).await.map_err(Error::from_pg)
+    }
+
+    pub async fn query_one(&self, sql: &str, params: &Params<'_>) -> Result<Row, Error> {
+        self.mark(sql);
+        self.tx.query_one(sql, params).await.map_err(Error::from_pg)
+    }
+
+    /// The number of rows changed.
+    pub async fn execute(&self, sql: &str, params: &Params<'_>) -> Result<u64, Error> {
+        self.mark(sql);
+        self.tx.execute(sql, params).await.map_err(Error::from_pg)
+    }
+
+    /// Every row, each read into a `T` by column name.
+    pub async fn all<T: FromRow>(&self, sql: &str, params: &Params<'_>) -> Result<Vec<T>, Error> {
+        self.query(sql, params)
+            .await?
+            .iter()
+            .map(T::from_row)
+            .collect()
+    }
+
+    /// At most one row, read into a `T` by column name.
+    pub async fn opt<T: FromRow>(
+        &self,
+        sql: &str,
+        params: &Params<'_>,
+    ) -> Result<Option<T>, Error> {
+        self.query_opt(sql, params)
+            .await?
+            .as_ref()
+            .map(T::from_row)
+            .transpose()
+    }
+}
+
+/// A feature's own struct, read from a row by column name (use [`col`]).
+pub trait FromRow: Sized {
+    fn from_row(row: &Row) -> Result<Self, Error>;
+}
+
+/// The column `name` of `row`, as a `T`.
+pub fn col<'r, T: tokio_postgres::types::FromSql<'r>>(
+    row: &'r Row,
+    name: &str,
+) -> Result<T, Error> {
+    row.try_get(name).map_err(|_| Error::of(ErrorKind::Column))
+}
+
+// ---------------------------------------------------------------------------
+// The policy
+
+/// The policy's condition. `NULLIF` matters: once a session has set
+/// `sesh.owner`, even transaction-locally, Postgres reads it back as ''
+/// (not NULL) after the transaction ends, so without it a later
+/// transaction with no owner would see rows whose owner is ''. With it,
+/// no owner set means NULL, and NULL admits nothing.
+const OWNER_CONDITION: &str = "owner = NULLIF(current_setting('sesh.owner', true), '') \
+     OR current_setting('sesh.all_owners', true) = 'on'";
+
+/// A plain identifier: lowercase letters, digits and underscores, not
+/// starting with a digit, at most 63 bytes.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The statements that put one owner-scoped table under the owner: forced
+/// row-level security and the one policy, `sesh_owner`, for every command.
+pub fn owner_policy_sql(table: &str) -> Result<String, Error> {
+    if !plain_name(table) {
+        return Err(Error::of(ErrorKind::Name));
+    }
+    Ok(format!(
+        "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;\n\
+         ALTER TABLE {table} FORCE ROW LEVEL SECURITY;\n\
+         DROP POLICY IF EXISTS sesh_owner ON {table};\n\
+         CREATE POLICY sesh_owner ON {table} FOR ALL\n  \
+         USING ({OWNER_CONDITION})\n  \
+         WITH CHECK ({OWNER_CONDITION});\n"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::testing;
+    use std::time::Duration;
+
+    const NOTES: &str = "CREATE TABLE notes (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        owner text NOT NULL,
+        text text NOT NULL UNIQUE
+    );
+    CREATE TABLE loose (owner text NOT NULL, text text NOT NULL);";
+
+    #[derive(Debug, PartialEq)]
+    struct Note {
+        owner: String,
+        text: String,
+    }
+
+    impl FromRow for Note {
+        fn from_row(row: &Row) -> Result<Self, Error> {
+            Ok(Note {
+                owner: col(row, "owner")?,
+                text: col(row, "text")?,
+            })
+        }
+    }
+
+    async fn seeded() -> Pool {
+        let pool = testing::database(NOTES, &["notes"]).await;
+        let mut c = pool.conn().await.unwrap();
+        for (owner, text) in [("ana", "ana's"), ("ben", "ben's"), ("ben", "ben's too")] {
+            let tx = c.begin(Scope::owner(owner).unwrap()).await.unwrap();
+            tx.rows()
+                .execute(
+                    "INSERT INTO notes (owner, text) VALUES ($1, $2)",
+                    &[&owner, &text],
+                )
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        pool
+    }
+
+    async fn count(rows: &Rows<'_>) -> i64 {
+        rows.query_one("SELECT count(*) AS n FROM notes", &[])
+            .await
+            .unwrap()
+            .get("n")
+    }
+
+    #[test]
+    fn the_policy_is_only_written_for_a_plain_name() {
+        assert!(owner_policy_sql("memories_2").is_ok());
+        for bad in [
+            "",
+            "Notes",
+            "notes; DROP TABLE x",
+            "2notes",
+            "no-tes",
+            "a\"b",
+        ] {
+            assert_eq!(owner_policy_sql(bad).unwrap_err().kind(), ErrorKind::Name);
+        }
+        let sql = owner_policy_sql("notes").unwrap();
+        assert!(sql.contains("FORCE ROW LEVEL SECURITY"));
+        assert!(sql.contains("USING (") && sql.contains("WITH CHECK ("));
+    }
+
+    #[tokio::test]
+    async fn a_statement_without_an_owner_clause_sees_only_its_owner() {
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::owner("ben").unwrap()).await.unwrap();
+        let rows = tx.rows();
+        assert_eq!(rows.owner(), Some("ben"));
+        let notes: Vec<Note> = rows
+            .all("SELECT owner, text FROM notes ORDER BY text", &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+            ["ben's", "ben's too"]
+        );
+        assert!(notes.iter().all(|n| n.owner == "ben"));
+        // An update and a delete with no owner clause touch ben's rows only.
+        assert_eq!(
+            rows.execute("UPDATE notes SET text = text || '!'", &[])
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(rows.execute("DELETE FROM notes", &[]).await.unwrap(), 2);
+        tx.commit().await.unwrap();
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let ana: Option<Note> = tx.rows().opt("SELECT * FROM notes", &[]).await.unwrap();
+        assert_eq!(ana.unwrap().text, "ana's");
+    }
+
+    #[tokio::test]
+    async fn an_insert_naming_another_owner_is_refused() {
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let e = tx
+            .rows()
+            .execute(
+                "INSERT INTO notes (owner, text) VALUES ('ben', 'planted')",
+                &[],
+            )
+            .await
+            .unwrap_err();
+        assert!(e.is_refused(), "{e}");
+        drop(tx);
+        // Nor can an update move a row to another owner.
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let e = tx
+            .rows()
+            .execute("UPDATE notes SET owner = 'ben'", &[])
+            .await
+            .unwrap_err();
+        assert!(e.is_refused(), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_transaction_with_no_owner_sees_nothing() {
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        // First a transaction for an owner, so the setting exists in the
+        // session and reads back as '' afterwards; a row with owner ''
+        // must still not be seen.
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        tx.commit().await.unwrap();
+        let client = c.client();
+        let tx = client.transaction().await.unwrap();
+        // No row can be added with no owner set, not even an empty one.
+        assert!(
+            tx.execute("INSERT INTO notes (owner, text) VALUES ('', 'x')", &[])
+                .await
+                .is_err()
+        );
+        drop(tx);
+        let tx = client.transaction().await.unwrap();
+        let n: i64 = tx
+            .query_one("SELECT count(*) FROM notes", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(n, 0);
+        assert!(Scope::owner("").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_all_owners_transaction_sees_every_owner() {
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::all_owners()).await.unwrap();
+        assert_eq!(tx.rows().owner(), None);
+        assert_eq!(count(&tx.rows()).await, 3);
+    }
+
+    #[tokio::test]
+    async fn the_owner_does_not_reach_the_next_transaction() {
+        let pool = seeded().await;
+        let small = pool.clone();
+        // Committed, rolled back and dropped: none leaves its owner or
+        // the all-owners mark on the connection.
+        {
+            let mut c = small.conn().await.unwrap();
+            let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+            assert_eq!(count(&tx.rows()).await, 1);
+            tx.commit().await.unwrap();
+            let tx = c.begin(Scope::all_owners()).await.unwrap();
+            tx.rollback().await.unwrap();
+            let tx = c.begin(Scope::owner("ben").unwrap()).await.unwrap();
+            drop(tx);
+        }
+        let mut c = pool.conn().await.unwrap();
+        let client = c.client();
+        let tx = client.transaction().await.unwrap();
+        let row = tx
+            .query_one(
+                "SELECT current_setting('sesh.owner', true) AS o,
+                        current_setting('sesh.all_owners', true) AS a,
+                        (SELECT count(*) FROM notes) AS n",
+                &[],
+            )
+            .await
+            .unwrap();
+        let o: Option<String> = row.get("o");
+        let a: Option<String> = row.get("a");
+        let n: i64 = row.get("n");
+        assert!(o.unwrap_or_default().is_empty());
+        assert_ne!(a.as_deref(), Some("on"));
+        assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn a_table_without_the_policy_is_found() {
+        let pool = testing::database(NOTES, &["notes"]).await;
+        let mut c = pool.conn().await.unwrap();
+        assert_eq!(
+            c.tables_without_owner_policy(&["notes"], &[])
+                .await
+                .unwrap(),
+            ["loose"]
+        );
+        assert_eq!(
+            c.tables_without_owner_policy(&["notes", "missing"], &[])
+                .await
+                .unwrap(),
+            ["loose", "missing"]
+        );
+        // A table the core exempts (the audit log) is not asked for.
+        assert!(
+            c.tables_without_owner_policy(&["notes"], &["loose"])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_error_carries_none_of_the_rows_content() {
+        let pool = seeded().await;
+        let mut c = pool.conn().await.unwrap();
+        let tx = c.begin(Scope::owner("ana").unwrap()).await.unwrap();
+        let secret_ish = "ana's";
+        let e = tx
+            .rows()
+            .execute(
+                "INSERT INTO notes (owner, text) VALUES ('ana', $1)",
+                &[&secret_ish],
+            )
+            .await
+            .unwrap_err();
+        assert!(e.is_unique_violation());
+        drop(tx);
+        for shown in [e.to_string(), format!("{e:?}")] {
+            assert_eq!(shown, "database error 23505 (integrity constraint)");
+            assert!(!shown.contains("ana") && !shown.contains("notes"));
+        }
+        // A column read under the wrong name or type says nothing either.
+        let row = c
+            .begin(Scope::owner("ana").unwrap())
+            .await
+            .unwrap()
+            .rows()
+            .query_one("SELECT text FROM notes", &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            col::<i64>(&row, "text").unwrap_err().kind(),
+            ErrorKind::Column
+        );
+    }
+
+    #[tokio::test]
+    async fn the_pool_hands_out_at_most_max_and_reuses_them() {
+        let pool = testing::database_max(NOTES, &["notes"], 2).await;
+        async fn backend(c: &mut Conn) -> i32 {
+            c.client()
+                .query_one("SELECT pg_backend_pid()", &[])
+                .await
+                .unwrap()
+                .get(0)
+        }
+        let mut a = pool.conn().await.unwrap();
+        let mut b = pool.conn().await.unwrap();
+        // A third waits while two are out.
+        let mut first = vec![backend(&mut a).await, backend(&mut b).await];
+        first.sort();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), pool.conn())
+                .await
+                .is_err(),
+            "a third connection was handed out"
+        );
+        drop(a);
+        let mut c = tokio::time::timeout(Duration::from_secs(5), pool.conn())
+            .await
+            .expect("a freed place is handed out")
+            .unwrap();
+        drop(b);
+        let mut d = pool.conn().await.unwrap();
+        let mut again = vec![backend(&mut c).await, backend(&mut d).await];
+        again.sort();
+        assert_eq!(first, again, "the same two connections are reused");
+    }
+}

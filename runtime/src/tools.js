@@ -1,7 +1,7 @@
 // The gateway's tools with a timeout that allows for an approval's wait
 // (specs/021 research R6). The SDK's own tools call MCP with the client's
-// default 60 s; the gateway's `execute` reply can take the script's
-// deadline plus the wait for the person.
+// default 60 s; a gateway tool's reply can take the wait for the person,
+// and a script's (for an agent granted them) its deadline as well.
 
 /** The gateway's script deadline (`deadline_secs`, default 30 s). */
 export const SCRIPT_DEADLINE_MS = 30_000;

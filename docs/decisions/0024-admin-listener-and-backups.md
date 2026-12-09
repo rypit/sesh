@@ -10,6 +10,7 @@
 Issue #17 found three operational gaps:
 - **The admin API shares the phone's port.** `/admin/*` answers on the approvals listener (`:7002`), which Tailscale serves to the tailnet, so a static token was all that stood between the tailnet and the operator's API.
 - **Nothing backs up the household's data.**
+- **Amended by**: ADR 0043 (decisions 25, 30: the gateway's schema is one fresh definition from the features' declarations, which `sesh up` takes from the gateway image, with no numbered upgrade steps)
 - **Nothing tells an upgrade whether the gateway matches the stored data.**
 
 ## Decision

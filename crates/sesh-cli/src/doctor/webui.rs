@@ -17,6 +17,7 @@ pub(super) fn webui_check(
     config: &Config,
     secrets: &Secrets,
     http: &dyn Http,
+    admin: &crate::webui::AdminSession,
     models: &[String],
 ) -> Check {
     let base = crate::webui::base_url(config.ports.webui);
@@ -30,7 +31,7 @@ pub(super) fn webui_check(
             "run `sesh init`",
         );
     };
-    let token = match crate::webui::sign_in(http, &base, email, pw) {
+    let token = match admin.token(http, &base, email, pw) {
         Ok(t) => t,
         Err(e) => {
             return Check::fail(ID, e.to_string(), "check that Open WebUI is up (`sesh up`)");

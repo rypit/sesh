@@ -1,0 +1,603 @@
+//! The browser's actions: one handler each, behind every surface. Each
+//! that drives the agent's browser waits for its session first (the
+//! person may be in control), reaches the browser through the feature's
+//! seam (`cdp.rs`) and puts the live view on the run
+//! (`cx.session().opened()`). What a page says is outside content: it
+//! reaches the agent as data, never as the gateway's words.
+
+use super::cdp::{HUB, Page, read_fresh};
+use super::downloads::{self, Captured};
+use super::sites::{HOME_NETWORK, check_url, on_site};
+use super::{LOGIN, LOGINS, settings, store, totp};
+use crate::core::cards::model::words::Host;
+use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
+use crate::core::declare::Words;
+use crate::core::input::NoArgs;
+use crate::core::refs::NewFile;
+use futures_util::future::BoxFuture;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+
+type Run<'a> = BoxFuture<'a, Result<Outcome, Refusal>>;
+
+// ---------------------------------------------------------------------------
+// The words a refusal says
+
+const BROWSER_DOWN: Words = Words::new("The browser can't be reached right now; nothing was done.");
+const NOT_LOADED: Words = Words::new("The page didn't load.");
+const UNREADABLE: Words = Words::new("The page couldn't be read.");
+const GONE: Words = Words::new("That element isn't on the page any more; take a new snapshot.");
+const NOT_TEXT: Words = Words::new("That element isn't a text field.");
+const NOT_FILE: Words = Words::new("That element isn't a file field.");
+const SUBMITS: Words = Words::new(
+    "That element submits a form: use browser.submit, which asks your owner first. Nothing was clicked.",
+);
+const NOT_SUBMIT: Words = Words::new("That element doesn't submit a form: use browser.click.");
+const CHANGED: Words = Words::new(
+    "The page changed since it was named: that element isn't the one given (its site, label or kind differs). Nothing was done.",
+);
+const LINE_BREAK: Words =
+    Words::new("No line breaks: type the text, then click the form's button to submit.");
+const NOT_ON_SITE: Words = Words::new("The browser isn't on that site; nothing was filled.");
+const NO_PASSWORD_FIELD: Words =
+    Words::new("There's no password field on this page; open the site's login page first.");
+const NOT_A_SITE: Words = Words::new("Give the site as a plain domain name, like example.org.");
+const REF_GONE: Words = Words::new("That file reference isn't yours or has expired.");
+const NOT_THAT_FILE: Words =
+    Words::new("filename isn't the name of the file that reference names.");
+const TOO_LARGE: Words = Words::new("That file is too large to upload (limit 25 MB).");
+const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
+
+/// A page script's error, in the feature's words.
+fn script(e: String) -> Refusal {
+    Refusal::Invalid(match e.as_str() {
+        "gone" => GONE,
+        "not text" => NOT_TEXT,
+        "not file" => NOT_FILE,
+        _ => UNREADABLE,
+    })
+}
+
+fn site_of(s: &str) -> Result<Host, Refusal> {
+    Host::new(s).ok_or(Refusal::Invalid(NOT_A_SITE))
+}
+
+// ---------------------------------------------------------------------------
+// Arguments
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Address {
+    /// An http or https address.
+    #[schemars(length(min = 1, max = 2000))]
+    pub url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Element {
+    /// The element's number in the last snapshot.
+    #[schemars(range(min = 1, max = 1000))]
+    pub n: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Typing {
+    /// The text field's number in the last snapshot.
+    #[schemars(range(min = 1, max = 1000))]
+    pub n: u32,
+    /// The text, on one line.
+    #[schemars(length(max = 2000))]
+    pub text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Submit {
+    /// The button's number in the last snapshot.
+    #[schemars(range(min = 1, max = 1000))]
+    pub n: u32,
+    /// The site the page is on, as a host name: `example.org`.
+    #[schemars(length(min = 1, max = 200))]
+    pub site: String,
+    /// The button's label, as the snapshot gives it.
+    #[schemars(length(max = 100))]
+    pub label: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Login {
+    /// The site to log in to, as a host name: `example.org`.
+    #[schemars(length(min = 1, max = 200))]
+    pub site: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Upload {
+    /// The file field's number in the last snapshot.
+    #[schemars(range(min = 1, max = 1000))]
+    pub n: u32,
+    /// A file reference you hold (a download, a document's).
+    #[schemars(length(min = 1, max = 64))]
+    pub r#ref: String,
+    /// The file's name, as the reference names it.
+    #[schemars(length(min = 1, max = 255))]
+    pub filename: String,
+    /// The site the page is on, as a host name.
+    #[schemars(length(min = 1, max = 200))]
+    pub site: String,
+    /// The file field's label, as the snapshot gives it.
+    #[schemars(length(max = 100))]
+    pub label: String,
+}
+
+/// A site the person has a login stored for, as the card's row names it.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ById {
+    #[schemars(length(min = 1, max = 200))]
+    pub id: String,
+}
+
+// ---------------------------------------------------------------------------
+// The agent's browser
+
+/// The agent's browser, once its session is the agent's.
+async fn page(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
+    let s = cx.session();
+    s.wait().await?;
+    let at = s.at()?;
+    HUB.page(&at)
+        .await
+        .map_err(|_| Refusal::Outside(BROWSER_DOWN))
+}
+
+fn timeout(cx: &Cx<'_>) -> Duration {
+    Duration::from_secs(cx.settings.get("read_secs").max(1.0) as u64)
+}
+
+/// A snapshot, with the downloads the page handed over since the last
+/// call kept as file references, and the live view on the run.
+async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, Refusal> {
+    let (fresh, refused) = p.take_downloads();
+    let mut kept = vec![];
+    for d in fresh {
+        kept.push(keep(cx, d).await?);
+    }
+    if !kept.is_empty() {
+        snap["downloads"] = json!(kept);
+    }
+    if !refused.is_empty() {
+        snap["refused_downloads"] = json!(refused);
+    }
+    Ok(Outcome::with(snap, vec![cx.session().opened()?]))
+}
+
+/// One download, kept for the calling agent as a file reference.
+async fn keep(cx: &mut Cx<'_>, d: Captured) -> Result<Value, Refusal> {
+    let key = sesh_core::util::random_hex(16).map_err(|_| Refusal::Invalid(UNREADABLE))?;
+    let agent = cx
+        .agent
+        .as_ref()
+        .map(|a| a.id.0.clone())
+        .unwrap_or_default();
+    let r = cx
+        .files
+        .issue(NewFile {
+            key: &key,
+            name: &d.name,
+            mime: &d.mime,
+            size: d.bytes.len() as i64,
+            stored: None,
+        })
+        .await?;
+    store::keep(
+        &cx.rows, &key, &agent, &r.0, &d.name, &d.mime, &d.bytes, cx.now,
+    )
+    .await?;
+    Ok(json!({"ref": r.0, "filename": d.name, "type": d.mime, "size": d.bytes.len()}))
+}
+
+async fn snapshot_of(p: &Page) -> Result<Value, Refusal> {
+    p.run("snapshot", json!({})).await.map_err(script)
+}
+
+// ---------------------------------------------------------------------------
+// Reads
+
+/// `browser.read`: a page's main text, in a fresh browser with none of
+/// the agent's logins, through the egress port.
+pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
+    Box::pin(async move {
+        let url = check_url(&a.url).map_err(Refusal::Invalid)?;
+        let s = cx.session();
+        let at = s.at()?;
+        let proxy = s.egress()?;
+        let p = HUB
+            .page(&at)
+            .await
+            .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+        let _ = s.refused();
+        let max = cx.settings.get("read_max_bytes") as usize;
+        let r = read_fresh(&p.cdp, &proxy, url.as_str(), max, timeout(cx)).await;
+        let refused = s.refused();
+        match r {
+            Ok(_) if own_host_refused(&url, &refused) => Err(Refusal::Invalid(HOME_NETWORK)),
+            Ok(v) => Ok(Outcome::result(v)),
+            Err(_) if !refused.is_empty() => Err(Refusal::Invalid(HOME_NETWORK)),
+            Err(_) => Err(Refusal::Outside(NOT_LOADED)),
+        }
+    })
+}
+
+/// Whether the egress port refused the page's own host. Over https the
+/// browser shows a refused tunnel as an error page; over plain http it
+/// draws the port's own 403 answer at the page's address, as if the page
+/// had loaded, so the refusal is told by the host alone.
+fn own_host_refused(url: &url::Url, refused: &[String]) -> bool {
+    url.host_str()
+        .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
+        .is_some_and(|h| refused.iter().any(|r| r.eq_ignore_ascii_case(h)))
+}
+
+/// `browser.snapshot`: the page now.
+pub fn snapshot<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+    Box::pin(async move {
+        let p = page(cx).await?;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+/// `browser.downloads`: the downloads the agent still holds.
+pub fn downloads<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+    Box::pin(async move {
+        let agent = cx
+            .agent
+            .as_ref()
+            .map(|a| a.id.0.clone())
+            .unwrap_or_default();
+        let mut out = vec![];
+        for h in store::held(&cx.rows, &agent).await? {
+            // Only a reference the agent can still use.
+            if cx.files.resolve(&h.r#ref).await.is_ok() {
+                out.push(
+                    json!({"ref": h.r#ref, "filename": h.name, "type": h.mime, "size": h.size}),
+                );
+            }
+        }
+        Ok(Outcome::result(json!(out)))
+    })
+}
+
+/// `browser.logins`: the sites the person has a login stored for, by
+/// host name only, and the card where they replace or forget each.
+pub fn logins<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
+    Box::pin(async move {
+        let sites: Vec<Value> = cx
+            .secrets
+            .logins(LOGIN)
+            .await?
+            .into_iter()
+            .map(|l| json!(l.host.as_str()))
+            .collect();
+        Ok(Outcome::with(
+            crate::core::shown::summary(vec![("sites", sites)], &[]),
+            vec![Effect::Show(CardRef::of(LOGINS))],
+        ))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Changes
+
+/// `browser.open`: an address in the agent's browser.
+pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
+    Box::pin(async move {
+        let url = check_url(&a.url).map_err(Refusal::Invalid)?;
+        let p = page(cx).await?;
+        let s = cx.session();
+        let _ = s.refused();
+        let r = p.navigate(url.as_str(), timeout(cx)).await;
+        let refused = s.refused();
+        let snap = snapshot_of(&p).await;
+        let main_refused = own_host_refused(&url, &refused)
+            || snap
+                .as_ref()
+                .map(|v| v["url"].as_str().unwrap_or("").starts_with("chrome-error:"))
+                .unwrap_or(true);
+        if !refused.is_empty() && (r.is_err() || main_refused) {
+            return Err(Refusal::Invalid(HOME_NETWORK));
+        }
+        r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
+        let mut snap = snap?;
+        if !refused.is_empty() {
+            snap["blocked"] = json!(format!(
+                "{} request(s) to the home network were blocked",
+                refused.len()
+            ));
+        }
+        finish(cx, &p, snap).await
+    })
+}
+
+/// The element `n` as the page has it now.
+async fn target(p: &Page, n: u32) -> Result<Value, Refusal> {
+    p.run("target", json!({"n": n})).await.map_err(script)
+}
+
+/// `browser.click`: an element that doesn't submit a form.
+pub fn click<'a>(cx: &'a mut Cx<'_>, a: Element) -> Run<'a> {
+    Box::pin(async move {
+        let p = page(cx).await?;
+        let t = target(&p, a.n).await?;
+        if t["submits"] == true {
+            return Err(Refusal::Invalid(SUBMITS));
+        }
+        click_on(&p, &t).await?;
+        p.settle(timeout(cx)).await;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+async fn click_on(p: &Page, t: &Value) -> Result<(), Refusal> {
+    p.click_at(
+        t["x"].as_f64().unwrap_or(0.0),
+        t["y"].as_f64().unwrap_or(0.0),
+    )
+    .await
+    .map_err(|_| Refusal::Outside(BROWSER_DOWN))
+}
+
+/// Whether element `n` is still the one named: on `site`, labelled
+/// `label`, and of `kind` (L-APR-008). The element's number alone is
+/// never enough.
+fn same(t: &Value, site: &str, label: &str, kind: impl Fn(&Value) -> bool) -> bool {
+    t["site"].as_str() == Some(site)
+        && t["label"].as_str().map(str::trim) == Some(label.trim())
+        && kind(t)
+}
+
+/// Before anyone is asked, and again before it runs: the button is on
+/// the live page, on that site, with that label, and submits a form.
+pub fn check_submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        site_of(&a.site)?;
+        let p = page(cx).await?;
+        let t = target(&p, a.n).await?;
+        if t["submits"] != true && same(&t, &a.site, &a.label, |_| true) {
+            return Err(Refusal::Invalid(NOT_SUBMIT));
+        }
+        if !same(&t, &a.site, &a.label, |t| t["submits"] == true) {
+            return Err(Refusal::Conflict(CHANGED));
+        }
+        Ok(())
+    })
+}
+
+/// `browser.submit`: a click that submits a form, after the person said
+/// yes, on the page they were shown.
+pub fn submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> Run<'a> {
+    Box::pin(async move {
+        let p = page(cx).await?;
+        let t = target(&p, a.n).await?;
+        if !same(&t, &a.site, &a.label, |t| t["submits"] == true) {
+            return Err(Refusal::Conflict(CHANGED));
+        }
+        click_on(&p, &t).await?;
+        p.settle(timeout(cx)).await;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+/// `browser.type`: text into a text field, replacing what's there. The
+/// reply is the page's snapshot, which never shows a field's value.
+pub fn type_<'a>(cx: &'a mut Cx<'_>, a: Typing) -> Run<'a> {
+    Box::pin(async move {
+        if a.text.contains(['\r', '\n']) {
+            return Err(Refusal::Invalid(LINE_BREAK));
+        }
+        let p = page(cx).await?;
+        p.run("focus", json!({"n": a.n})).await.map_err(script)?;
+        p.insert_text(&a.text)
+            .await
+            .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+/// Whether a login to `site` asks: only when a login is stored (one that
+/// isn't is asked for on the credential card, and nobody is asked to
+/// approve a login that can't happen) and the person hasn't approved a
+/// first login there.
+pub fn first_login<'a>(cx: &'a mut Cx<'_>, a: Login) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        let host = site_of(&a.site)?;
+        if cx.secrets.login(LOGIN, &host).await?.is_none() {
+            return Ok(false);
+        }
+        Ok(!store::approved(&cx.rows, host.as_str()).await?)
+    })
+}
+
+/// `browser.login`: fills the person's stored login, on its own site
+/// only, and says only whether it worked. With none stored, or one the
+/// site didn't take, the person is asked for one on the credential card.
+pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
+    Box::pin(async move {
+        let host = site_of(&a.site)?;
+        let p = page(cx).await?;
+        let f = p.run("login_fields", json!({})).await.map_err(script)?;
+        let http = settings(cx).http_login;
+        if !on_site(f["url"].as_str().unwrap_or(""), &host, http) {
+            return Err(Refusal::Invalid(NOT_ON_SITE));
+        }
+        if f["pass"].as_u64().unwrap_or(0) == 0 {
+            return Err(Refusal::Invalid(NO_PASSWORD_FIELD));
+        }
+        let opened = cx.session().opened()?;
+        let Some(stored) = cx.secrets.login(LOGIN, &host).await? else {
+            return Ok(Outcome::with(
+                json!({"ok": false}),
+                vec![opened, Effect::NeedCredential(host)],
+            ));
+        };
+        let fill = |n: u64, text: String| {
+            let p = p.clone();
+            async move {
+                if n == 0 || text.is_empty() {
+                    return Ok::<(), Refusal>(());
+                }
+                p.run("focus", json!({"n": n})).await.map_err(script)?;
+                p.insert_text(&text)
+                    .await
+                    .map_err(|_| Refusal::Outside(BROWSER_DOWN))
+            }
+        };
+        fill(
+            f["user"].as_u64().unwrap_or(0),
+            stored.username.expose().to_string(),
+        )
+        .await?;
+        fill(
+            f["pass"].as_u64().unwrap_or(0),
+            stored.password.expose().to_string(),
+        )
+        .await?;
+        if let Some(seed) = stored.totp.as_ref().filter(|t| !t.expose().is_empty()) {
+            let key = totp::base32(seed.expose()).ok_or(Refusal::Invalid(UNREADABLE_LOGIN))?;
+            let code = totp::code(&key, cx.now.max(0) as u64, 6);
+            fill(f["otp"].as_u64().unwrap_or(0), code).await?;
+        }
+        if let Some(n) = f["submit"].as_u64().filter(|n| *n > 0) {
+            let t = p.run("target", json!({"n": n})).await.map_err(script)?;
+            click_on(&p, &t).await?;
+        }
+        p.settle(timeout(cx)).await;
+        let after = p.run("login_fields", json!({})).await.map_err(script)?;
+        let ok = after["pass"].as_u64().unwrap_or(0) == 0;
+        store::approve(&cx.rows, host.as_str(), cx.now).await?;
+        let mut effects = vec![opened];
+        // The site didn't take it: the person may replace it.
+        if !ok {
+            effects.push(Effect::NeedCredential(host));
+        }
+        Ok(Outcome::with(json!({"ok": ok}), effects))
+    })
+}
+
+/// Before anyone is asked, and again before it runs: the reference is the
+/// agent's and names that file, within the limit, and the field is a file
+/// field on that site with that label.
+pub fn check_upload<'a>(cx: &'a mut Cx<'_>, a: Upload) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move { upload_target(cx, &a).await.map(|_| ()) })
+}
+
+async fn upload_target(cx: &Cx<'_>, a: &Upload) -> Result<Arc<Page>, Refusal> {
+    site_of(&a.site)?;
+    let f = cx
+        .files
+        .resolve(&a.r#ref)
+        .await
+        .map_err(|_| Refusal::Invalid(REF_GONE))?;
+    if f.name != a.filename {
+        return Err(Refusal::Invalid(NOT_THAT_FILE));
+    }
+    if f.size as u64 > downloads::MAX_BYTES {
+        return Err(Refusal::Invalid(TOO_LARGE));
+    }
+    let p = page(cx).await?;
+    let t = target(&p, a.n).await?;
+    if !same(&t, &a.site, &a.label, |t| t["kind"] == "file field") {
+        return Err(
+            if t["kind"] != "file field" && t["site"].as_str() == Some(&a.site) {
+                Refusal::Invalid(NOT_FILE)
+            } else {
+                Refusal::Conflict(CHANGED)
+            },
+        );
+    }
+    Ok(p)
+}
+
+/// `browser.upload`: a file the agent holds by reference into a file
+/// field, after the person said yes. Its bytes go only to the page.
+pub fn upload<'a>(cx: &'a mut Cx<'_>, a: Upload) -> Run<'a> {
+    Box::pin(async move {
+        use base64::Engine;
+        let p = upload_target(cx, &a).await?;
+        let info = cx.files.resolve(&a.r#ref).await?;
+        let bytes = cx.files.bytes(&a.r#ref).await?;
+        if bytes.len() as u64 > downloads::MAX_BYTES {
+            return Err(Refusal::Invalid(TOO_LARGE));
+        }
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        p.run(
+            "set_file",
+            json!({"n": a.n, "name": info.name, "type": info.mime, "b64": b64}),
+        )
+        .await
+        .map_err(script)?;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The person's and the operator's
+
+/// A site the person has a login stored for, or `NotFound`: nothing
+/// outside the person's own list is ever named.
+async fn listed(cx: &Cx<'_>, id: &str) -> Result<Host, Refusal> {
+    let host = Host::new(id).ok_or(Refusal::NotFound)?;
+    let mine = cx.secrets.logins(LOGIN).await?;
+    if !mine.iter().any(|l| l.host == host) {
+        return Err(Refusal::NotFound);
+    }
+    Ok(host)
+}
+
+/// `browser.forget`: the person's login for a site goes, from the secret
+/// store and from the list; a later login there asks again.
+pub fn forget<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    Box::pin(async move {
+        let host = listed(cx, &a.id).await?;
+        cx.secrets.forget(LOGIN, Some(&host)).await?;
+        store::unapprove(&cx.rows, host.as_str()).await?;
+        Ok(Outcome::result(json!({"forgotten": true})).saying(Words::new("Forgotten.")))
+    })
+}
+
+/// `browser.replace`: the credential card for one of the person's own
+/// sites, in the card's place, where they type a new login.
+pub fn replace<'a>(cx: &'a mut Cx<'_>, a: ById) -> Run<'a> {
+    Box::pin(async move {
+        let host = listed(cx, &a.id).await?;
+        Ok(Outcome::with(
+            json!({"requested": true}),
+            vec![Effect::NeedCredential(host)],
+        ))
+    })
+}
+
+/// `browser.add_login`: the operator asks the person for a site's login;
+/// the command prints the credential card's address to hand them.
+pub fn add_login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
+    Box::pin(async move {
+        let host = site_of(&a.site)?;
+        let _ = cx;
+        Ok(Outcome::with(
+            json!({"requested": true}),
+            vec![Effect::NeedCredential(host)],
+        ))
+    })
+}

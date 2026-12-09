@@ -237,8 +237,8 @@ pub fn admin_token(http: &dyn Http, secrets: &Secrets) -> Result<String> {
 
 /// Gives sesh its own admin login while the setup's token still works:
 /// universal auth on the admin identity, saved step by step like setup.
-/// Returns true if it made one. Runs on every `sesh up`, so an install
-/// from before it gets one too.
+/// Returns true if it made one. Runs on every `sesh up`, and does nothing
+/// once there is one.
 pub fn ensure_admin_login(
     http: &dyn Http,
     secrets: &mut Secrets,
@@ -250,44 +250,17 @@ pub fn ensure_admin_login(
     {
         return Ok(false);
     }
-    let (Some(token), Some(org)) = (
-        secrets
-            .get(secrets::INFISICAL_ADMIN_TOKEN)
-            .map(str::to_string),
-        secrets.get(secrets::INFISICAL_ORG_ID).map(str::to_string),
-    ) else {
+    let Some(token) = secrets
+        .get(secrets::INFISICAL_ADMIN_TOKEN)
+        .map(str::to_string)
+    else {
         return Ok(false);
     };
     let url = base_url();
     let auth = Some(token.as_str());
     let identity = match secrets.get(secrets::INFISICAL_ADMIN_IDENTITY_ID) {
         Some(i) => i.to_string(),
-        None => {
-            // An install from before specs/014: the organisation's admin
-            // identity that isn't the gateway's.
-            let b = ok(
-                http.get(
-                    &format!("{url}/api/v2/organizations/{org}/identity-memberships"),
-                    auth,
-                )?,
-                "list the organisation's identities",
-            )?;
-            let id = b["identityMemberships"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|m| {
-                    m["role"] == "admin"
-                        && m.pointer("/identity/name").and_then(Value::as_str)
-                            != Some("sesh-gateway")
-                })
-                .and_then(|m| m.pointer("/identity/id").and_then(Value::as_str))
-                .map(str::to_string)
-                .context("the secret store has no admin identity")?;
-            secrets.set(secrets::INFISICAL_ADMIN_IDENTITY_ID, &id);
-            save(secrets)?;
-            id
-        }
+        None => bail!("INFISICAL_ADMIN_IDENTITY_ID is missing from secrets.env"),
     };
     if secrets.get(secrets::INFISICAL_ADMIN_CLIENT_ID).is_none() {
         let ua = format!("{url}/api/v1/auth/universal-auth/identities/{identity}");
@@ -317,35 +290,12 @@ pub fn ensure_admin_login(
     Ok(true)
 }
 
-/// The gateway's identity id: saved since specs/014, or found by name in
-/// the organisation (an install from before then).
-pub fn gateway_identity(http: &dyn Http, secrets: &Secrets) -> Result<String> {
-    if let Some(id) = secrets.get(secrets::INFISICAL_GATEWAY_IDENTITY_ID) {
-        return Ok(id.to_string());
-    }
-    let admin = admin_token(http, secrets)?;
-    let admin = admin.as_str();
-    let org = secrets
-        .get(secrets::INFISICAL_ORG_ID)
-        .context("INFISICAL_ORG_ID is missing from secrets.env")?;
-    let b = ok(
-        http.get(
-            &format!(
-                "{}/api/v2/organizations/{org}/identity-memberships",
-                base_url()
-            ),
-            Some(admin),
-        )?,
-        "list the organisation's identities",
-    )?;
-    b["identityMemberships"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| m.pointer("/identity/name").and_then(Value::as_str) == Some("sesh-gateway"))
-        .and_then(|m| m.pointer("/identity/id").and_then(Value::as_str))
+/// The gateway's identity id, saved by the setup.
+pub fn gateway_identity(secrets: &Secrets) -> Result<String> {
+    secrets
+        .get(secrets::INFISICAL_GATEWAY_IDENTITY_ID)
         .map(str::to_string)
-        .context("the secret store has no sesh-gateway identity")
+        .context("INFISICAL_GATEWAY_IDENTITY_ID is missing from secrets.env")
 }
 
 /// Whether a universal-auth login with this client secret succeeds.
@@ -416,12 +366,6 @@ pub mod tests {
                     json!({"clientSecret": "asec", "clientSecretData": {"id": "as1"}})
                 }
                 "/api/v1/auth/universal-auth/login" => json!({"accessToken": "fresh-admin"}),
-                "/api/v2/organizations/org1/identity-memberships" => {
-                    json!({"identityMemberships": [
-                        {"role": "member", "identity": {"id": "ident1", "name": "sesh-gateway"}},
-                        {"role": "admin", "identity": {"id": "admin1", "name": "Instance Admin"}}
-                    ]})
-                }
                 "/api/v1/projects/proj1/memberships/identities/ident1" => {
                     json!({"identityMembership": {}})
                 }
@@ -572,8 +516,7 @@ pub mod tests {
     #[test]
     fn sesh_gets_its_own_admin_login_and_uses_it_for_tokens() {
         // specs/014: admin access that a new INFISICAL_AUTH_SECRET leaves
-        // working. A new install saves the admin identity from the
-        // bootstrap; an older one finds it among the org's identities.
+        // working. The setup saves the admin identity from the bootstrap.
         let mut s = Secrets::default();
         s.fill_missing().unwrap();
         let http = fake();
@@ -587,18 +530,16 @@ pub mod tests {
             !ensure_admin_login(&http, &mut s, &mut |_| Ok(())).unwrap(),
             "made once"
         );
-        let mut old = Secrets::default();
+        // Without the admin identity the setup saved, it says which key.
+        let mut partial = Secrets::default();
         for (k, v) in [
             (secrets::INFISICAL_ADMIN_TOKEN, "admin-tok"),
             (secrets::INFISICAL_ORG_ID, "org1"),
         ] {
-            old.set(k, v);
+            partial.set(k, v);
         }
-        assert!(ensure_admin_login(&http, &mut old, &mut |_| Ok(())).unwrap());
-        assert_eq!(
-            old.get(secrets::INFISICAL_ADMIN_IDENTITY_ID),
-            Some("admin1")
-        );
+        let e = ensure_admin_login(&http, &mut partial, &mut |_| Ok(())).unwrap_err();
+        assert!(e.to_string().contains("INFISICAL_ADMIN_IDENTITY_ID"), "{e}");
         // Without the setup's token there's nothing to make it with.
         let mut none = Secrets::default();
         assert!(!ensure_admin_login(&http, &mut none, &mut |_| Ok(())).unwrap());

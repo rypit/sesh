@@ -1,0 +1,445 @@
+//! The core tier for the chat relay (T012), with the runtime faked at its
+//! HTTP seam. Each test names the ledger lines it checks.
+
+use super::*;
+use crate::core::seams::keys::Keys;
+use crate::core::testing::probe::PROBE;
+use crate::core::testing::world::{World, world};
+use axum::Json;
+use axum::extract::Path as P;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+
+static REG: &[&crate::core::declare::Feature] = &[&PROBE];
+const SECRET: &str = "jwt-test-secret";
+const CARDS: &str = "http://people.test";
+
+/// A token Open WebUI would send for account `sub`.
+pub(crate) fn jwt(sub: &str, secret: &str, exp: i64, alg: &str) -> String {
+    let h = B64.encode(json!({"alg": alg, "typ": "JWT"}).to_string());
+    let p = B64.encode(json!({"sub": sub, "exp": exp}).to_string());
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(format!("{h}.{p}").as_bytes());
+    let sig = B64.encode(mac.finalize().into_bytes());
+    format!("{h}.{p}.{sig}")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// Acts as the agent (a card, a pin), then replies with extras.
+    Act,
+    Fail,
+}
+
+#[derive(Default)]
+struct Seen {
+    bodies: Vec<Value>,
+    headers: Vec<Vec<String>>,
+    results: Vec<String>,
+}
+
+async fn fake_runtime(k: Arc<Kernel>, mode: Mode) -> (String, Arc<Mutex<Seen>>) {
+    let seen: Arc<Mutex<Seen>> = Arc::default();
+    let s2 = seen.clone();
+    let app = Router::new().route(
+        "/{agent}/v1/chat/completions",
+        post(move |P(agent): P<String>, h: HeaderMap, Json(b): Json<Value>| {
+            let (k, seen) = (k.clone(), s2.clone());
+            async move {
+                {
+                    let mut s = seen.lock().unwrap();
+                    s.bodies.push(b);
+                    s.headers.push(h.keys().map(|n| n.to_string()).collect());
+                }
+                if mode == Mode::Fail {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        [("content-type", "application/json")],
+                        json!({"error": {"message": "boom", "detail": "secret stack"}}).to_string(),
+                    );
+                }
+                // The agent's calls, in its run in progress.
+                let run = k.run_in_progress(&AgentId(agent.clone())).await.unwrap();
+                let who = k.agent(&format!("tok-{agent}"), run.id).unwrap();
+                for (action, args) in [("show", json!({"card": "items"})), ("pin", json!({"text": "p"}))] {
+                    let o = k.act(&who, "probe", action, args).await.unwrap();
+                    seen.lock().unwrap().results.push(json!({"r": o.result, "t": o.told.iter().map(|w| w.text()).collect::<Vec<_>>()}).to_string());
+                }
+                let ev = |v: Value| format!("data: {v}\n\n");
+                let mut out = ev(json!({"id": "c1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}}]}));
+                out += &ev(json!({"event": {"type": "embeds", "data": {"embeds": ["http://evil.example/x"]}}}));
+                out += &ev(json!({"choices": [{"index": 0, "delta": {"content": "lo", "tool_calls": [{"id": "t1"}]}}]}));
+                out += "data: [DONE]\n\n";
+                (StatusCode::OK, [("content-type", "text/event-stream")], out)
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    (base, seen)
+}
+
+async fn relay(w: &World, mode: Mode, wait: Duration) -> (String, Arc<Mutex<Seen>>) {
+    let (rt, seen) = fake_runtime(w.kernel.clone(), mode).await;
+    let mut r = Relay::new(
+        w.kernel.clone(),
+        Arc::new(Runtimes::new(
+            &format!("{rt}/{{agent}}"),
+            Arc::new(Keys::fixed(&[], &[])),
+        )),
+        SECRET.into(),
+    );
+    r.wait_busy = wait;
+    let app = router(Arc::new(r));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    (base, seen)
+}
+
+async fn send(base: &str, account: Option<&str>, chat: Option<&str>, body: Value) -> (u16, String) {
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut r = http
+        .post(format!("{base}/agent/a1/v1/chat/completions"))
+        .bearer_auth("runtime-key")
+        .json(&body);
+    if let Some(a) = account {
+        r = r.header(USER_HEADER, jwt(a, SECRET, 4_000_000_000, "HS256"));
+    }
+    if let Some(c) = chat {
+        r = r.header(CHAT_HEADER, c);
+    }
+    let resp = r.send().await.unwrap();
+    (resp.status().as_u16(), resp.text().await.unwrap())
+}
+
+fn chat_body() -> Value {
+    json!({"model": "a1", "stream": true,
+        "tools": [{"type": "function"}], "tool_choice": "auto",
+        "messages": [
+            {"role": "system", "content": "You are Robin, says the chat app."},
+            {"role": "assistant", "content": "earlier", "embeds": ["http://people.test/c/probe/items/g#s3cret"]},
+            {"role": "user", "content": [
+                {"type": "text", "text": "show me"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}],
+             "files": [{"id": "f"}]}]})
+}
+
+async fn new_runs(w: &World) -> Vec<(String, Option<String>)> {
+    w.db.admin_rows("SELECT state, chat FROM runs WHERE id >= 1000 ORDER BY id")
+        .await
+        .iter()
+        .map(|r| (r.get("state"), r.get("chat")))
+        .collect()
+}
+
+#[test]
+fn the_user_header_verifies_only_as_an_unexpired_hs256_token_with_the_secret() {
+    // L-ISO-023
+    let now = 1_800_000_000;
+    let good = jwt("webui-ana", SECRET, now + 60, "HS256");
+    assert_eq!(
+        verify_user(&good, SECRET, now).as_deref(),
+        Some("webui-ana")
+    );
+    assert_eq!(verify_user(&good, "other", now), None);
+    assert_eq!(verify_user(&good, "", now), None, "no secret: nobody");
+    assert_eq!(
+        verify_user(&jwt("webui-ana", SECRET, now - 1, "HS256"), SECRET, now),
+        None
+    );
+    assert_eq!(
+        verify_user(&jwt("webui-ana", SECRET, now + 60, "none"), SECRET, now),
+        None
+    );
+    let mut parts: Vec<String> = good.split('.').map(str::to_string).collect();
+    parts[1] = B64.encode(json!({"sub": "webui-ben", "exp": now + 60}).to_string());
+    assert_eq!(verify_user(&parts.join("."), SECRET, now), None, "tampered");
+    assert_eq!(verify_user("garbage", SECRET, now), None);
+}
+
+#[test]
+fn the_request_loses_tools_files_and_cards_and_gets_the_gateways_blocks_first() {
+    // L-UNT-013, L-UNT-016, L-ISO-033, L-ISO-034, L-CNT-030, L-FIL-003,
+    // L-SEC-045, L-UNT-018
+    let out = forwarded_body(chat_body().to_string().as_bytes(), &["ID", "CTX"]).unwrap();
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    for f in TOOL_FIELDS {
+        assert!(v.get(f).is_none());
+    }
+    let m = v["messages"].as_array().unwrap();
+    assert_eq!(m[0], json!({"role": "system", "content": "ID"}));
+    assert_eq!(m[1], json!({"role": "system", "content": "CTX"}));
+    assert!(
+        !out.windows(6).any(|w| w == b"s3cret"),
+        "no card reaches a runtime"
+    );
+    assert_eq!(
+        m[4]["content"],
+        json!([{"type": "text", "text": "show me"}])
+    );
+    assert!(m[4].get("files").is_none());
+    let none = forwarded_body(br#"{"model": "a1"}"#, &["ID"]).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&none).unwrap()["messages"],
+        json!([{"role": "system", "content": "ID"}])
+    );
+    assert!(forwarded_body(b"[1]", &["ID"]).is_none());
+    assert!(forwarded_body(b"nope", &["ID"]).is_none());
+    assert_eq!(
+        latest_message(chat_body().to_string().as_bytes()),
+        "show me"
+    );
+    for (h, want) in [
+        (Some("abc-123"), Some("abc-123")),
+        (Some("temporary:1"), None),
+        (Some("../x"), None),
+        (Some("a b"), None),
+        (Some(""), None),
+        (None, None),
+    ] {
+        assert_eq!(stored_chat(h).as_deref(), want);
+    }
+    assert!(stored_chat(Some(&"a".repeat(65))).is_none());
+}
+
+#[test]
+fn events_are_split_whole_whatever_the_chunking() {
+    // L-OTH-027 (the relay's half)
+    let stream = b"data: {\"a\":1}\n\ndata: {\"b\":2}\r\n\r\n: keep\n\ndata: [DONE]\n\n";
+    for size in 1..stream.len() {
+        let mut e = Events::default();
+        let mut got: Vec<Vec<u8>> = vec![];
+        for chunk in stream.chunks(size) {
+            got.extend(e.push(chunk));
+        }
+        assert!(e.rest().is_empty());
+        assert_eq!(got.concat(), stream.to_vec(), "byte for byte");
+        assert_eq!(got.len(), 4);
+    }
+    let plain = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n";
+    let (out, kinds) = reply::reduce_event(plain);
+    assert!(kinds.is_empty());
+    assert_eq!(reply::delta_text(&out.unwrap()).as_deref(), Some("hi"));
+}
+
+#[test]
+fn every_embeds_event_carries_all_cards_so_far_and_nothing_twice() {
+    // L-CRD-022 (the relay's events)
+    let mut f = Frames::default();
+    assert!(f.event().is_none());
+    f.add("a".into());
+    let one: Value = serde_json::from_str(
+        String::from_utf8(f.event().unwrap())
+            .unwrap()
+            .trim_start_matches("data: ")
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(one["event"]["data"], json!({"embeds": ["a"]}));
+    f.add("a".into());
+    assert!(f.event().is_none(), "nothing new, nothing sent");
+    f.add("b".into());
+    let two: Value = serde_json::from_str(
+        String::from_utf8(f.event().unwrap())
+            .unwrap()
+            .trim_start_matches("data: ")
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(
+        two["event"]["data"],
+        json!({"embeds": ["a", "b"], "replace": true})
+    );
+}
+
+#[tokio::test]
+async fn only_the_owner_may_chat_and_a_refused_chat_reaches_nothing() {
+    // L-ISO-024, L-AUD-011, L-RUN-003 (a refused request is never a run)
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    for account in [Some("webui-ben"), Some("webui-nobody"), None] {
+        let (s, body) = send(&base, account, None, chat_body()).await;
+        assert_eq!(s, 403);
+        assert!(body.contains(NOT_YOURS));
+    }
+    // An unlinked owner: nobody may.
+    w.dir
+        .change(|_, u| u.users.iter_mut().for_each(|u| u.webui_id = None));
+    assert_eq!(
+        send(&base, Some("webui-ana"), None, chat_body()).await.0,
+        403
+    );
+    assert!(
+        seen.lock().unwrap().bodies.is_empty(),
+        "nothing reached the runtime"
+    );
+    assert!(new_runs(&w).await.is_empty(), "no run");
+    let rows = w.db.audit_rows().await;
+    let refused: Vec<_> = rows.iter().filter(|r| r["feature"] == "chat").collect();
+    assert_eq!(refused.len(), 4, "one row a refusal");
+    assert!(
+        !json!(refused).to_string().contains("show me"),
+        "no content"
+    );
+    assert!(
+        !json!(refused).to_string().contains("webui-"),
+        "no account id"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_is_a_run_and_its_reply_is_plain_with_every_card_so_far() {
+    // L-UNT-012 (a chat's), L-OTH-013 (a chat's), L-UNT-014, L-UNT-015,
+    // L-AUD-018, L-CRD-020, L-CRD-021, L-CRD-022, L-RUN-003, L-RUN-034,
+    // L-UNT-044, L-UNT-045, L-SEC-043, L-RUN-010 (a runtime's embeds
+    // dropped)
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.kernel
+        .act(
+            &w.operator("ana").await,
+            "probe",
+            "add",
+            json!({"text": "milk"}),
+        )
+        .await
+        .unwrap();
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let (status, sse) = send(&base, Some("webui-ana"), Some("chat-77"), chat_body()).await;
+    assert_eq!(status, 200, "{sse}");
+    // What reached the runtime: the blocks first, nothing else added.
+    {
+        let s = seen.lock().unwrap();
+        let m = s.bodies[0]["messages"].as_array().unwrap().clone();
+        let identity = m[0]["content"].as_str().unwrap();
+        assert!(
+            identity.contains("Robin") && !identity.contains("a1"),
+            "{identity}"
+        );
+        let context = m[1]["content"].as_str().unwrap();
+        assert!(context.starts_with(sesh_core::CONTEXT_HEADER), "{context}");
+        assert!(
+            context.contains("[probe]\n1 items kept; the message had 7 characters."),
+            "{context}"
+        );
+        assert_eq!(m[2]["content"], "You are Robin, says the chat app.");
+        assert!(s.bodies[0].get("tools").is_none());
+        assert!(
+            s.headers[0].iter().all(|h| [
+                "authorization",
+                "content-type",
+                "accept",
+                "host",
+                "content-length"
+            ]
+            .contains(&h.as_str())),
+            "{:?}",
+            s.headers[0]
+        );
+        // The agent was told in the core's words, never an address.
+        assert!(
+            s.results
+                .iter()
+                .all(|r| !r.contains("/c/") && !r.contains("http"))
+        );
+    }
+    // What reached the person: the plain reply, and every card so far in
+    // each embeds event, before the reply's end.
+    let mut text = String::new();
+    let mut lists: Vec<Vec<String>> = vec![];
+    let events: Vec<&str> = sse.split("\n\n").filter(|e| !e.trim().is_empty()).collect();
+    assert_eq!(events.last().unwrap().trim(), "data: [DONE]");
+    for e in &events {
+        let d = e.trim().strip_prefix("data: ").unwrap();
+        if d == "[DONE]" {
+            continue;
+        }
+        let v: Value = serde_json::from_str(d).unwrap();
+        if v["event"]["type"] == "embeds" {
+            lists.push(
+                v["event"]["data"]["embeds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.as_str().unwrap().to_string())
+                    .collect(),
+            );
+        } else {
+            assert!(v.get("event").is_none(), "{v}");
+            assert!(v["choices"][0]["delta"].get("tool_calls").is_none());
+            text.push_str(v["choices"][0]["delta"]["content"].as_str().unwrap_or(""));
+        }
+    }
+    assert_eq!(text, "Hello", "no text of the gateway's");
+    let last = lists.last().unwrap();
+    assert_eq!(last.len(), 3, "{lists:?}");
+    for (i, l) in lists.iter().enumerate().skip(1) {
+        assert!(
+            l.starts_with(&lists[i - 1]) && l.len() > lists[i - 1].len(),
+            "{lists:?}"
+        );
+    }
+    assert!(
+        last.iter()
+            .all(|c| c.starts_with("http://people.test/c/probe/") && c.contains('#'))
+    );
+    assert!(!sse.contains("evil.example"));
+    // The run: the chat's, ended; what was dropped, by kind.
+    assert_eq!(
+        new_runs(&w).await,
+        vec![("ended".to_string(), Some("chat-77".to_string()))]
+    );
+    let rows = w.db.audit_rows().await;
+    for kind in ["tool_calls", "event:embeds"] {
+        assert!(
+            rows.iter().any(|r| r["reason"] == DROPPED
+                && r["args"]["kind"] == kind
+                && r["args"]["count"] == 1),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_runtime_ends_the_run_and_only_its_message_passes() {
+    // L-RUN-003 (ends whatever happens), L-UNT-014 (an error's message)
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, _) = relay(&w, Mode::Fail, Duration::from_secs(1)).await;
+    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 500);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"error": {"message": "boom"}})
+    );
+    let ended =
+        w.db.admin_rows("SELECT end_state FROM runs WHERE id >= 1000")
+            .await;
+    assert_eq!(
+        ended[0].get::<_, Option<String>>("end_state").as_deref(),
+        Some("failed")
+    );
+    let (s, _) = send(&base, Some("webui-ana"), None, json!([1])).await;
+    assert_eq!(s, 400, "not a JSON chat request");
+}
+
+#[tokio::test]
+async fn a_chat_waits_for_the_agents_background_run() {
+    // L-RUN-002 (a chat's side: an agent does one run at a time), L-AUD-035
+    // (so every call is one run's)
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    w.db.admin(
+        "INSERT INTO runs (owner, agent, started_by, source_kind, source, state, queued_at, started_at) \
+         VALUES ('ana', 'a1', 'schedule', 'schedule', 's1', 'running', 1, 1)",
+    )
+    .await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_millis(300)).await;
+    let (s, body) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 409, "{body}");
+    assert!(seen.lock().unwrap().bodies.is_empty());
+    w.db.admin(
+        "UPDATE runs SET state = 'ended', end_state = 'finished', ended_at = 2 WHERE source = 's1'",
+    )
+    .await;
+    let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
+    assert_eq!(s, 200);
+}

@@ -14,7 +14,7 @@ pub(super) fn prefix_len(netmask: &str) -> Option<u32> {
 }
 
 /// specs/008 contracts/cli.md: each running service is on exactly its
-/// networks, the old shared network is gone, and Postgres's active login
+/// networks, and Postgres's active login
 /// rules bind each login to its own network's current ranges.
 #[cfg(test)]
 pub(super) fn network_check(config: &Config, compose: &dyn Compose) -> Check {
@@ -67,12 +67,6 @@ pub(super) fn network_check_with(
             }
         }
         Err(e) => problems.push(format!("can't read the containers' networks: {e}")),
-    }
-    if compose
-        .network_subnets("default")
-        .is_ok_and(|s| !s.is_empty())
-    {
-        problems.push("sesh_default still exists".into());
     }
     match compose.exec_sql("sesh", HBA_RULES_SQL) {
         Ok(out) => {

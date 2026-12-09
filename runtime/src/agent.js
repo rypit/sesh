@@ -16,13 +16,12 @@ import {
   errorChunk,
   failure,
   finishReason,
-  latestUserText,
   parts,
   toPrompt,
 } from "./chat.js";
-import { TOO_LONG, fitMemory, limitFrom, plan, toolRoom } from "./budget.js";
-import { TOOL_TIMEOUT_MS, gatewayTools } from "./tools.js";
-import { contextFromReply, contextScript, formatBlock, resultText } from "./recall.js";
+import { TOO_LONG, fitContext, limitFrom, plan, toolRoom } from "./budget.js";
+import { gatewayTools } from "./tools.js";
+import { splitContext } from "./context.js";
 
 /** The gateway's MCP endpoint: `egress` adds the agent's token. */
 const GATEWAY_MCP = "http://gateway:7000/mcp";
@@ -69,28 +68,15 @@ export class Runtime extends Agent {
   }
 
   /**
-   * The owner's profile and the facts recalled for the message, as the
-   * untrusted block, or none (specs/019 R7, specs/024 R4). The profile is
-   * fetched on every turn, a trivial message's too.
+   * This turn's context, as the gateway sent it (specs/037): its block,
+   * taken out of the conversation and, on a small model, cut to a quarter
+   * of the window (specs/030 FR-005). The runtime calls no feature
+   * itself before a turn.
    */
-  async recall(messages, limit) {
-    if (this.env.SESH_MEMORY !== "1") return [];
-    try {
-      const r = await this.mcp.callTool({
-        serverId: "sesh",
-        name: "execute",
-        arguments: { code: contextScript(latestUserText(messages)) },
-      }, { timeout: TOOL_TIMEOUT_MS });
-      const { profile, recalled } = contextFromReply(resultText(r));
-      // On a small model the block takes at most a quarter of the
-      // window: recalled facts give way first (specs/030 FR-005).
-      const block = limit
-        ? fitMemory(profile, recalled, Math.floor(limit / 4), formatBlock)
-        : formatBlock(profile, recalled);
-      return block ? [block] : [];
-    } catch {
-      return [];
-    }
+  context(messages, limit) {
+    const { context, rest } = splitContext(messages);
+    const block = limit ? fitContext(context, Math.floor(limit / 4)) : context;
+    return { rest, extra: block ? [block] : [] };
   }
 
   /** A reply of the runtime's own words, without a model call. */
@@ -134,7 +120,8 @@ export class Runtime extends Agent {
         // and the tool results share what the conversation leaves.
         const room = toolRoom(0);
         tools = await this.tools(room);
-        const whole = parts(body.messages, await this.recall(body.messages, limit));
+        const { rest, extra } = this.context(body.messages, limit);
+        const whole = parts(rest, extra);
         const toolsText = JSON.stringify(
           Object.entries(tools).map(([k, t]) => [k, t.description, t.inputSchema]),
         );
@@ -144,7 +131,8 @@ export class Runtime extends Agent {
         prompt = { instructions: whole.instructions, messages: p.messages };
       } else {
         tools = await this.tools();
-        prompt = toPrompt(body.messages, await this.recall(body.messages));
+        const { rest, extra } = this.context(body.messages);
+        prompt = toPrompt(rest, extra);
       }
     } catch (e) {
       return body.stream

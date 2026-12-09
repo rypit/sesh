@@ -16,6 +16,7 @@ mod connectors;
 mod identity;
 mod isolation;
 mod links;
+mod minimum;
 mod network;
 mod webui;
 
@@ -24,6 +25,7 @@ use connectors::*;
 use identity::*;
 use isolation::*;
 use links::*;
+use minimum::minimum_versions_check;
 use network::*;
 use webui::*;
 
@@ -100,7 +102,7 @@ pub fn run(
         config,
         secrets,
         Agents {
-            all: agents,
+            scripts: agents,
             ..Default::default()
         },
         compose,
@@ -109,12 +111,14 @@ pub fn run(
     )
 }
 
-/// The agents a doctor run checks: all of them, those with a runtime
+/// The agents a doctor run checks: those granted scripts, those with a runtime
 /// (specs/009) and those with a browser (specs/010), by name; and, for
 /// the Open WebUI links (specs/016), the users and the runtimes' owners.
 #[derive(Clone, Copy, Default)]
 pub struct Agents<'a> {
-    pub all: &'a [String],
+    /// Those granted scripts (specs/038): each has an executor, and no
+    /// other agent has.
+    pub scripts: &'a [String],
     pub runtimes: &'a [String],
     pub browsers: &'a [String],
     pub users: Option<&'a sesh_core::UsersFile>,
@@ -133,26 +137,25 @@ pub fn run_with(
     tailscale: &dyn Tailscale,
 ) -> Vec<Check> {
     let Agents {
-        all: agents,
+        scripts,
         runtimes,
         browsers,
         users,
         runtime_owners,
         records,
     } = agents;
-    let mut checks = vec![inference_setup_check(config)];
+    // The constitution's pinned minimum versions (specs/037 d28): first,
+    // and below a minimum the doctor refuses to run anything else.
+    let (minimum, below) = minimum_versions_check(compose);
+    if below {
+        return vec![minimum];
+    }
+    let mut checks = vec![minimum, inference_setup_check(config)];
     checks.extend(alias_checks(config, secrets, http));
-    checks.extend(stack_checks(config, agents, compose));
+    checks.extend(stack_checks(config, scripts, compose));
     checks.push(gateway_check(http));
-    checks.push(credentials_check(secrets, http));
-    checks.push(paperless_check(secrets, http));
-    checks.push(feeds_check(secrets, http));
-    checks.push(memory_check(secrets, http));
+    checks.push(supervisor_check(secrets, http));
     checks.push(model_channel_check(secrets, http));
-    checks.push(search_check(secrets, http));
-    checks.push(files_check(secrets, http));
-    checks.extend(schedules_checks(secrets, http));
-    checks.push(tasks_check(secrets, http));
     checks.push(secret_store_check(secrets, http));
     checks.push(versions_check(secrets, http));
     checks.push(audit_check(compose, &config.gateway.audit));
@@ -163,11 +166,20 @@ pub fn run_with(
     let models: Vec<String> = std::iter::once(crate::webui::PLAIN_MODEL.to_string())
         .chain(runtimes.iter().cloned())
         .collect();
-    checks.push(webui_check(config, secrets, http, &models));
+    // One sign-in for the whole run: Open WebUI limits them per account.
+    let admin = crate::webui::AdminSession::default();
+    checks.push(webui_check(config, secrets, http, &admin, &models));
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
-            checks.push(links_check(config, secrets, http, users, runtime_owners));
+            checks.push(links_check(
+                config,
+                secrets,
+                http,
+                &admin,
+                users,
+                runtime_owners,
+            ));
         }
     }
     if !browsers.is_empty() {
@@ -266,7 +278,7 @@ pub fn render_text(checks: &[Check]) -> String {
 fn audit_check(compose: &dyn Compose, a: &sesh_core::AuditSettings) -> Check {
     let (n, m) = (a.alert_refusals, a.alert_window_minutes);
     let sql = format!(
-        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND agent NOT IN ('unknown', 'operator', 'gateway') AND at > now() - interval '{m} minutes' GROUP BY agent HAVING count(*) >= {n};"
+        "SELECT agent || ' ' || count(*) FROM audit WHERE outcome = 'refused' AND actor = 'agent' AND agent IS NOT NULL AND at > now() - interval '{m} minutes' GROUP BY agent HAVING count(*) >= {n};"
     );
     match compose.exec_sql("gateway", &sql) {
         Ok(out) if out.trim().is_empty() => Check::pass(
@@ -298,7 +310,7 @@ pub const UNFINISHED_MINUTES: u32 = 10;
 fn unfinished_check(compose: &dyn Compose) -> Check {
     const ID: &str = "audit-unfinished";
     let sql = format!(
-        "SELECT a.agent || ' ' || coalesce(a.connector, '?') || '.' || coalesce(a.method, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
+        "SELECT coalesce(a.agent, a.actor) || ' ' || coalesce(a.feature, '?') || '.' || coalesce(a.action, '?') || ' at ' || to_char(a.at, 'YYYY-MM-DD HH24:MI') \
          FROM audit a WHERE a.outcome = 'attempted' AND a.at < now() - interval '{UNFINISHED_MINUTES} minutes' \
          AND NOT EXISTS (SELECT 1 FROM audit o WHERE o.call_id = a.call_id AND o.outcome <> 'attempted') \
          ORDER BY a.at DESC LIMIT 20;"
@@ -323,7 +335,10 @@ fn unfinished_check(compose: &dyn Compose) -> Check {
     }
 }
 
-fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Vec<Check> {
+/// `scripted` are the agents granted scripts: each has an executor, and an
+/// executor running for any other agent is a failure (ADR 0044 d4).
+fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> Vec<Check> {
+    let agents = scripted;
     let states = match compose.ps() {
         Ok(s) => s,
         Err(e) => {
@@ -370,6 +385,14 @@ fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Ve
             None => bad_exec.push(format!("{name} not running")),
         }
     }
+    for s in states.iter().filter(|s| s.service.starts_with("executor-")) {
+        if !executors.contains(&s.service) {
+            bad_exec.push(format!(
+                "{} runs but its agent isn't granted scripts",
+                s.service
+            ));
+        }
+    }
     let mut bad = Vec::new();
     for name in expected.iter().map(String::as_str) {
         match states.iter().find(|s| s.service == name) {
@@ -393,7 +416,11 @@ fn stack_checks(config: &Config, agents: &[String], compose: &dyn Compose) -> Ve
     let exec = if bad_exec.is_empty() {
         Check::pass(
             "executors-healthy",
-            format!("{} executors running", executors.len()),
+            if executors.is_empty() {
+                "no agent is granted scripts, and no executor runs".to_string()
+            } else {
+                format!("{} executors running", executors.len())
+            },
         )
     } else {
         Check::fail("executors-healthy", bad_exec.join("; "), "run `sesh up`")
@@ -502,15 +529,11 @@ mod tests {
             "{}",
             r.detail
         );
-        // The old shared network, and a login rule wider than its network.
+        // A login rule wider than its network.
         let f = healthy_stack();
-        f.subnets
-            .borrow_mut()
-            .insert("default".into(), vec!["172.18.0.0/16".into()]);
         f.sql_by_query.borrow_mut()[0].1 =
             "local|all|||trust\nhost|litellm|0.0.0.0|0.0.0.0|scram-sha-256\n".into();
         let r = network_check(&c, &f).detail;
-        assert!(r.contains("sesh_default still exists"), "{r}");
         assert!(r.contains("lets litellm in from 0.0.0.0/0"), "{r}");
         assert!(r.contains("no database login rule for paperless"), "{r}");
         assert!(r.contains("don't end by rejecting"), "{r}");
@@ -590,6 +613,52 @@ mod tests {
     }
 
     #[test]
+    fn below_a_minimum_version_the_doctor_runs_nothing_else() {
+        // The constitution: `sesh doctor` refuses to run below the
+        // pinned minimums (specs/037 d28).
+        let (c, s) = setup(false);
+        let ok = run(
+            &c,
+            &s,
+            &[],
+            &healthy_stack(),
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(ok[0].id, "minimum-versions");
+        assert_eq!(ok[0].status, Status::Pass, "{}", ok[0].detail);
+        let stack = healthy_stack();
+        *stack.postgres_version.borrow_mut() = Some("15.2\n".into());
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(checks.len(), 1, "{}", render_text(&checks));
+        assert!(failed(&checks));
+        assert!(
+            render_text(&checks).starts_with("FAIL  minimum-versions  Postgres 15.2 is below"),
+            "{}",
+            render_text(&checks)
+        );
+        // A version that can't be read fails, and the rest still run.
+        *stack.postgres_version.borrow_mut() = Some(String::new());
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(status(&checks, "minimum-versions"), Status::Fail);
+        assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+    }
+
+    #[test]
     fn missing_executor_fails_and_refusals_warn() {
         let (c, s) = setup(false);
         let stack = healthy_stack();
@@ -626,6 +695,31 @@ mod tests {
             "read as the admin"
         );
         assert_eq!(status(&checks, "executors-healthy"), Status::Pass);
+        // specs/038 US2: an executor for an agent without the grant.
+        stack
+            .services
+            .borrow_mut()
+            .push(crate::host::compose::ServiceState {
+                service: "executor-mallory".into(),
+                state: "running".into(),
+                health: "healthy".into(),
+                published: vec![],
+                image: String::new(),
+            });
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        let e = checks.iter().find(|c| c.id == "executors-healthy").unwrap();
+        assert_eq!(e.status, Status::Fail);
+        assert!(
+            e.detail
+                .contains("executor-mallory runs but its agent isn't granted scripts")
+        );
     }
 
     #[test]
@@ -846,92 +940,6 @@ mod tests {
     }
 
     #[test]
-    fn stuck_tasks_are_reported_by_what_the_gateway_says() {
-        // specs/023 contracts/pages-and-cli.md, `sesh doctor`.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/tasks/status"));
-                (200, body.clone())
-            })
-        };
-        let ok =
-            json!({"live": 2, "overdue": [], "waiting_to_post": 0, "oldest_waiting_secs": null});
-        let c = tasks_check(&s, &reply(ok.clone()));
-        assert_eq!((c.id, c.status), ("tasks", Status::Pass));
-        assert_eq!(tasks_check(&s, &reply(json!({}))).status, Status::Pass);
-        let mut stuck = ok.clone();
-        stuck["overdue"] = json!([{"owner": "ana", "id": "t1", "state": "running"}]);
-        stuck["waiting_to_post"] = json!(2);
-        stuck["oldest_waiting_secs"] = json!(7200);
-        let c = tasks_check(&s, &reply(stuck));
-        assert_eq!(c.status, Status::Warn);
-        for want in ["t1 of ana (running)", "2 results have waited over an hour"] {
-            assert!(c.detail.contains(want), "{}", c.detail);
-        }
-        let mut fresh = ok;
-        fresh["waiting_to_post"] = json!(1);
-        fresh["oldest_waiting_secs"] = json!(30);
-        assert_eq!(tasks_check(&s, &reply(fresh)).status, Status::Pass);
-    }
-
-    #[test]
-    fn schedules_and_chat_keys_are_reported_by_what_the_gateway_says() {
-        // specs/022 contracts/pages-and-cli.md, `sesh doctor`.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/schedules/status"));
-                (200, body.clone())
-            })
-        };
-        let ok = json!({"live": 2, "paused": [], "waiting_to_post": 0, "oldest_waiting_secs": null,
-            "chat_keys": [{"owner": "ana", "state": "ok"}], "time_zone": "Europe/Oslo"});
-        let c = schedules_checks(&s, &reply(ok.clone()));
-        assert_eq!((c[0].id, c[0].status), ("schedules", Status::Pass));
-        assert_eq!((c[1].id, c[1].status), ("webui-chat-keys", Status::Pass));
-        // Nothing set up yet: both pass.
-        let c = schedules_checks(&s, &reply(json!({})));
-        assert!(c.iter().all(|c| c.status == Status::Pass), "{c:?}");
-        // Paused because it can't run, results stuck, no time zone.
-        let mut stuck = ok.clone();
-        stuck["paused"] = json!([{"owner": "ana", "id": "s1", "why": "failures"}]);
-        stuck["waiting_to_post"] = json!(3);
-        stuck["oldest_waiting_secs"] = json!(7200);
-        stuck["time_zone"] = Value::Null;
-        let c = schedules_checks(&s, &reply(stuck));
-        assert_eq!(c[0].status, Status::Warn);
-        for want in [
-            "s1 of ana (failures)",
-            "3 results have waited over an hour",
-            "times of day are in UTC",
-        ] {
-            assert!(c[0].detail.contains(want), "{}", c[0].detail);
-        }
-        // A result that only just arrived isn't stuck.
-        let mut fresh = ok.clone();
-        fresh["waiting_to_post"] = json!(1);
-        fresh["oldest_waiting_secs"] = json!(30);
-        assert_eq!(schedules_checks(&s, &reply(fresh))[0].status, Status::Pass);
-        // A refused key fails: that person's results can't be posted.
-        let mut refused = ok.clone();
-        refused["chat_keys"] =
-            json!([{"owner": "ana", "state": "refused"}, {"owner": "ben", "state": "ok"}]);
-        let c = schedules_checks(&s, &reply(refused));
-        assert_eq!(c[1].status, Status::Fail);
-        assert!(c[1].detail.contains("ana (refused)") && !c[1].detail.contains("ben"));
-        assert!(c[1].fix.as_deref().unwrap().contains("sesh up"));
-        let mut down = ok;
-        down["chat_keys"] = json!([{"owner": "ana", "state": "unavailable"}]);
-        assert_eq!(schedules_checks(&s, &reply(down))[1].status, Status::Warn);
-        // No admin token yet: one warning, as for the other gateway checks.
-        let c = schedules_checks(&Secrets::default(), &reply(json!({})));
-        assert_eq!((c.len(), c[0].status), (1, Status::Warn));
-    }
-
-    #[test]
     fn the_model_channel_check_follows_the_gateways_self_checks() {
         // specs/026 FR-014.
         let mut s = Secrets::default();
@@ -975,38 +983,30 @@ mod tests {
     }
 
     #[test]
-    fn memory_warns_when_embeddings_are_down_or_missing() {
+    fn the_supervisor_check_reads_the_cores_report_and_names_no_feature_itself() {
+        // L-OPS-047 (the doctor's gateway checks on the new admin routes)
         let mut s = Secrets::default();
         s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
         let reply = |body: Value| {
             FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/memory/status"));
+                assert!(url.ends_with("/admin/supervisor"));
                 (200, body.clone())
             })
         };
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": true, "missing": 0})),
-        );
-        assert_eq!(c.status, Status::Pass);
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": false, "missing": 2})),
-        );
+        let ok = json!({"jobs": [{"name": "deferred", "state": "running", "restarts": 0, "last_end": null}], "stuck": []});
+        assert_eq!(supervisor_check(&s, &reply(ok)).status, Status::Pass);
+        let stuck = json!({"jobs": [{"name": "deferred", "state": "running"}], "stuck": [{"feature": "library", "kind": "embed", "items": 3}]});
+        let c = supervisor_check(&s, &reply(stuck));
         assert_eq!(c.status, Status::Warn);
-        assert!(
-            c.detail.contains("recall matches words only"),
-            "{}",
-            c.detail
+        assert!(c.detail.contains("library's embed: 3"), "{}", c.detail);
+        let stopped = json!({"jobs": [{"name": "scheduler", "state": "stopped", "last_end": "panicked"}], "stuck": []});
+        let c = supervisor_check(&s, &reply(stopped));
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("scheduler (panicked)"));
+        assert_eq!(
+            supervisor_check(&Secrets::default(), &reply(json!({}))).status,
+            Status::Warn
         );
-        assert!(c.fix.as_deref().unwrap_or("").contains("sesh-embed"));
-        let c = memory_check(
-            &s,
-            &reply(json!({"state": "ok", "embed": true, "missing": 3})),
-        );
-        assert!(c.detail.contains("3 facts wait"));
-        let c = memory_check(&s, &reply(json!({"state": "unavailable", "embed": true})));
-        assert_eq!(c.status, Status::Warn);
     }
 
     #[test]
@@ -1029,114 +1029,6 @@ mod tests {
         assert_eq!(inference_setup_check(&whole).status, Status::Pass);
         let stub = Config::new(crate::init::STUB_URL, "stub-model");
         assert_eq!(inference_setup_check(&stub).status, Status::Pass);
-    }
-
-    #[test]
-    fn files_says_what_waits_and_what_the_age_limit_is() {
-        // specs/028 FR-015.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/files/status"));
-                (200, body.clone())
-            })
-        };
-        let status = |waited: Value, days: u64| {
-            json!({"state": "ok", "max_age_days": days, "removed_by_age": 4, "people": [
-                {"owner": "ana", "files": 12, "waiting": 2, "oldest_waiting_secs": waited},
-                {"owner": "ben", "files": 1, "waiting": 0, "oldest_waiting_secs": null}]})
-        };
-        let c = files_check(&s, &reply(status(json!(40), 0)));
-        assert_eq!(c.status, Status::Pass, "{c:?}");
-        assert_eq!(
-            c.detail,
-            "13 files of 2 people; none is removed for its age"
-        );
-        let c = files_check(&s, &reply(status(json!(40), 90)));
-        assert!(
-            c.detail
-                .ends_with("removed after 90 days (4 since the gateway started)"),
-            "{c:?}"
-        );
-        let c = files_check(&s, &reply(status(json!(7200), 0)));
-        assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("2 of ana's"), "{c:?}");
-        let c = files_check(&s, &reply(json!({"state": "unavailable"})));
-        assert_eq!(c.status, Status::Fail);
-    }
-
-    #[test]
-    fn search_says_what_is_missing_and_what_that_costs() {
-        // specs/027 contracts/index-and-cli.md.
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/search/status"));
-                (200, body.clone())
-            })
-        };
-        let status = |embed: Value, rerank: bool, column: Value, waiting: u64| {
-            json!({"state": "ok", "column": column, "embed": embed, "rerank": {"configured": rerank},
-                "counts": [{"owner": "ana", "kind": "memory", "items": 5, "passages": 5, "waiting": waiting, "expiring": 0}]})
-        };
-        let on = json!({"configured": true, "dimensions": 1024, "model": "bge-m3"});
-        let c = search_check(&s, &reply(status(on.clone(), true, json!(1024), 0)));
-        assert_eq!(c.status, Status::Pass, "{}", c.detail);
-        assert!(c.detail.starts_with("5 passages indexed"));
-        // Passages still waiting for a vector.
-        let c = search_check(&s, &reply(status(on.clone(), true, json!(1024), 3)));
-        assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("3 of 5 passages wait"));
-        // The column is another size than the setting, or isn't there.
-        for column in [json!(384), Value::Null] {
-            let c = search_check(&s, &reply(status(on.clone(), true, column, 0)));
-            assert_eq!(c.status, Status::Fail);
-            assert!(c.fix.as_deref().unwrap_or("").contains("sesh up"));
-        }
-        // Either model missing: a warning that says what it costs.
-        let off = json!({"configured": false, "dimensions": null, "model": ""});
-        let c = search_check(&s, &reply(status(off, false, Value::Null, 0)));
-        assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("not meaning") && c.detail.contains("combined order"));
-        let c = search_check(&s, &reply(status(on, false, json!(1024), 0)));
-        assert!(c.status == Status::Warn && !c.detail.contains("not meaning"));
-        let c = search_check(&s, &reply(json!({"state": "unavailable"})));
-        assert_eq!(c.status, Status::Fail);
-    }
-
-    #[test]
-    fn feeds_counts_per_owner_and_warns_on_failures() {
-        let mut s = Secrets::default();
-        s.set("SESH_GATEWAY_ADMIN_TOKEN", "admin");
-        let reply = |body: Value| {
-            FakeHttp::new(move |_, url, _| {
-                assert!(url.ends_with("/admin/feeds"));
-                (200, body.clone())
-            })
-        };
-        let ok = json!({"state": "ok", "feeds": [
-            {"owner": "ana", "name": "a", "error": null},
-            {"owner": "ana", "name": "b", "error": null},
-            {"owner": "sam", "name": "h", "error": null}
-        ]});
-        let c = feeds_check(&s, &reply(ok));
-        assert_eq!(c.status, Status::Pass);
-        assert_eq!(c.detail, "feeds: ana 2, sam 1");
-        let bad = json!({"state": "ok", "feeds": [{"owner": "ana", "name": "big", "error": "the feed answered 500"}]});
-        let c = feeds_check(&s, &reply(bad));
-        assert_eq!(c.status, Status::Warn);
-        assert!(
-            c.detail.contains("ana/big (the feed answered 500)"),
-            "{}",
-            c.detail
-        );
-        let down = json!({"state": "unavailable", "message": "the feed service is unavailable"});
-        let c = feeds_check(&s, &reply(down));
-        assert_eq!(c.status, Status::Warn);
-        let none = json!({"state": "ok", "feeds": []});
-        assert_eq!(feeds_check(&s, &reply(none)).detail, "no feeds yet");
     }
 
     #[test]
