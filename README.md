@@ -4,7 +4,7 @@
 
 A local-first AI agent platform for one household, being built: the
 aim is always-on agents for each person, each agent one person's, that
-can handle documents, browsing, news and errands.
+can handle documents, mail, calendars, browsing, news and errands.
 Every agent reaches the world through **one trusted gateway**, so no
 agent ever holds a secret, and anything with side effects waits for a
 person's yes. See [Status](#status) for what works today.
@@ -26,7 +26,7 @@ person's yes. See [Status](#status) for what works today.
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach web search, Wikipedia, weather, places, Paperless-ngx, Miniflux, a sandboxed browser and their owner's Google account (calendar, mail, files, contacts) only through the gateway, a core and its features, which uses Infisical for secrets, an append-only audit log, and ntfy for approvals; inference runs on any OpenAI-compatible server" width="760">
+  <img src="docs/architecture.svg" alt="sesh architecture: household users reach their agents' runtimes through Open WebUI; agents, and the code executor that runs the scripts of an agent granted them, reach nothing except the gateway, drawn in the trusted control plane with its core and its features inside it, beside Infisical for secrets, an append-only audit log, the gateway's database and Postgres with Redis; the outside services are untrusted and each is reached only by its feature: SearXNG, Kiwix, Open-Meteo and Nominatim, Miniflux, Paperless-ngx, a sandboxed browser and a person's Google account (Calendar, Gmail, Contacts, Drive, Docs, Sheets, Slides); approvals reach people through ntfy; inference runs on any OpenAI-compatible server" width="760">
 </p>
 
 The diagram shows the whole design; [Status](#status) says which parts
@@ -170,6 +170,33 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   the same host as `approvals_base_url`. If you open Open WebUI at
   another address, list it in `sesh.toml`, or the cards stay empty:
   `[gateway]` `webui_origins = ["https://chat.example.net"]`.
+
+**Google:** a person connects their own Google account, one feature at
+a time, and an agent gets only the features it was granted.
+
+| Feature | What the agent can do | What waits for your yes |
+| --- | --- | --- |
+| `google_calendar` | read your calendar | adding, changing or removing an event |
+| `google_mail` | read your mail and write drafts | a send, unless a rule of yours covers exactly its recipients; archiving, labelling or trashing a thread |
+| `google_contacts` | find your contacts | adding, changing or removing one, every time |
+| `google_docs` | find and read your Drive files | creating or editing a Google Doc |
+| `google_sheets` | read a spreadsheet's cells | every change, with every cell on the card |
+| `google_slides` | read a presentation, slide by slide | every change, with every word on the card |
+
+```bash
+sesh agent add max --features web,google_calendar,google_mail --owner me --runtime agents-sdk
+sesh up
+sesh card google_calendar connect me   # prints a link to your connect page
+```
+
+Make an OAuth client of your own in the Google Cloud console, with the
+redirect address `<approvals_base_url>/grant/back` and the API of each
+feature enabled. You type its id and secret once, on the first connect
+card; each feature then asks for its own consent, for its own scopes,
+and one feature's consent gives another nothing. The gateway keeps the
+tokens: no agent, card or log ever holds one. Google is reached through
+its hosted MCP servers (contacts through the People API, because
+Google's server for contacts cannot write).
 
 `sesh eval` runs a fixed set of tasks against a model through its alias.
 Each run uses its own short-lived gateway with fake resources, so it
