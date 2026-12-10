@@ -56,7 +56,6 @@ pub struct ById {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Find {
-    /// What to search the person's main calendar for.
     #[schemars(length(min = 1, max = 200))]
     pub query: String,
     /// At most this many (10 if left out).
@@ -90,7 +89,6 @@ pub struct Free {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Add {
-    /// The event's title.
     #[schemars(length(min = 1, max = 300))]
     pub title: String,
     /// When it starts: a local date and time, 2026-04-30T10:00.
@@ -133,7 +131,6 @@ pub struct Change {
     /// Its calendar's id (the person's main calendar if left out).
     #[schemars(length(min = 1, max = 254))]
     pub calendar: Option<String>,
-    /// A new title.
     #[schemars(length(min = 1, max = 300))]
     pub title: Option<String>,
     /// A new start: a local date and time.
@@ -180,7 +177,6 @@ pub struct Respond {
     /// Its calendar's id (the person's main calendar if left out).
     #[schemars(length(min = 1, max = 254))]
     pub calendar: Option<String>,
-    /// The answer: yes, no or maybe.
     pub answer: Answer,
     /// A few words for the organizer.
     #[schemars(length(min = 1, max = 500))]

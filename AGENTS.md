@@ -144,7 +144,10 @@ its fake and its eval task.
 
 To add one, follow `specs/037-features-and-core/contracts/feature.md`
 (memory is the worked example) and the `create-feature` skill
-(`.claude/skills/create-feature/SKILL.md`). The conformance walk
+(`.claude/skills/create-feature/SKILL.md`). A tool's words (an
+action's `about`, its arguments' doc comments) are carried on every
+turn: write them by
+`specs/047-shorter-tool-list/contracts/tool-words.md`. The conformance walk
 (`core/testing/conformance.rs`, `every_registered_feature_conforms`)
 runs over the registry and must pass untouched: each action from each
 surface refuses another owner, audits a change and leaks no content,

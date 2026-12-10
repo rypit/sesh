@@ -55,9 +55,19 @@ One `Action` per read or change, whatever surface reaches it
 - Arguments are a type, `#[derive(Deserialize, JsonSchema)]` with
   `#[serde(deny_unknown_fields)]` (`NoArgs` for none), every string,
   number and list bounded (`#[schemars(length(..))]`, `range(..)`);
-  handlers are `typed!(handler)`. Never an `owner`, `agent` or
+  handlers are `typed!(handler)`. An agent's tool list leaves out a
+  text's and a list's bounds and the kernel checks them (ADR 0048):
+  a bound a model must plan around goes in the tool's words. Never an `owner`, `agent` or
   `approved` argument; an argument the audit log keeps verbatim (`id`,
   `name`, `ref`) is id-sized.
+- An action's `about` and its arguments' doc comments are the tool an
+  agent is listed, on every turn: write them by
+  `specs/047-shorter-tool-list/contracts/tool-words.md`. A first
+  sentence that says what the tool does; what comes back and where an
+  id comes from; one example of a format; no comment on an argument
+  whose name says it all; a default on its argument only; an argument
+  the feature's tools share explained once. The core adds "May ask
+  the person."
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done, check, counts })`, nothing defaulted.
   `ask` is `Ask::Never`, `Always(Prompt)`, `PerCall` or `Reading`. A
@@ -234,11 +244,18 @@ action has its sample.
   from anything an agent or a service wrote.
 - An agent's text in a `Words`, a label, a button, a link or a question.
 - A second module reaching your service, or your feature naming another.
+- "The person is asked first." in an `about`, a description that
+  repeats its arguments, or a tool renamed or merged to save words
+  (specs/047 `contracts/tool-words.md`).
 - A migration, alias or compatibility path.
 - Anything of Google but one of its hosted MCP servers, reached by one
   feature's `client.rs` with the person's grant (ADR 0045).
 
 ## Before calling it done
+
+Read each new tool as an agent is listed it, against
+`specs/047-shorter-tool-list/contracts/tool-words.md`;
+`the_whole_tool_list_fits_a_turn` says what the list now weighs.
 
 ```sh
 make test-db

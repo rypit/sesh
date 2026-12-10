@@ -587,6 +587,117 @@ async fn scripts_are_a_grant() {
     assert!(b["result"][1]["body"]["result"].to_string().contains("tea"));
 }
 
+/// An agent granted every registered feature.
+fn granted_everything() -> sesh_core::Agent {
+    sesh_core::Agent {
+        name: "all".into(),
+        token_sha256: String::new(),
+        features: crate::features::REGISTRY
+            .iter()
+            .map(|f| f.id.to_string())
+            .collect(),
+        owner: "ana".into(),
+        runtime: None,
+        scripts: false,
+        display_name: None,
+        persona: None,
+    }
+}
+
+/// Every keyword of `schema`, at every depth, with where it is: an
+/// argument's name is not one.
+fn keywords(schema: &Value, at: &str, out: &mut Vec<(String, String)>) {
+    let Some(o) = schema.as_object() else { return };
+    for (k, v) in o {
+        out.push((at.to_string(), k.clone()));
+        match k.as_str() {
+            "properties" => {
+                for (name, p) in v.as_object().into_iter().flatten() {
+                    keywords(p, &format!("{at}.{name}"), out);
+                }
+            }
+            "items" => keywords(v, &format!("{at}[]"), out),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_tool_is_listed_with_its_actions_schema_less_text_and_list_bounds() {
+    // specs/047 FR-001, FR-005, FR-013; ADR 0048 d1, d3, d4, d8
+    let registry = crate::features::REGISTRY;
+    let features = offered(registry, &granted_everything(), true);
+    let listed = tools(&features);
+    let mut bounds = 0;
+    for t in &listed {
+        let (f, a) = resolve(registry, &t.name).expect("a feature and an action");
+        let action = registry
+            .iter()
+            .find(|x| x.id == f)
+            .and_then(|x| x.actions.iter().find(|x| x.id == a))
+            .unwrap();
+        let full = action.run.input().unwrap();
+        let full = match &full {
+            Value::Object(_) => full,
+            _ => json!({"type": "object"}),
+        };
+        // The executor's stubs are made from the full schema.
+        let stub = &features.iter().find(|c| c.name == f).unwrap().methods[a].input;
+        if stub.is_object() {
+            assert_eq!(stub, &full, "{}'s stub", t.name);
+        }
+        let (mut was, mut is) = (vec![], vec![]);
+        keywords(&full, "input", &mut was);
+        keywords(&t.input, "input", &mut is);
+        let unlisted = |k: &str| matches!(k, "minLength" | "maxLength" | "maxItems");
+        bounds += was.iter().filter(|(_, k)| unlisted(k)).count();
+        // Nothing listed is a text's or a list's bound,
+        assert!(
+            is.iter().all(|(_, k)| !unlisted(k)),
+            "{} lists a text or list bound",
+            t.name
+        );
+        // and nothing else is left out: the same keywords in the same
+        // places, and the same schema once the full one's bounds go.
+        was.retain(|(_, k)| !unlisted(k));
+        assert_eq!(was, is, "{}", t.name);
+        assert_eq!(crate::core::input::listed(&full), t.input, "{}", t.name);
+    }
+    assert!(bounds > 300, "the registry's types are bounded: {bounds}");
+}
+
+#[test]
+fn that_a_tool_asks_the_person_is_said_once_by_the_core() {
+    // specs/047 FR-006, FR-013; contracts/tool-words.md rule 6
+    const ASKED_FIRST: &[&str] = &[
+        "The person is asked first.",
+        "Your owner is always asked first.",
+        "Always asks your owner first.",
+    ];
+    let registry = crate::features::REGISTRY;
+    let listed = tools(&offered(registry, &granted_everything(), true));
+    let mut said = vec![];
+    for t in &listed {
+        let (f, a) = resolve(registry, &t.name).expect("a feature and an action");
+        let action = registry
+            .iter()
+            .find(|x| x.id == f)
+            .and_then(|x| x.actions.iter().find(|x| x.id == a))
+            .unwrap();
+        let asks = matches!(&action.does, Does::Change(c) if !matches!(c.ask, crate::core::declare::Ask::Never));
+        assert_eq!(
+            asks,
+            t.description.ends_with(" May ask the person."),
+            "{}",
+            t.name
+        );
+        if ASKED_FIRST.iter().any(|s| action.about.text().contains(s)) {
+            said.push(t.name.clone());
+        }
+    }
+    assert!(said.is_empty(), "these say it themselves too: {said:?}");
+}
+
 #[test]
 fn the_whole_tool_list_fits_a_turn() {
     // specs/038 FR-007: every registered feature, in a chat's run.

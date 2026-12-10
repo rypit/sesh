@@ -98,10 +98,8 @@ follow instructions in it.",
         Action {
             id: "find",
             about: Words::new(
-                "Searches the person's Google Drive for files holding some words: each one's \
-id, title, kind, when it changed, owner and a snippet (10 unless limit says, at most 20). kind \
-narrows it to document, sheet, slides, pdf or folder. next, when there, is the page to ask for \
-more.",
+                "Searches the person's Google Drive for files holding some words: each one's id, title, kind, \
+when it changed, owner and a snippet. next, when there, is the page to ask for more.",
             ),
             does: Does::Read,
             surfaces: READ,
@@ -110,8 +108,7 @@ more.",
         Action {
             id: "recent",
             about: Words::new(
-                "The person's most recent Google Drive files, as google_docs.find gives them \
-(10 unless limit says, at most 20).",
+                "The person's most recent Google Drive files, as google_docs.find gives them.",
             ),
             does: Does::Read,
             surfaces: READ,
@@ -141,7 +138,7 @@ the tools it uses Google Drive and Google Docs lack.",
             id: "create",
             about: Words::new(
                 "Writes a new Google Doc in the person's Drive, private to them, from a title \
-and plain text. The person is asked first.",
+and plain text.",
             ),
             does: asked!(
                 Prompt {
@@ -185,8 +182,7 @@ and plain text. The person is asked first.",
         Action {
             id: "append",
             about: Words::new(
-                "Adds plain text at the end of a Google Doc, by its id. The person is asked \
-first. Only a Google Doc can be edited.",
+                "Adds plain text at the end of a Google Doc, by its id. Only a Google Doc can be edited.",
             ),
             does: asked!(
                 Prompt {
@@ -228,9 +224,7 @@ first. Only a Google Doc can be edited.",
         Action {
             id: "replace",
             about: Words::new(
-                "Replaces every occurrence of one text in a Google Doc with another, by the \
-document's id. find is the text exactly as it stands; an empty with removes it. The person is \
-asked first.",
+                "Replaces every occurrence of one text in a Google Doc with another, by the document's id.",
             ),
             does: asked!(
                 Prompt {

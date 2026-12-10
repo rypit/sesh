@@ -44,12 +44,22 @@ One `Action` per read or change, whatever surface reaches it:
   number and list with `#[schemars(length(min = .., max = ..))]` or
   `range(..)`, and give optional flags `#[serde(default)]`. The schema
   the agent and the operator see is derived from the type, and the
-  kernel checks and deserialises before the handler runs; a type whose
+  kernel checks and deserialises before the handler runs. An agent's
+  tool list shows it without a text's and a list's bounds (ADR 0048):
+  bound them all the same, and say in the tool's words a bound a
+  model must plan around; a type whose
   schema uses what the gateway can't check (a pattern, a union) fails
   the walk. Never `owner`, `agent`, `approved`: the walk refuses them.
   An argument the audit log keeps as it is (`id`, `ref`, `name` …) must
   be id-sized. Memory's are in `actions.rs` (`Remember`, `Recall`,
   `ById`, `Edit`).
+- `about`, and each argument's doc comment, are what an agent is
+  listed on every turn: write them by
+  `specs/047-shorter-tool-list/contracts/tool-words.md`. The first
+  sentence says what the tool does; the description says what comes
+  back and the arguments say how; an argument whose name says it all
+  has no comment; each thing is said once; never write that the
+  person is asked (the core's "May ask the person." does).
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done })`: none has a default. Memory's changes
   never ask (`Ask::Never`): one owner's notes, nothing shared.

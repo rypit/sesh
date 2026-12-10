@@ -32,7 +32,7 @@ pub struct Remember {
     /// The fact, in a sentence.
     #[schemars(length(min = 1, max = 2000))]
     pub fact: String,
-    /// Ask for it to be part of the person's profile.
+    /// Ask for it to join the person's profile (who they are, their family, their home), which you are given on every turn.
     #[serde(default)]
     pub profile: bool,
 }

@@ -137,9 +137,7 @@ the tools it uses Google Slides lacks.",
         Action {
             id: "add_slide",
             about: Words::new(
-                "Adds a slide: layout blank, title or title_and_body, with its title and body \
-(a line a point); last, or before a slide's number. Gives the new slide's id. The person is \
-asked first.",
+                "Adds a slide, last or before a slide's number. Gives the new slide's id.",
             ),
             does: asked!(
                 Prompt {
@@ -183,7 +181,7 @@ asked first.",
             id: "set_text",
             about: Words::new(
                 "Replaces all the text of one box of a slide (or its speaker notes) with new \
-text; empty text empties it. The person is asked first.",
+text; empty text empties it.",
             ),
             does: asked!(
                 Prompt {
@@ -231,7 +229,7 @@ with sees the change.",
             id: "replace_text",
             about: Words::new(
                 "Replaces a text with another everywhere in a presentation, and says how many \
-were replaced. The person is asked first.",
+were replaced.",
             ),
             does: asked!(
                 Prompt {
@@ -267,9 +265,7 @@ shared with sees the change.",
         },
         Action {
             id: "move_slide",
-            about: Words::new(
-                "Moves one slide to a place in the order, from 1. The person is asked first.",
-            ),
+            about: Words::new("Moves one slide to a place in the order, from 1."),
             does: asked!(
                 Prompt {
                     question: Words::new("Move this slide in your presentation?"),
@@ -296,9 +292,7 @@ shared with sees the change.",
         },
         Action {
             id: "remove_slide",
-            about: Words::new(
-                "Removes one slide from a presentation, by its id. The person is asked first.",
-            ),
+            about: Words::new("Removes one slide from a presentation, by its id."),
             does: asked!(
                 Prompt {
                     question: Words::new("Remove this slide from your presentation?"),

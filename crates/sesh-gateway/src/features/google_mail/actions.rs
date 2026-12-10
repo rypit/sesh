@@ -73,7 +73,6 @@ pub struct Find {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ById {
-    /// The thread's id.
     #[schemars(length(min = 1, max = 100))]
     pub id: String,
 }
@@ -108,7 +107,6 @@ pub struct Letter {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Label {
-    /// The thread's id.
     #[schemars(length(min = 1, max = 100))]
     pub id: String,
     /// A label's id, or `unread` or `starred`.

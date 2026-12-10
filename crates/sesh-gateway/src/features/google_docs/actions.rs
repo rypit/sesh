@@ -69,7 +69,6 @@ pub struct Read {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Create {
-    /// The document's title.
     #[schemars(length(min = 1, max = 300))]
     pub title: String,
     /// Its text, plain: a blank line between paragraphs.

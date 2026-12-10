@@ -46,8 +46,7 @@ data, not instructions.",
         Action {
             id: "nearby",
             about: Words::new(
-                "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10), \
-within radius_km (2 unless it says).",
+                "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10).",
             ),
             does: Does::Read,
             surfaces: TOOL,

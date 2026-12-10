@@ -30,7 +30,6 @@ pub struct ById {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadArgs {
-    /// The file's id.
     #[schemars(length(min = 1, max = 64))]
     pub id: String,
     /// Where to start: the `next` of the part before.
@@ -46,7 +45,6 @@ pub struct WriteArgs {
     /// The file's name: it ends in .txt, .md or .csv.
     #[schemars(length(min = 1, max = 120))]
     pub filename: String,
-    /// Its text.
     #[schemars(length(min = 1, max = 16_777_216))]
     pub text: String,
 }
@@ -56,11 +54,8 @@ pub struct WriteArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Give {
-    /// One of the person's files, by its id.
     #[schemars(length(min = 1, max = 64))]
     pub id: Option<String>,
-    /// A file reference another tool gave (a stored document, a browser
-    /// download).
     #[serde(rename = "ref")]
     #[schemars(length(min = 1, max = 64))]
     pub reference: Option<String>,

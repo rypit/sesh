@@ -5,6 +5,9 @@
 //! the handler runs. One type, so what the agent is shown and what the
 //! handler reads cannot disagree; a type whose schema uses anything the
 //! gateway doesn't check is refused ([`subset`]), by the conformance walk.
+//! An agent's tool list shows that schema without a text's and a list's
+//! bounds ([`listed`]; ADR 0048): the same shape, less said, and the
+//! kernel checks the whole of it all the same.
 //!
 //! Supported: `type` object (properties, required, no other keys), string
 //! (minLength, maxLength), integer and number (minimum, maximum), boolean,
@@ -179,6 +182,42 @@ pub fn subset(v: Value, at: &str) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// The bounds an agent's tool list leaves out (ADR 0048): a text's
+/// length and a list's. The kernel checks them all the same.
+const UNLISTED: &[&str] = &["minLength", "maxLength", "maxItems"];
+
+/// A schema as an agent's tool lists it (specs/047 FR-001; ADR 0048):
+/// `schema` without a text's and a list's bounds, at every depth, and
+/// otherwise the same. It only ever leaves a bound out, so what is
+/// listed is always something [`validate`] accepts in shape. Only the
+/// tool list uses it: arguments are checked against `schema` itself.
+pub fn listed(schema: &Value) -> Value {
+    let Value::Object(o) = schema else {
+        return schema.clone();
+    };
+    let mut out = Map::new();
+    for (k, v) in o {
+        match k.as_str() {
+            k if UNLISTED.contains(&k) => {}
+            // An argument's name is never a keyword, whatever it is.
+            "properties" => {
+                let props = v.as_object().cloned().unwrap_or_default();
+                out.insert(
+                    k.clone(),
+                    Value::Object(props.iter().map(|(n, p)| (n.clone(), listed(p))).collect()),
+                );
+            }
+            "items" => {
+                out.insert(k.clone(), listed(v));
+            }
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 /// The schema of a typed handler's arguments.
 pub fn schema_from<T: Args>(_: TypedFn<T>) -> Result<Value, String> {
     schema_of::<T>()
@@ -192,6 +231,7 @@ pub fn take_from<T: Args>(_: TypedFn<T>, args: &Value) -> Result<(), Problem> {
         .map_err(|_| Problem {
             at: "input".into(),
             what: "doesn't fit the action's arguments",
+            bound: None,
         })
 }
 
@@ -313,17 +353,44 @@ macro_rules! typed {
 }
 pub use crate::typed;
 
-/// The first problem found: where (for the caller, which wrote it) and a
-/// fixed word for what (for the audit log, which keeps no argument).
+/// The first problem found: where (for the caller, which wrote it), a
+/// fixed word for what (for the audit log, which keeps no argument) and,
+/// for a text or a list past its bound, the bound (for the caller, whose
+/// tool list doesn't show it: ADR 0048 d5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub at: String,
     pub what: &'static str,
+    pub bound: Option<Bound>,
+}
+
+/// A text's or a list's bound, as the action's type declares it: a
+/// number of the schema's, never anything of an argument's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    AtLeastChars(u64),
+    AtMostChars(u64),
+    AtMostItems(u64),
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let chars = |n: &u64| if *n == 1 { "character" } else { "characters" };
+        match self {
+            Bound::AtLeastChars(n) => write!(f, "at least {n} {}", chars(n)),
+            Bound::AtMostChars(n) => write!(f, "at most {n} {}", chars(n)),
+            Bound::AtMostItems(n) => write!(f, "at most {n}"),
+        }
+    }
 }
 
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.at, self.what)
+        write!(f, "{} {}", self.at, self.what)?;
+        match &self.bound {
+            Some(b) => write!(f, ": {b}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -336,6 +403,15 @@ fn problem(at: &str, what: &'static str) -> Result<(), Problem> {
     Err(Problem {
         at: at.to_string(),
         what,
+        bound: None,
+    })
+}
+
+fn past(at: &str, what: &'static str, bound: Bound) -> Result<(), Problem> {
+    Err(Problem {
+        at: at.to_string(),
+        what,
+        bound: Some(bound),
     })
 }
 
@@ -399,11 +475,11 @@ fn check(schema: &Value, value: &Value, at: &str) -> Result<(), Problem> {
                 return problem(at, "must be a string");
             };
             let len = s.chars().count() as f64;
-            if num("minLength").is_some_and(|m| len < m) {
-                return problem(at, "is too short");
+            if let Some(m) = num("minLength").filter(|m| len < *m) {
+                return past(at, "is too short", Bound::AtLeastChars(m as u64));
             }
-            if num("maxLength").is_some_and(|m| len > m) {
-                return problem(at, "is too long");
+            if let Some(m) = num("maxLength").filter(|m| len > *m) {
+                return past(at, "is too long", Bound::AtMostChars(m as u64));
             }
             Ok(())
         }
@@ -430,8 +506,8 @@ fn check(schema: &Value, value: &Value, at: &str) -> Result<(), Problem> {
             let Some(items) = value.as_array() else {
                 return problem(at, "must be an array");
             };
-            if num("maxItems").is_some_and(|m| items.len() as f64 > m) {
-                return problem(at, "has too many items");
+            if let Some(m) = num("maxItems").filter(|m| items.len() as f64 > *m) {
+                return past(at, "has too many items", Bound::AtMostItems(m as u64));
             }
             if let Some(item_schema) = schema.get("items") {
                 for (i, item) in items.iter().enumerate() {
@@ -575,6 +651,66 @@ mod tests {
         let e = schema_of::<Holds>().unwrap_err();
         assert!(e.contains("input.either uses `anyOf`"), "{e}");
         assert_eq!(schema_of::<NoArgs>().unwrap(), json!({"type": "object"}));
+    }
+
+    #[test]
+    fn the_listed_schema_leaves_out_text_and_list_bounds_and_nothing_else() {
+        // specs/047 FR-001; ADR 0048 d1, d4
+        let full = json!({"type": "object", "required": ["query"], "properties": {
+            "query": {"type": "string", "minLength": 1, "maxLength": 5, "description": "The question."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            "units": {"enum": ["c", "f"]},
+            "tags": {"type": "array", "maxItems": 2, "items": {"type": "string", "maxLength": 3}},
+            "rows": {"type": "array", "maxItems": 9, "items": {"type": "array", "maxItems": 4,
+                "items": {"type": ["string", "number", "boolean"], "maxLength": CELL_CHARS}}},
+            "parts": {"type": "array", "items": {"type": "object", "properties": {
+                "text": {"type": "string", "maxLength": 7}}}},
+            // An argument may be named as a keyword is: it is an argument.
+            "maxLength": {"type": "integer", "minimum": 1},
+            "flag": {"type": "boolean"}}});
+        assert_eq!(
+            listed(&full),
+            json!({"type": "object", "required": ["query"], "properties": {
+                "query": {"type": "string", "description": "The question."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "units": {"enum": ["c", "f"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "rows": {"type": "array", "items": {"type": "array",
+                    "items": {"type": ["string", "number", "boolean"]}}},
+                "parts": {"type": "array", "items": {"type": "object", "properties": {
+                    "text": {"type": "string"}}}},
+                "maxLength": {"type": "integer", "minimum": 1},
+                "flag": {"type": "boolean"}}})
+        );
+        assert_eq!(
+            listed(&json!({"type": "object"})),
+            json!({"type": "object"})
+        );
+    }
+
+    #[test]
+    fn a_broken_text_or_list_bound_is_named_with_its_number_and_no_value() {
+        // specs/047 FR-004; ADR 0048 d5
+        for (bad, says) in [
+            (
+                json!({"query": ""}),
+                "input.query is too short: at least 1 character",
+            ),
+            (
+                json!({"query": "toolong"}),
+                "input.query is too long: at most 5 characters",
+            ),
+            (
+                json!({"query": "a", "tags": ["a", "b", "c"]}),
+                "input.tags has too many items: at most 2",
+            ),
+            (
+                json!({"query": "a", "limit": 99}),
+                "input.limit is out of range",
+            ),
+        ] {
+            assert_eq!(validate(&schema(), &bad).unwrap_err().to_string(), says);
+        }
     }
 
     #[test]
