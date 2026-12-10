@@ -10,17 +10,17 @@ description: "Task list for spec 047: a shorter tool list, as easy to find a too
 
 ## Phase 1: The measure before
 
-- [ ] T001 Record what the list weighs before any change: `cargo test --locked -p sesh-gateway --lib the_whole_tool_list_fits_a_turn -- --nocapture` (85 tools, 47,788 bytes on 2026-12-10). For SC-004, the person runs `sesh eval` on this commit against a real model and keeps the run.
+- [x] T001 Record what the list weighs before any change: `cargo test --locked -p sesh-gateway --lib the_whole_tool_list_fits_a_turn -- --nocapture` (85 tools, 47,788 bytes on 2026-12-10). For SC-004, the person runs `sesh eval` on this commit against a real model and keeps the run.
 
 ## Phase 2: User Story 1 - The same tools, listed in fewer bytes (P1)
 
 **Independent Test**: `cargo test --locked -p sesh-gateway --lib core::input`, then `core::agents`, then `core::kernel`.
 
-- [ ] T002 [US1] `gw/core/input.rs` tests: `listed` leaves out `minLength`, `maxLength` and `maxItems` at every depth (an argument, a list's items, a list of lists, a `Cell`), keeps `type`, `description`, `required`, `enum`, `minimum`, `maximum` and `items`, and keeps an argument that is itself named `maxLength` (FR-001; plan D2, D3). Failing: there is no `listed`.
-- [ ] T003 [US1] `gw/core/agents/tests.rs`: over `features::REGISTRY`, each listed tool against its action's full schema: the same arguments, types, descriptions, `required`, `enum`, `minimum` and `maximum`; no listed schema holds `minLength`, `maxLength` or `maxItems` as a keyword (FR-001, FR-013; ADR 0048 d4, d8). And the executor's descriptors (`offered`) still hold the full schema (FR-005). Failing.
-- [ ] T004 [US1] `gw/core/input.rs`: `listed(schema)`; `gw/core/agents/mod.rs`: `tools()` lists with it and nothing else calls it (FR-001, FR-002, FR-005; plan D1). T002 and T003 pass; the size test prints about 42,245 bytes (SC-001's 42,500).
-- [ ] T005 [US1] `gw/core/input.rs` and `gw/core/kernel/tests.rs`: failing tests that a text too short or too long and a list too long are refused naming the argument and the bound ("input.query is too long: at most 5 characters"), with no value of the argument, and that the audit row's reason is still the fixed word (FR-003, FR-004; plan D5).
-- [ ] T006 [US1] `gw/core/input.rs`: `Problem` carries the bound it broke and its unit; `Display` says it; `what` is unchanged (FR-004). Search `crates/` for tests that pin the old words of a refusal and fix those that pin the caller's message (plan D11).
+- [x] T002 [US1] `gw/core/input.rs` tests: `listed` leaves out `minLength`, `maxLength` and `maxItems` at every depth (an argument, a list's items, a list of lists, a `Cell`), keeps `type`, `description`, `required`, `enum`, `minimum`, `maximum` and `items`, and keeps an argument that is itself named `maxLength` (FR-001; plan D2, D3). Failing: there is no `listed`.
+- [x] T003 [US1] `gw/core/agents/tests.rs`: over `features::REGISTRY`, each listed tool against its action's full schema: the same arguments, types, descriptions, `required`, `enum`, `minimum` and `maximum`; no listed schema holds `minLength`, `maxLength` or `maxItems` as a keyword (FR-001, FR-013; ADR 0048 d4, d8). And the executor's descriptors (`offered`) still hold the full schema (FR-005). Failing.
+- [x] T004 [US1] `gw/core/input.rs`: `listed(schema)`; `gw/core/agents/mod.rs`: `tools()` lists with it and nothing else calls it (FR-001, FR-002, FR-005; plan D1). T002 and T003 pass; the size test prints about 42,245 bytes (SC-001's 42,500).
+- [x] T005 [US1] `gw/core/input.rs` and `gw/core/kernel/tests.rs`: failing tests that a text too short or too long and a list too long are refused naming the argument and the bound ("input.query is too long: at most 5 characters"), with no value of the argument, and that the audit row's reason is still the fixed word (FR-003, FR-004; plan D5).
+- [x] T006 [US1] `gw/core/input.rs`: `Problem` carries the bound it broke and its unit; `Display` says it; `what` is unchanged (FR-004). Search `crates/` for tests that pin the old words of a refusal and fix those that pin the caller's message (plan D11).
 
 ## Phase 3: User Story 2 - Each thing is said once (P2)
 

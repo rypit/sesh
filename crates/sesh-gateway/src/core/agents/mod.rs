@@ -188,7 +188,9 @@ pub fn feature_id(id: &str) -> bool {
     sesh_core::valid_feature_id(id) && id != EXECUTE && id != crate::core::cards::CORE
 }
 
-/// The offered actions as tools, in the registry's order.
+/// The offered actions as tools, in the registry's order. `features`
+/// keeps each action's whole schema, for the executor's stubs; only
+/// what is listed here is cut (specs/047 FR-005).
 pub fn tools(features: &[ConnectorDescriptor]) -> Vec<ToolDecl> {
     let mut out = vec![];
     for c in features {
@@ -201,8 +203,10 @@ pub fn tools(features: &[ConnectorDescriptor]) -> Vec<ToolDecl> {
             out.push(ToolDecl {
                 name: tool_name(&c.name, name),
                 description: format!("{}{gated}", m.description),
+                // Listed without a text's and a list's bounds (ADR 0048);
+                // the kernel checks the action's whole schema.
                 input: match &m.input {
-                    Value::Object(_) => m.input.clone(),
+                    Value::Object(_) => super::input::listed(&m.input),
                     _ => json!({"type": "object"}),
                 },
             });

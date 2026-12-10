@@ -247,6 +247,12 @@ async fn every_refusal_at_the_boundary_has_its_status_and_one_audit_row() {
             rows.last().unwrap(),
             &("refused".to_string(), reason.to_string())
         );
+        // A text past its bound: the caller is told the bound, which
+        // its tool list doesn't show; the audit row keeps the fixed
+        // word (specs/047 FR-004; ADR 0048 d5).
+        if *reason == "is too short" {
+            assert_eq!(e.message, "input.text is too short: at least 1 character");
+        }
     }
     assert_eq!(outcomes(&w).await.len(), cases.len(), "one row each");
     assert!(items(&w).await.is_empty());
