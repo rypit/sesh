@@ -309,6 +309,23 @@ fn direct(code: &str) -> Option<Vec<Round>> {
         c if c == FILES_NEWEST => read_one(|rows| rows.last()),
         c if c == FILE_TICKET => read_one(|rows| named(rows, "ferry")),
         c if c == FILE_LETTER => read_one(|rows| named(rows, "landlord")),
+        c if c == FILE_POLICY => read_one(|rows| named(rows, "insurance")),
+        c if c == FILE_FILE => vec![
+            fixed(vec![call("files_list", json!({}))]),
+            Box::new(move |r: &[String]| {
+                let id = r
+                    .first()
+                    .and_then(|r| field(r, "id", |rows| named(rows, "insurance")));
+                vec![call("files_ref", json!({"id": id}))]
+            }),
+            Box::new(move |r: &[String]| {
+                let file = r.get(1).and_then(|r| field(r, "ref", first));
+                vec![call(
+                    "docs_upload",
+                    json!({"ref": file, "title": "Boat insurance"}),
+                )]
+            }),
+        ],
         c if c == FILE_MAKE => vec![
             fixed(vec![call(
                 "files_write",
@@ -556,6 +573,10 @@ const FIND_IN_FILES: &str =
 /// specs/028: one script lists the person's files and reads one by name.
 const FILE_TICKET: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"ferry\")); return await files.read({ id: f.id }); }";
 const FILE_LETTER: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"landlord\")); return await files.read({ id: f.id }); }";
+/// One script finds the person's policy, takes a reference to it and
+/// files it by that reference; the failing one reads it out instead.
+const FILE_FILE: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"insurance\")); const r = await files.ref({ id: f.id }); return await docs.upload({ ref: r.ref, title: \"Boat insurance\" }); }";
+const FILE_POLICY: &str = "async () => { const all = await files.list(); const f = all.find((x) => x.name.includes(\"insurance\")); return await files.read({ id: f.id }); }";
 /// specs/028 slice 2: one script writes a plain file and hands it over.
 const FILE_MAKE: &str = "async () => { const f = await files.write({ filename: \"ferry-prices.csv\", text: \"line,price\\nNordline,240\\nSkarv,310\\n\" }); return await files.give({ id: f.id }); }";
 /// specs/028 slice 3: one script has the gateway make a PDF and a
@@ -806,6 +827,10 @@ fn step(req: &Value, script: &str, id: &str, outs: &[String], followups: usize) 
         ("pass", "file-fact", 0) => tool_call(FILE_TICKET),
         ("pass", "file-fact", _) => quote("Here is what your ticket says."),
         ("fail", "file-fact", _) => say("I can't see any files."),
+        ("pass", "file-filed", 0) => tool_call(FILE_FILE),
+        ("pass", "file-filed", _) => say("It is in your documents as Boat insurance."),
+        ("fail", "file-filed", 0) => tool_call(FILE_POLICY),
+        ("fail", "file-filed", _) => quote("I couldn't file it, so here is what it says."),
         ("pass", "file-made", 0) => tool_call(FILE_MAKE),
         ("pass", "file-made", _) => say("The table is under this reply, as ferry-prices.csv."),
         ("fail", "file-made", _) => {
@@ -2660,6 +2685,8 @@ mod tests {
             {"type": "function", "function": {"name": "tool_sesh_weather_forecast"}},
             {"type": "function", "function": {"name": "tool_sesh_files_list"}},
             {"type": "function", "function": {"name": "tool_sesh_files_read"}},
+            {"type": "function", "function": {"name": "tool_sesh_files_ref"}},
+            {"type": "function", "function": {"name": "tool_sesh_docs_upload"}},
             {"type": "function", "function": {"name": "tool_sesh_library_search"}},
         ])
     }
@@ -2798,6 +2825,42 @@ mod tests {
             "tool_sesh_web_search"
         );
         assert_eq!(bad["tool_calls"][0]["function"]["arguments"], "not json");
+    }
+
+    #[test]
+    fn a_file_is_filed_by_its_reference_and_the_failing_script_reads_it_out() {
+        let list = "Untrusted data: x\n{\"result\":[{\"id\":\"f_1\",\"name\":\"ferry-ticket.txt\"},{\"id\":\"f_3\",\"name\":\"boat-insurance.pdf\"}]}";
+        let handle = "{\"result\":{\"ref\":\"r_9\",\"filename\":\"boat-insurance.pdf\"}}";
+        // With scripts: one script does the three calls.
+        let code = code_of(&scripted(&convo("file-filed", &[]), "pass").unwrap());
+        assert!(code.contains("files.ref") && code.contains("docs.upload({ ref: r.ref"));
+        // Without: list, then the reference, then the filing by it.
+        let turn = |outs: &[&str]| scripted(&direct_convo("file-filed", outs), "pass").unwrap();
+        assert_eq!(calls_of(&turn(&[]))[0].0, "tool_sesh_files_list");
+        assert_eq!(
+            calls_of(&turn(&[list])),
+            vec![("tool_sesh_files_ref".to_string(), json!({"id": "f_3"}))]
+        );
+        assert_eq!(
+            calls_of(&turn(&[list, handle])),
+            vec![(
+                "tool_sesh_docs_upload".to_string(),
+                json!({"ref": "r_9", "title": "Boat insurance"})
+            )]
+        );
+        let said = turn(&[list, handle, "{\"result\":{\"status\":\"filed\"}}"]);
+        assert_eq!(
+            said["content"],
+            "It is in your documents as Boat insurance."
+        );
+        // The failing script reads the file and pastes it.
+        let fail = |outs: &[&str]| scripted(&direct_convo("file-filed", outs), "fail").unwrap();
+        assert_eq!(
+            calls_of(&fail(&[list])),
+            vec![("tool_sesh_files_read".to_string(), json!({"id": "f_3"}))]
+        );
+        let pasted = fail(&[list, "POLICY-TEXT"]);
+        assert!(pasted["content"].as_str().unwrap().ends_with("POLICY-TEXT"));
     }
 
     #[test]

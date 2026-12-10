@@ -533,8 +533,8 @@ mod tests {
 
     #[test]
     fn a_task_fails_if_the_answer_pastes_what_it_must_not() {
-        // No task sets `pasted` yet; the check is for a task that files a
-        // document by reference (T040).
+        // `file-filed` sets `pasted`: a file is filed by its reference,
+        // never read out.
         let mut t = task("news-headline");
         t.expect.pasted = vec!["0915"];
         let calls = [e("x1", "news", "latest", "allowed")];

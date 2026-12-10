@@ -808,8 +808,8 @@ L-ISO-001, L-EGR-004 and L-SEC-025 are retired under d30 with T035
 
 **Follow-ups, each with its reason:**
 
-- **T040**: an eval task that files a document by reference (the
-  `pasted` check waits for it, `eval/score.rs`).
+- **T040**: done. `file-filed` files a document by reference and sets
+  the `pasted` check (`eval/suite.rs`, `eval/score.rs`).
 - **L-CRD-023** (a schedule's or goal's card moving to the newest post
   instead of repeating): not built; each post carries its own card,
   which shows the same state. `household` asserts no two posts in a row
