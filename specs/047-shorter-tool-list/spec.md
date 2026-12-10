@@ -36,11 +36,11 @@ list is none of these:
 | What | Where | Bytes |
 | --- | --- | --- |
 | Text and list bounds in the listed schema (`minLength` 157 times, `maxLength` 180, `maxItems` 32) | every feature | 5,536 |
-| An argument's description that says only its name again ("The thread's id.", "What to search for.") | 44 arguments | 1,772 |
+| An argument's description that says only its name again ("The thread's id.", "What to search for.") | 32 arguments | 1,132 |
 | "The person is asked first." in a description the core then ends with "May ask the person." | 29 tools | 829 |
 | A description that repeats its arguments' descriptions; an argument explained anew on each tool of a feature | `files_make`, `schedule_propose`, `news_latest`, `memory_recall`, `library_search`, `google_docs_find`; `calendar`, `zone`, a sheet's range | about 2,000 to 3,000 (an estimate; not measured) |
 
-The first three together bring the list to about 39,650 bytes, 17% less,
+The first three together bring the list to 40,284 bytes, 16% less,
 with no word changed that a model chooses a tool by.
 
 ## User Scenarios & Testing
@@ -186,7 +186,8 @@ eval compare`.
   that says when they are not asked, or what they choose, stays.
 - **FR-007**: An argument's description that says no more than the
   argument's name and its tool already say MUST be removed. The
-  contract lists them.
+  contract lists them. A default ("10 if left out") MUST be said on
+  its argument and not also in the tool's description.
 - **FR-008**: A tool's description MUST say what the tool does and
   what comes back, and MUST NOT repeat what its arguments'
   descriptions say. Where the two repeat today, the argument keeps
@@ -201,10 +202,14 @@ eval compare`.
   format's example (`2026-04-30T10:00`, `Budget!A1:C20`, the RRULE
   line); that there is one tool for each action.
 - **FR-011**: The rules of FR-006 to FR-010 MUST be written in
-  `contracts/tool-words.md`, and the contract a new feature follows
-  (`specs/037-features-and-core/contracts/feature.md`) and the
-  `create-feature` skill MUST point at it, so the next feature's
-  words are written this way from the start.
+  `contracts/tool-words.md`, and feature authoring MUST lead to them
+  from each place a developer or an agent starts: the guide a new
+  feature follows (`specs/037-features-and-core/contracts/feature.md`,
+  section 3), the `create-feature` skill (its actions step, its
+  "Never" list and its "Before calling it done"), and `AGENTS.md`
+  where it says how to add a feature. Where either guide says what
+  an agent is shown of an action's arguments, it MUST say what this
+  spec makes true: the listed schema, without text and list bounds.
 
 #### The bound
 
@@ -240,8 +245,12 @@ eval compare`.
 - **SC-004**: On the same model, run the same way, no eval task that
   passed before the change fails after it.
 - **SC-005**: In a 32,000-token window the runtime leaves at least
-  2,500 more tokens for the conversation and tool results than
+  2,400 more tokens for the conversation and tool results than
   before.
+- **SC-006**: A developer who follows only the feature guide or the
+  `create-feature` skill is led to the tool-words contract before
+  writing an action's description, and a feature written against it
+  passes FR-013's check unchanged.
 
 ## Assumptions
 
@@ -265,9 +274,10 @@ eval compare`.
   script names whatever the list says, and a cloud session has no
   model. The tiny pinned models of the inference stack are a floor,
   not a proof.
-- The saving from the hand edits (FR-008, FR-009) is an estimate. If
-  they fall short, 40 KiB is still met by the first three cuts, which
-  were measured: about 39,650 bytes.
+- The saving from the hand edits (FR-008, FR-009) is an estimate. The
+  first three cuts, which were measured, reach 40,284 bytes: under 40
+  KiB by 676 bytes, so the hand edits are what gives the next feature
+  room.
 - Out of scope: fewer tools, tools loaded on demand, a list of
   `execute` alone for an agent granted scripts, and how the runtime
   estimates tokens. Each changes more than words and would be its own

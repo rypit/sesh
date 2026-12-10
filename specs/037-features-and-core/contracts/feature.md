@@ -50,6 +50,13 @@ One `Action` per read or change, whatever surface reaches it:
   An argument the audit log keeps as it is (`id`, `ref`, `name` …) must
   be id-sized. Memory's are in `actions.rs` (`Remember`, `Recall`,
   `ById`, `Edit`).
+- `about`, and each argument's doc comment, are what an agent is
+  listed on every turn: write them by
+  `specs/047-shorter-tool-list/contracts/tool-words.md`. The first
+  sentence says what the tool does; the description says what comes
+  back and the arguments say how; an argument whose name says it all
+  has no comment; each thing is said once; never write that the
+  person is asked (the core's "May ask the person." does).
 - `does`: `Does::Read`, or `Does::Change(Change { scope, ask, standing,
   repeat_safe, confirms, done })`: none has a default. Memory's changes
   never ask (`Ask::Never`): one owner's notes, nothing shared.
