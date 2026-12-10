@@ -8,28 +8,29 @@ import { DurableObject } from "cloudflare:workers";
 import { CodemodeConnector, createCodemodeRuntime, DynamicWorkerExecutor } from "@cloudflare/codemode";
 export { CodemodeRuntime } from "@cloudflare/codemode";
 
-function forwarder(env, capability, descriptor) {
-  // One connector class per descriptor; each method forwards to the gateway.
+function forwarder(env, capability, feature) {
+  // One Code Mode connector per offered feature; each of its actions
+  // forwards to the gateway.
   class Forwarder extends CodemodeConnector {
     name() {
-      return descriptor.name;
+      return feature.id;
     }
     instructions() {
-      return descriptor.instructions;
+      return feature.about;
     }
     tools() {
       const tools = {};
-      for (const [method, m] of Object.entries(descriptor.methods)) {
-        tools[method] = {
-          description: m.description,
-          inputSchema: m.input,
+      for (const [action, a] of Object.entries(feature.actions)) {
+        tools[action] = {
+          description: a.about,
+          inputSchema: a.input,
           // The gateway decides approvals (ADR 0007); the executor never pauses.
           requiresApproval: false,
           execute: async (args) => {
             const resp = await env.GATEWAY.fetch("http://gateway/call", {
               method: "POST",
               headers: { "content-type": "application/json", "x-sesh-capability": capability },
-              body: JSON.stringify({ connector: descriptor.name, method, args: args ?? {} }),
+              body: JSON.stringify({ feature: feature.id, action, args: args ?? {} }),
             });
             const body = await resp.json().catch(() => ({ ok: false, error: "gateway sent an unreadable reply" }));
             if (!body.ok) throw new Error(body.error ?? `call refused (${resp.status})`);
@@ -45,8 +46,8 @@ function forwarder(env, capability, descriptor) {
 
 export class Runtime extends DurableObject {
   async execute(req) {
-    const connectors = (req.connectors ?? []).map((d) => {
-      const C = forwarder(this.env, req.capability, d);
+    const connectors = (req.features ?? []).map((f) => {
+      const C = forwarder(this.env, req.capability, f);
       return new C(this.ctx, this.env);
     });
     const runtime = createCodemodeRuntime({

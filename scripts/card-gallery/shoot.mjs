@@ -4,8 +4,8 @@
 //
 //   node shoot.mjs <pages dir> <out dir>
 //
-// Each `<connector>/<card>[-<state>].html` becomes
-// `<out>/<connector>/<card>[-<state>]-<desktop|mobile>-<light|dark>.png`,
+// Each `<feature>/<card>[-<state>].html` becomes
+// `<out>/<feature>/<card>[-<state>]-<desktop|mobile>-<light|dark>.png`,
 // a shot of `#card` alone; any other file under <out> is removed. One
 // Chromium, everything fixed that could vary: widths, scale, scheme,
 // locale, time zone, clock and motion.

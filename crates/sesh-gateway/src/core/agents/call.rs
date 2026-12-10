@@ -72,8 +72,8 @@ impl Surface {
         body: &Value,
     ) -> Reply {
         let k = &self.kernel;
-        let feature = body["connector"].as_str().unwrap_or("");
-        let action = body["method"].as_str().unwrap_or("");
+        let feature = body["feature"].as_str().unwrap_or("");
+        let action = body["action"].as_str().unwrap_or("");
         let args = body.get("args").cloned().unwrap_or(json!({}));
         let refused_row = |who: Who, why: &str| {
             let mut e = Entry::new(who, Logged::Refused);

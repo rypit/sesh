@@ -173,7 +173,7 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         "L-EGR-031: the inference stack runs: {running}"
     );
     for (service, var) in [
-        ("gateway", "SESH_GATEWAY_TEST_CONNECTORS"),
+        ("gateway", "SESH_GATEWAY_TEST_FEATURES"),
         ("miniflux", "FETCHER_ALLOW_PRIVATE_NETWORKS"),
     ] {
         let env = s.inspect(service, "{{range .Config.Env}}{{println .}}{{end}}");

@@ -1012,7 +1012,7 @@ The vector column names no size.
   `rotate`). Each needs the admin token
   (`Kernel::admin`); an agent's token is refused and audited.
 - A test stack's gateway only (`Settings::test_stack`, set by
-  `SESH_GATEWAY_TEST_CONNECTORS=1`: stub mode's relaxations and the
+  `SESH_GATEWAY_TEST_FEATURES=1`: stub mode's relaxations and the
   eval): `POST /admin/test/chat` with `{agent, message}` starts a chat
   for the agent as the relay does (`Kernel::start_chat`, a temporary
   chat), audited as the operator's, and returns its run and the context
@@ -1173,8 +1173,10 @@ owner-scoped tables under the policy and granted to
   `Kernel::act` as `Kernel::agent_in(agent, run)`. A missing, forged,
   expired, revoked or used-up capability, an agent's token, or another
   peer is refused and audited (no address, no capability). The script
-  gets `{ok, result}` only. The executor's wire format keeps its
-  `connector`/`method` fields.
+  gets `{ok, result}` only. The executor's wire format uses the
+  vocabulary's words: a call is `{feature, action, args}`, and a script
+  is sent with the agent's `features` (`sesh_core::OfferedFeature`,
+  each with its `actions`).
 - **The chat relay** (`core/relay/`): §6's chat run, the owner check
   (Open WebUI's HS256 user header and the owner's linked account),
   what reaches the runtime and the person (the plain reply; the run's

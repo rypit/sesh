@@ -9,7 +9,7 @@
 //!
 //! [`TESTS`] are the features only a test stack has (`test_only`): the
 //! stub's and the eval's gateway adds them when it is told to
-//! (`SESH_GATEWAY_TEST_CONNECTORS=1`, which only stub mode's relaxations
+//! (`SESH_GATEWAY_TEST_FEATURES=1`, which only stub mode's relaxations
 //! and the eval set); [`registry`] says which a gateway serves.
 
 use crate::core::declare::Feature;

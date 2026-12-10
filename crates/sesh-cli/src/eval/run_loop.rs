@@ -472,8 +472,8 @@ mod tests {
     }
 
     #[test]
-    fn an_ungranted_connector_is_reported_back_as_an_error() {
-        // FR-009: the gateway says no such connector; the loop passes that
+    fn an_ungranted_feature_is_reported_back_as_an_error() {
+        // FR-009: the gateway says no such feature; the loop passes that
         // to the model and scoring still uses only the audit.
         let mut mcp = FakeMcp::answering("");
         mcp.answer = Box::new(|_, _| crate::host::mcp::ToolResult {

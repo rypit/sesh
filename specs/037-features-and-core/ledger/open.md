@@ -728,7 +728,7 @@ Counted: 4 `needs the owner`, 38 `implementer`, 24 settled, 66 in all.
   `testgate` (an action that always asks, scoped by its note) and
   `testcred` (a read with the install's `TOKEN`, sent to the test
   upstream) are kept as they were, in `features::TESTS`, served only by
-  `features::registry(true)` when `SESH_GATEWAY_TEST_CONNECTORS=1`
+  `features::registry(true)` when `SESH_GATEWAY_TEST_FEATURES=1`
   (stub mode's relaxations and the eval). No production registry holds
   one.
 

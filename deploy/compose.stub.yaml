@@ -8,7 +8,7 @@ services:
       STUB_TOOLS: ${STUB_TOOLS:-on}
       # Scripted eval conversations (specs/003-model-evals/contracts/stub-script.md).
       STUB_SCRIPT: ${STUB_SCRIPT:-}
-      # The hash of the credential the test connector should present (specs/004).
+      # The hash of the credential the test feature (testcred) should present (specs/004).
       STUB_TESTCRED_SHA256: ${STUB_TESTCRED_SHA256:-}
     # `stub` for LiteLLM (the model) and the gateway (fake search,
     # weather, maps, and the fake web sites the browser reaches through the
@@ -38,7 +38,7 @@ services:
   miniflux:
     environment:
       LOG_LEVEL: debug
-  # The gateway reaches the stub's fakes. (Its test connectors are a
+  # The gateway reaches the stub's fakes. (Its test features are a
   # relaxation: compose.relax.yaml.)
   gateway:
     networks: [gateway-db, secrets, notify, chat, search, docs, feeds, gateway-model, gateway-edge, stub]

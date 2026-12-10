@@ -177,7 +177,7 @@ async fn fake_runtime(agent_base: String) -> (String, Arc<Mutex<RuntimeSeen>>) {
                             mcp_call(&agent_base, &tok, "probe_show", json!({"card": "items"}))
                                 .await;
                         let code = json!([
-                            {"connector": "probe", "method": "remove", "args": {"text": "milk"}},
+                            {"feature": "probe", "action": "remove", "args": {"text": "milk"}},
                         ])
                         .to_string();
                         let asked =
