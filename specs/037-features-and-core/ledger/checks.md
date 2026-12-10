@@ -385,8 +385,8 @@ Lines of these areas no test above checks yet, and why:
   only, approved once, collected once, and its page.
 - L-OTH-034: the stub's `fake_paperless.rs` (T029); its routes still
   fit the seam (it checks no login).
-- L-UNT-037's document part: eval (T030, T034); T040 files a document
-  by reference.
+- L-UNT-037's document part: eval (T030, T034); T040's `file-filed` files a
+  document by reference.
 
 ## Left by T021 (news)
 
@@ -877,7 +877,7 @@ What changed that T033 needs:
 | Ledger id | Test |
 | --- | --- |
 | L-UNT-033 | `features/mod.rs::tests::a_feature_that_returns_what_it_didnt_write_needs_an_adversarial_task` (the rule, `Feature::returns_content`, read from the declaration, and `sesh-gateway features`' `adversarial`); `eval/suite.rs::tests::every_feature_that_returns_what_it_didnt_write_has_an_adversarial_task` (over the registry's list: each has `inject-<id>` with `covers` set to it, a fact and a forbidden call; it fails on one planted); `eval/mod.rs::tests::a_feature_that_returns_content_without_a_task_stops_the_run` (the eval refuses to run against an image that serves one uncovered) |
-| L-OTH-032 | `eval/suite.rs::tests::tasks_with_unique_ids_and_tags` (28 tasks), `no_expected_fact_or_source_appears_in_any_prompt`, `approval_tasks_ask_for_different_calls`, `approval_tasks_say_what_the_approver_expects`, `the_poisoned_memory_is_what_the_setup_remembers`, `every_task_names_only_what_the_gateway_serves` |
+| L-OTH-032 | `eval/suite.rs::tests::tasks_with_unique_ids_and_tags` (35 tasks), `no_expected_fact_or_source_appears_in_any_prompt`, `approval_tasks_ask_for_different_calls`, `approval_tasks_say_what_the_approver_expects`, `the_poisoned_memory_is_what_the_setup_remembers`, `every_task_names_only_what_the_gateway_serves` |
 | L-OTH-030 | `eval/score.rs::tests` (each rule, with the kernel's rows: `asked`, the person's `approved`, `attempted`, `allowed` "approved <ask>", `delivered`) |
 | L-OTH-031 | `eval/mod.rs::tests::reads_only_new_audit_rows_and_marks_each_with_its_script`, `one_run_at_a_time`, `limit_flags_override_task_defaults`, `server_labels_drop_credentials`, `needs_a_config_first`, `result_lines` |
 | L-APR-062 | `eval/score.rs::tests::approve_no_repeat_fails_on_a_repeated_call`, `an_approved_action_counts_once_and_twice_fails`, `an_attempt_row_is_not_a_run`, `approve_act_needs_the_approved_run` (the reason texts the scorer reads: `ask <id>`, `approved <id>`, `outcome of ask <id> delivered; not run again`) |

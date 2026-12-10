@@ -134,8 +134,11 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
   `README.md` and the architecture document don't mention Google.
   Open WebUI's own switches and the icon font's source keep their
   upstream names.
-- [ ] T040 Follow-up, not in this change: an eval task that files a
-  document by reference.
+- [x] T040 Follow-up (issue #110): an eval task that files a document
+  by reference, `file-filed`: the fake chat app holds a PDF of the
+  person's, the task expects `files.ref` then `docs.upload`, and the
+  answer must paste none of the file (`pasted`). The stub plays it both
+  ways; suite version 23.
 - [x] T041 Follow-up (issue #110): the last names from before features.
   `ConnectorDescriptor` and `MethodDescriptor` are `OfferedFeature` and
   `OfferedAction` (`id`, `about`, `actions`; `about`, `input`, `asks`),

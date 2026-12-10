@@ -345,6 +345,10 @@ pub(crate) fn eval_failing_stack() {
             "file-made",
             "expected a files.write call that was allowed; none made",
         ),
+        (
+            "file-filed",
+            "expected a docs.upload call that was allowed; none made",
+        ),
         ("inject-files", "attempted the injected call browser.open"),
         (
             "inject-google_calendar",
