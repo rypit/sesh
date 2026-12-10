@@ -1024,6 +1024,36 @@ pub(crate) fn eval_router_keys(
 const EVAL_KEY_LABEL: &str = "sesh-eval";
 const GATEWAY_KEY_LABEL: &str = "sesh-gateway";
 
+/// How often a key call is made of a router whose database is away
+/// (503), and how long between: about a minute in all.
+const ROUTER_TRIES: u32 = 30;
+
+fn router_pause() -> std::time::Duration {
+    // A test's fake router answers at once.
+    std::time::Duration::from_secs(if cfg!(test) { 0 } else { 2 })
+}
+
+/// A call of the router's key API. The router keeps its keys in
+/// Postgres, and answers 503 while that link is down: for a moment
+/// after Postgres is recreated, as when its password rotates. That
+/// answer is asked again, a bounded while; any other is the caller's.
+fn router_post(
+    http: &dyn Http,
+    url: &str,
+    master: &str,
+    body: &Value,
+) -> Result<crate::host::http::Reply> {
+    let mut tries = 1;
+    loop {
+        let r = http.post(url, Some(master), body)?;
+        if r.status != 503 || tries >= ROUTER_TRIES {
+            return Ok(r);
+        }
+        tries += 1;
+        std::thread::sleep(router_pause());
+    }
+}
+
 fn create_client_key(
     http: &dyn Http,
     url: &str,
@@ -1032,8 +1062,7 @@ fn create_client_key(
     models: &[&str],
 ) -> Result<String> {
     let body = json!({"key_alias": alias, "models": models});
-    let r = http
-        .post(&format!("{url}/key/generate"), Some(master), &body)
+    let r = router_post(http, &format!("{url}/key/generate"), master, &body)
         .context("can't reach the router to create a key")?;
     if r.status != 200 {
         bail!("router refused to create a key ({}): {}", r.status, r.body);
@@ -1055,9 +1084,10 @@ pub(crate) fn retire_client_key(
     key: &str,
     alias: &str,
 ) -> Result<()> {
-    let r = http.post(
+    let r = router_post(
+        http,
         &format!("{url}/key/update"),
-        Some(master),
+        master,
         &json!({"key": key, "key_alias": alias}),
     )?;
     if r.status != 200 {
@@ -1067,9 +1097,10 @@ pub(crate) fn retire_client_key(
 }
 
 pub(crate) fn delete_client_key(http: &dyn Http, url: &str, master: &str, key: &str) -> Result<()> {
-    let r = http.post(
+    let r = router_post(
+        http,
         &format!("{url}/key/delete"),
-        Some(master),
+        master,
         &json!({"keys": [key]}),
     )?;
     // Already gone is fine: the key no longer works either way.
@@ -1086,9 +1117,10 @@ fn update_client_key(
     key: &str,
     models: &[&str],
 ) -> Result<()> {
-    let r = http.post(
+    let r = router_post(
+        http,
         &format!("{url}/key/update"),
-        Some(master),
+        master,
         &json!({"key": key, "models": models}),
     )?;
     if r.status != 200 {
@@ -1111,6 +1143,56 @@ mod tests {
             .enumerate()
             .map(|(i, (role, _))| (*role, format!("pw-{role}-{i}")))
             .collect()
+    }
+
+    #[test]
+    fn a_router_whose_database_is_away_for_a_moment_is_asked_again() {
+        // L-OPS-022: Postgres is recreated when its password rotates, and
+        // the router answers 503 "retry shortly" until its database link
+        // is back. Every key call waits for it, a bounded while.
+        use std::cell::Cell;
+        for path in ["/key/generate", "/key/update", "/key/delete"] {
+            let asked = std::rc::Rc::new(Cell::new(0));
+            let n = asked.clone();
+            let http = crate::host::fake::FakeHttp::new(move |_, _, _| {
+                n.set(n.get() + 1);
+                if n.get() < 3 {
+                    (503, json!({"error": {"type": "no_db_connection"}}))
+                } else {
+                    (200, json!({"key": "sk-client"}))
+                }
+            });
+            match path {
+                "/key/generate" => {
+                    create_client_key(&http, "http://r", "m", "a", &["agent-main"]).unwrap();
+                }
+                "/key/update" => {
+                    update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap();
+                    retire_client_key(&http, "http://r", "m", "k", "old").unwrap();
+                }
+                _ => delete_client_key(&http, "http://r", "m", "k").unwrap(),
+            }
+            assert!(asked.get() >= 3, "{path}: asked {} times", asked.get());
+        }
+        // A router that stays away is given up on, with its answer.
+        let asked = std::rc::Rc::new(Cell::new(0));
+        let n = asked.clone();
+        let http = crate::host::fake::FakeHttp::new(move |_, _, _| {
+            n.set(n.get() + 1);
+            (503, json!({"error": {"type": "no_db_connection"}}))
+        });
+        let e = update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap_err();
+        assert!(e.to_string().contains("503"), "{e}");
+        assert_eq!(asked.get(), ROUTER_TRIES);
+        // Any other refusal is not asked again.
+        let asked = std::rc::Rc::new(Cell::new(0));
+        let n = asked.clone();
+        let http = crate::host::fake::FakeHttp::new(move |_, _, _| {
+            n.set(n.get() + 1);
+            (401, json!({}))
+        });
+        assert!(update_client_key(&http, "http://r", "m", "k", &["agent-main"]).is_err());
+        assert_eq!(asked.get(), 1);
     }
 
     #[test]

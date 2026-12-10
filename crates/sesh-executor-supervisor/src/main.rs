@@ -172,6 +172,9 @@ fn main() {
                 if healthy(workerd.alive(), answers) {
                     tiny_http::Response::from_string("ok")
                 } else {
+                    // Said in the log: a restart here delays the next
+                    // script by workerd's start-up.
+                    eprintln!("workerd did not answer its health check: restarting it");
                     workerd.restart();
                     tiny_http::Response::from_string("restarted").with_status_code(503)
                 }
@@ -180,6 +183,7 @@ fn main() {
                 let mut body = Vec::new();
                 let _ = req.as_reader().take(4 << 20).read_to_end(&mut body);
                 let deadline = deadline_of(&body);
+                let began = Instant::now();
                 let agent: ureq::Agent = ureq::Agent::config_builder()
                     .timeout_global(Some(deadline))
                     .http_status_as_error(false)
@@ -205,6 +209,12 @@ fn main() {
                     }
                     Err(_) => {
                         // Deadline passed (or workerd died): stop the runaway script.
+                        // How long it ran is said, never anything of the script.
+                        eprintln!(
+                            "a script was stopped after {} ms (its deadline: {} ms)",
+                            began.elapsed().as_millis(),
+                            deadline.as_millis()
+                        );
                         if let Some(c) = workerd.child.as_mut() {
                             let _ = c.kill();
                         }
