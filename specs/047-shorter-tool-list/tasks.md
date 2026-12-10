@@ -48,7 +48,7 @@ For each task below: edit the feature's `about` in `mod.rs` and its arguments' d
 ## Phase 4: The bound, the guides, and the proof
 
 - [x] T022 `gw/core/agents/mod.rs`: `MAX_TOOL_LIST_BYTES` is 40 KiB and its comment says what the list measures and why the bound fell (FR-012, SC-001).
-- [ ] T023 [P] `gw/core/input.rs`'s module comment, `specs/037-features-and-core/contracts/feature.md` section 3 and `.claude/skills/create-feature/SKILL.md` step 3 say what an agent is listed of an action's arguments: the schema without text and list bounds, the full one checked (FR-011; ADR 0048 consequences). `docs/architecture/solutions-architecture.md` where it says what a tool's schema is, if it does. ADR 0048's status, on the person's word.
+- [x] T023 [P] `gw/core/input.rs`'s module comment, `specs/037-features-and-core/contracts/feature.md` section 3 and `.claude/skills/create-feature/SKILL.md` step 3 say what an agent is listed of an action's arguments: the schema without text and list bounds, the full one checked (FR-011; ADR 0048 consequences). `docs/architecture/solutions-architecture.md` where it says what a tool's schema is, if it does. ADR 0048's status, on the person's word.
 - [ ] T024 `make check`; `eval_stack` and `household_stack` once each locally; the stack groups in CI (SC-003).
 - [ ] T025 [US3] The person runs `sesh eval` on the change, the same model and the same way as T001, then `sesh eval compare`: no task that passed before fails (SC-004). A task that now fails names the tool whose words are looked at again.
 
@@ -71,9 +71,9 @@ For each task below: edit the feature's `about` in `mod.rs` and its arguments' d
 - T008: `memory_remember`'s "up to 500 characters" is the feature's
   own setting (default 500), checked by the handler; the type's 2,000
   is the most the setting may be. Left as it is.
-- T023: done but for ADR 0048's status, which waits for the person;
-  `docs/architecture/solutions-architecture.md` says nothing of a
-  tool's schema.
+- T023: done; ADR 0048 is Accepted, on the person's word, once the
+  change merged. `docs/architecture/solutions-architecture.md` says
+  nothing of a tool's schema.
 - T024: `cargo fmt`, clippy, every workspace test, the npm check, the
   diagram check, Compose validation and the guards pass. `cargo deny`
   is not installed in the session, and no stack group was run: both

@@ -1,6 +1,6 @@
 # 0048. An agent is listed a schema without text and list bounds
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-10
 - **Feature**: specs/047-shorter-tool-list
 - **Supersedes / Amends**: ADR 0043 (what an agent is shown of an action's arguments); ADR 0044 (decision on the listed tool: its schema)
