@@ -667,6 +667,38 @@ fn a_tool_is_listed_with_its_actions_schema_less_text_and_list_bounds() {
 }
 
 #[test]
+fn that_a_tool_asks_the_person_is_said_once_by_the_core() {
+    // specs/047 FR-006, FR-013; contracts/tool-words.md rule 6
+    const ASKED_FIRST: &[&str] = &[
+        "The person is asked first.",
+        "Your owner is always asked first.",
+        "Always asks your owner first.",
+    ];
+    let registry = crate::features::REGISTRY;
+    let listed = tools(&offered(registry, &granted_everything(), true));
+    let mut said = vec![];
+    for t in &listed {
+        let (f, a) = resolve(registry, &t.name).expect("a feature and an action");
+        let action = registry
+            .iter()
+            .find(|x| x.id == f)
+            .and_then(|x| x.actions.iter().find(|x| x.id == a))
+            .unwrap();
+        let asks = matches!(&action.does, Does::Change(c) if !matches!(c.ask, crate::core::declare::Ask::Never));
+        assert_eq!(
+            asks,
+            t.description.ends_with(" May ask the person."),
+            "{}",
+            t.name
+        );
+        if ASKED_FIRST.iter().any(|s| action.about.text().contains(s)) {
+            said.push(t.name.clone());
+        }
+    }
+    assert!(said.is_empty(), "these say it themselves too: {said:?}");
+}
+
+#[test]
 fn the_whole_tool_list_fits_a_turn() {
     // specs/038 FR-007: every registered feature, in a chat's run.
     let registry = crate::features::REGISTRY;

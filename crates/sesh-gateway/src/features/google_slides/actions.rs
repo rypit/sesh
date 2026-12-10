@@ -29,7 +29,6 @@ pub struct ById {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OnSlide {
-    /// The presentation's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// The slide's id, as google_slides.get gives it.
@@ -50,7 +49,6 @@ pub enum NewLayout {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddSlide {
-    /// The presentation's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// `blank`, `title` (a title alone) or `title_and_body`.
@@ -70,10 +68,8 @@ pub struct AddSlide {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetText {
-    /// The presentation's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
-    /// The slide's id.
     #[schemars(length(min = 1, max = 50))]
     pub slide: String,
     /// The box's id, as google_slides.read gives it (the notes' too).
@@ -89,7 +85,6 @@ pub struct SetText {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Replace {
-    /// The presentation's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// The text looked for, on every slide.
@@ -106,10 +101,8 @@ pub struct Replace {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Move {
-    /// The presentation's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
-    /// The slide's id.
     #[schemars(length(min = 1, max = 50))]
     pub slide: String,
     /// The place it ends at, from 1; past the last is last.

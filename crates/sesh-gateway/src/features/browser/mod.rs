@@ -108,8 +108,7 @@ numbered links, buttons and fields (a field's value is never shown).",
         Action {
             id: "snapshot",
             about: Words::new(
-                "Look at the current page. Returns a snapshot: the page's text and its numbered \
-links, buttons and fields (a field's value is never shown).",
+                "Look at the current page. Returns a snapshot, as browser.open does.",
             ),
             does: Does::Read,
             surfaces: TOOL,
@@ -137,9 +136,8 @@ form (for one that does, use browser.submit). Returns a snapshot.",
         Action {
             id: "submit",
             about: Words::new(
-                "Submit a form by clicking its button n, naming the site the page is on and the \
-button's label as the snapshot gives them. Asks your owner first; runs only if the page still \
-shows that button. Returns a snapshot.",
+                "Submit a form by clicking its button n, naming the site the page is on and the button's label \
+as the snapshot gives them. Runs only if the page still shows that button. Returns a snapshot.",
             ),
             does: Does::Change(Change {
                 scope: SITE,
@@ -275,7 +273,7 @@ replace or forget each. Returns what the card shows (the sites, by name only).",
             about: Words::new(
                 "Put a file you hold by reference (a download, a document's) into file field n, \
 naming the file's name, the site the page is on and the field's label as the snapshot gives \
-them. Always asks your owner first. Returns a snapshot.",
+them. Returns a snapshot.",
             ),
             does: Does::Change(Change {
                 scope: &[],

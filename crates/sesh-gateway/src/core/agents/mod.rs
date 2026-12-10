@@ -150,13 +150,16 @@ pub const EXECUTE: &str = "execute";
 /// The most an agent's whole tool list may weigh, as JSON, when it is
 /// granted every registered feature (specs/038 FR-007): every turn
 /// carries the list, so a feature that would crowd a small model's
-/// window is seen here first. Raised from 32 KiB with `google_mail`
-/// (specs/041), the registry's largest set of tools, and from 40 KiB
-/// with `google_sheets` (specs/045, ADR 0047). With `google_slides`
-/// (specs/046), the seventeenth feature, the list measures 46.7 KiB
-/// and the bound stands: as the runtime counts, the whole list is at
-/// most about 16,400 tokens.
-pub const MAX_TOOL_LIST_BYTES: usize = 48 * 1024;
+/// window is seen here first. It rose to 48 KiB as the Google features
+/// came (specs/041, 045, 046), and fell to 40 KiB with specs/047: a
+/// tool is listed without a text's and a list's bounds (ADR 0048), and
+/// each thing is said once
+/// (`specs/047-shorter-tool-list/contracts/tool-words.md`). The
+/// eighteen features' list measures 37.4 KiB (38,284 bytes): as the
+/// runtime counts, the whole list is at most about 13,700 tokens. A
+/// feature that would pass the bound shortens its words before the
+/// bound is raised.
+pub const MAX_TOOL_LIST_BYTES: usize = 40 * 1024;
 
 /// A tool's name for `feature`'s `action`.
 pub fn tool_name(feature: &str, action: &str) -> String {

@@ -55,7 +55,9 @@ One `Action` per read or change, whatever surface reaches it
 - Arguments are a type, `#[derive(Deserialize, JsonSchema)]` with
   `#[serde(deny_unknown_fields)]` (`NoArgs` for none), every string,
   number and list bounded (`#[schemars(length(..))]`, `range(..)`);
-  handlers are `typed!(handler)`. Never an `owner`, `agent` or
+  handlers are `typed!(handler)`. An agent's tool list leaves out a
+  text's and a list's bounds and the kernel checks them (ADR 0048):
+  a bound a model must plan around goes in the tool's words. Never an `owner`, `agent` or
   `approved` argument; an argument the audit log keeps verbatim (`id`,
   `name`, `ref`) is id-sized.
 - An action's `about` and its arguments' doc comments are the tool an

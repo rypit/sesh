@@ -95,9 +95,8 @@ whether it has been read, and its description.",
         Action {
             id: "read",
             about: Words::new(
-                "One file's description and text, by the id files.list or a conversation's files \
-gave. Long text comes a part at a time: pass `from` (the `next` of the part before) for more. A \
-file still being read is waited for a little.",
+                "One file's description and text, by the id files.list or a conversation's files gave. Long \
+text comes a part at a time. A file still being read is waited for a little.",
             ),
             does: Does::Read,
             surfaces: TOOL,
@@ -116,12 +115,9 @@ in .txt, .md or .csv. Returns its id. It isn't shown to the person until you cal
         Action {
             id: "make",
             about: Words::new(
-                "Make a document from plain content, among the person's files; the gateway writes \
-the file. `filename` ends in .pdf or .xlsx. A PDF takes `title` and `content`: a list of \
-{heading, level?}, {text}, {list: [..]} and {table: [[..]]} (Latin, Greek and Cyrillic text; a \
-table has at most 8 columns). A spreadsheet takes `sheets`: a list of {title, rows: [[..]]}, where \
-a cell is text, a number or true/false; text is never a formula. Returns its id; hand it over \
-with files.give.",
+                "Make a PDF or a spreadsheet from plain content, among the person's files; the gateway writes \
+the file. A PDF takes `title` and `content`; a spreadsheet takes `sheets`. Returns its id; \
+hand it over with files.give.",
             ),
             does: change(true, "made"),
             surfaces: TOOL,

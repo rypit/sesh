@@ -52,10 +52,9 @@ pub struct Make {
     /// The file's name: it ends in .pdf or .xlsx.
     #[schemars(length(min = 1, max = 120))]
     pub filename: String,
-    /// A PDF's title.
     #[schemars(length(max = 200))]
     pub title: Option<String>,
-    /// A PDF's parts, in order.
+    /// A PDF's parts, in order (Latin, Greek and Cyrillic text).
     #[schemars(length(max = 2000))]
     pub content: Option<Vec<Part>>,
     /// A spreadsheet's sheets.

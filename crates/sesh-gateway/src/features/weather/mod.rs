@@ -29,8 +29,8 @@ precipitation and a summary, for a place's coordinates or, without them, the hou
     actions: &[Action {
         id: "forecast",
         about: Words::new(
-            "Daily forecast: date, max/min °C, precipitation mm, summary (3 days unless days says). \
-Give both latitude and longitude, or neither for the household's home.",
+            "Daily forecast: date, max/min °C, precipitation mm, summary. Give both latitude and longitude, \
+or neither for the household's home.",
         ),
         does: Does::Read,
         surfaces: Surfaces {
@@ -77,10 +77,8 @@ Give both latitude and longitude, or neither for the household's home.",
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
-    /// The place's latitude; leave both out for the household's home.
     #[schemars(range(min = -90.0, max = 90.0))]
     pub latitude: Option<f64>,
-    /// The place's longitude; leave both out for the household's home.
     #[schemars(range(min = -180.0, max = 180.0))]
     pub longitude: Option<f64>,
     /// How many days, from today (3 if left out).

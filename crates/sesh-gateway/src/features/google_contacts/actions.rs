@@ -36,7 +36,6 @@ pub struct Find {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ById {
-    /// The contact's id.
     #[schemars(length(min = 2, max = 31))]
     pub id: String,
 }
@@ -74,7 +73,6 @@ pub struct New {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
-    /// The contact's id.
     #[schemars(length(min = 2, max = 31))]
     pub id: String,
     #[schemars(length(max = 100))]

@@ -28,7 +28,6 @@ pub struct ById {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InRange {
-    /// The spreadsheet's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// The cells: `Budget!A1:C20`, `A1:C20` (the first tab), or a tab's
@@ -41,7 +40,6 @@ pub struct InRange {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Write {
-    /// The spreadsheet's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// Where the first cell goes, or the whole range: `Budget!B2`.
@@ -59,7 +57,6 @@ pub struct Write {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Append {
-    /// The spreadsheet's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// The table to add to: a tab's name, or a range in it.
@@ -74,10 +71,8 @@ pub struct Append {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddTab {
-    /// The spreadsheet's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
-    /// The new tab's name.
     #[schemars(length(min = 1, max = 100))]
     pub name: String,
 }
@@ -94,13 +89,11 @@ pub enum What {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Insert {
-    /// The spreadsheet's id.
     #[schemars(length(min = 1, max = 200))]
     pub id: String,
     /// The tab's name, as google_sheets.get gives it.
     #[schemars(length(min = 1, max = 100))]
     pub tab: String,
-    /// Empty rows or empty columns.
     pub what: What,
     /// They go in before this one: a row's number (`7`) or a column's
     /// letter (`C`).

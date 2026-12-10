@@ -44,7 +44,10 @@ One `Action` per read or change, whatever surface reaches it:
   number and list with `#[schemars(length(min = .., max = ..))]` or
   `range(..)`, and give optional flags `#[serde(default)]`. The schema
   the agent and the operator see is derived from the type, and the
-  kernel checks and deserialises before the handler runs; a type whose
+  kernel checks and deserialises before the handler runs. An agent's
+  tool list shows it without a text's and a list's bounds (ADR 0048):
+  bound them all the same, and say in the tool's words a bound a
+  model must plan around; a type whose
   schema uses what the gateway can't check (a pattern, a union) fails
   the walk. Never `owner`, `agent`, `approved`: the walk refuses them.
   An argument the audit log keeps as it is (`id`, `ref`, `name` …) must
