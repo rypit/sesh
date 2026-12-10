@@ -40,7 +40,7 @@
 //! - `SESH_WEBUI_JWT_SECRET`: what Open WebUI signs its user header with
 //!   (unset: every chat is refused)
 //! - `SESH_CHANNEL_KEY`: the gateway's key on the model channel
-//! - `SESH_GATEWAY_TEST_CONNECTORS=1`: a test stack's gateway, which
+//! - `SESH_GATEWAY_TEST_FEATURES=1`: a test stack's gateway, which
 //!   serves the test-only features too (`features::TESTS`) and, on its
 //!   admin port, starts a chat for an agent (`Settings::test_stack`); only
 //!   stub mode's relaxations and the eval set it
@@ -90,7 +90,7 @@ fn env(k: &str) -> Option<String> {
 /// The features this gateway serves: a test stack's has the test-only
 /// ones too.
 fn registry() -> &'static [&'static sesh_gateway::core::declare::Feature] {
-    features::registry(env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1"))
+    features::registry(env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"))
 }
 
 /// The settings file: the gateway's settings, with each feature's own
@@ -132,7 +132,7 @@ fn kernel_settings(s: &GatewaySettings) -> Settings {
         session_wait: Duration::from_secs(s.browser.wait_secs),
         takeover_max: Duration::from_secs(s.browser.takeover_max_secs),
         live_secs: s.browser.live_ttl_secs as i64,
-        test_stack: env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1"),
+        test_stack: env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1"),
         ..Settings::default()
     }
 }
@@ -150,7 +150,7 @@ fn secret_store() -> Arc<dyn SecretStore> {
         (Some(u), Some(id), Some(secret), Some(p)) => {
             Arc::new(Infisical::new(&u, &id, SecretValue::new(secret), &p))
         }
-        _ if env("SESH_GATEWAY_TEST_CONNECTORS").as_deref() == Some("1") => {
+        _ if env("SESH_GATEWAY_TEST_FEATURES").as_deref() == Some("1") => {
             Arc::new(InMemory::default())
         }
         _ => Arc::new(NoStore),

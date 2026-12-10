@@ -1,4 +1,4 @@
-# SearXNG for sesh: JSON output for the gateway's search connector, no
+# SearXNG for sesh: JSON output for the gateway's web feature, no
 # rate limiter (only the gateway can reach it). The secret key comes from
 # SEARXNG_SECRET in the environment.
 use_default_settings: true

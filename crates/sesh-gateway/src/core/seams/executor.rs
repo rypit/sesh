@@ -7,7 +7,7 @@
 use crate::core::outside;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use sesh_core::ConnectorDescriptor;
+use sesh_core::OfferedFeature;
 use std::time::Duration;
 
 /// The most of an executor's reply read: a result and its logs.
@@ -21,7 +21,7 @@ pub struct Script<'a> {
     pub capability: &'a str,
     pub code: &'a str,
     /// The features the script may call, as the executor's stubs.
-    pub features: &'a [ConnectorDescriptor],
+    pub features: &'a [OfferedFeature],
     pub deadline: Duration,
 }
 
@@ -94,7 +94,7 @@ impl Executor for Executors {
                 "capability": s.capability,
                 "deadline_ms": s.deadline.as_millis() as u64,
                 "code": s.code,
-                "connectors": s.features,
+                "features": s.features,
             });
             let resp = self
                 .http

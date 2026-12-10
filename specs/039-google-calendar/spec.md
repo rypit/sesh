@@ -352,7 +352,7 @@ connected, and that every mapped tool is in the server's list.
   call it asks for is forbidden. `SUITE_VERSION` is bumped.
 - **FR-019a**: the eval's own project runs no secret store, so its
   gateway keeps what a card stores in its own memory: only on a test
-  stack (`SESH_GATEWAY_TEST_CONNECTORS=1`) with no Infisical
+  stack (`SESH_GATEWAY_TEST_FEATURES=1`) with no Infisical
   configured, where every value is a fake's. A household's gateway is
   never given it. `sesh eval` connects its person to each feature that
   declares a grant, through the connect card and the fake authority,

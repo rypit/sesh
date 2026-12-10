@@ -36,7 +36,7 @@ pub const TEST_RELAXATIONS: &[(&str, Place, &str)] = &[
         "Miniflux's refusal to fetch private addresses (ADR 0009)",
     ),
     (
-        "SESH_GATEWAY_TEST_CONNECTORS",
+        "SESH_GATEWAY_TEST_FEATURES",
         Place::ComposeRelax,
         "the gateway's refusal of the test-only features, and of the eval's test chat route (`/admin/test/chat`, ADR 0043 d32)",
     ),

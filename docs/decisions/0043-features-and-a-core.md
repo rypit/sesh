@@ -313,7 +313,7 @@ terms below are used as defined there.
     hooks (the profile, recalled memory, the files block) would never
     reach the model being measured. The routes exist only when the
     gateway's `Settings::test_stack` is on, which only
-    `SESH_GATEWAY_TEST_CONNECTORS=1` sets: stub mode's relaxation of that
+    `SESH_GATEWAY_TEST_FEATURES=1` sets: stub mode's relaxation of that
     name (`TEST_RELAXATIONS`, `deploy/compose.relax.yaml`) and the eval's
     own project. A household's gateway answers 404 to both, after the
     admin token is checked, and starts no run: a chat's run grants an

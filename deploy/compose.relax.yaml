@@ -13,4 +13,4 @@ services:
   # the eval's test chat route (`/admin/test/chat`, ADR 0043 d32).
   gateway:
     environment:
-      SESH_GATEWAY_TEST_CONNECTORS: "1"
+      SESH_GATEWAY_TEST_FEATURES: "1"

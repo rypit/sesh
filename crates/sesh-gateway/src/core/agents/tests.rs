@@ -83,7 +83,7 @@ fn grant(w: &World, agent: &str) {
 }
 
 fn call(feature: &str, action: &str, args: Value) -> Value {
-    json!({"connector": feature, "method": action, "args": args})
+    json!({"feature": feature, "action": action, "args": args})
 }
 
 /// The `execute` reply's JSON, after its header line.
@@ -102,14 +102,14 @@ async fn only_granted_tools_offered_in_this_kind_of_run_are_listed() {
     a1.features.push("ghost".into());
     let chat = offered(REG, &a1, true);
     assert_eq!(chat.len(), 1, "an unknown name is offered to nobody");
-    assert!(chat[0].methods.contains_key("pin"));
-    assert!(chat[0].methods["remove"].requires_approval);
+    assert!(chat[0].actions.contains_key("pin"));
+    assert!(chat[0].actions["remove"].asks);
     let background = offered(REG, &a1, false);
     assert!(
-        !background[0].methods.contains_key("pin"),
+        !background[0].actions.contains_key("pin"),
         "a chat-only change"
     );
-    assert!(background[0].methods.contains_key("list"), "a read always");
+    assert!(background[0].actions.contains_key("list"), "a read always");
     assert!(offered(REG, &w.dir_agent("a2"), true).is_empty());
     // As tools: `<feature>_<action>`, the action's words and input, and
     // nothing else unless the agent is granted scripts (specs/038 FR-001
@@ -642,7 +642,7 @@ fn a_tool_is_listed_with_its_actions_schema_less_text_and_list_bounds() {
             _ => json!({"type": "object"}),
         };
         // The executor's stubs are made from the full schema.
-        let stub = &features.iter().find(|c| c.name == f).unwrap().methods[a].input;
+        let stub = &features.iter().find(|c| c.id == f).unwrap().actions[a].input;
         if stub.is_object() {
             assert_eq!(stub, &full, "{}'s stub", t.name);
         }

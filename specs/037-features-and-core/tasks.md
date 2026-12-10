@@ -136,5 +136,11 @@ deleted: [x] T019 `library` · [x] T020 `files` · [x] T021 `news` (was `feeds`)
   upstream names.
 - [ ] T040 Follow-up, not in this change: an eval task that files a
   document by reference.
+- [x] T041 Follow-up (issue #110): the last names from before features.
+  `ConnectorDescriptor` and `MethodDescriptor` are `OfferedFeature` and
+  `OfferedAction` (`id`, `about`, `actions`; `about`, `input`, `asks`),
+  the executor is sent `features` and calls back with `{feature, action,
+  args}`, and a test stack's gateway is `SESH_GATEWAY_TEST_FEATURES=1`.
+  No crate is renamed.
 - [x] T037 The ledger: every line names its test. `make check`, the
   stack tier and the eval pass. Open the pull request.

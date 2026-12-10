@@ -409,14 +409,16 @@ impl AgentsFile {
     }
 }
 
-/// A method a connector offers.
+/// One action of an [`OfferedFeature`]: what an agent is told of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MethodDescriptor {
-    pub description: String,
-    /// JSON Schema subset (see the gateway's `schema` module).
+pub struct OfferedAction {
+    /// What the action does, in the feature's words.
+    pub about: String,
+    /// Its arguments' JSON Schema (the gateway's `core/input.rs`).
     pub input: Value,
+    /// Whether the person may be asked before it runs.
     #[serde(default)]
-    pub requires_approval: bool,
+    pub asks: bool,
 }
 
 /// How the approval page shows a value (specs/012 research.md R4).
@@ -454,24 +456,19 @@ impl FieldKind {
     }
 }
 
-/// A connector: a namespace of methods, as the executor and agents see it.
+/// A feature as one agent is offered it in one run: its id, what it is
+/// for and its actions by id. The gateway builds these for the agent's
+/// tool list and sends them to the executor for a script's stubs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectorDescriptor {
-    pub name: String,
-    pub instructions: String,
-    pub methods: BTreeMap<String, MethodDescriptor>,
-    /// Credentials the connector needs, by name (specs/004 data-model.md).
-    /// Only the gateway ever holds their values.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub credentials: Vec<String>,
+pub struct OfferedFeature {
+    pub id: String,
+    pub about: String,
+    pub actions: BTreeMap<String, OfferedAction>,
 }
 
-/// Where a credential lives in the secret store: `<CONNECTOR>__<NAME>`.
-pub fn credential_key(connector: &str, name: &str) -> String {
-    format!(
-        "{}__{name}",
-        connector.to_ascii_uppercase().replace('-', "_")
-    )
+/// Where a credential lives in the secret store: `<FEATURE>__<NAME>`.
+pub fn credential_key(feature: &str, name: &str) -> String {
+    format!("{}__{name}", feature.to_ascii_uppercase().replace('-', "_"))
 }
 
 #[cfg(test)]

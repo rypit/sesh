@@ -33,7 +33,7 @@ use super::kernel::{Authorised, Kernel};
 use super::runs::Run;
 use super::seams::executor::Executor;
 use serde_json::{Value, json};
-use sesh_core::{Agent, ConnectorDescriptor, MethodDescriptor};
+use sesh_core::{Agent, OfferedAction, OfferedFeature};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -90,19 +90,19 @@ impl Surface {
     /// The features `agent` may use in `run`, as its tools and as the
     /// executor's stubs: granted, in the registry, and
     /// each action offered as a tool in this kind of run.
-    pub fn offered(&self, agent: &Agent, run: Option<&Run>) -> Vec<ConnectorDescriptor> {
+    pub fn offered(&self, agent: &Agent, run: Option<&Run>) -> Vec<OfferedFeature> {
         let chat = run.is_none_or(Run::is_chat);
         offered(self.kernel.registry, agent, chat)
     }
 }
 
 /// [`Surface::offered`] over `registry`.
-pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<ConnectorDescriptor> {
+pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<OfferedFeature> {
     registry
         .iter()
         .filter(|f| agent.features.iter().any(|c| c == f.id))
         .filter_map(|f| {
-            let methods: std::collections::BTreeMap<String, MethodDescriptor> = f
+            let actions: std::collections::BTreeMap<String, OfferedAction> = f
                 .actions
                 .iter()
                 .filter(|a| match a.surfaces.tool {
@@ -114,19 +114,18 @@ pub fn offered(registry: &[&Feature], agent: &Agent, chat: bool) -> Vec<Connecto
                     let asks = matches!(&a.does, Does::Change(c) if !matches!(c.ask, super::declare::Ask::Never));
                     (
                         a.id.to_string(),
-                        MethodDescriptor {
-                            description: a.about.text(),
+                        OfferedAction {
+                            about: a.about.text(),
                             input: a.run.input().unwrap_or(Value::Null),
-                            requires_approval: asks,
+                            asks,
                         },
                     )
                 })
                 .collect();
-            (!methods.is_empty()).then(|| ConnectorDescriptor {
-                name: f.id.to_string(),
-                instructions: f.about.text(),
-                methods,
-                credentials: vec![],
+            (!actions.is_empty()).then(|| OfferedFeature {
+                id: f.id.to_string(),
+                about: f.about.text(),
+                actions,
             })
         })
         .collect()
@@ -194,22 +193,18 @@ pub fn feature_id(id: &str) -> bool {
 /// The offered actions as tools, in the registry's order. `features`
 /// keeps each action's whole schema, for the executor's stubs; only
 /// what is listed here is cut (specs/047 FR-005).
-pub fn tools(features: &[ConnectorDescriptor]) -> Vec<ToolDecl> {
+pub fn tools(features: &[OfferedFeature]) -> Vec<ToolDecl> {
     let mut out = vec![];
-    for c in features {
-        for (name, m) in &c.methods {
-            let gated = if m.requires_approval {
-                " May ask the person."
-            } else {
-                ""
-            };
+    for f in features {
+        for (action, a) in &f.actions {
+            let gated = if a.asks { " May ask the person." } else { "" };
             out.push(ToolDecl {
-                name: tool_name(&c.name, name),
-                description: format!("{}{gated}", m.description),
+                name: tool_name(&f.id, action),
+                description: format!("{}{gated}", a.about),
                 // Listed without a text's and a list's bounds (ADR 0048);
                 // the kernel checks the action's whole schema.
-                input: match &m.input {
-                    Value::Object(_) => super::input::listed(&m.input),
+                input: match &a.input {
+                    Value::Object(_) => super::input::listed(&a.input),
                     _ => json!({"type": "object"}),
                 },
             });

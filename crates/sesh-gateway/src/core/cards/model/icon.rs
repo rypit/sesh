@@ -3,7 +3,7 @@
 //! from its codepoint in the font sesh ships (`assets/card-icons.woff2`,
 //! made by `scripts/subset-icons.py`). The HTML names an icon only by a
 //! fixed class; nothing from outside, an argument or an agent chooses
-//! one: a card's kind does, and an approval's the connector that asks.
+//! one: a card's kind does, and an approval's the feature that asks.
 
 /// An icon a card can show. A new one is a variant here, its name in
 /// `scripts/subset-icons.py`'s list, the font made again, and a rule in

@@ -248,7 +248,7 @@ services:
       SESH_AGENTS_FILE: /etc/sesh/agents.toml
       SESH_THEME_FILE: /etc/sesh-theme/custom.css
       SESH_AUDIT_DATABASE_URL: postgresql://sesh_gateway:${GATEWAY_DB_PASSWORD:?run sesh init}@postgres:5432/gateway
-      SESH_GATEWAY_TEST_CONNECTORS: ${SESH_GATEWAY_TEST_CONNECTORS:-0}
+      SESH_GATEWAY_TEST_FEATURES: ${SESH_GATEWAY_TEST_FEATURES:-0}
       # Approvals and credentials (specs/004, ADR 0007).
       SESH_GATEWAY_ADMIN_TOKEN: ${SESH_GATEWAY_ADMIN_TOKEN:?run sesh init}
       SESH_NTFY_URL: http://ntfy:80
