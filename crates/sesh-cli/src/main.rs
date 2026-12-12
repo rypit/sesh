@@ -449,6 +449,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             };
             let http = UreqHttp::new(Duration::from_secs(30));
+            {
+                use std::io::IsTerminal;
+                let mode = setup::banner::mode(
+                    std::io::stdout().is_terminal(),
+                    std::env::var("NO_COLOR").ok().as_deref(),
+                    std::env::var("TERM").ok().as_deref(),
+                );
+                setup::banner::play(&mut std::io::stdout(), mode, &std::thread::sleep)?;
+            }
             let stdin = std::io::stdin();
             let mut input = stdin.lock();
             let mut out = std::io::stdout();

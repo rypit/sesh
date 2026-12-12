@@ -119,7 +119,9 @@ cargo install --path crates/sesh-cli
 sesh setup                        # asks, then starts everything
 ```
 
-`sesh setup` checks Docker first, then asks a few questions: where
+`sesh setup` checks Docker first, opens with a short animated banner
+(a still one under `NO_COLOR`, none in a pipe), then asks a few
+questions: where
 your inference server is (any OpenAI-compatible one), which of its
 models are the chat, the embedding and the reranking model, who the
 first person is, and what their agent may use. It lists the server's

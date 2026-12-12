@@ -8,6 +8,7 @@
 //! Questions and answers are lines (plan D1): it works over SSH and with
 //! piped answers.
 
+pub mod banner;
 pub mod probe;
 
 use crate::agent;

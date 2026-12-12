@@ -28,6 +28,8 @@ description: "Task list for spec 048: a guided setup"
 - [x] T010 [US1] `cli/main.rs`: `sesh setup [--stub]`: prerequisites (exit 3), plan, the yes, apply, `up::run`, the doctor's checks (moved into a function, plan D8), the closing lines (FR-001, FR-010).
 - [x] T011 [US3] `crates/sesh-cli/tests/stack/lifecycle.rs`: a step that runs `sesh setup` on the group's install, with no answers: nothing asked, no file changed, the stack started and the doctor's checks run (SC-004). Written; not yet run (T013).
 
+- [x] T016 `cli/setup/banner.rs` (FR-012), tests first: every frame is one size, at most 72 columns, and the same picture with and without colour; the name is solid only in the last frame and lowercase; nothing is drawn off a terminal, a plain still under `NO_COLOR` or `TERM=dumb`; each frame but the last is drawn over. `cli/main.rs` plays it after the prerequisites.
+
 ## Phase 4: The words
 
 - [x] T012 `README.md` (Try it), `AGENTS.md` (Commands), `docs/architecture/solutions-architecture.md` (the inference row), `specs/029-inference-setup` is history and stays.
