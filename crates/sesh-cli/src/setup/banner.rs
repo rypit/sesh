@@ -230,21 +230,22 @@ fn rows(frame: usize) -> Vec<Vec<Cell>> {
     out
 }
 
-/// The name's colours, top to bottom (256-colour codes).
-const NAME_COLOURS: [u8; 5] = [213, 207, 201, 199, 197];
+/// The banner is monochrome: greys from the terminal's 256 colours.
+/// The name's, top to bottom.
+const NAME_COLOURS: [u8; 5] = [255, 253, 251, 249, 247];
 
 fn colour(style: Style) -> Option<String> {
     let code = match style {
         Style::None => return None,
-        Style::Bar => 197,
+        Style::Bar => 250,
         Style::Name(row) => NAME_COLOURS[row.min(NAME_COLOURS.len() - 1)],
-        Style::Noise => 231,
-        Style::Ghost => 51,
-        Style::Shadow => 53,
+        Style::Noise => 255,
+        Style::Ghost => 241,
+        Style::Shadow => 237,
         Style::Rain => 236,
-        Style::RainHead => 88,
+        Style::RainHead => 243,
         Style::Label => 245,
-        Style::Value => 231,
+        Style::Value => 255,
         Style::Dots => 236,
     };
     Some(format!("\x1b[38;5;{code}m"))
@@ -342,8 +343,15 @@ mod tests {
         }
         // The still picture holds no noise and no knocked row.
         let still = frame(FRAMES - 1, true);
-        assert!(!still.contains("38;5;51m") && !still.contains("38;5;88m"));
-        assert!(frame(15, true).contains("38;5;51m"), "no glitch");
+        assert!(!still.contains("38;5;241m") && !still.contains("38;5;243m"));
+        assert!(frame(15, true).contains("38;5;241m"), "no glitch");
+        // Monochrome: every colour is one of the terminal's greys.
+        for n in 0..FRAMES {
+            for code in frame(n, true).split("\x1b[38;5;").skip(1) {
+                let code: u8 = code.split('m').next().unwrap().parse().unwrap();
+                assert!(code >= 232, "frame {n} uses colour {code}");
+            }
+        }
         // The name is lowercase, always.
         assert!(last.contains("sesh ") && !last.contains("Sesh") && !last.contains("SESH"));
         assert!(last.contains(sesh_core::VERSION));

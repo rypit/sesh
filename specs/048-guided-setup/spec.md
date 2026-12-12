@@ -189,7 +189,8 @@ start the stack.
   of an nfo file: the name shaking into place out of noise, digits
   raining behind it, two late glitches, and a few lines of what sesh
   is that decrypt under it (the person asked for something edgier
-  than the first, a night sky over a house). It is animated and coloured where the
+  than the first, a night sky over a house, and then for it in
+  monochrome: it uses only greys). It is animated and coloured where the
   terminal takes it, a still plain picture under `NO_COLOR` or
   `TERM=dumb`, and absent when the output is not a terminal. It is at
   most 72 columns, takes about a second and a half, and comes after the
