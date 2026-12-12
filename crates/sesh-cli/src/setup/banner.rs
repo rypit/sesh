@@ -1,6 +1,8 @@
 //! The banner `sesh setup` opens with (specs/048 FR-012): an nfo-style
-//! plate. The name shakes into place out of noise, with digits raining
-//! behind it, glitches twice and holds; the words under it decrypt.
+//! plate. The name shakes into place out of noise, glitches twice and
+//! holds; around it is a circuit of nodes, and pulses run from a node on
+//! one side, through the name, to a node on the other, as an agent's
+//! calls go through the gateway; the words under it decrypt.
 //! Drawn only on a terminal; animated and coloured only where the terminal takes
 //! it. It is decoration: it asks nothing, reads nothing and says
 //! nothing an operator needs.
@@ -38,7 +40,7 @@ const ROWS: usize = 9;
 // It fits a terminal of 72 columns (FR-012).
 const _: () = assert!(WIDTH <= 72);
 /// The frames of the animation; the last is the still picture.
-pub const FRAMES: usize = 24;
+pub const FRAMES: usize = 34;
 const FRAME_TIME: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,8 +54,11 @@ enum Style {
     /// A row of the name knocked sideways.
     Ghost,
     Shadow,
-    Rain,
-    RainHead,
+    Wire,
+    Node,
+    /// A pulse on a wire, by how far behind its head, and a node it
+    /// leaves or reaches.
+    Pulse(usize),
     Label,
     Value,
     Dots,
@@ -72,7 +77,97 @@ const NAME_AT: (usize, usize) = (2, 14);
 
 /// What the name and the words are made of before they settle.
 const NOISE: [char; 12] = ['░', '▒', '▓', '#', '%', '/', '\\', '<', '>', '0', '1', 'x'];
-const RAIN: [char; 4] = ['0', '1', ':', '.'];
+
+/// The circuit's traces on the way in: each from a node, by its
+/// corners, to the cell beside the name. The traces out are these,
+/// mirrored. No two share a cell.
+const TRACES: [&[(usize, usize)]; 7] = [
+    &[(0, 1), (0, 6), (2, 6), (2, 12)],
+    &[(2, 1), (2, 4), (3, 4), (3, 12)],
+    &[(4, 1), (4, 12)],
+    &[(6, 1), (6, 4), (5, 4), (5, 12)],
+    &[(8, 1), (8, 6), (6, 6), (6, 12)],
+    &[(0, 12), (0, 26), (1, 26)],
+    &[(8, 14), (8, 30), (7, 30)],
+];
+
+/// The pulses: the frame each leaves its node, the trace it comes in
+/// by and the trace it goes out by.
+const PULSES: [(usize, usize, usize); 7] = [
+    (0, 2, 0),
+    (2, 5, 4),
+    (4, 4, 2),
+    (6, 0, 6),
+    (8, 6, 5),
+    (10, 1, 3),
+    (13, 3, 1),
+];
+
+/// A trace's cells, node first. `out` mirrors it to the other side.
+fn trace(n: usize, out: bool) -> Vec<(usize, usize)> {
+    let mut cells: Vec<(usize, usize)> = vec![];
+    for pair in TRACES[n].windows(2) {
+        let ((r0, c0), (r1, c1)) = (pair[0], pair[1]);
+        let steps = r0.abs_diff(r1) + c0.abs_diff(c1);
+        for k in 0..=steps {
+            let r = if r1 >= r0 {
+                r0 + k.min(r1 - r0)
+            } else {
+                r0 - k.min(r0 - r1)
+            };
+            let c = if c1 >= c0 {
+                c0 + k.min(c1 - c0)
+            } else {
+                c0 - k.min(c0 - c1)
+            };
+            if cells.last() != Some(&(r, c)) {
+                cells.push((r, c));
+            }
+        }
+    }
+    if out {
+        for cell in &mut cells {
+            cell.1 = WIDTH - 1 - cell.1;
+        }
+    }
+    cells
+}
+
+/// The line a trace draws in a cell, from the cells before and after
+/// it; its last cell runs on into the name. `heavy` is a pulse's.
+fn line(cells: &[(usize, usize)], k: usize, heavy: bool) -> char {
+    let toward = |a: (usize, usize), b: (usize, usize)| -> u8 {
+        if b.0 < a.0 {
+            1
+        } else if b.1 > a.1 {
+            2
+        } else if b.0 > a.0 {
+            4
+        } else {
+            8
+        }
+    };
+    let here = cells[k];
+    let back = toward(here, cells[k - 1]);
+    let on = match cells.get(k + 1) {
+        Some(next) => toward(here, *next),
+        // Straight on, into the name.
+        None => toward(cells[k - 1], here),
+    };
+    let glyphs = if heavy {
+        ['┃', '━', '┏', '┓', '┗', '┛']
+    } else {
+        ['│', '─', '┌', '┐', '└', '┘']
+    };
+    match back | on {
+        5 | 1 | 4 => glyphs[0],
+        6 => glyphs[2],
+        12 => glyphs[3],
+        3 => glyphs[4],
+        9 => glyphs[5],
+        _ => glyphs[1],
+    }
+}
 
 /// A fixed scramble of three numbers: the same picture every time.
 fn mix(a: usize, b: usize, c: usize) -> usize {
@@ -107,25 +202,6 @@ fn knock(row: usize, frame: usize) -> isize {
 fn scene(frame: usize) -> Vec<Vec<Cell>> {
     let last = frame + 1 >= FRAMES;
     let mut grid = vec![vec![(' ', Style::None); WIDTH]; ROWS];
-    // Rain behind the name: columns of digits falling.
-    for c in 0..WIDTH {
-        if !mix(c, 7, 0).is_multiple_of(3) {
-            continue;
-        }
-        let head = (frame + mix(c, 1, 0) % 16) % 16;
-        for tail in 0..4 {
-            let Some(r) = head.checked_sub(tail).filter(|r| *r < ROWS) else {
-                continue;
-            };
-            let glyph = RAIN[mix(c, r, frame / 2) % RAIN.len()];
-            let style = if tail == 0 && !last {
-                Style::RainHead
-            } else {
-                Style::Rain
-            };
-            grid[r][c] = (glyph, style);
-        }
-    }
     // The name: noise that settles, cell by cell, into its letters.
     for (i, row) in NAME.iter().enumerate() {
         let shift = if last { 0 } else { knock(i, frame) };
@@ -147,18 +223,76 @@ fn scene(frame: usize) -> Vec<Vec<Cell>> {
                 && (0..WIDTH as isize).contains(&col)
             {
                 grid[NAME_AT.0 + i][col as usize] = cell;
-            } else if (0..WIDTH as isize).contains(&col) {
-                // The name's own gaps hide the rain behind them.
-                grid[NAME_AT.0 + i][col as usize] = (' ', Style::None);
             }
         }
     }
     // Its shadow on the floor, once it has settled.
+    let (floor, bottom) = (NAME_AT.0 + NAME.len(), NAME[NAME.len() - 1]);
     if frame >= 12 {
-        let (floor, bottom) = (NAME_AT.0 + NAME.len(), NAME[NAME.len() - 1]);
         for (j, ch) in bottom.chars().enumerate() {
-            if ch != ' ' && NAME_AT.1 + j + 1 < WIDTH {
+            if ch != ' ' {
                 grid[floor][NAME_AT.1 + j + 1] = ('░', Style::Shadow);
+            }
+        }
+    }
+    // The circuit: a node and a trace to the name, and the same out.
+    for n in 0..TRACES.len() {
+        for out in [false, true] {
+            let cells = trace(n, out);
+            grid[cells[0].0][cells[0].1] = ('○', Style::Node);
+            for k in 1..cells.len() {
+                grid[cells[k].0][cells[k].1] = (line(&cells, k, false), Style::Wire);
+            }
+        }
+    }
+    if last {
+        return grid;
+    }
+    // The pulses: out of a node, down its trace, through the name (its
+    // floor lights), and up another trace to a node on the far side.
+    for (start, by, to) in PULSES {
+        let Some(t) = frame.checked_sub(start) else {
+            continue;
+        };
+        let (inward, mut outward) = (trace(by, false), trace(to, true));
+        outward.reverse();
+        let through = inward.len().div_ceil(2);
+        let arrives = through + 2 + outward.len().div_ceil(2);
+        if t < 3 {
+            grid[inward[0].0][inward[0].1] = ('●', Style::Pulse(0));
+        }
+        if (through..through + 3).contains(&t) {
+            for (j, ch) in bottom.chars().enumerate() {
+                if ch != ' ' {
+                    grid[floor][NAME_AT.1 + j + 1] = ('▒', Style::Pulse(1));
+                }
+            }
+        }
+        if (arrives..arrives + 5).contains(&t) {
+            let node = outward[outward.len() - 1];
+            grid[node.0][node.1] = ('●', Style::Pulse(0));
+        }
+        // Two cells a frame, with a tail. The node's own cell is not a line.
+        for (cells, from, node) in [(&inward, 0, 0), (&outward, through + 2, outward.len() - 1)] {
+            let Some(head) = t.checked_sub(from).map(|t| t * 2) else {
+                continue;
+            };
+            for tail in 0..3 {
+                let Some(k) = head
+                    .checked_sub(tail)
+                    .filter(|k| *k < cells.len() && *k != node)
+                else {
+                    continue;
+                };
+                // A line is drawn from the node's end, whichever way the pulse runs.
+                let glyph = if node == 0 {
+                    line(cells, k, true)
+                } else {
+                    let mut towards_name = (*cells).clone();
+                    towards_name.reverse();
+                    line(&towards_name, cells.len() - 1 - k, true)
+                };
+                grid[cells[k].0][cells[k].1] = (glyph, Style::Pulse(tail));
             }
         }
     }
@@ -242,8 +376,9 @@ fn colour(style: Style) -> Option<String> {
         Style::Noise => 255,
         Style::Ghost => 241,
         Style::Shadow => 237,
-        Style::Rain => 236,
-        Style::RainHead => 243,
+        Style::Wire => 238,
+        Style::Node => 245,
+        Style::Pulse(behind) => [255, 250, 244][behind.min(2)],
         Style::Label => 245,
         Style::Value => 255,
         Style::Dots => 236,
@@ -343,7 +478,7 @@ mod tests {
         }
         // The still picture holds no noise and no knocked row.
         let still = frame(FRAMES - 1, true);
-        assert!(!still.contains("38;5;241m") && !still.contains("38;5;243m"));
+        assert!(!still.contains("38;5;241m"));
         assert!(frame(15, true).contains("38;5;241m"), "no glitch");
         // Monochrome: every colour is one of the terminal's greys.
         for n in 0..FRAMES {
@@ -355,6 +490,59 @@ mod tests {
         // The name is lowercase, always.
         assert!(last.contains("sesh ") && !last.contains("Sesh") && !last.contains("SESH"));
         assert!(last.contains(sesh_core::VERSION));
+    }
+
+    #[test]
+    fn every_pulse_goes_through_the_name() {
+        // The circuit says what sesh is: no trace joins the two sides
+        // but through the name, and no two traces share a cell.
+        let name_cols = NAME_AT.1..NAME_AT.1 + NAME[0].chars().count();
+        let mut seen = std::collections::BTreeSet::new();
+        for n in 0..TRACES.len() {
+            for out in [false, true] {
+                let cells = trace(n, out);
+                for (r, c) in &cells {
+                    assert!(*r < ROWS && *c < WIDTH, "trace {n} leaves the scene");
+                    let in_name =
+                        (NAME_AT.0..NAME_AT.0 + NAME.len()).contains(r) && name_cols.contains(c);
+                    assert!(!in_name, "trace {n} crosses the name");
+                    assert!(seen.insert((*r, *c)), "trace {n} shares ({r}, {c})");
+                }
+                // It ends beside the name, or just above or below it.
+                let (r, c) = cells[cells.len() - 1];
+                let beside = c + 2 == name_cols.start || c == name_cols.end + 1;
+                let over =
+                    name_cols.contains(&c) && (r + 1 == NAME_AT.0 || r == NAME_AT.0 + NAME.len());
+                assert!(beside || over, "trace {n} ends at ({r}, {c})");
+                // One side's traces stay on that side of the name's middle.
+                let middle = WIDTH / 2;
+                assert!(
+                    cells.iter().all(|(_, c)| (*c >= middle) == out),
+                    "trace {n}"
+                );
+            }
+        }
+        for (_, by, to) in PULSES {
+            assert!(by < TRACES.len() && to < TRACES.len());
+        }
+        // Pulses run while it plays, and the still picture has none:
+        // only the traces and their empty nodes.
+        let moving = frame(5, false);
+        assert!(moving.contains('●') && moving.contains('━'), "{moving}");
+        let still = frame(FRAMES - 1, false);
+        for pulse in ['●', '━', '┃', '┏', '┓', '┗', '┛'] {
+            assert!(!still.contains(pulse), "{pulse} in the still picture");
+        }
+        assert_eq!(still.matches('○').count(), 2 * TRACES.len());
+        // Every pulse has reached its node before the last frame.
+        for (start, by, to) in PULSES {
+            let ends =
+                start + trace(by, false).len().div_ceil(2) + 2 + trace(to, true).len().div_ceil(2);
+            assert!(
+                ends + 2 < FRAMES,
+                "the pulse from frame {start} is cut short"
+            );
+        }
     }
 
     #[test]

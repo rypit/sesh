@@ -186,17 +186,20 @@ start the stack.
   is the way for a script, and takes every setting as a flag.
 
 - **FR-012**: On a terminal, setup opens with a banner in the manner
-  of an nfo file: the name shaking into place out of noise, digits
-  raining behind it, two late glitches, and a few lines of what sesh
-  is that decrypt under it (the person asked for something edgier
-  than the first, a night sky over a house, and then for it in
-  monochrome: it uses only greys). It is animated and coloured where the
-  terminal takes it, a still plain picture under `NO_COLOR` or
-  `TERM=dumb`, and absent when the output is not a terminal. It is at
-  most 72 columns, takes about a second and a half, and comes after the
-  prerequisites are checked. It is decoration: no question and no
-  fact the operator needs is in it. (Asked for by the person,
-  2026-12-12.)
+  of an nfo file: the name shaking into place out of noise and
+  glitching twice; around it a circuit of nodes and traces, with
+  pulses that leave a node on one side, pass through the name and
+  reach a node on the other, as an agent's calls pass through the
+  gateway (no trace joins the two sides any other way); and a few
+  lines of what sesh is that decrypt under it. It is monochrome, in
+  the terminal's greys. It is animated where the terminal takes it, a
+  still plain picture under `NO_COLOR` or `TERM=dumb`, and absent
+  when the output is not a terminal. It is at most 72 columns, takes
+  about two seconds, and comes after the prerequisites are checked.
+  It is decoration: no question and no fact the operator needs is in
+  it. (Asked for by the person, 2026-12-12, who chose this look over
+  a night sky, falling digits, a layered network, matrix arithmetic
+  and a ripple.)
 
 ## Success Criteria
 
