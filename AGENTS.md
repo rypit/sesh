@@ -220,6 +220,11 @@ diagram in the same change (`docs/architecture/README.md`;
 
 The operator's side:
 
+- `sesh setup [--stub]`: the guided way to an install (specs/048, ADR
+  0049). It asks, then calls what `init`, `user add`, `agent add`,
+  `up` and the doctor call, and writes nothing before the yes.
+  `crates/sesh-cli/src/setup/probe.rs` is the CLI's only module that
+  reaches the inference server, by the OpenAI-compatible API only.
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>

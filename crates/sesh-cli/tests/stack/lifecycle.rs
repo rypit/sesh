@@ -202,6 +202,46 @@ pub(crate) fn lifecycle_stack() {
         assert_eq!(status_of(&checks, c), "pass", "L-OPS-039: {checks}");
     }
 
+    s.step(
+        "specs/048 US3",
+        "`sesh setup` on a set-up install asks nothing, keeps what is there, starts the stack and runs the doctor's checks",
+    );
+    let agents_before = std::fs::read(s.dir.join("gateway/agents.toml")).unwrap();
+    let config_before = std::fs::read(s.dir.join("sesh.toml")).unwrap();
+    // No terminal and no answers: a question would stop it with exit 2.
+    let out = s.sesh_env(&ENV, &["setup"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "specs/048: `sesh setup` asked for something or lacked a prerequisite: {said}"
+    );
+    for part in [
+        "kept: the inference configuration",
+        "kept: the people (",
+        "kept: the agents (",
+        "starting the stack",
+        // The doctor's checks ran, after `sesh up`.
+        "network-layout",
+    ] {
+        assert!(said.contains(part), "specs/048: no {part:?} in: {said}");
+    }
+    assert!(!said.contains("Set this up now?"), "specs/048: {said}");
+    assert_eq!(
+        std::fs::read(s.dir.join("gateway/agents.toml")).unwrap(),
+        agents_before,
+        "specs/048: the agents changed"
+    );
+    assert_eq!(
+        std::fs::read(s.dir.join("sesh.toml")).unwrap(),
+        config_before,
+        "specs/048: sesh.toml changed"
+    );
+    printed.push(said);
+
     s.step("L-OPS-038", "`sesh down` stops the stack");
     printed.push(s.sesh_ok(&["down"]));
     assert!(
