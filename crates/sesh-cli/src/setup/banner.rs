@@ -1,6 +1,7 @@
 //! The banner `sesh setup` opens with (specs/048 FR-012): an nfo-style
-//! scene, a night sky over a house, with the name fading in. Drawn only
-//! on a terminal; animated and coloured only where the terminal takes
+//! plate. The name shakes into place out of noise, with digits raining
+//! behind it, glitches twice and holds; the words under it decrypt.
+//! Drawn only on a terminal; animated and coloured only where the terminal takes
 //! it. It is decoration: it asks nothing, reads nothing and says
 //! nothing an operator needs.
 
@@ -31,175 +32,220 @@ pub fn mode(is_terminal: bool, no_color: Option<&str>, term: Option<&str>) -> Mo
     }
 }
 
-/// The scene's width inside its border, and its rows.
-const WIDTH: usize = 66;
-const ROWS: usize = 10;
-// With its border it fits a terminal of 72 columns (FR-012).
-const _: () = assert!(WIDTH + 2 <= 72);
+/// The banner's width, and the rows of its scene.
+const WIDTH: usize = 70;
+const ROWS: usize = 9;
+// It fits a terminal of 72 columns (FR-012).
+const _: () = assert!(WIDTH <= 72);
 /// The frames of the animation; the last is the still picture.
-pub const FRAMES: usize = 18;
-const FRAME_TIME: Duration = Duration::from_millis(70);
+pub const FRAMES: usize = 24;
+const FRAME_TIME: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
     None,
-    Border,
-    Star,
-    /// The name, coloured by its column.
+    Bar,
+    /// The name, coloured by its row.
     Name(usize),
-    House,
-    Lit,
-    Text,
+    /// What the name is made of before it settles.
+    Noise,
+    /// A row of the name knocked sideways.
+    Ghost,
+    Shadow,
+    Rain,
+    RainHead,
+    Label,
+    Value,
     Dots,
 }
 
 type Cell = (char, Style);
 
 const NAME: [&str; 5] = [
-    " █████    ████    █████   ██     ",
-    "██       ██  ██  ██       ██     ",
-    " ████    ██████   ████    █████  ",
-    "    ██   ██           ██  ██  ██ ",
-    "█████     █████  █████    ██  ██ ",
+    " ▄██████▄   ▄██████▄   ▄██████▄  ██       ",
+    "██▀    ▀▀  ██▀    ██  ██▀    ▀▀  ██       ",
+    "▀██████▄   ████████▀  ▀██████▄   ███████▄ ",
+    "▄▄    ▀██  ██▄    ▄▄  ▄▄    ▀██  ██▀   ▀██",
+    "▀██████▀   ▀██████▀   ▀██████▀   ██     ██",
 ];
-const NAME_AT: (usize, usize) = (3, 4);
+const NAME_AT: (usize, usize) = (2, 14);
 
-const HOUSE: [&str; 5] = [
-    "   ╱╲",
-    "  ╱  ╲",
-    " ╱ ■■ ╲__________",
-    " │         ■  ■  │",
-    " │  ∩      ■  ■  │",
-];
-const HOUSE_AT: (usize, usize) = (4, 44);
-const HOUSE_WIDTH: usize = 18;
+/// What the name and the words are made of before they settle.
+const NOISE: [char; 12] = ['░', '▒', '▓', '#', '%', '/', '\\', '<', '>', '0', '1', 'x'];
+const RAIN: [char; 4] = ['0', '1', ':', '.'];
 
-/// How solid the name is: it fades in from the left.
-const SHADES: [char; 5] = [' ', '░', '▒', '▓', '█'];
-/// A star's glyphs as it twinkles.
-const TWINKLE: [char; 6] = ['.', '·', '*', '+', '·', ' '];
+/// A fixed scramble of three numbers: the same picture every time.
+fn mix(a: usize, b: usize, c: usize) -> usize {
+    let mut x = (a as u32)
+        .wrapping_mul(0x9e37_79b1)
+        .wrapping_add((b as u32).wrapping_mul(0x85eb_ca6b))
+        .wrapping_add((c as u32).wrapping_mul(0xc2b2_ae35))
+        .wrapping_add(0x5e5a);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297a_2d39);
+    x ^= x >> 15;
+    x as usize
+}
+
+/// How far a row of the name is knocked sideways in a frame: a shake
+/// that dies down as the name settles, then two late glitches.
+fn knock(row: usize, frame: usize) -> isize {
+    if frame < 10 {
+        let reach = (13 - frame) / 4;
+        (mix(row, frame, 3) % (2 * reach + 1)) as isize - reach as isize
+    } else if (frame == 15 && (1..=2).contains(&row)) || (frame == 18 && row == 0) {
+        3
+    } else if (frame == 16 && row == 3) || (frame == 18 && row == 4) {
+        -2
+    } else {
+        0
+    }
+}
 
 fn scene(frame: usize) -> Vec<Vec<Cell>> {
     let last = frame + 1 >= FRAMES;
     let mut grid = vec![vec![(' ', Style::None); WIDTH]; ROWS];
-    // The sky: the same stars every time, from a small generator.
-    let mut seed: u32 = 0x5e5a;
-    let mut next = |n: usize| {
-        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        ((seed >> 16) as usize) % n
-    };
-    for _ in 0..90 {
-        let (r, c, phase) = (next(ROWS - 1), next(WIDTH), next(TWINKLE.len()));
-        let in_name = (NAME_AT.0..NAME_AT.0 + NAME.len()).contains(&r) && c < 40;
-        let in_house = r >= HOUSE_AT.0 && c >= HOUSE_AT.1 - 1;
-        if !in_name && !in_house {
-            let glyph = TWINKLE[(frame / 2 + phase) % TWINKLE.len()];
-            grid[r][c] = (glyph, Style::Star);
+    // Rain behind the name: columns of digits falling.
+    for c in 0..WIDTH {
+        if !mix(c, 7, 0).is_multiple_of(3) {
+            continue;
         }
-    }
-    // A shooting star crosses the top of the sky while the name fades in.
-    if (2..12).contains(&frame) {
-        let head = WIDTH - 6 - (frame - 2) * 6;
-        for (k, ch) in "*--".chars().enumerate() {
-            grid[(frame - 2) / 4][head + k] = (ch, Style::Lit);
-        }
-    }
-    for (i, row) in NAME.iter().enumerate() {
-        for (j, ch) in row.chars().enumerate() {
-            if ch != ' ' {
-                let shade = if last {
-                    4
-                } else {
-                    ((frame * 4).saturating_sub(j) / 3).min(4)
-                };
-                grid[NAME_AT.0 + i][NAME_AT.1 + j] = (SHADES[shade], Style::Name(j));
-            }
-        }
-    }
-    let mut window = 0;
-    for (i, row) in HOUSE.iter().enumerate() {
-        for (j, ch) in row.chars().enumerate() {
-            let style = if ch == '■' {
-                window += 1;
-                // The lights come on one after another, late in the scene.
-                if last || frame >= 8 + window {
-                    Style::Lit
-                } else {
-                    Style::House
-                }
-            } else {
-                Style::House
+        let head = (frame + mix(c, 1, 0) % 16) % 16;
+        for tail in 0..4 {
+            let Some(r) = head.checked_sub(tail).filter(|r| *r < ROWS) else {
+                continue;
             };
-            if ch != ' ' {
-                grid[HOUSE_AT.0 + i][HOUSE_AT.1 + j] = (ch, style);
+            let glyph = RAIN[mix(c, r, frame / 2) % RAIN.len()];
+            let style = if tail == 0 && !last {
+                Style::RainHead
+            } else {
+                Style::Rain
+            };
+            grid[r][c] = (glyph, style);
+        }
+    }
+    // The name: noise that settles, cell by cell, into its letters.
+    for (i, row) in NAME.iter().enumerate() {
+        let shift = if last { 0 } else { knock(i, frame) };
+        for (j, ch) in row.chars().enumerate() {
+            let settled = last || frame >= 2 + mix(i, j, 5) % 11;
+            let cell = if settled {
+                let style = if shift != 0 && frame >= 10 {
+                    Style::Ghost
+                } else {
+                    Style::Name(i)
+                };
+                (ch != ' ').then_some((ch, style))
+            } else {
+                (ch != ' ' || mix(i, j, frame + 100).is_multiple_of(4))
+                    .then(|| (NOISE[mix(i, j, frame) % NOISE.len()], Style::Noise))
+            };
+            let col = (NAME_AT.1 + j) as isize + shift;
+            if let Some(cell) = cell
+                && (0..WIDTH as isize).contains(&col)
+            {
+                grid[NAME_AT.0 + i][col as usize] = cell;
+            } else if (0..WIDTH as isize).contains(&col) {
+                // The name's own gaps hide the rain behind them.
+                grid[NAME_AT.0 + i][col as usize] = (' ', Style::None);
             }
         }
     }
-    debug_assert!(HOUSE.iter().all(|r| r.chars().count() <= HOUSE_WIDTH));
-    for cell in &mut grid[ROWS - 1] {
-        *cell = ('─', Style::House);
+    // Its shadow on the floor, once it has settled.
+    if frame >= 12 {
+        let (floor, bottom) = (NAME_AT.0 + NAME.len(), NAME[NAME.len() - 1]);
+        for (j, ch) in bottom.chars().enumerate() {
+            if ch != ' ' && NAME_AT.1 + j + 1 < WIDTH {
+                grid[floor][NAME_AT.1 + j + 1] = ('░', Style::Shadow);
+            }
+        }
     }
     grid
 }
 
-/// An nfo's line: a label, a leader of dots, a value.
-fn leader(label: &str, value: &str) -> Vec<Cell> {
-    let dots = WIDTH - 4 - label.chars().count() - value.chars().count() - 2;
-    let mut out: Vec<Cell> = vec![(' ', Style::None); 2];
-    out.extend(label.chars().map(|c| (c, Style::Text)));
+/// A bar across the banner, fading at both ends, with `words` set in it.
+fn bar(fill: char, words: &str) -> Vec<Cell> {
+    let mut out: Vec<Cell> = "░▒▓".chars().map(|c| (c, Style::Bar)).collect();
+    let inner = WIDTH - 6;
+    if words.is_empty() {
+        out.extend(std::iter::repeat_n((fill, Style::Bar), inner));
+    } else {
+        let label: Vec<char> = format!("▓▒░ {words} ░▒▓").chars().collect();
+        let left = 4;
+        out.extend(std::iter::repeat_n((fill, Style::Bar), left));
+        for (k, c) in label.iter().enumerate() {
+            let in_words = (4..label.len() - 4).contains(&k);
+            out.push((*c, if in_words { Style::Value } else { Style::Bar }));
+        }
+        out.extend(std::iter::repeat_n(
+            (fill, Style::Bar),
+            inner - left - label.len(),
+        ));
+    }
+    out.extend("▓▒░".chars().map(|c| (c, Style::Bar)));
+    out
+}
+
+/// An nfo's line: a label, a leader of dots, a value. Its words come
+/// out of noise, left to right, a line after the one above it.
+fn leader(line: usize, label: &str, value: &str, frame: usize) -> Vec<Cell> {
+    let dots = WIDTH - 8 - label.chars().count() - value.chars().count() - 2;
+    let mut out: Vec<Cell> = vec![(' ', Style::None); 4];
+    out.extend(label.chars().map(|c| (c, Style::Label)));
     out.push((' ', Style::None));
     out.extend(std::iter::repeat_n(('.', Style::Dots), dots));
     out.push((' ', Style::None));
-    out.extend(value.chars().map(|c| (c, Style::Text)));
-    out.extend([(' ', Style::None); 2]);
+    out.extend(value.chars().map(|c| (c, Style::Value)));
+    out.extend([(' ', Style::None); 4]);
+    if frame + 1 < FRAMES {
+        for (j, cell) in out.iter_mut().enumerate() {
+            let words = matches!(cell.1, Style::Label | Style::Value) && cell.0 != ' ';
+            if words && frame * 5 < j + line * 8 + 8 {
+                *cell = (NOISE[mix(line, j, frame) % NOISE.len()], Style::Noise);
+            }
+        }
+    }
     out
 }
 
 fn rows(frame: usize) -> Vec<Vec<Cell>> {
-    let rule = |l: char, r: char| -> Vec<Cell> {
-        let mut out = vec![(l, Style::Border)];
-        out.extend(std::iter::repeat_n(('═', Style::Border), WIDTH));
-        out.push((r, Style::Border));
-        out
-    };
-    let boxed = |inner: Vec<Cell>| -> Vec<Cell> {
-        let mut out = vec![('║', Style::Border)];
-        out.extend(inner);
-        out.push(('║', Style::Border));
-        out
-    };
-    let version = format!("{} setup", sesh_core::VERSION);
-    let mut out = vec![rule('╔', '╗')];
-    out.extend(scene(frame).into_iter().map(boxed));
-    out.push(rule('╠', '╣'));
-    for (label, value) in [
-        ("sesh", version.as_str()),
-        ("for", "one household"),
+    let title = format!("sesh {} // setup", sesh_core::VERSION);
+    let mut out = vec![bar('█', "")];
+    out.extend(scene(frame));
+    out.push(bar('█', &title));
+    for (line, (label, value)) in [
+        ("agents", "untrusted"),
         ("the way out", "one gateway"),
         ("side effects", "on a person's yes"),
         ("secrets an agent holds", "none"),
-    ] {
-        out.push(boxed(leader(label, value)));
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        out.push(leader(line, label, value, frame));
     }
-    out.push(rule('╚', '╝'));
+    out.push(bar('▀', ""));
     out
 }
 
-/// The name's colours, left to right (256-colour codes).
-const NAME_COLOURS: [u8; 8] = [51, 45, 39, 33, 63, 99, 135, 171];
+/// The name's colours, top to bottom (256-colour codes).
+const NAME_COLOURS: [u8; 5] = [213, 207, 201, 199, 197];
 
 fn colour(style: Style) -> Option<String> {
     let code = match style {
         Style::None => return None,
-        Style::Border => 240,
-        Style::Star => 250,
-        Style::Name(col) => {
-            NAME_COLOURS[(col * NAME_COLOURS.len() / 33).min(NAME_COLOURS.len() - 1)]
-        }
-        Style::House => 244,
-        Style::Lit => 220,
-        Style::Text => 252,
-        Style::Dots => 238,
+        Style::Bar => 197,
+        Style::Name(row) => NAME_COLOURS[row.min(NAME_COLOURS.len() - 1)],
+        Style::Noise => 231,
+        Style::Ghost => 51,
+        Style::Shadow => 53,
+        Style::Rain => 236,
+        Style::RainHead => 88,
+        Style::Label => 245,
+        Style::Value => 231,
+        Style::Dots => 236,
     };
     Some(format!("\x1b[38;5;{code}m"))
 }
@@ -273,7 +319,7 @@ mod tests {
             let text = frame(n, false);
             assert_eq!(text.lines().count(), height, "frame {n}");
             for line in text.lines() {
-                assert_eq!(line.chars().count(), WIDTH + 2, "frame {n}: {line}");
+                assert_eq!(line.chars().count(), WIDTH, "frame {n}: {line}");
             }
             assert!(!text.contains('\x1b'), "plain frame {n} holds an escape");
             // In colour it is the same picture.
@@ -282,20 +328,22 @@ mod tests {
     }
 
     #[test]
-    fn the_name_fades_in_and_the_lights_come_on() {
+    fn the_name_and_the_words_settle_out_of_noise() {
         let first = frame(0, false);
         let last = frame(FRAMES - 1, false);
-        assert!(!first.contains('█'), "{first}");
-        let solid: usize = NAME.iter().map(|r| r.matches('█').count()).sum();
-        assert_eq!(last.matches('█').count(), solid);
-        for shade in ['░', '▒', '▓'] {
-            assert!(!last.contains(shade), "the still picture is solid");
+        // Nothing of the name at first; all of it, unshaken, at the end.
+        for row in NAME {
+            assert!(!first.contains(row.trim()), "{first}");
+            assert!(last.contains(row.trim_end()), "{row}\n{last}");
         }
-        assert!(
-            !frame(0, true).contains("38;5;220m"),
-            "a window is lit at once"
-        );
-        assert!(frame(FRAMES - 1, true).contains("38;5;220m"));
+        for words in ["untrusted", "one gateway", "on a person's yes", "none"] {
+            assert!(!first.contains(words), "{first}");
+            assert!(last.contains(words), "{last}");
+        }
+        // The still picture holds no noise and no knocked row.
+        let still = frame(FRAMES - 1, true);
+        assert!(!still.contains("38;5;51m") && !still.contains("38;5;88m"));
+        assert!(frame(15, true).contains("38;5;51m"), "no glitch");
         // The name is lowercase, always.
         assert!(last.contains("sesh ") && !last.contains("Sesh") && !last.contains("SESH"));
         assert!(last.contains(sesh_core::VERSION));

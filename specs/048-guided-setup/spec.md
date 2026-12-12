@@ -186,11 +186,13 @@ start the stack.
   is the way for a script, and takes every setting as a flag.
 
 - **FR-012**: On a terminal, setup opens with a banner in the manner
-  of an nfo file: a night sky over a house, the name fading in, and a
-  few lines of what sesh is. It is animated and coloured where the
+  of an nfo file: the name shaking into place out of noise, digits
+  raining behind it, two late glitches, and a few lines of what sesh
+  is that decrypt under it (the person asked for something edgier
+  than the first, a night sky over a house). It is animated and coloured where the
   terminal takes it, a still plain picture under `NO_COLOR` or
   `TERM=dumb`, and absent when the output is not a terminal. It is at
-  most 72 columns, takes about a second, and comes after the
+  most 72 columns, takes about a second and a half, and comes after the
   prerequisites are checked. It is decoration: no question and no
   fact the operator needs is in it. (Asked for by the person,
   2026-12-12.)
