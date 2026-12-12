@@ -34,6 +34,8 @@ pub fn mode(is_terminal: bool, no_color: Option<&str>, term: Option<&str>) -> Mo
 /// The scene's width inside its border, and its rows.
 const WIDTH: usize = 66;
 const ROWS: usize = 10;
+// With its border it fits a terminal of 72 columns (FR-012).
+const _: () = assert!(WIDTH + 2 <= 72);
 /// The frames of the animation; the last is the still picture.
 pub const FRAMES: usize = 18;
 const FRAME_TIME: Duration = Duration::from_millis(70);
@@ -277,7 +279,6 @@ mod tests {
             // In colour it is the same picture.
             assert_eq!(stripped(&frame(n, true)), text, "frame {n}");
         }
-        assert!(WIDTH + 2 <= 72);
     }
 
     #[test]
