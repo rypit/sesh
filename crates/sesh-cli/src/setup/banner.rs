@@ -91,17 +91,34 @@ const TRACES: [&[(usize, usize)]; 7] = [
     &[(8, 14), (8, 30), (7, 30)],
 ];
 
-/// The pulses: the frame each leaves its node, the trace it comes in
-/// by and the trace it goes out by.
-const PULSES: [(usize, usize, usize); 7] = [
-    (0, 2, 0),
-    (2, 5, 4),
-    (4, 4, 2),
-    (6, 0, 6),
-    (8, 6, 5),
-    (10, 1, 3),
-    (13, 3, 1),
-];
+/// How many pulses run, the cells one moves in a frame, and the cells
+/// of its tail.
+const PULSES: usize = 10;
+const SPEED: usize = 4;
+const TAIL: usize = 4;
+
+/// One pulse: the frame it leaves its node, the trace it comes in by,
+/// the trace it goes out by, and whether it starts on the right.
+struct Pulse {
+    start: usize,
+    by: usize,
+    to: usize,
+    from_right: bool,
+}
+
+/// The pulses of one showing: from nodes picked by `seed`, on either
+/// side, a new one every two frames or so. Every seed's pulses have
+/// reached their nodes before the last frame.
+fn pulses(seed: usize) -> Vec<Pulse> {
+    (0..PULSES)
+        .map(|k| Pulse {
+            start: k * 2 + mix(seed, k, 11) % 2,
+            by: mix(seed, k, 12) % TRACES.len(),
+            to: mix(seed, k, 13) % TRACES.len(),
+            from_right: mix(seed, k, 14) % 2 == 1,
+        })
+        .collect()
+}
 
 /// A trace's cells, node first. `out` mirrors it to the other side.
 fn trace(n: usize, out: bool) -> Vec<(usize, usize)> {
@@ -199,7 +216,7 @@ fn knock(row: usize, frame: usize) -> isize {
     }
 }
 
-fn scene(frame: usize) -> Vec<Vec<Cell>> {
+fn scene(frame: usize, seed: usize) -> Vec<Vec<Cell>> {
     let last = frame + 1 >= FRAMES;
     let mut grid = vec![vec![(' ', Style::None); WIDTH]; ROWS];
     // The name: noise that settles, cell by cell, into its letters.
@@ -250,34 +267,40 @@ fn scene(frame: usize) -> Vec<Vec<Cell>> {
     }
     // The pulses: out of a node, down its trace, through the name (its
     // floor lights), and up another trace to a node on the far side.
-    for (start, by, to) in PULSES {
+    for Pulse {
+        start,
+        by,
+        to,
+        from_right,
+    } in pulses(seed)
+    {
         let Some(t) = frame.checked_sub(start) else {
             continue;
         };
-        let (inward, mut outward) = (trace(by, false), trace(to, true));
+        let (inward, mut outward) = (trace(by, from_right), trace(to, !from_right));
         outward.reverse();
-        let through = inward.len().div_ceil(2);
-        let arrives = through + 2 + outward.len().div_ceil(2);
+        let through = inward.len().div_ceil(SPEED);
+        let arrives = through + 1 + outward.len().div_ceil(SPEED);
         if t < 3 {
             grid[inward[0].0][inward[0].1] = ('●', Style::Pulse(0));
         }
-        if (through..through + 3).contains(&t) {
+        if (through..through + 2).contains(&t) {
             for (j, ch) in bottom.chars().enumerate() {
                 if ch != ' ' {
                     grid[floor][NAME_AT.1 + j + 1] = ('▒', Style::Pulse(1));
                 }
             }
         }
-        if (arrives..arrives + 5).contains(&t) {
+        if (arrives..arrives + 3).contains(&t) {
             let node = outward[outward.len() - 1];
             grid[node.0][node.1] = ('●', Style::Pulse(0));
         }
-        // Two cells a frame, with a tail. The node's own cell is not a line.
-        for (cells, from, node) in [(&inward, 0, 0), (&outward, through + 2, outward.len() - 1)] {
-            let Some(head) = t.checked_sub(from).map(|t| t * 2) else {
+        // The node's own cell is not a line.
+        for (cells, from, node) in [(&inward, 0, 0), (&outward, through + 1, outward.len() - 1)] {
+            let Some(head) = t.checked_sub(from).map(|t| t * SPEED) else {
                 continue;
             };
-            for tail in 0..3 {
+            for tail in 0..TAIL {
                 let Some(k) = head
                     .checked_sub(tail)
                     .filter(|k| *k < cells.len() && *k != node)
@@ -344,10 +367,10 @@ fn leader(line: usize, label: &str, value: &str, frame: usize) -> Vec<Cell> {
     out
 }
 
-fn rows(frame: usize) -> Vec<Vec<Cell>> {
+fn rows(frame: usize, seed: usize) -> Vec<Vec<Cell>> {
     let title = format!("sesh {} // setup", sesh_core::VERSION);
     let mut out = vec![bar('█', "")];
-    out.extend(scene(frame));
+    out.extend(scene(frame, seed));
     out.push(bar('█', &title));
     for (line, (label, value)) in [
         ("agents", "untrusted"),
@@ -378,7 +401,7 @@ fn colour(style: Style) -> Option<String> {
         Style::Shadow => 237,
         Style::Wire => 238,
         Style::Node => 245,
-        Style::Pulse(behind) => [255, 250, 244][behind.min(2)],
+        Style::Pulse(behind) => [255, 252, 248, 244][behind.min(3)],
         Style::Label => 245,
         Style::Value => 255,
         Style::Dots => 236,
@@ -386,10 +409,11 @@ fn colour(style: Style) -> Option<String> {
     Some(format!("\x1b[38;5;{code}m"))
 }
 
-/// One frame as text, a line a row.
-pub fn frame(n: usize, coloured: bool) -> String {
+/// One frame as text, a line a row. `seed` picks the pulses; the last
+/// frame is the same for every seed.
+pub fn frame(n: usize, coloured: bool, seed: usize) -> String {
     let mut out = String::new();
-    for row in rows(n) {
+    for row in rows(n, seed) {
         let mut current = Style::None;
         for (ch, style) in row {
             if coloured && style != current {
@@ -406,14 +430,20 @@ pub fn frame(n: usize, coloured: bool) -> String {
     out
 }
 
-/// Shows the banner. `pause` waits between frames.
-pub fn play(out: &mut dyn Write, mode: Mode, pause: &dyn Fn(Duration)) -> std::io::Result<()> {
+/// Shows the banner. `seed` picks this showing's pulses; `pause` waits
+/// between frames.
+pub fn play(
+    out: &mut dyn Write,
+    mode: Mode,
+    seed: usize,
+    pause: &dyn Fn(Duration),
+) -> std::io::Result<()> {
     match mode {
         Mode::Off => {}
-        Mode::Plain => out.write_all(frame(FRAMES - 1, false).as_bytes())?,
+        Mode::Plain => out.write_all(frame(FRAMES - 1, false, seed).as_bytes())?,
         Mode::Animated => {
             for n in 0..FRAMES {
-                let text = frame(n, true);
+                let text = frame(n, true, seed);
                 out.write_all(text.as_bytes())?;
                 out.flush()?;
                 if n + 1 < FRAMES {
@@ -450,23 +480,23 @@ mod tests {
 
     #[test]
     fn every_frame_is_one_size_and_fits_a_terminal() {
-        let height = frame(0, false).lines().count();
+        let height = frame(0, false, 7).lines().count();
         for n in 0..FRAMES {
-            let text = frame(n, false);
+            let text = frame(n, false, 7);
             assert_eq!(text.lines().count(), height, "frame {n}");
             for line in text.lines() {
                 assert_eq!(line.chars().count(), WIDTH, "frame {n}: {line}");
             }
             assert!(!text.contains('\x1b'), "plain frame {n} holds an escape");
             // In colour it is the same picture.
-            assert_eq!(stripped(&frame(n, true)), text, "frame {n}");
+            assert_eq!(stripped(&frame(n, true, 7)), text, "frame {n}");
         }
     }
 
     #[test]
     fn the_name_and_the_words_settle_out_of_noise() {
-        let first = frame(0, false);
-        let last = frame(FRAMES - 1, false);
+        let first = frame(0, false, 7);
+        let last = frame(FRAMES - 1, false, 7);
         // Nothing of the name at first; all of it, unshaken, at the end.
         for row in NAME {
             assert!(!first.contains(row.trim()), "{first}");
@@ -477,12 +507,12 @@ mod tests {
             assert!(last.contains(words), "{last}");
         }
         // The still picture holds no noise and no knocked row.
-        let still = frame(FRAMES - 1, true);
+        let still = frame(FRAMES - 1, true, 7);
         assert!(!still.contains("38;5;241m"));
-        assert!(frame(15, true).contains("38;5;241m"), "no glitch");
+        assert!(frame(15, true, 7).contains("38;5;241m"), "no glitch");
         // Monochrome: every colour is one of the terminal's greys.
         for n in 0..FRAMES {
-            for code in frame(n, true).split("\x1b[38;5;").skip(1) {
+            for code in frame(n, true, 7).split("\x1b[38;5;").skip(1) {
                 let code: u8 = code.split('m').next().unwrap().parse().unwrap();
                 assert!(code >= 232, "frame {n} uses colour {code}");
             }
@@ -522,27 +552,39 @@ mod tests {
                 );
             }
         }
-        for (_, by, to) in PULSES {
-            assert!(by < TRACES.len() && to < TRACES.len());
-        }
         // Pulses run while it plays, and the still picture has none:
         // only the traces and their empty nodes.
-        let moving = frame(5, false);
+        let moving = frame(5, false, 7);
         assert!(moving.contains('●') && moving.contains('━'), "{moving}");
-        let still = frame(FRAMES - 1, false);
+        let still = frame(FRAMES - 1, false, 7);
         for pulse in ['●', '━', '┃', '┏', '┓', '┗', '┛'] {
             assert!(!still.contains(pulse), "{pulse} in the still picture");
         }
         assert_eq!(still.matches('○').count(), 2 * TRACES.len());
-        // Every pulse has reached its node before the last frame.
-        for (start, by, to) in PULSES {
-            let ends =
-                start + trace(by, false).len().div_ceil(2) + 2 + trace(to, true).len().div_ceil(2);
-            assert!(
-                ends + 2 < FRAMES,
-                "the pulse from frame {start} is cut short"
-            );
+        // Whatever the seed, every pulse has reached its node, and its
+        // node has gone dark again, before the last frame.
+        let (mut left, mut right) = (0, 0);
+        for seed in 0..300 {
+            for p in pulses(seed) {
+                let (inward, outward) = (trace(p.by, p.from_right), trace(p.to, !p.from_right));
+                let ends =
+                    p.start + inward.len().div_ceil(SPEED) + 1 + outward.len().div_ceil(SPEED) + 3;
+                assert!(ends < FRAMES, "seed {seed}: a pulse is cut short");
+                if p.from_right {
+                    right += 1;
+                } else {
+                    left += 1;
+                }
+            }
         }
+        // They start on either side, about as often.
+        assert!(
+            left > 1000 && right > 1000,
+            "{left} from the left, {right} from the right"
+        );
+        // Two showings differ while they play and end on the same picture.
+        assert_ne!(frame(8, false, 1), frame(8, false, 2));
+        assert_eq!(frame(FRAMES - 1, true, 1), frame(FRAMES - 1, true, 2));
     }
 
     #[test]
@@ -557,18 +599,18 @@ mod tests {
         let waits = std::cell::Cell::new(0);
         let pause = |_: Duration| waits.set(waits.get() + 1);
         let mut out = Vec::new();
-        play(&mut out, Mode::Off, &pause).unwrap();
+        play(&mut out, Mode::Off, 7, &pause).unwrap();
         assert!(out.is_empty());
-        play(&mut out, Mode::Plain, &pause).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), frame(FRAMES - 1, false));
+        play(&mut out, Mode::Plain, 7, &pause).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), frame(FRAMES - 1, false, 7));
         assert_eq!(waits.get(), 0);
         let mut out = Vec::new();
-        play(&mut out, Mode::Animated, &pause).unwrap();
+        play(&mut out, Mode::Animated, 7, &pause).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(waits.get(), FRAMES - 1);
         // Each frame but the last is drawn over; the last one stays.
-        let height = frame(0, false).lines().count();
+        let height = frame(0, false, 7).lines().count();
         assert_eq!(text.matches(&format!("\x1b[{height}A")).count(), FRAMES - 1);
-        assert!(text.ends_with(&frame(FRAMES - 1, true)));
+        assert!(text.ends_with(&frame(FRAMES - 1, true, 7)));
     }
 }

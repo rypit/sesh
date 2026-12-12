@@ -190,7 +190,8 @@ start the stack.
   glitching twice; around it a circuit of nodes and traces, with
   pulses that leave a node on one side, pass through the name and
   reach a node on the other, as an agent's calls pass through the
-  gateway (no trace joins the two sides any other way); and a few
+  gateway (no trace joins the two sides any other way); the pulses
+  start from nodes picked afresh at each showing, on either side; and a few
   lines of what sesh is that decrypt under it. It is monochrome, in
   the terminal's greys. It is animated where the terminal takes it, a
   still plain picture under `NO_COLOR` or `TERM=dumb`, and absent

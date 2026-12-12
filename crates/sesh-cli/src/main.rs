@@ -456,7 +456,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     std::env::var("NO_COLOR").ok().as_deref(),
                     std::env::var("TERM").ok().as_deref(),
                 );
-                setup::banner::play(&mut std::io::stdout(), mode, &std::thread::sleep)?;
+                // A different showing each time: which nodes its pulses start from.
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as usize)
+                    .unwrap_or(0);
+                setup::banner::play(&mut std::io::stdout(), mode, seed, &std::thread::sleep)?;
             }
             let stdin = std::io::stdin();
             let mut input = stdin.lock();
