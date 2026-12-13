@@ -17,6 +17,9 @@ static REG: &[&Feature] = &[&WEATHER];
 /// units asked for and naming them; an error for latitude 1, metric
 /// whatever is asked for latitude 2, and no units named for latitude 3.
 fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
+    if a.path == "/search" {
+        return nominatim(a);
+    }
     let lat = a.param("latitude");
     if lat == Some("1.0000") {
         return (500, b"oops".to_vec());
@@ -55,8 +58,44 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
     (200, body.to_string().into_bytes())
 }
 
-async fn served(home: Option<(f64, f64)>) -> (World, Arc<FakeService>) {
-    served_with(home.map(|(lat, lon)| json!({"latitude": lat, "longitude": lon}))).await
+/// The shared map lookup (Nominatim), faked: two Fairfaxes for a name,
+/// California's first; one for a street address and one for a postcode;
+/// an error for "broken"; nothing for any other name.
+fn nominatim(a: &Asked) -> (u16, Vec<u8>) {
+    let body = match a.param("q") {
+        Some("broken") => return (500, b"oops".to_vec()),
+        Some("Fairfax") => json!([
+            {"display_name": "Fairfax, Marin County, California, United States",
+             "lat": "37.97", "lon": "-122.58"},
+            {"display_name": "Fairfax, Virginia, United States",
+             "lat": "38.84622", "lon": "-77.30637"},
+        ]),
+        Some("4 Main St, Fairfax, VA") => json!([
+            {"display_name": "4, Main Street, Fairfax, Virginia, 22030, United States",
+             "lat": "38.846", "lon": "-77.306"},
+        ]),
+        Some("22030") => json!([
+            {"display_name": "Fairfax, Virginia, 22030, United States",
+             "lat": "38.85", "lon": "-77.3"},
+        ]),
+        Some("unlocated") => json!([{"display_name": "Somewhere"}]),
+        _ => json!([]),
+    };
+    (200, body.to_string().into_bytes())
+}
+
+async fn served() -> (World, Arc<FakeService>) {
+    served_with(None).await
+}
+
+/// `forecast`'s arguments at the tests' place (59.91234, 10.75), with
+/// `more`.
+fn at(more: Value) -> Value {
+    let mut args = json!({"latitude": 59.91234, "longitude": 10.75});
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    args
 }
 
 /// A world whose `[features.weather]` is `section`.
@@ -64,7 +103,8 @@ async fn served_with(section: Option<Value>) -> (World, Arc<FakeService>) {
     let svc = FakeService::start(open_meteo).await;
     let url = svc.url.clone();
     let w = world(REG, move |s: &mut Settings| {
-        s.outside.insert("open-meteo".into(), url);
+        s.outside.insert("open-meteo".into(), url.clone());
+        s.outside.insert("nominatim".into(), url);
         if let Some(section) = section {
             s.features.insert("weather".into(), section);
         }
@@ -82,22 +122,24 @@ async fn forecast(w: &World, args: Value) -> Result<Value, Refused> {
 
 #[test]
 fn the_declaration_is_what_it_should_be() {
-    // L-EGR-039 (weather reaches Open-Meteo alone), d14
+    // L-EGR-039 (weather reaches Open-Meteo, and Nominatim only by the
+    // core's shared map lookup, ADR 0051), d14
     assert_eq!(WEATHER.id, "weather");
     let a = &WEATHER.actions[0];
     assert_eq!((WEATHER.actions.len(), a.id), (1, "forecast"));
     assert!(matches!(a.does, Does::Read));
     assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
     let outside: Vec<&str> = WEATHER.outside.iter().map(|o| o.component).collect();
-    assert_eq!(outside, ["open-meteo"]);
+    assert_eq!(outside, ["open-meteo", "nominatim"]);
 }
 
 #[tokio::test]
-async fn with_no_place_the_forecast_is_the_households_home() {
-    // L-MDL-028 (the feature's half: home comes from the gateway),
-    // L-OTH-019 (a forecast parses days, coordinates rounded to 4 places)
-    let (w, svc) = served(Some((59.91234, 10.75))).await;
-    let r = forecast(&w, json!({})).await.unwrap();
+async fn a_forecast_is_for_the_place_the_agent_gives() {
+    // L-MDL-028 (specs/053: the place is the agent's argument, both
+    // coordinates; there is no home), L-OTH-019 (a forecast parses days,
+    // coordinates rounded to 4 places)
+    let (w, svc) = served().await;
+    let r = forecast(&w, at(json!({}))).await.unwrap();
     assert_eq!(r["latitude"], 59.91234);
     assert_eq!(r["days"][0]["summary"], "rain");
     assert_eq!(r["days"][0]["max_c"], 5.0);
@@ -107,30 +149,36 @@ async fn with_no_place_the_forecast_is_the_households_home() {
     assert_eq!(asked.param("latitude"), Some("59.9123"));
     assert_eq!(asked.param("longitude"), Some("10.7500"));
     assert_eq!(asked.param("forecast_days"), Some("3"));
-    // A place given wins; days as asked.
+    // Another place, another request; days as asked.
     forecast(&w, json!({"latitude": 40.0, "longitude": -3.5, "days": 7}))
         .await
         .unwrap();
     assert_eq!(svc.last().param("latitude"), Some("40.0000"));
     assert_eq!(svc.last().param("longitude"), Some("-3.5000"));
     assert_eq!(svc.last().param("forecast_days"), Some("7"));
-    // One coordinate alone: refused, nothing sent.
+    // No place, one coordinate alone, out of bounds or bad days: refused,
+    // nothing sent.
     let n = svc.seen().len();
-    let e = forecast(&w, json!({"latitude": 40.0})).await.unwrap_err();
-    assert_eq!(
-        (e.status, e.message.as_str()),
-        (
-            400,
-            "Give both latitude and longitude, or neither for the household's home; nothing was asked."
-        )
-    );
     for bad in [
+        json!({}),
+        json!({"days": 2}),
+        json!({"latitude": 40.0}),
+        json!({"longitude": 40.0}),
         json!({"latitude": 91.0, "longitude": 0}),
         json!({"latitude": 0, "longitude": -181}),
-        json!({"days": 8}),
-        json!({"days": 0}),
+        json!({"latitude": "40", "longitude": "3"}),
+        at(json!({"place": "Fairfax"})),
+        json!({"place": "Fairfax", "latitude": 40.0}),
+        json!({"place": " "}),
+        json!({"place": ""}),
+        at(json!({"days": 8})),
+        at(json!({"days": 0})),
     ] {
-        assert_eq!(forecast(&w, bad).await.unwrap_err().status, 400);
+        assert_eq!(
+            forecast(&w, bad.clone()).await.unwrap_err().status,
+            400,
+            "{bad}"
+        );
     }
     assert_eq!(svc.seen().len(), n);
     // The service failing: refused, saying so.
@@ -150,21 +198,91 @@ async fn with_no_place_the_forecast_is_the_households_home() {
 }
 
 #[tokio::test]
-async fn with_no_home_set_a_forecast_needs_a_place() {
-    // L-MDL-028 (no home: it says so, and sends nothing)
-    let (w, svc) = served(None).await;
-    let e = forecast(&w, json!({})).await.unwrap_err();
+async fn a_forecast_finds_a_named_place_in_the_same_call_and_says_what_it_found() {
+    // specs/053 FR-007 to FR-009, ADR 0051: an address, town or postcode,
+    // looked up whole by the shared map lookup, its first match taken,
+    // then forecast; the result says the place found; no match is
+    // refused before any forecast is asked.
+    let (w, svc) = served().await;
+    let r = forecast(&w, json!({"place": "Fairfax"})).await.unwrap();
+    assert_eq!(
+        r["place"],
+        "Fairfax, Marin County, California, United States"
+    );
+    assert_eq!(r["latitude"], 37.97);
+    let seen = svc.seen();
+    let (found, asked) = (&seen[seen.len() - 2], &seen[seen.len() - 1]);
+    assert_eq!(found.path, "/search");
+    assert_eq!(found.param("q"), Some("Fairfax"));
+    assert_eq!(found.param("limit"), Some("1"));
+    assert_eq!(found.param("format"), Some("jsonv2"));
+    assert_eq!(asked.path, "/v1/forecast");
+    assert_eq!(asked.param("latitude"), Some("37.9700"));
+    // A street address is looked up whole, in one request.
+    let n = svc.seen().len();
+    let r = forecast(&w, json!({"place": "4 Main St, Fairfax, VA"}))
+        .await
+        .unwrap();
+    assert_eq!(r["latitude"], 38.846);
+    let tried: Vec<String> = svc.seen()[n..]
+        .iter()
+        .filter(|a| a.path == "/search")
+        .map(|a| a.param("q").unwrap().to_string())
+        .collect();
+    assert_eq!(tried, ["4 Main St, Fairfax, VA"]);
+    // A postcode.
+    let r = forecast(&w, json!({"place": "22030"})).await.unwrap();
+    assert_eq!(r["place"], "Fairfax, Virginia, 22030, United States");
+    // Coordinates given: no place is said, and the map isn't asked.
+    let n = svc.seen().len();
+    let r = forecast(&w, at(json!({}))).await.unwrap();
+    assert!(r.get("place").is_none());
+    assert!(svc.seen()[n..].iter().all(|a| a.path == "/v1/forecast"));
+    // No match, or one with no coordinates: refused, and no forecast
+    // asked.
+    for none in ["Atlantis", "unlocated"] {
+        let n = svc.seen().len();
+        let e = forecast(&w, json!({"place": none})).await.unwrap_err();
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (
+                400,
+                "No place matched that name; nothing was asked. Give an address, town or postcode, or latitude and longitude."
+            )
+        );
+        let after = &svc.seen()[n..];
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].path, "/search");
+    }
+    // The map service failing: refused, saying so.
+    let e = forecast(&w, json!({"place": "broken"})).await.unwrap_err();
     assert_eq!(
         (e.status, e.message.as_str()),
         (
-            400,
-            "The household's home is not set (the operator sets it); give a latitude and longitude."
+            502,
+            "The map service answered with an error; nothing was found."
         )
     );
-    assert!(svc.seen().is_empty());
-    forecast(&w, json!({"latitude": 10.0, "longitude": 10.0}))
-        .await
-        .unwrap();
+    // Neither the place's name nor where it is reaches the audit log.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    for kept in ["Fairfax", "Virginia", "22030", "37.97", "Main"] {
+        assert!(!rows.contains(kept), "{kept}: {rows}");
+    }
+}
+
+#[test]
+fn the_operator_has_no_home_to_set() {
+    // L-MDL-028 (specs/053: a place's coordinates are not a setting; an
+    // install that still sets one is refused at start)
+    let keys: Vec<&str> = WEATHER.settings.iter().map(|s| s.key).collect();
+    assert_eq!(keys, ["units"]);
+    for key in ["latitude", "longitude"] {
+        let set = [("weather".to_string(), json!({key: 59.9}))].into();
+        assert_eq!(
+            check_settings(REG, &set).unwrap_err(),
+            format!("weather has no setting {key}")
+        );
+    }
 }
 
 #[test]
@@ -201,8 +319,10 @@ fn a_forecast_parses_its_days_and_rounds_its_place() {
 #[tokio::test]
 async fn a_forecast_is_in_the_units_asked_and_says_so() {
     // specs/050 FR-001, FR-003, FR-004
-    let (w, svc) = served(Some((59.91234, 10.75))).await;
-    let r = forecast(&w, json!({"units": "imperial"})).await.unwrap();
+    let (w, svc) = served().await;
+    let r = forecast(&w, at(json!({"units": "imperial"})))
+        .await
+        .unwrap();
     assert_eq!(svc.last().param("temperature_unit"), Some("fahrenheit"));
     assert_eq!(svc.last().param("precipitation_unit"), Some("inch"));
     assert_eq!(r["units"], "imperial");
@@ -213,7 +333,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
     );
     // Named or not, metric is asked as before, and says so.
     for args in [json!({"units": "metric"}), json!({})] {
-        let r = forecast(&w, args).await.unwrap();
+        let r = forecast(&w, at(args)).await.unwrap();
         let asked = svc.last();
         assert_eq!(asked.param("temperature_unit"), None);
         assert_eq!(asked.param("precipitation_unit"), None);
@@ -234,7 +354,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
         json!({"units": 1}),
         json!({"units": ["imperial"]}),
     ] {
-        assert_eq!(forecast(&w, bad).await.unwrap_err().status, 400);
+        assert_eq!(forecast(&w, at(bad)).await.unwrap_err().status, 400);
     }
     assert_eq!(svc.seen().len(), n);
 }
@@ -242,7 +362,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
 #[tokio::test]
 async fn a_reply_in_other_units_than_asked_is_refused() {
     // specs/050 FR-005: never a number under the wrong name
-    let (w, _svc) = served(None).await;
+    let (w, _svc) = served().await;
     for args in [
         // Asked imperial, answered metric.
         json!({"latitude": 2.0, "longitude": 2.0, "units": "imperial"}),
@@ -268,16 +388,13 @@ async fn a_reply_in_other_units_than_asked_is_refused() {
 #[tokio::test]
 async fn with_no_units_asked_the_forecast_is_in_the_operators() {
     // specs/050 FR-002, FR-009
-    let (w, svc) = served_with(Some(
-        json!({"latitude": 59.91234, "longitude": 10.75, "units": 1}),
-    ))
-    .await;
-    let r = forecast(&w, json!({})).await.unwrap();
+    let (w, svc) = served_with(Some(json!({"units": 1}))).await;
+    let r = forecast(&w, at(json!({}))).await.unwrap();
     assert_eq!(svc.last().param("temperature_unit"), Some("fahrenheit"));
     assert_eq!(r["units"], "imperial");
     assert_eq!(r["days"][0]["max_f"], 41.0);
     // The argument wins.
-    let r = forecast(&w, json!({"units": "metric"})).await.unwrap();
+    let r = forecast(&w, at(json!({"units": "metric"}))).await.unwrap();
     assert_eq!(svc.last().param("temperature_unit"), None);
     assert_eq!(r["units"], "metric");
     assert_eq!(r["days"][0]["max_c"], 5.0);

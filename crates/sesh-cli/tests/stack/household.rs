@@ -94,7 +94,7 @@ pub(crate) fn household_stack() {
 /// A file through Open WebUI, a document through Paperless, a background
 /// run's post, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
-/// nothing, an agent's name and home, and the household's rotations.
+/// nothing, an agent's name, and the household's rotations.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn household_work_stack() {
@@ -110,7 +110,7 @@ pub(crate) fn household_work_stack() {
     sheets_through_a_grant(&h);
     slides_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
-    an_agents_name_and_home(&h);
+    an_agents_name(&h);
     rotations(&h);
     no_secret_anywhere(&h);
 }
@@ -1184,19 +1184,18 @@ fn agent_text_changes_no_configuration(h: &H) {
     );
 }
 
-fn an_agents_name_and_home(h: &H) {
+fn an_agents_name(h: &H) {
     let s = &h.stack;
     s.step(
         "L-OTH-014",
-        "after `sesh agent set`, `sesh user set --home` and `sesh up`, the model is told the new name and home and Open WebUI shows it; sam's is unchanged",
+        "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
     );
     assert_eq!(model_name(&h.ben, BEN), "sesh");
     s.sesh_ok(&["agent", "set", BEN, "--display-name", "max"]);
-    s.sesh_ok(&["user", "set", "ben", "--home", "Bergen"]);
     h.printed(s.up(&ENV));
     let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
     assert!(
-        who.starts_with("I am max, ben's assistant.") && who.contains("Home: Bergen"),
+        who.starts_with("I am max, ben's assistant."),
         "L-OTH-014: {who}"
     );
     wait_until(30, "L-OTH-014: Open WebUI shows the new name", || {

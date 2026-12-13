@@ -5,7 +5,9 @@
 //! the one text of the reply the gateway passes on as it came. The
 //! numbers are in the units asked for (`temperature_unit=fahrenheit`,
 //! `precipitation_unit=inch`; specs/050), °C and mm otherwise, and
-//! `daily_units` names them, as Open-Meteo's does.
+//! `daily_units` names them, as Open-Meteo's does. A place named by its
+//! name is found first by places' fake (Nominatim, the shared map
+//! lookup; ADR 0051).
 
 use super::{Reply, Req};
 use serde_json::{Value, json};

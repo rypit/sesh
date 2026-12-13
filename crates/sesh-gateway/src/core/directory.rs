@@ -154,7 +154,6 @@ mod tests {
             topic: format!("t-{name}"),
             email: None,
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,

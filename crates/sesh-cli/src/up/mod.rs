@@ -1240,33 +1240,15 @@ mod tests {
     }
 
     #[test]
-    fn stub_mode_gives_weather_and_places_a_home_unless_the_operator_did() {
-        // T031: the stub and the eval have a household home, strict or not;
-        // a real install sets its own.
+    fn stub_mode_gives_no_feature_a_home() {
+        // specs/053: there is no home; an agent gives the place it means.
         let mut c = Config::load(&ready("home-stub")).unwrap();
         c.inference.base_url = crate::init::STUB_URL.into();
         let g = effective_gateway(&c);
-        for f in ["weather", "places"] {
-            assert_eq!(
-                g.features[f]["latitude"],
-                json!(compose::STUB_HOME.0),
-                "{f}"
-            );
-            assert_eq!(
-                g.features[f]["longitude"],
-                json!(compose::STUB_HOME.1),
-                "{f}"
-            );
+        for (f, section) in &g.features {
+            assert!(section.get("latitude").is_none(), "{f}");
+            assert!(section.get("longitude").is_none(), "{f}");
         }
-        c.gateway.features.insert(
-            "weather".into(),
-            json!({"latitude": 69.65, "longitude": 18.96}),
-        );
-        let g = effective_gateway(&c);
-        assert_eq!(g.features["weather"]["latitude"], json!(69.65));
-        let mut real = Config::load(&ready("home-real")).unwrap();
-        real.inference.base_url = "https://example.invalid/v1".into();
-        assert!(!effective_gateway(&real).features.contains_key("weather"));
     }
 
     #[test]

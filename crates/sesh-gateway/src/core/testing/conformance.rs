@@ -493,13 +493,22 @@ fn declarations(registry: &[&Feature]) -> Vec<String> {
             problems.push(format!("{}: declares more than one grant", f.id));
         }
         // One module per adopted component (constitution VIII): no two
-        // features reach the same service, and each one's address is one.
+        // features reach the same service, but through the core's shared
+        // seam for it, declared as the core declares it (ADR 0051); and
+        // each one's address is one.
         for o in f.outside {
             let named = !o.component.is_empty()
                 && o.component
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if !named || !components.insert(o.component) {
+            let shared = crate::core::seams::shared(o);
+            if shared == Some(false) {
+                problems.push(format!(
+                    "{}: outside service {} is the core's shared one, declared otherwise",
+                    f.id, o.component
+                ));
+            }
+            if !named || (shared.is_none() && !components.insert(o.component)) {
                 problems.push(format!(
                     "{}: outside service {} is badly named or another feature's",
                     f.id, o.component
@@ -1630,6 +1639,12 @@ mod tests {
                 reply_max: 0,
                 secs: 5,
             },
+            crate::core::declare::Outside {
+                component: "nominatim",
+                hosts: crate::core::declare::Hosts::At("http://elsewhere:8080"),
+                reply_max: 1024,
+                secs: 5,
+            },
         ],
         credentials: &[crate::core::declare::Credential {
             name: "LOGIN",
@@ -1853,6 +1868,7 @@ mod tests {
             "broken: outside service twice is badly named or another feature's",
             "broken: outside service twice's address is not one",
             "broken: outside service twice has no reply limit or no time",
+            "broken: outside service nominatim is the core's shared one, declared otherwise",
             "broken.pick: offers choices and standing rules, which would allow it with none chosen",
             "broken.nag: asks, and has no sample of its ask to draw",
             "broken.pick: sample `Bad` is badly named or named twice",

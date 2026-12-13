@@ -51,7 +51,7 @@ fn schema_obj(v: Value) -> Arc<JsonObject> {
 pub fn execute_tool() -> Tool {
     Tool::new(
         EXECUTE,
-        "Run a JavaScript async arrow function that calls several of your tools in one go. Each tool `feature_action` is `feature.action(input)` there, with the same input (e.g. `await weather.forecast({})`). Returns the function's result and console output.",
+        "Run a JavaScript async arrow function that calls several of your tools in one go. Each tool `feature_action` is `feature.action(input)` there, with the same input (e.g. `await web.search({ query: 'ferry' })`). Returns the function's result and console output.",
         schema_obj(
             json!({"type": "object", "required": ["code"], "properties": {
                 "code": {"type": "string", "description": "e.g. async () => { const all = await files.list({}); return await files.read({ id: all[0].id }); }"}}}),

@@ -105,26 +105,6 @@ pub(super) const KIWIX_IMAGE: &str = "ghcr.io/kiwix/kiwix-serve:3.8.2@sha256:e47
 /// The stub's fake web sites (specs/010 R8), as network aliases of the stub.
 pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-shop.test"];
 
-/// Stub mode's household home, as latitude and longitude: the stub's
-/// fake town (its geocoder answers near here).
-pub const STUB_HOME: (f64, f64) = (59.91, 10.75);
-
-/// The household's home, for a forecast or places with no place given:
-/// the stub's town, unless the operator set one (stub mode and the eval).
-/// Not a relaxation: strict stub mode has it too.
-pub fn stub_home(g: &mut GatewaySettings) {
-    for f in ["weather", "places"] {
-        let section = g
-            .features
-            .entry(f.into())
-            .or_insert_with(|| serde_json::json!({}));
-        if section.get("latitude").is_none() && section.get("longitude").is_none() {
-            section["latitude"] = serde_json::json!(STUB_HOME.0);
-            section["longitude"] = serde_json::json!(STUB_HOME.1);
-        }
-    }
-}
-
 /// Where the stub serves the fake upstreams (stub mode only).
 pub(super) const STUB_UPSTREAM: &str = "http://stub-llm:8000";
 
@@ -363,7 +343,6 @@ pub fn effective_gateway(config: &Config) -> GatewaySettings {
         for c in FAKED_SERVICES {
             g.outside.insert(c.to_string(), STUB_UPSTREAM.into());
         }
-        stub_home(&mut g);
         if !strict() {
             relax(&mut g);
         }

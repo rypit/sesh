@@ -632,7 +632,6 @@ mod tests {
             topic: "t".into(),
             email: None,
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
