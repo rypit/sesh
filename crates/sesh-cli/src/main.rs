@@ -791,7 +791,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             let _lock = secrets::RotationLock::take(&dir)?;
             backup::restore_files(&dir, &checked)?;
-            backup::restore_data(&dir, &compose_for(&dir)?, &checked)?;
+            let mut compose = compose_for(&dir)?;
+            // The archive holds no store key (specs/073 US2). On a machine
+            // without its own, Compose still reads the whole file to start
+            // Postgres alone: a stand-in for this one call, never written,
+            // and the secret store isn't started.
+            if secrets::Secrets::load(&dir)?
+                .get(backup::STORE_KEY)
+                .is_none()
+            {
+                compose
+                    .vars
+                    .push((backup::STORE_KEY.into(), "none-until-restored".into()));
+            }
+            backup::restore_data(&dir, &compose, &checked)?;
             for line in backup::restored(&dir, &archive, &checked) {
                 println!("{line}");
             }
