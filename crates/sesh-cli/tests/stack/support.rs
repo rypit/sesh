@@ -697,7 +697,17 @@ impl Drop for Stack {
         }
         let _ = eval(&["down", "-v", "--remove-orphans"]);
         let _ = self.compose(&[], &[], &["unpause", "stub-llm"]);
-        let _ = self.compose(&[], &[], &["down", "-v", "--remove-orphans"]);
+        let _ = self.compose(
+            &[],
+            &[],
+            &[
+                "--profile",
+                sesh_core::layout::ON_DEMAND_PROFILE,
+                "down",
+                "-v",
+                "--remove-orphans",
+            ],
+        );
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

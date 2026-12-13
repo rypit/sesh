@@ -400,10 +400,12 @@ impl Compose for DockerCompose {
     }
 
     fn down(&self, remove_volumes: bool) -> Result<()> {
+        // The profile, so a stopped on-demand service goes too (specs/067).
+        let p = sesh_core::layout::ON_DEMAND_PROFILE;
         if remove_volumes {
-            self.run(&["down", "-v"]).map(|_| ())
+            self.run(&["--profile", p, "down", "-v"]).map(|_| ())
         } else {
-            self.run(&["down"]).map(|_| ())
+            self.run(&["--profile", p, "down"]).map(|_| ())
         }
     }
 

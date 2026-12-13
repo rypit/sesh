@@ -457,7 +457,14 @@ fn backup_and_restore(
     );
     let kept = std::env::temp_dir().join(format!("sesh-lifecycle-{}.tar.gz", std::process::id()));
     std::fs::copy(&archive, &kept).unwrap();
-    s.compose_ok(&["down", "-v", "--remove-orphans"]);
+    // With the on-demand services' profile, so a stopped one goes too.
+    s.compose_ok(&[
+        "--profile",
+        layout::ON_DEMAND_PROFILE,
+        "down",
+        "-v",
+        "--remove-orphans",
+    ]);
     let left = Command::new("docker")
         .args([
             "volume",

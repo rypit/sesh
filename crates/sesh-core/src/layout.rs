@@ -162,6 +162,14 @@ pub const FORWARDERS: &[(&str, &str)] = &[
     ("infisical-port", "infisical"),
 ];
 
+/// Services that run only while a `sesh` command uses them, and are
+/// stopped otherwise (specs/067): Infisical's loopback port.
+pub const ON_DEMAND: &[&str] = &["infisical-port"];
+
+/// The Compose profile the on-demand services are in, so no `up` that
+/// doesn't name them starts them; `down` names it to remove them too.
+pub const ON_DEMAND_PROFILE: &str = "secret-setup";
+
 /// Services with no network but internal ones: no route to the internet,
 /// the host or the household's network (specs/054).
 pub const NO_WAY_OUT: &[&str] = &["open-webui", "infisical"];

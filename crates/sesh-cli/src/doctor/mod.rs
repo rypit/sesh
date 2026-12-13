@@ -73,7 +73,7 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 14] = [
+const SERVICES: [&str; 13] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
@@ -87,9 +87,10 @@ const SERVICES: [&str; 14] = [
     "miniflux",
     "gateway",
     "open-webui",
-    // The ports of the two with no way out (specs/054).
+    // Open WebUI's port (specs/054). Infisical's runs only while a `sesh`
+    // command talks to it (specs/067), and `secret-store-port` checks
+    // that it's stopped.
     "webui-port",
-    "infisical-port",
 ];
 
 #[cfg(test)]
@@ -428,7 +429,21 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     } else {
         Check::fail("executors-healthy", bad_exec.join("; "), "run `sesh up`")
     };
-    vec![ports, health, exec]
+    // Infisical's loopback port is open only while `sesh up` or a
+    // rotation talks to Infisical (specs/067, ADR 0065).
+    let port = crate::infisical::PORT_SERVICE;
+    let store_port = match states.iter().find(|s| s.service == port) {
+        Some(s) if s.state == "running" => Check::fail(
+            "secret-store-port",
+            format!("{port} is running: the secret store's loopback port is open"),
+            "run `sesh up`, which closes it",
+        ),
+        _ => Check::pass(
+            "secret-store-port",
+            "the secret store's loopback port is closed",
+        ),
+    };
+    vec![ports, health, exec, store_port]
 }
 
 #[cfg(test)]
@@ -472,7 +487,6 @@ mod tests {
             ("redis-infisical", None),
             ("redis-paperless", None),
             ("webui-port", Some(("127.0.0.1", 3000))),
-            ("infisical-port", Some(("127.0.0.1", 8222))),
         ]);
         with_layout(&f);
         f
@@ -661,6 +675,44 @@ mod tests {
         );
         assert_eq!(status(&checks, "minimum-versions"), Status::Fail);
         assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+    }
+
+    #[test]
+    fn an_open_secret_store_port_fails() {
+        // specs/067 FR-003: closed after `sesh up`; open, it fails.
+        let (c, s) = setup(false);
+        let stack = healthy_stack();
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(status(&checks, "secret-store-port"), Status::Pass);
+        assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+        stack
+            .services
+            .borrow_mut()
+            .push(crate::host::compose::ServiceState {
+                service: "infisical-port".into(),
+                state: "running".into(),
+                health: "healthy".into(),
+                published: vec![],
+                image: String::new(),
+            });
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        let e = checks.iter().find(|c| c.id == "secret-store-port").unwrap();
+        assert_eq!(e.status, Status::Fail);
+        assert!(e.detail.contains("infisical-port"), "{}", e.detail);
     }
 
     #[test]

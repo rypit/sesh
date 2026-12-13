@@ -1,6 +1,6 @@
 //! Seam use for the secret store's set-up (specs/004 research.md R5): the
 //! only module where the CLI reaches Infisical, over its loopback port,
-//! and only to bootstrap it. It creates the instance admin, project `sesh`
+//! which is open only inside [`with_port`], and only to bootstrap it. It creates the instance admin, project `sesh`
 //! and machine identity `sesh-gateway` (universal auth, project member),
 //! and never reads or writes a credential.
 
@@ -14,6 +14,28 @@ pub const ADMIN_EMAIL: &str = "admin@sesh.local";
 pub fn base_url() -> String {
     let port = std::env::var("SESH_INFISICAL_PORT").unwrap_or_else(|_| "8222".into());
     format!("http://127.0.0.1:{port}")
+}
+
+/// The forwarder that holds Infisical's loopback port (specs/054). It
+/// runs only inside [`with_port`] (specs/067, ADR 0065).
+pub const PORT_SERVICE: &str = sesh_core::layout::ON_DEMAND[0];
+
+/// Opens Infisical's loopback port, runs `f`, then closes the port again,
+/// whether or not `f` worked (specs/067): outside a `sesh` command that
+/// talks to Infisical, nothing on the host or in a container reaches it
+/// but the gateway, over the `secrets` network.
+pub fn with_port<T>(
+    compose: &dyn crate::host::compose::Compose,
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    compose
+        .up(&[PORT_SERVICE])
+        .context("couldn't open the secret store's loopback port")?;
+    let out = f();
+    let closed = compose.stop(&[PORT_SERVICE]);
+    let out = out?;
+    closed.context("couldn't close the secret store's loopback port; `sesh up` closes it")?;
+    Ok(out)
 }
 
 fn ok(r: crate::host::http::Reply, what: &str) -> Result<Value> {
@@ -341,6 +363,25 @@ pub mod tests {
 
     fn fake() -> FakeHttp {
         FakeHttp::new(|_, url, _| reply(url).unwrap_or((404, json!({}))))
+    }
+
+    #[test]
+    fn the_port_is_closed_after_use_even_when_the_call_fails() {
+        // specs/067 FR-002.
+        let compose = crate::host::fake::FakeCompose::default();
+        let n = with_port(&compose, || Ok(3)).unwrap();
+        assert_eq!(n, 3);
+        let e = with_port(&compose, || -> Result<()> { bail!("refused") }).unwrap_err();
+        assert!(e.to_string().contains("refused"), "{e}");
+        assert_eq!(
+            *compose.calls.borrow(),
+            vec![
+                "up infisical-port",
+                "stop infisical-port",
+                "up infisical-port",
+                "stop infisical-port"
+            ]
+        );
     }
 
     /// Infisical's answers to the bootstrap calls, for other modules' fakes.

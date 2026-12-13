@@ -627,34 +627,44 @@ impl<'a> Up<'a> {
         // The secret store: bootstrap once, then the gateway restarts with its
         // own credentials (specs/004 research.md R5).
         let mut gateway_restarted = false;
-        // Each value is saved as it arrives, so a failed step resumes
-        // (specs/014 FR-001).
-        let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
-        if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))? {
-            if !hold_gateway {
-                compose.restart("gateway")?;
-                gateway_restarted = true;
+        // Infisical's loopback port is open only for this (specs/067).
+        crate::infisical::with_port(compose, || {
+            // Each value is saved as it arrives, so a failed step resumes
+            // (specs/014 FR-001).
+            let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
+            if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))?
+            {
+                if !hold_gateway {
+                    compose.restart("gateway")?;
+                    gateway_restarted = true;
+                }
+                self.report
+                    .push("set up the secret store; only the gateway can read it".into());
             }
-            self.report
-                .push("set up the secret store; only the gateway can read it".into());
-        }
+            Ok(())
+        })?;
+        // Outside the port's window: this `up` (with --remove-orphans)
+        // names every service but the port.
         if hold_gateway {
             self.gateway_router_key()?;
             compose.up(&with_gateway)?;
         }
-        // sesh's own admin login (specs/014), so admin access survives a
-        // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
-        match crate::infisical::ensure_admin_login(self.http, &mut self.secrets, &mut |s| s.save(dir)) {
-            Ok(true) => self
-                .report
-                .push("gave sesh its own admin login for the secret store".into()),
-            Ok(false) => {}
-            // Not fatal: only INFISICAL_AUTH_SECRET's rotation needs it,
-            // and that refuses without it.
-            Err(e) => self.report.push(format!(
-                "warning: couldn't give sesh its own admin login for the secret store ({e:#}); INFISICAL_AUTH_SECRET can't be rotated until it has one"
-            )),
-        }
+        crate::infisical::with_port(compose, || {
+            // sesh's own admin login (specs/014), so admin access survives a
+            // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
+            match crate::infisical::ensure_admin_login(self.http, &mut self.secrets, &mut |s| s.save(dir)) {
+                Ok(true) => self
+                    .report
+                    .push("gave sesh its own admin login for the secret store".into()),
+                Ok(false) => {}
+                // Not fatal: only INFISICAL_AUTH_SECRET's rotation needs it,
+                // and that refuses without it.
+                Err(e) => self.report.push(format!(
+                    "warning: couldn't give sesh its own admin login for the secret store ({e:#}); INFISICAL_AUTH_SECRET can't be rotated until it has one"
+                )),
+            }
+            Ok(())
+        })?;
         if files.ntfy_changed && cdir.join("gateway.applied").exists() {
             compose.restart("ntfy")?;
             self.report
@@ -1882,12 +1892,29 @@ mod tests {
                 f.contains("      - \"127.0.0.1:"),
                 "{fwd} publishes on loopback"
             );
-            assert!(
-                block(y, svc).contains(&format!(
-                    "      {fwd}:\n        condition: service_started\n"
-                )),
-                "starting {svc} starts {fwd}"
-            );
+            let starts = format!("      {fwd}:\n        condition: service_started\n");
+            if crate::layout::ON_DEMAND.contains(fwd) {
+                // specs/067: only a `sesh` command that talks to it
+                // starts it, by name; its profile keeps it out of every
+                // other `up`.
+                assert!(
+                    !block(y, svc).contains(&starts),
+                    "starting {svc} starts {fwd}"
+                );
+                assert!(
+                    f.contains(&format!(
+                        "    profiles: [{}]\n",
+                        crate::layout::ON_DEMAND_PROFILE
+                    )),
+                    "{fwd}'s profile"
+                );
+            } else {
+                assert!(
+                    block(y, svc).contains(&starts),
+                    "starting {svc} starts {fwd}"
+                );
+                assert!(!f.contains("profiles:"), "{fwd}");
+            }
             assert!(
                 !f.contains("environment:") && !f.contains("volumes:"),
                 "{fwd}"
@@ -2491,10 +2518,17 @@ mod tests {
                 "up litellm",
                 "start open-webui",
                 "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                // Infisical's loopback port, open only while sesh sets the
+                // store up (specs/067).
+                "up infisical-port",
+                "stop infisical-port",
                 // The gateway is held back until its login to the secret
                 // store and its router key (specs/026) exist: it starts
                 // once, and is never restarted on a first start.
                 "up gateway",
+                // And again for sesh's own admin login.
+                "up infisical-port",
+                "stop infisical-port",
                 // Waited for last, then told who sees which agent.
                 "up open-webui"
             ]

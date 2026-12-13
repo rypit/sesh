@@ -360,8 +360,8 @@ services:
 
   # The secret store (specs/004 research.md R5). Only the gateway's machine
   # identity can read credentials; `sesh up` bootstraps it over the
-  # loopback port, which `infisical-port` holds: Infisical itself has no
-  # way out (specs/054).
+  # loopback port, which `infisical-port` holds only while the CLI talks
+  # to Infisical (specs/067): Infisical itself has no way out (specs/054).
   infisical:
     image: infisical/infisical:v0.167.23@sha256:5d6342838a2ffecc433d6c78c86ea7ca62ff0dab8d2fa26333bceee7ddaa5ad6
     environment:
@@ -394,13 +394,15 @@ services:
         condition: service_healthy
       redis-infisical:
         condition: service_healthy
-      infisical-port:
-        condition: service_started
     restart: unless-stopped
 
-  # Infisical's port on the host's loopback (specs/054, ADR 0052).
+  # Infisical's port on the host's loopback (specs/054, ADR 0052), open
+  # only while `sesh up` or `sesh secret rotate` talks to Infisical: the
+  # CLI starts it by name and stops it after (specs/067, ADR 0065). Its
+  # profile keeps any other `up` from starting it.
   infisical-port:
     <<: *forwarder
+    profiles: [secret-setup]
     command: ["forward", "8080", "infisical:8080"]
     ports:
       - "127.0.0.1:${SESH_INFISICAL_PORT:-8222}:8080"
