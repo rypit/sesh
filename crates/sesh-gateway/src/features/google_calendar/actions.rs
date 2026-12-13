@@ -9,6 +9,7 @@ use super::client::{self, arguments};
 use crate::core::cx::{Cx, Outcome, Refusal};
 use crate::core::declare::Words;
 use crate::core::input::NoArgs;
+use crate::core::policy;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -192,7 +193,7 @@ const BAD_ID: Words =
     Words::new("That is not an event's id; google_calendar.events gives the ids.");
 const BAD_CALENDAR: Words =
     Words::new("That is not a calendar's id; google_calendar.calendars gives the ids.");
-const BAD_ADDRESS: Words = Words::new("Each person is one email address.");
+const BAD_ADDRESS: Words = Words::new("Each person is one plain email address, in ASCII letters.");
 const BAD_REPEATS: Words =
     Words::new("repeats holds RFC 5545 lines, each starting RRULE:, RDATE: or EXDATE:.");
 const NO_CHANGE: Words = Words::new("Nothing to change was given; nothing was done.");
@@ -243,20 +244,10 @@ fn event_id(id: &str) -> Result<(), Refusal> {
     }
 }
 
-/// One email address, loosely: something, an @, a host with a dot, and
-/// nothing a header or a list could be made of.
+/// One plain email address, as mail rules read it (`policy::address`):
+/// ASCII only, so a look-alike letter can't pass for another's address.
 fn address(a: &str) -> bool {
-    let Some((who, host)) = a.split_once('@') else {
-        return false;
-    };
-    !who.is_empty()
-        && host.contains('.')
-        && !host.starts_with('.')
-        && !host.ends_with('.')
-        && !host.contains('@')
-        && a.chars().all(|c| {
-            !c.is_whitespace() && !c.is_control() && !matches!(c, ',' | ';' | '<' | '>' | '"')
-        })
+    policy::address(a).is_some()
 }
 
 fn addresses(list: Option<&[String]>) -> Result<(), Refusal> {

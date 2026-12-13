@@ -40,8 +40,38 @@ pub(crate) fn hidden(c: char) -> bool {
                 | 0xFFA0
                 | 0xFFF9..=0xFFFB
                 | 0xE0000..=0xE007F
+                // Format characters that draw nothing (Cf), and the line
+                // and paragraph separators (Zl, Zp) (threat model F20).
+                | 0x0600..=0x0605
+                | 0x06DD
+                | 0x070F
+                | 0x0890..=0x0891
+                | 0x08E2
+                | 0x110BD
+                | 0x110CD
+                | 0x13430..=0x1343F
+                | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A
+                | 0x2028..=0x2029
+                // Spaces of other widths, which look like a space.
+                | 0x2000..=0x200A
+                | 0x202F
+                | 0x205F
+                | 0xFFFC
+                // Variation selectors, which can carry data unseen; the
+                // emoji one (U+FE0F) is shown only when it repeats.
+                | 0xFE00..=0xFE0E
+                | 0xE0100..=0xE01EF
+                // Private use: no agreed glyph.
+                | 0xE000..=0xF8FF
+                | 0xF0000..=0xFFFFD
+                | 0x100000..=0x10FFFD
         )
 }
+
+/// The emoji variation selector: drawn as it is after anything but
+/// itself; a run of them can carry data, so the second on is a marker.
+const EMOJI_STYLE: char = '\u{FE0F}';
 
 fn marker(c: char) -> String {
     format!("<span class=mk>⟦U+{:04X}⟧</span>", c as u32)
@@ -65,12 +95,15 @@ fn entity(c: char) -> Option<&'static str> {
 pub fn escape(s: &str, kind: FieldKind) -> String {
     let mut out = String::with_capacity(s.len() + s.len() / 8);
     let address = kind == FieldKind::Address;
+    let mut before = None;
     for c in s.chars() {
+        let repeated = c == EMOJI_STYLE && before == Some(EMOJI_STYLE);
+        before = Some(c);
         if let Some(e) = entity(c) {
             out.push_str(e);
         } else if (c == '\n' || c == '\t') && kind == FieldKind::Text {
             out.push(c);
-        } else if hidden(c) {
+        } else if hidden(c) || repeated {
             out.push_str(&marker(c));
         } else if address && !c.is_ascii() {
             out.push_str(&format!(
@@ -90,10 +123,13 @@ pub fn escape(s: &str, kind: FieldKind) -> String {
 /// page. Never used for text a person reads.
 pub fn escape_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
+    let mut before = None;
     for c in s.chars() {
+        let repeated = c == EMOJI_STYLE && before == Some(EMOJI_STYLE);
+        before = Some(c);
         if let Some(e) = entity(c) {
             out.push_str(e);
-        } else if hidden(c) && c != '\n' && c != '\t' {
+        } else if (hidden(c) || repeated) && c != '\n' && c != '\t' {
             out.push_str(&format!("&#x{:X};", c as u32));
         } else {
             out.push(c);
@@ -849,6 +885,18 @@ data-style=date>15 January 2026</time>"
     }
 
     #[test]
+    fn an_emoji_keeps_its_style_and_a_run_of_selectors_is_shown() {
+        let one = Outside::new("I \u{2764}\u{FE0F} it", OUTSIDE_MAX).html();
+        assert!(
+            one.contains("\u{2764}\u{FE0F}") && !one.contains("⟦"),
+            "{one}"
+        );
+        let run = Outside::new("a\u{FE0F}\u{FE0F}\u{FE0F}", OUTSIDE_MAX).html();
+        assert_eq!(run.matches("⟦U+FE0F⟧").count(), 2, "{run}");
+        assert!(!escape_value("a\u{FE0F}\u{FE0F}").contains("\u{FE0F}\u{FE0F}"));
+    }
+
+    #[test]
     fn every_hidden_and_direction_character_is_shown_as_its_marker() {
         let all: String = (0u32..=0x10FFFF)
             .filter_map(char::from_u32)
@@ -862,33 +910,49 @@ data-style=date>15 January 2026</time>"
             '\u{FEFF}',
             '\u{E0041}',
             '\u{0}',
+            // F20: separators, odd spaces, variation selectors, private use.
+            '\u{2028}',
+            '\u{2029}',
+            '\u{2009}',
+            '\u{FE01}',
+            '\u{E0100}',
+            '\u{E000}',
+            '\u{0600}',
         ] {
             assert!(all.contains(c), "{:04X}", c as u32);
         }
-        for o in [
-            Outside::new(&all, OUTSIDE_MAX),
-            Outside::lines(&all, OUTSIDE_MAX),
-        ] {
-            let h = o.html();
-            for c in all.chars() {
-                if o.kind == FieldKind::Text && (c == '\n' || c == '\t') {
-                    continue;
-                }
-                assert!(!h.contains(c), "{:04X} reached the card raw", c as u32);
+        // Private use alone is far past one field's limit, so check in
+        // pieces that fit.
+        let chars: Vec<char> = all.chars().collect();
+        for piece in chars.chunks(2_000) {
+            let piece: String = piece.iter().collect();
+            for o in [
+                Outside::new(&piece, OUTSIDE_MAX),
+                Outside::lines(&piece, OUTSIDE_MAX),
+            ] {
+                let h = o.html();
+                // Read the markers back in order: one per character, in
+                // the same order, and none of the characters raw.
+                let shown: Vec<u32> = h
+                    .split("⟦U+")
+                    .skip(1)
+                    .map(|m| u32::from_str_radix(&m[..m.find('⟧').unwrap()], 16).unwrap())
+                    .collect();
+                let want: Vec<u32> = piece
+                    .chars()
+                    .filter(|c| !(o.kind == FieldKind::Text && (*c == '\n' || *c == '\t')))
+                    .map(|c| c as u32)
+                    .collect();
+                assert_eq!(shown, want, "every character gets its marker");
                 assert!(
-                    h.contains(&format!("⟦U+{:04X}⟧", c as u32)),
-                    "{:04X}: no marker",
-                    c as u32
+                    !h.chars().any(|c| hidden(c) && c != '\n' && c != '\t'),
+                    "a hidden character reached the card raw"
                 );
             }
         }
         // A value kept for editing holds none raw either.
         let v = escape_value(&all);
-        assert!(
-            all.chars()
-                .filter(|c| *c != '\n' && *c != '\t')
-                .all(|c| !v.contains(c))
-        );
+        assert!(!v.chars().any(|c| hidden(c) && c != '\n' && c != '\t'));
     }
 
     #[test]

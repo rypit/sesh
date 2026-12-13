@@ -55,7 +55,9 @@ of `update_spreadsheet`; `includeGridData`, `commentsIncluded`,
 
 ## To see on a real account
 
-Whether `update_values` parses what looks like a formula or a date;
+Whether `update_values` parses what looks like a formula or a date
+(until then a value starting with `=` is refused and formulas that reach
+the web are refused, specs/060);
 when a write returns `input_required`; an error's shape for a bad
 range, a file that is no spreadsheet and no access; whether `values`
 is always present for an empty range.
