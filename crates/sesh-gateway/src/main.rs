@@ -231,6 +231,14 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", features::list_json());
         return Ok(());
     }
+    // The port of a service with no way out (specs/054, ADR 0052): no
+    // setting, secret or database, only the route it was started with.
+    if std::env::args().nth(1).as_deref() == Some("forward") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::forward::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::forward::run(route).await?;
+        return Ok(());
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {

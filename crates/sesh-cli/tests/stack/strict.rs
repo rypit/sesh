@@ -793,10 +793,10 @@ fn ports_are_on_loopback(s: &Stack) {
     let file = s.dir.join("open-port.yaml");
     std::fs::write(
         &file,
-        "services:\n  open-webui:\n    ports:\n      - \"0.0.0.0:3001:8080\"\n",
+        "services:\n  webui-port:\n    ports:\n      - \"0.0.0.0:3001:8080\"\n",
     )
     .unwrap();
-    let out = s.compose(&[&file], &[], &["up", "-d", "--wait", "open-webui"]);
+    let out = s.compose(&[&file], &[], &["up", "-d", "--wait", "webui-port"]);
     assert!(
         out.status.success(),
         "{}",
@@ -813,10 +813,10 @@ fn ports_are_on_loopback(s: &Stack) {
     let (st, detail) = check_of(&checks, "ports-loopback");
     assert_eq!(st, "fail", "L-EGR-012: {detail}");
     assert!(
-        detail.contains("open-webui") && detail.contains("3001"),
+        detail.contains("webui-port") && detail.contains("3001"),
         "L-EGR-012: {detail}"
     );
-    s.compose_ok(&["up", "-d", "--wait", "open-webui"]);
+    s.compose_ok(&["up", "-d", "--wait", "webui-port"]);
     let _ = std::fs::remove_file(&file);
     assert_eq!(s.check("ports-loopback").0, "pass", "L-EGR-012: put right");
 }

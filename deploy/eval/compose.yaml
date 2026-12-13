@@ -158,8 +158,17 @@ networks:
   eval-edge: {}
   eval-fakes:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   # Only the gateway and its database.
   eval-db:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   browser-eval:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
