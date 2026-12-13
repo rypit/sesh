@@ -10,7 +10,7 @@ One feature, its fake and the words that describe it, test-first:
    `request` and `days_of` take the units; `forecast` checks the
    reply's `daily_units` before it maps a day.
 2. **The action** (`features/weather/mod.rs`): the `units` argument, a
-   closed choice of the feature's own; the `imperial` setting; the
+   closed choice of the feature's own; the `units` setting; the
    tool's words.
 3. **The fake** (`crates/sesh-stub-llm/src/fakes/weather.rs`): the
    same days in the units asked, named in `daily_units`.
@@ -36,9 +36,10 @@ One feature, its fake and the words that describe it, test-first:
   `sesh_core::Units`: that is the users file's type, has no schema,
   and tying a tool's argument to it would make the users file's
   vocabulary the tool's.
-- **D2 The setting is `imperial`**: `default: 0.0, min: 0.0, max:
-  1.0`; imperial when `cx.settings.get("imperial") == 1.0`. `Setting`
-  is a number and stays one (spec, Clarifications).
+- **D2 The setting is `units`**, as the argument is and as `places`'
+  is (specs/051): `default: 0.0, min: 0.0, max: 1.0`; imperial when
+  `cx.settings.get("units") == 1.0`. `Setting` is a number and stays
+  one (spec, Clarifications).
 - **D3 The request**: metric adds nothing to today's query; imperial
   appends `("temperature_unit", "fahrenheit")` and
   `("precipitation_unit", "inch")`.

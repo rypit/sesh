@@ -32,11 +32,21 @@ conservative reasonable choice, and the reason is given.
   operator's, from a new setting of the feature; metric when the
   operator set nothing. Reason: every install that changes nothing
   gets exactly today's numbers.
+- Q: What are the argument and the operator's setting called? → A:
+  Both `units`; the argument's values are exactly `metric` and
+  `imperial`. Reason: the same change is being made to `places`
+  (specs/051, distances), under the same names, so an agent passes
+  the same thing to both tools and an operator sets the same key in
+  both sections. This answer was given, by the session coordinating
+  the two changes.
 - Q: The feature's settings are numbers (`Setting`: a default and
-  bounds). Is the operator's setting a word, which needs a new kind of
-  setting in the core, or a number? → A: A number, `imperial`: 1 is
-  imperial, 0 (the default) is metric. Reason: no change to the core
-  for one feature's one choice (constitution VIII).
+  bounds). Is the operator's `units` a word (`units = "imperial"`),
+  which needs a new kind of setting in the core, or a number? → A: A
+  number: 0 (the default) is metric, 1 is imperial. Reason: a word
+  needs a change to the core that every feature's declaration and the
+  `places` change would both touch, on two branches that cannot see
+  each other; a number needs none, and is replaced freely later (no
+  compatibility is kept, ADR 0043 d30). See Assumptions.
 - Q: How does the result say its units? → A: Twice, both fixed words
   of the gateway: a `units` field (`metric` or `imperial`), and each
   number's name (`max_c` or `max_f`, `min_c` or `min_f`,
@@ -91,7 +101,7 @@ Fahrenheit and inches and returns `units: "imperial"` with `max_f`,
 
 ### User Story 2 - The operator sets the household's default (Priority: P2)
 
-The operator of a household that thinks in °F sets `imperial = 1`
+The operator of a household that thinks in °F sets `units = 1`
 under `[gateway.features.weather]` in `sesh.toml`. A forecast asked
 with no `units` is then imperial; one asked with `units: "metric"` is
 still metric.
@@ -108,18 +118,18 @@ setting, a forecast with no `units` is metric.
 1. **Given** no setting, **When** a forecast is asked with no `units`,
    **Then** the request and each number are as before this change, and
    the result also says `units: "metric"`.
-2. **Given** `imperial = 1`, **When** a forecast is asked with no
+2. **Given** `units = 1`, **When** a forecast is asked with no
    `units`, **Then** it is imperial.
-3. **Given** `imperial = 1`, **When** a forecast is asked with `units:
+3. **Given** `units = 1`, **When** a forecast is asked with `units:
    "metric"`, **Then** it is metric: the argument wins.
-4. **Given** `imperial = 2`, or a word, **Then** the gateway refuses
+4. **Given** `units = 2`, or a word, **Then** the gateway refuses
    to start, as for any setting out of its bounds.
 
 ### Edge Cases
 
 - The home's coordinates and a place's still never reach the audit
   log; `units` is kept there as any other text is, by its length.
-- A value between 0 and 1 (`imperial = 0.5`) is within the setting's
+- A value between 0 and 1 (`units = 0.5`) is within the setting's
   bounds and is metric: only 1 is imperial.
 - The summary ("rain", "clear") is the gateway's own word for the
   service's code and has no unit.
@@ -134,7 +144,7 @@ setting, a forecast with no `units` is metric.
   `units`, one of `metric` and `imperial`, and refuse any other value
   before anything is sent.
 - **FR-002**: With `units` absent, the forecast MUST be in the
-  operator's units: imperial when `[features.weather] imperial` is 1,
+  operator's units: imperial when `[features.weather] units` is 1,
   metric otherwise, and metric when it is not set.
 - **FR-003**: A metric forecast MUST ask Open-Meteo exactly as today;
   an imperial one MUST add `temperature_unit=fahrenheit` and
@@ -163,8 +173,8 @@ setting, a forecast with no `units` is metric.
 
 - **Units**: `metric` (°C, mm) or `imperial` (°F, inches). A choice of
   how numbers are written; not a scope.
-- **The operator's default**: `[features.weather] imperial`, a number,
-  0 or 1.
+- **The operator's default**: `[features.weather] units`, a number:
+  0 is metric, 1 is imperial.
 
 ## Success Criteria
 
@@ -199,13 +209,17 @@ setting, a forecast with no `units` is metric.
   file still says metric has an agent told both; the operator settles
   it with `sesh user set`. **A possible follow-up, for the person to
   decide**: have the gateway give the forecast the owner's `units` as
-  its default, in place of or before the operator's `imperial`. It
+  its default, in place of or before the operator's `units`. It
   needs the core to hand a feature something of the owner's profile (a
   new narrowed handle), which is a change to the core and likely an
   ADR, so it is not built here.
-- A setting that is a word (`units = "imperial"`) would read better
-  than `imperial = 1`. It needs a second kind of `Setting` in the core;
-  if a second feature wants a choice, that is the time.
+- **A second follow-up, for the person to decide**: a setting that
+  is a word (`units = "imperial"`) reads better than `units = 1`. It
+  needs a second kind of `Setting` in the core (a closed choice of
+  words beside the number), checked at start as numbers are. With
+  `places` taking the same setting (specs/051), there are now two
+  features that want it; it is best made once, after both changes
+  are merged, and then both sections take the word.
 - The eval's tasks are unchanged: they ask for °C on an install that
   sets nothing. Whether a real model passes `units` when the identity
   block says imperial is not measured here; an eval task for it would
