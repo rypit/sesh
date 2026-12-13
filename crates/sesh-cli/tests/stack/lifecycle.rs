@@ -67,6 +67,16 @@ fn setup(s: &Stack, ben: bool) -> Vec<String> {
 /// sam's rule for the fake bank and a login stored through its card,
 /// which logs in (sam says yes to the first login's ask).
 fn a_login(s: &Stack) {
+    // Opening the bank would ask first in each new chat (specs/055).
+    s.sesh_ok(&[
+        "rules",
+        "allow",
+        "sam",
+        "--action",
+        "browser.open",
+        "--site",
+        "fake-bank.test",
+    ]);
     s.sesh_ok(&[
         "rules",
         "allow",
