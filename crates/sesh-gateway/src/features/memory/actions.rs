@@ -11,10 +11,11 @@ use super::cards;
 use super::store::{self, Fact, Marked};
 use super::{KIND, Limits, limits};
 use crate::core::cards::model::words::Slot;
-use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
+use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
 use crate::core::declare::Words;
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
+use crate::core::runs::SourceKind;
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -167,6 +168,18 @@ async fn restated(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<i64>, Re
         .and_then(|h| h.r#ref.parse().ok()))
 }
 
+/// An agent's call in a schedule's or a goal's run: nobody is there to
+/// see what changes (threat model F8, specs/062). The profile goes in on
+/// every turn, so such a run never changes it: it adds facts outside it.
+fn unattended(cx: &Cx<'_>) -> bool {
+    matches!(cx.actor, Actor::Agent { .. })
+        && cx.run.as_ref().is_some_and(|r| r.kind != SourceKind::Chat)
+}
+
+const PROFILE_UNATTENDED: Words = Words::new(
+    "That is a fact in the person's profile, which changes only in a chat with them. Nothing was changed.",
+);
+
 /// `memory.remember`: saves one fact, or restates the one it repeats.
 /// The profile mark: asked for, it is set if the profile has room; an
 /// update keeps the one the fact has. Nothing here takes a mark away,
@@ -178,9 +191,16 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
         if text.is_empty() || text.chars().count() > l.max_chars {
             return Err(too_long(&l));
         }
-        let want = args.profile;
+        let alone = unattended(cx);
+        let want = args.profile && !alone;
         // The only model call, before any write.
         let old = restated(cx, &l, &text).await?;
+        if let Some(id) = old
+            && alone
+            && store::get(&cx.rows, id).await?.is_some_and(|f| f.profile)
+        {
+            return Err(Refusal::Conflict(PROFILE_UNATTENDED));
+        }
         let (id, status) = match old {
             Some(id) => {
                 store::set_text(&cx.rows, id, &text, cx.now).await?;
@@ -219,6 +239,9 @@ pub fn remember<'a>(cx: &'a mut Cx<'_>, args: Remember) -> Run<'a> {
             }
         } else {
             out["profile"] = json!(false);
+            if args.profile && alone {
+                out["profile_unattended"] = json!(true);
+            }
         }
         reindex_one(cx, id).await?;
         Ok(Outcome::result(out))
@@ -321,6 +344,9 @@ pub fn list<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 pub fn forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> Run<'a> {
     Box::pin(async move {
         let id = store::id_of(&args.id)?;
+        if unattended(cx) && store::get(&cx.rows, id).await?.is_some_and(|f| f.profile) {
+            return Err(Refusal::Conflict(PROFILE_UNATTENDED));
+        }
         if !store::delete(&cx.rows, id).await? {
             return Err(Refusal::NotFound);
         }
