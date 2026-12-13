@@ -726,17 +726,22 @@ granted scripts, its code executor).
   recover roughly 5GB.
 - The macOS GPU wired limit defaults to about 75% of RAM. Raise
   `iogpu.wired_limit_mb` only if a larger model needs it.
-- **Backups** (ADR 0024):
-  - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz`
+- **Backups** (ADR 0024, ADR 0071):
+  - `sesh backup` writes one archive, `backups/sesh-<time>.tar.gz.age`
     (operator-only, mode 0600): a dump of each service's database, the
     volumes that hold data (Paperless documents, Open WebUI uploads,
     agent runtimes' data, browser profiles; each volume's writer is
     paused while it's copied), `sesh.toml`, the secrets and their
     record, the gateway's files, and a manifest with each entry's
-    checksum. It holds every secret, so keep it as safe as the server.
+    checksum. It is encrypted (age, a passphrase with scrypt) with the
+    passphrase in `~/.config/sesh/backup-passphrase`, outside the data
+    folder, which the first backup makes and the operator keeps a copy
+    of. It holds every secret but the secret store's key
+    (`INFISICAL_ENCRYPTION_KEY`), which the operator keeps themselves.
     It prints no secret value.
-  - `sesh restore <archive>` checks every checksum and both versions
-    before changing anything, then puts back the files and volumes,
+  - `sesh restore <archive>` (`--passphrase-file` for another
+    passphrase) opens it and checks every checksum and both versions
+    before changing anything, keeps this machine's secret store key, then puts back the files and volumes,
     restores each database as the superuser into an empty one, and
     hands its objects to the service's role. It refuses a machine that
     already holds sesh data unless given `--replace`, which backs that

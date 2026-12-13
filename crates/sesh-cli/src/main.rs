@@ -182,6 +182,10 @@ enum Command {
         /// Restore over existing data, backing it up first.
         #[arg(long)]
         replace: bool,
+        /// The file holding the archive's passphrase (default
+        /// ~/.config/sesh/backup-passphrase).
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
     },
     /// Check that the stack is healthy and safe.
     Doctor {
@@ -756,9 +760,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{line}");
             }
         }
-        Command::Restore { archive, replace } => {
+        Command::Restore {
+            archive,
+            replace,
+            passphrase_file,
+        } => {
             // Everything is checked before anything changes (FR-004).
-            let checked = backup::check(&dir, &archive)?;
+            let checked = backup::check(&dir, &archive, passphrase_file.as_deref())?;
             let probe = DockerCompose {
                 project: "sesh".into(),
                 files: vec![],
@@ -783,7 +791,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let _lock = secrets::RotationLock::take(&dir)?;
             backup::restore_files(&dir, &checked)?;
             backup::restore_data(&dir, &compose_for(&dir)?, &checked)?;
-            for line in backup::restored(&archive, &checked) {
+            for line in backup::restored(&dir, &archive, &checked) {
                 println!("{line}");
             }
         }

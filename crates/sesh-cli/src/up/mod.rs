@@ -148,7 +148,7 @@ fn newest_backup(dir: &Path) -> String {
         .flatten()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("sesh-") && n.ends_with(".tar.gz"))
+        .filter(|n| n.starts_with("sesh-") && n.ends_with(crate::backup::SUFFIX))
         .collect();
     all.sort();
     all.last()
@@ -2165,6 +2165,11 @@ mod tests {
         assert!(e.downcast_ref::<secrets::Refusal>().is_some(), "{e}");
         assert!(
             e.to_string().contains("INFISICAL_ENCRYPTION_KEY (keep)"),
+            "{e}"
+        );
+        // specs/073 US2: no archive holds it, so the guard names the way on.
+        assert!(
+            e.to_string().contains("sesh secret reset-store --yes"),
             "{e}"
         );
         assert!(
