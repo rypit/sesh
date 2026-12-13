@@ -199,6 +199,16 @@ pub fn databases_sql(gateway_pw: &str, services: &[(&str, &str)]) -> Result<Stri
 /// then Open WebUI and the clean-up of old networks.
 pub fn run(dir: &Path, compose: &dyn Compose, http: &dyn Http) -> Result<Vec<String>> {
     require_inference(&Config::load(dir)?)?;
+    // An engine older than 28 would make the internal networks without the
+    // `isolated` gateway mode and say nothing (ADR 0052): stop first.
+    if let crate::host::compose::Engine::Version(v) = compose.engine()
+        && crate::setup::too_old(&v)
+    {
+        bail!(
+            "Docker Engine {v} is too old: sesh needs {} or later, for networks with no address on the host's side. Update Docker, then run `sesh up` again",
+            crate::setup::MINIMUM_ENGINE
+        );
+    }
     let mut stages = Stages::default();
     let mut up = Up::preflight(dir, compose, http)?;
     let files = up.write_files()?;
@@ -1196,6 +1206,25 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_older_than_28_stops_up_before_anything_changes() {
+        // ADR 0052: an older engine would make the internal networks
+        // without the `isolated` gateway mode, and say nothing.
+        let dir = ready("old-engine");
+        let compose = fake();
+        *compose.engine.borrow_mut() = Some(crate::host::compose::Engine::Version("27.5.1".into()));
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(
+            e.contains("27.5.1 is too old") && e.contains("28 or later"),
+            "{e}"
+        );
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+    }
+
+    #[test]
     fn an_install_without_its_inference_configuration_doesnt_start() {
         // specs/029 US2: a configuration naming only a chat model.
         let dir = ready("incomplete");
@@ -1579,10 +1608,10 @@ mod tests {
         // #30: every service sesh defines drops all capabilities, can't gain
         // privileges, has memory and process limits and a health check, and
         // runs with a read-only root unless WRITABLE_ROOT says why not.
-        let anchor = {
-            let i = COMPOSE_YAML.find("x-redis: &redis\n").unwrap();
+        let anchor = |name: &str| {
+            let i = COMPOSE_YAML.find(&format!("x-{name}: &{name}\n")).unwrap();
             let j = COMPOSE_YAML[i..].find("\n\n").unwrap();
-            &COMPOSE_YAML[i..i + j]
+            COMPOSE_YAML[i..i + j].to_string()
         };
         let mut all = service_blocks(COMPOSE_YAML);
         all.insert(
@@ -1591,10 +1620,12 @@ mod tests {
         );
         assert!(all.len() >= 13, "{:?}", all.keys());
         for (name, block) in &all {
-            let b = if block.contains("<<: *redis") {
-                format!("{block}{anchor}")
-            } else {
-                block.clone()
+            let b = match ["redis", "forwarder"]
+                .into_iter()
+                .find(|a| block.contains(&format!("<<: *{a}")))
+            {
+                Some(a) => format!("{block}{}", anchor(a)),
+                None => block.clone(),
             };
             for want in [
                 "cap_drop: [ALL]",
@@ -1754,6 +1785,119 @@ mod tests {
         }
     }
 
+    /// Every `internal: true` network in `y` and whether it is isolated
+    /// (specs/054): its `driver_opts` set the IPv4 gateway mode `isolated`,
+    /// directly or through compose.yaml's `*isolated` anchor.
+    fn internal_networks(y: &str) -> Vec<(String, bool)> {
+        let Some(i) = y.find("\nnetworks:\n") else {
+            return vec![];
+        };
+        let body = &y[i + "\nnetworks:\n".len()..];
+        let mut out = vec![];
+        let mut name: Option<String> = None;
+        let mut block = String::new();
+        let mut flush = |name: &Option<String>, block: &str| {
+            if let Some(n) = name
+                && block.contains("    internal: true\n")
+            {
+                let isolated = block.contains("    driver_opts: *isolated\n")
+                    || block.contains("    driver_opts:\n")
+                        && block.contains(&format!("      {}\n", super::compose::ISOLATED));
+                out.push((n.clone(), isolated));
+            }
+        };
+        for line in body.lines() {
+            if !line.starts_with(' ') && !line.trim().is_empty() {
+                break;
+            }
+            if let Some(n) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !n.starts_with(' ')
+                && !n.starts_with('#')
+            {
+                flush(&name, &block);
+                name = Some(n.to_string());
+                block.clear();
+                continue;
+            }
+            block.push_str(line);
+            block.push('\n');
+        }
+        flush(&name, &block);
+        out
+    }
+
+    #[test]
+    fn every_internal_network_is_isolated() {
+        // specs/054 FR-002: no internal network sesh defines has an
+        // address on the host's side, so a container on internal networks
+        // only reaches nothing of the host's (the Docker VM's included).
+        assert!(
+            COMPOSE_YAML.contains(&format!("x-isolated: &isolated\n  {}\n", compose::ISOLATED)),
+            "compose.yaml's anchor"
+        );
+        let mut agents = runtime_agents();
+        agents.agents[0].scripts = true;
+        agents.agents[0].features.push("browser".into());
+        let overlay = compose::generated_overlay(&agents, true);
+        for (file, y) in [
+            ("compose.yaml", COMPOSE_YAML),
+            ("compose.stub.yaml", COMPOSE_STUB_YAML),
+            (
+                "compose.inference.yaml",
+                crate::inference_stack::COMPOSE_INFERENCE_YAML,
+            ),
+            ("eval/compose.yaml", crate::eval::EVAL_COMPOSE),
+            ("eval/compose.router.yaml", crate::eval::EVAL_ROUTER_COMPOSE),
+            (
+                "eval/compose.scripts.yaml",
+                crate::eval::EVAL_SCRIPTS_COMPOSE,
+            ),
+            ("generated.yaml", overlay.as_str()),
+        ] {
+            let nets = internal_networks(y);
+            assert!(!nets.is_empty(), "{file} defines internal networks");
+            for (n, isolated) in nets {
+                assert!(isolated, "{file}: {n} is internal but not isolated");
+            }
+        }
+        assert_eq!(internal_networks(&overlay).len(), 4, "{overlay}");
+    }
+
+    #[test]
+    fn open_webui_and_infisical_publish_nothing_themselves() {
+        // specs/054 FR-001, FR-003: their ports are their forwarders',
+        // each the gateway's image forwarding to the one service.
+        let y = COMPOSE_YAML;
+        for (fwd, svc) in crate::layout::FORWARDERS {
+            assert!(!block(y, svc).contains("    ports:"), "{svc} publishes");
+            let f = block(y, fwd);
+            assert!(f.contains("    <<: *forwarder\n"), "{fwd}");
+            assert!(
+                f.contains(&format!(
+                    "    command: [\"forward\", \"8080\", \"{svc}:8080\"]\n"
+                )),
+                "{fwd} forwards to {svc}"
+            );
+            assert!(
+                f.contains("      - \"127.0.0.1:"),
+                "{fwd} publishes on loopback"
+            );
+            assert!(
+                block(y, svc).contains(&format!(
+                    "      {fwd}:\n        condition: service_started\n"
+                )),
+                "starting {svc} starts {fwd}"
+            );
+            assert!(
+                !f.contains("environment:") && !f.contains("volumes:"),
+                "{fwd}"
+            );
+        }
+        let anchor = &y[y.find("x-forwarder: &forwarder\n").unwrap()..];
+        let anchor = &anchor[..anchor.find("\n\n").unwrap()];
+        assert!(anchor.contains("image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}"));
+    }
+
     #[test]
     fn every_service_has_its_own_login_and_its_own_redis() {
         let y = COMPOSE_YAML;
@@ -1818,8 +1962,8 @@ mod tests {
             assert!(r.contains(&format!("{redis}-data:/data")));
             assert_eq!(
                 block(y, network).trim(),
-                "internal: true",
-                "{network} is internal"
+                "internal: true\n    driver_opts: *isolated",
+                "{network} is internal and isolated"
             );
             let mut m = members(y, network);
             m.sort();
