@@ -25,6 +25,7 @@ mod pg_hba;
 mod render;
 mod secret_cmd;
 mod secrets;
+mod setup;
 mod up;
 mod user;
 mod webui;
@@ -83,6 +84,15 @@ enum Command {
         /// How many tokens the reranking model takes in one call.
         #[arg(long, conflicts_with = "stub")]
         rerank_context: Option<u32>,
+        /// The environment variable that holds the inference server's key (its name, never the key).
+        #[arg(long, conflicts_with = "stub")]
+        api_key_env: Option<String>,
+    },
+    /// Set sesh up by answering questions: the models, the first person and their agent; then start it.
+    Setup {
+        /// Use the stub model server (development and CI).
+        #[arg(long)]
+        stub: bool,
     },
     /// Check that a model can use sesh's resources (runs the eval suite).
     #[command(args_conflicts_with_subcommands = true)]
@@ -404,6 +414,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             embed_context,
             rerank_model,
             rerank_context,
+            api_key_env,
         } => {
             let opts = init::InitOptions {
                 inference_url,
@@ -416,8 +427,86 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 embed_context,
                 rerank_model,
                 rerank_context,
+                api_key_env,
             };
             for line in init::run(&dir, &opts)? {
+                println!("{line}");
+            }
+        }
+        Command::Setup { stub } => {
+            // Asked with no Compose file: there may be no install yet.
+            let probe = DockerCompose {
+                project: "sesh".into(),
+                files: vec![],
+                env_file: dir.join(secrets::FILE_NAME),
+                vars: vec![],
+            };
+            let served = match setup::prerequisites(&probe) {
+                Ok(served) => served,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return Ok(ExitCode::from(3));
+                }
+            };
+            let http = UreqHttp::new(Duration::from_secs(30));
+            {
+                use std::io::IsTerminal;
+                let mode = setup::banner::mode(
+                    std::io::stdout().is_terminal(),
+                    std::env::var("NO_COLOR").ok().as_deref(),
+                    std::env::var("TERM").ok().as_deref(),
+                );
+                // A different showing each time: which nodes its pulses start from.
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as usize)
+                    .unwrap_or(0);
+                setup::banner::play(&mut std::io::stdout(), mode, seed, &std::thread::sleep)?;
+            }
+            let stdin = std::io::stdin();
+            let mut input = stdin.lock();
+            let mut out = std::io::stdout();
+            let mut io = setup::Io {
+                input: &mut input,
+                out: &mut out,
+            };
+            let plan = setup::plan(
+                &dir,
+                &mut io,
+                &http,
+                &served,
+                &setup::Options { stub },
+                &|name| std::env::var(name).ok(),
+            )?;
+            for line in plan.lines(&dir) {
+                io.say(&line)?;
+            }
+            if plan.writes() {
+                setup::confirm(&mut io)?;
+            }
+            for line in setup::apply(&dir, &plan, &served)? {
+                println!("{line}");
+            }
+            println!(
+                "starting the stack (the first start pulls images and can take several minutes)"
+            );
+            let started = up::run(&dir, &compose_for(&dir)?, &http).map_err(|e| {
+                e.context(
+                    "the stack didn't start. What is set up is kept: fix what this says, then run `sesh setup` again",
+                )
+            })?;
+            for line in started {
+                println!("{line}");
+            }
+            let checks = doctor_checks(&dir)?;
+            print!("{}", doctor::render_text(&checks));
+            if doctor::failed(&checks) {
+                eprintln!(
+                    "the stack is up, but a check failed (above); `sesh doctor` runs them again"
+                );
+                return Ok(ExitCode::from(1));
+            }
+            for line in setup::closing(&dir)? {
                 println!("{line}");
             }
         }
@@ -661,46 +750,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Command::Doctor { json } => {
-            let config = config::Config::load(&dir)?;
-            let secrets = secrets::Secrets::load(&dir)?;
-            let http = UreqHttp::new(Duration::from_secs(config.inference.timeout_secs.min(60)));
-            let all = agent::load(&dir)?.agents;
-            let runtimes: Vec<String> = all
-                .iter()
-                .filter(|a| a.runtime.is_some())
-                .map(|a| a.name.clone())
-                .collect();
-            let browsers: Vec<String> = all
-                .iter()
-                .filter(|a| a.features.iter().any(|c| c == "browser"))
-                .map(|a| a.name.clone())
-                .collect();
-            let runtime_owners: Vec<String> = all
-                .iter()
-                .filter(|a| a.runtime.is_some())
-                .map(|a| a.owner.clone())
-                .collect();
-            let scripted: Vec<String> = all
-                .iter()
-                .filter(|a| a.scripts)
-                .map(|a| a.name.clone())
-                .collect();
-            let users = user::load(&dir)?;
-            let checks = doctor::run_with(
-                &config,
-                &secrets,
-                doctor::Agents {
-                    scripts: &scripted,
-                    runtimes: &runtimes,
-                    browsers: &browsers,
-                    users: Some(&users),
-                    runtime_owners: &runtime_owners,
-                    records: &all,
-                },
-                &compose_for(&dir)?,
-                &http,
-                &TailscaleCli,
-            );
+            let checks = doctor_checks(&dir)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&checks)?);
             } else {
@@ -712,6 +762,50 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The doctor's checks of the install in `dir`.
+fn doctor_checks(dir: &Path) -> Result<Vec<doctor::Check>> {
+    let config = config::Config::load(dir)?;
+    let secrets = secrets::Secrets::load(dir)?;
+    let http = UreqHttp::new(Duration::from_secs(config.inference.timeout_secs.min(60)));
+    let all = agent::load(dir)?.agents;
+    let runtimes: Vec<String> = all
+        .iter()
+        .filter(|a| a.runtime.is_some())
+        .map(|a| a.name.clone())
+        .collect();
+    let browsers: Vec<String> = all
+        .iter()
+        .filter(|a| a.features.iter().any(|c| c == "browser"))
+        .map(|a| a.name.clone())
+        .collect();
+    let runtime_owners: Vec<String> = all
+        .iter()
+        .filter(|a| a.runtime.is_some())
+        .map(|a| a.owner.clone())
+        .collect();
+    let scripted: Vec<String> = all
+        .iter()
+        .filter(|a| a.scripts)
+        .map(|a| a.name.clone())
+        .collect();
+    let users = user::load(dir)?;
+    Ok(doctor::run_with(
+        &config,
+        &secrets,
+        doctor::Agents {
+            scripts: &scripted,
+            runtimes: &runtimes,
+            browsers: &browsers,
+            users: Some(&users),
+            runtime_owners: &runtime_owners,
+            records: &all,
+        },
+        &compose_for(dir)?,
+        &http,
+        &TailscaleCli,
+    ))
 }
 
 fn eval_command(dir: &Path, command: Option<EvalCommand>, opts: eval::Options) -> Result<ExitCode> {

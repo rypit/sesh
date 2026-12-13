@@ -100,6 +100,7 @@ in [`docs/decisions/`](docs/decisions/) and reference notes in
 - [x] 044 MCP request headers ([`specs/044-mcp-request-headers/`](specs/044-mcp-request-headers/)): every request to a hosted MCP server names its method and tool as the protocol now requires
 - [x] 045 Sheets ([`specs/045-google-sheets/`](specs/045-google-sheets/), [ADR 0047](docs/decisions/0047-sheets-and-slides-through-their-mcp-servers.md)): your agent reads a range exactly and writes cells, adds rows, empties a range and adds a tab, each on your yes with every cell on the card
 - [x] 046 Slides ([`specs/046-google-slides/`](specs/046-google-slides/)): your agent reads a presentation slide by slide and adds a slide, changes or replaces text, and moves or removes a slide, each on your yes
+- [x] 048 A guided setup ([`specs/048-guided-setup/`](specs/048-guided-setup/), [ADR 0049](docs/decisions/0049-setup-asks-the-inference-server.md)): `sesh setup` asks for the models, the first person and their agent, then starts everything; it lists your server's models and measures what it can
 
 Planned, in no fixed order:
 
@@ -110,11 +111,32 @@ Deferred (2026-12-03): a phone channel (Telegram or another) and voice.
 
 ## Try it
 
-With Docker and Rust installed, no model needed:
+With Docker and Rust installed:
 
 ```bash
-make images IMAGES="stub gateway executor"   # make images builds all five
+make images                       # sesh's own images
 cargo install --path crates/sesh-cli
+sesh setup                        # asks, then starts everything
+```
+
+`sesh setup` checks Docker first, opens with a short animated banner
+(a still one under `NO_COLOR`, none in a pipe), then asks a few
+questions: where
+your inference server is (any OpenAI-compatible one), which of its
+models are the chat, the embedding and the reranking model, who the
+first person is, and what their agent may use. It lists the server's
+models for you to pick from, measures the embedding model's vector
+size, and offers each model's context limit where the server reports
+one. It shows the whole plan, and on your yes writes it, starts the
+stack, runs `sesh doctor` and says where to sign in. Nothing is
+written before the yes; run it again at any time and it keeps what is
+there and carries on. `sesh setup --stub` does the same with no
+model: a stub model server stands in, to try sesh without one (it
+needs `make images IMAGES="stub gateway executor"`).
+
+The same by hand, for a script (stub mode shown):
+
+```bash
 sesh init --stub
 sesh user add me
 sesh agent add test --features web,weather --owner me
@@ -130,8 +152,8 @@ person lives; an agent's id never changes.
 
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
 `~/.local/share/sesh/secrets.env`). For real models, on any
-OpenAI-compatible server, `sesh init` asks for the whole inference
-configuration at once: a chat model, an embedding model with its vector
+OpenAI-compatible server, `sesh init` takes the whole inference
+configuration at once, as flags (`sesh setup` asks for the same): a chat model, an embedding model with its vector
 size, a reranking model, and how many tokens each takes.
 
 ```bash

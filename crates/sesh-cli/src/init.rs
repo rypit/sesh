@@ -13,7 +13,7 @@ pub const STUB_URL: &str = "http://stub-llm:8000/v1";
 pub const STUB_MODEL: &str = "stub-model";
 pub const DEFAULT_ADMIN_EMAIL: &str = "admin@sesh.local";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct InitOptions {
     pub inference_url: Option<String>,
     pub model: Option<String>,
@@ -28,6 +28,9 @@ pub struct InitOptions {
     pub embed_context: Option<u32>,
     pub rerank_model: Option<String>,
     pub rerank_context: Option<u32>,
+    /// The environment variable that holds the inference server's key
+    /// (specs/048 FR-007): its name, never its value.
+    pub api_key_env: Option<String>,
 }
 
 /// Where sesh keeps its files: `$SESH_DATA_DIR`, else
@@ -125,6 +128,9 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
         if let Some(t) = tokens {
             config.context.insert(alias.to_string(), t);
         }
+    }
+    if let Some(name) = &opts.api_key_env {
+        config.inference.api_key_env = Some(name.clone());
     }
     if let Some(d) = opts.embed_dimensions {
         config.gateway.search.dimensions = Some(d);
@@ -292,6 +298,27 @@ pub(crate) mod tests {
         };
         run(&stub, &o).unwrap();
         assert!(Config::load(&stub).unwrap().context.is_empty());
+    }
+
+    #[test]
+    fn a_servers_key_is_named_by_its_variable() {
+        // specs/048 FR-007: the name is written, and must be a name.
+        let dir = tempdir("key-env");
+        let _ = std::fs::remove_dir_all(&dir);
+        let named = InitOptions {
+            api_key_env: Some("INFERENCE_API_KEY".into()),
+            ..real()
+        };
+        run(&dir, &named).unwrap();
+        assert_eq!(
+            Config::load(&dir).unwrap().inference.api_key_env.as_deref(),
+            Some("INFERENCE_API_KEY")
+        );
+        let value = InitOptions {
+            api_key_env: Some("sk-not a name".into()),
+            ..Default::default()
+        };
+        assert!(run(&dir, &value).is_err());
     }
 
     #[test]
