@@ -5,16 +5,26 @@
 <style>
   html,body { margin:0; height:100%; font:14px system-ui; }
   body { display:flex; flex-direction:column; }
-  header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #d4d4dc; }
+  header, nav { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid #d4d4dc; }
   header .state { flex:1; min-width:160px; font-weight:600; }
+  nav { flex-wrap:nowrap; padding:8px 16px; }
+  nav button { min-width:36px; padding:6px 10px; font-size:16px; line-height:1; }
+  nav input { flex:1; min-width:0; font:13px ui-monospace,monospace; padding:7px 10px; border:1px solid #d4d4dc; border-radius:8px; background:transparent; color:inherit; }
+  nav input:disabled, nav button:disabled { opacity:.5; }
   button { cursor:pointer; }
+  button:disabled { cursor:default; }
   button[hidden] { display:none; }
-  main { flex:1; display:flex; align-items:center; justify-content:center; padding:12px 16px; min-height:0; }
-  img { max-width:100%; max-height:100%; object-fit:contain; background:#000; border:1px solid #d4d4dc; border-radius:8px; outline:none; }
-  img.driving { cursor:crosshair; border-color:#1b1b1f; box-shadow:0 0 0 2px #1b1b1f; }
+  #said { margin:0; padding:8px 16px; font-size:13px; color:#b3261e; }
+  #said:empty { display:none; }
+  main { flex:1; padding:12px 16px; min-height:0; }
+  #stage { position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center; outline:none; overflow:hidden; }
+  img { max-width:100%; max-height:100%; object-fit:contain; background:#000; border:1px solid #d4d4dc; border-radius:8px; box-sizing:border-box; user-select:none; -webkit-user-select:none; }
+  #stage.driving img { border-color:#1b1b1f; box-shadow:0 0 0 2px #1b1b1f; }
+  /* The person's own pointer is their real one: only its clicks are rung. */
+  #stage.driving .pointer::before { display:none; }
   .hint { font-size:13px; opacity:.7; padding:0 16px 10px; }
-  @media(prefers-color-scheme:dark){ body { background:#111; color:#eee; } header, img { border-color:#3a3a42; }
-    img.driving { border-color:#ececf1; box-shadow:0 0 0 2px #ececf1; } }
+  @media(prefers-color-scheme:dark){ body { background:#111; color:#eee; } header, nav, nav input, img { border-color:#3a3a42; }
+    #stage.driving img { border-color:#ececf1; box-shadow:0 0 0 2px #ececf1; } #said { color:#ffb4ab; } }
 </style></head>
 <body>
 <header>
@@ -23,26 +33,74 @@
   <button class="alt" id="give" hidden>Hand back to the agent</button>
   <button class="alt" id="close">Close</button>
 </header>
-<main><img id="frame" tabindex="0" alt="The live view"></main>
-<div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back.</div>
+<nav aria-label="Where the browser is">
+  <button class="alt" id="back" aria-label="Back" title="Back" disabled>←</button>
+  <button class="alt" id="forward" aria-label="Forward" title="Forward" disabled>→</button>
+  <button class="alt" id="reload" aria-label="Load the page again" title="Load the page again" disabled>↻</button>
+  <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" aria-label="Address" disabled>
+</nav>
+<p id="said" role="status"></p>
+<main><div id="stage" tabindex="0"><img id="frame" alt="The live view" draggable="false"><span id="pointer" class="pointer" hidden></span></div></main>
+<div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back. What you sign in to here stays signed in for the agent.</div>
 <script nonce="{nonce}">
 (() => {
   const secret = location.hash.slice(1);
-  const img = document.getElementById('frame'), state = document.getElementById('state');
-  const take = document.getElementById('take'), give = document.getElementById('give');
+  const el = (id) => document.getElementById(id);
+  const stage = el('stage'), img = el('frame'), ptr = el('pointer'), state = el('state'), said = el('said');
+  const take = el('take'), give = el('give'), addr = el('address');
+  const nav = ['back', 'forward', 'reload'].map(el);
   let who = 'the agent', now = null;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is at work', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The session is closed' };
   const words = () => {
     give.textContent = 'Hand back to ' + who;
-    document.getElementById('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back.';
+    el('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back. What you sign in to here stays signed in for ' + who + '.';
     if (now) state.textContent = labels[now] ? labels[now]() : now;
   };
   if (!secret) { state.textContent = 'This live view has expired'; return; }
   const ws = new WebSocket(location.href.replace(/^http/, 'ws').replace(/#.*$/, '').replace(/\/control\/?$/, '/ws'));
   ws.binaryType = 'blob';
-  let mine = false, last = null;
+  let mine = false, last = null, held = null, moved = null, timer = null;
   const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
+
+  // The pointer over the picture: placed by numbers alone, never by
+  // anything a page said. `spot` is where it is, as a fraction of the
+  // picture; the picture's place in the stage moves with the window.
+  let spot = null;
+  const place = () => {
+    if (!spot || !img.clientWidth) { ptr.hidden = true; return; }
+    ptr.style.left = img.offsetLeft + img.clientLeft + spot.fx * img.clientWidth + 'px';
+    ptr.style.top = img.offsetTop + img.clientTop + spot.fy * img.clientHeight + 'px';
+    ptr.hidden = false;
+  };
+  const point = (fx, fy, click) => {
+    if (typeof fx !== 'number' || typeof fy !== 'number') return;
+    const within = (f) => Math.min(1, Math.max(0, f));
+    spot = { fx: within(fx), fy: within(fy) };
+    // The agent's pointer glides to where it clicks; a person's follows.
+    ptr.classList.toggle('near', now !== 'agent');
+    place();
+    if (click) { ptr.classList.remove('click'); void ptr.offsetWidth; ptr.classList.add('click'); }
+  };
+  new ResizeObserver(place).observe(stage);
+
+  // Where the browser is: outside text, written only as the field's
+  // value, and never over what the person is typing.
+  let shown = '', quiet = null;
+  const say = (t) => {
+    said.textContent = t || '';
+    clearTimeout(quiet);
+    if (t) quiet = setTimeout(() => { said.textContent = ''; }, 8000);
+  };
+  const drive = (on) => {
+    mine = on;
+    take.hidden = on; give.hidden = !on;
+    stage.classList.toggle('driving', on);
+    addr.disabled = !on;
+    nav.forEach((b) => { b.disabled = !on; });
+    if (on) stage.focus(); else { held = null; say(''); addr.value = shown; }
+  };
+
   ws.onopen = () => send({ secret, control: true });
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
@@ -55,39 +113,106 @@
         words();
         return;
       }
+      if (m.type === 'place' && typeof m.place === 'string') {
+        shown = m.place;
+        if (document.activeElement !== addr) addr.value = shown;
+        return;
+      }
+      if (m.type === 'refused' && typeof m.error === 'string') { say(m.error); return; }
+      // Their own pointer is the real one, drawn at once: no echo of it.
+      if (m.type === 'pointer') { if (!mine) point(m.fx, m.fy, m.click === true); return; }
       if (m.type !== 'status') return;
       now = m.state;
       words();
-      mine = m.state === 'you';
-      take.hidden = mine; give.hidden = !mine;
-      img.classList.toggle('driving', mine);
-      if (mine) img.focus();
+      if (mine !== (m.state === 'you')) drive(m.state === 'you');
+      if (m.state === 'closed') { spot = null; place(); }
       return;
     }
     const u = URL.createObjectURL(e.data);
-    img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; };
+    img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; place(); };
     img.src = u;
   };
-  ws.onclose = () => { state.textContent = 'Live view ended'; take.hidden = true; give.hidden = true; };
+  ws.onclose = () => { state.textContent = 'Live view ended'; drive(false); take.hidden = true; spot = null; place(); };
   take.onclick = () => send({ type: 'take' });
   give.onclick = () => send({ type: 'give' });
-  document.getElementById('close').onclick = () => { send({ type: 'give' }); ws.close(); window.close(); };
+  el('close').onclick = () => { send({ type: 'give' }); ws.close(); window.close(); };
   window.addEventListener('pagehide', () => { send({ type: 'give' }); ws.close(); });
+
+  // Where to go. The gateway checks every address before the browser
+  // sees it, and says here when it refuses one.
+  nav.forEach((b) => { b.onclick = () => { if (mine) { say(''); send({ type: b.id }); stage.focus(); } }; });
+  addr.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const a = addr.value.trim();
+      if (mine && a) { say(''); send({ type: 'go', address: a }); stage.focus(); }
+      e.preventDefault();
+    } else if (e.key === 'Escape') { addr.value = shown; stage.focus(); e.preventDefault(); }
+  });
+  addr.addEventListener('focus', () => addr.select());
+  addr.addEventListener('blur', () => { addr.value = shown; });
+
+  // The pointer. A point is a fraction of the picture.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const BUTTONS = ['left', null, 'right'];
   function at(e) {
     const r = img.getBoundingClientRect();
     return { fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height };
   }
-  img.addEventListener('click', (e) => { if (mine) send(Object.assign({ type: 'click' }, at(e))); });
-  img.addEventListener('wheel', (e) => { if (mine) { e.preventDefault(); send(Object.assign({ type: 'scroll', dy: e.deltaY }, at(e))); } }, { passive: false });
-  img.addEventListener('keydown', (e) => {
+  const mods = (e) => ({ shift: e.shiftKey, alt: e.altKey, command: mac ? e.metaKey : e.ctrlKey });
+  const flush = () => { timer = null; if (moved && mine) send(Object.assign({ type: 'move' }, moved)); moved = null; };
+  stage.addEventListener('mousemove', (e) => {
     if (!mine) return;
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { send({ type: 'text', text: e.key }); e.preventDefault(); }
-    else if (!e.ctrlKey && !e.metaKey) { send({ type: 'key', key: e.key }); e.preventDefault(); }
+    moved = at(e);
+    if (!timer) timer = setTimeout(flush, 40);
   });
-  img.addEventListener('paste', (e) => {
+  stage.addEventListener('mousedown', (e) => {
     if (!mine) return;
-    const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
-    if (t) send({ type: 'text', text: t });
+    stage.focus();
+    e.preventDefault();
+    const button = BUTTONS[e.button];
+    if (!button || held) return;
+    clearTimeout(timer); flush();
+    const p = at(e);
+    held = { button, count: Math.min(3, Math.max(1, e.detail || 1)) };
+    send(Object.assign({ type: 'down' }, p, held, mods(e)));
+    point(p.fx, p.fy, true);
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (!held || BUTTONS[e.button] !== held.button) return;
+    clearTimeout(timer); flush();
+    if (mine) send(Object.assign({ type: 'up' }, at(e), held, mods(e)));
+    held = null;
+  });
+  stage.addEventListener('contextmenu', (e) => { if (mine) e.preventDefault(); });
+  stage.addEventListener('wheel', (e) => {
+    if (!mine) return;
+    e.preventDefault();
+    const by = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    send(Object.assign({ type: 'scroll', dx: e.deltaX * by, dy: e.deltaY * by }, at(e)));
+  }, { passive: false });
+
+  // The keyboard. A printable key is text; a special key goes with what
+  // is held; the editing commands are a fixed list, and no other key
+  // with the command key is sent. A paste is the person's own text.
+  const KEYS = new Set(['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+  const EDITS = new Map([['a', 'select_all'], ['c', 'copy'], ['x', 'cut'], ['z', 'undo'], ['y', 'redo']]);
+  stage.addEventListener('keydown', (e) => {
+    if (!mine) return;
+    const m = mods(e), other = mac ? e.ctrlKey : e.metaKey;
+    if (m.command && !e.altKey && e.key.length === 1) {
+      const k = e.key.toLowerCase();
+      if (k === 'v') return;
+      const edit = k === 'z' && e.shiftKey ? 'redo' : EDITS.get(k);
+      if (edit) { send({ type: 'edit', edit }); e.preventDefault(); }
+      return;
+    }
+    if (KEYS.has(e.key)) { send(Object.assign({ type: 'key', key: e.key }, m)); e.preventDefault(); return; }
+    if (e.key.length === 1 && !other && (!m.command || e.altKey)) { send({ type: 'text', text: e.key }); e.preventDefault(); }
+  });
+  stage.addEventListener('paste', (e) => {
+    if (!mine) return;
+    const t = Array.from((e.clipboardData && e.clipboardData.getData('text')) || '');
+    for (let i = 0; i < t.length; i += 1000) send({ type: 'text', text: t.slice(i, i + 1000).join('') });
     e.preventDefault();
   });
 })();

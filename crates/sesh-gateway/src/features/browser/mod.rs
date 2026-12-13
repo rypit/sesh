@@ -4,6 +4,12 @@
 //! agent's first use of it in a run, the agent drives it with its calls,
 //! and the person can watch and take over (the core's `sessions`).
 //!
+//! - It is an ordinary, headed Chromium on a display of its container's
+//!   own, and nothing disguises it (specs/049, ADR 0050). In a takeover
+//!   the person really drives it: an address bar, back and forward, the
+//!   pointer, keys with modifiers, editing commands. Where they go is
+//!   checked as where the agent goes (`sites.rs`, then the egress port).
+//!   The live view is told where the pointer is; the page never is.
 //! - Its container reaches the web only through the core's egress port
 //!   (`core/egress.rs`), which refuses the home network; an address is
 //!   checked here as well before the browser sees it (`sites.rs`).
@@ -520,9 +526,12 @@ impl Screen for Live {
             let p = cdp::HUB.existing(at).await?;
             let frames = p.frames.subscribe();
             p.add_viewer().await.ok()?;
+            let marks = p.marks.subscribe();
             Some(Watching {
                 first: p.picture().await,
                 frames,
+                place: Some(p.place()),
+                marks,
             })
         })
     }
@@ -535,28 +544,61 @@ impl Screen for Live {
         })
     }
 
-    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, ()> {
+    /// The person's input, in a takeover. Where they go is checked as
+    /// where the agent goes, before the browser sees it; what the page
+    /// then asks for leaves through the egress port, as ever. A browser
+    /// that doesn't answer is not a refusal: the picture shows it.
+    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), Words>> {
         Box::pin(async move {
             let Some(p) = cdp::HUB.existing(at).await else {
-                return;
+                return Ok(());
             };
             let _ = match input {
-                Input::Click { fx, fy } => match p.viewport().await {
-                    Ok((w, h)) => p.click_at(fx * w, fy * h).await,
-                    Err(e) => Err(e),
-                },
-                Input::Scroll { fx, fy, dy } => match p.viewport().await {
-                    Ok((w, h)) => p.scroll(fx * w, fy * h, dy).await,
-                    Err(e) => Err(e),
-                },
+                Input::Move { fx, fy } => p.move_to(fx, fy).await,
+                Input::Down {
+                    fx,
+                    fy,
+                    button,
+                    count,
+                    mods,
+                } => p.press((fx, fy), button, count, mods).await,
+                Input::Up {
+                    fx,
+                    fy,
+                    button,
+                    count,
+                    mods,
+                } => p.release((fx, fy), button, count, mods).await,
+                Input::Scroll { fx, fy, dx, dy } => p.scroll((fx, fy), dx, dy).await,
                 Input::Text(t) => p.insert_text(&t).await,
-                Input::Key(k) => {
-                    let (vk, text) = cdp::key_code(k);
-                    p.key(k.name(), vk, text).await
+                Input::Key { key, mods } => p.key(key, mods).await,
+                Input::Edit(e) => p.edit(e).await,
+                Input::Back => return step(&p, -1).await,
+                Input::Forward => return step(&p, 1).await,
+                Input::Reload => p.reload().await,
+                Input::Go(text) => {
+                    p.go(sites::typed(&text)?.as_str());
+                    Ok(())
                 }
             };
+            Ok(())
         })
     }
+}
+
+/// Back or forward in the page's history: the entry it goes to is checked
+/// as an address the agent would open. No entry there, or only the blank
+/// page the browser started on: nothing happens.
+async fn step(p: &cdp::Page, by: i64) -> Result<(), Words> {
+    let Ok(Some((id, url))) = p.history(by).await else {
+        return Ok(());
+    };
+    if url == "about:blank" {
+        return Ok(());
+    }
+    sites::check_url(&url)?;
+    let _ = p.to_entry(id).await;
+    Ok(())
 }
 
 /// The downloads, as file references' bytes.

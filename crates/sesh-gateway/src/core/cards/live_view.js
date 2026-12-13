@@ -2,7 +2,9 @@
 // The live view's stream (specs/010 R6, specs/035 FR-008's one
 // exception; ADR 0043 d12): the card itself is drawn and run by the card
 // script; this shows the agent's session in the card's image, says how things stand
-// in the card's status line, and opens the larger window. It runs only
+// in the card's status line, draws the pointer over the picture where
+// the gateway says it is (specs/049, ADR 0050 d6: numbers only, and
+// nothing in the page itself), and opens the larger window. It runs only
 // from events, after the card script has started, and writes text only
 // as text.
 (() => {
@@ -21,6 +23,19 @@
     else delete r.dataset.state;
   };
   const show = () => (now ? said(labels[now](), now) : said(other, null));
+  // The pointer: a point within the picture, and whether it pressed. The
+  // agent's glides to where it clicks; a person's follows theirs.
+  const point = (m) => {
+    const p = document.getElementById('pointer');
+    if (!p || typeof m.fx !== 'number' || typeof m.fy !== 'number') return;
+    const pc = (f) => Math.min(1, Math.max(0, f)) * 100 + '%';
+    p.classList.toggle('near', now !== 'agent');
+    p.style.left = pc(m.fx);
+    p.style.top = pc(m.fy);
+    p.hidden = false;
+    if (m.click === true) { p.classList.remove('click'); void p.offsetWidth; p.classList.add('click'); }
+  };
+  const unpoint = () => { const p = document.getElementById('pointer'); if (p) p.hidden = true; };
   function open() {
     const u = location.pathname.replace(/\/$/, '') + '/control#' + secret;
     window.open(u, 'sesh-live-' + location.pathname.split('/')[4], 'popup,width=1320,height=900');
@@ -48,7 +63,9 @@
         now = Object.hasOwn(labels, m.state) ? m.state : null;
         other = m.state;
         show();
+        if (m.state === 'closed') unpoint();
       }
+      if (m.type === 'pointer') point(m);
       if (m.type === 'error') said(m.error, 'error');
       return;
     }
@@ -58,5 +75,5 @@
     img.onload = () => { if (last) URL.revokeObjectURL(last); last = u; tell(); };
     img.src = u;
   };
-  ws.onclose = () => said('Live view ended', 'ended');
+  ws.onclose = () => { said('Live view ended', 'ended'); unpoint(); };
 })();

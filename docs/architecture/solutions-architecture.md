@@ -162,7 +162,7 @@ sesh has 19 components across six zones. Three are custom builds (marked
 | Google Contacts | Resources | A person's own contacts: found and read, and added, changed or removed on their yes | Google's People REST API and Google's OAuth endpoints (ADR 0046) | Outside the home; reached by the `google_contacts` feature (`client.rs`) through the core's `cx.rest`, and the core's one OAuth seam | A grant of its own per person (`contacts` alone: never "Other contacts", never a directory); the one REST API of Google's the gateway calls, until Google's server for contacts can write; nothing is stored or indexed; a change carries the mark of a read made in the same call, so it overwrites nothing it didn't read; no group, photo or merge |
 | Miniflux | Resources | Feeds (RSS, Atom) each user follows | Miniflux (ADR 0009) | Container | User per owner, managed by the gateway; reachable from the gateway only (`feeds` network); its own egress network to publishers and its own database network to Postgres (see Network layout); agent adds need approval; web UI not published |
 | Paperless-ngx | Resources | Each user's documents: OCR, search | Paperless-ngx (+ Paperless-AI if needed) | Container | User per agent scope; search, read and upload via the gateway; a Paperless mail rule can import attachments from a mailbox; embeddings on CPU |
-| Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat | Chromium (Debian), driven by the gateway over CDP (ADR 0013) | Hardened container per agent, one network to the gateway | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
+| Browser | Resources | Logged-in browsing, `read(url)`, downloads and uploads, live view and takeover in the chat (an address bar, the pointer, the keyboard; a pointer drawn over the picture) | Chromium (Debian), headed on a virtual display of its own (Xvfb) and undisguised, driven by the gateway over CDP (ADR 0013, ADR 0050) | Hardened container per agent, one network to the gateway; the display listens on no network | Profile per agent; fresh context per read; online only through the gateway's egress proxy, which refuses home-network addresses; logins filled by the gateway; downloads kept by the gateway as file references |
 | Gateway database | Resources | The core's tables and each feature's (memories, schedules, goals, files, the index) | Postgres, the `gateway` database, one fresh schema from the features' declarations (ADR 0043 d25, d30) | Shared Postgres | Every feature table has an owner under forced row-level security; the kernel binds each action's transaction to one owner (ADR 0043 d24) |
 | Index and search | Resources | Finding anything a person has: facts, files, documents | The core's index (`core/index/`) and the `library` feature, over two tables (Postgres full-text + pgvector) (ADR 0034) | Part of the gateway | One owner per row; a feature declares what it makes findable; a search matches an exact phrase, the words and the meaning, fuses the three and reranks; items may carry a time to live |
 | Postgres + Redis | Resources | Storage for the adopted services and the audit log | Postgres 16 + pgvector; Redis, one instance per service | Container | One Postgres server; each service logs in as its own role, owning only its database, never the superuser; a Redis per service (Open WebUI, Infisical, Paperless), each reachable only from it (ADR 0010). Backs memory, Open WebUI, LiteLLM, Paperless, Miniflux, Infisical and the audit log |
@@ -822,7 +822,9 @@ files' unit test, `sesh doctor` and the `strict_stack` stack test
 - Each agent's browser (`browser-<agent>`, ADR 0013) is on one internal
   network, `browser-<agent>`, shared only with the gateway: the gateway
   drives it over CDP, and it reaches the web only through the gateway's
-  egress proxy there.
+  egress proxy there. Its display (Xvfb, ADR 0050) is inside the
+  container and on no network: the live view's pictures come from
+  Chromium over CDP, never from the display.
 
 **The reachability rule**
 
@@ -1039,7 +1041,17 @@ Everything else is configuration.
 
 - The gateway drives one Chromium per agent over CDP
   (`crates/sesh-gateway/src/browser/`), so the domain check and the
-  login fill stay in the trusted plane:
+  login fill stay in the trusted plane. The Chromium is an ordinary,
+  headed one on a virtual display in its container, and nothing
+  disguises it (ADR 0050):
+  - one page, 1280 by 800: the gateway sizes the window, sends a new
+    window's address to the one page and dismisses a page's dialogs;
+  - in a takeover the person has an address bar, the pointer, keys with
+    modifiers and editing commands; where they go passes the same check
+    and the same egress port as the agent's browsing;
+  - the live view is told where the pointer is (the agent's clicks, the
+    person's pointer) and draws it over the picture; nothing is added to
+    the page;
   - a persistent profile per agent, and a fresh context per `read(url)`;
   - the gateway's own page script in an isolated world: snapshots
     without field values, Markdown extraction, field lookup for logins;
