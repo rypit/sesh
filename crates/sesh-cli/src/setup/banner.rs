@@ -43,7 +43,7 @@ const _: () = assert!(WIDTH <= 72);
 pub const FRAMES: usize = 34;
 const FRAME_TIME: Duration = Duration::from_millis(60);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Style {
     None,
     Bar,
@@ -267,59 +267,71 @@ fn scene(frame: usize, seed: usize) -> Vec<Vec<Cell>> {
     }
     // The pulses: out of a node, down its trace, through the name (its
     // floor lights), and up another trace to a node on the far side.
-    for Pulse {
-        start,
-        by,
-        to,
-        from_right,
-    } in pulses(seed)
-    {
-        let Some(t) = frame.checked_sub(start) else {
-            continue;
-        };
-        let (inward, mut outward) = (trace(by, from_right), trace(to, !from_right));
-        outward.reverse();
-        let through = inward.len().div_ceil(SPEED);
-        let arrives = through + 1 + outward.len().div_ceil(SPEED);
-        if t < 3 {
-            grid[inward[0].0][inward[0].1] = ('●', Style::Pulse(0));
-        }
-        if (through..through + 2).contains(&t) {
-            for (j, ch) in bottom.chars().enumerate() {
-                if ch != ' ' {
-                    grid[floor][NAME_AT.1 + j + 1] = ('▒', Style::Pulse(1));
-                }
-            }
-        }
-        if (arrives..arrives + 3).contains(&t) {
-            let node = outward[outward.len() - 1];
-            grid[node.0][node.1] = ('●', Style::Pulse(0));
-        }
-        // The node's own cell is not a line.
-        for (cells, from, node) in [(&inward, 0, 0), (&outward, through + 1, outward.len() - 1)] {
-            let Some(head) = t.checked_sub(from).map(|t| t * SPEED) else {
-                continue;
-            };
-            for tail in 0..TAIL {
-                let Some(k) = head
-                    .checked_sub(tail)
-                    .filter(|k| *k < cells.len() && *k != node)
-                else {
-                    continue;
-                };
-                // A line is drawn from the node's end, whichever way the pulse runs.
-                let glyph = if node == 0 {
-                    line(cells, k, true)
-                } else {
-                    let mut towards_name = (*cells).clone();
-                    towards_name.reverse();
-                    line(&towards_name, cells.len() - 1 - k, true)
-                };
-                grid[cells[k].0][cells[k].1] = (glyph, Style::Pulse(tail));
-            }
+    for pulse in pulses(seed) {
+        if let Some(t) = frame.checked_sub(pulse.start) {
+            draw_pulse(&mut grid, &pulse, t);
         }
     }
     grid
+}
+
+/// The frames from a pulse leaving its node to its far node going dark.
+#[cfg(test)]
+fn life(pulse: &Pulse) -> usize {
+    let (inward, outward) = (
+        trace(pulse.by, pulse.from_right),
+        trace(pulse.to, !pulse.from_right),
+    );
+    inward.len().div_ceil(SPEED) + 1 + outward.len().div_ceil(SPEED) + 3
+}
+
+/// A pulse `t` frames after it left its node, drawn over the scene.
+fn draw_pulse(grid: &mut [Vec<Cell>], pulse: &Pulse, t: usize) {
+    let (floor, bottom) = (NAME_AT.0 + NAME.len(), NAME[NAME.len() - 1]);
+    let (inward, mut outward) = (
+        trace(pulse.by, pulse.from_right),
+        trace(pulse.to, !pulse.from_right),
+    );
+    outward.reverse();
+    let through = inward.len().div_ceil(SPEED);
+    let arrives = through + 1 + outward.len().div_ceil(SPEED);
+    if t < 3 {
+        grid[inward[0].0][inward[0].1] = ('●', Style::Pulse(0));
+    }
+    if (through..through + 2).contains(&t) {
+        for (j, ch) in bottom.chars().enumerate() {
+            if ch != ' ' {
+                grid[floor][NAME_AT.1 + j + 1] = ('▒', Style::Pulse(1));
+            }
+        }
+    }
+    if (arrives..arrives + 3).contains(&t) {
+        let node = outward[outward.len() - 1];
+        grid[node.0][node.1] = ('●', Style::Pulse(0));
+    }
+    // The node's own cell is not a line.
+    for (cells, from, node) in [(&inward, 0, 0), (&outward, through + 1, outward.len() - 1)] {
+        let Some(head) = t.checked_sub(from).map(|t| t * SPEED) else {
+            continue;
+        };
+        for tail in 0..TAIL {
+            let Some(k) = head
+                .checked_sub(tail)
+                .filter(|k| *k < cells.len() && *k != node)
+            else {
+                continue;
+            };
+            // A line is drawn from the node's end, whichever way the pulse runs.
+            let glyph = if node == 0 {
+                line(cells, k, true)
+            } else {
+                let mut towards_name = (*cells).clone();
+                towards_name.reverse();
+                line(&towards_name, cells.len() - 1 - k, true)
+            };
+            grid[cells[k].0][cells[k].1] = (glyph, Style::Pulse(tail));
+        }
+    }
 }
 
 /// A bar across the banner, fading at both ends, with `words` set in it.
@@ -368,10 +380,18 @@ fn leader(line: usize, label: &str, value: &str, frame: usize) -> Vec<Cell> {
 }
 
 fn rows(frame: usize, seed: usize) -> Vec<Vec<Cell>> {
-    let title = format!("sesh {} // setup", sesh_core::VERSION);
+    plate(
+        scene(frame, seed),
+        frame,
+        &format!("sesh {} // setup", sesh_core::VERSION),
+    )
+}
+
+/// The banner's rows around a scene: the bars, the title, the words.
+fn plate(scene: Vec<Vec<Cell>>, frame: usize, title: &str) -> Vec<Vec<Cell>> {
     let mut out = vec![bar('█', "")];
-    out.extend(scene(frame, seed));
-    out.push(bar('█', &title));
+    out.extend(scene);
+    out.push(bar('█', title));
     for (line, (label, value)) in [
         ("agents", "untrusted"),
         ("the way out", "one gateway"),
@@ -456,6 +476,9 @@ pub fn play(
     }
     out.flush()
 }
+
+#[cfg(test)]
+mod svg;
 
 #[cfg(test)]
 mod tests {

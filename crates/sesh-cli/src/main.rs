@@ -253,15 +253,10 @@ enum UserCommand {
         #[arg(long)]
         email: String,
     },
-    /// Set what a user's agents know of them: home place, reply
-    /// language, units and date order. `--no-…` clears one.
+    /// Set what a user's agents know of them: reply language, units and
+    /// date order. `--no-…` clears one.
     Set {
         name: String,
-        /// Where "near me" is, such as a town.
-        #[arg(long, conflicts_with = "no_home")]
-        home: Option<String>,
-        #[arg(long)]
-        no_home: bool,
         /// The language their agents reply in (default: the one they write in).
         #[arg(long, conflicts_with = "no_language")]
         language: Option<String>,
@@ -624,8 +619,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 UserCommand::Link { name, email } => vec![user::link(&dir, &name, &email)?],
                 UserCommand::Set {
                     name,
-                    home,
-                    no_home,
                     language,
                     no_language,
                     units,
@@ -636,7 +629,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     &dir,
                     &name,
                     &user::Settings {
-                        home: user::option(home, no_home),
                         language: user::option(language, no_language),
                         units: user::option(units, no_units),
                         dates: user::option(dates, no_dates),

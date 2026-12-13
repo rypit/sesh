@@ -1,13 +1,17 @@
 //! weather's seam (constitution VIII; ADR 0043 d9): the one module that
-//! reaches Open-Meteo, through the core's `cx.outside` only. It asks for
-//! a place's daily forecast, its coordinates rounded to four places, in
-//! metric or imperial units (specs/050), and maps each day. The reply is
-//! read whole under its limit by the core, never cut.
+//! reaches Open-Meteo, through the core's `cx.outside` only. A place
+//! named by an address, town or postcode is found first by the core's
+//! shared map lookup (`core::seams::geocode`; specs/053, ADR 0051). It
+//! asks for a place's daily forecast, its
+//! coordinates rounded to four places, in metric or imperial units
+//! (specs/050), and maps each day. Each reply is read whole under its
+//! limit by the core, never cut.
 
 use super::Units;
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside, Words};
 use crate::core::outside::Req;
+use crate::core::seams::geocode::{self, Place};
 use serde_json::{Value, json};
 
 /// Open-Meteo's forecast API, unless the operator puts it elsewhere (a
@@ -18,6 +22,36 @@ pub const OPEN_METEO: Outside = Outside {
     reply_max: 2 << 20,
     secs: 15,
 };
+
+const NO_PLACE: Words = Words::new(
+    "No place matched that name; nothing was asked. Give an address, town or postcode, or latitude and longitude.",
+);
+
+/// A place found by its name: where it is, and what it is called, which
+/// others wrote.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub name: String,
+}
+
+/// The place an address, town or postcode names, looked up whole by the
+/// core's shared map lookup (ADR 0051): its first match with coordinates.
+/// No match is refused, and nothing is asked of Open-Meteo.
+pub async fn locate(cx: &Cx<'_>, place: &str) -> Result<Found, Refusal> {
+    match geocode::first(cx, place).await? {
+        Some(Place {
+            name,
+            at: Some((latitude, longitude)),
+        }) => Ok(Found {
+            latitude,
+            longitude,
+            name,
+        }),
+        _ => Err(Refusal::Invalid(NO_PLACE)),
+    }
+}
 
 /// The daily values asked for.
 const DAILY: &str = "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code";

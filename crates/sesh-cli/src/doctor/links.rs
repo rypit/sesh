@@ -87,7 +87,6 @@ mod tests {
             topic: format!("t-{name}"),
             email: email.map(String::from),
             webui_id: id.map(String::from),
-            home: None,
             language: None,
             units: None,
             dates: None,

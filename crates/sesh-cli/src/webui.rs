@@ -966,7 +966,6 @@ pub(crate) mod tests {
             topic: format!("t-{name}"),
             email: email.map(String::from),
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
