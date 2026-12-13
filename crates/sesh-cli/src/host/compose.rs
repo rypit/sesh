@@ -38,10 +38,12 @@ pub enum NetworkRemoval {
 /// sesh's health checks set `start_interval` (a quick first check while
 /// a service starts), which Docker Engine has had since 25.0. An older
 /// one refuses the Compose file; its own message doesn't say what to do.
+/// The hint names the version sesh needs as a whole (`setup::MINIMUM_ENGINE`,
+/// 28, for networks with no address on the host's side, ADR 0052).
 fn old_docker_hint(stderr: &str) -> &'static str {
     let s = stderr.to_lowercase();
     if s.contains("start_interval") || s.contains("start interval") || s.contains("startinterval") {
-        "\nsesh needs Docker Engine 25 or later (Docker Desktop 4.27 or later, or a current OrbStack): update Docker, then run `sesh up` again"
+        "\nsesh needs Docker Engine 28 or later (a current Docker Desktop or OrbStack): update Docker, then run `sesh up` again"
     } else {
         ""
     }
@@ -599,7 +601,7 @@ mod tests {
             "Error response from daemon: start interval requires API version 1.44",
         ] {
             assert!(
-                old_docker_hint(refusal).contains("Docker Engine 25"),
+                old_docker_hint(refusal).contains("Docker Engine 28"),
                 "{refusal}"
             );
         }

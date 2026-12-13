@@ -45,12 +45,16 @@ pub const NETWORKS: &[Net] = &[
     // The gateway's model channel (specs/026, ADR 0033).
     net("gateway-model", true, &["gateway", "litellm"]),
     // Edge networks: one member each, for its published port and its
-    // outbound access.
-    net("webui-edge", false, &["open-webui"]),
+    // outbound access. Open WebUI and Infisical need no outbound access,
+    // so their ports are held by forwarders (specs/054, ADR 0052).
+    net("webui-edge", false, &["webui-port"]),
     net("litellm-edge", false, &["litellm"]),
     net("gateway-edge", false, &["gateway"]),
-    net("infisical-edge", false, &["infisical"]),
+    net("infisical-edge", false, &["infisical-port"]),
     net("ntfy-edge", false, &["ntfy"]),
+    // A forwarder and the one service whose port it holds.
+    net("webui-front", true, &["webui-port", "open-webui"]),
+    net("infisical-front", true, &["infisical-port", "infisical"]),
     // Resource networks (features 002, 005, 006), unchanged.
     net("search", true, &["gateway", "searxng"]),
     net("searxng-egress", false, &["searxng"]),
@@ -85,6 +89,8 @@ pub const LISTENS: &[(&str, u16)] = &[
     ("gateway", 7004),
     ("gateway", ADMIN_PORT),
     ("infisical", 8080),
+    ("webui-port", 8080),
+    ("infisical-port", 8080),
     ("ntfy", 80),
     ("paperless", 8000),
     ("miniflux", 8080),
@@ -134,6 +140,9 @@ pub const USED: &[(&str, &str, u16)] = &[
     ("gateway", "open-webui", 8080),
     ("infisical", "postgres", 5432),
     ("infisical", "redis-infisical", 6379),
+    // The forwarders (specs/054): each to the one service it fronts.
+    ("webui-port", "open-webui", 8080),
+    ("infisical-port", "infisical", 8080),
     ("paperless", "postgres", 5432),
     ("paperless", "redis-paperless", 6379),
     ("miniflux", "postgres", 5432),
@@ -145,6 +154,17 @@ pub const USED_STUB: &[(&str, &str, u16)] = &[
     ("gateway", "stub-llm", 8000),
     ("miniflux", "stub-llm", 8000),
 ];
+
+/// The forwarders that hold the ports of services with no way out
+/// (specs/054, ADR 0052): each forwarder and the service it fronts.
+pub const FORWARDERS: &[(&str, &str)] = &[
+    ("webui-port", "open-webui"),
+    ("infisical-port", "infisical"),
+];
+
+/// Services with no network but internal ones: no route to the internet,
+/// the host or the household's network (specs/054).
+pub const NO_WAY_OUT: &[&str] = &["open-webui", "infisical"];
 
 /// Every service, in a stable order.
 pub fn services(stub: bool) -> Vec<&'static str> {
@@ -469,6 +489,41 @@ mod tests {
                     "{s} has more than one non-internal network: {out:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn open_webui_and_infisical_have_no_way_out() {
+        // specs/054 FR-001: only internal networks, in every mode; a
+        // forwarder holds each one's port.
+        for stub in [false, true] {
+            for s in NO_WAY_OUT {
+                for n in networks_of(s, stub) {
+                    let net = NETWORKS.iter().find(|x| x.name == n).unwrap();
+                    assert!(net.internal, "{s} is on {n}, which isn't internal");
+                }
+            }
+        }
+        for (fwd, svc) in FORWARDERS {
+            assert!(NO_WAY_OUT.contains(svc), "{svc}");
+            let nets = networks_of(fwd, false);
+            assert_eq!(nets.len(), 2, "{fwd}: its edge and its front: {nets:?}");
+            let edge = nets.iter().find(|n| n.ends_with("-edge")).unwrap();
+            let front = nets.iter().find(|n| n.ends_with("-front")).unwrap();
+            let members = |n: &str| NETWORKS.iter().find(|x| x.name == n).unwrap().members;
+            assert_eq!(members(edge), &[*fwd], "{edge} holds only {fwd}");
+            let mut m = members(front).to_vec();
+            m.sort();
+            let mut want = vec![*fwd, *svc];
+            want.sort();
+            assert_eq!(m, want, "{front} holds only {fwd} and {svc}");
+            // It reaches its own service and no other service.
+            for (to, port) in LISTENS {
+                if to != svc && to != fwd {
+                    assert!(!reachable(fwd, to, *port, false), "{fwd} -> {to}:{port}");
+                }
+            }
+            assert!(reachable(fwd, svc, 8080, false));
         }
     }
 
