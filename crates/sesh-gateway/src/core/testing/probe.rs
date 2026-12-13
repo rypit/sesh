@@ -828,6 +828,8 @@ fn remove<'a>(cx: &'a mut Cx<'_>, args: Text) -> BoxFuture<'a, Result<Outcome, R
 /// The site `send` is never allowed to send to: refused by its check,
 /// before anyone is asked.
 pub(crate) const NEVER_SITE: &str = "never.example";
+/// An item with this text stops every `send` at its check.
+pub(crate) const SENDS_STOPPED: &str = "sends stopped";
 
 /// `send`'s check: no item goes to [`NEVER_SITE`]. It tries to write,
 /// to show that a check's writes never last.
@@ -839,6 +841,21 @@ fn send_check<'a>(cx: &'a mut Cx<'_>, args: Send) -> BoxFuture<'a, Result<(), Re
                 &[&cx.owner.as_str()],
             )
             .await?;
+        // An item that says so stops every send (a test's way to change
+        // what the check finds between an ask and its answer).
+        if cx
+            .rows
+            .query_opt(
+                "SELECT 1 AS one FROM probe_items WHERE text = $1",
+                &[&SENDS_STOPPED],
+            )
+            .await?
+            .is_some()
+        {
+            return Err(Refusal::Invalid(Words::new(
+                "Sends are stopped; nothing was sent.",
+            )));
+        }
         if url::Url::parse(&args.url)
             .ok()
             .is_some_and(|u| u.host_str() == Some(NEVER_SITE))

@@ -308,6 +308,15 @@ pub struct Standing {
     pub expires_at: Option<i64>,
 }
 
+/// A standing rule chosen while answering, checked and not yet saved.
+struct AnswerRule {
+    agent: Option<String>,
+    action: String,
+    scope: policy::Scope,
+    effect: RuleEffect,
+    expires_at: Option<i64>,
+}
+
 /// What came of a person's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answered {
@@ -1060,6 +1069,7 @@ impl Kernel {
                 "the audit log is unavailable; nothing was asked",
             )));
         }
+        let identity_again = identity.clone();
         let ask = Ask {
             id: id.clone(),
             owner: owner.0.clone(),
@@ -1081,11 +1091,31 @@ impl Kernel {
             delivered_at: None,
             chosen: None,
         };
-        self.in_tx(owner, |rows| {
-            Box::pin(async move { asks::insert(&rows, &ask).await })
-        })
-        .await
-        .map_err(unavailable)?;
+        let inserted = self
+            .in_tx(owner, |rows| {
+                Box::pin(async move { asks::insert(&rows, &ask).await })
+            })
+            .await;
+        match inserted {
+            Ok(()) => {}
+            // An identical call asked at the same moment: one ask a call
+            // (threat model F29); this call holds on that one.
+            Err(e) if e.is_unique_violation() => {
+                let (who, same) = (agent.0.clone(), identity_again.clone());
+                let earlier = self
+                    .in_tx(owner, |rows| {
+                        Box::pin(async move { asks::latest(&rows, &who, &same).await })
+                    })
+                    .await
+                    .map_err(unavailable)?;
+                let Some(earlier) = earlier.filter(|e| e.state == "pending") else {
+                    return Err(stop(503, APPROVALS_DOWN, "approvals unavailable"));
+                };
+                mark_written(rec);
+                return self.hold(owner, &name, &earlier.id, true, entry).await;
+            }
+            Err(e) => return Err(unavailable(e)),
+        }
         let note = AskNote {
             id: id.clone(),
             owner: owner.clone(),
@@ -1702,20 +1732,20 @@ impl Kernel {
         }
         entry.args = summarize(ask.args.as_ref().unwrap_or(&Value::Null));
 
-        // A standing rule is saved, and audited, before the decision.
-        let yes = match answer {
-            Answer::Yes => true,
-            Answer::No => false,
-            Answer::AlwaysAllow(s) => {
-                self.rule_from_answer(&ask, &owner, s, RuleEffect::Allow, entry)
-                    .await?;
-                true
-            }
-            Answer::AlwaysDeny(s) => {
-                self.rule_from_answer(&ask, &owner, s, RuleEffect::Deny, entry)
-                    .await?;
-                false
-            }
+        // A standing rule is checked now and saved with the decision, in
+        // its transaction: it stands only if this answer wins (threat
+        // model F21).
+        let (yes, rule) = match answer {
+            Answer::Yes => (true, None),
+            Answer::No => (false, None),
+            Answer::AlwaysAllow(s) => (
+                true,
+                Some(self.rule_from_answer(&ask, s, RuleEffect::Allow)?),
+            ),
+            Answer::AlwaysDeny(s) => (
+                false,
+                Some(self.rule_from_answer(&ask, s, RuleEffect::Deny)?),
+            ),
         };
 
         // What the person chose, checked against the prompt.
@@ -1747,6 +1777,19 @@ impl Kernel {
                 "this ask was already answered",
                 "answered meanwhile",
             ));
+        }
+        if let Some(r) = &rule {
+            let new = NewRule {
+                agent: r.agent.as_deref(),
+                action: &r.action,
+                scope: &r.scope,
+                effect: r.effect,
+                expires_at: r.expires_at,
+                made_by: MadeBy::Person,
+            };
+            // Rolled back with the decision if either fails.
+            self.rule_in(&tx.rows(), &owner, &new, entry.clone(), now)
+                .await?;
         }
         let mut decision = entry.clone();
         decision.outcome = if yes {
@@ -1848,6 +1891,12 @@ impl Kernel {
                 return Err(stop_same(404, "no such action"));
             };
             check_args(a, &args)?;
+            // The change's own check again: what the person said yes to
+            // may have changed since they were asked (threat model F29).
+            if let Some(check) = change.check {
+                self.check(&actor, &d.owner, f, check, &args, rec.as_ref())
+                    .await?;
+            }
             Ok((d.owner, f, a, change.confirms))
         }
         .await;
@@ -2030,16 +2079,14 @@ impl Kernel {
         tx.commit().await
     }
 
-    /// Saves the standing rule a person chose while answering, audited
-    /// with its id and no scope value; nothing is decided if it can't be.
-    async fn rule_from_answer(
+    /// The standing rule a person chose while answering, checked against
+    /// the ask's offer; saved with the decision (`rule_in`).
+    fn rule_from_answer(
         &self,
         ask: &Ask,
-        owner: &Owner,
         s: Standing,
         effect: RuleEffect,
-        entry: &Entry,
-    ) -> Result<(), Stop> {
+    ) -> Result<AnswerRule, Stop> {
         let Some(change) = self.change_of(&ask.feature, &ask.action) else {
             return Err(stop_same(400, "this action offers no standing rule"));
         };
@@ -2047,18 +2094,15 @@ impl Kernel {
             return Err(stop_same(400, "this action offers no standing rule"));
         }
         let call = policy::scope_of(change.scope, ask.args.as_ref().unwrap_or(&Value::Null));
-        let chosen = policy::chosen_from_answer(change.scope, &call, &s.scope)
+        let scope = policy::chosen_from_answer(change.scope, &call, &s.scope)
             .map_err(|why| stop_same(400, why))?;
-        let action = format!("{}.{}", ask.feature, ask.action);
-        let new = NewRule {
-            agent: s.this_agent_only.then_some(ask.agent.as_str()),
-            action: &action,
-            scope: &chosen,
+        Ok(AnswerRule {
+            agent: s.this_agent_only.then(|| ask.agent.clone()),
+            action: format!("{}.{}", ask.feature, ask.action),
+            scope,
             effect,
             expires_at: s.expires_at,
-            made_by: MadeBy::Person,
-        };
-        self.save_rule(owner, &new, entry.clone()).await.map(|_| ())
+        })
     }
 
     pub(in crate::core) fn change_of(
@@ -2076,16 +2120,26 @@ impl Kernel {
 
     /// Inserts a rule and writes its audit row, the row first to stand:
     /// if the row can't be written, the rule is rolled back.
-    async fn save_rule(
-        &self,
-        owner: &Owner,
-        new: &NewRule<'_>,
-        mut row: Entry,
-    ) -> Result<Rule, Stop> {
+    async fn save_rule(&self, owner: &Owner, new: &NewRule<'_>, row: Entry) -> Result<Rule, Stop> {
         let now = self.now();
         let mut conn = self.pool.conn().await.map_err(db)?;
         let tx = conn.begin(scope(owner)?).await.map_err(db)?;
-        let rule = policy::insert(&tx.rows(), owner.as_str(), new, now)
+        let rule = self.rule_in(&tx.rows(), owner, new, row, now).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(rule)
+    }
+
+    /// Inserts a rule in a transaction of the caller's and writes its
+    /// audit row; the caller commits only if both stood.
+    async fn rule_in(
+        &self,
+        rows: &data::Rows<'_>,
+        owner: &Owner,
+        new: &NewRule<'_>,
+        mut row: Entry,
+        now: i64,
+    ) -> Result<Rule, Stop> {
+        let rule = policy::insert(rows, owner.as_str(), new, now)
             .await
             .map_err(|_| {
                 stop(
@@ -2108,7 +2162,6 @@ impl Kernel {
                 "the audit log is unavailable; nothing was saved",
             )));
         }
-        tx.commit().await.map_err(db)?;
         Ok(rule)
     }
 

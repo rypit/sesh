@@ -177,6 +177,9 @@ CREATE TABLE asks (
   chosen        jsonb
 );
 CREATE INDEX asks_identity ON asks (agent, identity, seq);
+-- One pending ask a call: an identical call made at the same moment holds
+-- on the first (threat model F29).
+CREATE UNIQUE INDEX asks_one_pending ON asks (owner, agent, identity) WHERE state = 'pending';
 REVOKE ALL ON asks FROM PUBLIC;
 
 CREATE TABLE standing_rules (
