@@ -77,17 +77,14 @@ conservative reasonable choice, and the reason is given.
   operator's, from a new setting of the feature; metric when the
   operator set nothing. Reason: every install that changes nothing
   gets today's behaviour.
-- Q: The request named the operator's setting `units`, "the same way
-  the weather change does". A feature's settings are numbers
-  (`Setting`: a default and bounds), and specs/050 as committed on its
-  branch names its setting `imperial` (1 is imperial; 0, the default,
-  is metric) so the core does not change. Which wins: the name
-  `units`, or matching weather? → A: Matching weather: `imperial`, a
-  number, 0 or 1. Reason: the point of the instruction is that the two
-  features are set the same way, and a setting that is a word needs a
-  second kind of `Setting` in the core, changed on two branches at
-  once. If specs/050 changes its setting before it merges, this one
-  follows it.
+- Q: The operator's setting is to be named `units`, as the weather
+  change's is. A feature's settings are numbers (`Setting`: a default
+  and bounds). Is it a word, which needs a new kind of setting in the
+  core, or a number? → A: A number named `units`: 0, the default, is
+  metric and 1 is imperial, exactly as specs/050 has it. Reason: the
+  two features are set the same way, and the core does not change for
+  one choice; a setting that is a word touches every feature's
+  declarations and is its own change.
 - Q: A third system (nautical miles), or metres and feet for short
   distances? → A: No: a closed set of two, kilometres and miles, to
   two decimals (10 m, 16 m).
@@ -128,7 +125,7 @@ mile around home and returns each place with `distance_mi` and no
 
 ### User Story 2 - The operator sets the household's default (Priority: P2)
 
-The operator of a household that thinks in miles sets `imperial = 1`
+The operator of a household that thinks in miles sets `units = 1`
 under `[gateway.features.places]` in `sesh.toml`. A search with no
 `units` is then in miles; one asked with `units: "metric"` is still in
 kilometres.
@@ -146,18 +143,18 @@ with no `units` is metric.
 1. **Given** no setting, **When** nearby is asked with no `units`,
    **Then** the request is as before this change (a radius in
    kilometres, 2 if left out), and each place also has `distance_km`.
-2. **Given** `imperial = 1`, **When** nearby is asked with no `units`,
+2. **Given** `units = 1`, **When** nearby is asked with no `units`,
    **Then** the radius is miles and each place has `distance_mi`.
-3. **Given** `imperial = 1`, **When** nearby is asked with `units:
+3. **Given** `units = 1`, **When** nearby is asked with `units:
    "metric"`, **Then** it is metric: the argument wins.
-4. **Given** `imperial = 2`, or a word, **Then** the gateway refuses
+4. **Given** `units = 2`, or a word, **Then** the gateway refuses
    to start, as for any setting out of its bounds.
 
 ### Edge Cases
 
 - No radius and imperial units: the search is still 2 km around home,
   and the distances are in miles.
-- A value between 0 and 1 (`imperial = 0.5`) is within the setting's
+- A value between 0 and 1 (`units = 0.5`) is within the setting's
   bounds and is metric: only 1 is imperial (as specs/050).
 - No home set: `nearby` says so and sends nothing, as today, whatever
   the units.
@@ -182,7 +179,7 @@ with no `units` is metric.
 - **FR-003**: With `radius` absent the search MUST be 2 km around
   home, whatever the units.
 - **FR-004**: With `units` absent, the units MUST be the operator's:
-  imperial when `[features.places] imperial` is 1, metric otherwise,
+  imperial when `[features.places] units` is 1, metric otherwise,
   and metric when it is not set.
 - **FR-005**: Each place `nearby` returns MUST carry its distance from
   home, worked out by the gateway from the home's coordinates and the
@@ -210,8 +207,8 @@ with no `units` is metric.
 
 - **Units**: `metric` (kilometres) or `imperial` (miles). A choice of
   how a distance is read and written; not a scope.
-- **The operator's default**: `[features.places] imperial`, a number,
-  0 or 1.
+- **The operator's default**: `[features.places] units`, a number:
+  0 for metric, 1 for imperial.
 - **A place nearby**: its name, latitude, longitude and its distance
   from home.
 
@@ -258,12 +255,12 @@ with no `units` is metric.
   the first thing to do for the case that started this. **A possible
   follow-up, for the person to decide**: have the gateway give
   `places` and `weather` the owner's `units` as their default, in
-  place of or before each feature's `imperial`. It needs the core to
+  place of or before each feature's own `units`. It needs the core to
   hand a feature something of the owner's profile (a new narrowed
   handle), which is a change to the core and likely an ADR, so it is
   not built here.
 - A setting that is a word (`units = "imperial"`) would read better
-  than `imperial = 1`. It needs a second kind of `Setting` in the
+  than `units = 1`. It needs a second kind of `Setting` in the
   core; two features now want the same choice, so it is worth one
   change of its own after both have merged, not two at once.
 - A mile is 1.609344 km; a distance is the great-circle one over a

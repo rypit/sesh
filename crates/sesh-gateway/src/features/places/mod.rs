@@ -8,7 +8,7 @@
 //!   with none set, `nearby` says so.
 //! - `nearby` reads its radius and says each place's distance from home
 //!   in the units asked for, kilometres or miles (specs/051): the
-//!   agent's `units`, else the operator's (`[features.places] imperial`),
+//!   agent's `units`, else the operator's (`[features.places] units`, 1),
 //!   else metric. It reads no memory to choose them (constitution VI).
 //! - Its one way out is its seam, `client.rs`; it keeps nothing.
 //! - A place's name was written by others: it reaches the agent as data
@@ -86,9 +86,9 @@ coordinates and distance_km or distance_mi from home.",
             max: 180.0,
         },
         Setting {
-            key: "imperial",
+            key: UNITS,
             about: Words::new(
-                "1 for miles where an agent names no units; 0, the default, for kilometres.",
+                "The units of a search asked with none: 0 for metric (km), 1 for imperial (miles).",
             ),
             default: 0.0,
             min: 0.0,
@@ -123,6 +123,11 @@ pub struct Nearby {
     /// The household's if left out.
     pub units: Option<Units>,
 }
+
+/// The setting for the units of a search asked with none, named as the
+/// argument is. A number, as every setting is: 0 is metric and only 1 is
+/// imperial (as `weather`'s, specs/050).
+const UNITS: &str = "units";
 
 /// The units a radius is read in and a distance said in (specs/051): the
 /// two words `weather.forecast` takes (specs/050).
@@ -177,7 +182,7 @@ fn nearby<'a>(cx: &'a mut Cx<'_>, args: Nearby) -> BoxFuture<'a, Result<Outcome,
             return Err(Refusal::Invalid(NO_HOME));
         };
         // The agent's units, else the operator's: only 1 is imperial.
-        let units = args.units.unwrap_or(if cx.settings.get("imperial") == 1.0 {
+        let units = args.units.unwrap_or(if cx.settings.get(UNITS) == 1.0 {
             Units::Imperial
         } else {
             Units::Metric

@@ -16,8 +16,8 @@ description: "Task list for spec 051: places nearby in kilometres or miles"
 
 ## Phase 2: The operator's default (US2)
 
-- [x] T004 [US2] `places/tests.rs`, failing: with `[features.places] imperial = 1` a search with no `units` reads its radius as miles and returns `distance_mi`, and one with `units: "metric"` returns `distance_km`; with `imperial = 0.5` it is metric; `check_settings` refuses `imperial = 2` and a word (FR-004). No coordinate and no distance is in the audit log after these calls (FR-010).
-- [x] T005 [US2] `places/mod.rs`: the `imperial` setting and its reading (plan D2). T004 passes.
+- [x] T004 [US2] `places/tests.rs`, failing: with `[features.places] units = 1` a search with no `units` reads its radius as miles and returns `distance_mi`, and one with `units: "metric"` returns `distance_km`; with `units = 0.5` it is metric; `check_settings` refuses `units = 2` and a word (FR-004). No coordinate and no distance is in the audit log after these calls (FR-010).
+- [x] T005 [US2] `places/mod.rs`: the `units` setting and its reading (plan D2). T004 passes.
 
 ## Phase 3: The fake
 

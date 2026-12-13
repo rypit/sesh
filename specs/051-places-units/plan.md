@@ -11,7 +11,7 @@ One feature, its fake and the words that describe it, test-first:
    home; `distance_km` is one pure function.
 2. **The action** (`features/places/mod.rs`): the `units` argument, a
    closed choice of the feature's own; `radius` in place of
-   `radius_km`; the `imperial` setting; the tool's words.
+   `radius_km`; the `units` setting; the tool's words.
 3. **The fake** (`crates/sesh-stub-llm/src/fakes/places.rs`): a search
    by kind answers a place a known distance from the stub's home.
 
@@ -36,8 +36,8 @@ One feature, its fake and the words that describe it, test-first:
   shared with `weather`: a feature names no other feature. The two
   are held together by their specs and by each one's test of the two
   words.
-- **D2 The setting is `imperial`**: `default: 0.0, min: 0.0, max:
-  1.0`; imperial when `cx.settings.get("imperial") == 1.0`, exactly as
+- **D2 The setting is `units`**, a number named as the argument is: `default: 0.0, min: 0.0, max:
+  1.0`; imperial when `cx.settings.get("units") == 1.0`, exactly as
   specs/050 D2. `Setting` is a number and stays one.
 - **D3 The radius** is converted once, in the handler: `radius *
   units.km()` (1 or 1.609344), or 2 km when left out. `nearby_request`

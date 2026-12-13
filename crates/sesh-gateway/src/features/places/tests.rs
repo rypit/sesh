@@ -254,7 +254,7 @@ async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
 async fn with_no_units_asked_they_are_the_operators_and_metric_with_none_set() {
     // specs/051 FR-004, FR-007, FR-010
     use crate::core::declare::check_settings;
-    let home = |imperial: Value| json!({"latitude": 60.0, "longitude": 10.0, "imperial": imperial});
+    let home = |units: Value| json!({"latitude": 60.0, "longitude": 10.0, "units": units});
     let (w, svc) = set(Some(home(json!(1)))).await;
     let r = act(&w, "nearby", json!({"kind": "cafe", "radius": 1}))
         .await
