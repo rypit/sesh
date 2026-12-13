@@ -1,10 +1,14 @@
-# ![sesh](docs/banner.svg)
+<h1 align="center"><img src="docs/banner.svg" alt="sesh"></h1>
+
+<div align="center">
 
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
 [![license](https://img.shields.io/github/license/rypit/sesh)](LICENSE)
 [![rust](https://img.shields.io/badge/rust-1.97-orange?logo=rust)](rust-toolchain.toml)
 [![last commit](https://img.shields.io/github/last-commit/rypit/sesh)](https://github.com/rypit/sesh/commits/main)
 [![issues](https://img.shields.io/github/issues/rypit/sesh)](https://github.com/rypit/sesh/issues)
+
+</div>
 
 A local-first AI agent platform for one household, being built: the
 aim is always-on agents for each person, each agent one person's, that
