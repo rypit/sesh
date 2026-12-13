@@ -1109,6 +1109,17 @@ fn a_login_through_the_secret_store(h: &H) {
         "L-SEC-010",
         "the gateway fills the stored login into the real browser's page; the site gets it, the agent gets only whether it worked",
     );
+    // Opening the bank would ask first in each new chat (specs/055);
+    // sam's rule covers it, so only the login's own ask is left.
+    s.sesh_ok(&[
+        "rules",
+        "allow",
+        "sam",
+        "--action",
+        "browser.open",
+        "--site",
+        "fake-bank.test",
+    ]);
     // The first login to a site asks; the stored call runs on sam's yes.
     // Later logins to the site don't ask.
     let login = || {
