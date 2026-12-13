@@ -271,6 +271,8 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     let t_go = p.run("target", json!({"n": go})).await.unwrap();
     assert_eq!(t_go["submits"], true, "the gateway asks for this click");
     assert_eq!(t_go["site"], "localhost");
+    // Threat model F7: the card says where the form sends.
+    assert_eq!(t_go["sends_to"], "localhost");
 
     // L-FIL-025, L-OTH-017: a download of an allowed type is taken by the
     // gateway, bytes and all; a disallowed or oversized one (also unsized)

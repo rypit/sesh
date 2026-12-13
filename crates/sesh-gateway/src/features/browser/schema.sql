@@ -14,6 +14,18 @@ CREATE TABLE browser_sites (
     PRIMARY KEY (owner, host)
 );
 
+-- The sites an agent's browser has opened in one chat (or one background
+-- run), after the person's yes or a standing rule: another page there in
+-- that chat asks nobody (threat model F2). `chat` is the agent and the
+-- chat (or run) it is for; old rows go in housekeeping.
+CREATE TABLE browser_chat_sites (
+    owner text NOT NULL DEFAULT NULLIF(current_setting('sesh.owner', true), ''),
+    chat  text NOT NULL CHECK (char_length(chat) BETWEEN 1 AND 300),
+    host  text NOT NULL CHECK (char_length(host) BETWEEN 1 AND 253),
+    at    bigint NOT NULL,
+    PRIMARY KEY (owner, chat, host)
+);
+
 -- What an agent's browser downloaded, by the key its file reference
 -- names: kept for its agent, at most a few an agent, the oldest going
 -- first; read only as a reference's bytes, never into a model.

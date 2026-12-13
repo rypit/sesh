@@ -250,16 +250,30 @@ impl Kernel {
                 let Some(name) = obj.get("action").and_then(Value::as_str) else {
                     return Err(bad("action is required: feature.action"));
                 };
-                let sites: Vec<String> = match obj.get("site") {
-                    None => vec![],
-                    Some(Value::Array(a)) => a
-                        .iter()
-                        .map(|v| v.as_str().map(String::from))
-                        .collect::<Option<_>>()
-                        .ok_or_else(|| bad("site is a list of host names"))?,
-                    Some(Value::String(s)) => vec![s.clone()],
-                    Some(_) => return Err(bad("site is a list of host names")),
+                let hosts = |field: &str| -> Result<Vec<String>, Refused> {
+                    match obj.get(field) {
+                        None => Ok(vec![]),
+                        Some(Value::Array(a)) => a
+                            .iter()
+                            .map(|v| v.as_str().map(String::from))
+                            .collect::<Option<_>>()
+                            .ok_or_else(|| bad(&format!("{field} is a list of host names"))),
+                        Some(Value::String(s)) => Ok(vec![s.clone()]),
+                        Some(_) => Err(bad(&format!("{field} is a list of host names"))),
+                    }
                 };
+                let sites = hosts("site")?;
+                // Where a form sends (`browser.submit`, threat model F7):
+                // unnamed, a rule for a site covers its forms that send
+                // to that same site.
+                let mut sends_to = hosts("sends_to")?;
+                let has_sends_to = name.split_once('.').is_some_and(|(f, a)| {
+                    self.change_of(f, a)
+                        .is_some_and(|c| c.scope.iter().any(|s| s.name == "sends_to"))
+                });
+                if sends_to.is_empty() && has_sends_to {
+                    sends_to = sites.clone();
+                }
                 let expires_at = match obj.get("days") {
                     None => None,
                     Some(d) => match d.as_i64() {
@@ -267,11 +281,14 @@ impl Kernel {
                         _ => return Err(bad("days is 1 to 3650")),
                     },
                 };
-                let scope = if sites.is_empty() {
-                    json!({})
-                } else {
-                    json!({"site": sites})
-                };
+                let mut scope = serde_json::Map::new();
+                if !sites.is_empty() {
+                    scope.insert("site".into(), json!(sites));
+                }
+                if !sends_to.is_empty() {
+                    scope.insert("sends_to".into(), json!(sends_to));
+                }
+                let scope = Value::Object(scope);
                 let rule = self
                     .make_rule(
                         who,

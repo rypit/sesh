@@ -36,6 +36,9 @@ const SUBMITS: Words = Words::new(
     "That element submits a form: use browser.submit, which asks your owner first. Nothing was clicked.",
 );
 const NOT_SUBMIT: Words = Words::new("That element doesn't submit a form: use browser.click.");
+const NEW_SITE_LINK: Words = Words::new(
+    "That link goes to a site not opened in this chat: open its address with browser.open, which asks your owner first. Nothing was clicked.",
+);
 const CHANGED: Words = Words::new(
     "The page changed since it was named: that element isn't the one given (its site, label or kind differs). Nothing was done.",
 );
@@ -104,6 +107,10 @@ pub struct Submit {
     /// The site the page is on, as a host name: `example.org`.
     #[schemars(length(min = 1, max = 200))]
     pub site: String,
+    /// The host the form sends to, as the snapshot's `to` gives it for
+    /// the button: what the person is shown it sends to.
+    #[schemars(length(min = 1, max = 200))]
+    pub sends_to: String,
     /// The button's label, as the snapshot gives it.
     #[schemars(length(max = 100))]
     pub label: String,
@@ -213,6 +220,55 @@ async fn snapshot_of(p: &Page) -> Result<Value, Refusal> {
 
 /// `browser.read`: a page's main text, in a fresh browser with none of
 /// the agent's logins, through the egress port.
+/// What the sites opened are kept under: the agent and its chat, or its
+/// run when it isn't a chat's (a schedule's, a goal's), so a yes in one
+/// chat opens nothing in another (threat model F2).
+fn chat_key(cx: &Cx<'_>) -> Option<String> {
+    let agent = cx.agent.as_ref().map(|a| a.id.0.clone())?;
+    let run = cx.run.as_ref()?;
+    Some(match (&run.kind, &run.chat) {
+        (crate::core::runs::SourceKind::Chat, Some(chat)) => format!("{agent}:chat:{chat}"),
+        _ => format!("{agent}:run:{}", run.id.0),
+    })
+}
+
+/// `host` is one opened, or a subdomain of one.
+fn covered(host: &str, opened: &[String]) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    opened
+        .iter()
+        .any(|o| host == *o || host.ends_with(&format!(".{o}")))
+}
+
+/// An address's host, as the sites opened keep it.
+fn host_of(url: &url::Url) -> Option<String> {
+    url.host_str()
+        .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// Whether `browser.open` or `browser.read` asks: only for a site not
+/// yet opened in this chat (the person's choice: once a site a chat). An
+/// address the browser can't open asks nobody; the call refuses it.
+pub fn new_site<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        let Some(host) = check_url(&a.url).ok().as_ref().and_then(host_of) else {
+            return Ok(false);
+        };
+        let Some(chat) = chat_key(cx) else {
+            return Ok(true);
+        };
+        Ok(!covered(&host, &store::opened_in(&cx.rows, &chat).await?))
+    })
+}
+
+/// The site is opened in this chat: another page there asks nobody.
+async fn note_opened(cx: &Cx<'_>, url: &url::Url) -> Result<(), Refusal> {
+    if let (Some(chat), Some(host)) = (chat_key(cx), host_of(url)) {
+        store::opened(&cx.rows, &chat, &host, cx.now).await?;
+    }
+    Ok(())
+}
+
 pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
     Box::pin(async move {
         let url = check_url(&a.url).map_err(Refusal::Invalid)?;
@@ -229,7 +285,10 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let refused = s.refused();
         match r {
             Ok(_) if own_host_refused(&url, &refused) => Err(Refusal::Invalid(HOME_NETWORK)),
-            Ok(v) => Ok(Outcome::result(v)),
+            Ok(v) => {
+                note_opened(cx, &url).await?;
+                Ok(Outcome::result(v))
+            }
             Err(_) if !refused.is_empty() => Err(Refusal::Invalid(HOME_NETWORK)),
             Err(_) => Err(Refusal::Outside(NOT_LOADED)),
         }
@@ -316,6 +375,7 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
             return Err(Refusal::Invalid(HOME_NETWORK));
         }
         r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
+        note_opened(cx, &url).await?;
         let mut snap = snap?;
         if !refused.is_empty() {
             snap["blocked"] = json!(format!(
@@ -339,6 +399,18 @@ pub fn click<'a>(cx: &'a mut Cx<'_>, a: Element) -> Run<'a> {
         let t = target(&p, a.n).await?;
         if t["submits"] == true {
             return Err(Refusal::Invalid(SUBMITS));
+        }
+        // A link to another site goes there only through browser.open,
+        // which asks for a site not yet opened in this chat (F2).
+        if let Some(to) = t["to"].as_str()
+            && let Some(host) = url::Url::parse(&format!("http://{to}/"))
+                .ok()
+                .as_ref()
+                .and_then(host_of)
+            && let Some(chat) = chat_key(cx)
+            && !covered(&host, &store::opened_in(&cx.rows, &chat).await?)
+        {
+            return Err(Refusal::Invalid(NEW_SITE_LINK));
         }
         click_on(&p, &t).await?;
         p.settle(timeout(cx)).await;
@@ -373,17 +445,26 @@ fn same(t: &Value, site: &str, label: &str, kind: impl Fn(&Value) -> bool) -> bo
         && kind(t)
 }
 
+/// Whether `t` submits a form that sends to `host` (compared as host
+/// names are, in lowercase without a final dot).
+fn sends(t: &Value, host: &str) -> bool {
+    let norm = |h: &str| h.trim_end_matches('.').to_ascii_lowercase();
+    t["submits"] == true && t["sends_to"].as_str().map(norm) == Some(norm(host))
+}
+
 /// Before anyone is asked, and again before it runs: the button is on
-/// the live page, on that site, with that label, and submits a form.
+/// the live page, on that site, with that label, and submits a form that
+/// sends to the host named (threat model F7).
 pub fn check_submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> BoxFuture<'a, Result<(), Refusal>> {
     Box::pin(async move {
         site_of(&a.site)?;
+        site_of(&a.sends_to)?;
         let p = page(cx).await?;
         let t = target(&p, a.n).await?;
         if t["submits"] != true && same(&t, &a.site, &a.label, |_| true) {
             return Err(Refusal::Invalid(NOT_SUBMIT));
         }
-        if !same(&t, &a.site, &a.label, |t| t["submits"] == true) {
+        if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
         Ok(())
@@ -396,7 +477,7 @@ pub fn submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> Run<'a> {
     Box::pin(async move {
         let p = page(cx).await?;
         let t = target(&p, a.n).await?;
-        if !same(&t, &a.site, &a.label, |t| t["submits"] == true) {
+        if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
         click_on(&p, &t).await?;

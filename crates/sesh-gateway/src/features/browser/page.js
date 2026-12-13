@@ -57,6 +57,14 @@
     if (el.tagName === 'INPUT') return ['submit', 'image'].includes((el.type || '').toLowerCase());
     return false;
   }
+  // The host a submitting button's form sends to (its `formaction`, else
+  // the form's `action`, else this page), so the person is shown it
+  // (threat model F7).
+  function sendsTo(e) {
+    const f = e.form || e.closest('form');
+    const action = e.getAttribute('formaction') || (f && f.getAttribute('action')) || location.href;
+    try { return new URL(action, location.href).hostname; } catch (_) { return null; }
+  }
   function interactive() {
     const sel = 'a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], summary';
     return Array.from(document.querySelectorAll(sel)).filter(e => !e.disabled && visible(e)).slice(0, MAX_ELEMENTS);
@@ -73,6 +81,10 @@
     if (k === 'checkbox' || k === 'option') d.checked = !!e.checked;
     if (k === 'link') {
       try { d.to = new URL(e.href, location.href).host; } catch (_) {}
+    }
+    if (k === 'submit button' && submits(e)) {
+      const to = sendsTo(e);
+      if (to) d.to = to;
     }
     return d;
   }
@@ -95,6 +107,7 @@
     const r = e.getBoundingClientRect();
     return Object.assign(describe(e), {
       submits: submits(e),
+      sends_to: submits(e) ? sendsTo(e) : null,
       x: r.left + r.width / 2,
       y: r.top + r.height / 2,
       host: location.host,
