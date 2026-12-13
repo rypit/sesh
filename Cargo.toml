@@ -53,6 +53,10 @@ toml = "1"
 ureq = { version = "3", features = ["json"] }
 bcrypt = "0.19"
 ctrlc = "3"
+# Whether a rotation lock's process is still running, asked with signal
+# 0 and no `unsafe` of sesh's own. Already in the tree through ctrlc,
+# with this feature.
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 futures-util = "0.3.34"
 hmac = "0.13"
 # Local times of day across daylight saving, with its own time-zone data

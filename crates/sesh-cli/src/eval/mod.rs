@@ -214,8 +214,6 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
     // approve-no-repeat's approval during the call, short for the tasks
     // whose approver answers after it.
     g.approval_wait_secs = 5;
-    // A household home, for a forecast or places with no place given.
-    crate::up::compose::stub_home(&mut g);
     g
 }
 
@@ -249,7 +247,6 @@ fn eval_user() -> sesh_core::User {
         topic: EVAL_TOPIC.into(),
         email: Some("sam@eval.example".into()),
         webui_id: Some("eval-sam".into()),
-        home: None,
         language: None,
         units: None,
         dates: None,

@@ -9,6 +9,16 @@
 //!   page can't see), the live view's pictures, and the downloads it
 //!   captures. The agent supplies no script: every expression evaluated
 //!   is `PAGE_JS` called with one of its fixed operations.
+//! - The browser is headed (specs/049, ADR 0050), so the gateway keeps
+//!   it to its one page: the window is sized around a page of
+//!   [`WIDTH`] by [`HEIGHT`] and brought to the front; a window a page
+//!   opens is closed and its address opened in the one page, if
+//!   `sites::check_url` lets it; a page's own dialog, which no picture
+//!   shows, is dismissed at once.
+//! - The live view's marks come from here: where the pointer goes (the
+//!   agent's clicks and the fields it types in, the person's pointer in
+//!   a takeover), as a fraction of the page, and the page's address.
+//!   Nothing is drawn in the page for them.
 //! - [`read_fresh`] reads a page in a fresh browser context, with none of
 //!   the agent's logins, through the egress port, and disposes of it.
 //! - Downloads never land in the container: a document response that is
@@ -21,7 +31,7 @@ use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -29,6 +39,12 @@ use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::downloads::{self, Captured};
+use super::sites;
+use crate::core::sessions::{Button, Edit, Mark, Mods};
+
+/// The page's size in CSS pixels: what the window is sized around.
+pub const WIDTH: f64 = 1280.0;
+pub const HEIGHT: f64 = 800.0;
 
 /// The gateway's own page script: the only script ever evaluated in the
 /// agent's browser.
@@ -252,13 +268,52 @@ struct Taken {
 /// One agent's browser, as the gateway drives it.
 pub struct Page {
     pub cdp: Cdp,
+    /// The page's target, and its session.
+    target: String,
     page: String,
     world: Mutex<Option<(String, i64)>>,
     /// JPEG pictures for the live view.
     pub frames: broadcast::Sender<Arc<Vec<u8>>>,
+    /// What the live view draws beside them.
+    pub marks: broadcast::Sender<Mark>,
     last_frame: StdMutex<Option<Arc<Vec<u8>>>>,
     viewers: AtomicUsize,
     taken: StdMutex<Taken>,
+    /// The main frame's id and the page's address, as Chromium last said.
+    main_frame: StdMutex<String>,
+    place: StdMutex<String>,
+    /// The page's visible size, kept a moment (a pointer's moves ask often).
+    size: StdMutex<Option<(Instant, (f64, f64))>>,
+    /// The button the person holds down: 0 none, else `buttons_of`.
+    held: AtomicI64,
+}
+
+/// CDP's modifier bits: Alt 1, Ctrl 2, Shift 8. The person's command key
+/// is Ctrl here: the browser runs on Linux.
+fn modifiers(m: Mods) -> i64 {
+    i64::from(m.alt) | i64::from(m.command) << 1 | i64::from(m.shift) << 3
+}
+
+/// A button's name and its bit in CDP's `buttons`.
+fn button_of(b: Button) -> (&'static str, i64) {
+    match b {
+        Button::Left => ("left", 1),
+        Button::Right => ("right", 2),
+    }
+}
+
+/// An editing command as the key chord Chromium acts on (on Linux): its
+/// key, code, virtual key code and modifiers.
+pub fn edit_chord(e: Edit) -> (&'static str, &'static str, i64, i64) {
+    const CTRL: i64 = 2;
+    const SHIFT: i64 = 8;
+    match e {
+        Edit::SelectAll => ("a", "KeyA", 65, CTRL),
+        Edit::Copy => ("c", "KeyC", 67, CTRL),
+        Edit::Cut => ("x", "KeyX", 88, CTRL),
+        Edit::Undo => ("z", "KeyZ", 90, CTRL),
+        Edit::Redo => ("z", "KeyZ", 90, CTRL | SHIFT),
+    }
 }
 
 enum BodyError {
@@ -315,16 +370,32 @@ impl Page {
             .await;
         let p = Arc::new(Page {
             cdp,
+            target,
             page,
             world: Mutex::new(None),
             frames: broadcast::channel(4).0,
+            marks: broadcast::channel(64).0,
             last_frame: StdMutex::new(None),
             viewers: AtomicUsize::new(0),
             taken: StdMutex::default(),
+            main_frame: StdMutex::default(),
+            place: StdMutex::default(),
+            size: StdMutex::new(None),
+            held: AtomicI64::new(0),
         });
         for m in ["Page.enable", "Runtime.enable"] {
             p.page_call(m, json!({})).await?;
         }
+        if let Ok(tree) = p.page_call("Page.getFrameTree", json!({})).await {
+            let frame = &tree["frameTree"]["frame"];
+            p.moved(frame["id"].as_str(), frame["url"].as_str().unwrap_or(""));
+        }
+        // A window a page opens is found, to be closed (`on_window`).
+        let _ = p
+            .cdp
+            .call("Target.setDiscoverTargets", json!({"discover": true}))
+            .await;
+        p.fit().await;
         p.page_call(
             "Fetch.enable",
             json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"}]}),
@@ -335,6 +406,10 @@ impl Page {
         tokio::spawn(async move {
             while let Ok(ev) = events.recv().await {
                 let Some(p) = me.upgrade() else { break };
+                if ev.session.is_none() && ev.method == "Target.targetCreated" {
+                    p.on_window(&ev.params["targetInfo"]);
+                    continue;
+                }
                 if ev.session.as_deref() != Some(p.page.as_str()) {
                     continue;
                 }
@@ -379,9 +454,133 @@ impl Page {
             }
             "Page.frameNavigated" if ev.params["frame"]["parentId"].is_null() => {
                 *self.world.lock().await = None;
+                let frame = &ev.params["frame"];
+                // A page that didn't load is at the address it was sent to.
+                let url = frame["unreachableUrl"]
+                    .as_str()
+                    .or(frame["url"].as_str())
+                    .unwrap_or("");
+                self.moved(frame["id"].as_str(), url);
+            }
+            "Page.navigatedWithinDocument" => {
+                let main = self
+                    .main_frame
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                if ev.params["frameId"].as_str() == Some(main.as_str()) {
+                    self.moved(None, ev.params["url"].as_str().unwrap_or(""));
+                }
+            }
+            // A page's own dialog is the browser's window, which no
+            // picture shows: nobody could answer it. Dismissed at once
+            // ("no"); "leave this page?" is accepted, so a page never
+            // holds a navigation (ADR 0050 d3).
+            "Page.javascriptDialogOpening" => {
+                let leave = ev.params["type"] == "beforeunload";
+                let p = self.clone();
+                tokio::spawn(async move {
+                    let _ = p
+                        .page_call("Page.handleJavaScriptDialog", json!({"accept": leave}))
+                        .await;
+                });
             }
             _ => {}
         }
+    }
+
+    /// The page is at `url` (and its main frame is `frame`, when said):
+    /// kept, and told to the live view.
+    fn moved(&self, frame: Option<&str>, url: &str) {
+        if let Some(f) = frame {
+            *self.main_frame.lock().unwrap_or_else(|p| p.into_inner()) = f.to_string();
+        }
+        *self.place.lock().unwrap_or_else(|p| p.into_inner()) = url.to_string();
+        self.mark(Mark::Place(url.to_string()));
+    }
+
+    /// The page's address, as Chromium last said it.
+    pub fn place(&self) -> String {
+        self.place.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn mark(&self, m: Mark) {
+        // No viewer: nobody to tell.
+        let _ = self.marks.send(m);
+    }
+
+    /// The window sized around a page of `WIDTH` by `HEIGHT`, whatever
+    /// the browser's own bars take, and the page brought to the front,
+    /// which gives it the focus (there is no window manager to). Each
+    /// step as far as the browser answers: one that can't still works.
+    async fn fit(&self) {
+        let window = self
+            .cdp
+            .call(
+                "Browser.getWindowForTarget",
+                json!({"targetId": self.target}),
+            )
+            .await
+            .unwrap_or(Value::Null);
+        let (w, h) = (
+            window["bounds"]["width"].as_f64(),
+            window["bounds"]["height"].as_f64(),
+        );
+        if let (Some(w), Some(h), Ok((vw, vh))) = (w, h, self.measure().await)
+            && (vw != WIDTH || vh != HEIGHT)
+        {
+            let _ = self
+                .cdp
+                .call(
+                    "Browser.setWindowBounds",
+                    json!({"windowId": window["windowId"], "bounds": {
+                        "width": (w + WIDTH - vw).round() as i64,
+                        "height": (h + HEIGHT - vh).round() as i64}}),
+                )
+                .await;
+            *self.size.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+        let _ = self.page_call("Page.bringToFront", json!({})).await;
+    }
+
+    /// A window a page opened (a link's `target`, `window.open`, a click
+    /// with a modifier): closed, and its address opened in the one page
+    /// if it may be. Left open it would hide the page the agent drives
+    /// and the live view shows (ADR 0050 d3). A read's fresh page has no
+    /// opener and is not one.
+    fn on_window(self: &Arc<Self>, info: &Value) {
+        if info["type"] != "page" || info["openerId"].as_str() != Some(self.target.as_str()) {
+            return;
+        }
+        let Some(id) = info["targetId"].as_str().map(String::from) else {
+            return;
+        };
+        let mut url = info["url"].as_str().unwrap_or("").to_string();
+        let p = self.clone();
+        tokio::spawn(async move {
+            // Its address is set a moment after it is made.
+            for _ in 0..10 {
+                if !url.is_empty() && url != "about:blank" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if let Ok(t) = p
+                    .cdp
+                    .call("Target.getTargetInfo", json!({"targetId": id}))
+                    .await
+                {
+                    url = t["targetInfo"]["url"].as_str().unwrap_or("").to_string();
+                }
+            }
+            let _ = p
+                .cdp
+                .call("Target.closeTarget", json!({"targetId": id}))
+                .await;
+            let _ = p.page_call("Page.bringToFront", json!({})).await;
+            if let Ok(u) = sites::check_url(&url) {
+                p.go(u.as_str());
+            }
+        });
     }
 
     fn refuse(&self, why: String) {
@@ -571,15 +770,160 @@ impl Page {
         Ok(())
     }
 
-    pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
-        for t in ["mouseMoved", "mousePressed", "mouseReleased"] {
-            self.page_call(
-                "Input.dispatchMouseEvent",
-                json!({"type": t, "x": x, "y": y, "button": "left", "clickCount": 1}),
-            )
+    /// Opens `url` without waiting for it: the person's own navigation,
+    /// which must not hold their window. A page that doesn't load shows
+    /// the browser's own page for that.
+    pub fn go(self: &Arc<Self>, url: &str) {
+        let (p, url) = (self.clone(), url.to_string());
+        tokio::spawn(async move {
+            let _ = p.page_call("Page.navigate", json!({"url": url})).await;
+        });
+    }
+
+    /// The history entry `by` steps from this one (-1 is back): its id
+    /// and address, or none there.
+    pub async fn history(&self, by: i64) -> Result<Option<(i64, String)>, String> {
+        let h = self
+            .page_call("Page.getNavigationHistory", json!({}))
             .await?;
+        let at = h["currentIndex"].as_i64().unwrap_or(0) + by;
+        let entry = usize::try_from(at).ok().and_then(|i| h["entries"].get(i));
+        Ok(entry.and_then(|e| {
+            Some((
+                e["id"].as_i64()?,
+                e["url"].as_str().unwrap_or("").to_string(),
+            ))
+        }))
+    }
+
+    /// Goes to a history entry `history` gave.
+    pub async fn to_entry(&self, id: i64) -> Result<(), String> {
+        self.page_call("Page.navigateToHistoryEntry", json!({"entryId": id}))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn reload(&self) -> Result<(), String> {
+        self.page_call("Page.reload", json!({})).await.map(|_| ())
+    }
+
+    /// One mouse event. `button` is the one that changed (none for a
+    /// move), `buttons` every one held.
+    async fn mouse(
+        &self,
+        kind: &str,
+        (x, y): (f64, f64),
+        button: &str,
+        buttons: i64,
+        count: u8,
+        mods: Mods,
+    ) -> Result<(), String> {
+        self.page_call(
+            "Input.dispatchMouseEvent",
+            json!({"type": kind, "x": x, "y": y, "button": button, "buttons": buttons,
+                "clickCount": count, "modifiers": modifiers(mods)}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The agent's click at a point of the page, which the live view is
+    /// told first, so its pointer is there when the page answers.
+    pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
+        self.point(x, y, true).await;
+        // Whatever a takeover left held is let go.
+        self.held.store(0, Ordering::SeqCst);
+        let none = Mods::default();
+        self.mouse("mouseMoved", (x, y), "none", 0, 0, none).await?;
+        self.mouse("mousePressed", (x, y), "left", 1, 1, none)
+            .await?;
+        self.mouse("mouseReleased", (x, y), "left", 0, 1, none)
+            .await
+    }
+
+    /// Tells the live view the pointer went to a point of the page (CSS
+    /// pixels), if anyone is watching. Nothing is done to the page.
+    pub async fn point(&self, x: f64, y: f64, click: bool) {
+        if self.marks.receiver_count() == 0 {
+            return;
         }
-        Ok(())
+        if let Ok((w, h)) = self.viewport().await
+            && w > 0.0
+            && h > 0.0
+        {
+            self.mark(Mark::Pointer {
+                fx: (x / w).clamp(0.0, 1.0),
+                fy: (y / h).clamp(0.0, 1.0),
+                click,
+            });
+        }
+    }
+
+    /// The person's pointer, at a fraction of the page: moved, with what
+    /// they hold.
+    pub async fn move_to(&self, fx: f64, fy: f64) -> Result<(), String> {
+        let (w, h) = self.viewport().await?;
+        let held = self.held.load(Ordering::SeqCst);
+        let button = match held {
+            1 => "left",
+            2 => "right",
+            _ => "none",
+        };
+        self.mark(Mark::Pointer {
+            fx,
+            fy,
+            click: false,
+        });
+        self.mouse(
+            "mouseMoved",
+            (fx * w, fy * h),
+            button,
+            held,
+            0,
+            Mods::default(),
+        )
+        .await
+    }
+
+    /// The person presses a button.
+    pub async fn press(
+        &self,
+        (fx, fy): (f64, f64),
+        b: Button,
+        count: u8,
+        mods: Mods,
+    ) -> Result<(), String> {
+        let (w, h) = self.viewport().await?;
+        let (name, bit) = button_of(b);
+        self.held.store(bit, Ordering::SeqCst);
+        self.mark(Mark::Pointer {
+            fx,
+            fy,
+            click: true,
+        });
+        self.mouse("mousePressed", (fx * w, fy * h), name, bit, count, mods)
+            .await
+    }
+
+    /// And lets it go.
+    pub async fn release(
+        &self,
+        (fx, fy): (f64, f64),
+        b: Button,
+        count: u8,
+        mods: Mods,
+    ) -> Result<(), String> {
+        let (w, h) = self.viewport().await?;
+        self.held.store(0, Ordering::SeqCst);
+        self.mouse(
+            "mouseReleased",
+            (fx * w, fy * h),
+            button_of(b).0,
+            0,
+            count,
+            mods,
+        )
+        .await
     }
 
     pub async fn insert_text(&self, text: &str) -> Result<(), String> {
@@ -588,35 +932,73 @@ impl Page {
             .map(|_| ())
     }
 
-    /// Presses and lets go of a special key.
-    pub async fn key(&self, key: &str, vk: i64, text: Option<&str>) -> Result<(), String> {
-        let mut down = json!({"type": if text.is_some() { "keyDown" } else { "rawKeyDown" }, "key": key, "code": key, "windowsVirtualKeyCode": vk});
+    /// Presses and lets go of a key: `code` is its place on the
+    /// keyboard, `modifiers` CDP's bits.
+    async fn chord(
+        &self,
+        (key, code, vk): (&str, &str, i64),
+        text: Option<&str>,
+        modifiers: i64,
+    ) -> Result<(), String> {
+        let mut down = json!({"type": if text.is_some() { "keyDown" } else { "rawKeyDown" },
+            "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers});
         if let Some(t) = text {
             down["text"] = json!(t);
         }
         self.page_call("Input.dispatchKeyEvent", down).await?;
         self.page_call(
             "Input.dispatchKeyEvent",
-            json!({"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": vk}),
+            json!({"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk,
+                "modifiers": modifiers}),
         )
         .await
         .map(|_| ())
     }
 
-    /// The page's visible size in CSS pixels, for the live view's input.
+    /// Presses and lets go of a special key, with what is held.
+    pub async fn key(&self, key: crate::core::sessions::Key, mods: Mods) -> Result<(), String> {
+        let (vk, text) = key_code(key);
+        // With the command key or Alt held, a key types nothing.
+        let text = text.filter(|_| !mods.command && !mods.alt);
+        self.chord((key.name(), key.name(), vk), text, modifiers(mods))
+            .await
+    }
+
+    /// One of the editing commands, as its chord.
+    pub async fn edit(&self, e: Edit) -> Result<(), String> {
+        let (key, code, vk, modifiers) = edit_chord(e);
+        self.chord((key, code, vk), None, modifiers).await
+    }
+
+    /// The page's visible size in CSS pixels, for the live view's input
+    /// and marks: asked at most once a second.
     pub async fn viewport(&self) -> Result<(f64, f64), String> {
+        let kept = *self.size.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, size)) = kept
+            && at.elapsed() < Duration::from_secs(1)
+        {
+            return Ok(size);
+        }
+        let size = self.measure().await?;
+        *self.size.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), size));
+        Ok(size)
+    }
+
+    async fn measure(&self) -> Result<(f64, f64), String> {
         let m = self.page_call("Page.getLayoutMetrics", json!({})).await?;
         let v = &m["cssVisualViewport"];
         Ok((
-            v["clientWidth"].as_f64().unwrap_or(1280.0),
-            v["clientHeight"].as_f64().unwrap_or(800.0),
+            v["clientWidth"].as_f64().unwrap_or(WIDTH),
+            v["clientHeight"].as_f64().unwrap_or(HEIGHT),
         ))
     }
 
-    pub async fn scroll(&self, x: f64, y: f64, dy: f64) -> Result<(), String> {
+    /// The wheel, at a fraction of the page.
+    pub async fn scroll(&self, (fx, fy): (f64, f64), dx: f64, dy: f64) -> Result<(), String> {
+        let (w, h) = self.viewport().await?;
         self.page_call(
             "Input.dispatchMouseEvent",
-            json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}),
+            json!({"type": "mouseWheel", "x": fx * w, "y": fy * h, "deltaX": dx, "deltaY": dy}),
         )
         .await
         .map(|_| ())
@@ -627,14 +1009,17 @@ impl Page {
         if self.viewers.fetch_add(1, Ordering::SeqCst) == 0 {
             self.page_call(
                 "Page.startScreencast",
-                json!({"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1}),
+                json!({"format": "jpeg", "quality": 60, "maxWidth": WIDTH as i64, "maxHeight": HEIGHT as i64, "everyNthFrame": 1}),
             )
             .await?;
         }
         Ok(())
     }
 
+    /// A viewer left. If it was the window that drove, whatever it held
+    /// down is let go.
     pub async fn remove_viewer(&self) {
+        self.held.store(0, Ordering::SeqCst);
         if self
             .viewers
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))

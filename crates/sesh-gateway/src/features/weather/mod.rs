@@ -1,12 +1,21 @@
 //! Weather (ADR 0043 d14; specs/002): an agent asks for the daily
-//! forecast, from Open-Meteo, for a place or, by default, the household's
-//! home.
+//! forecast, from Open-Meteo, for a place's coordinates.
 //!
 //! - One read, `weather.forecast`, offered to agents in any run.
-//! - The home is the operator's (`[features.weather] latitude, longitude`):
-//!   with neither coordinate given the forecast is the home's, and with
-//!   no home set it says so. Coordinates never reach the audit log.
-//! - Its one way out is its seam, `client.rs`; it keeps nothing.
+//! - Its numbers are metric or imperial (specs/050): as the agent asks
+//!   (`units`), else the operator's (`[features.weather] units`, 1), else
+//!   metric. Nothing an agent wrote chooses them, and the result says
+//!   which they are.
+//! - There is no home (specs/053): the agent names the place, an
+//!   address, town or postcode it has from the person, their memory or
+//!   the chat, or gives its latitude and longitude. A name is looked up
+//!   whole first, by the core's shared map lookup (`core::seams::geocode`,
+//!   ADR 0051), in the same call, and the result says the
+//!   place found, so the agent and the person see what was matched;
+//!   none found is refused. Neither a place's name nor its coordinates
+//!   reach the audit log.
+//! - Its ways out are its seam to Open-Meteo, `client.rs`, and the
+//!   shared map lookup; it keeps nothing.
 
 mod client;
 #[cfg(test)]
@@ -19,18 +28,19 @@ use crate::core::declare::{
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Value;
 
 pub static WEATHER: Feature = Feature {
     id: "weather",
     about: Words::new(
         "Weather forecasts: weather.forecast gives each day's highest and lowest temperature, \
-precipitation and a summary, for a place's coordinates or, without them, the household's home.",
+precipitation and a summary, in metric or imperial units, for a place.",
     ),
     actions: &[Action {
         id: "forecast",
         about: Words::new(
-            "Daily forecast: date, max/min °C, precipitation mm, summary. Give both latitude and longitude, \
-or neither for the household's home.",
+            "Daily forecast in metric (°C, mm) or imperial (°F, inches): the place found, then each \
+day's date, max/min, precipitation, summary.",
         ),
         does: Does::Read,
         surfaces: Surfaces {
@@ -42,7 +52,7 @@ or neither for the household's home.",
     cards: &[],
     hooks: Hooks::NONE,
     schema: Schema::NONE,
-    outside: &[client::OPEN_METEO],
+    outside: &[client::OPEN_METEO, crate::core::seams::geocode::NOMINATIM],
     credentials: &[],
     purposes: &[],
     searchable: &[],
@@ -51,32 +61,43 @@ or neither for the household's home.",
     shelf: false,
     deferred: &[],
     runs: None,
-    settings: &[
-        Setting {
-            key: "latitude",
-            about: Words::new("The household's home: its latitude, for a forecast with no place."),
-            default: 0.0,
-            min: -90.0,
-            max: 90.0,
-        },
-        Setting {
-            key: "longitude",
-            about: Words::new("The household's home: its longitude, for a forecast with no place."),
-            default: 0.0,
-            min: -180.0,
-            max: 180.0,
-        },
-    ],
+    settings: &[Setting {
+        key: UNITS,
+        about: Words::new(
+            "The units of a forecast asked with none: 0 for metric (°C, mm), 1 for imperial (°F, inches).",
+        ),
+        default: 0.0,
+        min: 0.0,
+        max: 1.0,
+    }],
     session: None,
     test_only: false,
     #[cfg(test)]
     seed: None,
 };
 
+/// The setting for the units of a forecast asked with none, named as
+/// the argument is. A number, as every setting is: 0 is metric and only
+/// 1 is imperial.
+const UNITS: &str = "units";
+
+/// The units a forecast's numbers are in: how they are written, not a
+/// scope (specs/050).
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    Metric,
+    Imperial,
+}
+
 /// `forecast`'s arguments.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
+    /// An address, town or postcode: the one they mean, else where they live from your memories.
+    #[schemars(length(min = 1, max = 200))]
+    pub place: Option<String>,
+    /// With longitude, in place of `place`.
     #[schemars(range(min = -90.0, max = 90.0))]
     pub latitude: Option<f64>,
     #[schemars(range(min = -180.0, max = 180.0))]
@@ -84,29 +105,34 @@ pub struct Forecast {
     /// How many days, from today (3 if left out).
     #[schemars(range(min = 1, max = 7))]
     pub days: Option<u64>,
+    /// The household's if left out.
+    pub units: Option<Units>,
 }
 
-const ONE_OF_TWO: Words = Words::new(
-    "Give both latitude and longitude, or neither for the household's home; nothing was asked.",
-);
-const NO_HOME: Words = Words::new(
-    "The household's home is not set (the operator sets it); give a latitude and longitude.",
-);
+const WHERE: Words =
+    Words::new("Give a place, or both latitude and longitude, not both; nothing was asked.");
 
 fn forecast<'a>(cx: &'a mut Cx<'_>, args: Forecast) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let (lat, lon) = match (args.latitude, args.longitude) {
-            (Some(a), Some(b)) => (a, b),
-            (None, None) => match (
-                cx.settings.given("latitude"),
-                cx.settings.given("longitude"),
-            ) {
-                (Some(a), Some(b)) => (a, b),
-                _ => return Err(Refusal::Invalid(NO_HOME)),
-            },
-            _ => return Err(Refusal::Invalid(ONE_OF_TWO)),
+        let place = args.place.as_deref().map(str::trim);
+        let (lat, lon, found) = match (place, args.latitude, args.longitude) {
+            (Some(p), None, None) if !p.is_empty() => {
+                let f = client::locate(cx, p).await?;
+                (f.latitude, f.longitude, Some(f.name))
+            }
+            (None, Some(lat), Some(lon)) => (lat, lon, None),
+            _ => return Err(Refusal::Invalid(WHERE)),
         };
         let days = args.days.unwrap_or(3);
-        Ok(Outcome::result(client::forecast(cx, lat, lon, days).await?))
+        let units = args.units.unwrap_or(if cx.settings.get(UNITS) == 1.0 {
+            Units::Imperial
+        } else {
+            Units::Metric
+        });
+        let mut result = client::forecast(cx, lat, lon, days, units).await?;
+        if let Some(name) = found {
+            result["place"] = Value::String(name);
+        }
+        Ok(Outcome::result(result))
     })
 }

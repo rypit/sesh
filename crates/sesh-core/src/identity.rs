@@ -61,9 +61,6 @@ pub fn block_with(
         }
     };
     let mut settings = String::new();
-    if let Some(home) = &owner.home {
-        settings.push_str(&format!("Home: {home}. "));
-    }
     settings.push_str(&match &owner.language {
         Some(l) => format!("Reply in {l}."),
         None => format!("Reply in the language {who} writes in."),
@@ -162,7 +159,6 @@ mod tests {
             topic: "t".into(),
             email: None,
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
@@ -264,16 +260,15 @@ Reply in plain text or Markdown.";
     fn the_persons_settings_appear_only_when_set() {
         let a = agent(&["search"]);
         let plain = block(&a, &ana(), WHEN, None, Kind::Chat);
-        assert!(!plain.contains("Home:"));
+        // specs/053: the block says no home; the agent learns where the
+        // person is from them, its memories or the chat.
+        assert!(!plain.contains("Home"));
         let mut u = ana();
-        u.home = Some("Tromsø".into());
         u.language = Some("Norwegian".into());
         u.units = Some(Units::Imperial);
         u.dates = Some(Dates::Mdy);
         let set = block(&a, &u, WHEN, None, Kind::Chat);
-        assert!(set.contains(
-            "\nHome: Tromsø. Reply in Norwegian. Units: imperial. Dates: month before day.\n"
-        ));
+        assert!(set.contains("\nReply in Norwegian. Units: imperial. Dates: month before day.\n"));
         u.dates = Some(Dates::Ymd);
         assert!(block(&a, &u, WHEN, None, Kind::Chat).contains("Dates: year first."));
     }
@@ -343,7 +338,6 @@ Reply in plain text or Markdown.";
         a.persona = Some("p".repeat(500));
         let mut u = ana();
         u.name = "a".repeat(32);
-        u.home = Some("h".repeat(80));
         u.language = Some("l".repeat(40));
         let one = block_with(
             &a,

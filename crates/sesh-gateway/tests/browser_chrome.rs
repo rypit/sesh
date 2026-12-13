@@ -5,6 +5,11 @@
 //! machine (`SESH_TEST_CHROME`, for a developer's loop). Neither given: it
 //! fails, never passes.
 //!
+//! The browser is headed (specs/049, ADR 0050): the image's Chromium is
+//! started through the image's own `sesh-browser-display`, on its
+//! virtual display, as `deploy/browser/start.sh` starts it. A Chromium on
+//! this machine needs a display of its own.
+//!
 //! It is a stack-tier test: CI's stack matrix runs it through
 //! `browser_chrome_stack` (`crates/sesh-cli/tests/stack/browser.rs`),
 //! which builds nothing of its own and needs the browser image:
@@ -45,6 +50,12 @@ async fn site(seen: Seen) -> u16 {
         .route("/redirect", get(|| async { Redirect::temporary("http://10.0.0.1/secret") }))
         .route("/sub", get(|| async { Html("<html><body><p>Hello</p><img src='http://192.168.1.1/x.png'></body></html>") }))
         .route("/socket", get(|| async { Html("<html><body><p>Talking</p><script>new WebSocket('ws://172.16.5.4/live')</script></body></html>") }))
+        // specs/049: a page to really use (a word, a field, something to
+        // hover, a menu of its own), one that opens windows, one that asks
+        // with the browser's own dialogs.
+        .route("/words", get(|| async { Html("<html><head><title>Words</title></head><body style='margin:40px;font:20px sans-serif'><p id='p'>hello brave new world of words</p><p><span id='w'>lighthouse</span> keeper</p><input id='i' value='some text here'><div id='h' style='width:200px;height:40px;background:#ccc' onmouseover=\"this.dataset.over='yes'\">hover me</div><script>document.addEventListener('contextmenu', e => { document.title = 'menu ' + e.button; });</script></body></html>") }))
+        .route("/windows", get(|| async { Html("<html><head><title>Windows</title></head><body><a target='_blank' href='/article'>New window</a> <a target='_blank' href='http://10.0.0.1/secret'>Home window</a></body></html>") }))
+        .route("/dialogs", get(|| async { Html("<html><head><title>Dialogs</title></head><body><button type='button' onclick=\"alert('hello'); document.title = confirm('sure?') ? 'yes' : 'no';\">Ask</button></body></html>") }))
         .route("/got", post(|State(s): State<Seen>, body: String| async move { s.0.lock().unwrap().push(body); Html("<p>thanks</p>") }))
         .with_state(seen);
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -66,7 +77,6 @@ fn free_port() -> u16 {
 /// test's proxy and port.
 fn flags(cdp: u16, proxy: &str, profile: &str) -> Vec<String> {
     [
-        "--headless=new",
         &format!("--remote-debugging-port={cdp}"),
         "--remote-allow-origins=*",
         &format!("--user-data-dir={profile}"),
@@ -77,7 +87,9 @@ fn flags(cdp: u16, proxy: &str, profile: &str) -> Vec<String> {
         "--no-first-run",
         "--no-default-browser-check",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-        "--window-size=1280,800",
+        "--hide-crash-restore-bubble",
+        "--window-position=0,0",
+        "--window-size=1280,900",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -148,9 +160,11 @@ fn start(cdp: u16, proxy: &str) -> Chrome {
         "no-new-privileges",
         "--cap-drop",
         "ALL",
+        // The image's own display, then its Chromium on it: headed.
         "--entrypoint",
-        "chromium",
+        "sesh-browser-display",
         &image,
+        "chromium",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -160,6 +174,10 @@ fn start(cdp: u16, proxy: &str) -> Chrome {
     assert!(
         !args.iter().any(|a| a == "--no-sandbox"),
         "Chromium's own sandbox stays on"
+    );
+    assert!(
+        !args.iter().any(|a| a.starts_with("--headless")),
+        "the browser is headed"
     );
     let out = std::process::Command::new("docker")
         .args(&args)
@@ -380,6 +398,306 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     assert_eq!(&f[..2], &[0xff, 0xd8], "a JPEG picture");
     p.remove_viewer().await;
     assert!(seen.0.lock().unwrap().is_empty(), "no form was sent");
+
+    headed(&p, &base, &refusals, t).await;
+}
+
+/// The test's own look into the page: a second CDP session on the page's
+/// target, which only this test evaluates in. The gateway's code never
+/// does: its one script is `page.js`.
+struct Probe {
+    cdp: sesh_gateway::features::browser::cdp::Cdp,
+    session: String,
+}
+
+impl Probe {
+    async fn attach(p: &Page) -> Probe {
+        let targets = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
+        let target = pages(&targets)[0].clone();
+        let session = p
+            .cdp
+            .call(
+                "Target.attachToTarget",
+                json!({"targetId": target, "flatten": true}),
+            )
+            .await
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        Probe {
+            cdp: p.cdp.clone(),
+            session,
+        }
+    }
+
+    async fn eval(&self, expr: &str) -> serde_json::Value {
+        self.cdp
+            .call_in(
+                Some(&self.session),
+                "Runtime.evaluate",
+                json!({"expression": expr, "returnByValue": true}),
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap()["result"]["value"]
+            .clone()
+    }
+
+    /// Waits until `expr` is `want`.
+    async fn until(&self, expr: &str, want: serde_json::Value) {
+        let mut got = serde_json::Value::Null;
+        for _ in 0..50 {
+            got = self.eval(expr).await;
+            if got == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{expr} was {got}, never {want}");
+    }
+
+    /// The middle of element `id`, as a fraction of the page.
+    async fn middle(&self, id: &str) -> (f64, f64) {
+        let r = self
+            .eval(&format!(
+                "(() => {{ const r = document.getElementById('{id}').getBoundingClientRect(); \
+                 return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight, \
+                 r.left / innerWidth, r.right / innerWidth]; }})()"
+            ))
+            .await;
+        (r[0].as_f64().unwrap(), r[1].as_f64().unwrap())
+    }
+}
+
+/// The ids of the browser's pages (tabs), from `Target.getTargets`.
+fn pages(targets: &serde_json::Value) -> Vec<String> {
+    targets["targetInfos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["type"] == "page")
+        .map(|t| t["targetId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// specs/049 (ADR 0050), on real Chromium: the browser is an ordinary,
+/// headed one, kept to its one page at its size; the person's input does
+/// in the page what it says; the live view is told where the pointer is.
+async fn headed(p: &Arc<Page>, base: &str, refusals: &Refusals, t: Duration) {
+    use sesh_gateway::core::sessions::{Button, Edit, Key, Mark, Mods};
+    use sesh_gateway::features::browser::cdp::{HEIGHT, WIDTH};
+    let none = Mods::default();
+    let probe = Probe::attach(p).await;
+    p.navigate(&format!("{base}/words"), t).await.unwrap();
+
+    // FR-001, FR-005: not a headless browser; a focused page of 1280 by
+    // 800, whatever the browser's own bars take. (Nothing is asserted of
+    // `navigator.webdriver` or any other mark: they are Chromium's own.)
+    let agent = probe.eval("navigator.userAgent").await;
+    assert!(
+        !agent.as_str().unwrap().contains("Headless"),
+        "a headed browser: {agent}"
+    );
+    probe
+        .until(
+            "[innerWidth, innerHeight]",
+            json!([WIDTH as i64, HEIGHT as i64]),
+        )
+        .await;
+    probe.until("document.hasFocus()", json!(true)).await;
+    assert_eq!(probe.eval("document.visibilityState").await, "visible");
+    assert!(
+        probe.eval("outerHeight > innerHeight").await == true,
+        "a window with the browser's own bars around the page"
+    );
+    assert!(p.place().ends_with("/words"), "{}", p.place());
+
+    // FR-011, FR-015: the pointer. A hover, a drag that selects, a
+    // double-click that selects a word, a right-click the page hears; the
+    // live view is told each press, the page is told nothing of that.
+    let mut marks = p.marks.subscribe();
+    let (hx, hy) = probe.middle("h").await;
+    p.move_to(hx, hy).await.unwrap();
+    probe
+        .until("document.getElementById('h').dataset.over", json!("yes"))
+        .await;
+    let (_, py) = probe.middle("p").await;
+    let left = probe
+        .eval("document.getElementById('p').getBoundingClientRect().left / innerWidth")
+        .await
+        .as_f64()
+        .unwrap();
+    p.press((left + 0.002, py), Button::Left, 1, none)
+        .await
+        .unwrap();
+    // A little way along the line: some of its words, not all.
+    let px = left + 0.06;
+    p.move_to(px, py).await.unwrap();
+    p.release((px, py), Button::Left, 1, none).await.unwrap();
+    let selected = probe.eval("String(getSelection())").await;
+    let selected = selected.as_str().unwrap();
+    assert!(
+        selected.starts_with("hel") && selected.len() < "hello brave new world of words".len(),
+        "a drag selects what it passed over: {selected:?}"
+    );
+    let (wx, wy) = probe.middle("w").await;
+    for count in [1, 2] {
+        p.press((wx, wy), Button::Left, count, none).await.unwrap();
+        p.release((wx, wy), Button::Left, count, none)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        probe.eval("String(getSelection()).trim()").await,
+        "lighthouse"
+    );
+    p.press((wx, wy), Button::Right, 1, none).await.unwrap();
+    p.release((wx, wy), Button::Right, 1, none).await.unwrap();
+    probe.until("document.title", json!("menu 2")).await;
+    let mut seen = vec![];
+    while let Ok(Ok(m)) = tokio::time::timeout(Duration::from_millis(200), marks.recv()).await {
+        seen.push(m);
+    }
+    assert!(
+        seen.contains(&Mark::Pointer {
+            fx: wx,
+            fy: wy,
+            click: true
+        }),
+        "{seen:?}"
+    );
+    assert_eq!(
+        probe
+            .eval("document.querySelectorAll('body *').length")
+            .await,
+        // p, p, span, input, div, script: what the page itself holds.
+        6,
+        "nothing was added to the page"
+    );
+
+    // FR-011: the keyboard. A click in the field, then select all and
+    // cut empty it, undo brings it back, and Shift with an arrow selects.
+    // (After the right-click: the browser's own menu, which no picture
+    // shows, holds nothing up.)
+    let (ix, iy) = probe.middle("i").await;
+    p.press((ix, iy), Button::Left, 1, none).await.unwrap();
+    p.release((ix, iy), Button::Left, 1, none).await.unwrap();
+    probe.until("document.activeElement.id", json!("i")).await;
+    let value = "document.getElementById('i').value";
+    p.edit(Edit::SelectAll).await.unwrap();
+    p.edit(Edit::Cut).await.unwrap();
+    probe.until(value, json!("")).await;
+    p.edit(Edit::Undo).await.unwrap();
+    probe.until(value, json!("some text here")).await;
+    p.edit(Edit::Redo).await.unwrap();
+    probe.until(value, json!("")).await;
+    p.insert_text("typed").await.unwrap();
+    let shift = Mods {
+        shift: true,
+        ..none
+    };
+    p.key(Key::ArrowLeft, shift).await.unwrap();
+    p.key(Key::ArrowLeft, shift).await.unwrap();
+    probe
+        .until(
+            "(() => { const i = document.getElementById('i'); return [i.selectionStart, i.selectionEnd]; })()",
+            json!([3, 5]),
+        )
+        .await;
+    p.key(Key::Backspace, none).await.unwrap();
+    probe.until(value, json!("typ")).await;
+
+    // FR-008, FR-010: back and forward through the page's history.
+    p.navigate(&format!("{base}/windows"), t).await.unwrap();
+    let (back, was) = p.history(-1).await.unwrap().expect("an entry before");
+    assert!(was.ends_with("/words"), "{was}");
+    assert!(
+        p.history(1).await.unwrap().is_none(),
+        "nothing after the last"
+    );
+    p.to_entry(back).await.unwrap();
+    probe.until("location.pathname", json!("/words")).await;
+    let (forward, next) = p.history(1).await.unwrap().expect("an entry after");
+    assert!(next.ends_with("/windows"), "{next}");
+    p.to_entry(forward).await.unwrap();
+    probe.until("location.pathname", json!("/windows")).await;
+    for _ in 0..25 {
+        if p.place().ends_with("/windows") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(p.place().ends_with("/windows"), "{}", p.place());
+
+    // FR-006: a window a page opens is closed, and its address opened in
+    // the one page; one to the home network is closed and opened nowhere.
+    // The one page stays the visible, focused one.
+    let click = |label: &'static str| {
+        let p = p.clone();
+        async move {
+            let snap = p.run("snapshot", json!({})).await.unwrap();
+            let n = snap["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == label)
+                .unwrap_or_else(|| panic!("{label}: {snap}"))["n"]
+                .as_u64()
+                .unwrap();
+            let at = p.run("target", json!({"n": n})).await.unwrap();
+            p.click_at(at["x"].as_f64().unwrap(), at["y"].as_f64().unwrap())
+                .await
+                .unwrap();
+        }
+    };
+    let one_page = || {
+        let p = p.clone();
+        async move {
+            for _ in 0..50 {
+                let all = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
+                if pages(&all).len() == 1 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            panic!("a window a page opened stayed open");
+        }
+    };
+    click("Home window").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    one_page().await;
+    assert_eq!(probe.eval("location.pathname").await, "/windows");
+    click("New window").await;
+    probe.until("location.pathname", json!("/article")).await;
+    one_page().await;
+    probe
+        .until("document.visibilityState", json!("visible"))
+        .await;
+    probe.until("document.hasFocus()", json!(true)).await;
+
+    // FR-007: a page's own dialogs, which no picture shows, hold nothing
+    // up: the alert is closed and the question answered "no".
+    p.navigate(&format!("{base}/dialogs"), t).await.unwrap();
+    click("Ask").await;
+    probe.until("document.title", json!("no")).await;
+
+    // FR-009 (the egress port's half): where the person goes leaves
+    // through the same port, which refuses the home network.
+    refusals.take("a");
+    p.go("http://10.0.0.1/admin");
+    let mut r = vec![];
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        r.extend(refusals.take("a"));
+        if !r.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        !r.is_empty() && r.iter().all(|h| h == "10.0.0.1"),
+        "the person's navigation to the home network: {r:?}"
+    );
 }
 
 /// The image's own start: a profile locked by an earlier container (a

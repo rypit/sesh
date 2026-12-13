@@ -26,6 +26,12 @@ use words::{Clock, Host, Line, Outside, Time, Words};
 /// unlayered; its mixes are in a layer so they lose to them.
 pub const STYLE: &str = include_str!("style.css");
 
+/// The live view's own rules, as it has a script of its own: the pointer
+/// drawn over its picture and the ring of a click (specs/049, ADR 0050
+/// d6). Carried only where a live view is: its shell, its larger window
+/// and its stills. No other card pays for them.
+pub const LIVE_STYLE: &str = include_str!("live.css");
+
 /// The theme variables a card's style reads from Open WebUI's, by name.
 /// Must equal `webui::THEME_VARS` in `crates/sesh-cli/src/webui.rs`
 /// (specs/035 T026), which `sesh doctor`'s `webui-features` checks
@@ -537,10 +543,17 @@ pub fn shell(icon: Option<Icon>, label: Words, stream: &str, full: bool, live: b
         // Whose it is shows only with the card (FR-031).
         card = card.replacen(&shown.html(), icon::BLANK, 1);
     }
+    // The live view's own rules, after the shared style and before the
+    // operator's.
+    let own = if live {
+        format!("<style>{LIVE_STYLE}</style>")
+    } else {
+        String::new()
+    };
     let html = format!(
         "<!doctype html><html lang=en{class}><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\
-<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>\
+<meta name=color-scheme content=\"light dark\"><title>{}</title><style>{STYLE}</style>{own}\
 <link rel=stylesheet href=/theme.css>{card}<script nonce={nonce}>{stream}{CARD_JS}</script>",
         label.html()
     );
@@ -584,6 +597,36 @@ mod tests {
             .to_string();
         let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (csp, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn only_the_live_view_carries_the_pointers_rules() {
+        // specs/049 FR-016 (ADR 0050 d6): the pointer and its ring are
+        // the live view's own few rules, between the shared style and
+        // the operator's; no other card's shell holds them, and the
+        // shared style stays within its size.
+        let (_, live) = shell_of(None, true).await;
+        assert!(live.contains(&format!(
+            "<style>{STYLE}</style><style>{LIVE_STYLE}</style><link rel=stylesheet href=/theme.css>"
+        )));
+        let (_, other) = shell_of(Some(Icon::Key), false).await;
+        assert!(!other.contains(".pointer"), "{other}");
+        assert!(!STYLE.contains(".pointer"));
+        for rule in [
+            ".live{position:relative}",
+            ".pointer{position:absolute;",
+            "pointer-events:none",
+            ".pointer.click{animation:ping",
+            "@media (prefers-reduced-motion:reduce){.pointer{transition:none}}",
+        ] {
+            assert!(LIVE_STYLE.contains(rule), "{rule}");
+        }
+        // Shapes and the theme's own colour: no address, no image.
+        assert!(!LIVE_STYLE.contains("url(") && !LIVE_STYLE.contains("@import"));
+        // Flat shapes only: a blur is drawn differently from one machine
+        // to the next, and the stills must be the same on each.
+        assert!(!LIVE_STYLE.contains("filter") && !LIVE_STYLE.contains("blur"));
+        assert!(LIVE_STYLE.len() < 1024, "{} bytes", LIVE_STYLE.len());
     }
 
     #[test]

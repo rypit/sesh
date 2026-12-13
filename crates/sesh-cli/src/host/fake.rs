@@ -1,6 +1,6 @@
 //! Fakes for the seams, used by unit tests.
 
-use super::compose::{Compose, NetworkRemoval, Published, ServiceState};
+use super::compose::{Compose, Engine, NetworkRemoval, Published, ServiceState};
 use super::http::{Http, Reply};
 use super::tailscale::Tailscale;
 use anyhow::Result;
@@ -41,6 +41,10 @@ pub struct FakeCompose {
     /// What Postgres says its `server_version` is; 16.11 by default,
     /// `Some("")` for an answer that names none.
     pub postgres_version: RefCell<Option<String>>,
+    /// What Docker says of its engine; version 29.0.0 by default.
+    pub engine: RefCell<Option<Engine>>,
+    /// The gateway image isn't built: it answers nothing.
+    pub no_image: std::cell::Cell<bool>,
 }
 
 impl FakeCompose {
@@ -214,10 +218,20 @@ impl Compose for FakeCompose {
         Ok(self.volumes.borrow().clone())
     }
 
+    fn engine(&self) -> Engine {
+        self.engine
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Engine::Version("29.0.0".into()))
+    }
+
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {
         self.calls
             .borrow_mut()
             .push(format!("image_output {image} {}", args.join(" ")));
+        if self.no_image.get() {
+            anyhow::bail!("can't run {image}");
+        }
         match args.first().copied() {
             Some("features") => return Ok(FAKE_FEATURES.into()),
             Some("schema") => {

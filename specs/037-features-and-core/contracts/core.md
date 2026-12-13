@@ -749,10 +749,16 @@ pub struct Session {                       // a feature's, in its declaration
     pub screen: &'static dyn Screen,       // the feature's seam, for the live view
 }
 pub trait Screen: Sync {
-    fn watch(&self, at) -> Option<Watching>;   // the latest picture, and pictures from now on
+    fn watch(&self, at) -> Option<Watching>;   // the latest picture and place; pictures and marks from now on
     fn unwatch(&self, at);
-    fn input(&self, at, Input);                // Click | Scroll | Text | Key (a fixed set)
+    fn input(&self, at, Input) -> Result<(), Words>; // refused in the feature's words, for the person
 }
+// Input (specs/049, ADR 0050 d4), a fixed set: Move | Down | Up (Left or
+// Right, a count of 1 to 3, Mods) | Scroll (dx, dy) | Text | Key (one of
+// 13, Mods) | Edit (SelectAll, Copy, Cut, Undo, Redo) | Back | Forward |
+// Reload | Go(address). Mods: shift, alt, command (Ctrl, or the command
+// key on a Mac). A point is a fraction of the picture.
+// Mark, beside the pictures: Pointer { fx, fy, click } | Place(address).
 // cx.session(): at() (the operator's `Settings::sessions` wins), egress()
 // (the egress port as the container reaches it), refused() (hosts the port
 // refused for the agent, once), wait() (while the person controls it),
@@ -772,8 +778,15 @@ pub trait Screen: Sync {
   `Settings::takeover_max` passes. Meanwhile an agent's call waits up to
   `Settings::session_wait`, then is refused (409). Given back, the
   agent's next result carries the notice, never what was done.
+- A mark reaches every window of the session as numbers
+  (`pointer_message`); the place only the larger window, as one bounded
+  line (`place_message`) it writes as its address field's value. The
+  live view draws the pointer over the picture (its own few rules,
+  `cards/model/live.css`); nothing is drawn in the session. A refused
+  input is told to the window that sent it (`refused`), and to no other.
 - Audited: watching, taking over, giving back, and the person's input as
-  counts by kind; never typed text.
+  counts by kind (`click`, `scroll`, `text`, `key`, `edit`, `go`,
+  `refused`); never typed text, a key, a point or an address.
 - The egress port (`:7004`) is the one way out of a session's container:
   one listener an agent, on the gateway's alias on that agent's network
   (`ports::plan`). An HTTP proxy: `CONNECT` and absolute-form requests
