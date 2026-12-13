@@ -786,8 +786,6 @@ const CLI_NAMES_A_FEATURE: &[(&str, &[&str])] = &[
     ("news", &["up/compose.rs", "eval/mod.rs"]),
     // Stub mode's threshold for its stand-in models' scores.
     ("memory", &["webui.rs", "identity.rs", "up/compose.rs"]),
-    // Stub mode's household home, for a forecast.
-    ("weather", &["up/compose.rs"]),
     // Other things by the same word: Open WebUI's own switches, the
     // backup's and `sesh up`'s `files`, the `docs` network.
     ("files", &["webui.rs", "backup.rs", "up/mod.rs"]),

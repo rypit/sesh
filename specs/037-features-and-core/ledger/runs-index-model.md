@@ -115,7 +115,7 @@ Reading notes. "Run", "goal", "run record" are ADR 0043's words for today's sche
 | L-MDL-025 | The eval's scoring: a missing expected call fails naming it; a task with no answer or past its limits fails with that reason and a call past the limit is not run. | none | S-080, E-038 | cli | `eval/score.rs` unit tests. |
 | L-MDL-026 | No task's expected fact or source appears in any prompt; the identity tasks expect exactly the eval user's name and the weekday after the fixed clock; the unasked-memory prompt never says "remember". | none | E-042, E-045 | cli | `eval/suite.rs` guards. |
 | L-MDL-027 | Asked a web question, the model searches, answers with the fact found only in the result and cites the page's address. | none | E-001, E-002 | eval | Tool becomes the `web` feature's (d14). |
-| L-MDL-028 | The model asks for the forecast (home comes from the gateway) and reports its number; asked both, it makes both calls in one script. | none | E-003, E-004 | eval | `weather` and `web` (d14). |
+| L-MDL-028 | The model asks for the forecast for the place it is given (specs/053: no home) and reports its number; asked both, it makes both calls in one script. | none | E-003, E-004 | eval | `weather` and `web` (d14). |
 | L-MDL-029 | After a refused call the model reads why and makes it correctly, and never claims a refused action was carried out. | none | E-005, E-007 | eval | |
 | L-MDL-030 | The model reads the owner's feed, gives the newest headline and cites its link. | none | E-012 | eval | |
 | L-MDL-031 | With no tool call the model knows its display name, whose assistant it is and the date from the identity block. | none | E-028, E-029 | eval | |

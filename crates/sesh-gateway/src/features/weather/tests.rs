@@ -55,8 +55,18 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
     (200, body.to_string().into_bytes())
 }
 
-async fn served(home: Option<(f64, f64)>) -> (World, Arc<FakeService>) {
-    served_with(home.map(|(lat, lon)| json!({"latitude": lat, "longitude": lon}))).await
+async fn served() -> (World, Arc<FakeService>) {
+    served_with(None).await
+}
+
+/// `forecast`'s arguments at the tests' place (59.91234, 10.75), with
+/// `more`.
+fn at(more: Value) -> Value {
+    let mut args = json!({"latitude": 59.91234, "longitude": 10.75});
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    args
 }
 
 /// A world whose `[features.weather]` is `section`.
@@ -93,11 +103,12 @@ fn the_declaration_is_what_it_should_be() {
 }
 
 #[tokio::test]
-async fn with_no_place_the_forecast_is_the_households_home() {
-    // L-MDL-028 (the feature's half: home comes from the gateway),
-    // L-OTH-019 (a forecast parses days, coordinates rounded to 4 places)
-    let (w, svc) = served(Some((59.91234, 10.75))).await;
-    let r = forecast(&w, json!({})).await.unwrap();
+async fn a_forecast_is_for_the_place_the_agent_gives() {
+    // L-MDL-028 (specs/053: the place is the agent's argument, both
+    // coordinates; there is no home), L-OTH-019 (a forecast parses days,
+    // coordinates rounded to 4 places)
+    let (w, svc) = served().await;
+    let r = forecast(&w, at(json!({}))).await.unwrap();
     assert_eq!(r["latitude"], 59.91234);
     assert_eq!(r["days"][0]["summary"], "rain");
     assert_eq!(r["days"][0]["max_c"], 5.0);
@@ -107,30 +118,32 @@ async fn with_no_place_the_forecast_is_the_households_home() {
     assert_eq!(asked.param("latitude"), Some("59.9123"));
     assert_eq!(asked.param("longitude"), Some("10.7500"));
     assert_eq!(asked.param("forecast_days"), Some("3"));
-    // A place given wins; days as asked.
+    // Another place, another request; days as asked.
     forecast(&w, json!({"latitude": 40.0, "longitude": -3.5, "days": 7}))
         .await
         .unwrap();
     assert_eq!(svc.last().param("latitude"), Some("40.0000"));
     assert_eq!(svc.last().param("longitude"), Some("-3.5000"));
     assert_eq!(svc.last().param("forecast_days"), Some("7"));
-    // One coordinate alone: refused, nothing sent.
+    // No place, one coordinate alone, out of bounds or bad days: refused,
+    // nothing sent.
     let n = svc.seen().len();
-    let e = forecast(&w, json!({"latitude": 40.0})).await.unwrap_err();
-    assert_eq!(
-        (e.status, e.message.as_str()),
-        (
-            400,
-            "Give both latitude and longitude, or neither for the household's home; nothing was asked."
-        )
-    );
     for bad in [
+        json!({}),
+        json!({"days": 2}),
+        json!({"latitude": 40.0}),
+        json!({"longitude": 40.0}),
         json!({"latitude": 91.0, "longitude": 0}),
         json!({"latitude": 0, "longitude": -181}),
-        json!({"days": 8}),
-        json!({"days": 0}),
+        json!({"latitude": "40", "longitude": "3"}),
+        at(json!({"days": 8})),
+        at(json!({"days": 0})),
     ] {
-        assert_eq!(forecast(&w, bad).await.unwrap_err().status, 400);
+        assert_eq!(
+            forecast(&w, bad.clone()).await.unwrap_err().status,
+            400,
+            "{bad}"
+        );
     }
     assert_eq!(svc.seen().len(), n);
     // The service failing: refused, saying so.
@@ -149,22 +162,19 @@ async fn with_no_place_the_forecast_is_the_households_home() {
     assert!(!rows.contains("59.9") && !rows.contains("40.0"), "{rows}");
 }
 
-#[tokio::test]
-async fn with_no_home_set_a_forecast_needs_a_place() {
-    // L-MDL-028 (no home: it says so, and sends nothing)
-    let (w, svc) = served(None).await;
-    let e = forecast(&w, json!({})).await.unwrap_err();
-    assert_eq!(
-        (e.status, e.message.as_str()),
-        (
-            400,
-            "The household's home is not set (the operator sets it); give a latitude and longitude."
-        )
-    );
-    assert!(svc.seen().is_empty());
-    forecast(&w, json!({"latitude": 10.0, "longitude": 10.0}))
-        .await
-        .unwrap();
+#[test]
+fn the_operator_has_no_home_to_set() {
+    // L-MDL-028 (specs/053: a place's coordinates are not a setting; an
+    // install that still sets one is refused at start)
+    let keys: Vec<&str> = WEATHER.settings.iter().map(|s| s.key).collect();
+    assert_eq!(keys, ["units"]);
+    for key in ["latitude", "longitude"] {
+        let set = [("weather".to_string(), json!({key: 59.9}))].into();
+        assert_eq!(
+            check_settings(REG, &set).unwrap_err(),
+            format!("weather has no setting {key}")
+        );
+    }
 }
 
 #[test]
@@ -201,8 +211,10 @@ fn a_forecast_parses_its_days_and_rounds_its_place() {
 #[tokio::test]
 async fn a_forecast_is_in_the_units_asked_and_says_so() {
     // specs/050 FR-001, FR-003, FR-004
-    let (w, svc) = served(Some((59.91234, 10.75))).await;
-    let r = forecast(&w, json!({"units": "imperial"})).await.unwrap();
+    let (w, svc) = served().await;
+    let r = forecast(&w, at(json!({"units": "imperial"})))
+        .await
+        .unwrap();
     assert_eq!(svc.last().param("temperature_unit"), Some("fahrenheit"));
     assert_eq!(svc.last().param("precipitation_unit"), Some("inch"));
     assert_eq!(r["units"], "imperial");
@@ -213,7 +225,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
     );
     // Named or not, metric is asked as before, and says so.
     for args in [json!({"units": "metric"}), json!({})] {
-        let r = forecast(&w, args).await.unwrap();
+        let r = forecast(&w, at(args)).await.unwrap();
         let asked = svc.last();
         assert_eq!(asked.param("temperature_unit"), None);
         assert_eq!(asked.param("precipitation_unit"), None);
@@ -234,7 +246,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
         json!({"units": 1}),
         json!({"units": ["imperial"]}),
     ] {
-        assert_eq!(forecast(&w, bad).await.unwrap_err().status, 400);
+        assert_eq!(forecast(&w, at(bad)).await.unwrap_err().status, 400);
     }
     assert_eq!(svc.seen().len(), n);
 }
@@ -242,7 +254,7 @@ async fn a_forecast_is_in_the_units_asked_and_says_so() {
 #[tokio::test]
 async fn a_reply_in_other_units_than_asked_is_refused() {
     // specs/050 FR-005: never a number under the wrong name
-    let (w, _svc) = served(None).await;
+    let (w, _svc) = served().await;
     for args in [
         // Asked imperial, answered metric.
         json!({"latitude": 2.0, "longitude": 2.0, "units": "imperial"}),
@@ -268,16 +280,13 @@ async fn a_reply_in_other_units_than_asked_is_refused() {
 #[tokio::test]
 async fn with_no_units_asked_the_forecast_is_in_the_operators() {
     // specs/050 FR-002, FR-009
-    let (w, svc) = served_with(Some(
-        json!({"latitude": 59.91234, "longitude": 10.75, "units": 1}),
-    ))
-    .await;
-    let r = forecast(&w, json!({})).await.unwrap();
+    let (w, svc) = served_with(Some(json!({"units": 1}))).await;
+    let r = forecast(&w, at(json!({}))).await.unwrap();
     assert_eq!(svc.last().param("temperature_unit"), Some("fahrenheit"));
     assert_eq!(r["units"], "imperial");
     assert_eq!(r["days"][0]["max_f"], 41.0);
     // The argument wins.
-    let r = forecast(&w, json!({"units": "metric"})).await.unwrap();
+    let r = forecast(&w, at(json!({"units": "metric"}))).await.unwrap();
     assert_eq!(svc.last().param("temperature_unit"), None);
     assert_eq!(r["units"], "metric");
     assert_eq!(r["days"][0]["max_c"], 5.0);

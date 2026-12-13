@@ -104,7 +104,7 @@ pub struct Nearby {
     /// One kind of place, a lowercase word: cafe, pharmacy, fast_food.
     #[schemars(length(min = 1, max = 50))]
     pub kind: String,
-    /// The point to search around: from the person or the chat, or `places.geocode` for a name.
+    /// The place they mean, else where they live from your memories; `places.geocode` turns an address into these.
     #[schemars(range(min = -90.0, max = 90.0))]
     pub latitude: f64,
     #[schemars(range(min = -180.0, max = 180.0))]

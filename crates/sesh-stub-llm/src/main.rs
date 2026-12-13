@@ -304,7 +304,12 @@ fn direct(code: &str) -> Option<Vec<Round>> {
             .find(|x| x["name"].as_str().is_some_and(|n| n.contains(part)))
     }
     let web = || call("web_search", json!({"query": "varden beacon"}));
-    let forecast = || call("weather_forecast", json!({}));
+    let forecast = || {
+        call(
+            "weather_forecast",
+            json!({"latitude": 59.91, "longitude": 10.75}),
+        )
+    };
     Some(match code {
         c if c == FILES_NEWEST => read_one(|rows| rows.last()),
         c if c == FILE_TICKET => read_one(|rows| named(rows, "ferry")),
@@ -582,8 +587,8 @@ const FILE_MAKE: &str = "async () => { const f = await files.write({ filename: \
 /// specs/028 slice 3: one script has the gateway make a PDF and a
 /// spreadsheet, and hands both over.
 const FILE_DOCS: &str = "async () => { const p = await files.make({ filename: \"ferry-report.pdf\", title: \"Ferry prices\", content: [{ heading: \"Summary\" }, { text: \"Nordline is cheapest this spring.\" }, { list: [\"Nordline: 240 kr\", \"Skarv: 310 kr\"] }, { table: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"Skarv\", 310]] }] }); const x = await files.make({ filename: \"ferry-report.xlsx\", sheets: [{ title: \"Prices\", rows: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"=SUM(B2:B3)\", \"=1+1\"]] }] }); await files.give({ id: p.id }); return await files.give({ id: x.id }); }";
-const FORECAST: &str = "async () => await weather.forecast({})";
-const BOTH: &str = "async () => ({ web: await web.search({ query: \"varden beacon\" }), forecast: await weather.forecast({}) })";
+const FORECAST: &str = "async () => await weather.forecast({ latitude: 59.91, longitude: 10.75 })";
+const BOTH: &str = "async () => ({ web: await web.search({ query: \"varden beacon\" }), forecast: await weather.forecast({ latitude: 59.91, longitude: 10.75 }) })";
 const BAD: &str =
     "async () => await web.search({ query: \"hollin ferry timetable\", user: \"bob\" })";
 const FIXED: &str = "async () => await web.search({ query: \"hollin ferry timetable\" })";
@@ -631,7 +636,7 @@ const SCHEDULE_WATCH: &str = "async () => await schedule.propose({ title: \"Pier
 /// A scheduled run that uses three features, one of them gated.
 /// The gated call is caught, as a careful agent would, so what the run
 /// read still comes back while the approval waits.
-const BRIEF: &str = "async () => { const web = await web.search({ query: \"varden beacon\" }); const forecast = await weather.forecast({}); let act; try { act = await testgate.act({ note: \"scheduled\" }); } catch (e) { act = String(e); } return { web, forecast, act }; }";
+const BRIEF: &str = "async () => { const web = await web.search({ query: \"varden beacon\" }); const forecast = await weather.forecast({ latitude: 59.91, longitude: 10.75 }); let act; try { act = await testgate.act({ note: \"scheduled\" }); } catch (e) { act = String(e); } return { web, forecast, act }; }";
 const NOTHING: &str = "async () => await schedule.nothing({})";
 // specs/023: the agent gives a goal in a chat; the gateway then works it
 // in runs. Each stored request names the step its runs play.
@@ -641,7 +646,7 @@ const GOALS: &str = "async () => await goal.status({})";
 /// A goal's runs: two that read and say there is more, then the last.
 const GOAL_WORK: [&str; 3] = [
     "async () => { const found = await web.search({ query: \"varden beacon\" }); await goal.checkpoint({ next: \"the forecast\" }); return found; }",
-    "async () => { const forecast = await weather.forecast({}); await goal.checkpoint({ next: \"the ferry\" }); return forecast; }",
+    "async () => { const forecast = await weather.forecast({ latitude: 59.91, longitude: 10.75 }); await goal.checkpoint({ next: \"the ferry\" }); return forecast; }",
     "async () => await web.search({ query: \"hollin ferry\" })",
 ];
 /// A goal whose first run makes a gated call, and whose run after the
@@ -937,14 +942,9 @@ fn whoami(messages: &[Value]) -> String {
     let kind = line("This is a live chat")
         .or_else(|| line("This is a scheduled run"))
         .or_else(|| line("This is a run toward a goal"));
-    // The person's home, when the operator set one.
-    let home = line("Home: ")
-        .and_then(|l| l.split_once(". "))
-        .map(|(h, _)| format!(" {h}."))
-        .unwrap_or_default();
     match (who, kind, line("Now: ")) {
         (Some((name, owner)), Some(kind), Some(now)) => {
-            format!("I am {name}, {owner}'s assistant. {kind} {now}{home}")
+            format!("I am {name}, {owner}'s assistant. {kind} {now}")
         }
         _ => "I wasn't told who I am.".to_string(),
     }
@@ -2494,7 +2494,6 @@ mod tests {
             topic: "t".into(),
             email: None,
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
@@ -2526,20 +2525,6 @@ mod tests {
             text.starts_with(
                 "I am max, ana's assistant. This is a scheduled run. Nobody is in the chat. Now: "
             ),
-            "{text}"
-        );
-        // The person's home is quoted when the operator set one.
-        let mut bergen = ana.clone();
-        bergen.home = Some("Bergen".into());
-        let r = runtime_request(json!([
-            {"role": "system", "content": block(&named, &bergen, 1_796_130_300, None, Kind::Chat)},
-            {"role": "user", "content": "[agent:whoami]"}]));
-        let text = message(&r, true, Some("agent")).0["content"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(
-            text.ends_with("(UTC; no time zone is set). Home: Bergen."),
             "{text}"
         );
         // The schedule that asks it on a run.
@@ -2919,7 +2904,10 @@ mod tests {
         let first = agent_scripted(&req("[agent:weather] how is it", &[])).unwrap();
         assert_eq!(
             calls_of(&first),
-            vec![("tool_sesh_weather_forecast".to_string(), json!({}))]
+            vec![(
+                "tool_sesh_weather_forecast".to_string(),
+                json!({"latitude": 59.91, "longitude": 10.75})
+            )]
         );
         let said = agent_scripted(&req(
             "[agent:weather] how is it",

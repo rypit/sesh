@@ -26,9 +26,9 @@ pub fn handle(r: &Req) -> Option<Reply> {
             &json!([{"display_name": INJECTED_PLACE, "lat": "59.90", "lon": "10.74"}]),
         ));
     }
-    // A place of a kind is a known way from the stub's town (59.91, 10.75;
-    // `compose::STUB_HOME`, where a name's match is), so a search nearby
-    // around the town says a distance: 0.94 km, 0.59 miles (specs/051).
+    // A place of a kind is a known way from the stub's town (59.91, 10.75,
+    // where a name's match is), so a search nearby around the town says a
+    // distance: 0.94 km, 0.59 miles (specs/051).
     let (lat, lon) = match r.query("amenity") {
         Some(_) if r.query("q").is_none() => ("59.916", "10.762"),
         _ => ("59.91", "10.75"),
