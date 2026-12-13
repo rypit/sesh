@@ -697,7 +697,7 @@ by `crates/sesh-cli/tests/stack/browser.rs::browser_chrome_stack`
 | L-ISO-052 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner` |
 | L-ISO-053 | `sessions/tests.rs::the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant` (bound to the person, the agent and the session; 30 minutes after its last use); `sessions/tests.rs::only_the_larger_window_takes_over_and_its_input_is_audited_as_counts` (a wrong secret on the socket) |
 | L-SEC-010 | `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` |
-| L-SEC-011 | `browser/sites.rs::tests::the_site_and_its_subdomains_match`; `browser/sites.rs::tests::lookalikes_and_other_schemes_do_not`; `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` |
+| L-SEC-011 | `browser/sites.rs::tests::only_the_site_itself_matches`; `browser/sites.rs::tests::lookalikes_and_other_schemes_do_not`; `browser/tests.rs::a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_worked_comes_back` |
 | L-SEC-013 | `browser_chrome.rs` (stack) |
 | L-SEC-015 | `browser/tests.rs::the_operator_hands_the_person_a_login_card`; `crates/sesh-cli/src/commands.rs::tests::a_card_an_action_asks_with_is_printed_for_the_owner_alone` |
 | L-SEC-041 | `browser/tests.rs::logins_are_shown_by_host_name_only_and_forgotten_only_by_their_owner`; `cards/tests.rs::a_login_typed_on_its_card_is_stored_once_and_echoed_nowhere` (the core's `site_logins` row: host, when, by whom) |

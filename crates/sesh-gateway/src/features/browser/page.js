@@ -139,10 +139,12 @@
     const els = g.__seshEls;
     const idx = e => els.indexOf(e) + 1;
     const pass = els.find(e => e.tagName === 'INPUT' && e.type === 'password');
-    const otp = els.find(e => e.tagName === 'INPUT' && (e.autocomplete === 'one-time-code' || /otp|totp|2fa|mfa|one.?time|verification|code/i.test((e.name || '') + ' ' + (e.id || ''))) && e.type !== 'password');
+    // Every field is the password's form's, never the page's at large (F5).
+    const scope = (pass && pass.form) || document;
+    const otp = Array.from(scope.querySelectorAll('input')).find(e => visible(e) && (e.autocomplete === 'one-time-code' || /otp|totp|2fa|mfa|one.?time|verification|code/i.test((e.name || '') + ' ' + (e.id || ''))) && e.type !== 'password');
+    if (otp && els.indexOf(otp) < 0) els.push(otp);
     let user = null;
     if (pass) {
-      const scope = pass.form || document;
       const cands = Array.from(scope.querySelectorAll('input')).filter(e => visible(e) && ['text', 'email', 'tel', ''].includes((e.getAttribute('type') || '').toLowerCase()) && e !== otp);
       const before = cands.filter(e => e.compareDocumentPosition(pass) & Node.DOCUMENT_POSITION_FOLLOWING);
       user = before.length ? before[before.length - 1] : cands[0] || null;
@@ -150,9 +152,20 @@
     }
     const submit = pass && pass.form ? Array.from(pass.form.querySelectorAll('button, input[type=submit]')).find(e => submits(e) && visible(e)) : null;
     if (submit && els.indexOf(submit) < 0) els.push(submit);
+    // Where the form sends, and whether it is a plain sign-in: a user
+    // name and one password, and nothing else to fill but a code or a
+    // box (F4, F5). Anything else, such as a password to confirm a
+    // change, is filled but sent only through browser.submit.
+    const action = submit ? sendsTo(submit) : (pass && pass.form ? sendsTo(pass) : location.hostname);
+    const fields = Array.from(scope.querySelectorAll('input, textarea, select')).filter(e => visible(e));
+    const passwords = fields.filter(e => e.tagName === 'INPUT' && e.type === 'password');
+    const others = fields.filter(e => e !== user && e !== otp && e.type !== 'password' && !['checkbox', 'submit', 'button', 'image', 'hidden'].includes((e.type || '').toLowerCase()));
+    const plain = !!(pass && pass.form && user && submit && passwords.length === 1 && others.length === 0);
     return {
       host: location.host,
       url: location.href,
+      action,
+      plain,
       user: user ? idx(user) : 0,
       pass: pass ? idx(pass) : 0,
       otp: otp ? idx(otp) : 0,

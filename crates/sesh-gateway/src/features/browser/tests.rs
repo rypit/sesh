@@ -161,7 +161,19 @@ pub(crate) mod fake {
                     el("submit button", "Go", true),
                 ],
             ),
-            "bank.example/login" | "bank.example.evil.test/login" => (
+            // A password to confirm a change: not a plain sign-in.
+            "bank.example/close" => (
+                "Close your account".into(),
+                vec![
+                    el("text field", "Reason", false),
+                    el("password field", "Password", false),
+                    el("submit button", "Close account", true),
+                ],
+            ),
+            "bank.example/login"
+            | "bank.example.evil.test/login"
+            | "www.bank.example/login"
+            | "bank.example/away" => (
                 "Sign in".into(),
                 vec![
                     el("text field", "Email", false),
@@ -588,7 +600,14 @@ pub(crate) mod fake {
                         .unwrap_or(0)
                 };
                 let pass = at("password field");
-                json!({"host": full, "url": url,
+                // The form on /away sends to another site.
+                let action = if url.contains("/away") {
+                    "collect.evil.test".to_string()
+                } else {
+                    site.clone()
+                };
+                json!({"host": full, "url": url, "action": action,
+                    "plain": !url.contains("/close"),
                     "user": if pass > 0 { 1 } else { 0 },
                     "pass": pass,
                     "otp": if pass > 0 { 3 } else { 0 },
@@ -1316,6 +1335,69 @@ async fn a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_wo
         .await
         .unwrap_err();
     assert_eq!(e.status, 400);
+}
+
+#[tokio::test]
+async fn a_login_fills_only_a_plain_sign_in_on_the_site_itself() {
+    // Threat model F4: the site itself, not a subdomain, and a form that
+    // sends there; F5: a password asked to confirm a change is filled but
+    // never sent from here; a first login is approved for later only once
+    // one worked.
+    let (w, chrome) = bw().await;
+    store_login(&w, "bank.example", fake::RIGHT, None);
+    w.db.admin("INSERT INTO browser_sites (owner, host, at) VALUES ('ana', 'bank.example', 1)")
+        .await;
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    for (url, why) in [
+        ("https://www.bank.example/login", "isn't on that site"),
+        ("https://bank.example/away", "sends to another site"),
+    ] {
+        call(&w, "open", json!({"url": url})).await.unwrap();
+        let e = call(&w, "login", json!({"site": "bank.example"}))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains(why), "{url}: {}", e.message);
+        assert!(chrome.st().texts.is_empty(), "{url}: nothing filled");
+    }
+    call(&w, "open", json!({"url": "https://bank.example/close"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["filled"], true, "{}", o.result);
+    assert!(
+        o.result["note"]
+            .as_str()
+            .unwrap()
+            .contains("browser.submit")
+    );
+    assert!(chrome.st().submitted.is_empty(), "nothing sent");
+    assert!(chrome.st().texts.contains(&fake::RIGHT.to_string()));
+}
+
+#[tokio::test]
+async fn a_first_login_that_fails_is_not_approved_for_later() {
+    // Threat model F4.
+    let (w, _chrome) = bw().await;
+    store_login(&w, "bank.example", "wrong", None);
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true);
+    approve(&w).await;
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "asks again: {}", o.result);
 }
 
 #[tokio::test]

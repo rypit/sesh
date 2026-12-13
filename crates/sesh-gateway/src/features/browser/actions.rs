@@ -59,6 +59,9 @@ const REF_GONE: Words = Words::new("That file reference isn't yours or has expir
 const NOT_THAT_FILE: Words =
     Words::new("filename isn't the name of the file that reference names.");
 const TOO_LARGE: Words = Words::new("That file is too large to upload (limit 25 MB).");
+const LOGIN_ELSEWHERE: Words =
+    Words::new("That login form sends to another site; nothing was filled.");
+const NOT_PLAIN: &str = "This isn't a plain sign-in form, so the gateway filled it but didn't send it. If it should go, submit it with browser.submit, which asks your owner.";
 const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
 
 /// A page script's error, in the feature's words.
@@ -620,6 +623,16 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         if f["pass"].as_u64().unwrap_or(0) == 0 {
             return Err(Refusal::Invalid(NO_PASSWORD_FIELD));
         }
+        // The form sends to the site itself, or nothing is filled (F4).
+        let action = f["action"]
+            .as_str()
+            .unwrap_or("")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if action != host.as_str() {
+            return Err(Refusal::Invalid(LOGIN_ELSEWHERE));
+        }
+        let plain = f["plain"] == true;
         let opened = cx.session().opened()?;
         let Some(stored) = cx.secrets.login(LOGIN, &host).await? else {
             return Ok(Outcome::with(
@@ -655,6 +668,13 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
             let code = totp::code(&key, cx.now.max(0) as u64, 6);
             fill(f["otp"].as_u64().unwrap_or(0), code).await?;
         }
+        // Not a plain sign-in: filled, never sent from here (F5).
+        if !plain {
+            return Ok(Outcome::with(
+                json!({"ok": false, "filled": true, "note": NOT_PLAIN}),
+                vec![opened],
+            ));
+        }
         // A login sends to its own site only (F1).
         p.open_sends(Some(host.as_str()), timeout(cx) + Duration::from_secs(5));
         if let Some(n) = f["submit"].as_u64().filter(|n| *n > 0) {
@@ -672,7 +692,10 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         p.close_sends();
         let after = p.run("login_fields", json!({})).await.map_err(script)?;
         let ok = after["pass"].as_u64().unwrap_or(0) == 0;
-        store::approve(&cx.rows, host.as_str(), cx.now).await?;
+        // Approved for later only once a login there worked (F4).
+        if ok {
+            store::approve(&cx.rows, host.as_str(), cx.now).await?;
+        }
         let mut effects = vec![opened];
         // The site didn't take it: the person may replace it.
         if !ok {

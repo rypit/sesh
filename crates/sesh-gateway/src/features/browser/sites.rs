@@ -74,7 +74,8 @@ pub fn typed(text: &str) -> Result<url::Url, Words> {
 }
 
 /// Whether a page at `url` belongs to `site`: an https (or, where a test
-/// stack allows it, http) address whose host is `site` or a subdomain.
+/// stack allows it, http) address whose host is `site` itself. Not a
+/// subdomain: one may be anyone's (threat model F4).
 pub fn on_site(url: &str, site: &Host, allow_http: bool) -> bool {
     let Ok(u) = url::Url::parse(url) else {
         return false;
@@ -85,7 +86,7 @@ pub fn on_site(url: &str, site: &Host, allow_http: bool) -> bool {
     };
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let site = site.as_str();
-    scheme_ok && (host == site || host.ends_with(&format!(".{site}")))
+    scheme_ok && host == site
 }
 
 #[cfg(test)]
@@ -97,12 +98,11 @@ mod tests {
     }
 
     #[test]
-    fn the_site_and_its_subdomains_match() {
+    fn only_the_site_itself_matches() {
         // L-SEC-011
         for u in [
             "https://example.org/login",
-            "https://www.example.org/",
-            "https://login.eu.example.org/a?b=c",
+            "https://example.org/a?b=c",
             "https://EXAMPLE.org./x",
         ] {
             assert!(on_site(u, &site("example.org"), false), "{u}");
@@ -113,6 +113,9 @@ mod tests {
     fn lookalikes_and_other_schemes_do_not() {
         // L-SEC-011
         for u in [
+            // A subdomain may be anyone's (F4).
+            "https://www.example.org/",
+            "https://login.eu.example.org/a?b=c",
             "https://example.org.evil.test/",
             "https://evilexample.org/",
             "https://examp1e.org/",
