@@ -30,8 +30,8 @@ fn nominatim(a: &Asked) -> (u16, Vec<u8>) {
     (200, Value::Array(all).to_string().into_bytes())
 }
 
-async fn served(home: Option<(f64, f64)>) -> (World, Arc<FakeService>) {
-    set(home.map(|(lat, lon)| json!({"latitude": lat, "longitude": lon}))).await
+async fn served() -> (World, Arc<FakeService>) {
+    set(None).await
 }
 
 /// The same, with the operator's whole section for places.
@@ -48,10 +48,19 @@ async fn set(section: Option<Value>) -> (World, Arc<FakeService>) {
     (w, svc)
 }
 
-/// The boxes around the tests' home (60, 10): 1 km, 1 mile and 2 km.
+/// The boxes around the tests' point (60, 10): 1 km, 1 mile and 2 km.
 const BOX_1_KM: &str = "9.9820,60.0090,10.0180,59.9910";
 const BOX_1_MILE: &str = "9.9710,60.0145,10.0290,59.9855";
 const BOX_2_KM: &str = "9.9640,60.0180,10.0360,59.9820";
+
+/// `nearby`'s arguments around the tests' point (60, 10), with `more`.
+fn around(more: Value) -> Value {
+    let mut args = json!({"latitude": 60.0, "longitude": 10.0});
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    args
+}
 
 async fn act(w: &World, action: &str, args: Value) -> Result<Value, Refused> {
     w.kernel
@@ -77,7 +86,7 @@ fn the_declaration_is_what_it_should_be() {
 #[tokio::test]
 async fn a_name_finds_at_most_five_places_with_their_coordinates() {
     // L-OTH-019 (places parse string coordinates)
-    let (w, svc) = served(None).await;
+    let (w, svc) = served().await;
     let r = act(&w, "geocode", json!({"query": "Harbour Café"}))
         .await
         .unwrap();
@@ -113,13 +122,17 @@ async fn a_name_finds_at_most_five_places_with_their_coordinates() {
 }
 
 #[tokio::test]
-async fn nearby_searches_a_bounded_box_around_home_for_one_plain_kind() {
+async fn nearby_searches_a_bounded_box_around_the_point_given_for_one_plain_kind() {
     // L-OTH-019 (nearby builds a bounded box; a kind with other than plain
     // characters is rejected)
-    let (w, svc) = served(Some((60.0, 10.0))).await;
-    let r = act(&w, "nearby", json!({"kind": "cafe", "radius": 1.11}))
-        .await
-        .unwrap();
+    let (w, svc) = served().await;
+    let r = act(
+        &w,
+        "nearby",
+        around(json!({"kind": "cafe", "radius": 1.11})),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.as_array().unwrap().len(), 10);
     let asked = svc.last();
     assert_eq!(asked.param("amenity"), Some("cafe"));
@@ -127,7 +140,9 @@ async fn nearby_searches_a_bounded_box_around_home_for_one_plain_kind() {
     assert!(asked.param("viewbox").unwrap().starts_with("9.98"));
     let n = svc.seen().len();
     for bad in ["cafe&x=1", "Cafe", "fast food", "café"] {
-        let e = act(&w, "nearby", json!({"kind": bad})).await.unwrap_err();
+        let e = act(&w, "nearby", around(json!({"kind": bad})))
+            .await
+            .unwrap_err();
         assert_eq!(
             (e.status, e.message.as_str()),
             (
@@ -137,20 +152,62 @@ async fn nearby_searches_a_bounded_box_around_home_for_one_plain_kind() {
             "{bad}"
         );
     }
-    for bad in [json!({"kind": "cafe", "radius": 25}), json!({"kind": ""})] {
+    for bad in [
+        around(json!({"kind": "cafe", "radius": 25})),
+        around(json!({"kind": ""})),
+    ] {
         assert_eq!(act(&w, "nearby", bad).await.unwrap_err().status, 400);
     }
     assert_eq!(svc.seen().len(), n);
-    // No home: it says so, and sends nothing.
-    let (w, svc) = served(None).await;
-    let e = act(&w, "nearby", json!({"kind": "cafe"}))
-        .await
-        .unwrap_err();
+}
+
+#[tokio::test]
+async fn nearby_is_around_the_point_the_agent_gives_and_there_is_no_home() {
+    // specs/053 FR-001 to FR-004: the centre is the agent's argument, both
+    // coordinates, within their bounds; no setting stands in for it.
+    let (w, svc) = served().await;
+    // Another point, another box: the search follows the argument.
+    act(
+        &w,
+        "nearby",
+        json!({"kind": "cafe", "radius": 1, "latitude": 0.0, "longitude": 0.0}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        e.message,
-        "The household's home is not set (the operator sets it), so there is nothing to be near."
+        svc.last().param("viewbox"),
+        Some("-0.0090,0.0090,0.0090,-0.0090")
     );
-    assert!(svc.seen().is_empty());
+    // Without both coordinates, or out of their bounds, nothing is sent.
+    let n = svc.seen().len();
+    for bad in [
+        json!({"kind": "cafe"}),
+        json!({"kind": "cafe", "latitude": 60.0}),
+        json!({"kind": "cafe", "longitude": 10.0}),
+        json!({"kind": "cafe", "latitude": 91.0, "longitude": 10.0}),
+        json!({"kind": "cafe", "latitude": 60.0, "longitude": -181.0}),
+        json!({"kind": "cafe", "latitude": "60", "longitude": "10"}),
+    ] {
+        let e = act(&w, "nearby", bad.clone()).await.unwrap_err();
+        assert_eq!(e.status, 400, "{bad}");
+    }
+    assert_eq!(svc.seen().len(), n);
+    // The operator has no home to set: a place's coordinates are not a
+    // setting of the feature, and an install that still sets one is
+    // refused at start.
+    use crate::core::declare::check_settings;
+    let keys: Vec<&str> = PLACES.settings.iter().map(|s| s.key).collect();
+    assert_eq!(keys, ["units"]);
+    for key in ["latitude", "longitude"] {
+        let set = [("places".to_string(), json!({key: 60.0}))].into();
+        assert_eq!(
+            check_settings(REG, &set).unwrap_err(),
+            format!("places has no setting {key}")
+        );
+    }
+    // The point the agent gave never reaches the audit log.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    assert!(!rows.contains("viewbox"), "{rows}");
 }
 
 #[test]
@@ -175,13 +232,13 @@ fn places_and_boxes_are_made_as_they_should_be() {
 #[tokio::test]
 async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
     // specs/051 FR-001 to FR-003, FR-005, FR-006
-    let (w, svc) = served(Some((60.0, 10.0))).await;
+    let (w, svc) = served().await;
     // Imperial: the radius is miles, and each place says its miles from
-    // home.
+    // the point given.
     let r = act(
         &w,
         "nearby",
-        json!({"kind": "cafe", "radius": 1, "units": "imperial"}),
+        around(json!({"kind": "cafe", "radius": 1, "units": "imperial"})),
     )
     .await
     .unwrap();
@@ -201,7 +258,7 @@ async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
         json!({"kind": "cafe", "radius": 1, "units": "metric"}),
         json!({"kind": "cafe", "radius": 1}),
     ] {
-        let r = act(&w, "nearby", args).await.unwrap();
+        let r = act(&w, "nearby", around(args)).await.unwrap();
         let asked = svc.last();
         assert_eq!(asked.param("viewbox"), Some(BOX_1_KM));
         let keys: Vec<&str> = asked.query.iter().map(|(k, _)| k.as_str()).collect();
@@ -214,12 +271,12 @@ async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
         assert_eq!(r[1]["distance_km"], json!(40.18));
         assert_eq!(r[2]["distance_km"], json!(6596.61));
     }
-    // No radius: 2 km around home, whatever the units.
+    // No radius: 2 km around the point, whatever the units.
     for (args, field) in [
         (json!({"kind": "cafe"}), "distance_km"),
         (json!({"kind": "cafe", "units": "imperial"}), "distance_mi"),
     ] {
-        let r = act(&w, "nearby", args).await.unwrap();
+        let r = act(&w, "nearby", around(args)).await.unwrap();
         assert_eq!(svc.last().param("viewbox"), Some(BOX_2_KM));
         for p in r.as_array().unwrap() {
             let p = p.as_object().unwrap();
@@ -236,7 +293,7 @@ async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
         json!({"kind": "cafe", "radius_km": 1}),
         json!({"kind": "cafe", "radius": 0.05, "units": "imperial"}),
     ] {
-        let e = act(&w, "nearby", bad.clone()).await.unwrap_err();
+        let e = act(&w, "nearby", around(bad.clone())).await.unwrap_err();
         assert_eq!(e.status, 400, "{bad}");
     }
     assert_eq!(svc.seen().len(), n);
@@ -254,9 +311,9 @@ async fn nearby_reads_its_radius_and_says_each_distance_in_the_units_asked() {
 async fn with_no_units_asked_they_are_the_operators_and_metric_with_none_set() {
     // specs/051 FR-004, FR-007, FR-010
     use crate::core::declare::check_settings;
-    let home = |units: Value| json!({"latitude": 60.0, "longitude": 10.0, "units": units});
-    let (w, svc) = set(Some(home(json!(1)))).await;
-    let r = act(&w, "nearby", json!({"kind": "cafe", "radius": 1}))
+    let units = |units: Value| json!({"units": units});
+    let (w, svc) = set(Some(units(json!(1)))).await;
+    let r = act(&w, "nearby", around(json!({"kind": "cafe", "radius": 1})))
         .await
         .unwrap();
     assert_eq!(svc.last().param("viewbox"), Some(BOX_1_MILE));
@@ -266,7 +323,7 @@ async fn with_no_units_asked_they_are_the_operators_and_metric_with_none_set() {
     let r = act(
         &w,
         "nearby",
-        json!({"kind": "cafe", "radius": 1, "units": "metric"}),
+        around(json!({"kind": "cafe", "radius": 1, "units": "metric"})),
     )
     .await
     .unwrap();
@@ -280,18 +337,18 @@ async fn with_no_units_asked_they_are_the_operators_and_metric_with_none_set() {
     }
     // Only 1 is imperial; 0 and what lies between are metric.
     for metric in [json!(0), json!(0.5)] {
-        let (w, svc) = set(Some(home(metric))).await;
-        let r = act(&w, "nearby", json!({"kind": "cafe", "radius": 1}))
+        let (w, svc) = set(Some(units(metric))).await;
+        let r = act(&w, "nearby", around(json!({"kind": "cafe", "radius": 1})))
             .await
             .unwrap();
         assert_eq!(svc.last().param("viewbox"), Some(BOX_1_KM));
         assert_eq!(r[0]["distance_km"], json!(40.53));
     }
     // Out of its bounds, or a word: refused at start.
-    let ok = [("places".to_string(), home(json!(1)))].into();
+    let ok = [("places".to_string(), units(json!(1)))].into();
     assert!(check_settings(REG, &ok).is_ok());
     for bad in [json!(2), json!(-1), json!("imperial"), json!(true)] {
-        let set = [("places".to_string(), home(bad.clone()))].into();
+        let set = [("places".to_string(), units(bad.clone()))].into();
         assert!(check_settings(REG, &set).is_err(), "{bad}");
     }
 }
@@ -299,32 +356,32 @@ async fn with_no_units_asked_they_are_the_operators_and_metric_with_none_set() {
 #[test]
 fn a_distance_is_the_great_circles_in_the_units_named_by_its_field() {
     // specs/051 FR-005
-    let home = (60.0, 10.0);
-    assert_eq!(distance_km(home, home), 0.0);
-    let d = distance_km(home, (59.9, 10.7));
+    let point = (60.0, 10.0);
+    assert_eq!(distance_km(point, point), 0.0);
+    let d = distance_km(point, (59.9, 10.7));
     assert!((d - 40.532).abs() < 0.001, "{d}");
-    assert_eq!(d, distance_km((59.9, 10.7), home));
+    assert_eq!(d, distance_km((59.9, 10.7), point));
     // A degree of latitude is about 111.2 km anywhere.
     let d = distance_km((0.0, 0.0), (1.0, 0.0));
     assert!((d - 111.195).abs() < 0.001, "{d}");
     let body = json!([
         {"display_name": "Cafe", "lat": "60.005", "lon": "10.0"},
-        {"display_name": "Home", "lat": 60.0, "lon": 10.0},
+        {"display_name": "There", "lat": 60.0, "lon": 10.0},
         {"display_name": "Nowhere"},
     ]);
     assert_eq!(
-        places(&body, 5, Some((home, Units::Metric))),
+        places(&body, 5, Some((point, Units::Metric))),
         json!([
             {"name": "Cafe", "latitude": 60.005, "longitude": 10.0, "distance_km": 0.56},
-            {"name": "Home", "latitude": 60.0, "longitude": 10.0, "distance_km": 0.0},
+            {"name": "There", "latitude": 60.0, "longitude": 10.0, "distance_km": 0.0},
             {"name": "Nowhere", "latitude": null, "longitude": null, "distance_km": null},
         ])
     );
     assert_eq!(
-        places(&body, 5, Some((home, Units::Imperial))),
+        places(&body, 5, Some((point, Units::Imperial))),
         json!([
             {"name": "Cafe", "latitude": 60.005, "longitude": 10.0, "distance_mi": 0.35},
-            {"name": "Home", "latitude": 60.0, "longitude": 10.0, "distance_mi": 0.0},
+            {"name": "There", "latitude": 60.0, "longitude": 10.0, "distance_mi": 0.0},
             {"name": "Nowhere", "latitude": null, "longitude": null, "distance_mi": null},
         ])
     );

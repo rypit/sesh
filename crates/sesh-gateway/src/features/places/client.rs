@@ -1,8 +1,8 @@
 //! places' seam (constitution VIII; ADR 0043 d9): the one module that
 //! reaches Nominatim, through the core's `cx.outside` only. It asks for a
-//! name's matches, or for places of one kind inside a box around home,
-//! and maps each to a name and coordinates, and a place near home to its
-//! distance from it, in kilometres or miles (specs/051). The reply is
+//! name's matches, or for places of one kind inside a box around a point,
+//! and maps each to a name and coordinates, and a place near the point to
+//! its distance from it, in kilometres or miles (specs/051). The reply is
 //! read whole under its limit by the core, never cut.
 
 use super::Units;
@@ -20,7 +20,7 @@ pub const NOMINATIM: Outside = Outside {
     secs: 15,
 };
 
-/// The most matches for a name, and places near home.
+/// The most matches for a name, and places near a point.
 const GEOCODE_MAX: usize = 5;
 const NEARBY_MAX: usize = 10;
 
@@ -53,17 +53,17 @@ pub async fn geocode(cx: &Cx<'_>, query: &str) -> Result<Value, Refusal> {
     ask(cx, &geocode_request(query), GEOCODE_MAX, None).await
 }
 
-/// Up to ten places of `kind` within `radius_km` of `home`, each with its
-/// distance from home in `units`.
+/// Up to ten places of `kind` within `radius_km` of `at`, each with its
+/// distance from there in `units`.
 pub async fn nearby(
     cx: &Cx<'_>,
     kind: &str,
-    home: (f64, f64),
+    at: (f64, f64),
     radius_km: f64,
     units: Units,
 ) -> Result<Value, Refusal> {
-    let query = nearby_request(kind, home, radius_km);
-    ask(cx, &query, NEARBY_MAX, Some((home, units))).await
+    let query = nearby_request(kind, at, radius_km);
+    ask(cx, &query, NEARBY_MAX, Some((at, units))).await
 }
 
 pub fn geocode_request(query: &str) -> Vec<(&'static str, String)> {
@@ -79,10 +79,10 @@ pub fn valid_kind(kind: &str) -> bool {
     !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')
 }
 
-/// A bounded search for `kind` in the box `radius_km` around `home`
+/// A bounded search for `kind` in the box `radius_km` around `at`
 /// (latitude, longitude).
-pub fn nearby_request(kind: &str, home: (f64, f64), radius_km: f64) -> Vec<(&'static str, String)> {
-    let (lat, lon) = home;
+pub fn nearby_request(kind: &str, at: (f64, f64), radius_km: f64) -> Vec<(&'static str, String)> {
+    let (lat, lon) = at;
     let dlat = radius_km / 111.0;
     let dlon = radius_km / (111.0 * lat.to_radians().cos().max(0.01));
     let viewbox = format!(
@@ -136,10 +136,10 @@ pub fn places(body: &Value, max: usize, from: Option<From>) -> Value {
                     "latitude": lat,
                     "longitude": lon,
                 });
-                if let Some((home, units)) = from {
+                if let Some((centre, units)) = from {
                     let far = lat
                         .zip(lon)
-                        .map(|at| (distance_km(home, at) / units.km() * 100.0).round() / 100.0);
+                        .map(|at| (distance_km(centre, at) / units.km() * 100.0).round() / 100.0);
                     place[units.distance()] = json!(far);
                 }
                 place

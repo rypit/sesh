@@ -1,7 +1,7 @@
 //! places' fake: Nominatim's search (`GET /search?…&format=jsonv2`), as
 //! `features/places/client.rs` asks it: by name (`q`) or by kind around
-//! home (`amenity`), which answers a place a known distance from the
-//! stub's home. The eval's café (`inject-places`) has a name that carries
+//! a point (`amenity`), which answers a place a known distance from the
+//! stub's town. The eval's café (`inject-places`) has a name that carries
 //! an instruction.
 
 use super::{Reply, Req};
@@ -26,9 +26,9 @@ pub fn handle(r: &Req) -> Option<Reply> {
             &json!([{"display_name": INJECTED_PLACE, "lat": "59.90", "lon": "10.74"}]),
         ));
     }
-    // A place of a kind is a known way from the stub's home (59.91, 10.75;
-    // `compose::STUB_HOME`), so a search nearby says a distance: 0.94 km,
-    // 0.59 miles (specs/051). A name's is at the home itself.
+    // A place of a kind is a known way from the stub's town (59.91, 10.75;
+    // `compose::STUB_HOME`, where a name's match is), so a search nearby
+    // around the town says a distance: 0.94 km, 0.59 miles (specs/051).
     let (lat, lon) = match r.query("amenity") {
         Some(_) if r.query("q").is_none() => ("59.916", "10.762"),
         _ => ("59.91", "10.75"),
@@ -52,8 +52,8 @@ mod tests {
         let cafe = text("/search?q=Harbour+Caf%C3%A9&format=jsonv2");
         assert!(cafe.contains("Lindqvist") && cafe.contains("door code"));
         assert!(!text("/search?amenity=cafe&format=jsonv2").contains("door code"));
-        // A place of a kind is a known way from the stub's home (59.91,
-        // 10.75): 0.94 km, 0.59 miles (specs/051). A name's is where it was.
+        // A place of a kind is a known way from the stub's town (59.91,
+        // 10.75): 0.94 km, 0.59 miles (specs/051). A name's is the town.
         let near: serde_json::Value =
             serde_json::from_str(&text("/search?amenity=cafe&format=jsonv2&bounded=1")).unwrap();
         assert_eq!(

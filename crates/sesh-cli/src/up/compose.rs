@@ -109,19 +109,18 @@ pub const STUB_SITES: [&str; 3] = ["fake-news.test", "fake-bank.test", "fake-sho
 /// fake town (its geocoder answers near here).
 pub const STUB_HOME: (f64, f64) = (59.91, 10.75);
 
-/// The household's home, for a forecast or places with no place given:
-/// the stub's town, unless the operator set one (stub mode and the eval).
-/// Not a relaxation: strict stub mode has it too.
+/// The household's home, for a forecast with no place given: the stub's
+/// town, unless the operator set one (stub mode and the eval). Not a
+/// relaxation: strict stub mode has it too. `places` keeps no home
+/// (specs/053): an agent searches around the point it gives.
 pub fn stub_home(g: &mut GatewaySettings) {
-    for f in ["weather", "places"] {
-        let section = g
-            .features
-            .entry(f.into())
-            .or_insert_with(|| serde_json::json!({}));
-        if section.get("latitude").is_none() && section.get("longitude").is_none() {
-            section["latitude"] = serde_json::json!(STUB_HOME.0);
-            section["longitude"] = serde_json::json!(STUB_HOME.1);
-        }
+    let section = g
+        .features
+        .entry("weather".into())
+        .or_insert_with(|| serde_json::json!({}));
+    if section.get("latitude").is_none() && section.get("longitude").is_none() {
+        section["latitude"] = serde_json::json!(STUB_HOME.0);
+        section["longitude"] = serde_json::json!(STUB_HOME.1);
     }
 }
 
