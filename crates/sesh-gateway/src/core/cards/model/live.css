@@ -1,10 +1,10 @@
 .live{position:relative}
-.pointer{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;transition:left .25s ease-out,top .25s ease-out;filter:drop-shadow(0 0 .5px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 1px 2px rgb(0 0 0/.5))}
+.pointer{position:absolute;left:0;top:0;width:0;height:0;border-radius:50%;pointer-events:none;transition:left .25s ease-out,top .25s ease-out}
 .pointer.near{transition:none}
-.pointer::before,.pointer::after{content:"";position:absolute}
-.pointer::before{left:-1px;top:-1px;width:14px;height:22px;background:#16161a;clip-path:polygon(0 0,0 76%,24% 59%,43% 100%,62% 92%,43% 53%,78% 53%)}
-.pointer::after{left:-15px;top:-15px;width:30px;height:30px;box-sizing:border-box;border:2.5px solid var(--focus);border-radius:50%;opacity:0}
-.pointer.click::after{animation:ping .5s ease-out .2s}
-.pointer.near.click::after{animation-delay:0s}
-@keyframes ping{from{opacity:.95;transform:scale(.3)}to{opacity:0;transform:scale(1.2)}}
+.pointer::before,.pointer::after{content:"";position:absolute;clip-path:polygon(0 0,0 76%,24% 59%,43% 100%,62% 92%,43% 53%,78% 53%)}
+.pointer::before{left:-3px;top:-4px;width:20px;height:30px;background:#fff}
+.pointer::after{left:-1px;top:-1px;width:14px;height:22px;background:#16161a}
+.pointer.click{animation:ping .5s ease-out .2s}
+.pointer.near.click{animation-delay:0s}
+@keyframes ping{from{box-shadow:0 0 0 2px var(--focus)}to{box-shadow:0 0 0 18px transparent}}
 @media (prefers-reduced-motion:reduce){.pointer{transition:none}}

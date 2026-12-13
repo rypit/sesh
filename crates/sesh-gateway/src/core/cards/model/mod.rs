@@ -616,13 +616,16 @@ mod tests {
             ".live{position:relative}",
             ".pointer{position:absolute;",
             "pointer-events:none",
-            ".pointer.click::after{animation:ping",
+            ".pointer.click{animation:ping",
             "@media (prefers-reduced-motion:reduce){.pointer{transition:none}}",
         ] {
             assert!(LIVE_STYLE.contains(rule), "{rule}");
         }
         // Shapes and the theme's own colour: no address, no image.
         assert!(!LIVE_STYLE.contains("url(") && !LIVE_STYLE.contains("@import"));
+        // Flat shapes only: a blur is drawn differently from one machine
+        // to the next, and the stills must be the same on each.
+        assert!(!LIVE_STYLE.contains("filter") && !LIVE_STYLE.contains("blur"));
         assert!(LIVE_STYLE.len() < 1024, "{} bytes", LIVE_STYLE.len());
     }
 
