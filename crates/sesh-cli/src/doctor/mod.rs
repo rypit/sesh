@@ -73,7 +73,7 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 12] = [
+const SERVICES: [&str; 14] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
@@ -87,6 +87,9 @@ const SERVICES: [&str; 12] = [
     "miniflux",
     "gateway",
     "open-webui",
+    // The ports of the two with no way out (specs/054).
+    "webui-port",
+    "infisical-port",
 ];
 
 #[cfg(test)]
@@ -460,14 +463,16 @@ mod tests {
             ("redis-openwebui", None),
             ("litellm", Some(("127.0.0.1", 4000))),
             ("searxng", None),
-            ("infisical", Some(("127.0.0.1", 8222))),
+            ("infisical", None),
             ("ntfy", Some(("127.0.0.1", 8090))),
             ("paperless", None),
             ("miniflux", None),
             ("gateway", Some(("127.0.0.1", 7000))),
-            ("open-webui", Some(("127.0.0.1", 3000))),
+            ("open-webui", None),
             ("redis-infisical", None),
             ("redis-paperless", None),
+            ("webui-port", Some(("127.0.0.1", 3000))),
+            ("infisical-port", Some(("127.0.0.1", 8222))),
         ]);
         with_layout(&f);
         f
@@ -757,7 +762,7 @@ mod tests {
     fn open_port_fails_and_names_the_service() {
         let (c, s) = setup(false);
         let stack = healthy_stack();
-        stack.services.borrow_mut()[9].published[0].address = "0.0.0.0".into();
+        stack.services.borrow_mut()[12].published[0].address = "0.0.0.0".into();
         let checks = run(
             &c,
             &s,
@@ -768,7 +773,7 @@ mod tests {
         );
         let p = checks.iter().find(|c| c.id == "ports-loopback").unwrap();
         assert_eq!(p.status, Status::Fail);
-        assert!(p.detail.contains("open-webui port 3000 on 0.0.0.0"));
+        assert!(p.detail.contains("webui-port port 3000 on 0.0.0.0"));
     }
 
     #[test]
