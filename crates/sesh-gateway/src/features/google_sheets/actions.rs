@@ -124,6 +124,12 @@ const RAGGED: Words = Words::new(
 const NOT_FORMULAS: Words = Words::new(
     "With formulas, every cell is text starting with = or empty text. Nothing was done.",
 );
+const VALUE_FORMULA: Words = Words::new(
+    "A value starts with =, which Google may read as a formula: write formulas with formulas true, which shows the person each one. Nothing was done.",
+);
+const REACHES_OUT: Words = Words::new(
+    "That formula fetches from or sends to the web (IMPORTXML, IMPORTHTML, IMPORTDATA, IMPORTFEED, IMPORTRANGE or IMAGE), which could send the sheet's cells out when it opens. Nothing was done.",
+);
 const BAD_BEFORE: Words =
     Words::new("Say where: a row's number (7) for rows, a column's letter (C) for columns.");
 const UNREADABLE: Words = Words::new("Google Sheets sent an answer that could not be read.");
@@ -155,6 +161,47 @@ fn checked(rows: &[Vec<Cell>]) -> Result<(), Refusal> {
     let long = |c: &Cell| matches!(c, Cell::Text(t) if t.chars().count() > client::WRITE_CHARS);
     if rows.iter().flatten().any(long) {
         return Err(Refusal::Invalid(TOO_LONG));
+    }
+    Ok(())
+}
+
+/// The functions that fetch from the web when the sheet is open: a
+/// formula with one can carry the sheet's cells out in its address
+/// (threat model F18).
+const OUTSIDE_FUNCTIONS: &[&str] = &[
+    "IMPORTXML",
+    "IMPORTHTML",
+    "IMPORTDATA",
+    "IMPORTFEED",
+    "IMPORTRANGE",
+    "IMAGE",
+];
+
+/// Whether a formula calls one of [`OUTSIDE_FUNCTIONS`], however it is
+/// spaced or cased.
+pub(super) fn reaches_out(formula: &str) -> bool {
+    let squeezed: String = formula
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_uppercase)
+        .collect();
+    OUTSIDE_FUNCTIONS.iter().any(|f| {
+        squeezed.match_indices(&format!("{f}(")).any(|(i, _)| {
+            // A function name, not the end of a longer one (MYIMAGE).
+            !squeezed[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        })
+    })
+}
+
+/// Values carry no formula: a text cell starting with `=` is refused on
+/// the values paths, whatever Google would make of it (F18).
+fn plain_values(rows: &[Vec<Cell>]) -> Result<(), Refusal> {
+    let formula = |c: &Cell| matches!(c, Cell::Text(t) if t.trim_start().starts_with('='));
+    if rows.iter().flatten().any(formula) {
+        return Err(Refusal::Invalid(VALUE_FORMULA));
     }
     Ok(())
 }
@@ -259,11 +306,16 @@ fn writing(a: &Write) -> Result<(&'static str, Value), Refusal> {
         if !a.rows.iter().flatten().all(formula) {
             return Err(Refusal::Invalid(NOT_FORMULAS));
         }
+        let outside = |c: &Cell| matches!(c, Cell::Text(t) if reaches_out(t));
+        if a.rows.iter().flatten().any(outside) {
+            return Err(Refusal::Invalid(REACHES_OUT));
+        }
         return Ok((
             client::UPDATE_FORMULAS,
             json!({"spreadsheetId": a.id, "range": range, "formulas": grid(&a.rows)}),
         ));
     }
+    plain_values(&a.rows)?;
     Ok((
         client::UPDATE_VALUES,
         json!({"spreadsheetId": a.id, "range": range, "values": grid(&a.rows)}),
@@ -304,6 +356,7 @@ fn appending(a: &Append) -> Result<Value, Refusal> {
     id(&a.id)?;
     let range = range(&a.range)?;
     checked(&a.rows)?;
+    plain_values(&a.rows)?;
     Ok(json!({"spreadsheetId": a.id, "range": range, "values": grid(&a.rows)}))
 }
 

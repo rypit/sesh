@@ -23,6 +23,7 @@ services:
       SESH_INFERENCE_API_KEY: none
       LITELLM_TELEMETRY: "False"
       STORE_MODEL_IN_DB: "False"
+      DISABLE_ADMIN_UI: "True"
     volumes:
       - ${SESH_EVAL_DIR:?}/litellm.yaml:/app/config.yaml:ro
     ports:

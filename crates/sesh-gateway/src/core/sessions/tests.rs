@@ -882,4 +882,6 @@ fn the_windows_draw_the_pointer_from_numbers_and_show_the_address_as_a_value() {
         assert!(!CONTROL_HTML.contains(out), "{out}");
     }
     assert!(CONTROL_HTML.contains("stays signed in"));
+    // ...and the agent asks before it uses a site they were on (F10).
+    assert!(CONTROL_HTML.contains("asks you before"));
 }

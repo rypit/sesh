@@ -459,6 +459,11 @@ async fn arguments_are_checked_before_anything_is_sent() {
             json!({"from": "2026-04-30T09:00", "to": "2026-04-30T18:00", "people": ["mira"]}),
         ),
         ("free", json!({"from": "2026-04-30T09:00"})),
+        // F20: a Cyrillic "а" that looks like the Latin one.
+        (
+            "free",
+            json!({"from": "2026-04-30T09:00", "to": "2026-04-30T18:00", "people": ["mir\u{0430}@allotment.example"]}),
+        ),
     ] {
         let e = c.act("a1", action, args.clone()).await.unwrap_err();
         assert_eq!(e.status, 400, "{action} {args}");

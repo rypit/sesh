@@ -73,7 +73,7 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 14] = [
+const SERVICES: [&str; 13] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
@@ -87,9 +87,10 @@ const SERVICES: [&str; 14] = [
     "miniflux",
     "gateway",
     "open-webui",
-    // The ports of the two with no way out (specs/054).
+    // Open WebUI's port (specs/054). Infisical's runs only while a `sesh`
+    // command talks to it (specs/067), and `secret-store-port` checks
+    // that it's stopped.
     "webui-port",
-    "infisical-port",
 ];
 
 #[cfg(test)]
@@ -153,7 +154,11 @@ pub fn run_with(
     if below {
         return vec![minimum];
     }
-    let mut checks = vec![minimum, inference_setup_check(config)];
+    let mut checks = vec![
+        minimum,
+        inference_setup_check(config),
+        inference_key_check(config, http),
+    ];
     checks.extend(alias_checks(config, secrets, http));
     checks.extend(stack_checks(config, scripts, compose));
     checks.push(gateway_check(http));
@@ -172,6 +177,9 @@ pub fn run_with(
     // One sign-in for the whole run: Open WebUI limits them per account.
     let admin = crate::webui::AdminSession::default();
     checks.push(webui_check(config, secrets, http, &admin, &models));
+    if let Some(users) = users {
+        checks.push(admin_check(config, secrets, http, &admin, users));
+    }
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
@@ -428,7 +436,21 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     } else {
         Check::fail("executors-healthy", bad_exec.join("; "), "run `sesh up`")
     };
-    vec![ports, health, exec]
+    // Infisical's loopback port is open only while `sesh up` or a
+    // rotation talks to Infisical (specs/067, ADR 0065).
+    let port = crate::infisical::PORT_SERVICE;
+    let store_port = match states.iter().find(|s| s.service == port) {
+        Some(s) if s.state == "running" => Check::fail(
+            "secret-store-port",
+            format!("{port} is running: the secret store's loopback port is open"),
+            "run `sesh up`, which closes it",
+        ),
+        _ => Check::pass(
+            "secret-store-port",
+            "the secret store's loopback port is closed",
+        ),
+    };
+    vec![ports, health, exec, store_port]
 }
 
 #[cfg(test)]
@@ -448,7 +470,7 @@ mod tests {
         let config = if stub {
             Config::new(crate::init::STUB_URL, "stub-model")
         } else {
-            Config::new("http://srv/v1", "m").complete()
+            Config::new("http://host.docker.internal:8000/v1", "m").complete()
         };
         let mut s = Secrets::default();
         s.set("WEBUI_ROUTER_KEY", "sk-client");
@@ -472,7 +494,6 @@ mod tests {
             ("redis-infisical", None),
             ("redis-paperless", None),
             ("webui-port", Some(("127.0.0.1", 3000))),
-            ("infisical-port", Some(("127.0.0.1", 8222))),
         ]);
         with_layout(&f);
         f
@@ -661,6 +682,71 @@ mod tests {
         );
         assert_eq!(status(&checks, "minimum-versions"), Status::Fail);
         assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+    }
+
+    #[test]
+    fn the_inference_key_check_wants_a_key_off_this_mac_and_a_refusal_without_it() {
+        // specs/068 FR-003.
+        let lan = Config::new("http://192.168.1.20:11434/v1", "m");
+        let refuses = FakeHttp::new(|_, url, _| {
+            assert_eq!(url, "http://192.168.1.20:11434/v1/models");
+            (401, json!({}))
+        });
+        assert_eq!(inference_key_check(&lan, &refuses).status, Status::Fail);
+        let mut keyed = lan.clone();
+        keyed.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        assert_eq!(inference_key_check(&keyed, &refuses).status, Status::Pass);
+        let answers = FakeHttp::new(|_, _, _| (200, json!({"data": []})));
+        let c = inference_key_check(&keyed, &answers);
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("no key"), "{}", c.detail);
+        // On this Mac, asked through localhost.
+        let mut mac = Config::new("http://host.docker.internal:8000/v1", "m");
+        assert_eq!(inference_key_check(&mac, &answers).status, Status::Pass);
+        mac.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        let local = FakeHttp::new(|_, url, _| {
+            assert_eq!(url, "http://localhost:8000/v1/models");
+            (403, json!({}))
+        });
+        assert_eq!(inference_key_check(&mac, &local).status, Status::Pass);
+    }
+
+    #[test]
+    fn an_open_secret_store_port_fails() {
+        // specs/067 FR-003: closed after `sesh up`; open, it fails.
+        let (c, s) = setup(false);
+        let stack = healthy_stack();
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        assert_eq!(status(&checks, "secret-store-port"), Status::Pass);
+        assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+        stack
+            .services
+            .borrow_mut()
+            .push(crate::host::compose::ServiceState {
+                service: "infisical-port".into(),
+                state: "running".into(),
+                health: "healthy".into(),
+                published: vec![],
+                image: String::new(),
+            });
+        let checks = run(
+            &c,
+            &s,
+            &[],
+            &stack,
+            &good_router(true),
+            &FakeTailscale(None),
+        );
+        let e = checks.iter().find(|c| c.id == "secret-store-port").unwrap();
+        assert_eq!(e.status, Status::Fail);
+        assert!(e.detail.contains("infisical-port"), "{}", e.detail);
     }
 
     #[test]

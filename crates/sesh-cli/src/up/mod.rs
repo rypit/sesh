@@ -325,6 +325,10 @@ impl<'a> Up<'a> {
     /// agents checked.
     fn preflight(dir: &'a Path, compose: &'a dyn Compose, http: &'a dyn Http) -> Result<Self> {
         let config = Config::load(dir)?;
+        // specs/068: a server on another machine needs its key.
+        if let Some(why) = crate::init::inference_key_problem(&config, &|v| std::env::var(v).ok()) {
+            bail!("{why}");
+        }
         let mut secrets = Secrets::load(dir)?;
         let (Some(_), Some(_)) = (
             secrets.get("LITELLM_MASTER_KEY"),
@@ -627,34 +631,44 @@ impl<'a> Up<'a> {
         // The secret store: bootstrap once, then the gateway restarts with its
         // own credentials (specs/004 research.md R5).
         let mut gateway_restarted = false;
-        // Each value is saved as it arrives, so a failed step resumes
-        // (specs/014 FR-001).
-        let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
-        if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))? {
-            if !hold_gateway {
-                compose.restart("gateway")?;
-                gateway_restarted = true;
+        // Infisical's loopback port is open only for this (specs/067).
+        crate::infisical::with_port(compose, || {
+            // Each value is saved as it arrives, so a failed step resumes
+            // (specs/014 FR-001).
+            let hint = secrets::backup_hint(dir, secrets::INFISICAL_ADMIN_TOKEN);
+            if crate::infisical::ensure(self.http, &mut self.secrets, &hint, &mut |s| s.save(dir))?
+            {
+                if !hold_gateway {
+                    compose.restart("gateway")?;
+                    gateway_restarted = true;
+                }
+                self.report
+                    .push("set up the secret store; only the gateway can read it".into());
             }
-            self.report
-                .push("set up the secret store; only the gateway can read it".into());
-        }
+            Ok(())
+        })?;
+        // Outside the port's window: this `up` (with --remove-orphans)
+        // names every service but the port.
         if hold_gateway {
             self.gateway_router_key()?;
             compose.up(&with_gateway)?;
         }
-        // sesh's own admin login (specs/014), so admin access survives a
-        // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
-        match crate::infisical::ensure_admin_login(self.http, &mut self.secrets, &mut |s| s.save(dir)) {
-            Ok(true) => self
-                .report
-                .push("gave sesh its own admin login for the secret store".into()),
-            Ok(false) => {}
-            // Not fatal: only INFISICAL_AUTH_SECRET's rotation needs it,
-            // and that refuses without it.
-            Err(e) => self.report.push(format!(
-                "warning: couldn't give sesh its own admin login for the secret store ({e:#}); INFISICAL_AUTH_SECRET can't be rotated until it has one"
-            )),
-        }
+        crate::infisical::with_port(compose, || {
+            // sesh's own admin login (specs/014), so admin access survives a
+            // new INFISICAL_AUTH_SECRET; made once, while the setup's token works.
+            match crate::infisical::ensure_admin_login(self.http, &mut self.secrets, &mut |s| s.save(dir)) {
+                Ok(true) => self
+                    .report
+                    .push("gave sesh its own admin login for the secret store".into()),
+                Ok(false) => {}
+                // Not fatal: only INFISICAL_AUTH_SECRET's rotation needs it,
+                // and that refuses without it.
+                Err(e) => self.report.push(format!(
+                    "warning: couldn't give sesh its own admin login for the secret store ({e:#}); INFISICAL_AUTH_SECRET can't be rotated until it has one"
+                )),
+            }
+            Ok(())
+        })?;
         if files.ntfy_changed && cdir.join("gateway.applied").exists() {
             compose.restart("ntfy")?;
             self.report
@@ -1229,7 +1243,7 @@ mod tests {
         // specs/029 US2: a configuration naming only a chat model.
         let dir = ready("incomplete");
         let mut c = Config::load(&dir).unwrap();
-        c.inference.base_url = "http://srv:8080/v1".into();
+        c.inference.base_url = "http://host.docker.internal:8080/v1".into();
         c.save(&dir).unwrap();
         let before = std::fs::read_to_string(dir.join(crate::config::FILE_NAME)).unwrap();
         let compose = fake();
@@ -1882,12 +1896,29 @@ mod tests {
                 f.contains("      - \"127.0.0.1:"),
                 "{fwd} publishes on loopback"
             );
-            assert!(
-                block(y, svc).contains(&format!(
-                    "      {fwd}:\n        condition: service_started\n"
-                )),
-                "starting {svc} starts {fwd}"
-            );
+            let starts = format!("      {fwd}:\n        condition: service_started\n");
+            if crate::layout::ON_DEMAND.contains(fwd) {
+                // specs/067: only a `sesh` command that talks to it
+                // starts it, by name; its profile keeps it out of every
+                // other `up`.
+                assert!(
+                    !block(y, svc).contains(&starts),
+                    "starting {svc} starts {fwd}"
+                );
+                assert!(
+                    f.contains(&format!(
+                        "    profiles: [{}]\n",
+                        crate::layout::ON_DEMAND_PROFILE
+                    )),
+                    "{fwd}'s profile"
+                );
+            } else {
+                assert!(
+                    block(y, svc).contains(&starts),
+                    "starting {svc} starts {fwd}"
+                );
+                assert!(!f.contains("profiles:"), "{fwd}");
+            }
             assert!(
                 !f.contains("environment:") && !f.contains("volumes:"),
                 "{fwd}"
@@ -2491,10 +2522,17 @@ mod tests {
                 "up litellm",
                 "start open-webui",
                 "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                // Infisical's loopback port, open only while sesh sets the
+                // store up (specs/067).
+                "up infisical-port",
+                "stop infisical-port",
                 // The gateway is held back until its login to the secret
                 // store and its router key (specs/026) exist: it starts
                 // once, and is never restarted on a first start.
                 "up gateway",
+                // And again for sesh's own admin login.
+                "up infisical-port",
+                "stop infisical-port",
                 // Waited for last, then told who sees which agent.
                 "up open-webui"
             ]
@@ -2814,6 +2852,23 @@ mod tests {
     }
 
     #[test]
+    fn a_server_on_another_machine_without_a_key_doesnt_start() {
+        // specs/068 FR-001: refused before any Compose call.
+        let dir = ready("lan");
+        let mut c = Config::load(&dir).unwrap().complete();
+        c.inference.base_url = "http://192.168.1.20:11434/v1".into();
+        c.save(&dir).unwrap();
+        let compose = fake();
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(e.contains("api_key_env"), "{e}");
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+    }
+
+    #[test]
     fn later_up_restarts_only_what_changed() {
         let dir = ready("later");
         run(&dir, &fake(), &router()).unwrap();
@@ -2837,7 +2892,7 @@ mod tests {
         init::run(
             &dir,
             &InitOptions {
-                inference_url: Some("http://srv/v1".into()),
+                inference_url: Some("http://host.docker.internal/v1".into()),
                 model: Some("m".into()),
                 ..init::tests::real()
             },

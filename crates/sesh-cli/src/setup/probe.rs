@@ -156,6 +156,25 @@ pub fn for_host(url: &str) -> String {
     with_host(url, |h| (h == HOST_FROM_STACK).then_some("localhost"))
 }
 
+/// Whether `url` names this machine: a loopback address, `localhost`, or
+/// the stack's name for the host (specs/068). Anything else is reached
+/// over a network, where others can reach it too.
+pub fn on_this_machine(url: &str) -> bool {
+    let local = std::cell::Cell::new(false);
+    with_host(url, |h| {
+        let bare = h.trim_start_matches('[').trim_end_matches(']');
+        local.set(
+            h.eq_ignore_ascii_case("localhost")
+                || h.eq_ignore_ascii_case(HOST_FROM_STACK)
+                || bare
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback()),
+        );
+        None
+    });
+    local.get()
+}
+
 /// The address as the stack's router, in a container, reaches it.
 pub fn for_stack(url: &str) -> String {
     with_host(url, |h| {
@@ -168,6 +187,31 @@ mod tests {
     use super::*;
     use crate::host::fake::FakeHttp;
     use crate::host::http::Reply;
+
+    #[test]
+    fn only_loopback_and_the_stacks_name_for_the_host_are_this_machine() {
+        // specs/068.
+        for url in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://127.0.0.2/v1",
+            "http://[::1]:8000/v1",
+            "http://host.docker.internal:8000/v1",
+            "https://LOCALHOST/v1",
+        ] {
+            assert!(on_this_machine(url), "{url}");
+        }
+        for url in [
+            "http://192.168.1.20:11434/v1",
+            "http://10.0.0.5/v1",
+            "https://box.tail1.ts.net/v1",
+            "http://127.evil.example/v1",
+            "http://localhost.example/v1",
+            "http://0.0.0.0:8000/v1",
+        ] {
+            assert!(!on_this_machine(url), "{url}");
+        }
+    }
 
     struct Down;
     impl Http for Down {

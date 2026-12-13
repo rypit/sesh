@@ -1902,3 +1902,84 @@ mod reading {
         assert_eq!(w.channel.all().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn an_approved_call_meets_its_check_again_before_it_runs() {
+    // Threat model F29: what the check found when the person was asked
+    // may have changed by their yes; the stored call is checked again.
+    use crate::core::testing::probe::SENDS_STOPPED;
+    let w = w().await;
+    let id = ask_of(&send(&w, "a1", "https://www.shop.example/").await.unwrap());
+    let secret = w.channel.secret(&id);
+    w.db.admin(&format!(
+        "INSERT INTO probe_items (owner, text) VALUES ('ana', '{SENDS_STOPPED}')"
+    ))
+    .await;
+    assert_eq!(
+        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        Answered::Ran("refused")
+    );
+    assert_eq!(
+        items(&w).await,
+        vec![("ana".to_string(), SENDS_STOPPED.to_string())],
+        "nothing was sent"
+    );
+}
+
+#[tokio::test]
+async fn identical_calls_at_the_same_moment_make_one_ask() {
+    // Threat model F29: one pending ask a call; the other call holds on it.
+    let w = w().await;
+    let (a, b) = tokio::join!(
+        send(&w, "a1", "https://www.shop.example/"),
+        send(&w, "a1", "https://www.shop.example/"),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(
+        a.result["ask"], b.result["ask"],
+        "{} {}",
+        a.result, b.result
+    );
+    assert_eq!(w.channel.all().len(), 1, "the person was asked once");
+    let pending =
+        w.db.admin_rows("SELECT count(*) AS n FROM asks WHERE state = 'pending'")
+            .await;
+    assert_eq!(pending[0].get::<_, i64>("n"), 1);
+}
+
+#[tokio::test]
+async fn an_always_allow_that_loses_to_a_no_saves_no_rule() {
+    // Threat model F21: the rule is saved with the decision, so a rule
+    // stands only when its answer won.
+    let w = w().await;
+    let standing = Standing {
+        scope: json!({}),
+        this_agent_only: false,
+        expires_at: None,
+    };
+    let mut won = 0;
+    for i in 0..8 {
+        let host = format!("www.shop{i}.example");
+        let id = ask_of(&send(&w, "a1", &format!("https://{host}/")).await.unwrap());
+        let secret = w.channel.secret(&id);
+        let always = Standing {
+            scope: json!({"site": [format!("*.shop{i}.example")]}),
+            ..standing.clone()
+        };
+        let (no, yes) = tokio::join!(
+            w.kernel.answer(&id, &secret, Answer::No),
+            w.kernel.answer(&id, &secret, Answer::AlwaysAllow(always)),
+        );
+        assert!(no.is_ok() != yes.is_ok(), "one answer wins");
+        match yes {
+            Ok(_) => won += 1,
+            Err(e) => assert_eq!(e.status, 409),
+        }
+        let rules = w.kernel.rules(&w.person("ana"), true).await.unwrap();
+        assert_eq!(
+            rules.len(),
+            won,
+            "a rule only for each Always allow that won"
+        );
+    }
+}

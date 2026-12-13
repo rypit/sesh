@@ -35,6 +35,12 @@ use serde_json::{Value, json};
 
 const LABEL: Words = Words::new("Login needed");
 
+/// On a card for a site with no login saved: the agent chose the site.
+pub(in crate::core) const NEW_SITE: &str = "You haven't saved a login for this site before, and your agent chose it. Check the address is one you use: a look-alike would get your password. If you aren't sure, choose Not now.";
+
+/// On a card whose address is written in another alphabet (`xn--`).
+pub(in crate::core) const OTHER_ALPHABET: &str = "This address uses letters from another alphabet, shown as xn--. Sites that copy a known name do this.";
+
 /// The site-login credential a feature declares for its people: where a
 /// login typed on its card is kept. None: it can't ask for one.
 pub(in crate::core) fn credential_of(f: &Feature) -> Option<&'static Credential> {
@@ -85,11 +91,21 @@ pub(in crate::core) fn draw(host: Host, stands: Stands) -> Card {
     } else {
         "Your agent needs a login for {}"
     };
-    card.with(Block::Heading(Line::from(Words::fill(
+    let punycode = host.as_str().split('.').any(|l| l.starts_with("xn--"));
+    let mut card = card.with(Block::Heading(Line::from(Words::fill(
         heading,
         vec![Slot::Host(host)],
-    ))))
-    .with(Block::Note(Line::from(
+    ))));
+    // F3 (specs/061): the agent chose this site and no login was ever saved
+    // for it, so the card says so; a look-alike address is how a login is
+    // phished.
+    if stands == Stands::Missing {
+        card = card.with(Block::Warn(Words::new(NEW_SITE)));
+    }
+    if punycode {
+        card = card.with(Block::Warn(Words::new(OTHER_ALPHABET)));
+    }
+    card.with(Block::Note(Line::from(
         "It goes to sesh's secret store. Your agent can use it on this site only, and never sees it.",
     )))
     .with(Block::Form(vec![
@@ -374,5 +390,29 @@ impl Kernel {
                 .await;
         }
         Ok("Saved.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::render;
+    use super::*;
+
+    #[test]
+    fn a_site_with_no_login_saved_carries_a_warning() {
+        let host = |h| Host::new(h).expect("a host");
+        let new = render::card(&draw(host("shop.example"), Stands::Missing));
+        assert!(
+            new.contains("You haven&#39;t saved a login")
+                || new.contains("You haven't saved a login"),
+            "{new}"
+        );
+        assert!(new.contains("class=warn"));
+        let saved = render::card(&draw(host("shop.example"), Stands::Stored));
+        assert!(!saved.contains("class=warn"), "{saved}");
+        let other = render::card(&draw(host("xn--shp-qla.example"), Stands::Stored));
+        assert!(other.contains("another alphabet"), "{other}");
+        let used = render::card(&draw(host("xn--shp-qla.example"), Stands::Used));
+        assert!(!used.contains("class=warn"), "{used}");
     }
 }

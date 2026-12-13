@@ -120,6 +120,29 @@ pub fn ensure_theme(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
+/// Why `sesh up` can't send prompts to the inference server as set up, if
+/// it can't (specs/068): a server on another machine is reached over the
+/// network, so it must ask for a key, and a key named in sesh.toml must be
+/// set. `env` reads the shell's variables.
+pub fn inference_key_problem(
+    config: &Config,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if is_stub(config) {
+        return None;
+    }
+    let url = &config.inference.base_url;
+    match &config.inference.api_key_env {
+        None if !crate::setup::probe::on_this_machine(url) => Some(format!(
+            "the inference server ({url}) isn't on this Mac, and sesh.toml names no key for it, so anyone who can reach it can use it. Turn on the server's API key, put it in a variable, name the variable in sesh.toml (inference.api_key_env), then run `sesh up` again"
+        )),
+        Some(name) if env(name).is_none_or(|v| v.trim().is_empty()) => Some(format!(
+            "sesh.toml's inference.api_key_env names {name}, but it isn't set in this shell; set it, then run `sesh up` again"
+        )),
+        _ => None,
+    }
+}
+
 pub fn is_stub(config: &Config) -> bool {
     config.inference.base_url == STUB_URL
 }
@@ -259,6 +282,33 @@ pub fn run(dir: &Path, opts: &InitOptions) -> Result<Vec<String>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_on_another_machine_needs_a_key_that_is_set() {
+        // specs/068 FR-001, FR-002.
+        let none = |_: &str| None;
+        let set = |v: &str| (v == "INFERENCE_API_KEY").then(|| "sk-x".to_string());
+        let mut c = Config::new("http://192.168.1.20:11434/v1", "m");
+        let why = inference_key_problem(&c, &none).unwrap();
+        assert!(
+            why.contains("192.168.1.20") && why.contains("api_key_env"),
+            "{why}"
+        );
+        c.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        let why = inference_key_problem(&c, &none).unwrap();
+        assert!(why.contains("INFERENCE_API_KEY, but it isn't set"), "{why}");
+        assert!(inference_key_problem(&c, &|_| Some(" ".into())).is_some());
+        assert_eq!(inference_key_problem(&c, &set), None);
+        // On this Mac, a key is the person's choice; named, it must be set.
+        let mut c = Config::new("http://host.docker.internal:8000/v1", "m");
+        assert_eq!(inference_key_problem(&c, &none), None);
+        c.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        assert!(inference_key_problem(&c, &none).is_some());
+        assert_eq!(
+            inference_key_problem(&Config::new(STUB_URL, "m"), &none),
+            None
+        );
+    }
 
     fn tempdir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("sesh-init-{name}-{}", std::process::id()))

@@ -141,7 +141,10 @@ is and what day it is. `sesh agent set test --display-name max` gives
 one a name of its own; an agent's id never changes.
 
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
-`~/.local/share/sesh/secrets.env`). For real models, on any
+`~/.local/share/sesh/secrets.env`). The admin account runs the chat and
+is no one's (ADR 0067): sign in as it, add each person's own account
+under Admin Panel > Users, link it (`sesh user link me --email …`), then
+`sesh up`. For real models, on any
 OpenAI-compatible server, `sesh init` takes the whole inference
 configuration at once, as flags (`sesh setup` asks for the same): a chat model, an embedding model with its vector
 size, a reranking model, and how many tokens each takes.

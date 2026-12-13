@@ -68,8 +68,10 @@ pub fn litellm_config_with(config: &Config, stack: &[crate::inference_stack::Mod
             out.push_str(&format!("    model_info:\n      mode: {}\n", q(mode)));
         }
     }
+    // The router keeps no record of what was asked: no spend log
+    // (each call's request and reply) and no error log (specs/063).
     out.push_str(
-        "general_settings:\n  master_key: \"os.environ/LITELLM_MASTER_KEY\"\n  database_url: \"os.environ/DATABASE_URL\"\nlitellm_settings:\n  telemetry: false\n",
+        "general_settings:\n  master_key: \"os.environ/LITELLM_MASTER_KEY\"\n  database_url: \"os.environ/DATABASE_URL\"\n  disable_spend_logs: true\n  disable_error_logs: true\nlitellm_settings:\n  telemetry: false\n",
     );
     out
 }
@@ -151,7 +153,29 @@ mod tests {
         assert!(y.contains("api_base: \"http://srv:8080/v1\""));
         assert!(!y.contains('*'));
         assert!(y.contains("telemetry: false"));
+        assert!(y.contains("  disable_spend_logs: true\n"));
+        assert!(y.contains("  disable_error_logs: true\n"));
         assert!(y.contains("master_key: \"os.environ/LITELLM_MASTER_KEY\""));
+    }
+
+    /// specs/063: neither router serves its admin web page.
+    #[test]
+    fn the_router_serves_no_admin_page() {
+        for (yaml, service) in [
+            (crate::up::compose::COMPOSE_YAML, "\n  litellm:\n"),
+            (crate::eval::EVAL_ROUTER_COMPOSE, "\n  litellm-eval:\n"),
+        ] {
+            let start = yaml.find(service).expect("router service");
+            let body: String = yaml[start + service.len()..]
+                .lines()
+                .take_while(|l| l.is_empty() || l.starts_with("   "))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                body.contains("\n      DISABLE_ADMIN_UI: \"True\""),
+                "{service:?} keeps LiteLLM's admin page"
+            );
+        }
     }
 
     #[test]

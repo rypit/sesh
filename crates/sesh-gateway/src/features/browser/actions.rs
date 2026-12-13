@@ -42,6 +42,13 @@ const NEW_SITE_LINK: Words = Words::new(
 const CHANGED: Words = Words::new(
     "The page changed since it was named: that element isn't the one given (its site, label or kind differs). Nothing was done.",
 );
+const COVERED: Words = Words::new(
+    "Something else on the page covers that element, so a click there would land on it; nothing was clicked. Take a new snapshot.",
+);
+const NOTHING_HELD: Words = Words::new(
+    "Nothing is waiting to send to that site any more; the page moved on. Take a new snapshot.",
+);
+const HELD: &str = "The page tried to send something; nothing was sent. To let it, call browser.send with the site and where it sends (`to`), which asks your owner. Any other browser call drops it.";
 const LINE_BREAK: Words =
     Words::new("No line breaks: type the text, then click the form's button to submit.");
 const NOT_ON_SITE: Words = Words::new("The browser isn't on that site; nothing was filled.");
@@ -52,6 +59,12 @@ const REF_GONE: Words = Words::new("That file reference isn't yours or has expir
 const NOT_THAT_FILE: Words =
     Words::new("filename isn't the name of the file that reference names.");
 const TOO_LARGE: Words = Words::new("That file is too large to upload (limit 25 MB).");
+const LOGIN_ELSEWHERE: Words =
+    Words::new("That login form sends to another site; nothing was filled.");
+const NOT_PLAIN: &str = "This isn't a plain sign-in form, so the gateway filled it but didn't send it. If it should go, submit it with browser.submit, which asks your owner.";
+const PERSON_SITE: Words = Words::new(
+    "Your owner was in control on this site and may be signed in there. Open it again with browser.open, which asks them first; nothing was done.",
+);
 const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
 
 /// A page script's error, in the feature's words.
@@ -118,6 +131,17 @@ pub struct Submit {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct Send {
+    /// The site the page is on, as a host name: `example.org`.
+    #[schemars(length(min = 1, max = 200))]
+    pub site: String,
+    /// Where the page tried to send, as the reply's `held_sends` gives it.
+    #[schemars(length(min = 1, max = 200))]
+    pub sends_to: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Login {
     /// The site to log in to, as a host name: `example.org`.
     #[schemars(length(min = 1, max = 200))]
@@ -156,13 +180,88 @@ pub struct ById {
 // The agent's browser
 
 /// The agent's browser, once its session is the agent's.
+/// The agent's page, for any call but `browser.send`: what it was told
+/// the page tried to send, and moved on from, is dropped (F1).
+/// Refused on a site the person was on while they drove, until
+/// `browser.open` asks them (F10).
 async fn page(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
+    let p = page_opening(cx).await?;
+    not_persons(cx, &p).await?;
+    Ok(p)
+}
+
+/// The agent's page for `browser.open`, which asks about the person's
+/// sites itself.
+async fn page_opening(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
+    let p = page_keeping(cx).await?;
+    p.drop_told_sends().await;
+    Ok(p)
+}
+
+/// The agent's page, its held sends kept. The sites the person was on
+/// while they drove are kept in the agent's rows from here (F10).
+async fn page_keeping(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
     let s = cx.session();
     s.wait().await?;
     let at = s.at()?;
-    HUB.page(&at)
+    let p = HUB
+        .page(&at)
         .await
-        .map_err(|_| Refusal::Outside(BROWSER_DOWN))
+        .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+    keep_persons(cx, &p).await?;
+    Ok(p)
+}
+
+/// The calling agent's id.
+fn agent_of(cx: &Cx<'_>) -> Option<String> {
+    cx.agent.as_ref().map(|a| a.id.0.clone())
+}
+
+/// Whether `host` and `site` are one site, or one is the other's
+/// subdomain: a sign-in on `accounts.example` may hold for `example`.
+fn related(host: &str, site: &str) -> bool {
+    let (h, s) = (host.to_ascii_lowercase(), site.to_ascii_lowercase());
+    let (h, s) = (h.trim_end_matches('.'), s.trim_end_matches('.'));
+    h == s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
+}
+
+/// The person's sites the page holds are kept in the agent's rows too,
+/// so a restart of the gateway forgets none the agent has seen since.
+async fn keep_persons(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
+    let Some(agent) = agent_of(cx) else {
+        return Ok(());
+    };
+    for host in p.person_sites() {
+        store::person_site(&cx.rows, &agent, &host, cx.now).await?;
+    }
+    Ok(())
+}
+
+/// The sites the person was on while they drove, for the calling agent:
+/// those kept, and those the page holds.
+async fn persons(cx: &Cx<'_>) -> Result<Vec<String>, Refusal> {
+    let Some(agent) = agent_of(cx) else {
+        return Ok(vec![]);
+    };
+    let mut sites = store::person_sites(&cx.rows, &agent).await?;
+    if let Ok(at) = cx.session().at()
+        && let Some(p) = HUB.existing(&at).await
+    {
+        sites.extend(p.person_sites());
+    }
+    Ok(sites)
+}
+
+/// Refused when the page is on a site the person was on (F10).
+async fn not_persons(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
+    let place = p.place();
+    let Some(host) = url::Url::parse(&place).ok().as_ref().and_then(host_of) else {
+        return Ok(());
+    };
+    if persons(cx).await?.iter().any(|s| related(&host, s)) {
+        return Err(Refusal::Invalid(PERSON_SITE));
+    }
+    Ok(())
 }
 
 fn timeout(cx: &Cx<'_>) -> Duration {
@@ -172,6 +271,18 @@ fn timeout(cx: &Cx<'_>) -> Duration {
 /// A snapshot, with the downloads the page handed over since the last
 /// call kept as file references, and the live view on the run.
 async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, Refusal> {
+    // What the page tried to send with no yes behind it (F1).
+    let held = p.held_sends();
+    if !held.is_empty() {
+        let mut to: Vec<Value> = vec![];
+        for h in &held {
+            let one = json!({"method": h.method, "to": h.to});
+            if !to.contains(&one) {
+                to.push(one);
+            }
+        }
+        snap["held_sends"] = json!({"note": HELD, "sends": to});
+    }
     let (fresh, refused) = p.take_downloads();
     let mut kept = vec![];
     for d in fresh {
@@ -262,6 +373,42 @@ pub fn new_site<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool
 }
 
 /// The site is opened in this chat: another page there asks nobody.
+/// Whether `browser.open` asks: a site not yet opened in this chat (F2),
+/// or one the person was on while they drove, whatever this chat opened
+/// (F10).
+pub fn open_asks<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        if let Some(host) = check_url(&a.url).ok().as_ref().and_then(host_of)
+            && persons(cx).await?.iter().any(|s| related(&host, s))
+        {
+            return Ok(true);
+        }
+        new_site(cx, a).await
+    })
+}
+
+/// The person let the agent use `url`'s site (they said yes, or a
+/// standing rule did): the person's sites it touches are no longer held.
+async fn persons_cleared(cx: &Cx<'_>, url: &url::Url) -> Result<(), Refusal> {
+    let (Some(agent), Some(host)) = (agent_of(cx), host_of(url)) else {
+        return Ok(());
+    };
+    let gone: Vec<String> = persons(cx)
+        .await?
+        .into_iter()
+        .filter(|s| related(&host, s))
+        .collect();
+    if !gone.is_empty() {
+        store::person_sites_cleared(&cx.rows, &agent, &gone).await?;
+        if let Ok(at) = cx.session().at()
+            && let Some(p) = HUB.existing(&at).await
+        {
+            p.forget_person_sites(&gone);
+        }
+    }
+    Ok(())
+}
+
 async fn note_opened(cx: &Cx<'_>, url: &url::Url) -> Result<(), Refusal> {
     if let (Some(chat), Some(host)) = (chat_key(cx), host_of(url)) {
         store::opened(&cx.rows, &chat, &host, cx.now).await?;
@@ -360,7 +507,7 @@ pub fn logins<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
     Box::pin(async move {
         let url = check_url(&a.url).map_err(Refusal::Invalid)?;
-        let p = page(cx).await?;
+        let p = page_opening(cx).await?;
         let s = cx.session();
         let _ = s.refused();
         let r = p.navigate(url.as_str(), timeout(cx)).await;
@@ -376,6 +523,7 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         }
         r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
         note_opened(cx, &url).await?;
+        persons_cleared(cx, &url).await?;
         let mut snap = snap?;
         if !refused.is_empty() {
             snap["blocked"] = json!(format!(
@@ -420,6 +568,9 @@ pub fn click<'a>(cx: &'a mut Cx<'_>, a: Element) -> Run<'a> {
 }
 
 async fn click_on(p: &Page, t: &Value) -> Result<(), Refusal> {
+    if t["covered"] == true {
+        return Err(Refusal::Conflict(COVERED));
+    }
     p.click_at(
         t["x"].as_f64().unwrap_or(0.0),
         t["y"].as_f64().unwrap_or(0.0),
@@ -480,7 +631,53 @@ pub fn submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> Run<'a> {
         if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
-        click_on(&p, &t).await?;
+        // The person said yes to a send there: the page may, while it runs.
+        p.open_sends(Some(&a.sends_to), timeout(cx) + Duration::from_secs(5));
+        let clicked = click_on(&p, &t).await;
+        if clicked.is_ok() {
+            p.settle(timeout(cx)).await;
+        }
+        p.close_sends();
+        clicked?;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+/// Before anyone is asked, and again before it runs: the page is on that
+/// site and holds a send there (F1).
+pub fn check_send<'a>(cx: &'a mut Cx<'_>, a: Send) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        site_of(&a.site)?;
+        site_of(&a.sends_to)?;
+        let p = page_keeping(cx).await?;
+        not_persons(cx, &p).await?;
+        let on = p.run("ready", json!({})).await.map_err(script)?;
+        let here = url::Url::parse(on["url"].as_str().unwrap_or(""))
+            .ok()
+            .as_ref()
+            .and_then(host_of)
+            .unwrap_or_default();
+        let to = a.sends_to.trim_end_matches('.').to_ascii_lowercase();
+        if here != a.site.trim_end_matches('.').to_ascii_lowercase() {
+            return Err(Refusal::Conflict(CHANGED));
+        }
+        if !p.held_sends().iter().any(|h| h.to == to) {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        Ok(())
+    })
+}
+
+/// `browser.send`: lets what the page tried to send to one host go, once
+/// the person says yes.
+pub fn send<'a>(cx: &'a mut Cx<'_>, a: Send) -> Run<'a> {
+    Box::pin(async move {
+        let p = page_keeping(cx).await?;
+        not_persons(cx, &p).await?;
+        if p.release_sends(&a.sends_to).await == 0 {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
         p.settle(timeout(cx)).await;
         let snap = snapshot_of(&p).await?;
         finish(cx, &p, snap).await
@@ -534,6 +731,16 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         if f["pass"].as_u64().unwrap_or(0) == 0 {
             return Err(Refusal::Invalid(NO_PASSWORD_FIELD));
         }
+        // The form sends to the site itself, or nothing is filled (F4).
+        let action = f["action"]
+            .as_str()
+            .unwrap_or("")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if action != host.as_str() {
+            return Err(Refusal::Invalid(LOGIN_ELSEWHERE));
+        }
+        let plain = f["plain"] == true;
         let opened = cx.session().opened()?;
         let Some(stored) = cx.secrets.login(LOGIN, &host).await? else {
             return Ok(Outcome::with(
@@ -569,14 +776,34 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
             let code = totp::code(&key, cx.now.max(0) as u64, 6);
             fill(f["otp"].as_u64().unwrap_or(0), code).await?;
         }
+        // Not a plain sign-in: filled, never sent from here (F5).
+        if !plain {
+            return Ok(Outcome::with(
+                json!({"ok": false, "filled": true, "note": NOT_PLAIN}),
+                vec![opened],
+            ));
+        }
+        // A login sends to its own site only (F1).
+        p.open_sends(Some(host.as_str()), timeout(cx) + Duration::from_secs(5));
         if let Some(n) = f["submit"].as_u64().filter(|n| *n > 0) {
-            let t = p.run("target", json!({"n": n})).await.map_err(script)?;
-            click_on(&p, &t).await?;
+            let t = p.run("target", json!({"n": n})).await.map_err(script);
+            let clicked = match t {
+                Ok(t) => click_on(&p, &t).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = clicked {
+                p.close_sends();
+                return Err(e);
+            }
         }
         p.settle(timeout(cx)).await;
+        p.close_sends();
         let after = p.run("login_fields", json!({})).await.map_err(script)?;
         let ok = after["pass"].as_u64().unwrap_or(0) == 0;
-        store::approve(&cx.rows, host.as_str(), cx.now).await?;
+        // Approved for later only once a login there worked (F4).
+        if ok {
+            store::approve(&cx.rows, host.as_str(), cx.now).await?;
+        }
         let mut effects = vec![opened];
         // The site didn't take it: the person may replace it.
         if !ok {

@@ -36,5 +36,4 @@ exec sesh-browser-display chromium \
   --hide-crash-restore-bubble \
   --window-position=0,0 \
   --window-size=1280,900 \
-  ${SESH_BROWSER_FLAGS:-} \
   about:blank

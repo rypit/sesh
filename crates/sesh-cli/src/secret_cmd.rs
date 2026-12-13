@@ -309,7 +309,9 @@ fn check(
             lines.push("checked gateway: still signs in to the secret store".into());
             // And sesh still signs in as the admin, with its own login.
             if s.get(secrets::INFISICAL_ADMIN_CLIENT_SECRET).is_some() {
-                crate::infisical::admin_token(ctx.http, s)?;
+                crate::infisical::with_port(ctx.compose, || {
+                    crate::infisical::admin_token(ctx.http, s)
+                })?;
                 lines.push("checked infisical: sesh still signs in as the admin".into());
             }
         }
@@ -342,7 +344,7 @@ fn retire(
             crate::up::delete_client_key(ctx.http, &url, master, old)?;
             Ok(Some(format!("deleted the old {key} from the router")))
         }
-        Apply::InfisicalClientSecret => {
+        Apply::InfisicalClientSecret => crate::infisical::with_port(ctx.compose, || {
             let admin = crate::infisical::admin_token(ctx.http, s)?;
             let admin = admin.as_str();
             let identity = crate::infisical::gateway_identity(s)?;
@@ -358,7 +360,7 @@ fn retire(
             Ok(Some(format!(
                 "revoked the gateway's {n} old secret-store login(s); the old one is refused"
             )))
-        }
+        }),
         _ => Ok(None),
     }
 }
@@ -433,10 +435,12 @@ pub fn rotate(ctx: &Ctx, key: &str, yes: bool, resume: bool) -> Result<Vec<Strin
         // Apply first; nothing is saved until it worked.
         let (new, extra) = match row.apply {
             Apply::InfisicalClientSecret => {
-                let admin = crate::infisical::admin_token(ctx.http, &s)?;
-                let admin = admin.as_str();
-                let identity = crate::infisical::gateway_identity(&s)?;
-                let (secret, id) = crate::infisical::new_client_secret(ctx.http, admin, &identity)?;
+                let (identity, (secret, id)) = crate::infisical::with_port(ctx.compose, || {
+                    let admin = crate::infisical::admin_token(ctx.http, &s)?;
+                    let identity = crate::infisical::gateway_identity(&s)?;
+                    let made = crate::infisical::new_client_secret(ctx.http, &admin, &identity)?;
+                    Ok((identity, made))
+                })?;
                 (
                     Some(secret),
                     vec![

@@ -203,7 +203,7 @@ impl Stack {
             // only interpolated here, never recreated.
             .env(
                 "SESH_WEBUI_CSP",
-                "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'",
+                "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'",
             );
         for (k, v) in env {
             cmd.env(k, v);
@@ -583,10 +583,12 @@ impl Stack {
     /// Every service with a health check is healthy, and none has
     /// stopped: what `sesh doctor`'s services-healthy reads, without the
     /// doctor's sign-in to Open WebUI (which allows an account 15 in three
-    /// minutes, and rotations come quicker than that).
+    /// minutes, and rotations come quicker than that). A service that runs
+    /// only while sesh uses it (`layout::ON_DEMAND`, specs/067) is stopped
+    /// in between, which is how it should be.
     pub(crate) fn assert_services_healthy(&self, when: &str) {
-        let mut bad = vec![];
-        wait_until(90, &format!("every service is healthy {when}"), || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        loop {
             let out = self.compose(
                 &[],
                 &[],
@@ -597,17 +599,29 @@ impl Stack {
                     "{{.Service}} {{.State}} {{.Health}}",
                 ],
             );
-            bad = String::from_utf8_lossy(&out.stdout)
+            let bad: Vec<String> = String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| {
-                    let mut w = l.split_whitespace().skip(1);
+                    let mut w = l.split_whitespace();
+                    let service = w.next().unwrap_or("");
                     let (state, health) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+                    if sesh_core::layout::ON_DEMAND.contains(&service) {
+                        return state == "running" && !(health.is_empty() || health == "healthy");
+                    }
                     state != "running" || !(health.is_empty() || health == "healthy")
                 })
                 .map(str::to_string)
                 .collect();
-            bad.is_empty()
-        });
+            if bad.is_empty() {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out after 90 s: every service is healthy {when}; not: {}",
+                bad.join("; ")
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
 
     /// Every container's logs, as one text.
@@ -697,7 +711,17 @@ impl Drop for Stack {
         }
         let _ = eval(&["down", "-v", "--remove-orphans"]);
         let _ = self.compose(&[], &[], &["unpause", "stub-llm"]);
-        let _ = self.compose(&[], &[], &["down", "-v", "--remove-orphans"]);
+        let _ = self.compose(
+            &[],
+            &[],
+            &[
+                "--profile",
+                sesh_core::layout::ON_DEMAND_PROFILE,
+                "down",
+                "-v",
+                "--remove-orphans",
+            ],
+        );
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

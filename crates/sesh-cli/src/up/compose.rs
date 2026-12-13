@@ -286,7 +286,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
 /// service block, for the generated overlay.
 pub fn browser_compose_service(agent: &str) -> String {
     format!(
-        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n      SESH_BROWSER_FLAGS: ${{SESH_BROWSER_FLAGS:-}}\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
+        "  browser-{agent}:\n    image: ${{SESH_BROWSER_IMAGE:-sesh-browser:dev}}\n    environment:\n      SESH_PROXY: http://gateway-browser-{agent}:7004\n    volumes:\n      - browser-{agent}-profile:/profile\n    networks: [browser-{agent}]\n    read_only: true\n    tmpfs: [/tmp, \"/home/browser:uid=10001,gid=10001\"]\n    shm_size: 512m\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\", \"seccomp=${{SESH_DATA_DIR:?}}/compose/browser-seccomp.json\"]\n    mem_limit: 1536m\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD-SHELL\", \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/9223'\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    depends_on:\n      gateway:\n        condition: service_healthy\n    restart: unless-stopped\n"
     )
 }
 
@@ -503,4 +503,25 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
         }
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// specs/065: the operator's shell doesn't reach the stack's test
+    /// switch or the browser's command line.
+    #[test]
+    fn the_operators_shell_sets_no_test_switch_or_browser_flag() {
+        assert!(
+            COMPOSE_YAML.contains("\n      SESH_GATEWAY_TEST_FEATURES: \"0\"\n"),
+            "the gateway's test features are off in compose.yaml"
+        );
+        assert!(!COMPOSE_YAML.contains("${SESH_GATEWAY_TEST_FEATURES"));
+        assert!(COMPOSE_RELAX_YAML.contains("SESH_GATEWAY_TEST_FEATURES: \"1\""));
+        assert!(!browser_compose_service("sam").contains("SESH_BROWSER_FLAGS"));
+        assert!(
+            !include_str!("../../../../deploy/browser/start.sh").contains("SESH_BROWSER_FLAGS")
+        );
+    }
 }

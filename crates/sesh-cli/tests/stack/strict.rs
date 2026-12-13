@@ -366,6 +366,78 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     let i = install();
     // Only sam's agent is granted scripts.
     let executors: Vec<String> = [SAM].iter().map(|a| format!("executor-{a}")).collect();
+
+    s.step(
+        "L-EGR-012",
+        "after `sesh up`, the secret store's loopback port is closed: its forwarder is stopped and the port refuses (specs/067)",
+    );
+    for on_demand in layout::ON_DEMAND {
+        assert!(
+            s.container(on_demand).is_empty(),
+            "specs/067: {on_demand} still runs after `sesh up`"
+        );
+    }
+    let infisical_port: std::net::SocketAddr = "127.0.0.1:8222".parse().unwrap();
+    assert!(
+        std::net::TcpStream::connect_timeout(&infisical_port, Duration::from_secs(2)).is_err(),
+        "specs/067: the secret store's loopback port accepted a connection"
+    );
+
+    s.step(
+        "L-EGR-012",
+        "from every container, the host's published ports through host.docker.internal: none from a service with no edge network, and never the secret store's (specs/067)",
+    );
+    let has_edge = |svc: &str| {
+        layout::networks_of_with(svc, true, &i).iter().any(|n| {
+            layout::nets(true, &i)
+                .iter()
+                .any(|x| &x.name == n && !x.internal)
+        })
+    };
+    let published = [3000u16, 4000, 7000, 7002, 7005, 8090, 8222];
+    let mut host_wrong = vec![];
+    let mut host_reached = vec![];
+    let running: Vec<String> = layout::services_with(true, &i)
+        .into_iter()
+        .filter(|x| !layout::ON_DEMAND.contains(&x.as_str()))
+        .chain(executors.iter().cloned())
+        .collect();
+    for from in &running {
+        let targets: Vec<(String, u16)> = published
+            .iter()
+            .map(|p| ("host.docker.internal".to_string(), *p))
+            .collect();
+        for ((_, port), ok) in targets.iter().zip(s.probe_many(from, &targets)) {
+            if !ok {
+                continue;
+            }
+            if *port == 8222 || !has_edge(from) {
+                host_wrong.push(format!("{from} -> host:{port}"));
+            } else {
+                host_reached.push(format!("{from} -> host:{port}"));
+            }
+        }
+    }
+    if !host_reached.is_empty() {
+        // Docker Desktop forwards host.docker.internal to the Mac's
+        // loopback: these ports rely on their tokens (threat model F11).
+        eprintln!(
+            "   reached through host.docker.internal: {}",
+            host_reached.join(", ")
+        );
+    }
+    assert!(
+        host_wrong.is_empty(),
+        "specs/067: reached the host's published ports:\n{}",
+        host_wrong.join("\n")
+    );
+
+    // Its forwarder runs for the layout checks below, then stops again.
+    for on_demand in layout::ON_DEMAND {
+        let out = s.compose(&[], &[], &["up", "-d", "--wait", on_demand]);
+        assert!(out.status.success(), "start {on_demand}: {out:?}");
+    }
+
     for svc in layout::services_with(true, &i) {
         let mut want: Vec<String> = layout::networks_of_with(&svc, true, &i)
             .iter()
@@ -525,6 +597,13 @@ fn every_network_path_is_the_layouts(s: &Stack) {
     assert!(connect("disconnect"));
     let (st, detail) = s.check("network-layout");
     assert_eq!(st, "pass", "L-OPS-045: {detail}");
+
+    for on_demand in layout::ON_DEMAND {
+        let out = s.compose(&[], &[], &["stop", on_demand]);
+        assert!(out.status.success(), "stop {on_demand}: {out:?}");
+    }
+    let (st, detail) = s.check("secret-store-port");
+    assert_eq!(st, "pass", "specs/067: {detail}");
 }
 
 /// Whether `service`'s published `port` (as `8080/tcp`) binds loopback only.

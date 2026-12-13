@@ -247,7 +247,9 @@ a page 1280 by 800; every step that test already had still passes.
 - **FR-020**: A login the person types while in control is theirs:
   the gateway MUST NOT store, log, audit or return it, and the
   window MUST say that what they sign in to stays signed in for the
-  agent.
+  agent. (Amended by ADR 0056: the agent acts again on a site the
+  person was on only after `browser.open` asks them, and the window
+  says so.)
 
 ### Key Entities
 

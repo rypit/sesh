@@ -64,7 +64,8 @@ Admin.
   entry is not hidden, and says `sesh up` hides it.
 - **FR-004**: `sesh setup`, on a new install, asks the first person's
   name as the chat shows it and passes it to `sesh init`; its plan says
-  the admin account is shown by that name.
+  the admin account is shown by that name. *Withdrawn by ADR 0067: the
+  admin account is no one's, so setup no longer asks.*
 - **FR-005**: `sesh init --admin-name NAME` writes `WEBUI_ADMIN_NAME` in
   `secrets.env`; a name is 1 to 64 letters, digits, spaces and `.`,
   `-`, `_` or `'`, starting with a letter or digit and not ending with a

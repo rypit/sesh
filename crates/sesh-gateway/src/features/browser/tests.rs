@@ -90,6 +90,8 @@ pub(crate) mod fake {
         /// The targets closed, and the dialogs answered.
         pub closed: Vec<String>,
         pub dialogs: Vec<Value>,
+        /// Paused requests let go or failed: the method and the id.
+        pub fetch: Vec<(String, String)>,
     }
 
     pub struct Chrome {
@@ -137,6 +139,15 @@ pub(crate) mod fake {
                     el("submit button", "Delete account", true),
                 ],
             ),
+            // Settings that save by script, and a button under an overlay.
+            "shop.example/settings" => (
+                "Settings".into(),
+                vec![
+                    el("text field", "Name", false),
+                    el("button", "Save", false),
+                    el("button", "Covered", false),
+                ],
+            ),
             // A page with a link to another site.
             "shop.example/links" => (
                 "Links".into(),
@@ -150,7 +161,19 @@ pub(crate) mod fake {
                     el("submit button", "Go", true),
                 ],
             ),
-            "bank.example/login" | "bank.example.evil.test/login" => (
+            // A password to confirm a change: not a plain sign-in.
+            "bank.example/close" => (
+                "Close your account".into(),
+                vec![
+                    el("text field", "Reason", false),
+                    el("password field", "Password", false),
+                    el("submit button", "Close account", true),
+                ],
+            ),
+            "bank.example/login"
+            | "bank.example.evil.test/login"
+            | "www.bank.example/login"
+            | "bank.example/away" => (
                 "Sign in".into(),
                 vec![
                     el("text field", "Email", false),
@@ -463,6 +486,17 @@ pub(crate) mod fake {
                         json!({"method": "Page.javascriptDialogOpening", "sessionId": session,
                             "params": {"type": kind, "message": "Sure?"}})
                     };
+                    // A script's requests: one fetches, two send.
+                    let paused = |id: &str, method: &str, to: &str| {
+                        json!({"method": "Fetch.requestPaused", "sessionId": session,
+                            "params": {"requestId": id, "resourceType": "XHR",
+                                "request": {"url": to, "method": method}}})
+                    };
+                    if e.label == "Save" {
+                        events.push(paused("g1", "GET", "https://shop.example/logo.png"));
+                        events.push(paused("p1", "POST", "https://collect.evil.test/save"));
+                        events.push(paused("p2", "PUT", "https://shop.example/api/settings"));
+                    }
                     match e.label {
                         "New window" => events.push(window("pop1")),
                         "Home window" => events.push(window("pop2")),
@@ -497,6 +531,13 @@ pub(crate) mod fake {
                         );
                     }
                 }
+                json!({})
+            }
+            "Fetch.continueRequest" | "Fetch.failRequest" => {
+                s.fetch.push((
+                    method.clone(),
+                    p["requestId"].as_str().unwrap_or("").to_string(),
+                ));
                 json!({})
             }
             "Fetch.takeResponseBodyAsStream" => json!({"stream": "h1"}),
@@ -535,6 +576,7 @@ pub(crate) mod fake {
             }),
             "target" => match get(n) {
                 Some(e) => json!({"kind": e.kind, "label": e.label, "submits": e.submits,
+                    "covered": e.label == "Covered",
                     "sends_to": e.submits.then(|| sends_to(url, &site)),
                     "to": link_to(e.label, &full),
                     "x": n as f64 * 10.0, "y": 5.0, "host": full, "site": site}),
@@ -558,7 +600,14 @@ pub(crate) mod fake {
                         .unwrap_or(0)
                 };
                 let pass = at("password field");
-                json!({"host": full, "url": url,
+                // The form on /away sends to another site.
+                let action = if url.contains("/away") {
+                    "collect.evil.test".to_string()
+                } else {
+                    site.clone()
+                };
+                json!({"host": full, "url": url, "action": action,
+                    "plain": !url.contains("/close"),
                     "user": if pass > 0 { 1 } else { 0 },
                     "pass": pass,
                     "otp": if pass > 0 { 3 } else { 0 },
@@ -689,6 +738,7 @@ fn the_declaration_is_what_it_should_be() {
             "snapshot",
             "click",
             "submit",
+            "send",
             "type",
             "login",
             "logins",
@@ -715,6 +765,8 @@ fn the_declaration_is_what_it_should_be() {
     };
     assert!(matches!(change("upload").ask, Ask::Always(_)) && !change("upload").standing);
     assert!(matches!(change("submit").ask, Ask::Always(_)) && change("submit").standing);
+    // What a page tried to send waits for the person (F1).
+    assert!(matches!(change("send").ask, Ask::Always(_)) && change("send").standing);
     assert!(matches!(change("login").ask, Ask::Reading(..)) && change("login").standing);
     for id in ["click", "type"] {
         assert!(matches!(change(id).ask, Ask::Never), "{id}");
@@ -729,6 +781,7 @@ fn the_declaration_is_what_it_should_be() {
     }
     for (id, fields) in [
         ("submit", vec!["site", "sends_to", "label", "n"]),
+        ("send", vec!["site", "sends_to"]),
         ("upload", vec!["ref", "site", "label", "filename", "n"]),
         ("login", vec!["site"]),
         ("open", vec!["url"]),
@@ -969,6 +1022,90 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
 }
 
 #[tokio::test]
+async fn what_a_page_sends_after_a_click_waits_for_the_persons_yes() {
+    // Threat model F1: a script button's requests that send are held; one
+    // that only fetches goes on. browser.send asks, naming where, and lets
+    // only those go; any other call drops the rest. A covered element
+    // isn't clicked.
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    let o = call(&w, "click", json!({"n": 2})).await.unwrap();
+    let held = o.result["held_sends"]["sends"].to_string();
+    assert!(
+        held.contains("collect.evil.test") && held.contains("POST") && held.contains("PUT"),
+        "{}",
+        o.result
+    );
+    let fetch = || chrome.st().fetch.clone();
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.continueRequest" && id == "g1")
+    );
+    assert!(
+        !fetch().iter().any(|(_, id)| id == "p1" || id == "p2"),
+        "{:?}",
+        fetch()
+    );
+    // Nothing held there: refused before anyone is asked.
+    let e = call(
+        &w,
+        "send",
+        json!({"site": "shop.example", "sends_to": "other.example"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.message.contains("Nothing is waiting"), "{}", e.message);
+    let o = call(
+        &w,
+        "send",
+        json!({"site": "shop.example", "sends_to": "collect.evil.test"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+    let ask = d
+        .iter()
+        .rev()
+        .find(|d| d.kind == DeliveryKind::Ask)
+        .unwrap();
+    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Let the page send this?") && html.contains("collect.evil.test"),
+        "{html}"
+    );
+    let a = approve(&w).await;
+    assert!(
+        matches!(a, crate::core::kernel::Answered::Ran("done")),
+        "{a:?}"
+    );
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.continueRequest" && id == "p1")
+    );
+    assert!(!fetch().iter().any(|(_, id)| id == "p2"));
+    // The agent moves on: the rest is dropped, never sent.
+    call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.failRequest" && id == "p2"),
+        "{:?}",
+        fetch()
+    );
+    // Under an overlay: nothing is clicked.
+    let clicks = chrome.st().clicked.len();
+    let e = call(&w, "click", json!({"n": 3})).await.unwrap_err();
+    assert!(e.message.contains("covers"), "{}", e.message);
+    assert_eq!(chrome.st().clicked.len(), clicks);
+}
+
+#[tokio::test]
 async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
     // Threat model F2: opening or reading a site not yet opened in this
     // chat asks (the person chose once a site, a chat); another page there
@@ -989,7 +1126,7 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
     let card = w.delivered("ana", "a1", ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
-        html.contains("Open a new site?")
+        html.contains("Open this site?")
             && html.contains("shop.example")
             && html.contains("secret"),
         "{html}"
@@ -1198,6 +1335,69 @@ async fn a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_wo
         .await
         .unwrap_err();
     assert_eq!(e.status, 400);
+}
+
+#[tokio::test]
+async fn a_login_fills_only_a_plain_sign_in_on_the_site_itself() {
+    // Threat model F4: the site itself, not a subdomain, and a form that
+    // sends there; F5: a password asked to confirm a change is filled but
+    // never sent from here; a first login is approved for later only once
+    // one worked.
+    let (w, chrome) = bw().await;
+    store_login(&w, "bank.example", fake::RIGHT, None);
+    w.db.admin("INSERT INTO browser_sites (owner, host, at) VALUES ('ana', 'bank.example', 1)")
+        .await;
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    for (url, why) in [
+        ("https://www.bank.example/login", "isn't on that site"),
+        ("https://bank.example/away", "sends to another site"),
+    ] {
+        call(&w, "open", json!({"url": url})).await.unwrap();
+        let e = call(&w, "login", json!({"site": "bank.example"}))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains(why), "{url}: {}", e.message);
+        assert!(chrome.st().texts.is_empty(), "{url}: nothing filled");
+    }
+    call(&w, "open", json!({"url": "https://bank.example/close"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["filled"], true, "{}", o.result);
+    assert!(
+        o.result["note"]
+            .as_str()
+            .unwrap()
+            .contains("browser.submit")
+    );
+    assert!(chrome.st().submitted.is_empty(), "nothing sent");
+    assert!(chrome.st().texts.contains(&fake::RIGHT.to_string()));
+}
+
+#[tokio::test]
+async fn a_first_login_that_fails_is_not_approved_for_later() {
+    // Threat model F4.
+    let (w, _chrome) = bw().await;
+    store_login(&w, "bank.example", "wrong", None);
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true);
+    approve(&w).await;
+    call(&w, "open", json!({"url": "https://bank.example/login"}))
+        .await
+        .unwrap();
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "asks again: {}", o.result);
 }
 
 #[tokio::test]
@@ -1653,6 +1853,14 @@ async fn in_a_takeover_the_person_really_drives_the_browser() {
         (&json!("mouseWheel"), &json!(-40.0), &json!(120.0))
     );
     // The agent's own click starts clean: nothing a takeover left held.
+    // The person was on shop.example: the agent opens it again first
+    // (here a standing rule lets it, F10).
+    call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    // (The fake's history and pointer as they were before it.)
+    chrome.st().navigated.pop();
+    chrome.st().mouse.truncate(6);
     call(&w, "click", json!({"n": 6})).await.unwrap();
     let agent = chrome.st().mouse[6].clone();
     assert_eq!(
@@ -1962,4 +2170,83 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(chrome.st().closed.len(), 2, "{:?}", chrome.st().closed);
+}
+
+#[tokio::test]
+async fn a_site_the_person_was_on_is_used_again_only_after_their_yes() {
+    // Threat model F10: what the person signs in to in a takeover stays
+    // signed in, but the agent acts on a site they were on only once
+    // browser.open asked them, even in a chat that had opened it.
+    use crate::core::sessions::Input;
+    let (w, chrome) = bw_asking(|_| {}).await;
+    let o = call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    approve(&w).await;
+    call(&w, "snapshot", json!({})).await.unwrap();
+    // The person takes over: types on the shop, then goes to their mail.
+    let screen = BROWSER.session.unwrap().screen;
+    screen
+        .input(&chrome.at, Input::Text("signing in".into()))
+        .await
+        .unwrap();
+    screen
+        .input(&chrome.at, Input::Go("mail.example/inbox".into()))
+        .await
+        .unwrap();
+    until(&chrome, "the mail opened", |s| {
+        s.navigated.last().map(String::as_str) == Some("https://mail.example/inbox")
+    })
+    .await;
+    // Handed back on the mail: the agent can't act there.
+    for (action, args) in [
+        ("snapshot", json!({})),
+        ("click", json!({"n": 1})),
+        ("type", json!({"n": 1, "text": "x"})),
+    ] {
+        let e = call(&w, action, args).await.unwrap_err();
+        assert!(e.message.contains("in control"), "{action}: {}", e.message);
+    }
+    // Opening the shop again asks, though this chat opened it, and so
+    // does a subdomain of the mail; the card says why.
+    for url in [
+        "https://shop.example/form",
+        "https://www.mail.example/inbox",
+    ] {
+        let o = call(&w, "open", json!({"url": url})).await.unwrap();
+        assert_eq!(o.result["asked"], true, "{url}: {}", o.result);
+        let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+        let ask = d
+            .iter()
+            .rev()
+            .find(|d| d.kind == DeliveryKind::Ask)
+            .unwrap();
+        let card = w.delivered("ana", "a1", ask).await.unwrap();
+        let html = w.draw(&card).await.unwrap();
+        assert!(html.contains("you were in control"), "{html}");
+    }
+    // Yes to the shop: the agent acts there again, and isn't asked twice.
+    let (id, secret) = w.channel.all()[w.channel.all().len() - 2].clone();
+    assert!(matches!(
+        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        crate::core::kernel::Answered::Ran("done")
+    ));
+    call(&w, "snapshot", json!({})).await.unwrap();
+    let o = call(&w, "open", json!({"url": "https://shop.example/links"}))
+        .await
+        .unwrap();
+    assert_ne!(o.result["asked"], true, "{}", o.result);
+    // The mail is still held, also for a later run of the agent's.
+    let o = w
+        .kernel
+        .act(
+            &w.agent("a1", 2),
+            "browser",
+            "open",
+            json!({"url": "https://mail.example/inbox"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
 }

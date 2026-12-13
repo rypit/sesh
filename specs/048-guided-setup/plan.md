@@ -52,7 +52,8 @@ One new command in the operator's CLI, in three parts, test-first:
   guess from a name, shown to the operator, never taken unseen. More than one candidate: no default. A person's
   name: `$USER` when it is a valid name. The agent's id: `assistant`.
 - **D5 The admin email** is the first person's only when there was
-  no `secrets.env` before this run.
+  no `secrets.env` before this run. *Withdrawn by ADR 0067: the admin
+  email is never a person's.*
 - **D6 `engine_version`** on the `Compose` trait: `docker version
   --format {{.Server.Version}}`. A spawn error is "not installed"; a
   failure is "not running"; a major below 25 is "too old" (the same

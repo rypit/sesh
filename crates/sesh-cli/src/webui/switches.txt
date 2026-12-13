@@ -28,6 +28,8 @@ ENABLE_CALENDAR_CALDAV                               pinned
 ENABLE_APPS                                          pinned
 ENABLE_USER_WEBHOOKS                                 pinned
 ENABLE_COMMUNITY_SHARING                             pinned
+ENABLE_ADMIN_EXPORT                                  pinned
+ENABLE_ADMIN_CHAT_ACCESS                             pinned
 USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS              pinned
 USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING      pinned
 USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING pinned

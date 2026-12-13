@@ -1060,13 +1060,12 @@ mod tests {
     }
 
     /// `${VAR}`s in the Compose file that aren't `secrets.env` keys.
-    const NOT_SECRETS: [&str; 14] = [
+    const NOT_SECRETS: [&str; 13] = [
         "SESH_APPROVALS_PORT",
         "SESH_DATA_DIR",
         "SESH_EMBED_IMAGE",
         "SESH_GATEWAY_IMAGE",
         "SESH_GATEWAY_PORT",
-        "SESH_GATEWAY_TEST_FEATURES",
         "SESH_INFERENCE_API_KEY",
         "SESH_INFISICAL_PORT",
         "SESH_NTFY_PORT",
