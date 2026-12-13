@@ -14,7 +14,7 @@
 //! | --- | --- | --- |
 //! | `web` | SearXNG | `GET /search?format=json` |
 //! | `wiki` | kiwix-serve | `GET /search?format=xml`, `GET /content/…` |
-//! | `weather` | Open-Meteo | `GET /v1/forecast` |
+//! | `weather` | Open-Meteo | `GET /v1/forecast`, `GET /v1/search` |
 //! | `places` | Nominatim | `GET /search?format=jsonv2` |
 //! | `news` | Miniflux, and the feeds it reads | `/v1/me`, `/v1/users`, `/v1/categories`, `/v1/feeds…`; `GET /fake/news/<name>.xml` |
 //! | `docs` | Paperless-ngx | `/api/…` |

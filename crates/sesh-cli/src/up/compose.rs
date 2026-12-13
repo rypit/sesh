@@ -115,6 +115,8 @@ pub const FAKED_SERVICES: &[&str] = &[
     "searxng",
     "kiwix",
     "open-meteo",
+    // specs/053: and its geocoding.
+    "open-meteo-geocoding",
     "nominatim",
     // specs/039: a test stack reaches no Google. The Calendar server and
     // the authority a person's grant is made at are the stub's.

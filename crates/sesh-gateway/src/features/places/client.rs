@@ -26,6 +26,9 @@ const NEARBY_MAX: usize = 10;
 
 const FAILED: Words = Words::new("The map service answered with an error; nothing was found.");
 const UNREADABLE: Words = Words::new("The map service sent places that could not be read.");
+const NO_PLACE: Words = Words::new(
+    "No place matched that name; nothing was searched. Give an address, town or postcode, or latitude and longitude.",
+);
 
 /// Where a search was around, and the units its distances are said in.
 pub type From = ((f64, f64), Units);
@@ -51,6 +54,24 @@ async fn ask(
 /// Up to five places matching `query`.
 pub async fn geocode(cx: &Cx<'_>, query: &str) -> Result<Value, Refusal> {
     ask(cx, &geocode_request(query), GEOCODE_MAX, None).await
+}
+
+/// The place an address, town or postcode names: Nominatim's first match,
+/// with its coordinates and its name, which others wrote; none with
+/// coordinates is refused (specs/053).
+pub async fn locate(cx: &Cx<'_>, place: &str) -> Result<((f64, f64), String), Refusal> {
+    let mut q = geocode_request(place);
+    q.retain(|(k, _)| *k != "limit");
+    q.push(("limit", "1".into()));
+    let found = ask(cx, &q, 1, None).await?;
+    let first = &found[0];
+    match (first["latitude"].as_f64(), first["longitude"].as_f64()) {
+        (Some(lat), Some(lon)) => Ok((
+            (lat, lon),
+            first["name"].as_str().unwrap_or_default().to_string(),
+        )),
+        _ => Err(Refusal::Invalid(NO_PLACE)),
+    }
 }
 
 /// Up to ten places of `kind` within `radius_km` of `at`, each with its

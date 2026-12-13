@@ -2,7 +2,7 @@
 //! rules on a real Postgres, through the kernel, with Open-Meteo faked at
 //! its seam. Each test names the ledger lines it checks.
 
-use super::client::{days_of, request};
+use super::client::{Found, days_of, pick, request};
 use super::{Units, WEATHER};
 use crate::core::declare::{Does, Feature, ToolIn, check_settings};
 use crate::core::kernel::{Refused, Settings};
@@ -17,6 +17,9 @@ static REG: &[&Feature] = &[&WEATHER];
 /// units asked for and naming them; an error for latitude 1, metric
 /// whatever is asked for latitude 2, and no units named for latitude 3.
 fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
+    if a.path == "/v1/search" {
+        return geocoding(a);
+    }
     let lat = a.param("latitude");
     if lat == Some("1.0000") {
         return (500, b"oops".to_vec());
@@ -55,6 +58,25 @@ fn open_meteo(a: &Asked) -> (u16, Vec<u8>) {
     (200, body.to_string().into_bytes())
 }
 
+/// Open-Meteo's geocoding, faked: two Fairfaxes, Virginia's second; an
+/// error for "broken"; nothing for any other name.
+fn geocoding(a: &Asked) -> (u16, Vec<u8>) {
+    let body = match a.param("name") {
+        Some("broken") => return (500, b"oops".to_vec()),
+        Some("Fairfax") => json!({"results": [
+            {"name": "Fairfax", "latitude": 37.97, "longitude": -122.58,
+             "country_code": "US", "admin1": "California", "country": "United States"},
+            {"name": "Fairfax", "latitude": 38.84622, "longitude": -77.30637,
+             "country_code": "US", "admin1": "Virginia", "country": "United States"},
+        ]}),
+        Some("22030") => json!({"results": [
+            {"name": "Fairfax", "latitude": 38.85, "longitude": -77.3, "admin1": "Virginia"},
+        ]}),
+        _ => json!({"generationtime_ms": 0.5}),
+    };
+    (200, body.to_string().into_bytes())
+}
+
 async fn served() -> (World, Arc<FakeService>) {
     served_with(None).await
 }
@@ -74,7 +96,8 @@ async fn served_with(section: Option<Value>) -> (World, Arc<FakeService>) {
     let svc = FakeService::start(open_meteo).await;
     let url = svc.url.clone();
     let w = world(REG, move |s: &mut Settings| {
-        s.outside.insert("open-meteo".into(), url);
+        s.outside.insert("open-meteo".into(), url.clone());
+        s.outside.insert("open-meteo-geocoding".into(), url);
         if let Some(section) = section {
             s.features.insert("weather".into(), section);
         }
@@ -99,7 +122,7 @@ fn the_declaration_is_what_it_should_be() {
     assert!(matches!(a.does, Does::Read));
     assert_eq!(a.surfaces.tool, Some(ToolIn::AnyRun));
     let outside: Vec<&str> = WEATHER.outside.iter().map(|o| o.component).collect();
-    assert_eq!(outside, ["open-meteo"]);
+    assert_eq!(outside, ["open-meteo", "open-meteo-geocoding"]);
 }
 
 #[tokio::test]
@@ -136,6 +159,10 @@ async fn a_forecast_is_for_the_place_the_agent_gives() {
         json!({"latitude": 91.0, "longitude": 0}),
         json!({"latitude": 0, "longitude": -181}),
         json!({"latitude": "40", "longitude": "3"}),
+        at(json!({"place": "Fairfax"})),
+        json!({"place": "Fairfax", "latitude": 40.0}),
+        json!({"place": " "}),
+        json!({"place": ""}),
         at(json!({"days": 8})),
         at(json!({"days": 0})),
     ] {
@@ -160,6 +187,102 @@ async fn a_forecast_is_for_the_place_the_agent_gives() {
     // No coordinate reaches the audit log.
     let rows = json!(w.db.audit_rows().await).to_string();
     assert!(!rows.contains("59.9") && !rows.contains("40.0"), "{rows}");
+}
+
+#[tokio::test]
+async fn a_forecast_finds_a_named_place_in_the_same_call_and_says_what_it_found() {
+    // specs/053 FR-007 to FR-009: a town or postcode, found with
+    // Open-Meteo's geocoding, then forecast; the result says the place
+    // found; no match is refused before any forecast is asked.
+    let (w, svc) = served().await;
+    let r = forecast(&w, json!({"place": "Fairfax"})).await.unwrap();
+    assert_eq!(r["place"], "Fairfax, California, United States");
+    assert_eq!(r["latitude"], 37.97);
+    let seen = svc.seen();
+    let (found, asked) = (&seen[seen.len() - 2], &seen[seen.len() - 1]);
+    assert_eq!(found.path, "/v1/search");
+    assert_eq!(found.param("name"), Some("Fairfax"));
+    assert_eq!(found.param("count"), Some("1"));
+    assert_eq!(asked.path, "/v1/forecast");
+    assert_eq!(asked.param("latitude"), Some("37.9700"));
+    // The parts after a comma pick among the matches.
+    let r = forecast(&w, json!({"place": "Fairfax, Virginia"}))
+        .await
+        .unwrap();
+    assert_eq!(r["place"], "Fairfax, Virginia, United States");
+    assert_eq!(svc.seen()[svc.seen().len() - 2].param("count"), Some("10"));
+    // A street, which the service can't find, is passed over for the
+    // town after it, in as many tries as parts, three at most.
+    let n = svc.seen().len();
+    let r = forecast(&w, json!({"place": "4 Main St, Fairfax, VA"}))
+        .await
+        .unwrap();
+    assert_eq!(r["latitude"], 37.97);
+    let tried: Vec<String> = svc.seen()[n..]
+        .iter()
+        .filter(|a| a.path == "/v1/search")
+        .map(|a| a.param("name").unwrap().to_string())
+        .collect();
+    assert_eq!(tried, ["4 Main St", "Fairfax"]);
+    // A postcode.
+    let r = forecast(&w, json!({"place": "22030"})).await.unwrap();
+    assert_eq!(r["place"], "Fairfax, Virginia");
+    // Coordinates given: no place is said.
+    let r = forecast(&w, at(json!({}))).await.unwrap();
+    assert!(r.get("place").is_none());
+    // No match: refused, and no forecast asked.
+    let n = svc.seen().len();
+    let e = forecast(&w, json!({"place": "a, b, c, d"}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (
+            400,
+            "No place matched that name; nothing was asked. Give a town or postcode, or latitude and longitude."
+        )
+    );
+    let after = &svc.seen()[n..];
+    assert_eq!(after.len(), 3);
+    assert!(after.iter().all(|a| a.path == "/v1/search"));
+    // The place service failing: refused, saying so.
+    let e = forecast(&w, json!({"place": "broken"})).await.unwrap_err();
+    assert_eq!(
+        (e.status, e.message.as_str()),
+        (
+            502,
+            "The place service answered with an error; no forecast."
+        )
+    );
+    // Neither the place's name nor where it is reaches the audit log.
+    let rows = json!(w.db.audit_rows().await).to_string();
+    for kept in ["Fairfax", "Virginia", "22030", "37.97"] {
+        assert!(!rows.contains(kept), "{kept}: {rows}");
+    }
+}
+
+#[test]
+fn a_match_is_picked_by_the_parts_that_narrow_it() {
+    // specs/053 FR-008
+    let body = json!({"results": [
+        {"name": "Paris", "latitude": 33.66, "longitude": -95.55, "admin1": "Texas",
+         "country": "United States", "country_code": "US"},
+        {"name": "Paris", "latitude": 48.85, "longitude": 2.35, "admin1": "Île-de-France",
+         "country": "France", "country_code": "FR"},
+        {"name": "No coordinates", "admin1": "Somewhere"},
+    ]});
+    let at = |p: Option<Found>| p.map(|f| (f.latitude, f.longitude));
+    assert_eq!(at(pick(&body, &[])), Some((33.66, -95.55)));
+    assert_eq!(at(pick(&body, &["fr"])), Some((48.85, 2.35)));
+    assert_eq!(at(pick(&body, &["France"])), Some((48.85, 2.35)));
+    assert_eq!(at(pick(&body, &["Atlantis"])), Some((33.66, -95.55)));
+    assert_eq!(at(pick(&body, &["Somewhere"])), Some((33.66, -95.55)));
+    assert_eq!(
+        pick(&body, &["texas"]).unwrap().name,
+        "Paris, Texas, United States"
+    );
+    assert!(pick(&json!({}), &[]).is_none());
+    assert!(pick(&json!({"results": []}), &[]).is_none());
 }
 
 #[test]

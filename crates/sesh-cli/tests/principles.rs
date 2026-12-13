@@ -129,6 +129,14 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/weather/client.rs"],
         cli: &[],
     },
+    // specs/053 (ADR 0051): Open-Meteo's geocoding, for a forecast named
+    // by its place, held by the same seam as its forecasts.
+    Component {
+        name: "Open-Meteo's geocoding",
+        markers: &["geocoding-api.open-meteo.com"],
+        gateway: &["features/weather/client.rs"],
+        cli: &[],
+    },
     Component {
         name: "Nominatim",
         markers: &["nominatim.openstreetmap.org", "jsonv2"],

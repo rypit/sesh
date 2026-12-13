@@ -6,10 +6,13 @@
 //!   (`units`), else the operator's (`[features.weather] units`, 1), else
 //!   metric. Nothing an agent wrote chooses them, and the result says
 //!   which they are.
-//! - There is no home (specs/053): the agent passes the place's latitude
-//!   and longitude, which it has from the person, their memory or the
-//!   chat, or from `places.geocode`. Coordinates never reach the audit
-//!   log.
+//! - There is no home (specs/053): the agent names the place, a town or
+//!   postcode it has from the person, their memory or the chat, or gives
+//!   its latitude and longitude. A name is found with Open-Meteo's
+//!   geocoding API in the same call (ADR 0051), and the result says the
+//!   place found, so the agent and the person see what was matched;
+//!   none found is refused. Neither a place's name nor its coordinates
+//!   reach the audit log.
 //! - Its one way out is its seam, `client.rs`; it keeps nothing.
 
 mod client;
@@ -23,18 +26,19 @@ use crate::core::declare::{
 use futures_util::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Value;
 
 pub static WEATHER: Feature = Feature {
     id: "weather",
     about: Words::new(
         "Weather forecasts: weather.forecast gives each day's highest and lowest temperature, \
-precipitation and a summary, in metric or imperial units, for a place's coordinates.",
+precipitation and a summary, in metric or imperial units, for a place.",
     ),
     actions: &[Action {
         id: "forecast",
         about: Words::new(
-            "Daily forecast in metric (°C, mm) or imperial (°F, inches): date, max/min, precipitation, \
-summary.",
+            "Daily forecast in metric (°C, mm) or imperial (°F, inches): the place found, then each \
+day's date, max/min, precipitation, summary.",
         ),
         does: Does::Read,
         surfaces: Surfaces {
@@ -46,7 +50,7 @@ summary.",
     cards: &[],
     hooks: Hooks::NONE,
     schema: Schema::NONE,
-    outside: &[client::OPEN_METEO],
+    outside: &[client::OPEN_METEO, client::OPEN_METEO_GEOCODING],
     credentials: &[],
     purposes: &[],
     searchable: &[],
@@ -88,11 +92,14 @@ pub enum Units {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
-    /// The place they mean, else where they live from your memories; `places.geocode` turns an address into these.
+    /// A town or postcode: the one they mean, else where they live from your memories.
+    #[schemars(length(min = 1, max = 200))]
+    pub place: Option<String>,
+    /// With longitude, in place of `place`.
     #[schemars(range(min = -90.0, max = 90.0))]
-    pub latitude: f64,
+    pub latitude: Option<f64>,
     #[schemars(range(min = -180.0, max = 180.0))]
-    pub longitude: f64,
+    pub longitude: Option<f64>,
     /// How many days, from today (3 if left out).
     #[schemars(range(min = 1, max = 7))]
     pub days: Option<u64>,
@@ -100,17 +107,30 @@ pub struct Forecast {
     pub units: Option<Units>,
 }
 
+const WHERE: Words =
+    Words::new("Give a place, or both latitude and longitude, not both; nothing was asked.");
+
 fn forecast<'a>(cx: &'a mut Cx<'_>, args: Forecast) -> BoxFuture<'a, Result<Outcome, Refusal>> {
     Box::pin(async move {
-        let (lat, lon) = (args.latitude, args.longitude);
+        let place = args.place.as_deref().map(str::trim);
+        let (lat, lon, found) = match (place, args.latitude, args.longitude) {
+            (Some(p), None, None) if !p.is_empty() => {
+                let f = client::locate(cx, p).await?;
+                (f.latitude, f.longitude, Some(f.name))
+            }
+            (None, Some(lat), Some(lon)) => (lat, lon, None),
+            _ => return Err(Refusal::Invalid(WHERE)),
+        };
         let days = args.days.unwrap_or(3);
         let units = args.units.unwrap_or(if cx.settings.get(UNITS) == 1.0 {
             Units::Imperial
         } else {
             Units::Metric
         });
-        Ok(Outcome::result(
-            client::forecast(cx, lat, lon, days, units).await?,
-        ))
+        let mut result = client::forecast(cx, lat, lon, days, units).await?;
+        if let Some(name) = found {
+            result["place"] = Value::String(name);
+        }
+        Ok(Outcome::result(result))
     })
 }

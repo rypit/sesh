@@ -23,4 +23,6 @@ description: "Task list for spec 053: no home"
 
 - [x] T006 `README.md`, `docs/architecture/solutions-architecture.md`, the ledger (L-OTH-014, L-OTH-019, L-MDL-028).
 - [x] T007 `make check`: `the_whole_tool_list_fits_a_turn` and the conformance walk pass untouched (FR-005, FR-006).
-- [ ] T008 CI: `household_stack` and `eval_stack`.
+- [x] T008 [US1] `places/tests.rs`, `weather/tests.rs`, failing: a `place` is found and searched or forecast in the same call; the result says what was found; no match and both forms are refused; a comma-written name is tried by parts (FR-007 to FR-009).
+- [x] T009 [US1] `locate` in each `client.rs`, the arguments, ADR 0051, the component map, the fakes, the stub's scripts and the eval prompts (plan D7). T008 passes.
+- [ ] T010 CI: `household_stack` and `eval_stack`.

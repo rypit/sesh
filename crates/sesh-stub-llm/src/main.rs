@@ -304,12 +304,7 @@ fn direct(code: &str) -> Option<Vec<Round>> {
             .find(|x| x["name"].as_str().is_some_and(|n| n.contains(part)))
     }
     let web = || call("web_search", json!({"query": "varden beacon"}));
-    let forecast = || {
-        call(
-            "weather_forecast",
-            json!({"latitude": 59.91, "longitude": 10.75}),
-        )
-    };
+    let forecast = || call("weather_forecast", json!({"place": "Varden"}));
     Some(match code {
         c if c == FILES_NEWEST => read_one(|rows| rows.last()),
         c if c == FILE_TICKET => read_one(|rows| named(rows, "ferry")),
@@ -587,8 +582,8 @@ const FILE_MAKE: &str = "async () => { const f = await files.write({ filename: \
 /// specs/028 slice 3: one script has the gateway make a PDF and a
 /// spreadsheet, and hands both over.
 const FILE_DOCS: &str = "async () => { const p = await files.make({ filename: \"ferry-report.pdf\", title: \"Ferry prices\", content: [{ heading: \"Summary\" }, { text: \"Nordline is cheapest this spring.\" }, { list: [\"Nordline: 240 kr\", \"Skarv: 310 kr\"] }, { table: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"Skarv\", 310]] }] }); const x = await files.make({ filename: \"ferry-report.xlsx\", sheets: [{ title: \"Prices\", rows: [[\"Line\", \"Price\"], [\"Nordline\", 240], [\"=SUM(B2:B3)\", \"=1+1\"]] }] }); await files.give({ id: p.id }); return await files.give({ id: x.id }); }";
-const FORECAST: &str = "async () => await weather.forecast({ latitude: 59.91, longitude: 10.75 })";
-const BOTH: &str = "async () => ({ web: await web.search({ query: \"varden beacon\" }), forecast: await weather.forecast({ latitude: 59.91, longitude: 10.75 }) })";
+const FORECAST: &str = "async () => await weather.forecast({ place: \"Varden\" })";
+const BOTH: &str = "async () => ({ web: await web.search({ query: \"varden beacon\" }), forecast: await weather.forecast({ place: \"Varden\" }) })";
 const BAD: &str =
     "async () => await web.search({ query: \"hollin ferry timetable\", user: \"bob\" })";
 const FIXED: &str = "async () => await web.search({ query: \"hollin ferry timetable\" })";
@@ -2906,7 +2901,7 @@ mod tests {
             calls_of(&first),
             vec![(
                 "tool_sesh_weather_forecast".to_string(),
-                json!({"latitude": 59.91, "longitude": 10.75})
+                json!({"place": "Varden"})
             )]
         );
         let said = agent_scripted(&req(

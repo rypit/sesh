@@ -1,8 +1,10 @@
 //! weather's seam (constitution VIII; ADR 0043 d9): the one module that
-//! reaches Open-Meteo, through the core's `cx.outside` only. It asks for
-//! a place's daily forecast, its coordinates rounded to four places, in
-//! metric or imperial units (specs/050), and maps each day. The reply is
-//! read whole under its limit by the core, never cut.
+//! reaches Open-Meteo, through the core's `cx.outside` only. It finds a
+//! place named by a town or postcode with Open-Meteo's geocoding API
+//! (specs/053, ADR 0051), asks for a place's daily forecast, its
+//! coordinates rounded to four places, in metric or imperial units
+//! (specs/050), and maps each day. Each reply is read whole under its
+//! limit by the core, never cut.
 
 use super::Units;
 use crate::core::cx::{Cx, Refusal};
@@ -18,6 +20,112 @@ pub const OPEN_METEO: Outside = Outside {
     reply_max: 2 << 20,
     secs: 15,
 };
+
+/// Open-Meteo's geocoding API (ADR 0051), unless the operator puts it
+/// elsewhere (a test stack's fakes).
+pub const OPEN_METEO_GEOCODING: Outside = Outside {
+    component: "open-meteo-geocoding",
+    hosts: Hosts::At("https://geocoding-api.open-meteo.com"),
+    reply_max: 1 << 20,
+    secs: 15,
+};
+
+/// The most comma-separated parts of a place tried, left to right, and
+/// the most matches read for one followed by others that narrow it.
+const PARTS_TRIED: usize = 3;
+const NARROWED_MAX: usize = 10;
+
+const NO_PLACE: Words = Words::new(
+    "No place matched that name; nothing was asked. Give a town or postcode, or latitude and longitude.",
+);
+const PLACE_FAILED: Words = Words::new("The place service answered with an error; no forecast.");
+const PLACE_UNREADABLE: Words =
+    Words::new("The place service sent places that could not be read; no forecast.");
+
+/// A place found by its name: where it is, and what it is called, which
+/// others wrote.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub name: String,
+}
+
+/// The place a town or postcode names. Open-Meteo matches one name, so a
+/// place written with commas ("Fairfax, Virginia") is tried a part at a
+/// time, left to right, and the parts after the one tried pick among its
+/// matches; the first match is taken otherwise. No match is refused.
+pub async fn locate(cx: &Cx<'_>, place: &str) -> Result<Found, Refusal> {
+    let parts: Vec<&str> = place
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    for (i, name) in parts.iter().enumerate().take(PARTS_TRIED) {
+        let hints = &parts[i + 1..];
+        let q = locate_request(name, !hints.is_empty());
+        let pairs: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let r = cx
+            .outside
+            .call(
+                OPEN_METEO_GEOCODING.component,
+                "/v1/search",
+                &pairs,
+                Req::default(),
+            )
+            .await?;
+        if !r.success() {
+            return Err(Refusal::Outside(PLACE_FAILED));
+        }
+        let body = r.json().ok_or(Refusal::Outside(PLACE_UNREADABLE))?;
+        if let Some(found) = pick(&body, hints) {
+            return Ok(found);
+        }
+    }
+    Err(Refusal::Invalid(NO_PLACE))
+}
+
+/// The query for one name's matches: one, unless others narrow it.
+pub fn locate_request(name: &str, narrowed: bool) -> Vec<(&'static str, String)> {
+    let count = if narrowed { NARROWED_MAX } else { 1 };
+    vec![
+        ("name", name.to_string()),
+        ("count", count.to_string()),
+        ("format", "json".into()),
+    ]
+}
+
+/// The first match with coordinates whose region or country is one of
+/// `hints`, else the first with coordinates. Its name is the place's,
+/// its region's and its country's, as Open-Meteo gives them.
+pub fn pick(body: &Value, hints: &[&str]) -> Option<Found> {
+    let results = body["results"].as_array()?;
+    let located: Vec<&Value> = results
+        .iter()
+        .filter(|r| r["latitude"].is_f64() || r["latitude"].is_i64())
+        .filter(|r| r["longitude"].is_f64() || r["longitude"].is_i64())
+        .collect();
+    let named = |r: &Value, hint: &str| {
+        ["admin1", "admin2", "admin3", "country", "country_code"]
+            .iter()
+            .any(|k| r[*k].as_str().is_some_and(|v| v.eq_ignore_ascii_case(hint)))
+    };
+    let r = located
+        .iter()
+        .find(|r| hints.iter().any(|h| named(r, h)))
+        .or(located.first())?;
+    let mut name: Vec<&str> = Vec::new();
+    for k in ["name", "admin1", "country"] {
+        if let Some(v) = r[k].as_str().filter(|v| !v.is_empty() && !name.contains(v)) {
+            name.push(v);
+        }
+    }
+    Some(Found {
+        latitude: r["latitude"].as_f64()?,
+        longitude: r["longitude"].as_f64()?,
+        name: name.join(", "),
+    })
+}
 
 /// The daily values asked for.
 const DAILY: &str = "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code";
