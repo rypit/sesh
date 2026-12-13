@@ -200,7 +200,7 @@ pub(crate) mod tests {
     use crate::webui::Features;
     use serde_json::json;
 
-    const POLICY: &str = "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'";
+    const POLICY: &str = "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'";
 
     /// What a correctly pinned Open WebUI reports.
     pub(crate) fn pinned() -> Features {

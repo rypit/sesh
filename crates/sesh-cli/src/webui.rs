@@ -746,13 +746,18 @@ pub fn features(http: &dyn Http, base: &str, token: &str, models: &[String]) -> 
 /// stored HTML file would be a page of someone else's in the chat
 /// (`blob:` is Open WebUI's own preview of a file, scripts off). A
 /// script reaches only Open WebUI, and a form is sent only there, so
-/// nothing shown in the chat can send anything out.
+/// nothing shown in the chat can send anything out. A stylesheet and a
+/// font come only from Open WebUI too, so a reply's `<style>` can't
+/// `@import` or load a font from another site, a `<base>` can't point
+/// its links elsewhere, and no other site can frame the chat
+/// (specs/064). Open WebUI's own scripts are still untouched: no
+/// `default-src` or `script-src` (specs/018 R5).
 pub fn content_security_policy(approvals_base_url: &str) -> String {
     let url = approvals_base_url.trim();
     let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     format!(
-        "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src {scheme}://{host} blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'"
+        "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src {scheme}://{host} blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'"
     )
 }
 
@@ -1281,7 +1286,7 @@ pub(crate) mod tests {
         let p = content_security_policy("http://sesh.tail1234.ts.net:7002/");
         assert_eq!(
             p,
-            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://sesh.tail1234.ts.net:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'"
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://sesh.tail1234.ts.net:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'"
         );
         assert!(
             content_security_policy("https://h/base/path?x#y")
@@ -1298,9 +1303,19 @@ pub(crate) mod tests {
         }
         assert!(IFRAME_POLICY.starts_with("default-src 'none';"));
         assert!(
-            !p.contains("default-src"),
+            !p.contains("default-src") && !p.contains("script-src"),
             "Open WebUI's own scripts are untouched"
         );
+        // specs/064: no stylesheet, font, base or framing from another
+        // site.
+        for part in [
+            "style-src 'self' 'unsafe-inline'",
+            "font-src 'self' data:",
+            "base-uri 'self'",
+            "frame-ancestors 'self'",
+        ] {
+            assert!(p.split("; ").any(|d| d == part), "{part}");
+        }
     }
 
     #[test]
