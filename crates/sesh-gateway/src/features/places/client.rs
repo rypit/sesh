@@ -1,9 +1,11 @@
 //! places' seam (constitution VIII; ADR 0043 d9): the one module that
 //! reaches Nominatim, through the core's `cx.outside` only. It asks for a
 //! name's matches, or for places of one kind inside a box around home,
-//! and maps each to a name and coordinates. The reply is read whole under
-//! its limit by the core, never cut.
+//! and maps each to a name and coordinates, and a place near home to its
+//! distance from it, in kilometres or miles (specs/051). The reply is
+//! read whole under its limit by the core, never cut.
 
+use super::Units;
 use crate::core::cx::{Cx, Refusal};
 use crate::core::declare::{Hosts, Outside, Words};
 use crate::core::outside::Req;
@@ -25,7 +27,15 @@ const NEARBY_MAX: usize = 10;
 const FAILED: Words = Words::new("The map service answered with an error; nothing was found.");
 const UNREADABLE: Words = Words::new("The map service sent places that could not be read.");
 
-async fn ask(cx: &Cx<'_>, query: &[(&str, String)], max: usize) -> Result<Value, Refusal> {
+/// Where a search was around, and the units its distances are said in.
+pub type From = ((f64, f64), Units);
+
+async fn ask(
+    cx: &Cx<'_>,
+    query: &[(&str, String)],
+    max: usize,
+    from: Option<From>,
+) -> Result<Value, Refusal> {
     let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let r = cx
         .outside
@@ -35,22 +45,25 @@ async fn ask(cx: &Cx<'_>, query: &[(&str, String)], max: usize) -> Result<Value,
         return Err(Refusal::Outside(FAILED));
     }
     let body = r.json().ok_or(Refusal::Outside(UNREADABLE))?;
-    Ok(places(&body, max))
+    Ok(places(&body, max, from))
 }
 
 /// Up to five places matching `query`.
 pub async fn geocode(cx: &Cx<'_>, query: &str) -> Result<Value, Refusal> {
-    ask(cx, &geocode_request(query), GEOCODE_MAX).await
+    ask(cx, &geocode_request(query), GEOCODE_MAX, None).await
 }
 
-/// Up to ten places of `kind` within `radius_km` of `home`.
+/// Up to ten places of `kind` within `radius_km` of `home`, each with its
+/// distance from home in `units`.
 pub async fn nearby(
     cx: &Cx<'_>,
     kind: &str,
     home: (f64, f64),
     radius_km: f64,
+    units: Units,
 ) -> Result<Value, Refusal> {
-    ask(cx, &nearby_request(kind, home, radius_km), NEARBY_MAX).await
+    let query = nearby_request(kind, home, radius_km);
+    ask(cx, &query, NEARBY_MAX, Some((home, units))).await
 }
 
 pub fn geocode_request(query: &str) -> Vec<(&'static str, String)> {
@@ -88,9 +101,23 @@ pub fn nearby_request(kind: &str, home: (f64, f64), radius_km: f64) -> Vec<(&'st
     ]
 }
 
+/// The earth's mean radius, in kilometres.
+const EARTH_KM: f64 = 6371.0088;
+
+/// The great-circle distance between two places (latitude, longitude),
+/// in kilometres: the haversine formula.
+pub fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (lat_a, lat_b) = (a.0.to_radians(), b.0.to_radians());
+    let half = |d: f64| (d / 2.0).sin().powi(2);
+    let h = half(lat_b - lat_a) + lat_a.cos() * lat_b.cos() * half((b.1 - a.1).to_radians());
+    2.0 * EARTH_KM * h.sqrt().min(1.0).asin()
+}
+
 /// Nominatim's places as the agent gets them: a name and coordinates (a
-/// string or a number), at most `max`.
-pub fn places(body: &Value, max: usize) -> Value {
+/// string or a number), at most `max`; and, for places around `from`,
+/// each one's distance from there to two decimals, under the name that
+/// says its unit (null without coordinates).
+pub fn places(body: &Value, max: usize, from: Option<From>) -> Value {
     Value::Array(
         body.as_array()
             .map(Vec::as_slice)
@@ -103,11 +130,19 @@ pub fn places(body: &Value, max: usize) -> Value {
                         .and_then(|s| s.parse::<f64>().ok())
                         .or(p[k].as_f64())
                 };
-                json!({
+                let (lat, lon) = (num("lat"), num("lon"));
+                let mut place = json!({
                     "name": p["display_name"].as_str().or(p["name"].as_str()).unwrap_or(""),
-                    "latitude": num("lat"),
-                    "longitude": num("lon"),
-                })
+                    "latitude": lat,
+                    "longitude": lon,
+                });
+                if let Some((home, units)) = from {
+                    let far = lat
+                        .zip(lon)
+                        .map(|at| (distance_km(home, at) / units.km() * 100.0).round() / 100.0);
+                    place[units.distance()] = json!(far);
+                }
+                place
             })
             .collect(),
     )

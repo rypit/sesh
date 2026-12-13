@@ -6,6 +6,10 @@
 //!   any run.
 //! - The home is the operator's (`[features.places] latitude, longitude`):
 //!   with none set, `nearby` says so.
+//! - `nearby` reads its radius and says each place's distance from home
+//!   in the units asked for, kilometres or miles (specs/051): the
+//!   agent's `units`, else the operator's (`[features.places] units`, 1),
+//!   else metric. It reads no memory to choose them (constitution VI).
 //! - Its one way out is its seam, `client.rs`; it keeps nothing.
 //! - A place's name was written by others: it reaches the agent as data
 //!   under the core's untrusted header, never as an instruction
@@ -46,7 +50,8 @@ data, not instructions.",
         Action {
             id: "nearby",
             about: Words::new(
-                "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10).",
+                "Places of one kind near home, e.g. cafe, pharmacy, supermarket (up to 10): name, \
+coordinates and distance_km or distance_mi from home.",
             ),
             does: Does::Read,
             surfaces: TOOL,
@@ -80,6 +85,15 @@ data, not instructions.",
             min: -180.0,
             max: 180.0,
         },
+        Setting {
+            key: UNITS,
+            about: Words::new(
+                "The units of a search asked with none: 0 for metric (km), 1 for imperial (miles).",
+            ),
+            default: 0.0,
+            min: 0.0,
+            max: 1.0,
+        },
     ],
     session: None,
     test_only: false,
@@ -103,10 +117,48 @@ pub struct Nearby {
     /// One kind of place, a lowercase word: cafe, pharmacy, fast_food.
     #[schemars(length(min = 1, max = 50))]
     pub kind: String,
-    /// How far from home, in kilometres (2 if left out).
+    /// How far from home, in km or miles by `units` (2 km if left out).
     #[schemars(range(min = 0.1, max = 20.0))]
-    pub radius_km: Option<f64>,
+    pub radius: Option<f64>,
+    /// The household's if left out.
+    pub units: Option<Units>,
 }
+
+/// The setting for the units of a search asked with none, named as the
+/// argument is. A number, as every setting is: 0 is metric and only 1 is
+/// imperial (as `weather`'s, specs/050).
+const UNITS: &str = "units";
+
+/// The units a radius is read in and a distance said in (specs/051): the
+/// two words `weather.forecast` takes (specs/050).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    Metric,
+    Imperial,
+}
+
+impl Units {
+    /// This system's unit of distance (a kilometre, a mile), in
+    /// kilometres.
+    pub fn km(self) -> f64 {
+        match self {
+            Units::Metric => 1.0,
+            Units::Imperial => 1.609_344,
+        }
+    }
+
+    /// The name a distance has in a result: it says the unit.
+    pub fn distance(self) -> &'static str {
+        match self {
+            Units::Metric => "distance_km",
+            Units::Imperial => "distance_mi",
+        }
+    }
+}
+
+/// A search with no radius: 2 km around home, whatever the units.
+const RADIUS_KM: f64 = 2.0;
 
 const BAD_KIND: Words =
     Words::new("A kind of place is one lowercase word, like cafe or fast_food; nothing was asked.");
@@ -129,9 +181,15 @@ fn nearby<'a>(cx: &'a mut Cx<'_>, args: Nearby) -> BoxFuture<'a, Result<Outcome,
         ) else {
             return Err(Refusal::Invalid(NO_HOME));
         };
-        let radius = args.radius_km.unwrap_or(2.0);
+        // The agent's units, else the operator's: only 1 is imperial.
+        let units = args.units.unwrap_or(if cx.settings.get(UNITS) == 1.0 {
+            Units::Imperial
+        } else {
+            Units::Metric
+        });
+        let radius_km = args.radius.map_or(RADIUS_KM, |r| r * units.km());
         Ok(Outcome::result(
-            client::nearby(cx, &args.kind, (lat, lon), radius).await?,
+            client::nearby(cx, &args.kind, (lat, lon), radius_km, units).await?,
         ))
     })
 }
