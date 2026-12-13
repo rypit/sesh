@@ -289,6 +289,17 @@ fn the_browser_and_news_keep_to_public_addresses(s: &Stack) {
             "agent = '{SAM}' AND feature = 'browser' AND action = 'open' AND outcome = 'allowed'"
         ))
     };
+    // A site new to a chat asks first (specs/055); sam's rule lets the
+    // open run, so it meets the egress refusal.
+    s.sesh_ok(&[
+        "rules",
+        "allow",
+        "sam",
+        "--action",
+        "browser.open",
+        "--site",
+        "fake-news.test",
+    ]);
     let before = opened();
     let a = relay_text(s, "[agent:browse] open the article");
     assert!(
