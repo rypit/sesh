@@ -11,7 +11,7 @@ The threat model found that an ask was decided by whoever held its
 link or card secret (F6), with ntfy carrying that link; that standing
 rules could widen to a public suffix and never lapsed (F21); that ask
 limits were per agent and every ask rang through quiet hours (F29); that
-a Google consent wasn't bound to its browser or the person's account
+a Google consent wasn't bound to its browser
 (F31); and that an ask's status page, the audit's name fields and
 SearXNG's many engines leaked who was asked what (F32). F28 adds that an
 agent's search read ungranted kinds, Paperless tags were global, and a
@@ -34,9 +34,10 @@ relay with its signed user header.
    never an address; every rule lapses, after 90 days unless set.
 4. Ask limits are the person's, across their agents. In quiet hours
    one ask rings; the rest wait for the summary.
-5. A consent is bound to its window's browser by a one-use cookie, and
-   to the person by the verified address in the ID token, which must be
-   the one in `users.toml`.
+5. A consent is bound to its window's browser by a one-use cookie.
+   Which account consents is not checked: typing a client and pressing
+   Connect are the person's own deliberate steps, so a consent with
+   another of their accounts is theirs to choose.
 6. The status page needs a token keyed by the gateway and names no
    person; the audit hashes `name`; SearXNG keeps four engines.
 7. An agent's every-kind search reads only its granted features; Paperless
@@ -47,8 +48,8 @@ relay with its signed user header.
 - Answering takes one more tap: Open WebUI's confirm dialog. A card
   opened outside the chat can't answer.
 - A gateway restart forgets pressed answers and status addresses.
-- A person needs an email in `users.toml` to connect a Google feature,
-  and must consent with that account.
+- A consent with an account other than the person's own is accepted
+  (F31's wrong-account case), by the owner's choice.
 - The stack tests and the eval answer through the test stack's admin
   port, playing the chat; a household's gateway has no such route.
 - A separate database role for all-owner sweeps is left for later.

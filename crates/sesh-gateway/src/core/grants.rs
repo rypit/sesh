@@ -20,9 +20,9 @@
 //! - A consent is bound to the browser that opened its window (threat
 //!   model F31): the window's first address sets a one-use cookie, and
 //!   the authority's answer counts only with it, so a code sent back in
-//!   another browser stores nothing. And it is bound to the person: the
-//!   account that consented must have the verified address sesh holds
-//!   for them (`users.toml`); a person with none can't connect.
+//!   another browser stores nothing. Which account the person signs in
+//!   with at the authority is theirs to choose: they typed the client
+//!   and pressed Connect themselves.
 //! - Two calls needing a new access token at once make one request. A
 //!   rotated refresh token replaces the old one. An authority that says
 //!   the grant is gone has it forgotten here: the next call asks the
@@ -301,7 +301,6 @@ impl Kernel {
             c.binder = Some(super::asks::sha256_hex(&binder));
             (c.owner.clone(), c.feature, c.verifier.clone())
         };
-        let hint = self.directory.user(owner.as_str()).and_then(|u| u.email);
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let (c, g) = f.grant()?;
         let (client_at, _) = Self::grant_keys(f, c, g, &owner);
@@ -314,7 +313,6 @@ impl Kernel {
             g.scopes,
             &state,
             &verifier,
-            hint.as_deref(),
         )
         .map(|to| Went { to, binder })
     }
@@ -447,25 +445,6 @@ impl Kernel {
                 "Nothing was connected: the service refused sesh's client. Your operator checks its id, its secret and its redirect address.",
             ),
         })?;
-        // The account that consented is the person's own (threat model
-        // F31): its verified address is the one sesh holds for them.
-        let theirs = self
-            .directory
-            .user(consent.owner.as_str())
-            .and_then(|u| u.email)
-            .and_then(|e| sesh_core::normalize_email(&e));
-        let Some(theirs) = theirs else {
-            return Err((
-                "the person has no address in sesh",
-                "Nothing was connected: sesh has no email address for you. Your operator adds it first.",
-            ));
-        };
-        if tokens.email.as_deref() != Some(theirs.as_str()) {
-            return Err((
-                "another account consented",
-                "Nothing was connected: you signed in with an account other than your own address in sesh. Press Connect again and choose that account.",
-            ));
-        }
         // Every scope the feature declares, or nothing: a grant that
         // would fail later is not kept.
         if let Some(granted) = &tokens.scopes

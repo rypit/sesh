@@ -5,6 +5,6 @@
 - [x] T003 Tests then F21: no public-suffix widening; rules lapse after 90 days
 - [x] T004 Tests then F28: granted kinds only; tags by owner; `sesh` reserved
 - [x] T005 Tests then F29: limits by owner; one ask rings per quiet hours
-- [x] T006 Tests then F31: consent cookie; verified address match
+- [x] T006 Tests then F31: consent cookie
 - [x] T007 Tests then F32: status token; name hash; trimmed engines
 - [x] T008 ADR 0068, architecture notes

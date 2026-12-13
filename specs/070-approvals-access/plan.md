@@ -28,8 +28,7 @@
   owner), `sesh-core` (reserved `sesh`).
 - F29: `core/asks.rs` (counts by owner), `core/notify.rs` (one ask rings
   per quiet hours).
-- F31: `core/seams/oauth.rs` (identity scopes, hint, ID token email),
-  `core/grants.rs` (cookie binder, address match), `cards/routes.rs`,
+- F31: `core/grants.rs` (cookie binder), `cards/routes.rs`,
   the stub authority.
 - F32: `core/agents/status.rs` (token, no name), `core/audit.rs` (name
   hash), `deploy/searxng/settings.yml`.

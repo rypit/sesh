@@ -1058,8 +1058,8 @@ impl Card {
 /// A person's consent on the connect page at `link` (specs/039): the
 /// `client` (its id and its secret) saved, Connect pressed, the window's
 /// first address followed to the authority's, and the gateway's own way
-/// back opened with the state, the fake authority's code for the hinted
-/// account and the window's cookie (threat model F31). The authority's
+/// back opened with the state, the fake authority's code and the
+/// window's cookie (threat model F31). The authority's
 /// page itself is skipped: it is inside the stack's network, and all it
 /// does is send the browser back.
 ///
@@ -1105,9 +1105,8 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("state="))
         .expect("the consent's address carries a state");
-    let code = stub_code(to);
     let mut r = once
-        .get(&format!("{origin}/grant/back?state={state}&code={code}"))
+        .get(&format!("{origin}/grant/back?state={state}&code=stub-code"))
         .header("cookie", &cookie)
         .call()
         .unwrap();
@@ -1116,32 +1115,6 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         said.contains("is connected"),
         "the consent's way back: {said}"
     );
-}
-
-/// The code the stub authority's consent ends with for the account the
-/// gateway hinted in the consent address `to` (its `login_hint`), as the
-/// stub's `fakes/oauth.rs` makes it: its own code and the address in
-/// hexadecimal. The account that consents must be the person's own
-/// (threat model F31).
-fn stub_code(to: &str) -> String {
-    let hint = to
-        .split(['?', '&'])
-        .find_map(|p| p.strip_prefix("login_hint="))
-        .unwrap_or("");
-    let mut bytes = Vec::new();
-    let mut it = hint.bytes();
-    while let Some(b) = it.next() {
-        match b {
-            b'%' => {
-                let h: String = it.by_ref().take(2).map(char::from).collect();
-                bytes.push(u8::from_str_radix(&h, 16).unwrap_or(b'?'));
-            }
-            b'+' => bytes.push(b' '),
-            b => bytes.push(b),
-        }
-    }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("stub-code.{hex}")
 }
 
 /// The consent's cookie, as the window's first address set it: sent back

@@ -876,6 +876,9 @@ pub fn connect_grants(http: &dyn Http, admin_token: &str, served: &Served) -> Re
 /// the fake authority takes, worth nothing anywhere else.
 const FAKE_CLIENT: (&str, &str) = ("stub-client", "stub-client-value");
 
+/// The code the fake authority's consent ends with (`fakes/oauth.rs`).
+const FAKE_CODE: &str = "stub-code";
+
 /// A person's consent on the connect card at `address` (its secret in
 /// the fragment): the client saved if none is yet, Connect pressed, the window's first
 /// address followed to the authority's, and the gateway's own way back
@@ -931,39 +934,13 @@ pub fn consent(address: &str) -> Result<()> {
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("state="))
         .context("the consent's address has no state")?;
-    let back = format!("{origin}/grant/back?state={state}&code={}", stub_code(to));
+    let back = format!("{origin}/grant/back?state={state}&code={FAKE_CODE}");
     let mut r = agent.get(back.as_str()).header("cookie", &cookie).call()?;
     let said = r.body_mut().read_to_string().unwrap_or_default();
     if !said.contains("is connected") {
         bail!("the consent didn't connect");
     }
     Ok(())
-}
-
-/// The code the stub authority's consent ends with for the account the
-/// gateway hinted in the consent address `to` (its `login_hint`), as the
-/// stub's `fakes/oauth.rs` makes it: its own code and the address in
-/// hexadecimal. The account that consents must be the person's own
-/// (threat model F31).
-fn stub_code(to: &str) -> String {
-    let hint = to
-        .split(['?', '&'])
-        .find_map(|p| p.strip_prefix("login_hint="))
-        .unwrap_or("");
-    let mut bytes = Vec::new();
-    let mut it = hint.bytes();
-    while let Some(b) = it.next() {
-        match b {
-            b'%' => {
-                let h: String = it.by_ref().take(2).map(char::from).collect();
-                bytes.push(u8::from_str_radix(&h, 16).unwrap_or(b'?'));
-            }
-            b'+' => bytes.push(b' '),
-            b => bytes.push(b),
-        }
-    }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("stub-code.{hex}")
 }
 
 /// The consent's cookie, as the window's first address set it: sent back

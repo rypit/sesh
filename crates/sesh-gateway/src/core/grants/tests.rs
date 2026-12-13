@@ -73,10 +73,8 @@ async fn begin(l: &Linked, c: &TestCard) -> (String, String) {
     };
     assert_eq!(q("client_id"), "cid-1");
     assert_eq!(q("redirect_uri"), "https://sesh.example/grant/back");
-    // Which account consents is asked too, hinting the person's own
-    // (threat model F31).
-    assert_eq!(q("scope"), "s.read s.write openid email");
-    assert_eq!(q("login_hint"), "ana@example.org");
+    assert_eq!(q("scope"), "s.read s.write");
+    assert!(!to.contains("login_hint"));
     assert_eq!(q("code_challenge_method"), "S256");
     assert_eq!(q("access_type"), "offline");
     assert!(!to.contains("cs-secret-1") && !to.contains(&went.binder));
@@ -334,7 +332,7 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
         assert!(why.contains(says), "{code}: {why}");
     }
     // Threat model F31: the code came back in another browser (no
-    // cookie, or another's), or another account consented.
+    // cookie, or another's).
     for cookie in [None, Some("0".repeat(48))] {
         let (state, _) = begin(&l, &c).await;
         let why = not(l
@@ -344,28 +342,6 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
             .await);
         assert!(why.contains("another browser"), "{why}");
     }
-    let (state, binder) = begin(&l, &c).await;
-    let why = not(l
-        .w
-        .kernel
-        .grant_back(&state, Some("stranger-code"), Some(&binder))
-        .await);
-    assert!(why.contains("account other than your own"), "{why}");
-    // A person sesh has no address for can't connect.
-    let (state, binder) = begin(&l, &c).await;
-    l.w.dir
-        .change(|_, u| u.users.iter_mut().for_each(|x| x.email = None));
-    let why = not(l
-        .w
-        .kernel
-        .grant_back(&state, Some("good-code"), Some(&binder))
-        .await);
-    assert!(why.contains("no email address"), "{why}");
-    l.w.dir.change(|_, u| {
-        u.users
-            .iter_mut()
-            .for_each(|x| x.email = Some(format!("{}@example.org", x.name)))
-    });
     assert!(l.stored(&token_at).is_none());
     assert_eq!(peek(&l, "a1", 2).await["connected"], false);
     // A person removed meanwhile: nothing.
@@ -549,7 +525,7 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
     };
     assert_eq!(
         (q("client_id").as_str(), q("scope").as_str()),
-        ("cid-1", "s.read openid email")
+        ("cid-1", "s.read")
     );
     let Back::Connected(service) =
         l.w.kernel

@@ -14,7 +14,7 @@ could widen to a whole public suffix and lasted for good (F21); that a
 looked up across owners, and a user named `sesh` would share the
 install's owner (F28); that one person's agents each had their own ask
 limits and every ask rang through quiet hours (F29); that a Google
-consent wasn't bound to the browser or the account that gave it (F31);
+consent wasn't bound to the browser that gave it (F31);
 and that an ask's status page needed no secret, the audit kept name
 fields, and every SearXNG default engine saw each query (F32).
 
@@ -29,7 +29,7 @@ fields, and every SearXNG default engine saw each query (F32).
 4. As a person, my agents together can ask me only so often, and at
    night only one ask wakes me.
 5. As a person, a Google account connects only from the browser that
-   started it, and only if it is my own address.
+   started it; which account I sign in with is mine to choose.
 6. As a person, nothing outside the chat learns who is asked what.
 
 ## Requirements
@@ -62,10 +62,11 @@ fields, and every SearXNG default engine saw each query (F32).
 - FR-011 A consent window's first address sets a one-use cookie
   (HttpOnly, SameSite=Lax, path `/grant/back`); the authority's answer
   without it stores nothing.
-- FR-012 Every consent asks for `openid email`, hinting the person's
-  address; it is kept only if the ID token, issued to the person's
-  client, names that address, verified. A person with no address in
-  `users.toml` can't connect.
+- FR-012 A consent asks only for the feature's own scopes. Which
+  account consents is not checked: the person typed their own client
+  and pressed Connect, both deliberate steps, so signing in with
+  another account is their choice (F31's wrong-account case, accepted
+  by the owner's decision of 2026-12-13).
 - FR-013 An ask's status page is `/status/<id>/<token>`, the token an
   HMAC of the id under a key drawn at start; a wrong token is 404. It
   names the agent, never the person.
