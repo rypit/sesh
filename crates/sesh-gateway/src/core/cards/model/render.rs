@@ -63,7 +63,7 @@ fn block(b: &Block, ck: Ck) -> String {
             super::icon::Icon::Warning.html(),
             w.html_at(ck)
         ),
-        Block::Quote(o) => format!("<div class=quote>{}</div>", o.html()),
+        Block::Quote(o) => quote(o, ck),
         Block::Fields(fs) => {
             let mut out = String::from("<dl class=fields>");
             for f in fs {
@@ -194,11 +194,41 @@ fn thing(icon: super::icon::Icon, title: String, sub: String) -> String {
     )
 }
 
+/// A quoted value longer than its box shows whole: more characters or
+/// more lines than these (specs/071, threat model F20).
+const LONG_CHARS: usize = 1_000;
+const LONG_LINES: usize = 20;
+
+/// Quoted outside text, in its box; a long one says, above it, how long
+/// it is and that the box scrolls.
+fn quote(o: &Outside, ck: Ck) -> String {
+    let shown = format!("<div class=quote>{}</div>", o.html());
+    let t = o.text();
+    let (chars, lines) = (t.chars().count(), t.lines().count());
+    if chars <= LONG_CHARS && lines <= LONG_LINES {
+        return shown;
+    }
+    let template = if lines == 1 {
+        "Long: {} characters on 1 line. Read all of it: the box scrolls."
+    } else {
+        "Long: {} characters on {} lines. Read all of it: the box scrolls."
+    };
+    let said = Words::fill(
+        template,
+        vec![Slot::Num(chars as i64), Slot::Num(lines as i64)],
+    );
+    format!(
+        "<p class=warn>{}{}</p>{shown}",
+        super::icon::Icon::Warning.html(),
+        said.html_at(ck)
+    )
+}
+
 fn value(v: &Value, ck: Ck) -> String {
     match v {
         Value::Outside(o) => o.html(),
         Value::Lines(ls) => lines(ls),
-        Value::Quote(o) => format!("<div class=quote>{}</div>", o.html()),
+        Value::Quote(o) => quote(o, ck),
         Value::Words(w) => w.html_at(ck),
         Value::Line(l) => l.html_at(ck),
         Value::Time(t) => t.html_at(ck),
@@ -790,6 +820,31 @@ data-style=relative>in 15 minutes</time></p>"
             }),
             "<div class=\"row\"><button type=button data-act=keep data-path=act class=alt>Keep</button></div>"
         );
+    }
+
+    #[test]
+    fn a_long_quote_says_it_is_long() {
+        // specs/071 (threat model F20): a value longer than its box shows
+        // whole says so, in the gateway's words, above it.
+        let warn = "<p class=warn>";
+        let short = "a line\n".repeat(20);
+        assert!(!one(Block::Quote(Outside::lines(&short, 5000))).contains(warn));
+        let lines = "a line\n".repeat(21);
+        let html = one(Block::Quote(Outside::lines(&lines, 5000)));
+        assert!(html.starts_with(warn), "{html}");
+        assert!(html.contains("147 characters on 21 lines"), "{html}");
+        let wide = "x".repeat(1001);
+        let html = one(Block::Fields(vec![Fact::new(
+            "Asked",
+            Value::Quote(Outside::lines(&wide, 5000)),
+        )]));
+        assert!(html.contains("1001 characters on 1 line"), "{html}");
+        assert!(
+            html.find(warn) < html.find("<div class=quote>"),
+            "the warning comes first: {html}"
+        );
+        let html = one(Block::Quote(Outside::lines(&"x".repeat(1000), 5000)));
+        assert!(!html.contains(warn), "{html}");
     }
 
     #[test]

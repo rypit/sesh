@@ -7,7 +7,7 @@
 
 use super::client::{self, arguments};
 use crate::core::cx::{Cx, Outcome, Refusal};
-use crate::core::declare::Words;
+use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::NoArgs;
 use crate::core::policy;
 use futures_util::future::BoxFuture;
@@ -273,6 +273,89 @@ fn by_id(a: &ById) -> Result<Value, Refusal> {
         ("eventId", Some(json!(a.id))),
         ("calendarId", a.calendar.as_ref().map(|c| json!(c))),
     ]))
+}
+
+/// The most people an ask's card names one by one.
+const PEOPLE_SHOWN: usize = 8;
+
+/// What a change, a removal or an answer is about (specs/071, threat
+/// model F17): the event as Google has it, read as the person when their
+/// card is drawn, never as the call names it. Its title, when it is, who
+/// organizes it and who else is on it.
+async fn about_event(
+    cx: &Cx<'_>,
+    id: &str,
+    calendar: Option<&str>,
+) -> Result<Vec<Described>, Refusal> {
+    let args = by_id(&ById {
+        id: id.to_string(),
+        calendar: calendar.map(str::to_string),
+    })?;
+    let r = client::call(cx, client::GET_EVENT, args).await?;
+    let raw = if r["event"].is_object() {
+        &r["event"]
+    } else {
+        &r
+    };
+    let e = one(&r, calendar)?;
+    let line = |label: &'static str, value: String| Described {
+        label: Words::new(label),
+        value,
+        kind: Shows::Line,
+    };
+    let organizer = client::organizer(raw);
+    let people: Vec<&str> = e["people"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["address"].as_str())
+        .filter(|a| Some(*a) != organizer.as_deref())
+        .collect();
+    let mut shown = people
+        .iter()
+        .take(PEOPLE_SHOWN)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if people.len() > PEOPLE_SHOWN {
+        shown.push_str(&format!(", +{}", people.len() - PEOPLE_SHOWN));
+    }
+    let when = match (e["start"].as_str(), e["end"].as_str()) {
+        (Some(s), Some(t)) => format!("{s} – {t}"),
+        (Some(s), None) => s.to_string(),
+        _ => String::new(),
+    };
+    Ok([
+        ("Event", e["title"].as_str().unwrap_or_default().to_string()),
+        ("When", when),
+        ("Organizer", organizer.unwrap_or_default()),
+        ("People on it", shown),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(l, v)| line(l, v))
+    .collect())
+}
+
+pub fn about_change<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Change,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move { about_event(cx, &a.id, a.calendar.as_deref()).await })
+}
+
+pub fn about_by_id<'a>(
+    cx: &'a mut Cx<'_>,
+    a: ById,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move { about_event(cx, &a.id, a.calendar.as_deref()).await })
+}
+
+pub fn about_respond<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Respond,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move { about_event(cx, &a.id, a.calendar.as_deref()).await })
 }
 
 /// The result as one event, or a refusal when it isn't one.

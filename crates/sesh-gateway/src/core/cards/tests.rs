@@ -936,7 +936,9 @@ fn every_card_in_the_gallery_draws_safely_and_its_page_needs_no_network() {
                 for ch in p.choices {
                     assert!(html.contains(&ch.label.html()), "{stem}");
                 }
-                if c.standing {
+                // A rule is offered only where one may answer the call
+                // (specs/071: `Ask::RuleIf`).
+                if c.rule_may(&(sample.args)()) {
                     assert!(html.contains("Always allow"), "{stem}");
                 } else {
                     assert!(!html.contains("Always allow"), "{stem}");

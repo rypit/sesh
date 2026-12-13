@@ -539,7 +539,7 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
         expires: Some(Time::new(v.expires_at, TimeStyle::Relative)),
     });
     let call = policy::scope_of(change.scope, args);
-    if let Some(offer) = policy::offer(change.scope, change.standing, &call) {
+    if let Some(offer) = policy::offer(change.scope, change.rule_may(args), &call) {
         let mut options = vec![("narrow", scope_line("Only ", &offer.narrow), true)];
         if offer.wide != offer.narrow {
             options.push(("wide", scope_line("Also ", &offer.wide), false));
@@ -812,12 +812,13 @@ impl Kernel {
                     .flatten()
                     .ok_or_else(bad)?;
                 let (_, change, _) = self.prompt_of(&ask.feature, &ask.action).ok_or_else(bad)?;
-                let call =
-                    policy::scope_of(change.scope, ask.args.as_ref().unwrap_or(&Value::Null));
-                let offer = policy::offer(change.scope, change.standing, &call).ok_or(Refused {
-                    status: 400,
-                    message: "This action offers no standing rule.".into(),
-                })?;
+                let args = ask.args.as_ref().unwrap_or(&Value::Null);
+                let call = policy::scope_of(change.scope, args);
+                let offer =
+                    policy::offer(change.scope, change.rule_may(args), &call).ok_or(Refused {
+                        status: 400,
+                        message: "This action offers no standing rule.".into(),
+                    })?;
                 let chosen = match sent["scope"].as_str() {
                     Some("wide") => offer.wide,
                     _ => offer.narrow,
