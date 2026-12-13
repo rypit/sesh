@@ -212,7 +212,10 @@ impl Plan {
         if let Some(p) = &self.person {
             out.push(format!("  person: {} <{}>", p.name, p.email));
             if o.admin_email.is_some() {
-                out.push("    they are also the chat's admin account".into());
+                out.push(match &o.admin_name {
+                    Some(n) => format!("    they are also the chat's admin account, shown as {n}"),
+                    None => "    they are also the chat's admin account".into(),
+                });
             }
         }
         if let Some(a) = &self.agent {
@@ -521,7 +524,24 @@ pub fn plan(
             |a| sesh_core::normalize_email(a).ok_or_else(|| "an email address".to_string()),
         )?;
         if new_install {
+            // Their account is the chat's admin, and Open WebUI shows it
+            // by this name, not its own "Admin" (specs/052 FR-004).
+            let offered = env("USER")
+                .filter(|u| init::valid_admin_name(u))
+                .unwrap_or_else(|| name.clone());
+            let shown = io.ask_checked(
+                "Their name, as the chat shows it",
+                Some(&offered),
+                |a| {
+                    if init::valid_admin_name(a) {
+                        Ok(a.to_string())
+                    } else {
+                        Err("1 to 64 letters, digits, spaces and . - _ ', starting with a letter or digit".into())
+                    }
+                },
+            )?;
             plan.init.admin_email = Some(email.clone());
+            plan.init.admin_name = Some(shown);
         }
         plan.person = Some(Person { name, email });
     } else {
@@ -715,7 +735,7 @@ mod tests {
 
     /// The whole of a first run's answers: Enter wherever one is offered.
     const FIRST: &str =
-        "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\nAna@Example.net\n\n\n";
+        "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\nAna@Example.net\nAna Lima\n\n\n";
 
     fn files(dir: &Path) -> Vec<String> {
         let mut out = vec![];
@@ -761,6 +781,7 @@ mod tests {
             plan.init,
             InitOptions {
                 admin_email: Some("ana@example.net".into()),
+                admin_name: Some("Ana Lima".into()),
                 ..crate::init::tests::real()
             }
         );
@@ -785,7 +806,7 @@ mod tests {
             "qwen3 (32768 tokens)",
             "vectors of 1024",
             "ana <ana@example.net>",
-            "admin account",
+            "admin account, shown as Ana Lima",
         ] {
             assert!(shown.contains(part), "{part}: {shown}");
         }
@@ -813,6 +834,7 @@ mod tests {
         assert!(!a.scripts);
         let s = secrets::Secrets::load(&dir).unwrap();
         assert_eq!(s.get(secrets::WEBUI_ADMIN_EMAIL), Some("ana@example.net"));
+        assert_eq!(s.get(secrets::WEBUI_ADMIN_NAME), Some("Ana Lima"));
         // No secret's value in anything said.
         let said = format!(
             "{printed}{shown}{}{}",
@@ -920,6 +942,8 @@ mod tests {
             "ana",
             "ana", // not an email
             "ana@example.net",
+            "$Ana", // not a name to show
+            "Ana Lima",
             "-x", // not an id
             "max",
             "web,telepathy", // not a feature
@@ -944,6 +968,7 @@ mod tests {
             "between 256 and 4,000,000",
             "starting with a letter",
             "an email address",
+            "letters, digits, spaces and . - _ '",
             "not starting with -",
             "no feature \"telepathy\"",
         ] {
@@ -993,12 +1018,14 @@ mod tests {
             &none,
             &opts,
             &|n| (n == "USER").then(|| "Sam".to_string()),
-            "\nsam@example.net\n\n\n",
+            "\nsam@example.net\n\n\n\n",
         );
         let plan = plan.unwrap();
         assert!(plan.init.stub && plan.configures);
-        // $USER, lowercased, is the name offered.
+        // $USER, lowercased, is the name offered; as it is, the name shown.
         assert!(printed.contains("[sam]"), "{printed}");
+        assert!(printed.contains("as the chat shows it [Sam]"), "{printed}");
+        assert_eq!(plan.init.admin_name.as_deref(), Some("Sam"));
         assert_eq!(plan.person.as_ref().unwrap().name, "sam");
         apply(&dir, &plan, &served()).unwrap();
         assert_eq!(
@@ -1029,7 +1056,7 @@ mod tests {
             (http.respond)(method, url, body)
         });
         let env = |n: &str| (n == "MY_KEY").then(|| "sk-VALUE".to_string());
-        let answers = "http://host.docker.internal:11434/v1\nsk-VALUE!\nOTHER_KEY\nMY_KEY\n\n\n\n384\n4096\n512\n512\nana\nana@example.net\n\n\n";
+        let answers = "http://host.docker.internal:11434/v1\nsk-VALUE!\nOTHER_KEY\nMY_KEY\n\n\n\n384\n4096\n512\n512\nana\nana@example.net\n\n\n\n";
         let (plan, printed) = run_plan(&dir, &wants, &Options::default(), &env, answers);
         let plan = plan.unwrap();
         assert_eq!(plan.init.api_key_env.as_deref(), Some("MY_KEY"));
@@ -1073,7 +1100,7 @@ mod tests {
             _ => (404, Value::Null),
         });
         // No models listed: each name is typed.
-        let answers = "http://localhost:11434/v1\nchat\nembed\nrerank\n4096\n512\n512\nana\nana@example.net\n\n\n";
+        let answers = "http://localhost:11434/v1\nchat\nembed\nrerank\n4096\n512\n512\nana\nana@example.net\n\n\n\n";
         let (plan, printed) = run_plan(&dir, &http, &Options::default(), &no_env, answers);
         let plan = plan.unwrap();
         assert_eq!(

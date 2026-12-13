@@ -66,6 +66,10 @@ enum Command {
         /// Email of the first Open WebUI admin account.
         #[arg(long)]
         admin_email: Option<String>,
+        /// The name Open WebUI shows for that account, when it makes it
+        /// (default: the email's local part); change it later in Open WebUI.
+        #[arg(long)]
+        admin_name: Option<String>,
         /// How many tokens the chat model takes in one call.
         #[arg(long, conflicts_with = "stub")]
         context: Option<u32>,
@@ -408,6 +412,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             model,
             stub,
             admin_email,
+            admin_name,
             context,
             embed_model,
             embed_dimensions,
@@ -421,6 +426,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 model,
                 stub,
                 admin_email,
+                admin_name,
                 context,
                 embed_model,
                 embed_dimensions,
