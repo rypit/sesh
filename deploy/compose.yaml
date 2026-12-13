@@ -114,6 +114,8 @@ services:
       SESH_INFERENCE_API_KEY: ${SESH_INFERENCE_API_KEY:-none}
       LITELLM_TELEMETRY: "False"
       STORE_MODEL_IN_DB: "False"
+      # No admin web page on the router's port (specs/063).
+      DISABLE_ADMIN_UI: "True"
     volumes:
       - ${SESH_DATA_DIR:?}/litellm.yaml:/app/config.yaml:ro
     ports:
