@@ -53,12 +53,12 @@ mod tests;
 pub mod totp;
 
 use crate::core::cx::{Cx, Refusal};
-use crate::core::declare::Shows;
 use crate::core::declare::{
     Action, Ask, Button, CardDecl, Change, Credential, CredentialKind, Does, Feature, FileSource,
     Hooks, Housekeeping, Icon, KeyField, Lifetime, Print, Prompt, Rights, Sample, SampleFile,
     Schema, SchemaStep, Screen, Searches, Session, Setting, Surfaces, ToolIn, Whose, Words,
 };
+use crate::core::declare::{SampleAbout, Shows};
 use crate::core::policy::{Kind, ScopeField, Source};
 use crate::core::sessions::{Input, Watching};
 use futures_util::future::BoxFuture;
@@ -237,8 +237,9 @@ form (for one that does, use browser.submit). Returns a snapshot.",
             id: "submit",
             about: Words::new(
                 "Submit a form by clicking its button n, naming the site the page is on, where the form sends \
-to (the button's `to`) and the button's label as the snapshot gives them. Runs only if the page \
-still shows that button, sending there. Returns a snapshot.",
+to (the button's `to`), the button's label and its `form` as the snapshot gives them. Your owner is \
+shown what the form's fields hold; it runs only if the page still shows that button, sending there, \
+and the fields still hold what they were shown. Returns a snapshot.",
             ),
             does: Does::Change(Change {
                 scope: SUBMIT_SCOPE,
@@ -268,13 +269,25 @@ still shows that button, sending there. Returns a snapshot.",
                             label: Words::new("Its number on the page"),
                             kind: Shows::Internal,
                         },
+                        KeyField {
+                            arg: "form",
+                            label: Words::new("Its form"),
+                            kind: Shows::Internal,
+                        },
                     ],
                     choices: &[],
-                    about: None,
+                    about: Some(crate::about!(actions::about_submit)),
                     samples: &[Sample {
                         name: "form",
-                        args: || json!({"n": 14, "site": "library.example", "sends_to": "library.example", "label": "Renew loans"}),
-                        about: &[],
+                        args: || {
+                            json!({"n": 14, "site": "library.example", "sends_to": "library.example",
+                            "label": "Renew loans", "form": "f7c2a91e04b3d685"})
+                        },
+                        about: &[SampleAbout {
+                            label: Words::new("It sends"),
+                            value: "Your name: Robin Vale\nLoans to renew: All three books\nPIN: (hidden, filled in)\nAnd 1 value the page set itself, not shown",
+                            kind: Shows::Quote,
+                        }],
                         here: false,
                         files: &[],
                     }],
@@ -700,6 +713,16 @@ impl Screen for Live {
         Box::pin(async move {
             if let Some(p) = cdp::HUB.existing(at).await {
                 p.remove_viewer().await;
+            }
+        })
+    }
+
+    /// A WebSocket the page opens, held with the page's sends (F1).
+    fn send<'a>(&'a self, at: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match cdp::HUB.existing(at).await {
+                Some(p) => p.hold_socket(host).await,
+                None => false,
             }
         })
     }

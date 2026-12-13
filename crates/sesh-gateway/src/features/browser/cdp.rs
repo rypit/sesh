@@ -285,7 +285,24 @@ struct Sends {
     held: Vec<Held>,
     /// Until when, and to which host (`None`: any host).
     open: Option<(Instant, Option<String>)>,
+    /// The WebSockets held, by the number in their `Held`'s id: each
+    /// waits at the egress port for the answer (ADR 0070 d1).
+    sockets: HashMap<u64, oneshot::Sender<bool>>,
+    next_socket: u64,
 }
+
+impl Sends {
+    /// Whether the page may send to `to` now.
+    fn open_to(&self, to: &str) -> bool {
+        match &self.open {
+            Some((until, host)) if Instant::now() < *until => host.as_ref().is_none_or(|h| h == to),
+            _ => false,
+        }
+    }
+}
+
+/// What a held WebSocket's `Held` shows as its method.
+pub const WEBSOCKET: &str = "WEBSOCKET";
 
 /// How long the person's input in a takeover lets the page send.
 pub const PERSON_SENDS: Duration = Duration::from_secs(30);
@@ -336,7 +353,14 @@ pub struct Page {
     /// feature (threat model F10): what they signed in to there the agent
     /// uses only after asking.
     person_sites: StdMutex<Vec<String>>,
+    /// What each form a submit asked about sends, as the person's card
+    /// shows it, by the form's token (threat model F7, specs/072 FR-004):
+    /// the approved submit runs only while the form still sends that.
+    forms: StdMutex<Vec<(String, Value)>>,
 }
+
+/// The most forms kept frozen for a page; the oldest goes first.
+const FORMS_KEPT: usize = 32;
 
 /// CDP's modifier bits: Alt 1, Ctrl 2, Shift 8. The person's command key
 /// is Ctrl here: the browser runs on Linux.
@@ -434,6 +458,7 @@ impl Page {
             held: AtomicI64::new(0),
             sends: StdMutex::default(),
             person_sites: StdMutex::default(),
+            forms: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
             p.page_call(m, json!({})).await?;
@@ -604,6 +629,35 @@ impl Page {
             .clone()
     }
 
+    /// What the form named `token` sends, as frozen when a submit first
+    /// asked about it.
+    pub fn frozen(&self, token: &str) -> Option<Value> {
+        self.forms
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|(t, _)| t == token)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Freezes what the form named `token` sends.
+    pub fn freeze(&self, token: &str, sends: Value) {
+        let mut f = self.forms.lock().unwrap_or_else(|p| p.into_inner());
+        f.retain(|(t, _)| t != token);
+        if f.len() >= FORMS_KEPT {
+            f.remove(0);
+        }
+        f.push((token.to_string(), sends));
+    }
+
+    /// Forgets the form named `token`.
+    pub fn unfreeze(&self, token: &str) {
+        self.forms
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(t, _)| t != token);
+    }
+
     /// The person let the agent use these hosts.
     pub fn forget_person_sites(&self, hosts: &[String]) {
         self.person_sites
@@ -713,12 +767,7 @@ impl Page {
         let to = host_of(p["request"]["url"].as_str().unwrap_or(""));
         let go = fetches(&method) || {
             let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
-            let open = match &s.open {
-                Some((until, host)) if Instant::now() < *until => {
-                    host.as_ref().is_none_or(|h| *h == to)
-                }
-                _ => false,
-            };
+            let open = s.open_to(&to);
             if !open {
                 s.held.push(Held {
                     id: id.clone(),
@@ -733,6 +782,72 @@ impl Page {
             let _ = self
                 .page_call("Fetch.continueRequest", json!({"requestId": id}))
                 .await;
+        }
+    }
+
+    /// The page's address as the browser process has it (threat model
+    /// F30): what the gateway checks a site against, never what a script
+    /// in the page says its location is.
+    pub async fn url_now(&self) -> Result<String, String> {
+        let v = self
+            .cdp
+            .call("Target.getTargetInfo", json!({"targetId": self.target}))
+            .await?;
+        Ok(v["targetInfo"]["url"].as_str().unwrap_or("").to_string())
+    }
+
+    /// A WebSocket the page opens to `host`, which Fetch never sees and
+    /// the egress port hands here (threat model F1, ADR 0070 d1): it opens
+    /// as a send does, at once while the page may send there, and is
+    /// otherwise held with the sends until the person says.
+    pub async fn hold_socket(&self, host: &str) -> bool {
+        let to = host.trim_end_matches('.').to_ascii_lowercase();
+        let rx = {
+            let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            if s.open_to(&to) {
+                return true;
+            }
+            let n = s.next_socket;
+            s.next_socket += 1;
+            let (tx, rx) = oneshot::channel();
+            s.sockets.insert(n, tx);
+            s.held.push(Held {
+                id: json!({"socket": n}),
+                method: WEBSOCKET.into(),
+                to,
+                reported: false,
+            });
+            rx
+        };
+        rx.await.unwrap_or(false)
+    }
+
+    /// Answers held requests: a WebSocket at the egress port, any other
+    /// through Fetch.
+    async fn answer_held(&self, held: Vec<Held>, go: bool) {
+        for h in held {
+            if let Some(n) = h.id["socket"].as_u64() {
+                let tx = self
+                    .sends
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .sockets
+                    .remove(&n);
+                if let Some(tx) = tx {
+                    let _ = tx.send(go);
+                }
+            } else if go {
+                let _ = self
+                    .page_call("Fetch.continueRequest", json!({"requestId": h.id}))
+                    .await;
+            } else {
+                let _ = self
+                    .page_call(
+                        "Fetch.failRequest",
+                        json!({"requestId": h.id, "errorReason": "BlockedByClient"}),
+                    )
+                    .await;
+            }
         }
     }
 
@@ -765,12 +880,9 @@ impl Page {
             s.held = keep;
             go
         };
-        for h in &go {
-            let _ = self
-                .page_call("Fetch.continueRequest", json!({"requestId": h.id}))
-                .await;
-        }
-        go.len()
+        let n = go.len();
+        self.answer_held(go, true).await;
+        n
     }
 
     /// The held sends the agent was told of and moved on from fail: the
@@ -782,14 +894,7 @@ impl Page {
             s.held = keep;
             gone
         };
-        for h in gone {
-            let _ = self
-                .page_call(
-                    "Fetch.failRequest",
-                    json!({"requestId": h.id, "errorReason": "BlockedByClient"}),
-                )
-                .await;
-        }
+        self.answer_held(gone, false).await;
     }
 
     /// A document response: taken as a download, or passed on to the page.
@@ -1257,6 +1362,16 @@ fn expression(op: &str, args: &Value) -> String {
     format!("({PAGE_JS})({}, {})", json!(op), args)
 }
 
+/// Chromium's proxy rules for the egress port at `proxy`
+/// (`http://host:port`), as `deploy/browser/start.sh` gives the agent's
+/// own browser: http and https through it as an HTTP proxy, and
+/// WebSockets, which Chromium sends to the `socks=` proxy, through it as
+/// SOCKS5 (specs/072 FR-001).
+pub fn proxy_rules(proxy: &str) -> String {
+    let at = proxy.strip_prefix("http://").unwrap_or(proxy);
+    format!("http={proxy};https={proxy};socks=socks5://{at}")
+}
+
 /// Reads `url` in a fresh browser context that shares nothing with the
 /// agent's profile, through `proxy` (the egress port), and disposes of it:
 /// the page's main text as Markdown, at most `max_bytes` of it.
@@ -1270,7 +1385,8 @@ pub async fn read_fresh(
     let ctx = cdp
         .call(
             "Target.createBrowserContext",
-            json!({"disposeOnDetach": true, "proxyServer": proxy}),
+            json!({"disposeOnDetach": true, "proxyServer": proxy_rules(proxy),
+                "proxyBypassList": "<-loopback>"}),
         )
         .await?["browserContextId"]
         .as_str()

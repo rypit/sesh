@@ -25,6 +25,11 @@ pub const NO_LOGIN_IN_ADDRESS: Words =
 pub const HOME_NETWORK: Words =
     Words::new("That address is on the home network; the browser can't open it.");
 
+/// A port other than the web's (specs/072 FR-005): the egress port
+/// reaches only 80 and 443.
+pub const OTHER_PORT: Words =
+    Words::new("Only the web's usual ports (80 and 443) can be opened; nothing was opened.");
+
 /// `url` as the browser may open it.
 pub fn check_url(url: &str) -> Result<url::Url, Words> {
     let u = url::Url::parse(url).map_err(|_| NOT_AN_ADDRESS)?;

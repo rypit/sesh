@@ -76,6 +76,14 @@ pub trait Screen: Sync {
     /// The person's input to the session at `at`, while they are in
     /// control. Refused: in the feature's words, for the person.
     fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), Words>>;
+    /// A connection the session's container opens beside its page's own
+    /// requests (a WebSocket, which reaches the egress port as SOCKS5):
+    /// whether it may go to `host`, once the feature has decided (it may
+    /// hold it until the person says; ADR 0070 d1). A session that holds
+    /// none says no.
+    fn send<'a>(&'a self, _at: &'a str, _host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
 }
 
 /// What a viewer gets: JPEG pictures, and the marks the live view draws
@@ -373,6 +381,15 @@ impl Live {
             );
     }
 
+    /// Whether the person drives any of `agent`'s sessions now.
+    fn driven(&self, agent: &str) -> bool {
+        self.control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .any(|(_, a)| a == agent)
+    }
+
     /// Hands control back if `grant` (any grant, when `None`) has it.
     fn give(&self, f: &str, agent: &str, grant: Option<&str>) -> bool {
         let mut m = self.control.lock().unwrap_or_else(|p| p.into_inner());
@@ -453,6 +470,28 @@ impl SessionHandle<'_> {
             return Err(Refusal::Invalid(NOT_A_SESSION));
         }
         Ok(Effect::OpenSession(SessionRef(a.0.clone())))
+    }
+}
+
+/// The egress port's gate (ADR 0070): a socket is the session's feature's
+/// to allow; each host reached is kept for the run's audit row, by name
+/// only while the agent drives (the person's way is counted, never named).
+impl super::egress::Gate for Kernel {
+    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            for f in self.registry.iter().copied() {
+                let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) else {
+                    continue;
+                };
+                return s.screen.send(&at, host).await;
+            }
+            false
+        })
+    }
+
+    fn reached(&self, agent: &str, host: &str) {
+        let named = !self.live.driven(agent);
+        self.contacts.note(agent, named.then_some(host));
     }
 }
 

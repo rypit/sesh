@@ -373,6 +373,9 @@ pub struct Kernel {
     pub(in crate::core) live: super::sessions::Live,
     /// What the egress port refused, by agent (`core/egress.rs`).
     pub egress: super::egress::Refusals,
+    /// The hosts the egress port reached, by agent, until a turn's end
+    /// writes them to the audit log (`core/hooks.rs`).
+    pub contacts: super::egress::Contacts,
     /// The outside services the core reaches.
     pub(in crate::core) seams: Seams,
     /// People's grants: access tokens and consents under way, in memory.
@@ -540,6 +543,7 @@ impl Kernel {
             sessions: Sessions::default(),
             live: Default::default(),
             egress: Default::default(),
+            contacts: Default::default(),
             seams: Seams::default(),
             grants: Default::default(),
         }
