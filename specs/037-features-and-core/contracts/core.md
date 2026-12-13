@@ -1038,7 +1038,7 @@ The vector column names no size.
   0043 d32, ledger L-ISO-090; the strict stack proves it).
 - The core's own commands are listed and run in the same shape:
   `rules` (`list`, `allow`, `deny`, `revoke`; `sesh rules allow ana
-  --action browser.submit --site shop.example`), a person's standing
+  --action browser.submit --site shop.example --sends_to shop.example`), a person's standing
   rules made and revoked as the operator's, by the kernel's own rule
   calls, which audit each.
 - `sesh <feature> <action> <owner> [--argument value]...` is one

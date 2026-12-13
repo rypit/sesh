@@ -111,3 +111,32 @@ pub async fn prune(rows: &Rows<'_>, before: i64) -> Result<u64, data::Error> {
     rows.execute("DELETE FROM browser_downloads WHERE at < $1", &[&before])
         .await
 }
+
+/// The hosts opened in `chat` (`browser_chat_sites`).
+pub async fn opened_in(rows: &Rows<'_>, chat: &str) -> Result<Vec<String>, data::Error> {
+    rows.query(
+        "SELECT host FROM browser_chat_sites WHERE chat = $1",
+        &[&chat],
+    )
+    .await?
+    .iter()
+    .map(|r| data::col::<String>(r, "host"))
+    .collect()
+}
+
+/// `host` was opened in `chat`: another page there asks nobody.
+pub async fn opened(rows: &Rows<'_>, chat: &str, host: &str, at: i64) -> Result<(), data::Error> {
+    rows.execute(
+        "INSERT INTO browser_chat_sites (chat, host, at) VALUES ($1, $2, $3) \
+         ON CONFLICT (owner, chat, host) DO NOTHING",
+        &[&chat, &host, &at],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Sites opened in chats before `before` are forgotten.
+pub async fn prune_opened(rows: &Rows<'_>, before: i64) -> Result<u64, data::Error> {
+    rows.execute("DELETE FROM browser_chat_sites WHERE at < $1", &[&before])
+        .await
+}

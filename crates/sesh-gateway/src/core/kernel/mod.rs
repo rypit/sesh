@@ -2061,7 +2061,11 @@ impl Kernel {
         self.save_rule(owner, &new, entry.clone()).await.map(|_| ())
     }
 
-    fn change_of(&self, feature: &str, action: &str) -> Option<&'static Change> {
+    pub(in crate::core) fn change_of(
+        &self,
+        feature: &str,
+        action: &str,
+    ) -> Option<&'static Change> {
         let f = self.registry.iter().find(|f| f.id == feature)?;
         let a = f.actions.iter().find(|a| a.id == action)?;
         match &a.does {
