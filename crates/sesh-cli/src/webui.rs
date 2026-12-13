@@ -21,6 +21,8 @@ pub const PLAIN_MODEL: &str = "agent-main";
 pub struct Account {
     pub id: String,
     pub email: String,
+    /// Open WebUI's role: `admin`, `user` or `pending`.
+    pub role: String,
 }
 
 /// Who may see a model in Open WebUI's list (a convenience: the chat
@@ -47,6 +49,7 @@ pub fn list_users(http: &dyn Http, base: &str, token: &str) -> Result<Vec<Accoun
                 out.push(Account {
                     id: id.into(),
                     email: email.trim().to_ascii_lowercase(),
+                    role: u["role"].as_str().unwrap_or_default().to_string(),
                 });
             }
         }
@@ -1169,10 +1172,12 @@ pub(crate) mod tests {
             Account {
                 id: "a".into(),
                 email: "x@y.org".into(),
+                role: "user".into(),
             },
             Account {
                 id: "b".into(),
                 email: "x@y.org".into(),
+                role: "user".into(),
             },
         ];
         let mut users = UsersFile {

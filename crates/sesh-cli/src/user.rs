@@ -40,7 +40,7 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
         bail!("user {name} already exists");
     }
     let email = match email {
-        Some(e) => Some(checked_email(&users, name, e)?),
+        Some(e) => Some(checked_email(dir, &users, name, e)?),
         None => None,
     };
     let hex = sesh_core::util::random_hex(4)?;
@@ -73,11 +73,20 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// A normalized email no other user has (specs/016 FR-001).
-fn checked_email(users: &UsersFile, name: &str, email: &str) -> Result<String> {
+/// A normalized email no other user has (specs/016 FR-001), and not the
+/// chat's admin account, which is no one's (ADR 0067).
+fn checked_email(dir: &Path, users: &UsersFile, name: &str, email: &str) -> Result<String> {
     let Some(e) = normalize_email(email) else {
         bail!("{email:?} isn't an email address");
     };
+    let admin = Secrets::load(dir)?
+        .get(secrets::WEBUI_ADMIN_EMAIL)
+        .and_then(normalize_email);
+    if admin.as_deref() == Some(e.as_str()) {
+        bail!(
+            "{e} is the chat's admin account, which is no one's; link {name} to their own Open WebUI account"
+        );
+    }
     if let Some(other) = users
         .users
         .iter()
@@ -96,7 +105,7 @@ fn linked_line(name: &str, email: &str) -> String {
 /// account. A changed email forgets the old account id.
 pub fn link(dir: &Path, name: &str, email: &str) -> Result<String> {
     let mut users = load(dir)?;
-    let e = checked_email(&users, name, email)?;
+    let e = checked_email(dir, &users, name, email)?;
     let Some(u) = users.users.iter_mut().find(|u| u.name == name) else {
         bail!("no user named {name}");
     };
@@ -415,6 +424,16 @@ mod tests {
         assert!(link(&d, "ben", "not-an-email").is_err());
         assert!(link(&d, "zed", "z@example.org").is_err());
         link(&d, "ben", "ben@example.org").unwrap();
+        // ADR 0067: nobody is linked to the admin account.
+        let mut s = Secrets::load(&d).unwrap();
+        s.set(secrets::WEBUI_ADMIN_EMAIL, "admin@sesh.local");
+        s.save(&d).unwrap();
+        let e = link(&d, "ben", "Admin@sesh.local").unwrap_err().to_string();
+        assert!(
+            e.contains("the chat's admin account, which is no one's"),
+            "{e}"
+        );
+        assert!(add(&d, "cy", Some("admin@sesh.local")).is_err());
         // `sesh up` found ana's account; a new email forgets it.
         let mut f = load(&d).unwrap();
         f.users[0].webui_id = Some("id-ana".into());

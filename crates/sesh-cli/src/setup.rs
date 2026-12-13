@@ -219,12 +219,6 @@ impl Plan {
         }
         if let Some(p) = &self.person {
             out.push(format!("  person: {} <{}>", p.name, p.email));
-            if o.admin_email.is_some() {
-                out.push(match &o.admin_name {
-                    Some(n) => format!("    they are also the chat's admin account, shown as {n}"),
-                    None => "    they are also the chat's admin account".into(),
-                });
-            }
         }
         if let Some(a) = &self.agent {
             out.push(format!(
@@ -491,8 +485,6 @@ pub fn plan(
     let mut plan = Plan::default();
     let has_config = dir.join(config::FILE_NAME).exists();
     let complete = has_config && Config::load(dir)?.missing_inference().is_empty();
-    // A new install's admin account is its first person's (plan D5).
-    let new_install = !dir.join(secrets::FILE_NAME).exists();
 
     if complete {
         plan.kept
@@ -531,26 +523,6 @@ pub fn plan(
             None,
             |a| sesh_core::normalize_email(a).ok_or_else(|| "an email address".to_string()),
         )?;
-        if new_install {
-            // Their account is the chat's admin, and Open WebUI shows it
-            // by this name, not its own "Admin" (specs/052 FR-004).
-            let offered = env("USER")
-                .filter(|u| init::valid_admin_name(u))
-                .unwrap_or_else(|| name.clone());
-            let shown = io.ask_checked(
-                "Their name, as the chat shows it",
-                Some(&offered),
-                |a| {
-                    if init::valid_admin_name(a) {
-                        Ok(a.to_string())
-                    } else {
-                        Err("1 to 64 letters, digits, spaces and . - _ ', starting with a letter or digit".into())
-                    }
-                },
-            )?;
-            plan.init.admin_email = Some(email.clone());
-            plan.init.admin_name = Some(shown);
-        }
         plan.person = Some(Person { name, email });
     } else {
         let names: Vec<&str> = users.users.iter().map(|u| u.name.as_str()).collect();
@@ -660,6 +632,21 @@ pub fn closing(dir: &Path) -> Result<Vec<String>> {
             "  Sign in as {email}; the password is WEBUI_ADMIN_PASSWORD in {} (not shown here)",
             dir.join(secrets::FILE_NAME).display()
         ));
+        // ADR 0067: the admin account is no one's, so each person chats
+        // from an account of their own.
+        let users = user::load(dir)?;
+        let missing: Vec<&str> = users
+            .users
+            .iter()
+            .filter(|u| u.webui_id.is_none())
+            .filter_map(|u| u.email.as_deref())
+            .collect();
+        if !missing.is_empty() {
+            out.push(format!(
+                "  That account runs the chat and is no one's: there, add an account for {} (Admin Panel > Users), then run `sesh up`",
+                missing.join(", ")
+            ));
+        }
     }
     let names: Vec<&str> = agents
         .agents
@@ -743,7 +730,7 @@ mod tests {
 
     /// The whole of a first run's answers: Enter wherever one is offered.
     const FIRST: &str =
-        "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\nAna@Example.net\nAna Lima\n\n\n";
+        "http://192.168.1.20:8080/v1\n\n\n\n\n8192\n512\nana\nAna@Example.net\n\n\n";
 
     fn files(dir: &Path) -> Vec<String> {
         let mut out = vec![];
@@ -787,9 +774,9 @@ mod tests {
         }
         assert_eq!(
             plan.init,
+            // ADR 0067: the admin account is no one's, so the person's
+            // email isn't its.
             InitOptions {
-                admin_email: Some("ana@example.net".into()),
-                admin_name: Some("Ana Lima".into()),
                 ..crate::init::tests::real()
             }
         );
@@ -814,10 +801,10 @@ mod tests {
             "qwen3 (32768 tokens)",
             "vectors of 1024",
             "ana <ana@example.net>",
-            "admin account, shown as Ana Lima",
         ] {
             assert!(shown.contains(part), "{part}: {shown}");
         }
+        assert!(!shown.contains("admin"), "{shown}");
 
         let lines = apply(&dir, &plan, &served()).unwrap();
         assert_eq!(lines.len(), 3, "{lines:?}");
@@ -841,8 +828,10 @@ mod tests {
         assert_eq!(a.runtime.as_deref(), Some(crate::runtime::NAME));
         assert!(!a.scripts);
         let s = secrets::Secrets::load(&dir).unwrap();
-        assert_eq!(s.get(secrets::WEBUI_ADMIN_EMAIL), Some("ana@example.net"));
-        assert_eq!(s.get(secrets::WEBUI_ADMIN_NAME), Some("Ana Lima"));
+        assert_eq!(
+            s.get(secrets::WEBUI_ADMIN_EMAIL),
+            Some(init::DEFAULT_ADMIN_EMAIL)
+        );
         // No secret's value in anything said.
         let said = format!(
             "{printed}{shown}{}{}",
@@ -855,8 +844,9 @@ mod tests {
         let end = closing(&dir).unwrap().join("\n");
         for part in [
             "http://127.0.0.1:3000",
-            "Sign in as ana@example.net",
+            "Sign in as admin@sesh.local",
             "WEBUI_ADMIN_PASSWORD",
+            "add an account for ana@example.net (Admin Panel > Users), then run `sesh up`",
             "assistant",
         ] {
             assert!(end.contains(part), "{part}: {end}");
@@ -950,8 +940,6 @@ mod tests {
             "ana",
             "ana", // not an email
             "ana@example.net",
-            "$Ana", // not a name to show
-            "Ana Lima",
             "-x", // not an id
             "max",
             "web,telepathy", // not a feature
@@ -976,7 +964,6 @@ mod tests {
             "between 256 and 4,000,000",
             "starting with a letter",
             "an email address",
-            "letters, digits, spaces and . - _ '",
             "not starting with -",
             "no feature \"telepathy\"",
         ] {
@@ -1030,10 +1017,10 @@ mod tests {
         );
         let plan = plan.unwrap();
         assert!(plan.init.stub && plan.configures);
-        // $USER, lowercased, is the name offered; as it is, the name shown.
+        // $USER, lowercased, is the name offered.
         assert!(printed.contains("[sam]"), "{printed}");
-        assert!(printed.contains("as the chat shows it [Sam]"), "{printed}");
-        assert_eq!(plan.init.admin_name.as_deref(), Some("Sam"));
+        assert!(!printed.contains("as the chat shows it"), "{printed}");
+        assert_eq!(plan.init.admin_email, None);
         assert_eq!(plan.person.as_ref().unwrap().name, "sam");
         apply(&dir, &plan, &served()).unwrap();
         assert_eq!(

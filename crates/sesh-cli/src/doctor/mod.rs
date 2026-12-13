@@ -177,6 +177,9 @@ pub fn run_with(
     // One sign-in for the whole run: Open WebUI limits them per account.
     let admin = crate::webui::AdminSession::default();
     checks.push(webui_check(config, secrets, http, &admin, &models));
+    if let Some(users) = users {
+        checks.push(admin_check(config, secrets, http, &admin, users));
+    }
     if !runtimes.is_empty() {
         checks.push(runtime_check(runtimes, compose));
         if let Some(users) = users {
