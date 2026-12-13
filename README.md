@@ -1,5 +1,9 @@
 # sesh
 
+<p align="center">
+  <img src="docs/banner.svg" alt="sesh: the name settles out of noise inside a circuit, and pulses run from one side, through the name, to the other, as an agent's calls go through the gateway" width="700">
+</p>
+
 [![ci](https://github.com/rypit/sesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rypit/sesh/actions/workflows/ci.yml?query=branch%3Amain)
 
 A local-first AI agent platform for one household, being built: the
