@@ -15,18 +15,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio_tungstenite::tungstenite::Message as Ws;
 
 /// A screen faked at the seam: one session at any address, its pictures
-/// sent by the test, every input kept.
+/// and marks sent by the test, every input kept. It refuses to go to an
+/// address that names the home network, in its own words.
 struct FakeScreen {
     pics: broadcast::Sender<Arc<Vec<u8>>>,
+    marks: broadcast::Sender<Mark>,
     inputs: Mutex<Vec<(String, Input)>>,
     watchers: AtomicUsize,
 }
 
 static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| FakeScreen {
     pics: broadcast::channel(8).0,
+    marks: broadcast::channel(8).0,
     inputs: Mutex::new(vec![]),
     watchers: AtomicUsize::new(0),
 });
+
+/// Where the faked session says it is: outside text, hostile and long.
+const PLACE: &str = "https://bench.example/a\u{0}<b>\n";
+const NOT_THERE: W = W::new("The workbench can't go there.");
 
 impl Screen for FakeScreen {
     fn watch<'a>(&'a self, at: &'a str) -> BoxFuture<'a, Option<Watching>> {
@@ -38,6 +45,8 @@ impl Screen for FakeScreen {
             Some(Watching {
                 first: Some(b"first-picture".to_vec()),
                 frames: self.pics.subscribe(),
+                place: Some(PLACE.into()),
+                marks: self.marks.subscribe(),
             })
         })
     }
@@ -48,9 +57,11 @@ impl Screen for FakeScreen {
         })
     }
 
-    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, ()> {
+    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), W>> {
         Box::pin(async move {
+            let refused = matches!(&input, Input::Go(a) if a.contains("192.168."));
             self.inputs.lock().unwrap().push((at.to_string(), input));
+            if refused { Err(NOT_THERE) } else { Ok(()) }
         })
     }
 }
@@ -73,7 +84,7 @@ impl Screen for ScreenRef {
     fn unwatch<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
         SCREEN.unwatch(at)
     }
-    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, ()> {
+    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), W>> {
         SCREEN.input(at, input)
     }
 }
@@ -291,7 +302,7 @@ async fn the_live_view_is_a_card_with_its_stream_opened_by_its_own_grant() {
     crate::core::cards::model::render::check(html).unwrap();
     assert!(
         html.contains("<bdi dir=auto>Robin</bdi>&#39;s workbench")
-            && html.contains("<div class=live><img id=live alt=\"\"></div>")
+            && html.contains("<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div>")
             && html.contains("data-act=open"),
         "{html}"
     );
@@ -377,6 +388,16 @@ async fn next_text(ws: &mut Socket) -> Value {
     }
 }
 
+/// The next message that isn't a status.
+async fn next_mark(ws: &mut Socket) -> Value {
+    loop {
+        let v = next_text(ws).await;
+        if v["type"] != "status" {
+            return v;
+        }
+    }
+}
+
 /// Waits until a message with `state` arrives.
 async fn state_is(ws: &mut Socket, state: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -447,10 +468,20 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     assert_eq!(mine(&w), 0);
 
     let mut win = socket(&base, &link, &link.secret, true).await;
+    // Only the larger window is told where the session is, as bounded,
+    // plain text.
+    assert_eq!(
+        next_text(&mut win).await,
+        json!({"type": "name", "name": "Robin"})
+    );
+    assert_eq!(
+        next_text(&mut win).await,
+        json!({"type": "place", "place": "https://bench.example/a<b>"})
+    );
     state_is(&mut win, "agent").await;
     // Input before taking over is dropped.
     win.send(Ws::Text(
-        json!({"type": "click", "fx": 0.5, "fy": 0.5})
+        json!({"type": "down", "fx": 0.5, "fy": 0.5})
             .to_string()
             .into(),
     ))
@@ -464,16 +495,34 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     state_is(&mut win, "you").await;
     // The same person's small view says so too.
     state_is(&mut view, "you").await;
+    let address = "https://shop.example/search?q=what+the+person+looked+for";
     for m in [
-        json!({"type": "click", "fx": 2.0, "fy": -1.0}),
+        json!({"type": "down", "fx": 2.0, "fy": -1.0, "button": "right", "count": 9, "shift": true}),
         json!({"type": "text", "text": typed}),
-        json!({"type": "key", "key": "Enter"}),
+        json!({"type": "key", "key": "Enter", "command": true}),
         json!({"type": "key", "key": "F12"}),
-        json!({"type": "scroll", "fx": 0.5, "fy": 0.5, "dy": 99999.0}),
+        json!({"type": "scroll", "fx": 0.5, "fy": 0.5, "dx": -5.0, "dy": 99999.0}),
+        json!({"type": "edit", "edit": "select_all"}),
+        json!({"type": "edit", "edit": "close_tab"}),
+        json!({"type": "back"}),
+        json!({"type": "go", "address": address}),
     ] {
         win.send(Ws::Text(m.to_string().into())).await.unwrap();
         state_is(&mut win, "you").await;
     }
+    // A move is passed on with no word back; a refused input is told to
+    // the window that sent it, in the feature's words, and to no other.
+    for m in [
+        json!({"type": "move", "fx": 0.25, "fy": 0.75}),
+        json!({"type": "go", "address": "http://192.168.1.1/admin"}),
+    ] {
+        win.send(Ws::Text(m.to_string().into())).await.unwrap();
+    }
+    assert_eq!(
+        next_mark(&mut win).await,
+        json!({"type": "refused", "error": "The workbench can't go there."})
+    );
+    state_is(&mut win, "you").await;
     let inputs = || -> Vec<Input> {
         SCREEN
             .inputs
@@ -484,28 +533,62 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
             .map(|(_, i)| i.clone())
             .collect()
     };
-    // The window's state message can be one sent before the last input
-    // was passed on: wait for the fourth, which is the last that passes.
-    for _ in 0..100 {
-        if inputs().len() >= 4 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
     let got = inputs();
     assert_eq!(
         got,
         vec![
-            Input::Click { fx: 1.0, fy: 0.0 },
+            Input::Down {
+                fx: 1.0,
+                fy: 0.0,
+                button: Button::Right,
+                count: 3,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
             Input::Text(typed.into()),
-            Input::Key(Key::Enter),
+            Input::Key {
+                key: Key::Enter,
+                mods: Mods {
+                    command: true,
+                    ..Mods::default()
+                },
+            },
             Input::Scroll {
                 fx: 0.5,
                 fy: 0.5,
+                dx: -5.0,
                 dy: 3000.0
             },
+            Input::Edit(Edit::SelectAll),
+            Input::Back,
+            Input::Go(address.into()),
+            Input::Move { fx: 0.25, fy: 0.75 },
+            Input::Go("http://192.168.1.1/admin".into()),
         ]
     );
+    // A mark reaches every window of the session: the pointer both, the
+    // place only the larger one.
+    SCREEN
+        .marks
+        .send(Mark::Pointer {
+            fx: 0.4,
+            fy: 7.0,
+            click: true,
+        })
+        .unwrap();
+    SCREEN
+        .marks
+        .send(Mark::Place("https://bench.example/next".into()))
+        .unwrap();
+    let pointer = json!({"type": "pointer", "fx": 0.4, "fy": 1.0, "click": true});
+    assert_eq!(next_mark(&mut win).await, pointer);
+    assert_eq!(
+        next_mark(&mut win).await,
+        json!({"type": "place", "place": "https://bench.example/next"})
+    );
+    assert_eq!(next_mark(&mut view).await, pointer);
     // While the person is in control the agent waits, then is refused.
     assert_eq!(drive_as(&w, "a1").await.unwrap_err().status, 409);
     // The window closes: control returns, and the agent is told so.
@@ -533,16 +616,20 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
         assert!(actions.contains(&a), "{a}: {actions:?}");
     }
     let input = live.iter().find(|r| r["action"] == "live.input").unwrap();
-    assert_eq!(input["args"]["text"], 1);
-    assert_eq!(input["args"]["click"], 1);
+    assert_eq!(
+        input["args"],
+        json!({"click": 1, "scroll": 1, "text": 1, "key": 1, "edit": 1, "go": 3, "refused": 1}),
+        "counts by kind, and nothing else"
+    );
     assert!(
         live.iter()
             .all(|r| r["owner"] == "ana" || r["outcome"] == "refused")
     );
-    assert!(
-        !json!(rows).to_string().contains(typed),
-        "never the typed text"
-    );
+    let logged = json!(rows).to_string();
+    assert!(!logged.contains(typed), "never the typed text");
+    for kept in ["shop.example", "looked+for", "192.168.1.1", "bench.example"] {
+        assert!(!logged.contains(kept), "never where they went: {kept}");
+    }
     drop(view);
 }
 
@@ -552,7 +639,10 @@ fn only_known_keys_pass_and_text_is_bounded_and_plain() {
     // printable keys arrive as text; anything else is dropped.
     assert_eq!(
         input_of(&json!({"type": "key", "key": "Enter"})),
-        Some(Input::Key(Key::Enter))
+        Some(Input::Key {
+            key: Key::Enter,
+            mods: Mods::default()
+        })
     );
     for k in ["a", "F12", "Meta", ""] {
         assert_eq!(input_of(&json!({"type": "key", "key": k})), None, "{k}");
@@ -568,6 +658,151 @@ fn only_known_keys_pass_and_text_is_bounded_and_plain() {
         Some(Input::Text("abc".into()))
     );
     assert_eq!(input_of(&json!({"type": "eval", "code": "1"})), None);
+}
+
+#[test]
+fn the_persons_input_is_a_fixed_set() {
+    // specs/049 FR-011 (ADR 0050 d4): pointer, wheel, keys with
+    // modifiers, editing commands and where to go; anything else is
+    // dropped, and every number and text is brought within its bounds.
+    let all = Mods {
+        shift: true,
+        alt: true,
+        command: true,
+    };
+    assert_eq!(
+        input_of(&json!({"type": "move", "fx": 0.5, "fy": 1.5})),
+        Some(Input::Move { fx: 0.5, fy: 1.0 })
+    );
+    assert_eq!(
+        input_of(
+            &json!({"type": "down", "fx": 0.1, "fy": 0.2, "button": "left", "count": 2,
+            "shift": true, "alt": true, "command": true})
+        ),
+        Some(Input::Down {
+            fx: 0.1,
+            fy: 0.2,
+            button: Button::Left,
+            count: 2,
+            mods: all
+        })
+    );
+    // No button named is the left one; a count is 1 to 3; a modifier is
+    // held only when the message says `true`.
+    assert_eq!(
+        input_of(&json!({"type": "up", "fx": 0.1, "fy": 0.2, "count": 0, "shift": "yes"})),
+        Some(Input::Up {
+            fx: 0.1,
+            fy: 0.2,
+            button: Button::Left,
+            count: 1,
+            mods: Mods::default()
+        })
+    );
+    for b in ["middle", "back", ""] {
+        assert_eq!(
+            input_of(&json!({"type": "down", "fx": 0.1, "fy": 0.2, "button": b})),
+            None,
+            "{b}"
+        );
+    }
+    assert_eq!(
+        input_of(&json!({"type": "key", "key": "ArrowLeft", "shift": true})),
+        Some(Input::Key {
+            key: Key::ArrowLeft,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            }
+        })
+    );
+    // A printable key is never a key, whatever is held with it: the
+    // editing commands are a closed list.
+    for k in ["w", "t", "l", "F12", "F5"] {
+        assert_eq!(
+            input_of(&json!({"type": "key", "key": k, "command": true})),
+            None,
+            "{k}"
+        );
+    }
+    for e in Edit::ALL {
+        assert_eq!(
+            input_of(&json!({"type": "edit", "edit": e.name()})),
+            Some(Input::Edit(e))
+        );
+    }
+    assert_eq!(Edit::ALL.len(), 5);
+    for e in ["paste", "close", "print", "save", "find", ""] {
+        assert_eq!(input_of(&json!({"type": "edit", "edit": e})), None, "{e}");
+    }
+    assert_eq!(
+        input_of(&json!({"type": "scroll", "fx": 0.5, "fy": 0.5, "dx": -99999.0})),
+        Some(Input::Scroll {
+            fx: 0.5,
+            fy: 0.5,
+            dx: -3000.0,
+            dy: 0.0
+        })
+    );
+    assert_eq!(input_of(&json!({"type": "back"})), Some(Input::Back));
+    assert_eq!(input_of(&json!({"type": "forward"})), Some(Input::Forward));
+    assert_eq!(input_of(&json!({"type": "reload"})), Some(Input::Reload));
+    // An address is text until the feature has checked it: trimmed, on
+    // one line, cut.
+    assert_eq!(
+        input_of(&json!({"type": "go", "address": "  example.org/a\u{0}\n "})),
+        Some(Input::Go("example.org/a".into()))
+    );
+    let long = format!("https://example.org/{}", "x".repeat(ADDRESS_MAX));
+    let Some(Input::Go(cut)) = input_of(&json!({"type": "go", "address": long})) else {
+        panic!("an address");
+    };
+    assert_eq!(cut.chars().count(), ADDRESS_MAX);
+    for empty in [
+        json!({"type": "go", "address": "  "}),
+        json!({"type": "go"}),
+    ] {
+        assert_eq!(input_of(&empty), None);
+    }
+    // The old single click is gone with the rest of what was.
+    assert_eq!(
+        input_of(&json!({"type": "click", "fx": 0.5, "fy": 0.5})),
+        None
+    );
+}
+
+#[test]
+fn a_mark_is_numbers_or_bounded_text() {
+    // specs/049 FR-015, FR-008: a point is brought within the picture;
+    // an address is one bounded line; only the larger window is told it.
+    assert_eq!(
+        pointer_message(-1.0, f64::NAN, false),
+        json!({"type": "pointer", "fx": 0.0, "fy": 0.0, "click": false})
+    );
+    assert_eq!(
+        place_message("https://a.example/\u{7}x\ny"),
+        json!({"type": "place", "place": "https://a.example/xy"})
+    );
+    assert_eq!(
+        place_message(&"x".repeat(ADDRESS_MAX * 2))["place"]
+            .as_str()
+            .unwrap()
+            .len(),
+        ADDRESS_MAX
+    );
+    let place = Mark::Place("https://a.example/".into());
+    assert_eq!(
+        mark_message(&place, false),
+        None,
+        "the small view has no bar"
+    );
+    assert!(mark_message(&place, true).is_some());
+    let point = Mark::Pointer {
+        fx: 0.5,
+        fy: 0.5,
+        click: false,
+    };
+    assert!(mark_message(&point, false).is_some() && mark_message(&point, true).is_some());
 }
 
 #[test]
@@ -604,4 +839,47 @@ fn the_live_views_card_draws_safely_with_any_name() {
     }
     let html = crate::core::cards::model::render::card(&draw(&SESSION, None));
     assert!(html.contains("The agent&#39;s workbench"), "{html}");
+}
+
+#[test]
+fn the_windows_draw_the_pointer_from_numbers_and_show_the_address_as_a_value() {
+    // specs/049 FR-008, FR-011, FR-016, FR-020 (ADR 0050 d4, d6, d9): the
+    // live view's two scripts, read as text.
+    for p in [STREAM_JS, CONTROL_HTML] {
+        assert!(p.contains("m.type === 'pointer'"), "the pointer is drawn");
+        assert!(p.contains("!== 'number'"), "from numbers alone");
+    }
+    // The small view has no address bar and sends nothing but its hello.
+    assert!(!STREAM_JS.contains("'place'"));
+    assert_eq!(STREAM_JS.matches("ws.send(").count(), 1);
+    // The address is only ever a field's value.
+    assert!(CONTROL_HTML.contains("shown = m.place"));
+    assert_eq!(CONTROL_HTML.matches("m.place").count(), 2);
+    assert!(CONTROL_HTML.contains("addr.value = shown"));
+    // What the window sends is what the core reads: every kind, every
+    // special key, every editing command, each way to go.
+    for kind in ["move", "down", "up", "scroll", "text", "key", "edit", "go"] {
+        assert!(CONTROL_HTML.contains(&format!("type: '{kind}'")), "{kind}");
+    }
+    for k in Key::ALL {
+        assert!(CONTROL_HTML.contains(&format!("'{}'", k.name())), "{k:?}");
+    }
+    for e in Edit::ALL {
+        assert!(CONTROL_HTML.contains(&format!("'{}'", e.name())), "{e:?}");
+    }
+    for id in ["back", "forward", "reload"] {
+        assert!(CONTROL_HTML.contains(&format!("<button class=\"alt\" id=\"{id}\"")));
+        assert!(
+            input_of(&json!({"type": id})).is_some(),
+            "a button's id is its message"
+        );
+    }
+    assert!(CONTROL_HTML.contains("send({ type: b.id })"));
+    // A paste is the person's own text; nothing is written to their
+    // clipboard.
+    assert!(CONTROL_HTML.contains("clipboardData.getData('text')"));
+    for out in ["setData", "writeText", "execCommand", "navigator.clipboard"] {
+        assert!(!CONTROL_HTML.contains(out), "{out}");
+    }
+    assert!(CONTROL_HTML.contains("stays signed in"));
 }

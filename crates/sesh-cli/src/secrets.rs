@@ -295,6 +295,14 @@ pub const SECRETS: &[Secret] = &[
         )
     },
     Secret {
+        readers: &["open-webui"],
+        ..setup_only(
+            "WEBUI_ADMIN_NAME",
+            "the name Open WebUI shows for its admin account",
+            "Open WebUI's settings, as the admin",
+        )
+    },
+    Secret {
         class: Class::Keep,
         apply: Apply::Nothing,
         ..rotate(
@@ -511,6 +519,8 @@ pub const GATEWAY_ROUTER_KEY: &str = "GATEWAY_ROUTER_KEY";
 /// The router key `sesh eval` uses; limited to the aliases (specs/003 R9).
 pub const EVAL_ROUTER_KEY: &str = "EVAL_ROUTER_KEY";
 pub const WEBUI_ADMIN_EMAIL: &str = "WEBUI_ADMIN_EMAIL";
+/// The name Open WebUI gives its admin account when it makes it (specs/052).
+pub const WEBUI_ADMIN_NAME: &str = "WEBUI_ADMIN_NAME";
 
 /// An agent runtime's key in `secrets.env` (specs/009 data-model.md):
 /// `AGENT_<NAME>_<what>`, the name upper-cased with `-` as `_`.
@@ -916,8 +926,23 @@ pub struct RotationLock {
 
 pub const LOCK_FILE: &str = ".rotate.lock";
 
-fn alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+/// Whether process `pid` (above zero) exists, asked with signal 0, which
+/// sends nothing: Linux and macOS answer alike, where only Linux has a
+/// `/proc`. Only "no such process" is a no. A process this user may
+/// not signal exists, and any other answer can't tell, which is a yes
+/// too: a rotation refused by mistake can be put right, two at once
+/// can't. A process id used again by another process reads as running;
+/// the refusal names it, so the operator can look and remove the lock.
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+    !matches!(kill(Pid::from_raw(pid), None), Err(Errno::ESRCH))
+}
+
+/// Nowhere else can tell, so the lock is kept.
+#[cfg(not(unix))]
+fn alive(_pid: i32) -> bool {
+    true
 }
 
 impl RotationLock {
@@ -936,15 +961,27 @@ impl RotationLock {
                     return Ok(RotationLock { path, took_over });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let pid: u32 = std::fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|t| t.trim().parse().ok())
-                        .unwrap_or(0);
-                    if pid != 0 && alive(pid) {
+                    let text = match std::fs::read_to_string(&path) {
+                        Ok(t) => t,
+                        // Released since; try again.
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    // A process id is above zero and fits the platform's
+                    // type. Anything else (a lock not yet written, a
+                    // damaged one) names no process to ask about, and
+                    // zero or less would name a process group.
+                    let Some(pid) = text.trim().parse::<i32>().ok().filter(|p| *p > 0) else {
+                        bail!(
+                            "{} doesn't name a process; remove it if no sesh command is running",
+                            path.display()
+                        );
+                    };
+                    if alive(pid) {
                         bail!("another rotation is running (pid {pid})");
                     }
                     let _ = std::fs::remove_file(&path);
-                    took_over = Some(pid);
+                    took_over = Some(pid.unsigned_abs());
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -1109,6 +1146,7 @@ mod tests {
                 EVAL_ROUTER_KEY,
                 GATEWAY_ROUTER_KEY,
                 WEBUI_ADMIN_EMAIL,
+                WEBUI_ADMIN_NAME,
                 WEBUI_JWT_SECRET,
                 INFISICAL_ADMIN_TOKEN,
                 INFISICAL_PROJECT_ID,
@@ -1348,6 +1386,54 @@ mod tests {
         assert_eq!(l.took_over, Some(4294967));
         drop(l);
         assert!(!dir.join(LOCK_FILE).exists());
+    }
+
+    /// A lock held by a process that's running is never taken over,
+    /// whichever process it is: this one, another of this user's, or
+    /// one this user may not signal (pid 1).
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_held_by_a_running_process_is_not_taken_over() {
+        let dir = tempdir("lock-live");
+        let path = dir.join(LOCK_FILE);
+        let refused = |why: &str| {
+            let e = RotationLock::take(&dir).expect_err(why).to_string();
+            assert!(e.contains("another rotation is running"), "{why}: {e}");
+            assert!(path.exists(), "{why}: the lock was removed");
+        };
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        refused("this process");
+        std::fs::write(&path, "1").unwrap();
+        refused("pid 1");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        std::fs::write(&path, child.id().to_string()).unwrap();
+        refused("a running child");
+        // Once it's gone (killed and reaped), its lock is stale.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let l = RotationLock::take(&dir).unwrap();
+        assert_eq!(l.took_over, Some(child.id()));
+    }
+
+    /// A lock that names no process can't be shown to be stale, so it
+    /// is kept: a rotation refused by mistake can be put right, two at
+    /// once can't. Zero and a negative number would name a process
+    /// group to `kill(2)`, and are never asked about.
+    #[test]
+    fn a_lock_that_names_no_process_is_not_taken_over() {
+        let dir = tempdir("lock-unreadable");
+        let path = dir.join(LOCK_FILE);
+        for text in ["", "0", "-1", "abc", "12 34", "2147483648", "4294967295"] {
+            std::fs::write(&path, text).unwrap();
+            let e = RotationLock::take(&dir).unwrap_err().to_string();
+            assert!(e.contains("doesn't name a process"), "{text:?}: {e}");
+            assert!(e.contains(&path.display().to_string()), "{text:?}: {e}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

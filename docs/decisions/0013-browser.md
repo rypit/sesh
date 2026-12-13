@@ -4,6 +4,7 @@
 - **Date**: 2026-11-28
 - **Feature**: specs/010-browser
 - **Supersedes / Amends**: ADR 0001 and ADR 0002 (the sbx browser VM); constitution 1.3.0 → 1.4.0
+- **Amended by**: ADR 0050 (the container also runs a virtual display and Chromium runs headed on it, undisguised; a window or dialog a page opens is closed)
 
 ## Context
 

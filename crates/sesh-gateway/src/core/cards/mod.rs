@@ -969,6 +969,22 @@ pub fn gallery_page(shot: &Shot, font: &[u8]) -> String {
             )
         })
         .unwrap_or_default();
+    // The pointer where the stream had put it: shown, and placed, by a
+    // rule of the page's own (a still has no stream to do it).
+    let pointer = shot
+        .streamed
+        .as_ref()
+        .and_then(|s| s.pointer)
+        .map(|(x, y)| {
+            format!("<style>#pointer{{display:block!important;left:{x}%;top:{y}%}}</style>")
+        })
+        .unwrap_or_default();
+    // A live view's stills carry its own rules, as its shell does.
+    let own = match shot.streamed {
+        Some(_) => format!("<style>{}</style>", model::LIVE_STYLE),
+        None => String::new(),
+    };
+    let still = format!("{own}{still}{pointer}");
     format!(
         "<!doctype html><html lang=en-GB><meta charset=utf-8>\
 <meta name=viewport content='width=device-width,initial-scale=1'>\

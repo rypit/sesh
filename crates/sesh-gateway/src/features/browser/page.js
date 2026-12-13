@@ -109,7 +109,9 @@
     if (!k.endsWith('field') || k === 'file field') return { error: 'not text' };
     e.focus();
     if (typeof e.select === 'function') e.select();
-    return { ok: true };
+    // Where the field is, for the live view's pointer: never its value.
+    const r = e.getBoundingClientRect();
+    return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
   // The fields `login(site)` fills, by element number (never values).

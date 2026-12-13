@@ -50,7 +50,6 @@ pub fn add(dir: &Path, name: &str, email: Option<&str>) -> Result<Vec<String>> {
         topic: topic.clone(),
         email: email.clone(),
         webui_id: None,
-        home: None,
         language: None,
         units: None,
         dates: None,
@@ -175,9 +174,6 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 /// nothing when none is set.
 fn settings_text(u: &sesh_core::User) -> String {
     let mut parts = vec![];
-    if let Some(h) = &u.home {
-        parts.push(format!("home {h}"));
-    }
     if let Some(l) = &u.language {
         parts.push(format!("replies in {l}"));
     }
@@ -198,7 +194,6 @@ fn settings_text(u: &sesh_core::User) -> String {
 /// For each: `None` leaves it, `Some(None)` clears it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
-    pub home: Option<Option<String>>,
     pub language: Option<Option<String>>,
     pub units: Option<Option<sesh_core::Units>>,
     pub dates: Option<Option<sesh_core::Dates>>,
@@ -231,17 +226,12 @@ pub fn parse_dates(s: &str) -> std::result::Result<sesh_core::Dates, String> {
 /// refused and nothing is written.
 pub fn set(dir: &Path, name: &str, change: &Settings) -> Result<String> {
     if *change == Settings::default() {
-        bail!(
-            "nothing to change: give --home, --language, --units or --dates (or --no-… to clear one)"
-        );
+        bail!("nothing to change: give --language, --units or --dates (or --no-… to clear one)");
     }
     let mut users = load(dir)?;
     let Some(u) = users.users.iter_mut().find(|u| u.name == name) else {
         bail!("no user named {name}");
     };
-    if let Some(v) = &change.home {
-        u.home = v.clone();
-    }
     if let Some(v) = &change.language {
         u.language = v.clone();
     }
@@ -278,14 +268,13 @@ mod tests {
         add(&d, "ana", Some("ana@example.org")).unwrap();
         let before = load(&d).unwrap().users[0].clone();
         let all = Settings {
-            home: Some(Some("Tromsø".into())),
             language: Some(Some("Norwegian".into())),
             units: Some(Some(sesh_core::Units::Imperial)),
             dates: Some(Some(sesh_core::Dates::Ymd)),
         };
         let out = set(&d, "ana", &all).unwrap();
         assert!(
-            out.contains("home Tromsø, replies in Norwegian, units imperial, dates ymd"),
+            out.contains("replies in Norwegian, units imperial, dates ymd"),
             "{out}"
         );
         let u = load(&d).unwrap().users[0].clone();
@@ -293,22 +282,18 @@ mod tests {
             (&u.name, &u.topic, &u.email, &u.webui_id),
             (&before.name, &before.topic, &before.email, &before.webui_id)
         );
-        assert_eq!(u.home.as_deref(), Some("Tromsø"));
-        assert!(
-            list(&d).unwrap()[0]
-                .ends_with("home Tromsø, replies in Norwegian, units imperial, dates ymd")
-        );
+        assert_eq!(u.language.as_deref(), Some("Norwegian"));
+        assert!(list(&d).unwrap()[0].ends_with("replies in Norwegian, units imperial, dates ymd"));
         // One cleared, the rest left.
-        let clear_home = Settings {
-            home: Some(None),
+        let clear_units = Settings {
+            units: Some(None),
             ..Settings::default()
         };
-        set(&d, "ana", &clear_home).unwrap();
+        set(&d, "ana", &clear_units).unwrap();
         let u = load(&d).unwrap().users[0].clone();
-        assert_eq!((u.home, u.language.as_deref()), (None, Some("Norwegian")));
+        assert_eq!((u.units, u.language.as_deref()), (None, Some("Norwegian")));
         // All cleared: the file is as it was.
         let none = Settings {
-            home: Some(None),
             language: Some(None),
             units: Some(None),
             dates: Some(None),
@@ -317,11 +302,11 @@ mod tests {
         assert_eq!(load(&d).unwrap().users[0], before);
         // A refused value names the rule and changes nothing.
         let long = Settings {
-            home: Some(Some("h".repeat(81))),
+            language: Some(Some("l".repeat(41))),
             ..Settings::default()
         };
         let e = set(&d, "ana", &long).unwrap_err().to_string();
-        assert!(e.contains("home place must be 1-80"), "{e}");
+        assert!(e.contains("language must be 1-40"), "{e}");
         let pad = Settings {
             language: Some(Some(" nb".into())),
             ..Settings::default()

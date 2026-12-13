@@ -26,6 +26,9 @@ tar.workspace = true
 flate2.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+
 [dev-dependencies]
 # The eval's suite is checked against the registry's features (T030).
 sesh-gateway.workspace = true
