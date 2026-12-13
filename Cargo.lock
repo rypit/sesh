@@ -2064,6 +2064,7 @@ dependencies = [
  "ctrlc",
  "flate2",
  "hmac",
+ "nix",
  "serde",
  "serde_json",
  "sesh-core",
