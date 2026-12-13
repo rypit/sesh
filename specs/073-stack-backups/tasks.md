@@ -7,6 +7,6 @@
 - [x] T005 US3/US6 doctor tests first, then `images` and `image-age`
 - [x] T006 US2 tests first, then encrypted archives, the passphrase file, the Infisical key left out, reset-store's new key
 - [x] T007 US1 tests first (layout, proxy, Compose, overlay, render), then `sesh-gateway proxy`, the layout, the Compose files
-- [ ] T008 US5: specs/018 R5 checked; no change
-- [ ] T009 ADR 0071, its README row, the architecture doc
+- [x] T008 US5: specs/018 R5 checked; no change
+- [x] T009 ADR 0071, its README row, the architecture doc
 - [ ] T010 Stack tests on a full stack (CI)

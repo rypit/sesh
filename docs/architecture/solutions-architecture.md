@@ -748,7 +748,10 @@ granted scripts, its code executor).
     folder, which the first backup makes and the operator keeps a copy
     of. It holds every secret but the secret store's key
     (`INFISICAL_ENCRYPTION_KEY`), which the operator keeps themselves.
-    It prints no secret value.
+    It prints no secret value. The data folder itself is not encrypted:
+    a machine backup of it, Time Machine's included, copies every
+    secret in the clear, so it is left out of one or that backup is
+    encrypted; `sesh backup` says so.
   - `sesh restore <archive>` (`--passphrase-file` for another
     passphrase) opens it and checks every checksum and both versions
     before changing anything, keeps this machine's secret store key, then puts back the files and volumes,

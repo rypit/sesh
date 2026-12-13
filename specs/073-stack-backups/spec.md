@@ -142,9 +142,11 @@ which changes with every release. The policy is unchanged.
   pictures itself: refusing one needs a check in front of the router.
 - Flagging a reply's outside links (F24's second half): the relay misses
   `agent-main` and raw HTML (specs/018 R5's alternatives).
-- Excluding the data folder from Time Machine.
+- Excluding the data folder from Time Machine itself (`tmutil addexclusion`): `sesh backup` and the architecture doc say to, but sesh changes no setting of the Mac's.
 
 ## Not checked here
 
 The stack tests (CI runs them); Open WebUI, LiteLLM, ntfy, SearXNG and
-Miniflux weren't run behind their new ways out here.
+Miniflux weren't run behind their new ways out here, and a household's
+`router-out` (its alias for `host.docker.internal`, ahead of Docker
+Desktop's own name for the host) wasn't run on a Mac.

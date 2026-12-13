@@ -362,7 +362,7 @@ impl Written {
                 "encrypted with the passphrase in {}; it holds every secret but the secret store's key ({STORE_KEY}), which you keep yourself",
                 self.passphrase.display()
             ),
-            "the data folder itself isn't encrypted: keep the server as safe as the archive".into(),
+            "the data folder itself isn't encrypted: keep the server as safe as the archive, and leave the folder out of any machine backup (Time Machine's too) or encrypt that backup".into(),
         ]);
         lines
     }
