@@ -141,6 +141,9 @@ services:
       STORE_MODEL_IN_DB: "False"
       # No admin web page on the router's port (specs/063).
       DISABLE_ADMIN_UI: "True"
+      # It fetches no image a message names by URL (specs/073 US4); an
+      # image comes inline, as a data: URL.
+      MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: "0"
     volumes:
       - ${SESH_DATA_DIR:?}/litellm.yaml:/app/config.yaml:ro
     ports:

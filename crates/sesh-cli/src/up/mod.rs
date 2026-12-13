@@ -739,7 +739,7 @@ impl<'a> Up<'a> {
         let (_, url, master) = self.router();
         match self.secrets.get(name) {
             None => {
-                let key = create_client_key(self.http, &url, &master, label, aliases)?;
+                let key = create_client_key(self.http, &url, &master, label, aliases, CHAT_ROUTES)?;
                 self.secrets.set(name, &key);
                 self.secrets.save(self.dir)?;
                 self.report
@@ -747,7 +747,7 @@ impl<'a> Up<'a> {
             }
             Some(key) => {
                 let key = key.to_string();
-                update_client_key(self.http, &url, &master, &key, aliases)?;
+                update_client_key(self.http, &url, &master, &key, aliases, CHAT_ROUTES)?;
             }
         }
         Ok(())
@@ -774,7 +774,14 @@ impl<'a> Up<'a> {
         let channel: Vec<&str> = channel.iter().map(String::as_str).collect();
         match self.secrets.get(secrets::GATEWAY_ROUTER_KEY) {
             None => {
-                let key = create_client_key(self.http, &url, &master, GATEWAY_KEY_LABEL, &channel)?;
+                let key = create_client_key(
+                    self.http,
+                    &url,
+                    &master,
+                    GATEWAY_KEY_LABEL,
+                    &channel,
+                    GATEWAY_ROUTES,
+                )?;
                 self.secrets.set(secrets::GATEWAY_ROUTER_KEY, &key);
                 self.secrets.save(self.dir)?;
                 self.report.push(
@@ -784,7 +791,7 @@ impl<'a> Up<'a> {
             }
             Some(key) => {
                 let key = key.to_string();
-                update_client_key(self.http, &url, &master, &key, &channel)?;
+                update_client_key(self.http, &url, &master, &key, &channel, GATEWAY_ROUTES)?;
                 Ok(false)
             }
         }
@@ -813,6 +820,7 @@ impl<'a> Up<'a> {
                         &master,
                         &format!("agent-{}", a.name),
                         &aliases,
+                        CHAT_ROUTES,
                     )?;
                     self.secrets.set(&name, &key);
                     self.secrets.save(dir)?;
@@ -821,7 +829,7 @@ impl<'a> Up<'a> {
                         a.name
                     ));
                 }
-                Some(key) => update_client_key(http, &url, &master, key, &aliases)?,
+                Some(key) => update_client_key(http, &url, &master, key, &aliases, CHAT_ROUTES)?,
             }
         }
         // A removed agent's router key (its API key went with `sesh agent remove`).
@@ -1039,10 +1047,23 @@ pub(crate) fn eval_router_keys(
         v.iter().map(String::as_str).collect()
     }
     Ok(EvalRouterKeys {
-        eval: create_client_key(http, url, master, EVAL_KEY_LABEL, &refs(&chat))?,
-        gateway: create_client_key(http, url, master, GATEWAY_KEY_LABEL, &refs(&channel))?,
+        eval: create_client_key(http, url, master, EVAL_KEY_LABEL, &refs(&chat), CHAT_ROUTES)?,
+        gateway: create_client_key(
+            http,
+            url,
+            master,
+            GATEWAY_KEY_LABEL,
+            &refs(&channel),
+            GATEWAY_ROUTES,
+        )?,
     })
 }
+
+/// The routes a client's router key may call (specs/073 US4): a chat
+/// client lists its models and chats, nothing of the router's own API.
+const CHAT_ROUTES: &[&str] = &["/v1/chat/completions", "/v1/models"];
+/// The routes the gateway's model channel calls (specs/026).
+const GATEWAY_ROUTES: &[&str] = &["/v1/chat/completions", "/v1/embeddings", "/v1/rerank"];
 
 /// The router's labels for the eval's and the gateway's keys.
 const EVAL_KEY_LABEL: &str = "sesh-eval";
@@ -1084,8 +1105,9 @@ fn create_client_key(
     master: &str,
     alias: &str,
     models: &[&str],
+    routes: &[&str],
 ) -> Result<String> {
-    let body = json!({"key_alias": alias, "models": models});
+    let body = json!({"key_alias": alias, "models": models, "allowed_routes": routes});
     let r = router_post(http, &format!("{url}/key/generate"), master, &body)
         .context("can't reach the router to create a key")?;
     if r.status != 200 {
@@ -1140,12 +1162,13 @@ fn update_client_key(
     master: &str,
     key: &str,
     models: &[&str],
+    routes: &[&str],
 ) -> Result<()> {
     let r = router_post(
         http,
         &format!("{url}/key/update"),
         master,
-        &json!({"key": key, "models": models}),
+        &json!({"key": key, "models": models, "allowed_routes": routes}),
     )?;
     if r.status != 200 {
         bail!(
@@ -1188,10 +1211,12 @@ mod tests {
             });
             match path {
                 "/key/generate" => {
-                    create_client_key(&http, "http://r", "m", "a", &["agent-main"]).unwrap();
+                    create_client_key(&http, "http://r", "m", "a", &["agent-main"], CHAT_ROUTES)
+                        .unwrap();
                 }
                 "/key/update" => {
-                    update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap();
+                    update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES)
+                        .unwrap();
                     retire_client_key(&http, "http://r", "m", "k", "old").unwrap();
                 }
                 _ => delete_client_key(&http, "http://r", "m", "k").unwrap(),
@@ -1205,7 +1230,8 @@ mod tests {
             n.set(n.get() + 1);
             (503, json!({"error": {"type": "no_db_connection"}}))
         });
-        let e = update_client_key(&http, "http://r", "m", "k", &["agent-main"]).unwrap_err();
+        let e = update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES)
+            .unwrap_err();
         assert!(e.to_string().contains("503"), "{e}");
         assert_eq!(asked.get(), ROUTER_TRIES);
         // Any other refusal is not asked again.
@@ -1215,7 +1241,9 @@ mod tests {
             n.set(n.get() + 1);
             (401, json!({}))
         });
-        assert!(update_client_key(&http, "http://r", "m", "k", &["agent-main"]).is_err());
+        assert!(
+            update_client_key(&http, "http://r", "m", "k", &["agent-main"], CHAT_ROUTES).is_err()
+        );
         assert_eq!(asked.get(), 1);
     }
 
@@ -2045,10 +2073,23 @@ mod tests {
                         body["models"],
                         json!(["sesh-embed", "sesh-rerank", "sesh-vision"])
                     );
+                    // specs/073 US4: and only the routes its model channel calls.
+                    assert_eq!(
+                        body["allowed_routes"],
+                        json!(["/v1/chat/completions", "/v1/embeddings", "/v1/rerank"])
+                    );
                 } else {
                     assert_eq!(body["models"], json!(["agent-main"]));
+                    assert_eq!(
+                        body["allowed_routes"],
+                        json!(["/v1/chat/completions", "/v1/models"])
+                    );
                 }
                 (200, json!({"key": "sk-client"}))
+            } else if url.ends_with("/key/update") && body.unwrap().get("models").is_some() {
+                // Bringing a key in step sets its routes too.
+                assert!(body.unwrap()["allowed_routes"].is_array(), "{body:?}");
+                (200, json!({}))
             } else if url.ends_with("/api/v1/auths/signin") {
                 (200, json!({"token": "webui-admin"}))
             } else if url.contains("/api/v1/users/") {
