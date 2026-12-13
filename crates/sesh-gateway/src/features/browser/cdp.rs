@@ -332,6 +332,10 @@ pub struct Page {
     held: AtomicI64,
     /// The sends paused, and when the page may send without asking.
     sends: StdMutex<Sends>,
+    /// The hosts the person was on while they drove, not yet kept by the
+    /// feature (threat model F10): what they signed in to there the agent
+    /// uses only after asking.
+    person_sites: StdMutex<Vec<String>>,
 }
 
 /// CDP's modifier bits: Alt 1, Ctrl 2, Shift 8. The person's command key
@@ -429,6 +433,7 @@ impl Page {
             size: StdMutex::new(None),
             held: AtomicI64::new(0),
             sends: StdMutex::default(),
+            person_sites: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
             p.page_call(m, json!({})).await?;
@@ -560,6 +565,51 @@ impl Page {
         }
         *self.place.lock().unwrap_or_else(|p| p.into_inner()) = url.to_string();
         self.mark(Mark::Place(url.to_string()));
+        // Where the person's own input took the page is theirs (F10).
+        if self.person_driving() {
+            self.note_person_site(url);
+        }
+    }
+
+    /// Whether the person's input lets the page send now: they drive.
+    fn person_driving(&self) -> bool {
+        matches!(
+            self.sends.lock().unwrap_or_else(|p| p.into_inner()).open,
+            Some((until, None)) if until > Instant::now()
+        )
+    }
+
+    /// The person was on `url` while they drove (F10): its host is kept
+    /// until the person lets the agent use it.
+    pub fn note_person_site(&self, url: &str) {
+        if !(url.starts_with("https:") || url.starts_with("http:")) {
+            return;
+        }
+        let host = host_of(url);
+        if host.is_empty() {
+            return;
+        }
+        let mut s = self.person_sites.lock().unwrap_or_else(|p| p.into_inner());
+        if !s.contains(&host) {
+            s.push(host);
+        }
+    }
+
+    /// The hosts the person was on, until the person lets the agent use
+    /// them (the feature keeps them in its rows too).
+    pub fn person_sites(&self) -> Vec<String> {
+        self.person_sites
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// The person let the agent use these hosts.
+    pub fn forget_person_sites(&self, hosts: &[String]) {
+        self.person_sites
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|h| !hosts.contains(h));
     }
 
     /// The page's address, as Chromium last said it.

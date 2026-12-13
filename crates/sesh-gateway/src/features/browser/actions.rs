@@ -62,6 +62,9 @@ const TOO_LARGE: Words = Words::new("That file is too large to upload (limit 25 
 const LOGIN_ELSEWHERE: Words =
     Words::new("That login form sends to another site; nothing was filled.");
 const NOT_PLAIN: &str = "This isn't a plain sign-in form, so the gateway filled it but didn't send it. If it should go, submit it with browser.submit, which asks your owner.";
+const PERSON_SITE: Words = Words::new(
+    "Your owner was in control on this site and may be signed in there. Open it again with browser.open, which asks them first; nothing was done.",
+);
 const UNREADABLE_LOGIN: Words = Words::new("The stored login couldn't be read.");
 
 /// A page script's error, in the feature's words.
@@ -179,20 +182,86 @@ pub struct ById {
 /// The agent's browser, once its session is the agent's.
 /// The agent's page, for any call but `browser.send`: what it was told
 /// the page tried to send, and moved on from, is dropped (F1).
+/// Refused on a site the person was on while they drove, until
+/// `browser.open` asks them (F10).
 async fn page(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
+    let p = page_opening(cx).await?;
+    not_persons(cx, &p).await?;
+    Ok(p)
+}
+
+/// The agent's page for `browser.open`, which asks about the person's
+/// sites itself.
+async fn page_opening(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
     let p = page_keeping(cx).await?;
     p.drop_told_sends().await;
     Ok(p)
 }
 
-/// The agent's page, its held sends kept.
+/// The agent's page, its held sends kept. The sites the person was on
+/// while they drove are kept in the agent's rows from here (F10).
 async fn page_keeping(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
     let s = cx.session();
     s.wait().await?;
     let at = s.at()?;
-    HUB.page(&at)
+    let p = HUB
+        .page(&at)
         .await
-        .map_err(|_| Refusal::Outside(BROWSER_DOWN))
+        .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+    keep_persons(cx, &p).await?;
+    Ok(p)
+}
+
+/// The calling agent's id.
+fn agent_of(cx: &Cx<'_>) -> Option<String> {
+    cx.agent.as_ref().map(|a| a.id.0.clone())
+}
+
+/// Whether `host` and `site` are one site, or one is the other's
+/// subdomain: a sign-in on `accounts.example` may hold for `example`.
+fn related(host: &str, site: &str) -> bool {
+    let (h, s) = (host.to_ascii_lowercase(), site.to_ascii_lowercase());
+    let (h, s) = (h.trim_end_matches('.'), s.trim_end_matches('.'));
+    h == s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
+}
+
+/// The person's sites the page holds are kept in the agent's rows too,
+/// so a restart of the gateway forgets none the agent has seen since.
+async fn keep_persons(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
+    let Some(agent) = agent_of(cx) else {
+        return Ok(());
+    };
+    for host in p.person_sites() {
+        store::person_site(&cx.rows, &agent, &host, cx.now).await?;
+    }
+    Ok(())
+}
+
+/// The sites the person was on while they drove, for the calling agent:
+/// those kept, and those the page holds.
+async fn persons(cx: &Cx<'_>) -> Result<Vec<String>, Refusal> {
+    let Some(agent) = agent_of(cx) else {
+        return Ok(vec![]);
+    };
+    let mut sites = store::person_sites(&cx.rows, &agent).await?;
+    if let Ok(at) = cx.session().at()
+        && let Some(p) = HUB.existing(&at).await
+    {
+        sites.extend(p.person_sites());
+    }
+    Ok(sites)
+}
+
+/// Refused when the page is on a site the person was on (F10).
+async fn not_persons(cx: &Cx<'_>, p: &Page) -> Result<(), Refusal> {
+    let place = p.place();
+    let Some(host) = url::Url::parse(&place).ok().as_ref().and_then(host_of) else {
+        return Ok(());
+    };
+    if persons(cx).await?.iter().any(|s| related(&host, s)) {
+        return Err(Refusal::Invalid(PERSON_SITE));
+    }
+    Ok(())
 }
 
 fn timeout(cx: &Cx<'_>) -> Duration {
@@ -304,6 +373,42 @@ pub fn new_site<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool
 }
 
 /// The site is opened in this chat: another page there asks nobody.
+/// Whether `browser.open` asks: a site not yet opened in this chat (F2),
+/// or one the person was on while they drove, whatever this chat opened
+/// (F10).
+pub fn open_asks<'a>(cx: &'a mut Cx<'_>, a: Address) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        if let Some(host) = check_url(&a.url).ok().as_ref().and_then(host_of)
+            && persons(cx).await?.iter().any(|s| related(&host, s))
+        {
+            return Ok(true);
+        }
+        new_site(cx, a).await
+    })
+}
+
+/// The person let the agent use `url`'s site (they said yes, or a
+/// standing rule did): the person's sites it touches are no longer held.
+async fn persons_cleared(cx: &Cx<'_>, url: &url::Url) -> Result<(), Refusal> {
+    let (Some(agent), Some(host)) = (agent_of(cx), host_of(url)) else {
+        return Ok(());
+    };
+    let gone: Vec<String> = persons(cx)
+        .await?
+        .into_iter()
+        .filter(|s| related(&host, s))
+        .collect();
+    if !gone.is_empty() {
+        store::person_sites_cleared(&cx.rows, &agent, &gone).await?;
+        if let Ok(at) = cx.session().at()
+            && let Some(p) = HUB.existing(&at).await
+        {
+            p.forget_person_sites(&gone);
+        }
+    }
+    Ok(())
+}
+
 async fn note_opened(cx: &Cx<'_>, url: &url::Url) -> Result<(), Refusal> {
     if let (Some(chat), Some(host)) = (chat_key(cx), host_of(url)) {
         store::opened(&cx.rows, &chat, &host, cx.now).await?;
@@ -402,7 +507,7 @@ pub fn logins<'a>(cx: &'a mut Cx<'_>, _: NoArgs) -> Run<'a> {
 pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
     Box::pin(async move {
         let url = check_url(&a.url).map_err(Refusal::Invalid)?;
-        let p = page(cx).await?;
+        let p = page_opening(cx).await?;
         let s = cx.session();
         let _ = s.refused();
         let r = p.navigate(url.as_str(), timeout(cx)).await;
@@ -418,6 +523,7 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         }
         r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
         note_opened(cx, &url).await?;
+        persons_cleared(cx, &url).await?;
         let mut snap = snap?;
         if !refused.is_empty() {
             snap["blocked"] = json!(format!(
@@ -545,6 +651,7 @@ pub fn check_send<'a>(cx: &'a mut Cx<'_>, a: Send) -> BoxFuture<'a, Result<(), R
         site_of(&a.site)?;
         site_of(&a.sends_to)?;
         let p = page_keeping(cx).await?;
+        not_persons(cx, &p).await?;
         let on = p.run("ready", json!({})).await.map_err(script)?;
         let here = url::Url::parse(on["url"].as_str().unwrap_or(""))
             .ok()
@@ -567,6 +674,7 @@ pub fn check_send<'a>(cx: &'a mut Cx<'_>, a: Send) -> BoxFuture<'a, Result<(), R
 pub fn send<'a>(cx: &'a mut Cx<'_>, a: Send) -> Run<'a> {
     Box::pin(async move {
         let p = page_keeping(cx).await?;
+        not_persons(cx, &p).await?;
         if p.release_sends(&a.sends_to).await == 0 {
             return Err(Refusal::Conflict(NOTHING_HELD));
         }

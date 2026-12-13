@@ -140,3 +140,46 @@ pub async fn prune_opened(rows: &Rows<'_>, before: i64) -> Result<u64, data::Err
     rows.execute("DELETE FROM browser_chat_sites WHERE at < $1", &[&before])
         .await
 }
+
+/// The hosts `agent`'s browser was on while the person drove it
+/// (`browser_person_sites`, F10).
+pub async fn person_sites(rows: &Rows<'_>, agent: &str) -> Result<Vec<String>, data::Error> {
+    rows.query(
+        "SELECT host FROM browser_person_sites WHERE agent = $1",
+        &[&agent],
+    )
+    .await?
+    .iter()
+    .map(|r| data::col::<String>(r, "host"))
+    .collect()
+}
+
+/// `agent`'s browser was on `host` while the person drove it.
+pub async fn person_site(
+    rows: &Rows<'_>,
+    agent: &str,
+    host: &str,
+    at: i64,
+) -> Result<(), data::Error> {
+    rows.execute(
+        "INSERT INTO browser_person_sites (agent, host, at) VALUES ($1, $2, $3) \
+         ON CONFLICT (owner, agent, host) DO NOTHING",
+        &[&agent, &host, &at],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The person let `agent` use these hosts: they are no longer held.
+pub async fn person_sites_cleared(
+    rows: &Rows<'_>,
+    agent: &str,
+    hosts: &[String],
+) -> Result<(), data::Error> {
+    rows.execute(
+        "DELETE FROM browser_person_sites WHERE agent = $1 AND host = ANY($2)",
+        &[&agent, &hosts],
+    )
+    .await
+    .map(|_| ())
+}

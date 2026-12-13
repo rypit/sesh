@@ -41,7 +41,7 @@
 </nav>
 <p id="said" role="status"></p>
 <main><div id="stage" tabindex="0"><img id="frame" alt="The live view" draggable="false"><span id="pointer" class="pointer" hidden></span></div></main>
-<div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back. What you sign in to here stays signed in for the agent.</div>
+<div class="hint" id="hint">While you're in control, the agent waits. Closing this window hands control back. What you sign in to here stays signed in, and the agent asks you before it uses a site you were on.</div>
 <script nonce="{nonce}">
 (() => {
   const secret = location.hash.slice(1);
@@ -54,7 +54,7 @@
   const labels = { agent: () => (who === 'the agent' ? cap(who) : who) + ' is at work', person: () => 'Someone else has taken over', you: () => 'You are in control', closed: () => 'The session is closed' };
   const words = () => {
     give.textContent = 'Hand back to ' + who;
-    el('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back. What you sign in to here stays signed in for ' + who + '.';
+    el('hint').textContent = "While you're in control, " + who + ' waits. Closing this window hands control back. What you sign in to here stays signed in, and ' + who + ' asks you before using a site you were on.';
     if (now) state.textContent = labels[now] ? labels[now]() : now;
   };
   if (!secret) { state.textContent = 'This live view has expired'; return; }

@@ -1126,7 +1126,7 @@ async fn a_site_is_opened_once_a_chat_after_the_persons_yes() {
     let card = w.delivered("ana", "a1", ask).await.unwrap();
     let html = w.draw(&card).await.unwrap();
     assert!(
-        html.contains("Open a new site?")
+        html.contains("Open this site?")
             && html.contains("shop.example")
             && html.contains("secret"),
         "{html}"
@@ -1853,6 +1853,14 @@ async fn in_a_takeover_the_person_really_drives_the_browser() {
         (&json!("mouseWheel"), &json!(-40.0), &json!(120.0))
     );
     // The agent's own click starts clean: nothing a takeover left held.
+    // The person was on shop.example: the agent opens it again first
+    // (here a standing rule lets it, F10).
+    call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    // (The fake's history and pointer as they were before it.)
+    chrome.st().navigated.pop();
+    chrome.st().mouse.truncate(6);
     call(&w, "click", json!({"n": 6})).await.unwrap();
     let agent = chrome.st().mouse[6].clone();
     assert_eq!(
@@ -2162,4 +2170,83 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(chrome.st().closed.len(), 2, "{:?}", chrome.st().closed);
+}
+
+#[tokio::test]
+async fn a_site_the_person_was_on_is_used_again_only_after_their_yes() {
+    // Threat model F10: what the person signs in to in a takeover stays
+    // signed in, but the agent acts on a site they were on only once
+    // browser.open asked them, even in a chat that had opened it.
+    use crate::core::sessions::Input;
+    let (w, chrome) = bw_asking(|_| {}).await;
+    let o = call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    approve(&w).await;
+    call(&w, "snapshot", json!({})).await.unwrap();
+    // The person takes over: types on the shop, then goes to their mail.
+    let screen = BROWSER.session.unwrap().screen;
+    screen
+        .input(&chrome.at, Input::Text("signing in".into()))
+        .await
+        .unwrap();
+    screen
+        .input(&chrome.at, Input::Go("mail.example/inbox".into()))
+        .await
+        .unwrap();
+    until(&chrome, "the mail opened", |s| {
+        s.navigated.last().map(String::as_str) == Some("https://mail.example/inbox")
+    })
+    .await;
+    // Handed back on the mail: the agent can't act there.
+    for (action, args) in [
+        ("snapshot", json!({})),
+        ("click", json!({"n": 1})),
+        ("type", json!({"n": 1, "text": "x"})),
+    ] {
+        let e = call(&w, action, args).await.unwrap_err();
+        assert!(e.message.contains("in control"), "{action}: {}", e.message);
+    }
+    // Opening the shop again asks, though this chat opened it, and so
+    // does a subdomain of the mail; the card says why.
+    for url in [
+        "https://shop.example/form",
+        "https://www.mail.example/inbox",
+    ] {
+        let o = call(&w, "open", json!({"url": url})).await.unwrap();
+        assert_eq!(o.result["asked"], true, "{url}: {}", o.result);
+        let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+        let ask = d
+            .iter()
+            .rev()
+            .find(|d| d.kind == DeliveryKind::Ask)
+            .unwrap();
+        let card = w.delivered("ana", "a1", ask).await.unwrap();
+        let html = w.draw(&card).await.unwrap();
+        assert!(html.contains("you were in control"), "{html}");
+    }
+    // Yes to the shop: the agent acts there again, and isn't asked twice.
+    let (id, secret) = w.channel.all()[w.channel.all().len() - 2].clone();
+    assert!(matches!(
+        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        crate::core::kernel::Answered::Ran("done")
+    ));
+    call(&w, "snapshot", json!({})).await.unwrap();
+    let o = call(&w, "open", json!({"url": "https://shop.example/links"}))
+        .await
+        .unwrap();
+    assert_ne!(o.result["asked"], true, "{}", o.result);
+    // The mail is still held, also for a later run of the agent's.
+    let o = w
+        .kernel
+        .act(
+            &w.agent("a1", 2),
+            "browser",
+            "open",
+            json!({"url": "https://mail.example/inbox"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
 }
