@@ -142,6 +142,16 @@ pub(super) fn has_zim_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// The Docker bridge option that gives an internal network no address on
+/// the host's side (specs/054, ADR 0052; Docker Engine 28+).
+pub const ISOLATED: &str = "com.docker.network.bridge.gateway_mode_ipv4: isolated";
+
+/// An internal network as the generated overlay defines it: no route out,
+/// and no address of the host's to reach (specs/054).
+pub fn internal_network(name: &str) -> String {
+    format!("  {name}:\n    internal: true\n    driver_opts:\n      {ISOLATED}\n")
+}
+
 /// The per-agent overlay: one executor and one internal network for each
 /// agent granted scripts (specs/038), both joined by the gateway; plus
 /// Kiwix when ZIM files exist. Pure.
@@ -160,7 +170,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         services.push_str(&crate::runtime::compose_service(n));
         let [own, model] = crate::runtime::networks(n);
         for net in [&own, &model] {
-            networks.push_str(&format!("  {net}:\n    internal: true\n"));
+            networks.push_str(&internal_network(net));
         }
         gateway_nets.push(format!(
             "      {own}:\n        aliases: [{}]\n",
@@ -198,7 +208,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     {
         let n = &a.name;
         services.push_str(&browser_compose_service(n));
-        networks.push_str(&format!("  browser-{n}:\n    internal: true\n"));
+        networks.push_str(&internal_network(&format!("browser-{n}")));
         gateway_nets.push(format!(
             "      browser-{n}:\n        aliases: [gateway-browser-{n}]\n"
         ));
@@ -210,7 +220,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         services.push_str(&format!(
             "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
         ));
-        networks.push_str(&format!("  exec-{n}:\n    internal: true\n"));
+        networks.push_str(&internal_network(&format!("exec-{n}")));
         // The gateway's executor listener binds only here (#25).
         gateway_nets.push(format!(
             "      exec-{n}:\n        aliases: [gateway-exec-{n}]\n"

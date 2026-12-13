@@ -5,7 +5,8 @@
 #   SESH_DATA_DIR, SESH_WEBUI_PORT, SESH_ROUTER_PORT, SESH_INFERENCE_API_KEY,
 #   SESH_WEBUI_CSP (Open WebUI's content-security policy, specs/018)
 # Each container receives only the variables listed for it.
-# Only open-webui, litellm and the gateway publish ports, all on loopback.
+# Every published port is on loopback. Open WebUI and Infisical have no
+# way out (specs/054, ADR 0052): a forwarder holds each one's port.
 # Executors (one per agent) come from the generated overlay `compose/generated.yaml`.
 # Images are pinned by tag and multi-arch index digest; upgrade deliberately.
 
@@ -36,6 +37,30 @@ x-redis: &redis
   security_opt: ["no-new-privileges:true"]
   mem_limit: 256m
   pids_limit: 128
+  restart: unless-stopped
+
+# Every internal network has no address on the host's side either
+# (specs/054, ADR 0052): a container on internal networks only reaches no
+# service of the host's, the Docker VM's included. Docker Engine 28+.
+x-isolated: &isolated
+  com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+# A forwarder (specs/054, ADR 0052): the gateway's binary, joining its port
+# to one service's, with no setting, secret, volume or capability.
+x-forwarder: &forwarder
+  image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 64m
+  pids_limit: 64
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+    start_interval: 1s
   restart: unless-stopped
 
 # Every service that stores data in Postgres logs in as its own role, which
@@ -227,9 +252,9 @@ services:
       # it to /static/custom.css at start-up; the gateway serves the same
       # file to the cards. `sesh init` writes the default once.
       - ${SESH_DATA_DIR:?}/custom.css:/app/build/static/custom.css:ro
-    ports:
-      - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
-    networks: [openwebui-db, models, chat, openwebui-redis, webui-edge]
+    # No way out (specs/054): only internal networks; `webui-port`
+    # holds its port.
+    networks: [openwebui-db, models, chat, openwebui-redis, webui-front]
     # Not read-only: it copies its branding files into its own app folder
     # on every start (issue #30). No capabilities, no privilege escalation.
     cap_drop: [ALL]
@@ -250,7 +275,18 @@ services:
         condition: service_healthy
       litellm:
         condition: service_healthy
+      # Started with it, so `compose up open-webui` brings its port.
+      webui-port:
+        condition: service_started
     restart: unless-stopped
+
+  # Open WebUI's port on the host's loopback (specs/054, ADR 0052).
+  webui-port:
+    <<: *forwarder
+    command: ["forward", "8080", "open-webui:8080"]
+    ports:
+      - "127.0.0.1:${SESH_WEBUI_PORT:-3000}:8080"
+    networks: [webui-front, webui-edge]
 
   gateway:
     image: ${SESH_GATEWAY_IMAGE:-sesh-gateway:dev}
@@ -324,7 +360,8 @@ services:
 
   # The secret store (specs/004 research.md R5). Only the gateway's machine
   # identity can read credentials; `sesh up` bootstraps it over the
-  # loopback port.
+  # loopback port, which `infisical-port` holds: Infisical itself has no
+  # way out (specs/054).
   infisical:
     image: infisical/infisical:v0.167.23@sha256:5d6342838a2ffecc433d6c78c86ea7ca62ff0dab8d2fa26333bceee7ddaa5ad6
     environment:
@@ -338,9 +375,7 @@ services:
       PORT: "8080"
       TELEMETRY_ENABLED: "false"
       DISABLE_UPDATE_CHECK: "true"
-    ports:
-      - "127.0.0.1:${SESH_INFISICAL_PORT:-8222}:8080"
-    networks: [infisical-db, secrets, infisical-redis, infisical-edge]
+    networks: [infisical-db, secrets, infisical-redis, infisical-front]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -359,7 +394,17 @@ services:
         condition: service_healthy
       redis-infisical:
         condition: service_healthy
+      infisical-port:
+        condition: service_started
     restart: unless-stopped
+
+  # Infisical's port on the host's loopback (specs/054, ADR 0052).
+  infisical-port:
+    <<: *forwarder
+    command: ["forward", "8080", "infisical:8080"]
+    ports:
+      - "127.0.0.1:${SESH_INFISICAL_PORT:-8222}:8080"
+    networks: [infisical-front, infisical-edge]
 
   # The approval channel (specs/004 research.md R3): the gateway may only
   # publish to the person's topic, the person may only read it.
@@ -517,28 +562,46 @@ networks:
   # A database network per storing service: it and Postgres only.
   litellm-db:
     internal: true
+    driver_opts: *isolated
   openwebui-db:
     internal: true
+    driver_opts: *isolated
   gateway-db:
     internal: true
+    driver_opts: *isolated
   infisical-db:
     internal: true
+    driver_opts: *isolated
   paperless-db:
     internal: true
+    driver_opts: *isolated
   # One link each.
   models:
     internal: true
+    driver_opts: *isolated
   gateway-model:
     internal: true
+    driver_opts: *isolated
   secrets:
     internal: true
+    driver_opts: *isolated
   notify:
     internal: true
+    driver_opts: *isolated
+  # A forwarder and the one service whose port it holds (specs/054).
+  webui-front:
+    internal: true
+    driver_opts: *isolated
+  infisical-front:
+    internal: true
+    driver_opts: *isolated
   # Open WebUI to the gateway's chat listener, which forwards to the agent
   # runtimes and adds the live browser window (specs/010, ADR 0014).
   chat:
     internal: true
+    driver_opts: *isolated
   # One member each: its published loopback port and its outbound access.
+  # Open WebUI's and Infisical's are their forwarders' (specs/054).
   webui-edge: {}
   litellm-edge: {}
   gateway-edge: {}
@@ -546,18 +609,25 @@ networks:
   ntfy-edge: {}
   search:
     internal: true
+    driver_opts: *isolated
   docs:
     internal: true
+    driver_opts: *isolated
   searxng-egress: {}
   feeds:
     internal: true
+    driver_opts: *isolated
   feeds-egress: {}
   feeds-db:
     internal: true
+    driver_opts: *isolated
   # Each service's own Redis (specs/007 research.md R3).
   openwebui-redis:
     internal: true
+    driver_opts: *isolated
   infisical-redis:
     internal: true
+    driver_opts: *isolated
   paperless-redis:
     internal: true
+    driver_opts: *isolated
