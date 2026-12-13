@@ -327,7 +327,7 @@ const fn pin(
     }
 }
 
-/// Every Open WebUI v0.13.5 setting sesh pins off (specs/018 research.md
+/// Every Open WebUI v0.14.0 setting sesh pins off (specs/018 research.md
 /// R3, ADR 0025). `deploy/compose.yaml` sets each; `sesh doctor` reads
 /// each back from the running Open WebUI.
 pub const PINS: &[Pin] = &[
@@ -407,6 +407,27 @@ pub const PINS: &[Pin] = &[
         Source::Feature("enable_automation_webhooks"),
         "II",
         "automation webhooks let outside services start chats",
+    ),
+    pin(
+        "ENABLE_CALENDAR_SUBSCRIPTIONS",
+        "False",
+        Source::Feature("enable_calendar_subscriptions"),
+        "VII",
+        "a calendar subscription has Open WebUI fetch any address, again and again",
+    ),
+    pin(
+        "ENABLE_CALENDAR_PUBLISHING",
+        "False",
+        Source::Feature("enable_calendar_publishing"),
+        "VII",
+        "a published calendar is readable by anyone with its link",
+    ),
+    pin(
+        "ENABLE_CALENDAR_CALDAV",
+        "False",
+        Source::Feature("enable_calendar_caldav"),
+        "VII",
+        "CalDAV syncs a person's calendar with an outside server, keeping its password",
     ),
     pin(
         "ENABLE_APPS",
@@ -541,8 +562,8 @@ pub fn issue_chat_key(http: &dyn Http, base: &str, token: &str, webui_id: &str) 
     }
 }
 
-/// Open WebUI v0.13.5's built-in tool categories (`utils/tools.py`).
-pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
+/// Open WebUI v0.14.0's built-in tool categories (`utils/tools.py`).
+pub const BUILTIN_TOOL_CATEGORIES: [&str; 23] = [
     "automations",
     "calendar",
     "channels",
@@ -552,12 +573,14 @@ pub const BUILTIN_TOOL_CATEGORIES: [&str; 21] = [
     "image_generation",
     "knowledge",
     "memory",
+    "models",
     "notes",
     "notifications",
     "skills",
     "subagents",
     "tasks",
     "time",
+    "todos",
     "tools",
     "user_input",
     "users",
