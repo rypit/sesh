@@ -48,11 +48,14 @@ const MIN_PASSPHRASE: usize = 16;
 
 /// Where the passphrase is kept: `$XDG_CONFIG_HOME/sesh/backup-passphrase`,
 /// else `~/.config/sesh/backup-passphrase`, outside the data folder. In
-/// unit tests, beside their own data folder.
+/// unit tests, in a folder of their own beside their data folder, so the
+/// folder made private is theirs and never the shared temp folder.
 pub fn passphrase_file(dir: &Path) -> Result<PathBuf> {
     if cfg!(test) {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
-        return Ok(dir.with_file_name(format!("{name}.backup-passphrase")));
+        return Ok(dir
+            .with_file_name(format!("{name}.config"))
+            .join("backup-passphrase"));
     }
     let config = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(c) => PathBuf::from(c),
@@ -761,7 +764,7 @@ mod tests {
     fn home(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sesh-backup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_file(passphrase_file(&d).unwrap());
+        let _ = std::fs::remove_dir_all(passphrase_file(&d).unwrap().parent().unwrap());
         secrets::ensure_private_dir(&d).unwrap();
         let mut s = Secrets::default();
         s.set("GATEWAY_DB_PASSWORD", "gw-pw-1");
