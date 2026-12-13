@@ -202,6 +202,56 @@ pub(crate) fn lifecycle_stack() {
         assert_eq!(status_of(&checks, c), "pass", "L-OPS-039: {checks}");
     }
 
+    s.step(
+        "specs/048 US3",
+        "`sesh setup` on a set-up install asks nothing, keeps what is there, starts the stack and runs the doctor's checks",
+    );
+    let agents_before = std::fs::read(s.dir.join("gateway/agents.toml")).unwrap();
+    let config_before = std::fs::read(s.dir.join("sesh.toml")).unwrap();
+    // No terminal and no answers: a question would stop it with exit 2.
+    let out = s.sesh_env(&ENV, &["setup"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "specs/048: `sesh setup` asked for something or lacked a prerequisite: {said}"
+    );
+    for part in [
+        "kept: the inference configuration",
+        "kept: the people (",
+        "kept: the agents (",
+        "starting the stack",
+        // The doctor's checks ran, after `sesh up`.
+        "network-layout",
+    ] {
+        assert!(said.contains(part), "specs/048: no {part:?} in: {said}");
+    }
+    assert!(!said.contains("Set this up now?"), "specs/048: {said}");
+    assert_eq!(
+        std::fs::read(s.dir.join("gateway/agents.toml")).unwrap(),
+        agents_before,
+        "specs/048: the agents changed"
+    );
+    assert_eq!(
+        std::fs::read(s.dir.join("sesh.toml")).unwrap(),
+        config_before,
+        "specs/048: sesh.toml changed"
+    );
+    // FR-010: the closing lines name the account that signs in. Its email
+    // is kept in `secrets.env` but is an address, not a secret, so this
+    // output is checked here, against every other value.
+    if out.status.success() {
+        let admin = s.secret("WEBUI_ADMIN_EMAIL");
+        assert!(
+            said.contains(&format!("Sign in as {admin}")),
+            "specs/048: the account to sign in as isn't named: {said}"
+        );
+    }
+    assert_printed_no_secret_but(&s, &[said], &["WEBUI_ADMIN_EMAIL"]);
+
     s.step("L-OPS-038", "`sesh down` stops the stack");
     printed.push(s.sesh_ok(&["down"]));
     assert!(

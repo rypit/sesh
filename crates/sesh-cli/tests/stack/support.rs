@@ -1659,7 +1659,17 @@ impl Stack {
 
 /// L-SEC-032: none of `outputs` (what sesh printed) holds a secret value.
 pub(crate) fn assert_printed_no_secret(stack: &Stack, outputs: &[String]) {
+    assert_printed_no_secret_but(stack, outputs, &[]);
+}
+
+/// L-SEC-032, for output that names `shown` on purpose: keys of
+/// `secrets.env` whose values are an address, not a secret. Every other
+/// value is refused as before.
+pub(crate) fn assert_printed_no_secret_but(stack: &Stack, outputs: &[String], shown: &[&str]) {
     for (k, v) in stack.secret_values() {
+        if shown.contains(&k.as_str()) {
+            continue;
+        }
         for o in outputs {
             assert!(!o.contains(&v), "L-SEC-032: sesh printed {k}'s value");
         }

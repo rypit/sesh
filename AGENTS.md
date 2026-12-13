@@ -61,6 +61,15 @@ sesh is developed spec-first. Before changing anything:
   (`Kind::Address`, every address in to, cc and bcc; never a domain).
   It makes no filter, forwards nothing as Gmail does, deletes nothing
   for good and reads no attachment's bytes.
+- The browser is an ordinary, headed Chromium on a display of its
+  container's own, and nothing disguises it: no changed user agent, no
+  patched property, no script in a page but `page.js` (ADR 0050). In a
+  takeover the person's input is the session model's fixed set
+  (`Input` in `core/sessions.rs`); where they go passes
+  `features/browser/sites.rs` and the egress port, as the agent's
+  browsing does; nothing they type, point at or go to is audited but as
+  a count. The live view's pointer is drawn by the live view, never in
+  the page.
 - A person's grant (their OAuth client, refresh token, access token)
   is the core's: a feature gets `cx.mcp` or `cx.rest`, never a token, and none is
   logged, audited, drawn on a card or returned to an agent. The client
@@ -160,7 +169,8 @@ adversarial `inject-<feature>` eval task
 
 Every card is built from one model (`core/cards/model/`): a `Card` of
 `Block`s from a closed set, drawn only by `render.rs`, styled only by
-`style.css` and run only by `card.js`. Every word on a card is `Words`
+`style.css` and run only by `card.js` (the live view alone has a script
+and a few rules of its own: `live_view.js`, `live.css`). Every word on a card is `Words`
 (fixed text, or a fixed template with typed slots); anything an agent
 wrote or the gateway read from outside is `Outside`, shown only through
 the one escape (`words::escape`), never as a label, a button, an
@@ -220,6 +230,11 @@ diagram in the same change (`docs/architecture/README.md`;
 
 The operator's side:
 
+- `sesh setup [--stub]`: the guided way to an install (specs/048, ADR
+  0049). It asks, then calls what `init`, `user add`, `agent add`,
+  `up` and the doctor call, and writes nothing before the yes.
+  `crates/sesh-cli/src/setup/probe.rs` is the CLI's only module that
+  reaches the inference server, by the OpenAI-compatible API only.
 - `sesh init`, `sesh up`, `sesh down`, `sesh doctor [--json]`.
 - `sesh user add|link|set|unlink|remove|list`; every agent is one
   user's: `sesh agent add <id> --features <a,b> --owner <user>

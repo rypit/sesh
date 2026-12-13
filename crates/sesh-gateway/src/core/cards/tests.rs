@@ -1097,7 +1097,7 @@ fn the_live_view_is_drawn_still_in_each_state_a_person_sees() {
         let s = shot(state);
         let html = s.html();
         assert!(
-            html.contains("<div class=live><img id=live alt=\"\"></div>"),
+            html.contains("<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div>"),
             "{state}"
         );
         assert!(
