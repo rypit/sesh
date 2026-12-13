@@ -8,7 +8,7 @@
 ## Context
 
 The threat model (F15) found that Open WebUI's admin, the first person's
-own account, could download the whole database with everyone's chats,
+own account, could export everyone's chats from Settings > Database,
 because `ENABLE_ADMIN_EXPORT` defaults on, and that admin chat access was
 set off but never checked.
 
@@ -19,7 +19,7 @@ Pin `ENABLE_ADMIN_EXPORT` and `ENABLE_ADMIN_CHAT_ACCESS` off in
 
 ## Consequences
 
-- Open WebUI's Settings > Database has no export; sesh's own backup is
-  the way to copy its database.
+- Open WebUI's Settings > Database has no export of chats or users;
+  sesh's own backup is the way to copy its database.
 - The admin is still a person's account; a dedicated admin is left for
   a decision.

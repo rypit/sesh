@@ -9,8 +9,9 @@
 
 Open WebUI's admin is the first person's own account. `ENABLE_ADMIN_EXPORT`
 wasn't set, so it stayed on (v0.14.0's default), and that account could
-download Open WebUI's whole database, with every person's chats, from
-Settings > Database. `ENABLE_ADMIN_CHAT_ACCESS` was set off in
+export every person's chats (`/api/v1/chats/all/db`) from Settings >
+Database; the raw database download is SQLite-only and sesh uses
+Postgres. `ENABLE_ADMIN_CHAT_ACCESS` was set off in
 `compose.yaml` but not in `webui::PINS`, so `sesh doctor` never checked it.
 
 ## What changes
@@ -22,7 +23,7 @@ each back (`features.enable_admin_export`,
 
 ## Requirements
 
-- FR-001 No Open WebUI account can download its database.
+- FR-001 No Open WebUI account can export every person's chats.
 - FR-002 No Open WebUI account can read another person's chats.
 - FR-003 `sesh doctor` fails if either is on.
 

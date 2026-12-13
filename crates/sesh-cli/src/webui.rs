@@ -464,7 +464,7 @@ pub const PINS: &[Pin] = &[
         "False",
         Source::Feature("enable_admin_export"),
         "IV",
-        "the admin can download Open WebUI's whole database, everyone's chats with it (specs/066)",
+        "the admin can export every person's chats (specs/066)",
     ),
     pin(
         "ENABLE_ADMIN_CHAT_ACCESS",

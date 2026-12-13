@@ -179,7 +179,7 @@ services:
       ENABLE_USER_WEBHOOKS: "False"
       ENABLE_COMMUNITY_SHARING: "False"
       # The admin (today a person's own account) can't read others' chats
-      # or download the database that holds them (specs/066).
+      # or export them all (specs/066).
       ENABLE_ADMIN_EXPORT: "False"
       ENABLE_ADMIN_CHAT_ACCESS: "False"
       USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
