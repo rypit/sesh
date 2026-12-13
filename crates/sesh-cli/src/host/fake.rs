@@ -45,6 +45,11 @@ pub struct FakeCompose {
     pub engine: RefCell<Option<Engine>>,
     /// The gateway image isn't built: it answers nothing.
     pub no_image: std::cell::Cell<bool>,
+    /// What the Compose files name, by service; by default each running
+    /// service's own image.
+    pub configured: RefCell<Option<Vec<(String, String)>>>,
+    /// When each image was built; one not listed was built just now.
+    pub created: RefCell<Vec<(String, String)>>,
 }
 
 impl FakeCompose {
@@ -78,6 +83,25 @@ impl FakeCompose {
 }
 
 impl Compose for FakeCompose {
+    fn configured_images(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.configured.borrow().clone().unwrap_or_else(|| {
+            self.services
+                .borrow()
+                .iter()
+                .map(|s| (s.service.clone(), s.image.clone()))
+                .collect()
+        }))
+    }
+    fn image_created(&self, image: &str) -> Result<Option<String>> {
+        Ok(Some(
+            self.created
+                .borrow()
+                .iter()
+                .find(|(i, _)| i == image)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| crate::doctor::images::rfc3339(crate::secrets::now_secs())),
+        ))
+    }
     fn up(&self, services: &[&str]) -> Result<()> {
         self.calls
             .borrow_mut()

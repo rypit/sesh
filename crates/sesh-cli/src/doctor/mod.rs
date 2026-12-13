@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 mod agents;
 mod connectors;
 mod identity;
+pub(crate) mod images;
 mod isolation;
 mod links;
 mod minimum;
@@ -450,7 +451,10 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
             "the secret store's loopback port is closed",
         ),
     };
-    vec![ports, health, exec, store_port]
+    // specs/073 US3, US6: the images sesh names, and fresh.
+    let images = images::images_check(&states, compose);
+    let age = images::image_age_check(&states, compose);
+    vec![ports, health, exec, store_port, images, age]
 }
 
 #[cfg(test)]

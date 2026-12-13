@@ -1603,7 +1603,7 @@ mod tests {
         assert_eq!(
             calls,
             vec![
-                format!("image_output {} schema", crate::gateway_image::image()),
+                format!("image_output {} schema", crate::gateway_image::DEFAULT),
                 "sql sesh".to_string(),
                 "sql gateway".to_string(),
             ]

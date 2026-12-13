@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 /// The only runtime, as `sesh agent add --runtime` takes it.
 pub const NAME: &str = "agents-sdk";
-/// The runtime's image, unless `SESH_RUNTIME_IMAGE` names another.
+/// The runtime's image, unless a test stack's `SESH_RUNTIME_IMAGE` names another
+/// (specs/073 US3).
 pub const IMAGE: &str = "sesh-runtime:dev";
 
 pub fn service(agent: &str) -> String {

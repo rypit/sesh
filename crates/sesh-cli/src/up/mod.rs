@@ -490,7 +490,7 @@ impl<'a> Up<'a> {
         if !unknown.is_empty() {
             return Err(secrets::refuse(format!(
                 "the stored data is newer than this sesh: its gateway image ({}) doesn't know {}; install the newer sesh and its image, or restore {}",
-                crate::gateway_image::image(),
+                compose.gateway_image(),
                 unknown.join(", "),
                 newest_backup(self.dir)
             )));

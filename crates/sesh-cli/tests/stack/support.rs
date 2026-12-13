@@ -201,6 +201,9 @@ impl Stack {
             .env("SESH_ROUTER_PORT", "4000")
             // What `sesh up` passes for the default approvals address;
             // only interpolated here, never recreated.
+            // `sesh` runs the gateway image by its id (specs/073 US6);
+            // so does this, or Compose would recreate what uses it.
+            .env("SESH_GATEWAY_IMAGE", gateway_image_id())
             .env(
                 "SESH_WEBUI_CSP",
                 "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'",
@@ -1715,4 +1718,21 @@ pub(crate) fn assert_printed_no_secret_but(stack: &Stack, outputs: &[String], sh
             assert!(!o.contains(&v), "L-SEC-032: sesh printed {k}'s value");
         }
     }
+}
+
+/// The id of `sesh-gateway:dev`, as `sesh` resolves it (specs/073 US6).
+pub(crate) fn gateway_image_id() -> String {
+    let out = Command::new("docker")
+        .args([
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "sesh-gateway:dev",
+        ])
+        .output()
+        .expect("run docker image inspect");
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(id.starts_with("sha256:"), "no sesh-gateway:dev image: {id}");
+    id
 }
