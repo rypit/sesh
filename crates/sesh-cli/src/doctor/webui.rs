@@ -46,7 +46,7 @@ pub(super) fn webui_check(
         Check::pass(
             ID,
             format!(
-                "{} settings pinned off, no tool servers, machines or Tools, built-in tools off on {} model entries, the content-security policy set, the theme variables cards rely on and custom.css's colour-scheme rule in place",
+                "{} settings pinned off, no tool servers, machines or Tools, built-in tools off on {} model entries and the router's alias hidden, the content-security policy set, the theme variables cards rely on and custom.css's colour-scheme rule in place",
                 PINS.len(),
                 models.len()
             ),
@@ -130,6 +130,12 @@ pub(super) fn problems(s: &crate::webui::Features, policy: &str) -> Vec<String> 
             Some(m) if !crate::webui::builtin_tools_off(m) => out.push(format!(
                 "{model} has built-in tools on (constitution VI: a model could write skills or automations)"
             )),
+            // specs/052 FR-003: the router's alias is no one's agent.
+            Some(m) if model == crate::webui::PLAIN_MODEL && !crate::webui::is_hidden(m) => {
+                out.push(format!(
+                    "{model} is shown in the model list (it has no tools; run `sesh up` to hide it)"
+                ))
+            }
             Some(_) => {}
         }
     }
@@ -242,7 +248,7 @@ pub(crate) mod tests {
             connections: Value::Object(connections),
             tools: Some(json!([])),
             models: vec![
-                ("agent-main".into(), Some(crate::webui::entry_meta())),
+                ("agent-main".into(), Some(crate::webui::plain_entry_meta())),
                 ("ana-bot".into(), Some(crate::webui::entry_meta())),
             ],
             policy: Some(POLICY.into()),
@@ -378,6 +384,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_plain_model_shown_in_the_list_fails() {
+        // specs/052 FR-003: an entry someone un-hid in Open WebUI.
+        let mut s = pinned();
+        s.models[0].1 = Some(crate::webui::entry_meta());
+        assert_eq!(
+            problems(&s, POLICY),
+            vec![
+                "agent-main is shown in the model list (it has no tools; run `sesh up` to hide it)"
+            ]
+        );
+    }
+
+    #[test]
     fn tools_model_entries_and_the_policy_are_checked() {
         let mut s = pinned();
         s.tools = Some(json!([{"id": "fetch_url"}]));
@@ -418,6 +437,9 @@ pub(crate) mod tests {
             ("GET", "/api/v1/configs/machines") => (200, json!({"MACHINE_CONNECTIONS": []})),
             ("GET", "/api/v1/tools/") => (200, json!([])),
             ("GET", crate::webui::ADMIN_CONFIG_PATH) => (200, s.admin.unwrap_or(Value::Null)),
+            ("GET", p) if p.starts_with("/api/v1/models/model?id=agent-main") => {
+                (200, json!({"meta": crate::webui::plain_entry_meta()}))
+            }
             ("GET", p) if p.starts_with("/api/v1/models/model?id=") => {
                 (200, json!({"meta": crate::webui::entry_meta()}))
             }

@@ -295,6 +295,14 @@ pub const SECRETS: &[Secret] = &[
         )
     },
     Secret {
+        readers: &["open-webui"],
+        ..setup_only(
+            "WEBUI_ADMIN_NAME",
+            "the name Open WebUI shows for its admin account",
+            "Open WebUI's settings, as the admin",
+        )
+    },
+    Secret {
         class: Class::Keep,
         apply: Apply::Nothing,
         ..rotate(
@@ -511,6 +519,8 @@ pub const GATEWAY_ROUTER_KEY: &str = "GATEWAY_ROUTER_KEY";
 /// The router key `sesh eval` uses; limited to the aliases (specs/003 R9).
 pub const EVAL_ROUTER_KEY: &str = "EVAL_ROUTER_KEY";
 pub const WEBUI_ADMIN_EMAIL: &str = "WEBUI_ADMIN_EMAIL";
+/// The name Open WebUI gives its admin account when it makes it (specs/052).
+pub const WEBUI_ADMIN_NAME: &str = "WEBUI_ADMIN_NAME";
 
 /// An agent runtime's key in `secrets.env` (specs/009 data-model.md):
 /// `AGENT_<NAME>_<what>`, the name upper-cased with `-` as `_`.
@@ -1109,6 +1119,7 @@ mod tests {
                 EVAL_ROUTER_KEY,
                 GATEWAY_ROUTER_KEY,
                 WEBUI_ADMIN_EMAIL,
+                WEBUI_ADMIN_NAME,
                 WEBUI_JWT_SECRET,
                 INFISICAL_ADMIN_TOKEN,
                 INFISICAL_PROJECT_ID,

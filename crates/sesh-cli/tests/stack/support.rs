@@ -1060,6 +1060,23 @@ pub(crate) fn model_name(token: &str, id: &str) -> String {
         .to_string()
 }
 
+/// The ids of the models Open WebUI would offer `token`'s user to pick:
+/// its list less the entries marked hidden (specs/052), as its model
+/// selector and its choice of a default read it.
+pub(crate) fn shown_model_ids(token: &str) -> Vec<String> {
+    let (s, body) = call("GET", &format!("{WEBUI}/api/models"), Some(token), None);
+    assert_eq!(s, 200, "model list failed: {body}");
+    let mut ids: Vec<String> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["info"]["meta"]["hidden"] != serde_json::json!(true))
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// One chat turn through Open WebUI; the assistant's text.
 pub(crate) fn webui_chat(token: &str, model: &str, text: &str) -> String {
     let (s, body) = call(

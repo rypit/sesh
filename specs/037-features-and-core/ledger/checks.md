@@ -975,8 +975,8 @@ relay as Open WebUI sends them.
 
 | Ledger id | Test |
 | --- | --- |
-| L-OTH-007 | `household` (`one_chat_with_agent_main`) |
-| L-ISO-027 | `household` (`each_person_sees_their_own`: each list, another's agent refused); `lifecycle` (after `sesh user unlink` and `sesh up`) |
+| L-OTH-007 | `household` (`one_chat_with_agent_main`; and the admin account's name, specs/052) |
+| L-ISO-027 | `household` (`each_person_sees_their_own`: each list, each picker without `agent-main` (specs/052), another's agent refused); `lifecycle` (after `sesh user unlink` and `sesh up`) |
 | L-ISO-029 | `household` (`each_person_sees_their_own`) |
 | L-FIL-001 (the stack half) | `household` (`each_person_sees_their_own`, `a_file_through_open_webui`: another person's session gets neither a sent nor a made file; the made file is the owner's byte for byte) |
 | L-SEC-035, L-ISO-031, L-EGR-048, L-OPS-051 | `household` (`chat_keys`) |

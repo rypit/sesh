@@ -135,14 +135,34 @@ fn one_chat_with_agent_main(h: &H) {
             .is_some_and(|t| !t.is_empty()),
         "L-OTH-007: a reply from agent-main: {body}"
     );
+
+    s.step(
+        "specs/052 US2",
+        "Open WebUI made the admin account with the name `sesh init` wrote, not its own \"Admin\"",
+    );
+    let (st, me) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/auths/"),
+        Some(&h.admin),
+        None,
+    );
+    assert_eq!(st, 200, "specs/052: {me}");
+    assert_eq!(
+        me["name"],
+        json!("admin"),
+        "specs/052: from admin@sesh.test"
+    );
+    assert_eq!(me["name"], json!(s.secret("WEBUI_ADMIN_NAME")), "specs/052");
 }
 
 fn each_person_sees_their_own(h: &H) {
     let s = &h.stack;
     s.step(
         "L-ISO-027",
-        "Open WebUI shows each person agent-main and their own agent, and refuses another's",
+        "Open WebUI offers each person only their own agent, keeps agent-main for its tasks, and refuses another's",
     );
+    // The router's alias is listed, for Open WebUI's own tasks (a chat's
+    // title), and hidden from the picker and the default (specs/052).
     assert_eq!(
         model_ids(&h.sam),
         vec!["agent-main", SAM],
@@ -152,6 +172,20 @@ fn each_person_sees_their_own(h: &H) {
         model_ids(&h.ben),
         vec!["agent-main", BEN],
         "L-ISO-027: ben's list"
+    );
+    assert_eq!(
+        shown_model_ids(&h.sam),
+        vec![SAM],
+        "specs/052: sam's picker"
+    );
+    assert_eq!(
+        shown_model_ids(&h.ben),
+        vec![BEN],
+        "specs/052: ben's picker"
+    );
+    assert!(
+        !shown_model_ids(&h.admin).contains(&"agent-main".to_string()),
+        "specs/052: the admin's picker doesn't offer the alias"
     );
     let (st, _) = call(
         "POST",
