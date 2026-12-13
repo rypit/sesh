@@ -45,9 +45,13 @@ chat. `places.geocode` turns an address into coordinates.
   on a local model each call is another pass. A name is found in the
   same call, its first match taken, and the result says what was found
   so the agent and the person can see it; none found is refused (ADR
-  0051). `places` finds it with Nominatim (an address, town or
-  postcode); `weather` with Open-Meteo's geocoding API (a town or
-  postcode), since each service is reached by one module.
+  0051). Both look it up whole with Nominatim (an address, town or
+  postcode), through a map lookup the core holds for both, since each
+  service is reached by one module and a feature names no other.
+- Q: Weather first used Open-Meteo's own geocoding, which matches one
+  name, so an address was split at its commas. Keep it? → A: No (the
+  person chose "Shared map lookup"): weather's first step is to look
+  the whole name up, then forecast at its coordinates.
 - Q: Is a place a scope (constitution IV)? → A: No. A scope is whose
   data is reached; a place is where to look among public data, as
   `geocode`'s `query` is. It reaches nobody's data and widens nothing.
@@ -119,13 +123,13 @@ the agent calls `weather_forecast` with the same point.
   memories), follow
   `specs/047-shorter-tool-list/contracts/tool-words.md`, and fit
   `MAX_TOOL_LIST_BYTES`.
-- **FR-006**: The conformance walk MUST pass with no change to it.
-- **FR-007**: A `place` MUST be found in the same call, its first
-  match taken: by Nominatim for `places`, by Open-Meteo's geocoding API
-  for `weather` (ADR 0051).
-- **FR-008**: For `weather`, a name with commas MUST be tried a part at
-  a time, left to right, three at most, the later parts picking among
-  a part's matches by region or country.
+- **FR-006**: The conformance walk MUST pass, changed only to let the
+  core's shared map lookup be declared by both features (ADR 0051).
+- **FR-007**: A `place` MUST be looked up first, in the same call, by
+  the core's shared map lookup (Nominatim), its first match with
+  coordinates taken (ADR 0051).
+- **FR-008**: A `place` MUST be looked up whole: a street address,
+  town or postcode, never split or narrowed by guesswork.
 - **FR-009**: The result MUST say what was found (`around` for
   `nearby`, with its name when found by one; `place` for `forecast`),
   and a name with no match MUST be refused before any forecast or
@@ -140,8 +144,8 @@ the agent calls `weather_forecast` with the same point.
 
 ## Assumptions
 
-- **ADR 0051**: weather reaches Open-Meteo's geocoding API, from its
-  own seam. No principle, scoping or approval rule, or threat-model
+- **ADR 0051**: Nominatim moves from `places`' seam into a core seam
+  that `places` and `weather` share. No principle, scoping or approval rule, or threat-model
   line changes: what reaches each service is a public place's name or
   coordinates, as `places.geocode` already sends.
 - Memory's profile already covers a home; nothing in `memory` changes.

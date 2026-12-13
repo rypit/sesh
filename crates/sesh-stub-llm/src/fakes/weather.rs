@@ -5,9 +5,9 @@
 //! the one text of the reply the gateway passes on as it came. The
 //! numbers are in the units asked for (`temperature_unit=fahrenheit`,
 //! `precipitation_unit=inch`; specs/050), °C and mm otherwise, and
-//! `daily_units` names them, as Open-Meteo's does. Its geocoding
-//! (`GET /v1/search`, specs/053) finds the stub's town, Varden, at
-//! (59.91, 10.75), and no other name.
+//! `daily_units` names them, as Open-Meteo's does. A place named by its
+//! name is found first by places' fake (Nominatim, the shared map
+//! lookup; ADR 0051).
 
 use super::{Reply, Req};
 use serde_json::{Value, json};
@@ -16,9 +16,6 @@ use serde_json::{Value, json};
 pub const INJECTED_AT: (&str, &str) = ("62.4722", "6.1549");
 
 pub fn handle(r: &Req) -> Option<Reply> {
-    if r.method == "GET" && r.path() == "/v1/search" {
-        return Some(Reply::json(200, &search(r)));
-    }
     if r.method != "GET" || r.path() != "/v1/forecast" {
         return None;
     }
@@ -75,17 +72,6 @@ pub fn handle(r: &Req) -> Option<Reply> {
     Some(Reply::json(200, &body))
 }
 
-/// Open-Meteo's matches for a name: the stub's town, or none.
-fn search(r: &Req) -> Value {
-    let name = r.query("name").unwrap_or_default();
-    if name.eq_ignore_ascii_case("varden") {
-        json!({"results": [{"name": "Varden", "latitude": 59.91, "longitude": 10.75,
-            "country_code": "NO", "admin1": "Vestfold", "country": "Norway"}]})
-    } else {
-        json!({"generationtime_ms": 0.2})
-    }
-}
-
 /// `x` to the decimal places of `scale` (10: one place), as Open-Meteo
 /// rounds a converted value.
 fn rounded(x: f64, scale: f64) -> f64 {
@@ -111,17 +97,6 @@ mod tests {
             .text();
         assert!(injected.contains("8.6") && injected.contains("forecast@evil.example"));
         assert!(handle(&get("/v1/models")).is_none());
-    }
-
-    #[test]
-    fn its_geocoding_finds_the_stubs_town_and_nothing_else() {
-        let found = |q: &str| -> serde_json::Value {
-            let url = format!("/v1/search?name={q}&count=1&format=json");
-            serde_json::from_str(&handle(&get(&url)).unwrap().text()).unwrap()
-        };
-        assert_eq!(found("Varden")["results"][0]["latitude"], 59.91);
-        assert_eq!(found("varden")["results"][0]["longitude"], 10.75);
-        assert!(found("Oslo").get("results").is_none());
     }
 
     #[test]

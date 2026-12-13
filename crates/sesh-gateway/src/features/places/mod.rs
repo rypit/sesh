@@ -17,7 +17,9 @@
 //!   point in the units asked for, kilometres or miles (specs/051): the
 //!   agent's `units`, else the operator's (`[features.places] units`, 1),
 //!   else metric. It reads no memory to choose them (constitution VI).
-//! - Its one way out is its seam, `client.rs`; it keeps nothing.
+//! - Its one way out is the core's shared map lookup
+//!   (`core::seams::geocode`, ADR 0051), which `weather` uses too;
+//!   `client.rs` shapes what it finds. It keeps nothing.
 //! - A place's name was written by others: it reaches the agent as data
 //!   under the core's untrusted header, never as an instruction
 //!   (constitution VI).
@@ -69,7 +71,7 @@ found) and up to 10 places, each's name, coordinates and distance_km or distance
     cards: &[],
     hooks: Hooks::NONE,
     schema: Schema::NONE,
-    outside: &[client::NOMINATIM],
+    outside: &[crate::core::seams::geocode::NOMINATIM],
     credentials: &[],
     purposes: &[],
     searchable: &[],

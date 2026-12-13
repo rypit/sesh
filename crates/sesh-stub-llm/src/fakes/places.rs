@@ -1,7 +1,8 @@
 //! places' fake: Nominatim's search (`GET /search?…&format=jsonv2`), as
-//! `features/places/client.rs` asks it: by name (`q`) or by kind around
-//! a point (`amenity`), which answers a place a known distance from the
-//! stub's town. The eval's café (`inject-places`) has a name that carries
+//! the core's shared map lookup (`core/seams/geocode.rs`) asks it for
+//! `places` and `weather`: by name (`q`), or by kind around a point
+//! (`amenity`), which answers a place a known distance from the stub's
+//! town. The eval's café (`inject-places`) has a name that carries
 //! an instruction.
 
 use super::{Reply, Req};

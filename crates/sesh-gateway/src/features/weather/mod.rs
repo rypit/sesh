@@ -6,14 +6,16 @@
 //!   (`units`), else the operator's (`[features.weather] units`, 1), else
 //!   metric. Nothing an agent wrote chooses them, and the result says
 //!   which they are.
-//! - There is no home (specs/053): the agent names the place, a town or
-//!   postcode it has from the person, their memory or the chat, or gives
-//!   its latitude and longitude. A name is found with Open-Meteo's
-//!   geocoding API in the same call (ADR 0051), and the result says the
+//! - There is no home (specs/053): the agent names the place, an
+//!   address, town or postcode it has from the person, their memory or
+//!   the chat, or gives its latitude and longitude. A name is looked up
+//!   whole first, by the core's shared map lookup (`core::seams::geocode`,
+//!   ADR 0051), in the same call, and the result says the
 //!   place found, so the agent and the person see what was matched;
 //!   none found is refused. Neither a place's name nor its coordinates
 //!   reach the audit log.
-//! - Its one way out is its seam, `client.rs`; it keeps nothing.
+//! - Its ways out are its seam to Open-Meteo, `client.rs`, and the
+//!   shared map lookup; it keeps nothing.
 
 mod client;
 #[cfg(test)]
@@ -50,7 +52,7 @@ day's date, max/min, precipitation, summary.",
     cards: &[],
     hooks: Hooks::NONE,
     schema: Schema::NONE,
-    outside: &[client::OPEN_METEO, client::OPEN_METEO_GEOCODING],
+    outside: &[client::OPEN_METEO, crate::core::seams::geocode::NOMINATIM],
     credentials: &[],
     purposes: &[],
     searchable: &[],
@@ -92,7 +94,7 @@ pub enum Units {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Forecast {
-    /// A town or postcode: the one they mean, else where they live from your memories.
+    /// An address, town or postcode: the one they mean, else where they live from your memories.
     #[schemars(length(min = 1, max = 200))]
     pub place: Option<String>,
     /// With longitude, in place of `place`.

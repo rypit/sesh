@@ -1,6 +1,6 @@
 # Implementation Plan: No home
 
-**Branch**: `claude/project-thread-6hk7pk` | **Date**: 2026-12-13 | **Spec**: [spec.md](spec.md) | **ADR**: [0051](../../docs/decisions/0051-a-place-by-its-name-in-one-call.md) (weather reaches Open-Meteo's geocoding API)
+**Branch**: `claude/project-thread-6hk7pk` | **Date**: 2026-12-13 | **Spec**: [spec.md](spec.md) | **ADR**: [0051](../../docs/decisions/0051-a-place-by-its-name-in-one-call.md) (a shared map lookup in the core)
 
 ## Summary
 
@@ -20,14 +20,16 @@
 - **D6** The words: each tool's `place` says where the place comes
   from; the execute tool's example uses `web.search`.
 - **D7** (ADR 0051): `Nearby` and `Forecast` take `place` or
-  `latitude` and `longitude`. `places/client.rs`'s `locate` takes
-  Nominatim's first match; `weather/client.rs`'s `locate` asks
-  Open-Meteo's geocoding API (`open-meteo-geocoding`), a part of the
-  name at a time, and `pick` chooses by the later parts. `nearby`
-  returns `{around, places}`; `forecast` adds `place`. The component
-  joins `principles.rs`' map, `FAKED_SERVICES` and the stub's weather
-  fake, which finds Varden; the stub's scripted forecasts and the
-  eval's forecast prompts name Varden.
+  `latitude` and `longitude`. Nominatim's protocol moves from
+  `places/client.rs` to `core/seams/geocode.rs` (`find`, `first`,
+  `around`, read into `Place`); both features declare its `NOMINATIM`
+  (`core::seams::SHARED`), and the conformance walk admits a shared
+  service declared as the core declares it. Each `client.rs`'s
+  `locate` looks the whole name up and takes the first match with
+  coordinates. `nearby` returns `{around, places}`; `forecast` adds
+  `place`. `principles.rs`' map names the seam as Nominatim's module;
+  the places fake answers both (Varden); the stub's scripted forecasts
+  and the eval's forecast prompts name Varden.
 
 ## Testing
 

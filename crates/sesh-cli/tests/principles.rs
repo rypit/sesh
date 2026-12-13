@@ -129,18 +129,12 @@ const COMPONENTS: &[Component] = &[
         gateway: &["features/weather/client.rs"],
         cli: &[],
     },
-    // specs/053 (ADR 0051): Open-Meteo's geocoding, for a forecast named
-    // by its place, held by the same seam as its forecasts.
-    Component {
-        name: "Open-Meteo's geocoding",
-        markers: &["geocoding-api.open-meteo.com"],
-        gateway: &["features/weather/client.rs"],
-        cli: &[],
-    },
+    // ADR 0051: the shared map lookup, the core's seam for the features
+    // that find a place by its name (places, weather).
     Component {
         name: "Nominatim",
         markers: &["nominatim.openstreetmap.org", "jsonv2"],
-        gateway: &["features/places/client.rs"],
+        gateway: &["core/seams/geocode.rs"],
         cli: &[],
     },
     // specs/039 (ADR 0045 d5): Google's hosted MCP server for Calendar,

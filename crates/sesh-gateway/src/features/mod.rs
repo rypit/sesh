@@ -140,7 +140,6 @@ mod tests {
             "searxng",
             "kiwix",
             "open-meteo",
-            "open-meteo-geocoding",
             "nominatim",
             "miniflux",
             "paperless",

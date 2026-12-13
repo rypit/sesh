@@ -2,10 +2,11 @@
 //! rules on a real Postgres, through the kernel, with Nominatim faked at
 //! its seam. Each test names the ledger lines it checks.
 
-use super::client::{distance_km, nearby_request, places, valid_kind};
+use super::client::{distance_km, shown, valid_kind};
 use super::{PLACES, Units};
 use crate::core::declare::{Does, Feature, ToolIn};
 use crate::core::kernel::{Refused, Settings};
+use crate::core::seams::geocode::places;
 use crate::core::testing::fakes::{Asked, FakeService};
 use crate::core::testing::world::{World, world};
 use serde_json::{Value, json};
@@ -282,16 +283,10 @@ fn places_and_boxes_are_made_as_they_should_be() {
     // L-OTH-019 (places)
     let body = json!([{"display_name": "Cafe", "lat": "59.9", "lon": "10.7"}]);
     assert_eq!(
-        places(&body, 5, None),
+        shown(places(&body, 5), None),
         json!([{"name": "Cafe", "latitude": 59.9, "longitude": 10.7}])
     );
-    assert_eq!(places(&json!({"error": "x"}), 5, None), json!([]));
-    let q = nearby_request("cafe", (60.0, 10.0), 1.11);
-    assert!(q.contains(&("bounded", "1".to_string())));
-    assert!(
-        q.iter()
-            .any(|(k, v)| *k == "viewbox" && v.starts_with("9.98"))
-    );
+    assert_eq!(shown(places(&json!({"error": "x"}), 5), None), json!([]));
     assert!(valid_kind("fast_food"));
     assert!(!valid_kind("cafe&x=1") && !valid_kind(""));
 }
@@ -435,7 +430,7 @@ fn a_distance_is_the_great_circles_in_the_units_named_by_its_field() {
         {"display_name": "Nowhere"},
     ]);
     assert_eq!(
-        places(&body, 5, Some((point, Units::Metric))),
+        shown(places(&body, 5), Some((point, Units::Metric))),
         json!([
             {"name": "Cafe", "latitude": 60.005, "longitude": 10.0, "distance_km": 0.56},
             {"name": "There", "latitude": 60.0, "longitude": 10.0, "distance_km": 0.0},
@@ -443,7 +438,7 @@ fn a_distance_is_the_great_circles_in_the_units_named_by_its_field() {
         ])
     );
     assert_eq!(
-        places(&body, 5, Some((point, Units::Imperial))),
+        shown(places(&body, 5), Some((point, Units::Imperial))),
         json!([
             {"name": "Cafe", "latitude": 60.005, "longitude": 10.0, "distance_mi": 0.35},
             {"name": "There", "latitude": 60.0, "longitude": 10.0, "distance_mi": 0.0},
