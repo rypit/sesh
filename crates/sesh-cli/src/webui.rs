@@ -460,6 +460,20 @@ pub const PINS: &[Pin] = &[
         "community sharing sends chats to an outside site",
     ),
     pin(
+        "ENABLE_ADMIN_EXPORT",
+        "False",
+        Source::Feature("enable_admin_export"),
+        "IV",
+        "the admin can download Open WebUI's whole database, everyone's chats with it (specs/066)",
+    ),
+    pin(
+        "ENABLE_ADMIN_CHAT_ACCESS",
+        "False",
+        Source::Feature("enable_admin_chat_access"),
+        "IV",
+        "the admin can read every person's chats",
+    ),
+    pin(
         "USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS",
         "False",
         Source::Permission("workspace.tools"),

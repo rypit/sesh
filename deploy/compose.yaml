@@ -157,7 +157,6 @@ services:
       WEBUI_ADMIN_NAME: ${WEBUI_ADMIN_NAME:?run sesh init}
       ENABLE_SIGNUP: "False"
       ENABLE_MEMORIES: "False"
-      ENABLE_ADMIN_CHAT_ACCESS: "False"
       # specs/018 (ADR 0025): Open WebUI's own ways out, pinned off. One
       # table, webui::PINS, which `sesh doctor` checks against the running
       # Open WebUI. ENABLE_PLUGINS also turns off Tools, Functions, tool
@@ -179,6 +178,10 @@ services:
       ENABLE_APPS: "False"
       ENABLE_USER_WEBHOOKS: "False"
       ENABLE_COMMUNITY_SHARING: "False"
+      # The admin (today a person's own account) can't read others' chats
+      # or download the database that holds them (specs/066).
+      ENABLE_ADMIN_EXPORT: "False"
+      ENABLE_ADMIN_CHAT_ACCESS: "False"
       USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_SHARING: "False"
       USER_PERMISSIONS_WORKSPACE_SKILLS_ALLOW_PUBLIC_SHARING: "False"
