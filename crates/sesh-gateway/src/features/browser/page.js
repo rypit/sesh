@@ -105,11 +105,17 @@
     if (!e) return { error: 'gone' };
     e.scrollIntoView({ block: 'center', inline: 'center' });
     const r = e.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    // What a click there would land on (threat model F1): an overlay or
+    // a frame over the element would take it.
+    const hit = document.elementFromPoint(x, y);
+    const covered = !hit || !(hit === e || e.contains(hit) || (hit.control && hit.control === e) || (e.labels && Array.from(e.labels).some(l => l === hit || l.contains(hit))));
     return Object.assign(describe(e), {
+      covered,
       submits: submits(e),
       sends_to: submits(e) ? sendsTo(e) : null,
-      x: r.left + r.width / 2,
-      y: r.top + r.height / 2,
+      x,
+      y,
       host: location.host,
       site: location.hostname,
     });

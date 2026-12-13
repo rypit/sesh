@@ -42,6 +42,13 @@ const NEW_SITE_LINK: Words = Words::new(
 const CHANGED: Words = Words::new(
     "The page changed since it was named: that element isn't the one given (its site, label or kind differs). Nothing was done.",
 );
+const COVERED: Words = Words::new(
+    "Something else on the page covers that element, so a click there would land on it; nothing was clicked. Take a new snapshot.",
+);
+const NOTHING_HELD: Words = Words::new(
+    "Nothing is waiting to send to that site any more; the page moved on. Take a new snapshot.",
+);
+const HELD: &str = "The page tried to send something; nothing was sent. To let it, call browser.send with the site and where it sends (`to`), which asks your owner. Any other browser call drops it.";
 const LINE_BREAK: Words =
     Words::new("No line breaks: type the text, then click the form's button to submit.");
 const NOT_ON_SITE: Words = Words::new("The browser isn't on that site; nothing was filled.");
@@ -118,6 +125,17 @@ pub struct Submit {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct Send {
+    /// The site the page is on, as a host name: `example.org`.
+    #[schemars(length(min = 1, max = 200))]
+    pub site: String,
+    /// Where the page tried to send, as the reply's `held_sends` gives it.
+    #[schemars(length(min = 1, max = 200))]
+    pub sends_to: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Login {
     /// The site to log in to, as a host name: `example.org`.
     #[schemars(length(min = 1, max = 200))]
@@ -156,7 +174,16 @@ pub struct ById {
 // The agent's browser
 
 /// The agent's browser, once its session is the agent's.
+/// The agent's page, for any call but `browser.send`: what it was told
+/// the page tried to send, and moved on from, is dropped (F1).
 async fn page(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
+    let p = page_keeping(cx).await?;
+    p.drop_told_sends().await;
+    Ok(p)
+}
+
+/// The agent's page, its held sends kept.
+async fn page_keeping(cx: &Cx<'_>) -> Result<Arc<Page>, Refusal> {
     let s = cx.session();
     s.wait().await?;
     let at = s.at()?;
@@ -172,6 +199,18 @@ fn timeout(cx: &Cx<'_>) -> Duration {
 /// A snapshot, with the downloads the page handed over since the last
 /// call kept as file references, and the live view on the run.
 async fn finish(cx: &mut Cx<'_>, p: &Page, mut snap: Value) -> Result<Outcome, Refusal> {
+    // What the page tried to send with no yes behind it (F1).
+    let held = p.held_sends();
+    if !held.is_empty() {
+        let mut to: Vec<Value> = vec![];
+        for h in &held {
+            let one = json!({"method": h.method, "to": h.to});
+            if !to.contains(&one) {
+                to.push(one);
+            }
+        }
+        snap["held_sends"] = json!({"note": HELD, "sends": to});
+    }
     let (fresh, refused) = p.take_downloads();
     let mut kept = vec![];
     for d in fresh {
@@ -420,6 +459,9 @@ pub fn click<'a>(cx: &'a mut Cx<'_>, a: Element) -> Run<'a> {
 }
 
 async fn click_on(p: &Page, t: &Value) -> Result<(), Refusal> {
+    if t["covered"] == true {
+        return Err(Refusal::Conflict(COVERED));
+    }
     p.click_at(
         t["x"].as_f64().unwrap_or(0.0),
         t["y"].as_f64().unwrap_or(0.0),
@@ -480,7 +522,51 @@ pub fn submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> Run<'a> {
         if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
-        click_on(&p, &t).await?;
+        // The person said yes to a send there: the page may, while it runs.
+        p.open_sends(Some(&a.sends_to), timeout(cx) + Duration::from_secs(5));
+        let clicked = click_on(&p, &t).await;
+        if clicked.is_ok() {
+            p.settle(timeout(cx)).await;
+        }
+        p.close_sends();
+        clicked?;
+        let snap = snapshot_of(&p).await?;
+        finish(cx, &p, snap).await
+    })
+}
+
+/// Before anyone is asked, and again before it runs: the page is on that
+/// site and holds a send there (F1).
+pub fn check_send<'a>(cx: &'a mut Cx<'_>, a: Send) -> BoxFuture<'a, Result<(), Refusal>> {
+    Box::pin(async move {
+        site_of(&a.site)?;
+        site_of(&a.sends_to)?;
+        let p = page_keeping(cx).await?;
+        let on = p.run("ready", json!({})).await.map_err(script)?;
+        let here = url::Url::parse(on["url"].as_str().unwrap_or(""))
+            .ok()
+            .as_ref()
+            .and_then(host_of)
+            .unwrap_or_default();
+        let to = a.sends_to.trim_end_matches('.').to_ascii_lowercase();
+        if here != a.site.trim_end_matches('.').to_ascii_lowercase() {
+            return Err(Refusal::Conflict(CHANGED));
+        }
+        if !p.held_sends().iter().any(|h| h.to == to) {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
+        Ok(())
+    })
+}
+
+/// `browser.send`: lets what the page tried to send to one host go, once
+/// the person says yes.
+pub fn send<'a>(cx: &'a mut Cx<'_>, a: Send) -> Run<'a> {
+    Box::pin(async move {
+        let p = page_keeping(cx).await?;
+        if p.release_sends(&a.sends_to).await == 0 {
+            return Err(Refusal::Conflict(NOTHING_HELD));
+        }
         p.settle(timeout(cx)).await;
         let snap = snapshot_of(&p).await?;
         finish(cx, &p, snap).await
@@ -569,11 +655,21 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
             let code = totp::code(&key, cx.now.max(0) as u64, 6);
             fill(f["otp"].as_u64().unwrap_or(0), code).await?;
         }
+        // A login sends to its own site only (F1).
+        p.open_sends(Some(host.as_str()), timeout(cx) + Duration::from_secs(5));
         if let Some(n) = f["submit"].as_u64().filter(|n| *n > 0) {
-            let t = p.run("target", json!({"n": n})).await.map_err(script)?;
-            click_on(&p, &t).await?;
+            let t = p.run("target", json!({"n": n})).await.map_err(script);
+            let clicked = match t {
+                Ok(t) => click_on(&p, &t).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = clicked {
+                p.close_sends();
+                return Err(e);
+            }
         }
         p.settle(timeout(cx)).await;
+        p.close_sends();
         let after = p.run("login_fields", json!({})).await.map_err(script)?;
         let ok = after["pass"].as_u64().unwrap_or(0) == 0;
         store::approve(&cx.rows, host.as_str(), cx.now).await?;

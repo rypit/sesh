@@ -265,6 +265,50 @@ struct Taken {
     refused: Vec<String>,
 }
 
+/// A request that sends (not GET, HEAD or OPTIONS) the page made with no
+/// yes behind it, paused until the person says (threat model F1).
+#[derive(Clone)]
+pub struct Held {
+    id: Value,
+    pub method: String,
+    /// The host it sends to.
+    pub to: String,
+    /// Already in a reply to the agent: let go once it moves on.
+    reported: bool,
+}
+
+/// When a page may send without asking: while an approved submit or
+/// login runs, to its host, and a while after each of the person's own
+/// inputs in a takeover, anywhere.
+#[derive(Default)]
+struct Sends {
+    held: Vec<Held>,
+    /// Until when, and to which host (`None`: any host).
+    open: Option<(Instant, Option<String>)>,
+}
+
+/// How long the person's input in a takeover lets the page send.
+pub const PERSON_SENDS: Duration = Duration::from_secs(30);
+
+/// The methods that only fetch.
+fn fetches(method: &str) -> bool {
+    matches!(
+        method.to_ascii_uppercase().as_str(),
+        "GET" | "HEAD" | "OPTIONS"
+    )
+}
+
+/// A request's host, as the held list keeps it.
+fn host_of(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+        })
+        .unwrap_or_default()
+}
+
 /// One agent's browser, as the gateway drives it.
 pub struct Page {
     pub cdp: Cdp,
@@ -286,6 +330,8 @@ pub struct Page {
     size: StdMutex<Option<(Instant, (f64, f64))>>,
     /// The button the person holds down: 0 none, else `buttons_of`.
     held: AtomicI64,
+    /// The sends paused, and when the page may send without asking.
+    sends: StdMutex<Sends>,
 }
 
 /// CDP's modifier bits: Alt 1, Ctrl 2, Shift 8. The person's command key
@@ -382,6 +428,7 @@ impl Page {
             place: StdMutex::default(),
             size: StdMutex::new(None),
             held: AtomicI64::new(0),
+            sends: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
             p.page_call(m, json!({})).await?;
@@ -398,7 +445,12 @@ impl Page {
         p.fit().await;
         p.page_call(
             "Fetch.enable",
-            json!({"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"}]}),
+            // Every request at its start, so one that sends can be held
+            // (F1); a document again at its response, for downloads.
+            json!({"patterns": [
+                {"urlPattern": "*", "requestStage": "Request"},
+                {"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"},
+            ]}),
         )
         .await?;
         let me = Arc::downgrade(&p);
@@ -433,7 +485,18 @@ impl Page {
         match ev.method.as_str() {
             "Fetch.requestPaused" => {
                 let p = self.clone();
-                tokio::spawn(async move { p.on_response(ev.params).await });
+                let response = [
+                    "responseStatusCode",
+                    "responseHeaders",
+                    "responseErrorReason",
+                ]
+                .iter()
+                .any(|k| !ev.params[*k].is_null());
+                if response {
+                    tokio::spawn(async move { p.on_response(ev.params).await });
+                } else {
+                    tokio::spawn(async move { p.on_request(ev.params).await });
+                }
             }
             "Page.screencastFrame" => {
                 let id = ev.params["sessionId"].clone();
@@ -589,6 +652,94 @@ impl Page {
             .unwrap_or_else(|p| p.into_inner())
             .refused
             .push(why);
+    }
+
+    /// A request at its start: one that only fetches goes on (the egress
+    /// port still checks where); one that sends goes on only while the
+    /// page may send there, and is otherwise held until the person says.
+    async fn on_request(&self, p: Value) {
+        let id = p["requestId"].clone();
+        let method = p["request"]["method"].as_str().unwrap_or("GET").to_string();
+        let to = host_of(p["request"]["url"].as_str().unwrap_or(""));
+        let go = fetches(&method) || {
+            let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            let open = match &s.open {
+                Some((until, host)) if Instant::now() < *until => {
+                    host.as_ref().is_none_or(|h| *h == to)
+                }
+                _ => false,
+            };
+            if !open {
+                s.held.push(Held {
+                    id: id.clone(),
+                    method: method.to_ascii_uppercase(),
+                    to,
+                    reported: false,
+                });
+            }
+            open
+        };
+        if go {
+            let _ = self
+                .page_call("Fetch.continueRequest", json!({"requestId": id}))
+                .await;
+        }
+    }
+
+    /// The page may send to `host` (or anywhere, with `None`) for `ttl`.
+    pub fn open_sends(&self, host: Option<&str>, ttl: Duration) {
+        self.sends.lock().unwrap_or_else(|p| p.into_inner()).open =
+            Some((Instant::now() + ttl, host.map(str::to_ascii_lowercase)));
+    }
+
+    /// The page may send nowhere without asking again.
+    pub fn close_sends(&self) {
+        self.sends.lock().unwrap_or_else(|p| p.into_inner()).open = None;
+    }
+
+    /// The sends held now, each marked as told to the agent.
+    pub fn held_sends(&self) -> Vec<Held> {
+        let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+        for h in &mut s.held {
+            h.reported = true;
+        }
+        s.held.clone()
+    }
+
+    /// Lets the held sends to `host` go on; how many there were.
+    pub async fn release_sends(&self, host: &str) -> usize {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let go: Vec<Held> = {
+            let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            let (go, keep) = s.held.drain(..).partition(|h| h.to == host);
+            s.held = keep;
+            go
+        };
+        for h in &go {
+            let _ = self
+                .page_call("Fetch.continueRequest", json!({"requestId": h.id}))
+                .await;
+        }
+        go.len()
+    }
+
+    /// The held sends the agent was told of and moved on from fail: the
+    /// page sees a network error, and nothing was sent.
+    pub async fn drop_told_sends(&self) {
+        let gone: Vec<Held> = {
+            let mut s = self.sends.lock().unwrap_or_else(|p| p.into_inner());
+            let (gone, keep) = s.held.drain(..).partition(|h| h.reported);
+            s.held = keep;
+            gone
+        };
+        for h in gone {
+            let _ = self
+                .page_call(
+                    "Fetch.failRequest",
+                    json!({"requestId": h.id, "errorReason": "BlockedByClient"}),
+                )
+                .await;
+        }
     }
 
     /// A document response: taken as a download, or passed on to the page.

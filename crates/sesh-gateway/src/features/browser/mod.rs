@@ -19,8 +19,14 @@
 //! - A click that submits a form (`submit`), an upload and the first login
 //!   to a site each ask the person first; each names what the person sees
 //!   (the site, the button or field, the file), and runs only if the live
-//!   page still shows it. Typing holds no line break: a form is sent only
-//!   by `submit`. No change of the browser's says its reply confirms it.
+//!   page still shows it. Typing holds no line break. Any other request
+//!   the page makes that sends (not GET, HEAD or OPTIONS) is held until
+//!   the person says yes to `send`: a script button, an autosave, a beacon
+//!   (threat model F1, ADR 0053); an approved submit or login sends to its
+//!   own host only, and in a takeover the person's own input lets the page
+//!   send. A click is made only where nothing covers the element. Opening
+//!   or reading a site not yet opened in this chat asks (F2). No change of
+//!   the browser's says its reply confirms it.
 //! - A login is the person's: typed only on the core's credential card,
 //!   kept only in the secret store (`LOGIN`, a site login per host), filled
 //!   by the gateway on its own site only, never seen by the agent, which
@@ -253,6 +259,53 @@ still shows that button, sending there. Returns a snapshot.",
             }),
             surfaces: TOOL,
             run: crate::typed!(actions::submit),
+        },
+        Action {
+            id: "send",
+            about: Words::new(
+                "Let the page send what it tried to send after your last call, which nothing sent: name the \
+site the page is on and where it sends (`held_sends`' `to`). Asks your owner. Returns a snapshot.",
+            ),
+            does: Does::Change(Change {
+                scope: SUBMIT_SCOPE,
+                ask: Ask::Always(Prompt {
+                    question: Words::new("Let the page send this?"),
+                    note: Some(Words::new(
+                        "The page tried to send something after your agent's click or typing. Nothing has gone yet.",
+                    )),
+                    yes: Words::new("Send"),
+                    no: Words::new("Don't send"),
+                    fields: &[
+                        KeyField {
+                            arg: "site",
+                            label: Words::new("Site"),
+                            kind: Shows::Site,
+                        },
+                        KeyField {
+                            arg: "sends_to",
+                            label: Words::new("Sends to"),
+                            kind: Shows::Site,
+                        },
+                    ],
+                    choices: &[],
+                    about: None,
+                    samples: &[Sample {
+                        name: "send",
+                        args: || json!({"site": "library.example", "sends_to": "library.example"}),
+                        about: &[],
+                        here: false,
+                        files: &[],
+                    }],
+                }),
+                standing: true,
+                repeat_safe: false,
+                confirms: false,
+                done: Words::new("sent"),
+                check: Some(crate::checked!(actions::check_send)),
+                counts: true,
+            }),
+            surfaces: TOOL,
+            run: crate::typed!(actions::send),
         },
         Action {
             id: "type",
@@ -622,6 +675,8 @@ impl Screen for Live {
             let Some(p) = cdp::HUB.existing(at).await else {
                 return Ok(());
             };
+            // The person drives: what the page sends now is theirs (F1).
+            p.open_sends(None, cdp::PERSON_SENDS);
             let _ = match input {
                 Input::Move { fx, fy } => p.move_to(fx, fy).await,
                 Input::Down {

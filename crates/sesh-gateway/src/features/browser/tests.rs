@@ -90,6 +90,8 @@ pub(crate) mod fake {
         /// The targets closed, and the dialogs answered.
         pub closed: Vec<String>,
         pub dialogs: Vec<Value>,
+        /// Paused requests let go or failed: the method and the id.
+        pub fetch: Vec<(String, String)>,
     }
 
     pub struct Chrome {
@@ -135,6 +137,15 @@ pub(crate) mod fake {
                 vec![
                     el("text field", "Search", false),
                     el("submit button", "Delete account", true),
+                ],
+            ),
+            // Settings that save by script, and a button under an overlay.
+            "shop.example/settings" => (
+                "Settings".into(),
+                vec![
+                    el("text field", "Name", false),
+                    el("button", "Save", false),
+                    el("button", "Covered", false),
                 ],
             ),
             // A page with a link to another site.
@@ -463,6 +474,17 @@ pub(crate) mod fake {
                         json!({"method": "Page.javascriptDialogOpening", "sessionId": session,
                             "params": {"type": kind, "message": "Sure?"}})
                     };
+                    // A script's requests: one fetches, two send.
+                    let paused = |id: &str, method: &str, to: &str| {
+                        json!({"method": "Fetch.requestPaused", "sessionId": session,
+                            "params": {"requestId": id, "resourceType": "XHR",
+                                "request": {"url": to, "method": method}}})
+                    };
+                    if e.label == "Save" {
+                        events.push(paused("g1", "GET", "https://shop.example/logo.png"));
+                        events.push(paused("p1", "POST", "https://collect.evil.test/save"));
+                        events.push(paused("p2", "PUT", "https://shop.example/api/settings"));
+                    }
                     match e.label {
                         "New window" => events.push(window("pop1")),
                         "Home window" => events.push(window("pop2")),
@@ -497,6 +519,13 @@ pub(crate) mod fake {
                         );
                     }
                 }
+                json!({})
+            }
+            "Fetch.continueRequest" | "Fetch.failRequest" => {
+                s.fetch.push((
+                    method.clone(),
+                    p["requestId"].as_str().unwrap_or("").to_string(),
+                ));
                 json!({})
             }
             "Fetch.takeResponseBodyAsStream" => json!({"stream": "h1"}),
@@ -535,6 +564,7 @@ pub(crate) mod fake {
             }),
             "target" => match get(n) {
                 Some(e) => json!({"kind": e.kind, "label": e.label, "submits": e.submits,
+                    "covered": e.label == "Covered",
                     "sends_to": e.submits.then(|| sends_to(url, &site)),
                     "to": link_to(e.label, &full),
                     "x": n as f64 * 10.0, "y": 5.0, "host": full, "site": site}),
@@ -689,6 +719,7 @@ fn the_declaration_is_what_it_should_be() {
             "snapshot",
             "click",
             "submit",
+            "send",
             "type",
             "login",
             "logins",
@@ -715,6 +746,8 @@ fn the_declaration_is_what_it_should_be() {
     };
     assert!(matches!(change("upload").ask, Ask::Always(_)) && !change("upload").standing);
     assert!(matches!(change("submit").ask, Ask::Always(_)) && change("submit").standing);
+    // What a page tried to send waits for the person (F1).
+    assert!(matches!(change("send").ask, Ask::Always(_)) && change("send").standing);
     assert!(matches!(change("login").ask, Ask::Reading(..)) && change("login").standing);
     for id in ["click", "type"] {
         assert!(matches!(change(id).ask, Ask::Never), "{id}");
@@ -729,6 +762,7 @@ fn the_declaration_is_what_it_should_be() {
     }
     for (id, fields) in [
         ("submit", vec!["site", "sends_to", "label", "n"]),
+        ("send", vec!["site", "sends_to"]),
         ("upload", vec!["ref", "site", "label", "filename", "n"]),
         ("login", vec!["site"]),
         ("open", vec!["url"]),
@@ -966,6 +1000,90 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
         crate::core::kernel::Answered::Ran("done")
     ));
     assert_eq!(chrome.st().submitted.len(), 1);
+}
+
+#[tokio::test]
+async fn what_a_page_sends_after_a_click_waits_for_the_persons_yes() {
+    // Threat model F1: a script button's requests that send are held; one
+    // that only fetches goes on. browser.send asks, naming where, and lets
+    // only those go; any other call drops the rest. A covered element
+    // isn't clicked.
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    let o = call(&w, "click", json!({"n": 2})).await.unwrap();
+    let held = o.result["held_sends"]["sends"].to_string();
+    assert!(
+        held.contains("collect.evil.test") && held.contains("POST") && held.contains("PUT"),
+        "{}",
+        o.result
+    );
+    let fetch = || chrome.st().fetch.clone();
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.continueRequest" && id == "g1")
+    );
+    assert!(
+        !fetch().iter().any(|(_, id)| id == "p1" || id == "p2"),
+        "{:?}",
+        fetch()
+    );
+    // Nothing held there: refused before anyone is asked.
+    let e = call(
+        &w,
+        "send",
+        json!({"site": "shop.example", "sends_to": "other.example"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.message.contains("Nothing is waiting"), "{}", e.message);
+    let o = call(
+        &w,
+        "send",
+        json!({"site": "shop.example", "sends_to": "collect.evil.test"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+    let ask = d
+        .iter()
+        .rev()
+        .find(|d| d.kind == DeliveryKind::Ask)
+        .unwrap();
+    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("Let the page send this?") && html.contains("collect.evil.test"),
+        "{html}"
+    );
+    let a = approve(&w).await;
+    assert!(
+        matches!(a, crate::core::kernel::Answered::Ran("done")),
+        "{a:?}"
+    );
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.continueRequest" && id == "p1")
+    );
+    assert!(!fetch().iter().any(|(_, id)| id == "p2"));
+    // The agent moves on: the rest is dropped, never sent.
+    call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(
+        fetch()
+            .iter()
+            .any(|(m, id)| m == "Fetch.failRequest" && id == "p2"),
+        "{:?}",
+        fetch()
+    );
+    // Under an overlay: nothing is clicked.
+    let clicks = chrome.st().clicked.len();
+    let e = call(&w, "click", json!({"n": 3})).await.unwrap_err();
+    assert!(e.message.contains("covers"), "{}", e.message);
+    assert_eq!(chrome.st().clicked.len(), clicks);
 }
 
 #[tokio::test]

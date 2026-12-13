@@ -56,6 +56,8 @@ async fn site(seen: Seen) -> u16 {
         .route("/words", get(|| async { Html("<html><head><title>Words</title></head><body style='margin:40px;font:20px sans-serif'><p id='p'>hello brave new world of words</p><p><span id='w'>lighthouse</span> keeper</p><input id='i' value='some text here'><div id='h' style='width:200px;height:40px;background:#ccc' onmouseover=\"this.dataset.over='yes'\">hover me</div><script>document.addEventListener('contextmenu', e => { document.title = 'menu ' + e.button; });</script></body></html>") }))
         .route("/windows", get(|| async { Html("<html><head><title>Windows</title></head><body><a target='_blank' href='/article'>New window</a> <a target='_blank' href='http://10.0.0.1/secret'>Home window</a></body></html>") }))
         .route("/dialogs", get(|| async { Html("<html><head><title>Dialogs</title></head><body><button type='button' onclick=\"alert('hello'); document.title = confirm('sure?') ? 'yes' : 'no';\">Ask</button></body></html>") }))
+        // Threat model F1: a script that sends, and a button under an overlay.
+        .route("/script", get(|| async { Html("<html><body><button id='s' type='button' onclick=\"fetch('/got', {method: 'POST', body: 'by script'})\">Save</button><button type='button' style='position:fixed;left:10px;bottom:10px'>Under</button><div style='position:fixed;left:0;bottom:0;width:100%;height:80px;z-index:5;background:#fff'></div></body></html>") }))
         .route("/got", post(|State(s): State<Seen>, body: String| async move { s.0.lock().unwrap().push(body); Html("<p>thanks</p>") }))
         .with_state(seen);
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -400,6 +402,51 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     assert_eq!(&f[..2], &[0xff, 0xd8], "a JPEG picture");
     p.remove_viewer().await;
     assert!(seen.0.lock().unwrap().is_empty(), "no form was sent");
+
+    // Threat model F1: a script's POST is held, not sent, until let go;
+    // a button under an overlay is marked covered.
+    p.navigate(&format!("{base}/script"), t).await.unwrap();
+    let snap = p.run("snapshot", json!({})).await.unwrap();
+    let n_of = |l: &str| {
+        snap["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == l)
+            .unwrap_or_else(|| panic!("{l}: {snap}"))["n"]
+            .as_u64()
+            .unwrap()
+    };
+    let under = p.run("target", json!({"n": n_of("Under")})).await.unwrap();
+    assert_eq!(under["covered"], true, "{under}");
+    let save = p.run("target", json!({"n": n_of("Save")})).await.unwrap();
+    assert_eq!(save["covered"], false, "{save}");
+    p.click_at(save["x"].as_f64().unwrap(), save["y"].as_f64().unwrap())
+        .await
+        .unwrap();
+    let mut held = vec![];
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        held = p.held_sends();
+        if !held.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        held.iter()
+            .any(|h| h.method == "POST" && h.to == "localhost"),
+        "the script's POST is held"
+    );
+    assert!(seen.0.lock().unwrap().is_empty(), "nothing was sent");
+    assert_eq!(p.release_sends("localhost").await, 1);
+    for _ in 0..25 {
+        if !seen.0.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(*seen.0.lock().unwrap(), vec!["by script".to_string()]);
+    seen.0.lock().unwrap().clear();
 
     headed(&p, &base, &refusals, t).await;
 }
