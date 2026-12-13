@@ -24,9 +24,11 @@ use probe::{Listed, Model};
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-/// The oldest Docker Engine sesh's Compose files work with (their health
-/// checks set `start_interval`).
-pub const MINIMUM_ENGINE: u32 = 25;
+/// The oldest Docker Engine sesh's Compose files work with: 28.0 gave
+/// internal networks the `isolated` gateway mode, so a container on one has
+/// no address on the host's side to reach (ADR 0052; their health checks'
+/// `start_interval` needs 25.0).
+pub const MINIMUM_ENGINE: u32 = 28;
 
 /// Parts of a name that mark an embedding model, for the answer
 /// offered on Enter (plan D4).
@@ -47,6 +49,16 @@ impl std::fmt::Display for Prerequisite {
 
 impl std::error::Error for Prerequisite {}
 
+/// Whether an engine version is older than `MINIMUM_ENGINE`; one that
+/// doesn't parse is let through (Docker itself then says what's wrong).
+pub fn too_old(version: &str) -> bool {
+    version
+        .split('.')
+        .next()
+        .and_then(|m| m.trim().parse::<u32>().ok())
+        .is_some_and(|m| m < MINIMUM_ENGINE)
+}
+
 /// What must be there before the first question (FR-002): Docker, new
 /// enough, and the gateway image, which says what features it serves.
 pub fn prerequisites(compose: &dyn Compose) -> std::result::Result<Served, Prerequisite> {
@@ -62,13 +74,9 @@ pub fn prerequisites(compose: &dyn Compose) -> std::result::Result<Served, Prere
             ));
         }
         Engine::Version(v) => {
-            let major = v
-                .split('.')
-                .next()
-                .and_then(|m| m.trim().parse::<u32>().ok());
-            if major.is_some_and(|m| m < MINIMUM_ENGINE) {
+            if too_old(&v) {
                 return Err(Prerequisite(format!(
-                    "Docker Engine {v} is too old: sesh needs {MINIMUM_ENGINE} or later (Docker Desktop 4.27 or later, or a current OrbStack). Update Docker, then run `sesh setup` again."
+                    "Docker Engine {v} is too old: sesh needs {MINIMUM_ENGINE} or later, for networks with no address on the host's side (a current Docker Desktop or OrbStack). Update Docker, then run `sesh setup` again."
                 )));
             }
         }
@@ -1134,8 +1142,11 @@ mod tests {
             "{e}"
         );
         let e = with(Engine::Version("24.0.7".into())).unwrap_err();
-        assert!(e.contains("24.0.7") && e.contains("25 or later"), "{e}");
-        assert_eq!(with(Engine::Version("25.0.0".into())), Ok(()));
+        assert!(e.contains("24.0.7") && e.contains("28 or later"), "{e}");
+        // specs/054: an internal network's `isolated` gateway mode is 28's.
+        let e = with(Engine::Version("27.5.1".into())).unwrap_err();
+        assert!(e.contains("27.5.1") && e.contains("28 or later"), "{e}");
+        assert_eq!(with(Engine::Version("28.0.0".into())), Ok(()));
         assert_eq!(with(Engine::Version("29.9.3".into())), Ok(()));
         // A version that isn't understood isn't refused.
         assert_eq!(with(Engine::Version("dev".into())), Ok(()));

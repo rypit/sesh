@@ -71,11 +71,20 @@ networks:
   # Only the router and its database.
   eval-litellm-db:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   # Only the eval gateway and the router.
   eval-model:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   # Only the router and the stub.
   eval-router:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   # Only the router: so its port can be published on loopback.
   eval-router-edge: {}
