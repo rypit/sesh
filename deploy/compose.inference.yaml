@@ -28,3 +28,6 @@ services:
 networks:
   inference:
     internal: true
+    driver_opts:
+      # No address on the host's side (specs/054, ADR 0052).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
