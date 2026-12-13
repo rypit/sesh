@@ -45,3 +45,6 @@ model suggests offering it only for sites the person registered (the
 operator's `sesh browser add_login`), with a new-site warning and no code
 key field when the agent asked. That changes how a person first gives a
 login, so it waits for the person's choice.
+
+Decided 2026-12-13: the card stays open to any site, with a warning
+(specs/061, ADR 0059).
