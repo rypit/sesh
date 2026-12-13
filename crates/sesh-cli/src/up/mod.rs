@@ -325,6 +325,10 @@ impl<'a> Up<'a> {
     /// agents checked.
     fn preflight(dir: &'a Path, compose: &'a dyn Compose, http: &'a dyn Http) -> Result<Self> {
         let config = Config::load(dir)?;
+        // specs/068: a server on another machine needs its key.
+        if let Some(why) = crate::init::inference_key_problem(&config, &|v| std::env::var(v).ok()) {
+            bail!("{why}");
+        }
         let mut secrets = Secrets::load(dir)?;
         let (Some(_), Some(_)) = (
             secrets.get("LITELLM_MASTER_KEY"),
@@ -1239,7 +1243,7 @@ mod tests {
         // specs/029 US2: a configuration naming only a chat model.
         let dir = ready("incomplete");
         let mut c = Config::load(&dir).unwrap();
-        c.inference.base_url = "http://srv:8080/v1".into();
+        c.inference.base_url = "http://host.docker.internal:8080/v1".into();
         c.save(&dir).unwrap();
         let before = std::fs::read_to_string(dir.join(crate::config::FILE_NAME)).unwrap();
         let compose = fake();
@@ -2848,6 +2852,23 @@ mod tests {
     }
 
     #[test]
+    fn a_server_on_another_machine_without_a_key_doesnt_start() {
+        // specs/068 FR-001: refused before any Compose call.
+        let dir = ready("lan");
+        let mut c = Config::load(&dir).unwrap().complete();
+        c.inference.base_url = "http://192.168.1.20:11434/v1".into();
+        c.save(&dir).unwrap();
+        let compose = fake();
+        let e = run(&dir, &compose, &router()).unwrap_err().to_string();
+        assert!(e.contains("api_key_env"), "{e}");
+        assert!(
+            compose.calls.borrow().is_empty(),
+            "{:?}",
+            compose.calls.borrow()
+        );
+    }
+
+    #[test]
     fn later_up_restarts_only_what_changed() {
         let dir = ready("later");
         run(&dir, &fake(), &router()).unwrap();
@@ -2871,7 +2892,7 @@ mod tests {
         init::run(
             &dir,
             &InitOptions {
-                inference_url: Some("http://srv/v1".into()),
+                inference_url: Some("http://host.docker.internal/v1".into()),
                 model: Some("m".into()),
                 ..init::tests::real()
             },

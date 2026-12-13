@@ -34,6 +34,46 @@ pub(super) fn inference_setup_check(config: &Config) -> Check {
     )
 }
 
+/// Whether the inference server asks for its key (specs/068): one on
+/// another machine must; and one with a key named is asked, keyless, for
+/// its models, which it should refuse.
+pub(super) fn inference_key_check(config: &Config, http: &dyn Http) -> Check {
+    const ID: &str = "inference-key";
+    if is_stub(config) {
+        return Check::pass(ID, "the stub server, inside the stack");
+    }
+    let url = &config.inference.base_url;
+    if config.inference.api_key_env.is_none() {
+        return match crate::init::inference_key_problem(config, &|_| None) {
+            Some(why) => Check::fail(
+                ID,
+                format!("{url} isn't on this Mac and sesh.toml names no key for it"),
+                why,
+            ),
+            None => Check::pass(ID, format!("{url} is on this Mac; no key is set")),
+        };
+    }
+    let models = format!(
+        "{}/models",
+        crate::setup::probe::for_host(url).trim_end_matches('/')
+    );
+    match http.get(&models, None) {
+        Ok(r) if r.status == 401 || r.status == 403 => {
+            Check::pass(ID, format!("{url} refuses requests without its key"))
+        }
+        Ok(r) => Check::warn(
+            ID,
+            format!("{url} answered {} to a request with no key", r.status),
+            "turn on the inference server's API key check; sesh sends the key named by inference.api_key_env",
+        ),
+        Err(e) => Check::warn(
+            ID,
+            format!("couldn't ask {url} without a key: {e}"),
+            "check the inference server is running",
+        ),
+    }
+}
+
 pub(super) fn alias_checks(config: &Config, secrets: &Secrets, http: &dyn Http) -> Vec<Check> {
     let url = router_url(config);
     let Some(key) = secrets.get(secrets::WEBUI_ROUTER_KEY) else {

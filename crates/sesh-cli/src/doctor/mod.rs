@@ -154,7 +154,11 @@ pub fn run_with(
     if below {
         return vec![minimum];
     }
-    let mut checks = vec![minimum, inference_setup_check(config)];
+    let mut checks = vec![
+        minimum,
+        inference_setup_check(config),
+        inference_key_check(config, http),
+    ];
     checks.extend(alias_checks(config, secrets, http));
     checks.extend(stack_checks(config, scripts, compose));
     checks.push(gateway_check(http));
@@ -463,7 +467,7 @@ mod tests {
         let config = if stub {
             Config::new(crate::init::STUB_URL, "stub-model")
         } else {
-            Config::new("http://srv/v1", "m").complete()
+            Config::new("http://host.docker.internal:8000/v1", "m").complete()
         };
         let mut s = Secrets::default();
         s.set("WEBUI_ROUTER_KEY", "sk-client");
@@ -675,6 +679,33 @@ mod tests {
         );
         assert_eq!(status(&checks, "minimum-versions"), Status::Fail);
         assert_eq!(status(&checks, "services-healthy"), Status::Pass);
+    }
+
+    #[test]
+    fn the_inference_key_check_wants_a_key_off_this_mac_and_a_refusal_without_it() {
+        // specs/068 FR-003.
+        let lan = Config::new("http://192.168.1.20:11434/v1", "m");
+        let refuses = FakeHttp::new(|_, url, _| {
+            assert_eq!(url, "http://192.168.1.20:11434/v1/models");
+            (401, json!({}))
+        });
+        assert_eq!(inference_key_check(&lan, &refuses).status, Status::Fail);
+        let mut keyed = lan.clone();
+        keyed.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        assert_eq!(inference_key_check(&keyed, &refuses).status, Status::Pass);
+        let answers = FakeHttp::new(|_, _, _| (200, json!({"data": []})));
+        let c = inference_key_check(&keyed, &answers);
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("no key"), "{}", c.detail);
+        // On this Mac, asked through localhost.
+        let mut mac = Config::new("http://host.docker.internal:8000/v1", "m");
+        assert_eq!(inference_key_check(&mac, &answers).status, Status::Pass);
+        mac.inference.api_key_env = Some("INFERENCE_API_KEY".into());
+        let local = FakeHttp::new(|_, url, _| {
+            assert_eq!(url, "http://localhost:8000/v1/models");
+            (403, json!({}))
+        });
+        assert_eq!(inference_key_check(&mac, &local).status, Status::Pass);
     }
 
     #[test]
