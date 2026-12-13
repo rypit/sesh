@@ -8,6 +8,11 @@
 //!   which Google returns no refresh token to a web client.
 //! - The consent is an authorization code with PKCE (S256); the client
 //!   is the person's own, sent as form fields.
+//! - Every consent also asks for [`IDENTITY`] (`openid email`), with the
+//!   person's address as a hint: the code's exchange returns an ID token
+//!   naming the account that consented, read straight from the token
+//!   endpoint over TLS (OpenID Connect Core 3.1.3.7), for this client
+//!   only, and only a verified address is taken (threat model F31).
 //! - Nothing of a reply but what is named here is read, and every reply
 //!   is read under a limit. A failure says which of three things it was,
 //!   never a value or the authority's words.
@@ -28,6 +33,10 @@ pub const GOOGLE: Authority = Authority {
     params: &[("access_type", "offline"), ("prompt", "consent")],
 };
 
+/// What every consent asks for besides a feature's scopes: which
+/// account consented.
+pub const IDENTITY: &[&str] = &["openid", "email"];
+
 /// The most of a reply read.
 const REPLY_MAX: usize = 64 * 1024;
 
@@ -47,6 +56,9 @@ pub struct Tokens {
     pub refresh: Option<SecretValue>,
     /// The scopes granted, if the authority said.
     pub scopes: Option<Vec<String>>,
+    /// The verified address of the account that consented, from the ID
+    /// token a code's exchange returned for this client.
+    pub email: Option<String>,
 }
 
 /// Why a request to an authority came to nothing.
@@ -84,6 +96,7 @@ pub fn challenge(verifier: &str) -> String {
 }
 
 /// Where the person's browser goes to consent.
+#[allow(clippy::too_many_arguments)]
 pub fn consent_address(
     a: &Authority,
     addresses: &BTreeMap<String, String>,
@@ -92,22 +105,49 @@ pub fn consent_address(
     scopes: &[&str],
     state: &str,
     verifier: &str,
+    hint: Option<&str>,
 ) -> Option<String> {
     let mut u = url::Url::parse(&at(a, addresses).0).ok()?;
+    let all: Vec<&str> = scopes.iter().chain(IDENTITY).copied().collect();
     {
         let mut q = u.query_pairs_mut();
         q.append_pair("client_id", client_id)
             .append_pair("redirect_uri", redirect)
             .append_pair("response_type", "code")
-            .append_pair("scope", &scopes.join(" "))
+            .append_pair("scope", &all.join(" "))
             .append_pair("state", state)
             .append_pair("code_challenge", &challenge(verifier))
             .append_pair("code_challenge_method", "S256");
         for (k, v) in a.params {
             q.append_pair(k, v);
         }
+        if let Some(h) = hint {
+            q.append_pair("login_hint", h);
+        }
     }
     Some(u.into())
+}
+
+/// The verified address in an ID token issued to `client_id`: its claims
+/// read as the token endpoint sent them, with no other check (the reply
+/// came straight from the authority over TLS).
+fn verified_email(id_token: &str, client_id: &str) -> Option<String> {
+    use base64::Engine;
+    let mut parts = id_token.split('.');
+    let (_, claims, _) = (parts.next()?, parts.next()?, parts.next()?);
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(claims.trim_end_matches('='))
+        .ok()?;
+    let c: Value = serde_json::from_slice(&raw).ok()?;
+    let ours = match &c["aud"] {
+        Value::String(a) => a == client_id,
+        Value::Array(xs) => xs.iter().any(|x| x == client_id),
+        _ => false,
+    };
+    let verified = c["email_verified"] == Value::Bool(true) || c["email_verified"] == "true";
+    (ours && verified)
+        .then(|| c["email"].as_str().and_then(sesh_core::normalize_email))
+        .flatten()
 }
 
 async fn post(address: &str, form: &[(&str, &str)]) -> Result<(u16, Value), Failed> {
@@ -131,7 +171,7 @@ async fn post(address: &str, form: &[(&str, &str)]) -> Result<(u16, Value), Fail
     Ok((status, body))
 }
 
-async fn tokens(address: &str, form: &[(&str, &str)]) -> Result<Tokens, Failed> {
+async fn tokens(address: &str, form: &[(&str, &str)], client_id: &str) -> Result<Tokens, Failed> {
     let (status, body) = post(address, form).await?;
     if !(200..300).contains(&status) {
         return Err(match body["error"].as_str() {
@@ -147,6 +187,7 @@ async fn tokens(address: &str, form: &[(&str, &str)]) -> Result<Tokens, Failed> 
         lasts: body["expires_in"].as_i64().unwrap_or(0).clamp(0, 86_400),
         refresh: text("refresh_token").map(|t| SecretValue::new(t.to_string())),
         scopes: text("scope").map(|s| s.split_whitespace().map(String::from).collect()),
+        email: text("id_token").and_then(|t| verified_email(t, client_id)),
     })
 }
 
@@ -169,6 +210,7 @@ pub async fn exchange(
             ("client_id", &client.id),
             ("client_secret", client.secret.expose()),
         ],
+        &client.id,
     )
     .await
 }
@@ -188,6 +230,7 @@ pub async fn refresh(
             ("client_id", &client.id),
             ("client_secret", client.secret.expose()),
         ],
+        &client.id,
     )
     .await
 }
@@ -222,11 +265,14 @@ mod tests {
             &["a", "b"],
             "st",
             "verifier-1",
+            Some("ana@example.org"),
         )
         .unwrap();
         let u = url::Url::parse(&u).unwrap();
         let q: BTreeMap<_, _> = u.query_pairs().into_owned().collect();
-        assert_eq!(q["scope"], "a b");
+        // Which account consented is always asked (threat model F31).
+        assert_eq!(q["scope"], "a b openid email");
+        assert_eq!(q["login_hint"], "ana@example.org");
         assert_eq!(q["code_challenge"], challenge("verifier-1"));
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["access_type"], "offline");
@@ -248,5 +294,30 @@ mod tests {
                 "http://stub:8000/o/revoke".into()
             )
         );
+    }
+
+    #[test]
+    fn only_a_verified_address_in_a_token_for_this_client_is_taken() {
+        use base64::Engine;
+        let token = |claims: serde_json::Value| {
+            let b = |v: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+            format!("{}.{}.sig", b(b"{}"), b(claims.to_string().as_bytes()))
+        };
+        let good = token(serde_json::json!({"aud": "cid", "email": "Ana@Example.org",
+            "email_verified": true}));
+        assert_eq!(verified_email(&good, "cid"), Some("ana@example.org".into()));
+        for bad in [
+            token(
+                serde_json::json!({"aud": "other", "email": "ana@example.org", "email_verified": true}),
+            ),
+            token(
+                serde_json::json!({"aud": "cid", "email": "ana@example.org", "email_verified": false}),
+            ),
+            token(serde_json::json!({"aud": "cid", "email": "ana@example.org"})),
+            token(serde_json::json!({"aud": "cid", "email_verified": true})),
+            "not-a-token".to_string(),
+        ] {
+            assert_eq!(verified_email(&bad, "cid"), None, "{bad}");
+        }
     }
 }

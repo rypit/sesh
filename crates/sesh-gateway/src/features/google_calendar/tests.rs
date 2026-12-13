@@ -241,8 +241,9 @@ impl Cal {
             .await
             .expect("it asks");
         assert_eq!(o.result["asked"], true, "{}", o.result);
-        let (id, secret) = self.w.channel.last();
-        match self.w.kernel.answer(&id, &secret, Answer::Yes).await {
+        let id = self.w.channel.last();
+        let by = self.w.channel.owner(&id);
+        match self.w.kernel.answer(&id, &by, Answer::Yes).await {
             Ok(Answered::Ran(word)) => word,
             Ok(Answered::Waits(_)) => "waiting",
             other => panic!("{other:?}"),

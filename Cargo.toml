@@ -66,3 +66,6 @@ sha1 = "0.11"
 tokio-tungstenite = "0.30"
 tungstenite = "0.30"
 url = "2"
+# The public-suffix list, built into the binary: a standing rule never
+# widens to a whole public suffix (threat model F21, ADR 0068).
+psl = "2"

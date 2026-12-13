@@ -712,8 +712,9 @@ async fn record_login(w: &World, site: &str) {
 
 /// The last ask made, answered.
 async fn approve(w: &World) -> crate::core::kernel::Answered {
-    let (id, secret) = w.channel.last();
-    w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap()
+    let id = w.channel.last();
+    let by = w.channel.owner(&id);
+    w.kernel.answer(&id, &by, Answer::Yes).await.unwrap()
 }
 
 #[test]
@@ -2227,9 +2228,12 @@ async fn a_site_the_person_was_on_is_used_again_only_after_their_yes() {
         assert!(html.contains("you were in control"), "{html}");
     }
     // Yes to the shop: the agent acts there again, and isn't asked twice.
-    let (id, secret) = w.channel.all()[w.channel.all().len() - 2].clone();
+    let id = w.channel.all()[w.channel.all().len() - 2].clone();
     assert!(matches!(
-        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        w.kernel
+            .answer(&id, &w.channel.owner(&id), Answer::Yes)
+            .await
+            .unwrap(),
         crate::core::kernel::Answered::Ran("done")
     ));
     call(&w, "snapshot", json!({})).await.unwrap();

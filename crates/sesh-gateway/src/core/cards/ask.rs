@@ -21,8 +21,10 @@
 //!   it", folded away, with the scope chosen from the ask's own offer.
 //!
 //! Every word is the core's or the declaration's `Words`; everything the
-//! agent sent is `Outside`. An answer is `Kernel::answer`'s: the person's,
-//! audited as theirs, the rule saved first.
+//! agent sent is `Outside`. A press decides nothing by itself: it gives
+//! the chat the words to send, and the answer is `Kernel::answer`'s once
+//! they arrive signed in as the person (`core/answers.rs`, threat model
+//! F6): the person's, audited as theirs, the rule saved with it.
 
 use super::model::icon::Icon;
 use super::model::words::{Line, Outside, Slot, Time, TimeStyle, Words};
@@ -32,12 +34,18 @@ use super::model::{
 };
 use super::{Opened, bad};
 use crate::core::declare::{CHOICES_MAX, ChoiceKind, Does, Prompt, Shows};
-use crate::core::kernel::{Answer, Answered, Kernel, Refused, Standing};
+use crate::core::kernel::{Answer, Kernel, Refused, Standing};
 use crate::core::policy;
 use serde_json::Value;
 use sesh_core::FieldKind;
 
 const LABEL: Words = Words::new("Approval");
+
+/// What a standing rule covers, under its choices: every call of this
+/// action within the scope, whatever else it says, for 90 days.
+const RULE_NOTE: Words = Words::new(
+    "A rule covers every call of this action within that scope, whatever else the call says, for 90 days.",
+);
 
 /// The names an ask's choices go by on its card, in the prompt's order.
 const CHOICE_NAMES: [&str; CHOICES_MAX] = ["choice_0", "choice_1", "choice_2"];
@@ -561,6 +569,9 @@ pub(in crate::core) fn draw(v: &AskView<'_>) -> Card {
                         input: PickInput::Tick { checked: true },
                     },
                 ]),
+                // What a rule doesn't limit, and how long it lasts
+                // (threat model F21).
+                Block::Note(Line::from(RULE_NOTE)),
                 Block::Buttons {
                     actions: vec![
                         button(
@@ -840,31 +851,38 @@ impl Kernel {
                 });
             }
         };
-        use crate::core::kernel::Proof;
-        let proof = match &o.ask_secret {
-            Some(secret) => Proof::Secret(secret),
-            None => Proof::Card(&o.owner),
-        };
-        let r = self.answer_choosing(&id, proof, answer, sent).await?;
-        let said = match r {
-            Answered::Ran("done") => "Approved, and done.",
-            Answered::Ran(_) => "Approved, but it could not be done.",
-            Answered::Denied => "Declined.",
-            // What it waits on takes this card's place: the person is
-            // answering now, whether or not the run that asked is.
-            Answered::Waits(w) => {
-                if let Some(link) = self.waits_link(&o.owner, &id, &w).await {
-                    return Ok(super::Acted::Open(link));
-                }
-                "Approved. It isn't done yet: there is one more thing to answer in the chat."
-            }
-        };
-        Ok(super::Acted::Said(said.into()))
+        // The press decides nothing: it is sent in the person's signed-in
+        // chat to count (threat model F6, `core/answers.rs`).
+        let read = id.clone();
+        let ask = self
+            .in_tx(&o.owner, |rows| {
+                Box::pin(async move { crate::core::asks::get(&rows, &read).await })
+            })
+            .await
+            .map_err(|_| Refused {
+                status: 503,
+                message: "Approvals are unavailable.".into(),
+            })?
+            .ok_or_else(bad)?;
+        if ask.state != "pending" {
+            return Err(Refused {
+                status: 409,
+                message: super::USED.into(),
+            });
+        }
+        if ask.expires_at <= self.now() {
+            return Err(Refused {
+                status: 410,
+                message: "This request has expired.".into(),
+            });
+        }
+        let words = self.offer_answer(&o.owner, &id, ask.expires_at, answer, sent)?;
+        Ok(super::Acted::Chat(words))
     }
 
     /// The card for what ask `id`'s approved call waits on: the connect
     /// card of its feature, or the service's confirmation.
-    async fn waits_link(
+    pub(in crate::core) async fn waits_link(
         &self,
         owner: &crate::core::cx::Owner,
         id: &str,

@@ -954,20 +954,74 @@ impl Stack {
             .to_string()
     }
 
-    /// The newest ask on `user`'s topic, waited for: its card's address
-    /// (`<approvals>/c/core/ask/<grant>`) and its secret.
-    pub(crate) fn newest_ask(&self, user: &str, before: usize) -> Card {
-        let mut link = None;
+    /// The newest ask, once its notification reached `user`'s topic: its
+    /// card as their chat shows it (`<approvals>/c/core/ask/<grant>` and
+    /// its secret), from the test stack's admin port. The notification
+    /// opens the chat and carries nothing that could answer the ask
+    /// (threat model F6).
+    pub(crate) fn newest_ask(&self, user: &str, before: usize) -> Ask {
+        let mut new = vec![];
         wait_until(30, "an ask reaches the person's topic", || {
-            let n = self.notifications(user);
-            link = n
-                .get(before..)
-                .and_then(|n| n.last())
-                .and_then(|m| m["actions"][0]["url"].as_str())
-                .map(str::to_string);
-            link.is_some()
+            let all = self.notifications(user);
+            new = all.get(before..).map(<[Value]>::to_vec).unwrap_or_default();
+            !new.is_empty()
         });
-        Card::from_link(&link.unwrap())
+        for m in &new {
+            let url = m["actions"][0]["url"].as_str().unwrap_or("");
+            assert!(
+                !url.contains('#') && !url.contains("/c/core/"),
+                "F6: an alert links the chat, never a card: {m}"
+            );
+        }
+        let (st, v) = self.admin_call("POST", "/admin/test/asks", Some(json!({"owner": user})));
+        assert_eq!(st, 200, "the person's pending asks: {v}");
+        let card = v["cards"]
+            .as_array()
+            .and_then(|c| c.last())
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("no pending ask: {v}"));
+        Ask {
+            card: Card::from_link(card),
+            owner: user.to_string(),
+            admin: self.secret("SESH_GATEWAY_ADMIN_TOKEN"),
+        }
+    }
+}
+
+/// An ask's card in a person's chat. A press on it decides nothing: it
+/// gives the words to send in the person's signed-in chat, which the
+/// test stack's admin port takes as Open WebUI's relay would (threat
+/// model F6).
+pub(crate) struct Ask {
+    pub(crate) card: Card,
+    owner: String,
+    admin: String,
+}
+
+impl Ask {
+    /// Presses `action` with `more` (the choices), then sends the words
+    /// the card gave in the owner's chat: what the person sees, as the
+    /// card's own answer did (`message`, and `replace.address` when the
+    /// call now waits on another card).
+    pub(crate) fn act(&self, action: &str, more: Value) -> (u16, Value) {
+        let (st, v) = self.card.act(action, more);
+        let Some(words) = v["chat"].as_str().filter(|_| st == 200) else {
+            return (st, v);
+        };
+        let (st, a) = call(
+            "POST",
+            &format!("{ADMIN}/admin/test/answer"),
+            Some(&self.admin),
+            Some(json!({"owner": self.owner, "text": words})),
+        );
+        if st != 200 {
+            return (st, a);
+        }
+        let mut out = json!({"message": a["said"]});
+        if let Some(c) = a["card"].as_str() {
+            out["replace"] = json!({"address": c});
+        }
+        (st, out)
     }
 }
 
@@ -1004,9 +1058,10 @@ impl Card {
 /// A person's consent on the connect page at `link` (specs/039): the
 /// `client` (its id and its secret) saved, Connect pressed, the window's
 /// first address followed to the authority's, and the gateway's own way
-/// back opened with the state and the fake authority's code. The
-/// authority's page itself is skipped: it is inside the stack's network,
-/// and all it does is send the browser back.
+/// back opened with the state, the fake authority's code for the hinted
+/// account and the window's cookie (threat model F31). The authority's
+/// page itself is skipped: it is inside the stack's network, and all it
+/// does is send the browser back.
 ///
 /// With no `client` the person typed theirs before, on another
 /// feature's card (specs/042): typing one now is refused, and Connect
@@ -1041,12 +1096,19 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         .get("location")
         .and_then(|l| l.to_str().ok())
         .expect("the consent window goes to the authority");
+    let cookie = grant_cookie(r.headers().get("set-cookie").and_then(|c| c.to_str().ok()));
+    assert!(
+        cookie.starts_with("sesh_grant="),
+        "the window's cookie: {cookie}"
+    );
     let state = to
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("state="))
         .expect("the consent's address carries a state");
+    let code = stub_code(to);
     let mut r = once
-        .get(&format!("{origin}/grant/back?state={state}&code=stub-code"))
+        .get(&format!("{origin}/grant/back?state={state}&code={code}"))
+        .header("cookie", &cookie)
         .call()
         .unwrap();
     let said = r.body_mut().read_to_string().unwrap_or_default();
@@ -1054,6 +1116,40 @@ pub(crate) fn consent(link: &str, client: Option<(&str, &str)>) {
         said.contains("is connected"),
         "the consent's way back: {said}"
     );
+}
+
+/// The code the stub authority's consent ends with for the account the
+/// gateway hinted in the consent address `to` (its `login_hint`), as the
+/// stub's `fakes/oauth.rs` makes it: its own code and the address in
+/// hexadecimal. The account that consents must be the person's own
+/// (threat model F31).
+fn stub_code(to: &str) -> String {
+    let hint = to
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("login_hint="))
+        .unwrap_or("");
+    let mut bytes = Vec::new();
+    let mut it = hint.bytes();
+    while let Some(b) = it.next() {
+        match b {
+            b'%' => {
+                let h: String = it.by_ref().take(2).map(char::from).collect();
+                bytes.push(u8::from_str_radix(&h, 16).unwrap_or(b'?'));
+            }
+            b'+' => bytes.push(b' '),
+            b => bytes.push(b),
+        }
+    }
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("stub-code.{hex}")
+}
+
+/// The consent's cookie, as the window's first address set it: sent back
+/// with the authority's answer, as the browser would.
+fn grant_cookie(set: Option<&str>) -> String {
+    set.and_then(|c| c.split(';').next())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The model ids Open WebUI lists for `token`'s user, sorted.

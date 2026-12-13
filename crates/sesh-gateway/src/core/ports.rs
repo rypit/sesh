@@ -160,7 +160,7 @@ pub fn people_router(g: &Gateway) -> Router {
     })
     .merge(
         Router::new()
-            .route("/status/{id}", get(agents::status::status))
+            .route("/status/{id}/{token}", get(agents::status::status))
             .with_state(g.kernel.clone()),
     )
     .route("/health", get(|| async { "ok" }))

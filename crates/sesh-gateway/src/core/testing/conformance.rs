@@ -274,9 +274,9 @@ async fn call(
                 .unwrap_or_else(|p| p.into_inner())
                 .push(format!("{}.{}: its ask's card: {p}", f.id, a.id));
         }
-        let secret = w.channel.secret(&id);
+        let by = w.channel.owner(&id);
         w.kernel
-            .answer(&id, &secret, Answer::Yes)
+            .answer(&id, &by, Answer::Yes)
             .await
             .map_err(|e| Refused {
                 status: e.status,
@@ -1368,7 +1368,7 @@ mod tests {
     #[serde(deny_unknown_fields)]
     #[allow(dead_code)]
     struct Kept {
-        name: Option<String>,
+        kind: Option<String>,
         #[schemars(length(max = 100))]
         note: Option<String>,
         owner: Option<String>,
@@ -1858,7 +1858,7 @@ mod tests {
             "table loose_notes is not under the owner policy",
             "broken.keep: about is empty",
             "broken.keep: it declares an argument `owner`",
-            "broken.keep: `name` is kept in the audit log as it is, but may hold words",
+            "broken.keep: `kind` is kept in the audit log as it is, but may hold words",
             "broken.look on tool: ben's read shows ana's data",
             "broken.look: a read is offered in a chat's run only",
             "broken: card bad: button ghost names an action it doesn't declare",

@@ -17,6 +17,12 @@
 //! - A state that is unknown, used, lapsed or of a person since removed
 //!   stores nothing. Nor does a consent that grants fewer scopes than
 //!   the feature declares, or no refresh token.
+//! - A consent is bound to the browser that opened its window (threat
+//!   model F31): the window's first address sets a one-use cookie, and
+//!   the authority's answer counts only with it, so a code sent back in
+//!   another browser stores nothing. And it is bound to the person: the
+//!   account that consented must have the verified address sesh holds
+//!   for them (`users.toml`); a person with none can't connect.
 //! - Two calls needing a new access token at once make one request. A
 //!   rotated refresh token replaces the old one. An authority that says
 //!   the grant is gone has it forgotten here: the next call asks the
@@ -57,6 +63,18 @@ struct Consent {
     agent: Option<String>,
     verifier: String,
     expires: i64,
+    /// The hash of the cookie its window's first address set, once set.
+    binder: Option<String>,
+}
+
+/// The cookie a consent window carries back from the authority.
+pub const BINDER: &str = "sesh_grant";
+
+/// Where a consent window goes from its first address, and the cookie
+/// it is given there.
+pub struct Went {
+    pub to: String,
+    pub binder: String,
 }
 
 /// The grants' state in memory: access tokens, consents under way.
@@ -253,6 +271,7 @@ impl Kernel {
                 agent: agent.map(str::to_string),
                 verifier,
                 expires: now + CONSENT_SECS,
+                binder: None,
             },
         );
         drop(consents);
@@ -267,18 +286,22 @@ impl Kernel {
     }
 
     /// `GET /grant/go/<nonce>`: where the consent window goes next, the
-    /// authority's consent page for the consent this nonce began. Once.
-    pub async fn grant_go(&self, nonce: &str) -> Option<String> {
+    /// authority's consent page for the consent this nonce began, and
+    /// the cookie that binds the consent to this browser. Once.
+    pub async fn grant_go(&self, nonce: &str) -> Option<Went> {
         let now = self.now();
         let (state, until) = lock(&self.grants.goes).remove(nonce)?;
         if until <= now {
             return None;
         }
+        let binder = sesh_core::util::random_hex(24).ok()?;
         let (owner, feature, verifier) = {
-            let consents = lock(&self.grants.consents);
-            let c = consents.get(&state).filter(|c| c.expires > now)?;
+            let mut consents = lock(&self.grants.consents);
+            let c = consents.get_mut(&state).filter(|c| c.expires > now)?;
+            c.binder = Some(super::asks::sha256_hex(&binder));
             (c.owner.clone(), c.feature, c.verifier.clone())
         };
+        let hint = self.directory.user(owner.as_str()).and_then(|u| u.email);
         let f = self.registry.iter().copied().find(|f| f.id == feature)?;
         let (c, g) = f.grant()?;
         let (client_at, _) = Self::grant_keys(f, c, g, &owner);
@@ -291,20 +314,37 @@ impl Kernel {
             g.scopes,
             &state,
             &verifier,
+            hint.as_deref(),
         )
+        .map(|to| Went { to, binder })
     }
 
     /// `GET /grant/back`: the authority sent the person back with `state`
-    /// and a `code` (or without one: they said no). The state is used up
-    /// whatever comes of it.
-    pub async fn grant_back(&self, state: &str, code: Option<&str>) -> Back {
+    /// and a `code` (or without one: they said no), in the browser that
+    /// carries `binder`, the cookie its window was given. The state is
+    /// used up whatever comes of it.
+    pub async fn grant_back(&self, state: &str, code: Option<&str>, binder: Option<&str>) -> Back {
         const LAPSED: &str =
             "This sign-in has lapsed or was already used. Press Connect on the card again.";
+        const ELSEWHERE: &str = "This sign-in was started in another browser; nothing was connected. Press Connect on the card again, and finish in the window it opens.";
         let Some(consent) = lock(&self.grants.consents).remove(state) else {
             return Back::Not(LAPSED);
         };
         if consent.expires <= self.now() || self.directory.user(consent.owner.as_str()).is_none() {
             return Back::Not(LAPSED);
+        }
+        let bound = match (&consent.binder, binder) {
+            (Some(want), Some(got)) => *want == super::asks::sha256_hex(got),
+            _ => false,
+        };
+        if !bound {
+            let mut e = Entry::new(Who::Person, Logged::Refused);
+            e.owner = Some(consent.owner.0.clone());
+            e.feature = Some(consent.feature.into());
+            e.action = Some("connect".into());
+            e.reason = Some("grant: answered in another browser".into());
+            let _ = self.audit.write(&e).await;
+            return Back::Not(ELSEWHERE);
         }
         let owner = consent.owner.clone();
         let found = self
@@ -407,6 +447,25 @@ impl Kernel {
                 "Nothing was connected: the service refused sesh's client. Your operator checks its id, its secret and its redirect address.",
             ),
         })?;
+        // The account that consented is the person's own (threat model
+        // F31): its verified address is the one sesh holds for them.
+        let theirs = self
+            .directory
+            .user(consent.owner.as_str())
+            .and_then(|u| u.email)
+            .and_then(|e| sesh_core::normalize_email(&e));
+        let Some(theirs) = theirs else {
+            return Err((
+                "the person has no address in sesh",
+                "Nothing was connected: sesh has no email address for you. Your operator adds it first.",
+            ));
+        };
+        if tokens.email.as_deref() != Some(theirs.as_str()) {
+            return Err((
+                "another account consented",
+                "Nothing was connected: you signed in with an account other than your own address in sesh. Press Connect again and choose that account.",
+            ));
+        }
         // Every scope the feature declares, or nothing: a grant that
         // would fail later is not kept.
         if let Some(granted) = &tokens.scopes

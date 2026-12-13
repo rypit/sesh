@@ -86,6 +86,7 @@ impl Courtesy for Plain {}
 pub struct Elicit {
     peer: rmcp::Peer<RoleServer>,
     base: String,
+    kernel: Arc<Kernel>,
     open: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
@@ -104,8 +105,12 @@ impl Courtesy for Elicit {
         }
         let params = rmcp::model::ElicitRequestParams::UrlElicitationParams {
             meta: None,
-            message: format!("{call} is waiting for your owner's answer, on their card or phone"),
-            url: format!("{}/status/{ask}", self.base.trim_end_matches('/')),
+            message: format!("{call} is waiting for your owner's answer, in their chat"),
+            url: format!(
+                "{}{}",
+                self.base.trim_end_matches('/'),
+                self.kernel.status_path(ask)
+            ),
             elicitation_id: ask.to_string(),
         };
         let peer = self.peer.clone();
@@ -427,6 +432,7 @@ impl ServerHandler for Tools {
         let courtesy = Elicit {
             peer: context.peer.clone(),
             base: s.settings.status_base.clone(),
+            kernel: s.kernel.clone(),
             open: Default::default(),
         };
         let cancelled = context.ct.cancelled();

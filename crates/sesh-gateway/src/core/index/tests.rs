@@ -248,6 +248,43 @@ async fn a_feature_puts_only_its_kinds_and_searches_what_it_declares() {
 }
 
 #[tokio::test]
+async fn a_search_of_every_kind_reads_only_the_features_the_agent_is_granted() {
+    // Threat model F28: a `library`-style search by an agent reads only
+    // the kinds of the features that agent may use.
+    let w = world(REG, |_| {}).await;
+    note(&w, "ana", "ferry", FERRY).await;
+    w.dir.change(|a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.name == "a2") {
+            x.features = vec!["lib".into()];
+        }
+    });
+    let o = w
+        .kernel
+        .act(&w.agent("a2", 1), "lib", "search", json!({"q": "ferry"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result, json!([]), "a2 isn't granted probe's notes");
+    // The operator's search, and an agent granted both, read them.
+    let o = w
+        .kernel
+        .act(&w.agent("a1", 1), "lib", "search", json!({"q": "ferry"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result, json!([{"kind": "note", "ref": "ferry"}]));
+    let o = w
+        .kernel
+        .act(
+            &w.operator("ana").await,
+            "lib",
+            "search",
+            json!({"q": "ferry"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.result, json!([{"kind": "note", "ref": "ferry"}]));
+}
+
+#[tokio::test]
 async fn an_item_past_its_time_is_never_found_and_the_sweep_deletes_it() {
     // L-IDX-001
     let w = world(REG, |_| {}).await;

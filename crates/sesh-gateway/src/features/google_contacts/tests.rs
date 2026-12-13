@@ -260,8 +260,9 @@ impl Gc {
 
     /// Answers the ask last made.
     async fn answer(&self, answer: Answer) -> Result<Answered, Refused> {
-        let (id, secret) = self.w.channel.last();
-        self.w.kernel.answer(&id, &secret, answer).await
+        let id = self.w.channel.last();
+        let by = self.w.channel.owner(&id);
+        self.w.kernel.answer(&id, &by, answer).await
     }
 }
 

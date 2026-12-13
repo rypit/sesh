@@ -409,8 +409,9 @@ async fn a_goal_waits_for_its_owners_answer_and_carries_on_after_it() {
     assert_eq!(kinds, [DeliveryKind::Show, DeliveryKind::Ask]);
     // While it waits, nothing runs.
     assert_eq!(s.sched.tick().await.started, 0);
-    let (ask, secret) = w.channel.last();
-    w.kernel.answer(&ask, &secret, Answer::Yes).await.unwrap();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
+    w.kernel.answer(&ask, &by, Answer::Yes).await.unwrap();
     then(&s, calls(w, vec![], "Cleared."));
     assert_eq!(s.sched.tick().await.started, 1);
     assert_eq!(s.rt.seen()[1].request, "Clear x.");
@@ -429,8 +430,9 @@ async fn a_goal_waits_for_its_owners_answer_and_carries_on_after_it() {
     );
     s.sched.tick().await;
     assert_eq!(col(w, &other, "state").await.as_deref(), Some("waiting"));
-    let (ask, secret) = w.channel.last();
-    w.kernel.answer(&ask, &secret, Answer::No).await.unwrap();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
+    w.kernel.answer(&ask, &by, Answer::No).await.unwrap();
     then(&s, calls(w, vec![], "Nothing to do."));
     // The pass that sees it settled makes it due; it runs then or next.
     s.sched.tick().await;
@@ -550,7 +552,8 @@ async fn a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn() {
     );
     s.sched.tick().await;
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("waiting"));
-    let (ask, secret) = w.channel.last();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
     // Ben can't; no agent can.
     let bens = w.card("ben", "goal", "list", None, Some("b1")).await;
     assert_eq!(
@@ -573,7 +576,7 @@ async fn a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn() {
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("cancelled"));
     assert_eq!(
         w.kernel
-            .answer(&ask, &secret, Answer::Yes)
+            .answer(&ask, &by, Answer::Yes)
             .await
             .unwrap_err()
             .status,

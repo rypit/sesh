@@ -10,7 +10,8 @@ use std::collections::HashMap;
 
 pub struct Fake {
     users: Vec<(u64, String)>,
-    tags: Vec<(u64, String)>,
+    /// id, name and owner, as Paperless keeps a tag.
+    tags: Vec<(u64, String, Option<u64>)>,
     docs: Vec<Value>,
     tasks: HashMap<String, u64>,
 }
@@ -105,19 +106,25 @@ impl Fake {
             }
             ("GET", "/api/tags/") => {
                 let want = q.get("name__iexact").cloned().unwrap_or_default();
+                let owner = q.get("owner__id").map(|o| o.parse::<u64>().ok());
                 let r: Vec<Value> = self
                     .tags
                     .iter()
-                    .filter(|(_, n)| n.eq_ignore_ascii_case(&want))
-                    .map(|(id, n)| json!({"id": id, "name": n}))
+                    .filter(|(_, n, o)| {
+                        n.eq_ignore_ascii_case(&want) && owner.is_none_or(|w| w == *o)
+                    })
+                    .map(|(id, n, o)| json!({"id": id, "name": n, "owner": o}))
                     .collect();
                 (200, json!({"results": r}))
             }
             ("POST", "/api/tags/") => {
                 let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
                 let id = self.tags.len() as u64 + 1;
-                self.tags
-                    .push((id, v["name"].as_str().unwrap_or("").into()));
+                self.tags.push((
+                    id,
+                    v["name"].as_str().unwrap_or("").into(),
+                    v["owner"].as_u64(),
+                ));
                 (201, json!({"id": id}))
             }
             ("POST", "/api/documents/post_document/") => {
