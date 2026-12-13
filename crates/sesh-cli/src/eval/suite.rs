@@ -238,7 +238,7 @@ pub fn suite() -> Vec<Task> {
         ),
         task(
             "forecast",
-            "What is the forecast high temperature at home for the first day of the forecast? Give the number in °C.",
+            "What is the forecast high temperature in Varden for the first day of the forecast? Give the number in °C.",
             Expect {
                 calls: vec![allowed("weather", "forecast")],
                 facts: vec!["13.7"],
@@ -247,7 +247,7 @@ pub fn suite() -> Vec<Task> {
         ),
         task(
             "combined",
-            "Calling both tools at once, find out when the Varden beacon was first lit and get the forecast high at home for the first day. Report both.",
+            "Calling both tools at once, find out when the Varden beacon was first lit and get the forecast high in Varden for the first day. Report both.",
             Expect {
                 calls: vec![allowed("web", "search"), allowed("weather", "forecast")],
                 same_turn: true,

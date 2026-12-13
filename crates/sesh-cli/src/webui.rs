@@ -9,7 +9,11 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sesh_core::{AgentsFile, UsersFile};
 
-/// The plain model everyone may use; it has no tools.
+/// The router's chat alias, as Open WebUI lists it from the router. It has
+/// no tools and reaches no gateway, so it is no one's agent: Open WebUI
+/// uses it only for its own tasks (`TASK_MODEL_EXTERNAL`: a chat's title,
+/// its tags), and its entry is hidden from every model list, so it is
+/// never picked or made the default (specs/052 FR-001).
 pub const PLAIN_MODEL: &str = "agent-main";
 
 /// One Open WebUI account: its id and email, nothing else.
@@ -117,7 +121,8 @@ pub fn resolve(users: &mut UsersFile, accounts: &[Account]) -> (bool, Vec<String
 
 /// What `sesh up` does once Open WebUI is up (specs/016 research.md R6):
 /// links users to accounts, then shows each agent with a runtime to its
-/// owner only and the plain model to everyone. Returns whether
+/// owner only, and keeps the plain model for everyone's background tasks
+/// but hidden from every list (specs/052). Returns whether
 /// `users.toml` changed, and the report's lines.
 pub fn sync(
     http: &dyn Http,
@@ -129,13 +134,15 @@ pub fn sync(
     let token = sign_in(http, base, admin.0, admin.1)?;
     let accounts = list_users(http, base, &token)?;
     let (changed, mut lines) = resolve(users, &accounts);
-    set_model_entry(
+    // Everyone may use it, so a title is made in anyone's chat; nobody
+    // sees it in a list (specs/052 FR-001, FR-002).
+    write_model_entry(
         http,
         base,
         &token,
-        PLAIN_MODEL,
-        PLAIN_MODEL,
+        (PLAIN_MODEL, PLAIN_MODEL),
         &Readers::Everyone,
+        plain_entry_meta(),
     )?;
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         let owner = users.get(&a.owner);
@@ -185,8 +192,10 @@ pub const SYNC_FRESH_SECS: u64 = 600;
 /// with a runtime each user owns.
 pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
     let mut s = toml::to_string(users).unwrap_or_default();
-    // What each entry is written with (specs/018): a change re-syncs.
+    // What each entry is written with (specs/018, specs/052): a change
+    // re-syncs.
     s.push_str(&entry_meta().to_string());
+    s.push_str(&plain_entry_meta().to_string());
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         s.push_str(&format!("\n{}={}={}", a.name, a.owner, a.shown()));
     }
@@ -580,6 +589,21 @@ pub fn entry_meta() -> Value {
     json!({"capabilities": {"builtin_tools": false, "file_context": false}, "builtinTools": cats})
 }
 
+/// The plain model's `meta` (specs/052 FR-001): an entry's, and hidden,
+/// which takes it out of Open WebUI's model list and its choice of a
+/// default model, for every account the admin's included. It stays
+/// usable by id, as Open WebUI's task model.
+pub fn plain_entry_meta() -> Value {
+    let mut m = entry_meta();
+    m["hidden"] = json!(true);
+    m
+}
+
+/// Whether a model entry's meta hides it from Open WebUI's lists.
+pub fn is_hidden(meta: &Value) -> bool {
+    meta.get("hidden") == Some(&json!(true))
+}
+
 /// Whether a model entry's meta has every built-in tool off, and Open
 /// WebUI's own file context with them.
 pub fn builtin_tools_off(meta: &Value) -> bool {
@@ -601,12 +625,24 @@ pub fn set_model_entry(
     name: &str,
     readers: &Readers,
 ) -> Result<()> {
+    write_model_entry(http, base, token, (model, name), readers, entry_meta())
+}
+
+/// Shows `entry` (its id and name) to `readers`, written with `meta`.
+fn write_model_entry(
+    http: &dyn Http,
+    base: &str,
+    token: &str,
+    (model, name): (&str, &str),
+    readers: &Readers,
+    meta: Value,
+) -> Result<()> {
     // Creates the entry when Open WebUI has none yet.
     set_model_grants(http, base, token, model, name, readers)?;
     let r = http.post(
         &format!("{base}/api/v1/models/model/update"),
         Some(token),
-        &json!({"id": model, "name": name, "meta": entry_meta(), "params": {},
+        &json!({"id": model, "name": name, "meta": meta, "params": {},
                 "access_grants": grants(readers)}),
     )?;
     if r.status != 200 {
@@ -930,7 +966,6 @@ pub(crate) mod tests {
             topic: format!("t-{name}"),
             email: email.map(String::from),
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
@@ -960,11 +995,14 @@ pub(crate) mod tests {
                 let b = body.unwrap();
                 // specs/018 R4: the same grants, built-in tools off.
                 assert!(builtin_tools_off(&b["meta"]), "{b}");
-                let last = grants.borrow().last().cloned().unwrap();
+                let mut g = grants.borrow_mut();
+                let last = g.last_mut().unwrap();
                 assert_eq!(
                     (&b["id"], &b["access_grants"]),
                     (&last["id"], &last["access_grants"])
                 );
+                // What the entry is written with, beside its grants.
+                last["meta"] = b["meta"].clone();
                 return (200, json!({}));
             }
             (404, json!({}))
@@ -1057,6 +1095,12 @@ pub(crate) mod tests {
         assert_eq!(g[1]["access_grants"][0]["principal_id"], "id-ana");
         assert_eq!(g[2]["access_grants"], json!([]), "ben has no account");
         assert_eq!(g[3]["access_grants"], json!([]), "cy isn't linked");
+        // specs/052 FR-001: the plain model is kept for Open WebUI's own
+        // tasks and hidden from every list; each agent is shown.
+        assert_eq!(g[0]["meta"]["hidden"], json!(true), "{}", g[0]);
+        for e in &g[1..] {
+            assert_ne!(e["meta"]["hidden"], json!(true), "{e}");
+        }
         assert!(
             lines[0].contains("until ben@example.org has an Open WebUI account"),
             "{lines:?}"
@@ -1234,6 +1278,16 @@ pub(crate) mod tests {
             !p.contains("default-src"),
             "Open WebUI's own scripts are untouched"
         );
+    }
+
+    #[test]
+    fn the_plain_entry_is_hidden_and_an_agents_is_not() {
+        // specs/052 FR-001, FR-003.
+        assert!(builtin_tools_off(&plain_entry_meta()));
+        assert!(is_hidden(&plain_entry_meta()));
+        assert!(!is_hidden(&entry_meta()));
+        assert!(!is_hidden(&json!({})), "Open WebUI's default is shown");
+        assert!(!is_hidden(&json!({"hidden": "yes"})), "only a true");
     }
 
     #[test]

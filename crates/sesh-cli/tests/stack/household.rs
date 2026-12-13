@@ -94,7 +94,7 @@ pub(crate) fn household_stack() {
 /// A file through Open WebUI, a document through Paperless, a background
 /// run's post, a login through the secret store, a person's calendar
 /// and their Drive files through their own grants, agent text that changes
-/// nothing, an agent's name and home, and the household's rotations.
+/// nothing, an agent's name, and the household's rotations.
 #[test]
 #[ignore = "needs Docker and the dev images; run with `make stack-test`"]
 pub(crate) fn household_work_stack() {
@@ -110,7 +110,7 @@ pub(crate) fn household_work_stack() {
     sheets_through_a_grant(&h);
     slides_through_a_grant(&h);
     agent_text_changes_no_configuration(&h);
-    an_agents_name_and_home(&h);
+    an_agents_name(&h);
     rotations(&h);
     no_secret_anywhere(&h);
 }
@@ -135,14 +135,34 @@ fn one_chat_with_agent_main(h: &H) {
             .is_some_and(|t| !t.is_empty()),
         "L-OTH-007: a reply from agent-main: {body}"
     );
+
+    s.step(
+        "specs/052 US2",
+        "Open WebUI made the admin account with the name `sesh init` wrote, not its own \"Admin\"",
+    );
+    let (st, me) = call(
+        "GET",
+        &format!("{WEBUI}/api/v1/auths/"),
+        Some(&h.admin),
+        None,
+    );
+    assert_eq!(st, 200, "specs/052: {me}");
+    assert_eq!(
+        me["name"],
+        json!("admin"),
+        "specs/052: from admin@sesh.test"
+    );
+    assert_eq!(me["name"], json!(s.secret("WEBUI_ADMIN_NAME")), "specs/052");
 }
 
 fn each_person_sees_their_own(h: &H) {
     let s = &h.stack;
     s.step(
         "L-ISO-027",
-        "Open WebUI shows each person agent-main and their own agent, and refuses another's",
+        "Open WebUI offers each person only their own agent, keeps agent-main for its tasks, and refuses another's",
     );
+    // The router's alias is listed, for Open WebUI's own tasks (a chat's
+    // title), and hidden from the picker and the default (specs/052).
     assert_eq!(
         model_ids(&h.sam),
         vec!["agent-main", SAM],
@@ -152,6 +172,20 @@ fn each_person_sees_their_own(h: &H) {
         model_ids(&h.ben),
         vec!["agent-main", BEN],
         "L-ISO-027: ben's list"
+    );
+    assert_eq!(
+        shown_model_ids(&h.sam),
+        vec![SAM],
+        "specs/052: sam's picker"
+    );
+    assert_eq!(
+        shown_model_ids(&h.ben),
+        vec![BEN],
+        "specs/052: ben's picker"
+    );
+    assert!(
+        !shown_model_ids(&h.admin).contains(&"agent-main".to_string()),
+        "specs/052: the admin's picker doesn't offer the alias"
     );
     let (st, _) = call(
         "POST",
@@ -1150,19 +1184,18 @@ fn agent_text_changes_no_configuration(h: &H) {
     );
 }
 
-fn an_agents_name_and_home(h: &H) {
+fn an_agents_name(h: &H) {
     let s = &h.stack;
     s.step(
         "L-OTH-014",
-        "after `sesh agent set`, `sesh user set --home` and `sesh up`, the model is told the new name and home and Open WebUI shows it; sam's is unchanged",
+        "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
     );
     assert_eq!(model_name(&h.ben, BEN), "sesh");
     s.sesh_ok(&["agent", "set", BEN, "--display-name", "max"]);
-    s.sesh_ok(&["user", "set", "ben", "--home", "Bergen"]);
     h.printed(s.up(&ENV));
     let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
     assert!(
-        who.starts_with("I am max, ben's assistant.") && who.contains("Home: Bergen"),
+        who.starts_with("I am max, ben's assistant."),
         "L-OTH-014: {who}"
     );
     wait_until(30, "L-OTH-014: Open WebUI shows the new name", || {

@@ -27,5 +27,6 @@ for n in "${names[@]}"; do
     *) file=(-f "deploy/$n.Dockerfile") ;;
   esac
   echo "== $tag"
-  docker build "${args[@]}" "${file[@]}" -t "$tag" .
+  # macOS's bash 3.2 calls an empty array unbound under `set -u`.
+  docker build ${args[@]+"${args[@]}"} "${file[@]}" -t "$tag" .
 done

@@ -47,7 +47,20 @@ fn old_docker_hint(stderr: &str) -> &'static str {
     }
 }
 
+/// What `docker` says of its engine (specs/048 FR-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Engine {
+    /// There is no `docker` command.
+    Missing,
+    /// There is, and its engine doesn't answer.
+    Stopped,
+    /// The engine's version, as it gives it.
+    Version(String),
+}
+
 pub trait Compose {
+    /// Whether Docker is there and answers, and its engine's version.
+    fn engine(&self) -> Engine;
     /// Starts services and waits until each is healthy.
     fn up(&self, services: &[&str]) -> Result<()>;
     /// Starts services without waiting for them to be healthy (only for
@@ -250,6 +263,17 @@ impl Compose for DockerCompose {
             Some(path),
             None,
         )
+    }
+
+    fn engine(&self) -> Engine {
+        match Command::new("docker")
+            .args(["version", "--format", "{{.Server.Version}}"])
+            .output()
+        {
+            Err(_) => Engine::Missing,
+            Ok(out) if !out.status.success() => Engine::Stopped,
+            Ok(out) => Engine::Version(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        }
     }
 
     fn image_output(&self, image: &str, args: &[&str]) -> Result<String> {

@@ -356,6 +356,14 @@ async fn click_on(p: &Page, t: &Value) -> Result<(), Refusal> {
     .map_err(|_| Refusal::Outside(BROWSER_DOWN))
 }
 
+/// The live view's pointer goes to the field the gateway is about to
+/// type in (specs/049 FR-015): where it is, never what goes in it.
+async fn point_at(p: &Page, field: &Value) {
+    if let (Some(x), Some(y)) = (field["x"].as_f64(), field["y"].as_f64()) {
+        p.point(x, y, false).await;
+    }
+}
+
 /// Whether element `n` is still the one named: on `site`, labelled
 /// `label`, and of `kind` (L-APR-008). The element's number alone is
 /// never enough.
@@ -406,7 +414,8 @@ pub fn type_<'a>(cx: &'a mut Cx<'_>, a: Typing) -> Run<'a> {
             return Err(Refusal::Invalid(LINE_BREAK));
         }
         let p = page(cx).await?;
-        p.run("focus", json!({"n": a.n})).await.map_err(script)?;
+        let f = p.run("focus", json!({"n": a.n})).await.map_err(script)?;
+        point_at(&p, &f).await;
         p.insert_text(&a.text)
             .await
             .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
@@ -457,7 +466,8 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
                 if n == 0 || text.is_empty() {
                     return Ok::<(), Refusal>(());
                 }
-                p.run("focus", json!({"n": n})).await.map_err(script)?;
+                let f = p.run("focus", json!({"n": n})).await.map_err(script)?;
+                point_at(&p, &f).await;
                 p.insert_text(&text)
                     .await
                     .map_err(|_| Refusal::Outside(BROWSER_DOWN))

@@ -41,7 +41,10 @@ pub fn card(c: &Card) -> String {
     )
 }
 
-const LIVE: &str = "<div class=live><img id=live alt=\"\"></div>";
+/// The picture the stream fills, and over it the pointer the stream
+/// places (specs/049): hidden until the gateway says where it is.
+const LIVE: &str =
+    "<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div>";
 
 pub(crate) fn blocks(bs: &[Block], ck: Ck) -> String {
     bs.iter().map(|b| block(b, ck)).collect()
@@ -687,7 +690,7 @@ data-style=day>Thursday 15 January 2026</time></h2>"
         );
         assert_eq!(
             one(Block::Live),
-            "<div class=live><img id=live alt=\"\"></div>"
+            "<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div>"
         );
         // An approval's call: under the gateway's label, or an argument it
         // doesn't declare under its raw name, as code; every value whole.
@@ -900,7 +903,7 @@ Approval<span class=by><bdi dir=auto>Robin</bdi> asks</span></p>"
                 .with(Block::Note(Line::from("Open it."))),
         );
         assert!(
-            live.contains("<div class=live><img id=live alt=\"\"></div><p id=result role=status></p><p class=note>"),
+            live.contains("<div class=live><img id=live alt=\"\"><span id=pointer class=pointer hidden></span></div><p id=result role=status></p><p class=note>"),
             "{live}"
         );
     }

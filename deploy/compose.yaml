@@ -150,6 +150,9 @@ services:
       WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?run sesh init}
       WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL:?run sesh init}
       WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?run sesh init}
+      # The admin account's name, which Open WebUI otherwise calls "Admin";
+      # used once, when it makes the account (specs/052).
+      WEBUI_ADMIN_NAME: ${WEBUI_ADMIN_NAME:?run sesh init}
       ENABLE_SIGNUP: "False"
       ENABLE_MEMORIES: "False"
       ENABLE_ADMIN_CHAT_ACCESS: "False"

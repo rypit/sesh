@@ -1240,33 +1240,15 @@ mod tests {
     }
 
     #[test]
-    fn stub_mode_gives_weather_and_places_a_home_unless_the_operator_did() {
-        // T031: the stub and the eval have a household home, strict or not;
-        // a real install sets its own.
+    fn stub_mode_gives_no_feature_a_home() {
+        // specs/053: there is no home; an agent gives the place it means.
         let mut c = Config::load(&ready("home-stub")).unwrap();
         c.inference.base_url = crate::init::STUB_URL.into();
         let g = effective_gateway(&c);
-        for f in ["weather", "places"] {
-            assert_eq!(
-                g.features[f]["latitude"],
-                json!(compose::STUB_HOME.0),
-                "{f}"
-            );
-            assert_eq!(
-                g.features[f]["longitude"],
-                json!(compose::STUB_HOME.1),
-                "{f}"
-            );
+        for (f, section) in &g.features {
+            assert!(section.get("latitude").is_none(), "{f}");
+            assert!(section.get("longitude").is_none(), "{f}");
         }
-        c.gateway.features.insert(
-            "weather".into(),
-            json!({"latitude": 69.65, "longitude": 18.96}),
-        );
-        let g = effective_gateway(&c);
-        assert_eq!(g.features["weather"]["latitude"], json!(69.65));
-        let mut real = Config::load(&ready("home-real")).unwrap();
-        real.inference.base_url = "https://example.invalid/v1".into();
-        assert!(!effective_gateway(&real).features.contains_key("weather"));
     }
 
     #[test]
@@ -2067,6 +2049,66 @@ mod tests {
             !rules.contains("host paperless"),
             "no rule was widened: {rules}"
         );
+    }
+
+    #[test]
+    fn the_browser_runs_headed_on_a_display_of_its_own_and_is_not_disguised() {
+        // specs/049 FR-001 to FR-004 (ADR 0050 d1, d2): the image's
+        // Chromium runs through the display wrapper with no headless
+        // flag; the display listens on no network; nothing changes what
+        // the browser says it is, and its sandbox stays on.
+        let start = include_str!("../../../../deploy/browser/start.sh");
+        let display = include_str!("../../../../deploy/browser/display.sh");
+        let image = include_str!("../../../../deploy/browser.Dockerfile");
+        assert!(
+            start.contains(
+                "exec sesh-browser-display chromium \\
+"
+            ),
+            "{start}"
+        );
+        assert!(
+            display.contains("-nolisten tcp -nolisten local"),
+            "{display}"
+        );
+        assert!(display.contains("exec \"$@\""), "{display}");
+        assert!(image.contains(" xvfb "), "{image}");
+        assert!(image.contains("deploy/browser/display.sh /usr/local/bin/sesh-browser-display"));
+        for file in [start, display, image] {
+            // Flags only: a comment may say what isn't done.
+            let flags: String = file
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .collect::<Vec<_>>()
+                .join(
+                    "
+",
+                );
+            for never in [
+                "--headless",
+                "--no-sandbox",
+                "--user-agent",
+                "--disable-blink-features",
+                "AutomationControlled",
+                "--enable-automation",
+                "--load-extension",
+                "stealth",
+                "x11vnc",
+                "-listen tcp",
+            ] {
+                assert!(!flags.contains(never), "{never}");
+            }
+        }
+        // The service is as it was: the same protections, no port.
+        let b = browser_compose_service("bob");
+        for want in [
+            "read_only: true",
+            "cap_drop: [ALL]",
+            "no-new-privileges:true",
+        ] {
+            assert!(b.contains(want), "{want}");
+        }
+        assert!(!b.contains("ports:") && !b.contains("DISPLAY"));
     }
 
     #[test]
