@@ -129,7 +129,8 @@ own confirmation, stored and answered only by the person on the core's
 card (`core/confirm.rs`, `core/cards/confirm.rs`), sessions and the egress port (`core/sessions.rs`,
 `core/egress.rs`), the listeners (`core/ports.rs`) and the shared seams
 (`core/seams/`: Infisical, the model router, ntfy, Open WebUI, the
-runtimes, the executor, OAuth). A feature gets only narrowed handles: `cx.rows`,
+runtimes, the executor, OAuth, and the map lookup (Nominatim) that
+`places` and `weather` share, ADR 0051). A feature gets only narrowed handles: `cx.rows`,
 `cx.outside`, `cx.mcp`, `cx.rest`, `cx.secrets`, `cx.model`, `cx.index`,
 `cx.files`, `cx.session()`.
 

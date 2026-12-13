@@ -144,8 +144,7 @@ impl Dates {
     }
 }
 
-/// The most characters of a user's home place and reply language.
-pub const HOME_MAX_CHARS: usize = 80;
+/// The most characters of a user's reply language.
 pub const LANGUAGE_MAX_CHARS: usize = 40;
 
 /// The heading of the context the gateway adds before a turn: what each
@@ -170,9 +169,6 @@ pub struct User {
     /// That account's id, written only by `sesh up` when it finds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webui_id: Option<String>,
-    /// Where "near me" is, as the operator wrote it (specs/024).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<String>,
     /// The language their agents reply in; unset means the one they write in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -263,10 +259,7 @@ impl UsersFile {
                     bail!("two users are linked to one Open WebUI account");
                 }
             }
-            for (what, value, max) in [
-                ("home place", &u.home, HOME_MAX_CHARS),
-                ("language", &u.language, LANGUAGE_MAX_CHARS),
-            ] {
+            for (what, value, max) in [("language", &u.language, LANGUAGE_MAX_CHARS)] {
                 if let Some(v) = value {
                     let len = v.chars().count();
                     if len == 0 || len > max || !one_line(v) || v.trim() != v {
@@ -503,7 +496,6 @@ mod tests {
             topic: format!("sesh-{name}-01"),
             email: None,
             webui_id: None,
-            home: None,
             language: None,
             units: None,
             dates: None,
@@ -1549,17 +1541,13 @@ mod identity_tests {
     fn a_user_from_before_loads_and_settings_round_trip() {
         let f = UsersFile::parse(OLD_USER).unwrap();
         let u = &f.users[0];
-        assert_eq!(
-            (u.home.clone(), u.language.clone(), u.units, u.dates),
-            (None, None, None, None)
-        );
-        assert!(!toml::to_string_pretty(&f).unwrap().contains("home"));
+        assert_eq!((u.language.clone(), u.units, u.dates), (None, None, None));
         let set = UsersFile::parse(&format!(
-            "{OLD_USER}home = \"Tromsø\"\nlanguage = \"Norwegian\"\nunits = \"imperial\"\ndates = \"ymd\"\n"
+            "{OLD_USER}language = \"Norwegian\"\nunits = \"imperial\"\ndates = \"ymd\"\n"
         ))
         .unwrap();
         let u = &set.users[0];
-        assert_eq!(u.home.as_deref(), Some("Tromsø"));
+        assert_eq!(u.language.as_deref(), Some("Norwegian"));
         assert_eq!(
             (u.units, u.dates),
             (Some(Units::Imperial), Some(Dates::Ymd))
@@ -1571,12 +1559,8 @@ mod identity_tests {
     #[test]
     fn a_bad_user_setting_is_refused_not_ignored() {
         for (bad, why) in [
-            ("home = \"\"", "home place must be 1-80"),
-            ("home = \"two\\nlines\"", "home place must be 1-80"),
-            (
-                &format!("home = \"{}\"", "h".repeat(81)),
-                "home place must be 1-80",
-            ),
+            ("language = \"\"", "language must be 1-40"),
+            ("language = \"two\\nlines\"", "language must be 1-40"),
             (
                 &format!("language = \"{}\"", "l".repeat(41)),
                 "language must be 1-40",
@@ -1592,6 +1576,9 @@ mod identity_tests {
             "units = \"furlongs\"",
             "dates = \"dym\"",
             "units = \"Metric\"",
+            // specs/053: a user has no home; the agent learns where they
+            // are from them, its memories or the chat.
+            "home = \"Tromsø\"",
         ] {
             assert!(
                 UsersFile::parse(&format!("{OLD_USER}{unknown}\n")).is_err(),

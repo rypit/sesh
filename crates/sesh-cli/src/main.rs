@@ -66,6 +66,10 @@ enum Command {
         /// Email of the first Open WebUI admin account.
         #[arg(long)]
         admin_email: Option<String>,
+        /// The name Open WebUI shows for that account, when it makes it
+        /// (default: the email's local part); change it later in Open WebUI.
+        #[arg(long)]
+        admin_name: Option<String>,
         /// How many tokens the chat model takes in one call.
         #[arg(long, conflicts_with = "stub")]
         context: Option<u32>,
@@ -249,15 +253,10 @@ enum UserCommand {
         #[arg(long)]
         email: String,
     },
-    /// Set what a user's agents know of them: home place, reply
-    /// language, units and date order. `--no-…` clears one.
+    /// Set what a user's agents know of them: reply language, units and
+    /// date order. `--no-…` clears one.
     Set {
         name: String,
-        /// Where "near me" is, such as a town.
-        #[arg(long, conflicts_with = "no_home")]
-        home: Option<String>,
-        #[arg(long)]
-        no_home: bool,
         /// The language their agents reply in (default: the one they write in).
         #[arg(long, conflicts_with = "no_language")]
         language: Option<String>,
@@ -408,6 +407,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             model,
             stub,
             admin_email,
+            admin_name,
             context,
             embed_model,
             embed_dimensions,
@@ -421,6 +421,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 model,
                 stub,
                 admin_email,
+                admin_name,
                 context,
                 embed_model,
                 embed_dimensions,
@@ -618,8 +619,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 UserCommand::Link { name, email } => vec![user::link(&dir, &name, &email)?],
                 UserCommand::Set {
                     name,
-                    home,
-                    no_home,
                     language,
                     no_language,
                     units,
@@ -630,7 +629,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     &dir,
                     &name,
                     &user::Settings {
-                        home: user::option(home, no_home),
                         language: user::option(language, no_language),
                         units: user::option(units, no_units),
                         dates: user::option(dates, no_dates),

@@ -131,7 +131,6 @@ fn user(name: &str) -> User {
         topic: format!("topic-{name}"),
         email: None,
         webui_id: Some(format!("webui-{name}")),
-        home: None,
         language: None,
         units: None,
         dates: None,

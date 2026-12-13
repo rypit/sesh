@@ -1,104 +1,57 @@
-//! places' seam (constitution VIII; ADR 0043 d9): the one module that
-//! reaches Nominatim, through the core's `cx.outside` only. It asks for a
-//! name's matches, or for places of one kind inside a box around home,
-//! and maps each to a name and coordinates, and a place near home to its
-//! distance from it, in kilometres or miles (specs/051). The reply is
-//! read whole under its limit by the core, never cut.
+//! places' side of the shared map lookup (ADR 0051): Nominatim is reached
+//! only by the core's seam (`core::seams::geocode`), and this module
+//! shapes what it finds for the agent: each place's name and coordinates,
+//! and a place near a point its distance from it, in kilometres or miles
+//! (specs/051).
 
 use super::Units;
 use crate::core::cx::{Cx, Refusal};
-use crate::core::declare::{Hosts, Outside, Words};
-use crate::core::outside::Req;
+use crate::core::declare::Words;
+use crate::core::seams::geocode::{self, Place};
 use serde_json::{Value, json};
 
-/// Nominatim's search API, unless the operator puts it elsewhere (a test
-/// stack's fakes).
-pub const NOMINATIM: Outside = Outside {
-    component: "nominatim",
-    hosts: Hosts::At("https://nominatim.openstreetmap.org"),
-    reply_max: 2 << 20,
-    secs: 15,
-};
-
-/// The most matches for a name, and places near home.
+/// The most matches for a name, and places near a point.
 const GEOCODE_MAX: usize = 5;
 const NEARBY_MAX: usize = 10;
 
-const FAILED: Words = Words::new("The map service answered with an error; nothing was found.");
-const UNREADABLE: Words = Words::new("The map service sent places that could not be read.");
+const NO_PLACE: Words = Words::new(
+    "No place matched that name; nothing was searched. Give an address, town or postcode, or latitude and longitude.",
+);
 
 /// Where a search was around, and the units its distances are said in.
 pub type From = ((f64, f64), Units);
 
-async fn ask(
-    cx: &Cx<'_>,
-    query: &[(&str, String)],
-    max: usize,
-    from: Option<From>,
-) -> Result<Value, Refusal> {
-    let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let r = cx
-        .outside
-        .call(NOMINATIM.component, "/search", &pairs, Req::default())
-        .await?;
-    if !r.success() {
-        return Err(Refusal::Outside(FAILED));
-    }
-    let body = r.json().ok_or(Refusal::Outside(UNREADABLE))?;
-    Ok(places(&body, max, from))
-}
-
 /// Up to five places matching `query`.
 pub async fn geocode(cx: &Cx<'_>, query: &str) -> Result<Value, Refusal> {
-    ask(cx, &geocode_request(query), GEOCODE_MAX, None).await
+    Ok(shown(geocode::find(cx, query, GEOCODE_MAX).await?, None))
 }
 
-/// Up to ten places of `kind` within `radius_km` of `home`, each with its
-/// distance from home in `units`.
+/// The place an address, town or postcode names: the map's first match,
+/// with its coordinates and its name, which others wrote; none with
+/// coordinates is refused (specs/053).
+pub async fn locate(cx: &Cx<'_>, place: &str) -> Result<((f64, f64), String), Refusal> {
+    match geocode::first(cx, place).await? {
+        Some(Place { name, at: Some(at) }) => Ok((at, name)),
+        _ => Err(Refusal::Invalid(NO_PLACE)),
+    }
+}
+
+/// Up to ten places of `kind` within `radius_km` of `at`, each with its
+/// distance from there in `units`.
 pub async fn nearby(
     cx: &Cx<'_>,
     kind: &str,
-    home: (f64, f64),
+    at: (f64, f64),
     radius_km: f64,
     units: Units,
 ) -> Result<Value, Refusal> {
-    let query = nearby_request(kind, home, radius_km);
-    ask(cx, &query, NEARBY_MAX, Some((home, units))).await
-}
-
-pub fn geocode_request(query: &str) -> Vec<(&'static str, String)> {
-    vec![
-        ("q", query.to_string()),
-        ("format", "jsonv2".into()),
-        ("limit", GEOCODE_MAX.to_string()),
-    ]
+    let found = geocode::around(cx, kind, at, radius_km, NEARBY_MAX).await?;
+    Ok(shown(found, Some((at, units))))
 }
 
 /// Only plain amenity words: Nominatim's `amenity` filter takes one.
 pub fn valid_kind(kind: &str) -> bool {
     !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-}
-
-/// A bounded search for `kind` in the box `radius_km` around `home`
-/// (latitude, longitude).
-pub fn nearby_request(kind: &str, home: (f64, f64), radius_km: f64) -> Vec<(&'static str, String)> {
-    let (lat, lon) = home;
-    let dlat = radius_km / 111.0;
-    let dlon = radius_km / (111.0 * lat.to_radians().cos().max(0.01));
-    let viewbox = format!(
-        "{:.4},{:.4},{:.4},{:.4}",
-        lon - dlon,
-        lat + dlat,
-        lon + dlon,
-        lat - dlat
-    );
-    vec![
-        ("amenity", kind.to_string()),
-        ("viewbox", viewbox),
-        ("bounded", "1".into()),
-        ("format", "jsonv2".into()),
-        ("limit", NEARBY_MAX.to_string()),
-    ]
 }
 
 /// The earth's mean radius, in kilometres.
@@ -113,33 +66,23 @@ pub fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
     2.0 * EARTH_KM * h.sqrt().min(1.0).asin()
 }
 
-/// Nominatim's places as the agent gets them: a name and coordinates (a
-/// string or a number), at most `max`; and, for places around `from`,
-/// each one's distance from there to two decimals, under the name that
-/// says its unit (null without coordinates).
-pub fn places(body: &Value, max: usize, from: Option<From>) -> Value {
+/// Places as the agent gets them: a name and coordinates; and, for places
+/// around `from`, each one's distance from there to two decimals, under
+/// the name that says its unit (null without coordinates).
+pub fn shown(found: Vec<Place>, from: Option<From>) -> Value {
     Value::Array(
-        body.as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .take(max)
+        found
+            .into_iter()
             .map(|p| {
-                let num = |k: &str| {
-                    p[k].as_str()
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .or(p[k].as_f64())
-                };
-                let (lat, lon) = (num("lat"), num("lon"));
                 let mut place = json!({
-                    "name": p["display_name"].as_str().or(p["name"].as_str()).unwrap_or(""),
-                    "latitude": lat,
-                    "longitude": lon,
+                    "name": p.name,
+                    "latitude": p.at.map(|a| a.0),
+                    "longitude": p.at.map(|a| a.1),
                 });
-                if let Some((home, units)) = from {
-                    let far = lat
-                        .zip(lon)
-                        .map(|at| (distance_km(home, at) / units.km() * 100.0).round() / 100.0);
+                if let Some((centre, units)) = from {
+                    let far = p
+                        .at
+                        .map(|at| (distance_km(centre, at) / units.km() * 100.0).round() / 100.0);
                     place[units.distance()] = json!(far);
                 }
                 place
