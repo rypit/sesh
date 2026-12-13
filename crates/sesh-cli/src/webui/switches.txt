@@ -1,4 +1,4 @@
-# Open WebUI v0.13.5's switches for features that reach resources, run
+# Open WebUI v0.14.0's switches for features that reach resources, run
 # code or share between people (specs/018 research.md R3), read from its
 # env.py, config.py and main.py. Each is pinned (in webui::PINS), set (in
 # webui::CHAT_KEY_SETTINGS, specs/022) or left alone with a reason. Re-check this list on every Open WebUI upgrade.
@@ -22,6 +22,9 @@ ENABLE_CODE_INTERPRETER                              pinned
 ENABLE_CHANNELS                                      pinned
 ENABLE_AUTOMATIONS                                   pinned
 ENABLE_AUTOMATION_WEBHOOKS                           pinned
+ENABLE_CALENDAR_SUBSCRIPTIONS                        pinned
+ENABLE_CALENDAR_PUBLISHING                           pinned
+ENABLE_CALENDAR_CALDAV                               pinned
 ENABLE_APPS                                          pinned
 ENABLE_USER_WEBHOOKS                                 pinned
 ENABLE_COMMUNITY_SHARING                             pinned
@@ -36,6 +39,12 @@ ENABLE_SUBAGENTS                                     left  off by default; sesh'
 ENABLE_NOTES                                         left  a person's own writing (specs/018 Assumptions)
 ENABLE_CALENDAR                                      left  a person's own calendar (specs/018 Assumptions)
 ENABLE_DIRECT_CONNECTIONS                            left  replaced by Tether in v0.13 and no longer read
+ENABLE_PROGRAMMATIC_TOOL_CALLING                     left  off by default; on, it gives every model run_program, which runs model-written code
+ENABLE_TOOL_SANDBOX                                  left  off by default; sandboxes Tools, which are pinned off
+ENABLE_TEAMS                                         left  off by default (v0.14.0)
+USER_PERMISSIONS_FEATURES_TEAMS                      left  off by default, and needs ENABLE_TEAMS
+USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS           left  read only with ENABLE_TEAMS, which is off
+ENABLE_TASKS                                         left  off by default (v0.14.0)
 ENABLE_API_KEYS                                      set
 USER_PERMISSIONS_FEATURES_API_KEYS                   set
 ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS                set
