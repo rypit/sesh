@@ -12,7 +12,8 @@ pub(crate) const APPROVALS: &str = "http://127.0.0.1:7002";
 pub(crate) const ADMIN: &str = "http://127.0.0.1:7005";
 pub(crate) const NTFY: &str = "http://127.0.0.1:8090";
 
-/// The stub's fake publisher, as Miniflux reaches it on `feeds-egress`.
+/// The stub's fake publisher, as Miniflux reaches it through its proxy,
+/// `feeds-out`, on `feeds-egress` (specs/073).
 pub(crate) const FAKE_NEWS: &str = "http://stub-llm:8000/fake/news";
 /// The stub's fake bank (`compose::STUB_SITES`), as the browser reaches it.
 pub(crate) const BANK_SITE: &str = "http://fake-bank.test:8000";
@@ -188,6 +189,7 @@ impl Stack {
             "compose.relax.yaml",
             "compose.inference.yaml",
             "generated.yaml",
+            "ways-out.yaml",
         ] {
             if c.join(f).exists() {
                 cmd.arg("-f").arg(c.join(f));

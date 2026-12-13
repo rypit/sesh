@@ -379,7 +379,8 @@ impl<'a> Up<'a> {
     fn write_files(&mut self) -> Result<Written> {
         let dir = self.dir;
         let stack = crate::inference_stack::selected(&self.config)?;
-        let litellm = render::litellm_config_with(&self.config, &stack);
+        // The inference server through the router's forwarder (specs/073).
+        let litellm = render::litellm_config_with(&crate::ways_out::routed(&self.config)?, &stack);
         std::fs::write(dir.join(render::FILE_NAME), &litellm)?;
         // The constitution's pinned minimum versions (specs/037 d28): the
         // Compose files just written, before anything starts.
@@ -558,7 +559,17 @@ impl<'a> Up<'a> {
             "ntfy",
             "paperless",
             "miniflux",
+            // Their ports and ways out (specs/073): Compose would start
+            // each with its service; named, so each is waited for too.
+            "router-port",
+            "ntfy-port",
+            "ntfy-out",
+            "searxng-out",
+            "feeds-out",
         ];
+        if crate::ways_out::household_router_out(&self.config)?.is_some() {
+            base.push(crate::layout::ROUTER_OUT);
+        }
         base.extend(executors.iter().map(String::as_str));
         // A first start: the gateway's login to the secret store and its
         // router key reach it only in its environment, and neither exists
@@ -1062,8 +1073,13 @@ pub(crate) fn eval_router_keys(
 /// The routes a client's router key may call (specs/073 US4): a chat
 /// client lists its models and chats, nothing of the router's own API.
 const CHAT_ROUTES: &[&str] = &["/v1/chat/completions", "/v1/models"];
-/// The routes the gateway's model channel calls (specs/026).
-const GATEWAY_ROUTES: &[&str] = &["/v1/chat/completions", "/v1/embeddings", "/v1/rerank"];
+/// The routes the gateway's model channel calls (specs/026): one for each
+/// kind of channel alias.
+const GATEWAY_ROUTES: &[&str] = &[
+    sesh_core::ChannelKind::Text.route(),
+    sesh_core::ChannelKind::Vectors.route(),
+    sesh_core::ChannelKind::Scores.route(),
+];
 
 /// The router's labels for the eval's and the gateway's keys.
 const EVAL_KEY_LABEL: &str = "sesh-eval";
@@ -1375,10 +1391,46 @@ mod tests {
 
     #[test]
     fn only_the_stub_lets_miniflux_fetch_private_addresses() {
-        // ADR 0009: the household stack keeps Miniflux's default refusal
-        // of private, loopback and link-local addresses.
-        assert!(!super::COMPOSE_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
-        assert!(super::COMPOSE_RELAX_YAML.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        // ADR 0009, specs/073: the household's Miniflux reaches public
+        // addresses only, through its proxy; only a relaxed stub stack's
+        // proxy opens the fake publisher too.
+        let y = super::COMPOSE_YAML;
+        assert!(!y.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        assert!(block(y, "miniflux").contains("      HTTPS_PROXY: http://feeds-out:3128\n"));
+        assert!(block(y, "feeds-out").contains("    command: [\"proxy\", \"3128\", \"public\"]\n"));
+        let r = super::COMPOSE_RELAX_YAML;
+        assert!(!r.contains("FETCHER_ALLOW_PRIVATE_NETWORKS"));
+        assert!(r.contains(
+            "  feeds-out:\n    command: [\"proxy\", \"3128\", \"public\", \"stub-llm:8000\"]\n"
+        ));
+    }
+
+    #[test]
+    fn searxng_and_ntfy_go_out_only_through_their_proxies() {
+        // specs/073 US1.
+        let y = super::COMPOSE_YAML;
+        assert!(
+            block(y, "searxng-out").contains("    command: [\"proxy\", \"3128\", \"public\"]\n")
+        );
+        assert!(
+            super::SEARXNG_SETTINGS
+                .contains("outgoing:\n  proxies:\n    all://:\n      - http://searxng-out:3128\n")
+        );
+        assert!(block(y, "ntfy").contains("      HTTPS_PROXY: http://ntfy-out:3128\n"));
+        // Opens nothing until `sesh up` names ntfy's upstream.
+        assert!(block(y, "ntfy-out").contains("    command: [\"proxy\", \"3128\", \"none\"]\n"));
+        for (proxy, _) in crate::layout::PROXIES {
+            let b = block(y, proxy);
+            assert!(b.contains("    <<: *proxy\n"), "{proxy}");
+            assert!(
+                !b.contains("ports:") && !b.contains("environment:") && !b.contains("volumes:"),
+                "{proxy}"
+            );
+        }
+        assert!(
+            !y.contains("host-gateway"),
+            "no service reaches the host by name"
+        );
     }
 
     #[test]
@@ -1438,13 +1490,17 @@ mod tests {
             );
         }
         assert_eq!(changed.len(), 5, "{changed:?}");
+        // A variable, or a proxy's command (specs/073).
         let yaml_names = super::COMPOSE_RELAX_YAML
             .lines()
-            .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_uppercase()))
+            .map(str::trim_start)
+            .filter(|l| {
+                l.starts_with(|c: char| c.is_ascii_uppercase()) || l.starts_with("command:")
+            })
             .count();
         assert_eq!(
             yaml_names, 2,
-            "compose.relax.yaml sets a variable TEST_RELAXATIONS doesn't list"
+            "compose.relax.yaml sets something TEST_RELAXATIONS doesn't list"
         );
     }
 
@@ -1660,9 +1716,17 @@ mod tests {
             "stub-llm".into(),
             service_blocks(COMPOSE_STUB_YAML)["stub-llm"].clone(),
         );
+        // A household's forwarder to its inference server (specs/073).
+        let household = Config::new("http://host.docker.internal:8000/v1", "m");
+        all.insert(
+            crate::layout::ROUTER_OUT.into(),
+            service_blocks(&crate::ways_out::overlay(&household).unwrap())
+                [crate::layout::ROUTER_OUT]
+                .clone(),
+        );
         assert!(all.len() >= 13, "{:?}", all.keys());
         for (name, block) in &all {
-            let b = match ["redis", "forwarder"]
+            let b = match ["redis", "forwarder", "proxy"]
                 .into_iter()
                 .find(|a| block.contains(&format!("<<: *{a}")))
             {
@@ -1881,7 +1945,10 @@ mod tests {
         agents.agents[0].scripts = true;
         agents.agents[0].features.push("browser".into());
         let overlay = compose::generated_overlay(&agents, true);
+        let ways_out =
+            crate::ways_out::overlay(&Config::new("http://192.168.1.20:8000/v1", "m")).unwrap();
         for (file, y) in [
+            ("ways-out.yaml", ways_out.as_str()),
             ("compose.yaml", COMPOSE_YAML),
             ("compose.stub.yaml", COMPOSE_STUB_YAML),
             (
@@ -1906,17 +1973,21 @@ mod tests {
     }
 
     #[test]
-    fn open_webui_and_infisical_publish_nothing_themselves() {
-        // specs/054 FR-001, FR-003: their ports are their forwarders',
-        // each the gateway's image forwarding to the one service.
+    fn services_with_no_way_out_publish_nothing_themselves() {
+        // specs/054 FR-001, FR-003, specs/073: their ports are their
+        // forwarders', each the gateway's image forwarding to the one
+        // service.
         let y = COMPOSE_YAML;
-        for (fwd, svc) in crate::layout::FORWARDERS {
+        for svc in crate::layout::NO_WAY_OUT {
             assert!(!block(y, svc).contains("    ports:"), "{svc} publishes");
+            assert!(!block(y, svc).contains("extra_hosts"), "{svc}");
+        }
+        for (fwd, svc, port) in crate::layout::FORWARDERS {
             let f = block(y, fwd);
             assert!(f.contains("    <<: *forwarder\n"), "{fwd}");
             assert!(
                 f.contains(&format!(
-                    "    command: [\"forward\", \"8080\", \"{svc}:8080\"]\n"
+                    "    command: [\"forward\", \"8080\", \"{svc}:{port}\"]\n"
                 )),
                 "{fwd} forwards to {svc}"
             );
@@ -2564,10 +2635,10 @@ mod tests {
                 // Everything is set going without being waited for. Open
                 // WebUI joins as soon as the router answers and its key
                 // exists, and starts while the rest come up.
-                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                "start redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 "up litellm",
                 "start open-webui",
-                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux executor-alice stub-llm",
+                "up redis-openwebui redis-infisical redis-paperless litellm searxng infisical ntfy paperless miniflux router-port ntfy-port ntfy-out searxng-out feeds-out executor-alice stub-llm",
                 // Infisical's loopback port, open only while sesh sets the
                 // store up (specs/067).
                 "up infisical-port",

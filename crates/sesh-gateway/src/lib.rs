@@ -11,3 +11,4 @@
 pub mod core;
 pub mod features;
 pub mod forward;
+pub mod proxy;

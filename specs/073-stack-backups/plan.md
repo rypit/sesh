@@ -23,11 +23,12 @@
   isn't allowed with 403, resolves `public` through `outside::pinned`
   (ports 80 and 443 only), and copies bytes.
 - `sesh_core::layout`: `router-port`, `ntfy-port` forwarders; `router-out`
-  (household only, its port per install); the proxies; `WAYS_OUT`;
-  `NO_WAY_OUT` gains the four services.
+  (household only, its port per install: `Install::router_out`); the
+  proxies (`PROXIES`); `NO_WAY_OUT` gains the four services.
 - `deploy/compose.yaml`, `compose.stub.yaml`, `compose.relax.yaml`,
-  `searxng/settings.yml`; `up::compose::generated_overlay` writes
-  `router-out`; `render.rs` points an http server at it.
+  `searxng/settings.yml`; `ways_out.rs` writes `compose/ways-out.yaml`
+  (ntfy's proxy's command, and a household's `router-out`), and gives
+  the router's config `router-out` in an http server's place.
 - `backup.rs`: age's `scrypt::Recipient`/`Identity`; the passphrase
   file; `secrets.env` without the Infisical key; restore keeps this
   machine's key.

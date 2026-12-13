@@ -15,8 +15,10 @@ pub const OWN_DAYS: u64 = 30;
 /// Whether a service runs one of sesh's own images, built here (not an
 /// adopted service's, pinned by digest and kept current by Dependabot).
 fn own(service: &str) -> bool {
+    // The gateway's image runs the forwarders and the proxies too.
     service == "gateway"
         || service.ends_with("-port")
+        || service.ends_with("-out")
         || ["executor-", "runtime-", "browser-"]
             .iter()
             .any(|p| service.starts_with(p))

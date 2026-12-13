@@ -16,6 +16,8 @@ pub const NAME: &str = "agents-sdk";
 /// The runtime's image, unless a test stack's `SESH_RUNTIME_IMAGE` names another
 /// (specs/073 US3).
 pub const IMAGE: &str = "sesh-runtime:dev";
+/// The variable a test stack names another runtime image in.
+pub const IMAGE_VAR: &str = "SESH_RUNTIME_IMAGE";
 
 pub fn service(agent: &str) -> String {
     crate::layout::runtime_service(agent)

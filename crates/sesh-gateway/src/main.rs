@@ -239,6 +239,14 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::forward::run(route).await?;
         return Ok(());
     }
+    // The way out of a service that fetches from the internet (specs/073,
+    // ADR 0071): no setting, secret or database, only what it opens.
+    if std::env::args().nth(1).as_deref() == Some("proxy") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::proxy::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::proxy::run(route).await?;
+        return Ok(());
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {

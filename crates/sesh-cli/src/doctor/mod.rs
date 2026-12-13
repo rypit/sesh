@@ -74,7 +74,7 @@ impl Check {
     }
 }
 
-const SERVICES: [&str; 13] = [
+const SERVICES: [&str; 18] = [
     "postgres",
     // Each service's own Redis (specs/007 research.md R3).
     "redis-openwebui",
@@ -92,6 +92,14 @@ const SERVICES: [&str; 13] = [
     // command talks to it (specs/067), and `secret-store-port` checks
     // that it's stopped.
     "webui-port",
+    // The router's and ntfy's ports, and the proxies that are ntfy's,
+    // SearXNG's and Miniflux's only ways out (specs/073). A household's
+    // `router-out` is added when it has one.
+    "router-port",
+    "ntfy-port",
+    "ntfy-out",
+    "searxng-out",
+    "feeds-out",
 ];
 
 #[cfg(test)]
@@ -388,6 +396,9 @@ fn stack_checks(config: &Config, scripted: &[String], compose: &dyn Compose) -> 
     if is_stub(config) {
         expected.push("stub-llm".into());
     }
+    if crate::ways_out::household_router_out(config).is_ok_and(|r| r.is_some()) {
+        expected.push(crate::layout::ROUTER_OUT.into());
+    }
     let executors: Vec<String> = agents.iter().map(|a| format!("executor-{a}")).collect();
     let mut bad_exec = Vec::new();
     for name in &executors {
@@ -487,10 +498,10 @@ mod tests {
         let f = FakeCompose::healthy(&[
             ("postgres", None),
             ("redis-openwebui", None),
-            ("litellm", Some(("127.0.0.1", 4000))),
+            ("litellm", None),
             ("searxng", None),
             ("infisical", None),
-            ("ntfy", Some(("127.0.0.1", 8090))),
+            ("ntfy", None),
             ("paperless", None),
             ("miniflux", None),
             ("gateway", Some(("127.0.0.1", 7000))),
@@ -498,6 +509,12 @@ mod tests {
             ("redis-infisical", None),
             ("redis-paperless", None),
             ("webui-port", Some(("127.0.0.1", 3000))),
+            ("router-port", Some(("127.0.0.1", 4000))),
+            ("ntfy-port", Some(("127.0.0.1", 8090))),
+            ("ntfy-out", None),
+            ("searxng-out", None),
+            ("feeds-out", None),
+            ("router-out", None),
         ]);
         with_layout(&f);
         f
@@ -506,16 +523,16 @@ mod tests {
     /// The intended layout (specs/008): networks per the table, a range per
     /// database network, and matching login rules.
     fn with_layout(f: &FakeCompose) {
-        *f.service_nets.borrow_mut() = crate::layout::services(false)
+        // setup(false)'s inference server, through its forwarder (specs/073).
+        let i = crate::layout::Install {
+            router_out: Some(8000),
+            ..Default::default()
+        };
+        *f.service_nets.borrow_mut() = crate::layout::services_with(false, &i)
             .into_iter()
             .map(|s| {
-                (
-                    s.to_string(),
-                    crate::layout::networks_of(s, false)
-                        .iter()
-                        .map(|n| n.to_string())
-                        .collect(),
-                )
+                let nets = crate::layout::networks_of_with(&s, false, &i);
+                (s, nets)
             })
             .collect();
         let mut rules = String::from("local|all|||trust\n");

@@ -28,6 +28,7 @@ mod secrets;
 mod setup;
 mod up;
 mod user;
+mod ways_out;
 mod webui;
 
 use anyhow::Result;
@@ -357,7 +358,7 @@ enum AgentCommand {
 const IMAGE_OVERRIDES: [&str; 4] = [
     "SESH_GATEWAY_IMAGE",
     "SESH_EXECUTOR_IMAGE",
-    "SESH_RUNTIME_IMAGE",
+    runtime::IMAGE_VAR,
     "SESH_BROWSER_IMAGE",
 ];
 

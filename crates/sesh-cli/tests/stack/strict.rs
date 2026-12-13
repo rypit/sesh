@@ -172,16 +172,16 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         !running.lines().any(|l| l.trim() == "inference"),
         "L-EGR-031: the inference stack runs: {running}"
     );
-    for (service, var) in [
-        ("gateway", "SESH_GATEWAY_TEST_FEATURES"),
-        ("miniflux", "FETCHER_ALLOW_PRIVATE_NETWORKS"),
-    ] {
-        let env = s.inspect(service, "{{range .Config.Env}}{{println .}}{{end}}");
-        assert!(
-            !env.lines().any(|l| l == format!("{var}=1")),
-            "L-EGR-031: {service} has {var}=1"
-        );
-    }
+    let feeds_out = s.inspect("feeds-out", "{{json .Config.Cmd}}");
+    assert!(
+        !feeds_out.contains("stub-llm"),
+        "L-EGR-031: Miniflux's proxy opens the fake publisher: {feeds_out}"
+    );
+    let env = s.inspect("gateway", "{{range .Config.Env}}{{println .}}{{end}}");
+    assert!(
+        !env.lines().any(|l| l == "SESH_GATEWAY_TEST_FEATURES=1"),
+        "L-EGR-031: gateway has SESH_GATEWAY_TEST_FEATURES=1"
+    );
     let settings: toml::Value =
         toml::from_str(&std::fs::read_to_string(s.dir.join("gateway/gateway.toml")).unwrap())
             .unwrap();
@@ -355,6 +355,8 @@ fn install() -> layout::Install<'static> {
         runtimes: &[SAM, BEN],
         browsers: &[SAM],
         inference_stack: false,
+        // Stub mode: the router reaches the stub directly (specs/073).
+        router_out: None,
     }
 }
 
@@ -563,12 +565,12 @@ fn every_network_path_is_the_layouts(s: &Stack) {
 
     s.step(
         "L-EGR-035",
-        "with CI's internet block on, the one service with an egress network reaches no internet",
+        "with CI's internet block on, a proxy on an egress network reaches no internet",
     );
     if std::env::var("SESH_TEST_NO_INTERNET").as_deref() == Ok("1") {
         assert!(
-            !s.probe_from("searxng", "1.1.1.1:443"),
-            "L-EGR-035: searxng reached the internet under CI's block"
+            !s.probe_from("searxng-out", "1.1.1.1:443"),
+            "L-EGR-035: searxng-out reached the internet under CI's block"
         );
     } else {
         eprintln!("   (SESH_TEST_NO_INTERNET isn't set: CI's block isn't on here)");
