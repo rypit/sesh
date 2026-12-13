@@ -573,7 +573,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      # On loopback, which Go never sends through HTTP_PROXY ("auto" asks
+      # 0.0.0.0, which it would, and the proxy refuses).
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "http://127.0.0.1:8080/healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 30
