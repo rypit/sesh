@@ -26,7 +26,7 @@ description: "Task list for spec 048: a guided setup"
 
 - [x] T009 [US2] `cli/host/compose.rs`: `Compose::engine_version`; `cli/setup.rs` tests, failing, then `prerequisites`: no Docker, a stopped Docker, engine 24 and a missing gateway image each name their remedy (FR-002).
 - [x] T010 [US1] `cli/main.rs`: `sesh setup [--stub]`: prerequisites (exit 3), plan, the yes, apply, `up::run`, the doctor's checks (moved into a function, plan D8), the closing lines (FR-001, FR-010).
-- [x] T011 [US3] `crates/sesh-cli/tests/stack/lifecycle.rs`: a step that runs `sesh setup` on the group's install, with no answers: nothing asked, no file changed, the stack started and the doctor's checks run (SC-004). Written; not yet run (T013).
+- [x] T011 [US3] `crates/sesh-cli/tests/stack/lifecycle.rs`: a step that runs `sesh setup` on the group's install, with no answers: nothing asked, no file changed, the stack started and the doctor's checks run (SC-004). Written; not yet run (T013). What it prints holds no value of `secrets.env` but the admin's email, which the closing lines name (FR-010).
 
 - [x] T016 `cli/setup/banner.rs` (FR-012), tests first: every frame is one size, at most 72 columns, and the same picture with and without colour; the name and the words are whole only once they settle, the still picture holds no noise, and the name is lowercase; every colour is a grey; no trace crosses the name or shares a cell, each ends beside it, and the still picture holds no pulse; nothing is drawn off a terminal, a plain still under `NO_COLOR` or `TERM=dumb`; each frame but the last is drawn over. `cli/main.rs` plays it after the prerequisites.
 

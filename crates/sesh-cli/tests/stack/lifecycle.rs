@@ -240,7 +240,17 @@ pub(crate) fn lifecycle_stack() {
         config_before,
         "specs/048: sesh.toml changed"
     );
-    printed.push(said);
+    // FR-010: the closing lines name the account that signs in. Its email
+    // is kept in `secrets.env` but is an address, not a secret, so this
+    // output is checked here, against every other value.
+    if out.status.success() {
+        let admin = s.secret("WEBUI_ADMIN_EMAIL");
+        assert!(
+            said.contains(&format!("Sign in as {admin}")),
+            "specs/048: the account to sign in as isn't named: {said}"
+        );
+    }
+    assert_printed_no_secret_but(&s, &[said], &["WEBUI_ADMIN_EMAIL"]);
 
     s.step("L-OPS-038", "`sesh down` stops the stack");
     printed.push(s.sesh_ok(&["down"]));

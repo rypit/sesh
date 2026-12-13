@@ -181,7 +181,10 @@ start the stack.
   agents. Setup says what it kept and asks nothing about it.
 - **FR-010**: It ends with where the chat is, which account signs in,
   where its password is kept (never the password), and a pointer to
-  the next steps (the phone, Google, `sesh eval`).
+  the next steps (the phone, Google, `sesh eval`). The account is
+  named by its email, which `secrets.env` keeps beside the secrets
+  but which is an address, not a secret; it is the one value of that
+  file setup prints.
 - **FR-011**: `sesh init` and its rules are unchanged (specs/029): it
   is the way for a script, and takes every setting as a flag.
 
