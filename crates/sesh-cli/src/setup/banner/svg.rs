@@ -264,7 +264,7 @@ pub fn svg() -> String {
     }
     let frame_ms = FRAME_TIME.as_millis() as usize;
     let settled = (FRAMES - 1) * frame_ms;
-    // One element per row and look it takes, shown in its frames: the
+    // A look for each row in each frame, shown in its frames: the
     // settling cells, and the pulses over the still picture.
     let states = |frames: &[Grid]| {
         let mut looks: BTreeMap<Vec<(usize, usize, Cell)>, BTreeSet<usize>> = BTreeMap::new();
@@ -288,7 +288,15 @@ pub fn svg() -> String {
                 }
             }
         }
-        looks
+        // Looks shown in the same frames share one element.
+        let mut shared: BTreeMap<BTreeSet<usize>, Vec<(usize, usize, Cell)>> = BTreeMap::new();
+        for (cells, on) in looks {
+            shared.entry(on).or_default().extend(cells);
+        }
+        for cells in shared.values_mut() {
+            cells.sort();
+        }
+        shared
     };
     let mut out = String::new();
     let (width, height) = (cols * W, rows * H);
@@ -333,7 +341,7 @@ pub fn svg() -> String {
     out.push_str(&fixed_svg);
     // Moving: the name settling, once; then the circuit, turning.
     out.push_str("<g class=\"m\">");
-    for (cells, on) in states(&intro[..FRAMES - 1]) {
+    for (on, cells) in states(&intro[..FRAMES - 1]) {
         let (values, times) = shown_in(&on, FRAMES - 1);
         write!(
             out,
@@ -357,7 +365,7 @@ pub fn svg() -> String {
     )
     .unwrap();
     let cycle_ms = CYCLE * frame_ms;
-    for (cells, on) in states(&turn) {
+    for (on, cells) in states(&turn) {
         let (values, times) = shown_in(&on, CYCLE);
         write!(
             out,
