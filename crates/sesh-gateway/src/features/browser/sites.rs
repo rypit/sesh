@@ -10,6 +10,9 @@
 //!   or https only, no user name or password, and no home-network
 //!   address written as one; the egress port checks every name it
 //!   resolves as well.
+//! - What the person types in the live view's address bar is checked the
+//!   same way (specs/049, ADR 0050 d5): without a scheme it is taken as
+//!   https; text that is no address is refused, never searched for.
 
 use crate::core::cards::model::words::Host;
 use crate::core::declare::Words;
@@ -41,6 +44,33 @@ pub fn check_url(url: &str) -> Result<url::Url, Words> {
         return Err(NO_LOGIN_IN_ADDRESS);
     }
     Ok(u)
+}
+
+/// What the person typed in the address bar, as the browser may open
+/// it: `check_url`'s rule, with `https://` put before an address that
+/// names no scheme (`example.org/a`, `example.org:8443`). Anything with
+/// a space or with no host is no address: the bar searches nothing.
+pub fn typed(text: &str) -> Result<url::Url, Words> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(NOT_AN_ADDRESS);
+    }
+    // `name:` starts a scheme unless what follows is a port.
+    let scheme = text.split_once(':').is_some_and(|(name, rest)| {
+        let port = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        let host = name.contains('.') || name.eq_ignore_ascii_case("localhost");
+        let a_port = !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+        rest.starts_with("//") || (named && !host && !a_port)
+    });
+    if scheme {
+        check_url(text)
+    } else {
+        check_url(&format!("https://{text}"))
+    }
 }
 
 /// Whether a page at `url` belongs to `site`: an https (or, where a test
@@ -122,6 +152,52 @@ mod tests {
             "a b.org",
         ] {
             assert!(Host::new(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_person_types_is_checked_as_what_the_agent_opens() {
+        // specs/049 FR-009 (ADR 0050 d5): no scheme is https; the same
+        // refusals in the same words; no search.
+        for (typed_text, opened) in [
+            ("example.org", "https://example.org/"),
+            ("  example.org/a?b=c#d ", "https://example.org/a?b=c#d"),
+            ("example.org:8443/x", "https://example.org:8443/x"),
+            ("http://example.org/", "http://example.org/"),
+            ("HTTPS://Example.org", "https://example.org/"),
+            ("shop:8080", "https://shop:8080/"),
+            // A name is the egress port's to refuse, as for the agent.
+            ("localhost:7000", "https://localhost:7000/"),
+        ] {
+            assert_eq!(typed(typed_text).unwrap().as_str(), opened, "{typed_text}");
+        }
+        for (typed_text, why) in [
+            ("192.168.1.1", HOME_NETWORK),
+            ("10.0.0.1:8080/admin", HOME_NETWORK),
+            ("http://127.0.0.1:7002/", HOME_NETWORK),
+            ("2130706433", HOME_NETWORK),
+            ("0x7f.1", HOME_NETWORK),
+            ("[::1]", HOME_NETWORK),
+            ("169.254.169.254/latest/meta-data/", HOME_NETWORK),
+            ("file:///etc/passwd", ONLY_HTTP),
+            ("javascript:alert(1)", ONLY_HTTP),
+            ("chrome://settings", ONLY_HTTP),
+            ("about:blank", ONLY_HTTP),
+            ("data:text/html,x", ONLY_HTTP),
+            ("view-source:example.org", ONLY_HTTP),
+            ("u:p@example.org", ONLY_HTTP),
+            ("u@example.org", NO_LOGIN_IN_ADDRESS),
+            ("https://u:p@example.org/", NO_LOGIN_IN_ADDRESS),
+            ("cheap bikes near me", NOT_AN_ADDRESS),
+            ("", NOT_AN_ADDRESS),
+            ("   ", NOT_AN_ADDRESS),
+            ("https://", NOT_AN_ADDRESS),
+        ] {
+            assert_eq!(
+                typed(typed_text).unwrap_err().text(),
+                why.text(),
+                "{typed_text}"
+            );
         }
     }
 

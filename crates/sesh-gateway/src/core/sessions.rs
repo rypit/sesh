@@ -6,7 +6,9 @@
 //!
 //! - A feature declares one ([`Session`]): where the agent's container is
 //!   (`{agent}` is the agent's id), and its [`Screen`]: the frames the live
-//!   view shows and the person's input while they are in control.
+//!   view shows, the marks it draws beside them (where the pointer is,
+//!   where the session is) and the person's input while they are in
+//!   control (specs/049, ADR 0050).
 //! - A handler reaches it through `cx.session()` ([`SessionHandle`]): the
 //!   container's address for the calling agent, the egress port's address
 //!   as the container reaches it, the hosts that port refused for the
@@ -26,9 +28,13 @@
 //!   their window closes, or `Settings::takeover_max` passes. The agent is
 //!   then told, in its next result, that its owner took over and gave it
 //!   back (a notice), never what they did.
+//! - The person's input is a fixed set ([`Input`]): pointer, wheel, text,
+//!   keys with modifiers, editing commands, and where to go. A feature
+//!   may refuse one in its own words, which only the window that sent it
+//!   is told.
 //! - Everything in the live view is audited: watching, taking over,
 //!   giving back, and the person's input as counts by kind, never what
-//!   they typed.
+//!   they typed, where they pointed or where they went.
 
 use super::audit::{Entry, Outcome as Logged, Who};
 use super::cards::model::icon::Icon;
@@ -68,25 +74,131 @@ pub trait Screen: Sync {
     /// A viewer of the session at `at` left.
     fn unwatch<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()>;
     /// The person's input to the session at `at`, while they are in
-    /// control.
-    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, ()>;
+    /// control. Refused: in the feature's words, for the person.
+    fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), Words>>;
 }
 
-/// What a viewer gets: JPEG pictures.
+/// What a viewer gets: JPEG pictures, and the marks the live view draws
+/// beside them.
 pub struct Watching {
     pub first: Option<Vec<u8>>,
     pub frames: broadcast::Receiver<Arc<Vec<u8>>>,
+    /// Where the session is now, if it has an address: outside text.
+    pub place: Option<String>,
+    pub marks: broadcast::Receiver<Mark>,
+}
+
+/// What the live view draws beside a session's pictures. Never part of
+/// the session itself: nothing is drawn where the session could see it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    /// The pointer went to a point (a fraction of the picture's width
+    /// and height), the agent's or the person's, and whether it pressed
+    /// there.
+    Pointer { fx: f64, fy: f64, click: bool },
+    /// The session is somewhere else: its address, outside text.
+    Place(String),
 }
 
 /// The person's input, as the core passes it on: a point is a fraction of
-/// the picture's width and height; text is cut; a key is one of a fixed
-/// set (any other is dropped).
+/// the picture's width and height; text is cut; a button, a key and an
+/// editing command are each one of a fixed set (any other is dropped).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    Click { fx: f64, fy: f64 },
-    Scroll { fx: f64, fy: f64, dy: f64 },
+    /// The pointer moved.
+    Move {
+        fx: f64,
+        fy: f64,
+    },
+    /// A button went down: `count` is 1 for a click, 2 for the second
+    /// press of a double-click, 3 at most.
+    Down {
+        fx: f64,
+        fy: f64,
+        button: Button,
+        count: u8,
+        mods: Mods,
+    },
+    /// It came up.
+    Up {
+        fx: f64,
+        fy: f64,
+        button: Button,
+        count: u8,
+        mods: Mods,
+    },
+    Scroll {
+        fx: f64,
+        fy: f64,
+        dx: f64,
+        dy: f64,
+    },
     Text(String),
-    Key(Key),
+    Key {
+        key: Key,
+        mods: Mods,
+    },
+    Edit(Edit),
+    /// Where the session was before, after, and here again.
+    Back,
+    Forward,
+    Reload,
+    /// An address the person typed: cut, and nothing but text until the
+    /// feature has checked it.
+    Go(String),
+}
+
+/// A pointer's button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+}
+
+/// The modifier keys held with a press or a key. `command` is the
+/// person's command key (Ctrl, or the command key on a Mac): one
+/// modifier, which the session takes as its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+/// The editing commands the live view passes on: a closed list, never
+/// "any key with the command key".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    SelectAll,
+    Copy,
+    Cut,
+    Undo,
+    Redo,
+}
+
+impl Edit {
+    pub const ALL: [Edit; 5] = [
+        Edit::SelectAll,
+        Edit::Copy,
+        Edit::Cut,
+        Edit::Undo,
+        Edit::Redo,
+    ];
+
+    /// Its name in a window's message.
+    pub fn name(self) -> &'static str {
+        match self {
+            Edit::SelectAll => "select_all",
+            Edit::Copy => "copy",
+            Edit::Cut => "cut",
+            Edit::Undo => "undo",
+            Edit::Redo => "redo",
+        }
+    }
+
+    fn of(name: &str) -> Option<Edit> {
+        Edit::ALL.into_iter().find(|e| e.name() == name)
+    }
 }
 
 /// The special keys the live view passes on; a printable key arrives as
@@ -151,31 +263,69 @@ impl Key {
 
 /// The most of one input's text passed on.
 pub const TEXT_MAX: usize = 1000;
+/// The most of an address passed on, and of one shown.
+pub const ADDRESS_MAX: usize = 2048;
+
+/// Outside text on one line: no control characters, at most `max`
+/// characters.
+fn plain(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
 
 /// One message from a live window as the core reads it: `None` for
 /// anything it doesn't pass on.
 pub fn input_of(v: &Value) -> Option<Input> {
     let at = |k: &str| v[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+    let by = |k: &str| v[k].as_f64().unwrap_or(0.0).clamp(-3000.0, 3000.0);
+    let mods = || Mods {
+        shift: v["shift"] == true,
+        alt: v["alt"] == true,
+        command: v["command"] == true,
+    };
+    let button = || match v["button"].as_str() {
+        None | Some("left") => Some(Button::Left),
+        Some("right") => Some(Button::Right),
+        Some(_) => None,
+    };
+    let count = || v["count"].as_u64().unwrap_or(1).clamp(1, 3) as u8;
     match v["type"].as_str()? {
-        "click" => Some(Input::Click {
+        "move" => Some(Input::Move {
             fx: at("fx"),
             fy: at("fy"),
+        }),
+        "down" => Some(Input::Down {
+            fx: at("fx"),
+            fy: at("fy"),
+            button: button()?,
+            count: count(),
+            mods: mods(),
+        }),
+        "up" => Some(Input::Up {
+            fx: at("fx"),
+            fy: at("fy"),
+            button: button()?,
+            count: count(),
+            mods: mods(),
         }),
         "scroll" => Some(Input::Scroll {
             fx: at("fx"),
             fy: at("fy"),
-            dy: v["dy"].as_f64().unwrap_or(0.0).clamp(-3000.0, 3000.0),
+            dx: by("dx"),
+            dy: by("dy"),
         }),
         "text" => {
-            let t: String = v["text"]
-                .as_str()?
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(TEXT_MAX)
-                .collect();
+            let t = plain(v["text"].as_str()?, TEXT_MAX);
             (!t.is_empty()).then_some(Input::Text(t))
         }
-        "key" => Key::of(v["key"].as_str()?).map(Input::Key),
+        "key" => Key::of(v["key"].as_str()?).map(|key| Input::Key { key, mods: mods() }),
+        "edit" => Edit::of(v["edit"].as_str()?).map(Input::Edit),
+        "back" => Some(Input::Back),
+        "forward" => Some(Input::Forward),
+        "reload" => Some(Input::Reload),
+        "go" => {
+            let a = plain(v["address"].as_str()?.trim(), ADDRESS_MAX);
+            (!a.is_empty()).then_some(Input::Go(a))
+        }
         _ => None,
     }
 }
@@ -485,6 +635,9 @@ pub struct Streamed {
     /// The state the stream marks the line with (`data-state`), which
     /// picks its icon: one of `STREAM_JS`'s fixed set.
     pub state: &'static str,
+    /// Where the stream had put the pointer over the picture, in
+    /// hundredths of its width and height; none where it shows none.
+    pub pointer: Option<(u8, u8)>,
 }
 
 /// The stream's words, as `STREAM_JS` writes them, around the agent's
@@ -556,15 +709,24 @@ pub fn fixtures(
             .then(Outside::new(&name, 64))
             .then(AT_WORK.1)
     };
+    // The pointer: on the still's main button while the agent works, on
+    // its second card once the person took over; none without a picture
+    // or a session.
     [
-        (None, Some(STILL), at_work(), "agent"),
-        (Some("waiting"), None, at_work(), "agent"),
-        (Some("taken-over"), Some(STILL), line(TAKEN), "you"),
-        (Some("closed"), Some(STILL), line(CLOSED), "closed"),
-        (Some("ended"), Some(STILL), line(ENDED), "ended"),
+        (None, Some(STILL), at_work(), "agent", Some((11, 46))),
+        (Some("waiting"), None, at_work(), "agent", None),
+        (
+            Some("taken-over"),
+            Some(STILL),
+            line(TAKEN),
+            "you",
+            Some((50, 70)),
+        ),
+        (Some("closed"), Some(STILL), line(CLOSED), "closed", None),
+        (Some("ended"), Some(STILL), line(ENDED), "ended", None),
     ]
     .into_iter()
-    .map(|(stem, picture, status, state)| {
+    .map(|(stem, picture, status, state, pointer)| {
         (
             stem,
             draw(s, Some(&name)),
@@ -572,6 +734,7 @@ pub fn fixtures(
                 picture,
                 status,
                 state,
+                pointer,
             },
         )
     })
@@ -601,7 +764,14 @@ connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'"
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
         CONTROL_HTML
-            .replace("/*style*/", super::cards::model::STYLE)
+            .replace(
+                "/*style*/",
+                &format!(
+                    "{}{}",
+                    super::cards::model::STYLE,
+                    super::cards::model::LIVE_STYLE
+                ),
+            )
             .replace("{nonce}", &nonce),
     )
         .into_response()
@@ -610,8 +780,36 @@ connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'"
 /// The message that tells a window the agent's display name: one bounded
 /// line without control characters, which the window writes as text.
 pub fn name_message(shown: &str) -> Value {
-    let name: String = shown.chars().filter(|c| !c.is_control()).take(64).collect();
-    json!({"type": "name", "name": name})
+    json!({"type": "name", "name": plain(shown, 64)})
+}
+
+/// The message that tells the larger window where the session is: one
+/// bounded line without control characters, which the window writes only
+/// as its address field's value.
+pub fn place_message(place: &str) -> Value {
+    json!({"type": "place", "place": plain(place, ADDRESS_MAX)})
+}
+
+/// The message that tells a window where the pointer went: a point
+/// within the picture, and whether it pressed there. Numbers only.
+pub fn pointer_message(fx: f64, fy: f64, click: bool) -> Value {
+    let within = |f: f64| {
+        if f.is_finite() {
+            f.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    json!({"type": "pointer", "fx": within(fx), "fy": within(fy), "click": click})
+}
+
+/// A mark as a window is told it: the place only in the larger window,
+/// which alone has an address bar.
+fn mark_message(m: &Mark, control: bool) -> Option<Value> {
+    match m {
+        Mark::Pointer { fx, fy, click } => Some(pointer_message(*fx, *fy, *click)),
+        Mark::Place(p) => control.then(|| place_message(p)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -626,31 +824,42 @@ async fn send(socket: &mut WebSocket, v: Value) -> bool {
         .is_ok()
 }
 
-/// Counts of the person's input, by kind, for the audit log.
+/// Counts of the person's input, by kind, for the audit log: never a
+/// point, a key, a text or an address. A press is a click; a move and a
+/// release are not counted. `go` is each time they went somewhere (back,
+/// forward, again or to an address), `refused` each input the feature
+/// refused.
 #[derive(Default)]
 struct Inputs {
     click: u32,
     scroll: u32,
     text: u32,
     key: u32,
+    edit: u32,
+    go: u32,
+    refused: u32,
 }
 
 impl Inputs {
     fn add(&mut self, i: &Input) {
         match i {
-            Input::Click { .. } => self.click += 1,
+            Input::Move { .. } | Input::Up { .. } => {}
+            Input::Down { .. } => self.click += 1,
             Input::Scroll { .. } => self.scroll += 1,
             Input::Text(_) => self.text += 1,
-            Input::Key(_) => self.key += 1,
+            Input::Key { .. } => self.key += 1,
+            Input::Edit(_) => self.edit += 1,
+            Input::Back | Input::Forward | Input::Reload | Input::Go(_) => self.go += 1,
         }
     }
 
     fn any(&self) -> bool {
-        self.click + self.scroll + self.text + self.key > 0
+        self.click + self.scroll + self.text + self.key + self.edit + self.go + self.refused > 0
     }
 
     fn json(&self) -> Value {
-        json!({"click": self.click, "scroll": self.scroll, "text": self.text, "key": self.key})
+        json!({"click": self.click, "scroll": self.scroll, "text": self.text, "key": self.key,
+            "edit": self.edit, "go": self.go, "refused": self.refused})
     }
 }
 
@@ -705,6 +914,9 @@ impl Kernel {
         if let Some(first) = w.first.take() {
             let _ = socket.send(Message::Binary(first.into())).await;
         }
+        if let (true, Some(place)) = (control, w.place.take()) {
+            let _ = send(&mut socket, place_message(&place)).await;
+        }
         let status = |k: &Kernel| -> Value {
             match k.live.now(f.id, &agent) {
                 None => json!({"type": "status", "state": "agent"}),
@@ -723,6 +935,15 @@ impl Kernel {
                     Ok(p) => {
                         if socket.send(Message::Binary(p.as_ref().clone().into())).await.is_err() { break; }
                     }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+                mark = w.marks.recv() => match mark {
+                    Ok(m) => {
+                        if let Some(v) = mark_message(&m, control)
+                            && !send(&mut socket, v).await { break; }
+                    }
+                    // A viewer that fell behind misses marks, as pictures.
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 },
@@ -747,8 +968,15 @@ impl Kernel {
                         _ => {
                             let mine = matches!(self.live.now(f.id, &agent), Some(Control::Person { grant: g, .. }) if g == gid);
                             if let (true, Some(i)) = (mine, input_of(&v)) {
+                                // A pointer's move changes nothing a window
+                                // is told: no status after each.
+                                let quiet = matches!(i, Input::Move { .. });
                                 inputs.add(&i);
-                                s.screen.input(&at, i).await;
+                                if let Err(why) = s.screen.input(&at, i).await {
+                                    inputs.refused += 1;
+                                    let _ = send(&mut socket, json!({"type": "refused", "error": why.text()})).await;
+                                }
+                                if quiet { continue; }
                             }
                         }
                     }
