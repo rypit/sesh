@@ -57,28 +57,28 @@ pub const MINIMUM_VERSIONS: &[Minimum] = &[
     },
     Minimum {
         component: "Infisical",
-        minimum: "0.167.18",
+        minimum: "0.167.23",
         why: "is the secret store, holding every credential sesh keeps",
         image: Some(("infisical", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "Open WebUI",
-        minimum: "0.13.5",
+        minimum: "0.14.0",
         why: "is the chat people sign in to, its ways out pinned off",
         image: Some(("open-webui", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "LiteLLM",
-        minimum: "1.112.2",
+        minimum: "1.113.3",
         why: "routes every model call, holding the inference keys and limiting each key to its aliases",
         image: Some(("litellm", "")),
         read: Read::Tag,
     },
     Minimum {
         component: "ntfy",
-        minimum: "2.38.3",
+        minimum: "2.38.4",
         why: "carries approval notices to phones, each person's topic read only by them",
         image: Some(("ntfy", "")),
         read: Read::Tag,
@@ -398,10 +398,10 @@ mod tests {
 
     #[test]
     fn up_refuses_a_pin_below_its_minimum_or_with_no_version() {
-        let lowered = crate::up::COMPOSE_YAML.replace("open-webui:v0.13.5@", "open-webui:v0.9.10@");
+        let lowered = crate::up::COMPOSE_YAML.replace("open-webui:v0.14.0@", "open-webui:v0.9.10@");
         let e = require_pins(&[&lowered]).unwrap_err().to_string();
         assert!(
-            e.contains("Open WebUI v0.9.10 is below sesh's minimum 0.13.5"),
+            e.contains("Open WebUI v0.9.10 is below sesh's minimum 0.14.0"),
             "{e}"
         );
         assert!(
@@ -414,7 +414,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("ntfy v2.1.0 is below"), "{e}");
-        let floating = crate::up::COMPOSE_YAML.replace("ntfy:v2.38.3@", "ntfy:latest@");
+        let floating = crate::up::COMPOSE_YAML.replace("ntfy:v2.38.4@", "ntfy:latest@");
         let e = require_pins(&[&floating]).unwrap_err().to_string();
         assert!(e.contains("names no version"), "{e}");
         let e = require_pins(&[]).unwrap_err().to_string();
