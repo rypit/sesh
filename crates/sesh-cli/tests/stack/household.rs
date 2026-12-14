@@ -1004,9 +1004,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         ) == "0"
     };
     wait_until(60, "the schedule's approval has settled", settled);
-    let before = chat_messages(&h.sam, "sesh")
-        .map(|c| c.1.len())
-        .unwrap_or(0);
+    let before = chat_messages(&h.sam, SAM.0).map(|c| c.1.len()).unwrap_or(0);
     // The schedule's own runs that were posted: once one more is, and
     // nothing else waits, its result is the chat's newest message.
     assert!(
@@ -1027,7 +1025,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         "L-RUN-016: the run's result reaches sam's chat",
         || posted() != ran_before && settled(),
     );
-    let msgs = chat_messages(&h.sam, "sesh")
+    let msgs = chat_messages(&h.sam, SAM.0)
         .map(|c| c.1)
         .unwrap_or_default();
     assert!(
@@ -1043,7 +1041,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         cards.iter().any(|c| c.contains("/c/schedule/")),
         "L-RUN-016: the result carries the schedules card: {msgs:?}"
     );
-    let (chat, _) = chat_messages(&h.sam, "sesh").unwrap();
+    let (chat, _) = chat_messages(&h.sam, SAM.0).unwrap();
     let (st, pinned) = call(
         "GET",
         &format!("{WEBUI}/api/v1/chats/pinned"),
@@ -1055,7 +1053,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         "L-RUN-016: the chat is pinned"
     );
     assert!(
-        chat_messages(&h.ben, "sesh").is_none(),
+        chat_messages(&h.ben, SAM.0).is_none(),
         "L-RUN-016: something in ben's account"
     );
     let (st, _) = call(
@@ -1209,7 +1207,7 @@ fn an_agents_name(h: &H) {
         "L-OTH-014",
         "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
     );
-    assert_eq!(model_name(&h.ben, BEN), "sesh");
+    assert_eq!(model_name(&h.ben, BEN), BEN.0);
     s.sesh_ok(&["agent", "set", BEN, "--name", "max"]);
     h.printed(s.up(&ENV));
     let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
@@ -1222,7 +1220,7 @@ fn an_agents_name(h: &H) {
     });
     assert_eq!(
         model_name(&h.sam, SAM),
-        "sesh",
+        SAM.0,
         "L-OTH-014: sam's agent changed"
     );
 }
