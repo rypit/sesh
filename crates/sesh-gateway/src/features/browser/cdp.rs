@@ -429,7 +429,9 @@ pub struct Page {
     windows: StdMutex<HashSet<String>>,
     /// The sessions of tab targets attached to as they start: the page
     /// under each is attached to from there.
-    tabs: StdMutex<HashSet<String>>,
+    /// Each is held paused until the page under it has been taken (a
+    /// window's requests paused first), so the page can't load before.
+    tabs: StdMutex<HashMap<String, Arc<tokio::sync::Notify>>>,
     /// Where the main frame may go, and where it was stopped.
     guard: StdMutex<Guard>,
 }
@@ -636,10 +638,16 @@ impl Page {
     }
 
     fn is_tab(&self, session: &str) -> bool {
+        self.tab(session).is_some()
+    }
+
+    /// The hold on a tab attached to as it started, by its session.
+    fn tab(&self, session: &str) -> Option<Arc<tokio::sync::Notify>> {
         self.tabs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .contains(session)
+            .get(session)
+            .cloned()
     }
 
     /// Takes a window's target to be closed, once: whether it was new.
@@ -706,10 +714,14 @@ impl Page {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .remove(s);
-                    self.tabs
+                    let tab = self
+                        .tabs
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .remove(s);
+                    if let Some(n) = tab {
+                        n.notify_one();
+                    }
                 }
                 return true;
             }
@@ -722,7 +734,10 @@ impl Page {
         // A session someone asked for (the page's own, a read's), which
         // the browser tells its own session of too, is theirs: only one
         // the browser attached as the target started is the gateway's.
-        if !under_page && ev.params["waitingForDebugger"] != json!(true) {
+        // A page under a tab is told as not waiting, though its tab, which
+        // the gateway holds, is: it is the gateway's all the same.
+        let tab = ev.session.as_deref().and_then(|s| self.tab(s));
+        if !under_page && tab.is_none() && ev.params["waitingForDebugger"] != json!(true) {
             return true;
         }
         let kind = info["type"].as_str().unwrap_or("");
@@ -752,23 +767,30 @@ impl Page {
         if kind == "tab" {
             // A tab starts: the page under it is attached to as it starts
             // (a window's is closed), then the tab goes on.
+            let ready = Arc::new(tokio::sync::Notify::new());
             self.tabs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .insert(session.clone());
+                .insert(session.clone(), ready.clone());
             tokio::spawn(async move {
                 let _ = p
                     .call_on(&session, "Target.setAutoAttach", auto_attach())
                     .await;
+                // The tab goes on once the page under it is taken, or
+                // after a while if Chrome tells of none.
+                let _ = tokio::time::timeout(WINDOW_WAIT, ready.notified()).await;
                 let _ = p
                     .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
                     .await;
             });
         } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
             if self.take_window(&id) {
-                tokio::spawn(async move { p.on_window(session, id, ours).await });
+                tokio::spawn(async move { p.on_window(session, id, ours, tab).await });
             } else {
                 let_go(session);
+                if let Some(n) = tab {
+                    n.notify_one();
+                }
             }
         } else if under_page
             || matches!(
@@ -787,6 +809,9 @@ impl Page {
             };
             if again {
                 let_go(session);
+                if let Some(n) = tab {
+                    n.notify_one();
+                }
                 return true;
             }
             tokio::spawn(async move {
@@ -797,10 +822,16 @@ impl Page {
                 let _ = p
                     .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
                     .await;
+                if let Some(n) = tab {
+                    n.notify_one();
+                }
             });
         } else {
             // The page itself, a read's page, anything else: it runs, and
             // is left to whoever drives it.
+            if let Some(n) = tab {
+                n.notify_one();
+            }
             tokio::spawn(async move {
                 let _ = p
                     .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
@@ -1036,12 +1067,22 @@ impl Page {
     /// and the live view shows (ADR 0050 d3). Its address is opened in
     /// the one page if the page may go there, and is otherwise kept as
     /// stopped. A window of a read's page (`ours` false) goes nowhere.
-    async fn on_window(self: Arc<Self>, session: String, id: String, ours: bool) {
+    async fn on_window(
+        self: Arc<Self>,
+        session: String,
+        id: String,
+        ours: bool,
+        tab: Option<Arc<tokio::sync::Notify>>,
+    ) {
         let mut events = self.cdp.subscribe();
         let _ = self.call_on(&session, "Fetch.enable", documents()).await;
         let _ = self
             .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
             .await;
+        // Its requests are paused: the tab it is under may go on.
+        if let Some(n) = tab {
+            n.notify_one();
+        }
         let first = tokio::time::timeout(WINDOW_WAIT, async {
             loop {
                 match events.recv().await {

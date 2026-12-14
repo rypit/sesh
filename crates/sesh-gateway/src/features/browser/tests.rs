@@ -449,16 +449,16 @@ pub(crate) mod fake {
                             "request": {"url": to, "method": method}}})
                 };
                 match session.as_str() {
-                    "s-tab2"
-                        if s.calls
-                            .contains(&("s-tab2".into(), "Target.setAutoAttach".into())) =>
-                    {
-                        events.push(json!({"method": "Target.attachedToTarget", "sessionId": "s-tab2",
-                            "params": {"sessionId": "s-pop2", "waitingForDebugger": true, "targetInfo":
-                            {"type": "page", "targetId": "pop2", "openerId": "t1", "browserContextId": "c1",
-                                "url": ""}}}));
+                    // The tab goes on, and the window's page under it
+                    // with it: its first document is held only if the
+                    // page's own requests were paused first.
+                    "s-tab2" if s.calls.contains(&("s-pop2".into(), "Fetch.enable".into())) => {
+                        let e = paused_doc(&mut s, "s-pop2", "pop2", window_url("pop2"));
+                        let req = e["params"]["requestId"].as_str().unwrap_or("").to_string();
+                        s.window_docs.insert("pop2".into(), req);
+                        events.push(e);
                     }
-                    "s-pop1" | "s-pop2" | "s-pop3" => {
+                    "s-pop1" | "s-pop3" => {
                         let id = session.trim_start_matches("s-").to_string();
                         let e = paused_doc(&mut s, &session, &id, window_url(&id));
                         let req = e["params"]["requestId"].as_str().unwrap_or("").to_string();
@@ -474,6 +474,18 @@ pub(crate) mod fake {
                     }
                     _ => {}
                 }
+                json!({})
+            }
+            // As Chrome does, the page under a tab is told as the tab's
+            // auto-attach is set, and not as waiting: the tab itself is
+            // what waits.
+            "Target.setAutoAttach" if session == "s-tab2" => {
+                events.push(
+                    json!({"method": "Target.attachedToTarget", "sessionId": "s-tab2",
+                    "params": {"sessionId": "s-pop2", "waitingForDebugger": false, "targetInfo":
+                    {"type": "page", "targetId": "pop2", "openerId": "t1", "browserContextId": "c1",
+                        "url": ""}}}),
+                );
                 json!({})
             }
             "Target.getTargetInfo" => {
