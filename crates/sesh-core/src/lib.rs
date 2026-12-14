@@ -818,7 +818,17 @@ mod tests {
         assert_eq!(s.audit.operator_topic, OPERATOR_TOPIC);
         assert!(s.validate().is_ok());
         assert!(toml::from_str::<GatewaySettings>("deadline_secs = 30").is_ok());
+        // specs/072 FR-006: the home's own addresses, none by default.
+        assert!(s.own_addresses.is_empty());
+        let own: GatewaySettings =
+            toml::from_str(r#"own_addresses = ["192.0.3.7", "2001:db8::7"]"#).unwrap();
+        assert_eq!(own.own_addresses.len(), 2);
+        assert!(toml::from_str::<GatewaySettings>(r#"own_addresses = ["home"]"#).is_err());
         for bad in [
+            GatewaySettings {
+                own_addresses: vec!["192.0.3.7".parse().unwrap(); OWN_ADDRESSES_MAX + 1],
+                ..GatewaySettings::default()
+            },
             GatewaySettings {
                 audit: AuditSettings {
                     retention_days: 29,
@@ -936,7 +946,16 @@ pub struct GatewaySettings {
     /// Limits on an agent's display name and persona (specs/024).
     #[serde(default)]
     pub identity: IdentitySettings,
+    /// The home's own addresses on the internet (its router's WAN
+    /// address), which the gateway refuses wherever it refuses the home
+    /// network, so a page can't reach the router's outside face
+    /// (specs/072 FR-006). Unset, only private addresses are refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_addresses: Vec<std::net::IpAddr>,
 }
+
+/// The most addresses `[gateway] own_addresses` may name.
+pub const OWN_ADDRESSES_MAX: usize = 16;
 
 /// Background runs and posting their results (specs/022, specs/037
 /// contract §6). A schedule's own limits are the schedule feature's
@@ -1322,6 +1341,7 @@ impl Default for GatewaySettings {
             schedules: ScheduleSettings::default(),
             time_zone: None,
             identity: IdentitySettings::default(),
+            own_addresses: vec![],
         }
     }
 }
@@ -1374,6 +1394,9 @@ impl GatewaySettings {
         }
         if !(1..=10_000).contains(&self.login_failures_per_minute) {
             bail!("gateway.login_failures_per_minute must be 1-10000");
+        }
+        if self.own_addresses.len() > OWN_ADDRESSES_MAX {
+            bail!("gateway.own_addresses may name at most {OWN_ADDRESSES_MAX} addresses");
         }
         let a = &self.audit;
         if a.retention_days < AuditSettings::MIN_RETENTION_DAYS {

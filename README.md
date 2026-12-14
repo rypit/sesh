@@ -194,6 +194,11 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   [deploy/searxng/engines.txt](deploy/searxng/engines.txt), and `sesh up`
   refuses any other. An engine SearXNG ships off is turned on when you
   name it.
+- **Your router's public address:** agents' browsers can't reach the
+  home network, but a router may answer on its public (WAN) address
+  too. List that address in `sesh.toml` and the gateway refuses it as
+  well: `[gateway]` `own_addresses = ["203.0.113.7"]`. A browser opens
+  only ports 80 and 443.
 
 ### Google
 

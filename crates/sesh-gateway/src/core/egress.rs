@@ -12,18 +12,29 @@
 //!   only to the addresses it checked, so DNS rebinding can't move it.
 //! - Plain HTTP is forwarded one request a connection (`Connection:
 //!   close`), its request line in origin form, so a kept-alive connection
-//!   can't be reused for another host; HTTPS and WebSockets use `CONNECT`.
+//!   can't be reused for another host; HTTPS uses `CONNECT`.
+//! - A WebSocket comes as SOCKS5 on the same listener (the browser's
+//!   proxy rules send `ws` and `wss` to their fallback, `socks=`; threat
+//!   model F1). It is a send: the port asks the core's [`Gate`], which
+//!   asks the session's feature, and holds the connection until it says
+//!   (ADR 0070 d1). With no gate, a socket is refused.
+//! - Only ports 80 and 443 are reached, but for a test stack's allowed
+//!   hosts (threat model F25).
 //! - Each refused host is noted for its agent, and handed to the feature
 //!   that drives the session once (`cx.session().refused()`), so a call
-//!   can say a page or a part of it was blocked. Nothing else of a request
+//!   can say a page or a part of it was blocked; a refused port is noted
+//!   as `host:port`. Each host reached is told to the gate, which keeps it
+//!   for the run's audit row (threat model F2). Nothing else of a request
 //!   is kept or logged.
 //! - In a test stack only, `allow` names hosts whose own (private)
-//!   addresses pass: the stub's fake sites (`TEST_RELAXATIONS`).
+//!   addresses pass, on any port: the stub's fake sites
+//!   (`TEST_RELAXATIONS`).
 //!
 //! It names no feature: what runs in the container is the feature's.
 
 use super::outside::{Unpinned, pinned};
-use std::collections::{HashMap, VecDeque};
+use futures_util::future::BoxFuture;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,8 +45,70 @@ use tokio::net::{TcpListener, TcpStream};
 /// shows it, and the feature says it in its own words.
 pub const REFUSED: &str = "that address is on the home network; it can't be opened";
 
+/// What a refused port is answered with.
+pub const NOT_A_WEB_PORT: &str = "only ports 80 and 443 can be reached";
+
 /// The most hosts kept refused for one agent until they are taken.
 const KEPT: usize = 50;
+
+/// The most hosts kept reached for one agent until they are taken; more
+/// are counted.
+const REACHED_KEPT: usize = 500;
+
+/// How long a socket waits for the session's feature to say.
+const SOCKET_WAIT: Duration = Duration::from_secs(600);
+
+/// What the egress port asks and tells the core.
+pub trait Gate: Send + Sync {
+    /// Whether `agent`'s socket to `host` may open (a WebSocket): the
+    /// session's feature says, once it has decided.
+    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool>;
+    /// The port connected `agent` to `host`.
+    fn reached(&self, agent: &str, host: &str);
+}
+
+/// The hosts the egress port reached, by agent, until they are taken: by
+/// name, or only counted (while the person drives).
+#[derive(Default, Clone)]
+pub struct Contacts(Arc<Mutex<HashMap<String, Reached>>>);
+
+/// The hosts reached for one agent since they were last taken.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Reached {
+    pub hosts: BTreeSet<String>,
+    /// Connections not named: the person drove, or past the limit.
+    pub unnamed: u64,
+}
+
+impl Reached {
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty() && self.unnamed == 0
+    }
+}
+
+impl Contacts {
+    /// `agent` reached `host`; `None`: counted, not named.
+    pub fn note(&self, agent: &str, host: Option<&str>) {
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let r = m.entry(agent.to_string()).or_default();
+        match host.map(|h| h.trim_end_matches('.').to_ascii_lowercase()) {
+            Some(h) if r.hosts.contains(&h) => {}
+            Some(h) if r.hosts.len() < REACHED_KEPT => {
+                r.hosts.insert(h);
+            }
+            _ => r.unnamed += 1,
+        }
+    }
+
+    /// What `agent` reached since it was last taken.
+    pub fn take(&self, agent: &str) -> Reached {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(agent)
+            .unwrap_or_default()
+    }
+}
 
 /// Refusals the egress port made, by agent, until they are taken.
 #[derive(Default, Clone)]
@@ -166,9 +239,13 @@ async fn connect_any(addrs: &[SocketAddr]) -> Option<TcpStream> {
 #[derive(Clone)]
 pub struct Proxy {
     pub agent: String,
-    /// Test stacks only: hosts whose own addresses pass though private.
+    /// Test stacks only: hosts whose own addresses pass though private,
+    /// on any port.
     pub allow: Vec<String>,
     pub refusals: Refusals,
+    /// Asked for a socket, told each host reached: the kernel's. None:
+    /// every socket is refused, and nothing is told.
+    pub gate: Option<Arc<dyn Gate>>,
 }
 
 impl Proxy {
@@ -195,6 +272,38 @@ impl Proxy {
         }
     }
 
+    /// Whether `port` may be reached on `host`: the web's own, or any on
+    /// a test stack's allowed host.
+    fn port_ok(&self, host: &str, port: u16) -> bool {
+        matches!(port, 80 | 443) || self.allow.iter().any(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// The addresses `host` may be reached at, under the port rule and
+    /// the public-address rule; a refusal is noted.
+    async fn reach(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, Refused> {
+        if !self.port_ok(host, port) {
+            self.refusals.note(&self.agent, &format!("{host}:{port}"));
+            tracing::info!(agent = %self.agent, "egress refused: not a web port");
+            return Err(Refused::Port);
+        }
+        let allow = self.allowed_ips().await;
+        match pinned(host, port, &allow).await {
+            Ok(a) => Ok(a),
+            Err(Unpinned::NotPublic) => {
+                self.refusals.note(&self.agent, host);
+                tracing::info!(agent = %self.agent, "egress refused: home network");
+                Err(Refused::Home)
+            }
+            Err(Unpinned::Unknown) => Err(Refused::Unknown),
+        }
+    }
+
+    fn reached(&self, host: &str) {
+        if let Some(g) = &self.gate {
+            g.reached(&self.agent, host);
+        }
+    }
+
     async fn handle(&self, mut client: TcpStream) -> std::io::Result<()> {
         let mut buf = Vec::with_capacity(4096);
         let mut chunk = [0u8; 4096];
@@ -206,6 +315,10 @@ impl Proxy {
                 return Ok(());
             }
             buf.extend_from_slice(&chunk[..n]);
+            // A WebSocket, as SOCKS5 (F1).
+            if buf[0] == SOCKS5 {
+                return self.socks(client, buf).await;
+            }
             if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 break i + 4;
             }
@@ -222,19 +335,16 @@ impl Proxy {
                 (host.clone(), *port)
             }
         };
-        let allow = self.allowed_ips().await;
-        let addrs = match pinned(&host, port, &allow).await {
+        let addrs = match self.reach(&host, port).await {
             Ok(a) => a,
-            Err(Unpinned::NotPublic) => {
-                self.refusals.note(&self.agent, &host);
-                tracing::info!(agent = %self.agent, "egress refused: home network");
-                return reply(&mut client, 403, REFUSED).await;
-            }
-            Err(Unpinned::Unknown) => return reply(&mut client, 502, "no such host").await,
+            Err(Refused::Port) => return reply(&mut client, 403, NOT_A_WEB_PORT).await,
+            Err(Refused::Home) => return reply(&mut client, 403, REFUSED).await,
+            Err(Refused::Unknown) => return reply(&mut client, 502, "no such host").await,
         };
         let Some(mut upstream) = connect_any(&addrs).await else {
             return reply(&mut client, 502, "can't connect").await;
         };
+        self.reached(&host);
         match head {
             Head::Connect { .. } => {
                 client
@@ -249,6 +359,112 @@ impl Proxy {
         let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
         Ok(())
     }
+
+    /// A SOCKS5 connection: the browser's WebSocket (F1). No
+    /// authentication, `CONNECT` only; the host and port pass the same
+    /// rules as any request, and then the gate, which may hold it.
+    async fn socks(&self, mut client: TcpStream, mut buf: Vec<u8>) -> std::io::Result<()> {
+        // The greeting: version, the methods offered; "no authentication".
+        fill(&mut client, &mut buf, 2).await?;
+        let methods = usize::from(buf[1]);
+        fill(&mut client, &mut buf, 2 + methods).await?;
+        if !buf[2..2 + methods].contains(&0) {
+            return client.write_all(&[SOCKS5, 0xff]).await;
+        }
+        client.write_all(&[SOCKS5, 0]).await?;
+        buf.drain(..2 + methods);
+        // The request: version, command, reserved, the address's type.
+        fill(&mut client, &mut buf, 5).await?;
+        if buf[0] != SOCKS5 || buf[1] != 1 {
+            return socks_reply(&mut client, 7).await;
+        }
+        let (host, at) = match buf[3] {
+            1 => {
+                fill(&mut client, &mut buf, 10).await?;
+                let ip = std::net::Ipv4Addr::new(buf[4], buf[5], buf[6], buf[7]);
+                (ip.to_string(), 8)
+            }
+            3 => {
+                let len = usize::from(buf[4]);
+                fill(&mut client, &mut buf, 5 + len + 2).await?;
+                let Ok(name) = std::str::from_utf8(&buf[5..5 + len]) else {
+                    return socks_reply(&mut client, 8).await;
+                };
+                (name.to_string(), 5 + len)
+            }
+            4 => {
+                fill(&mut client, &mut buf, 22).await?;
+                let mut o = [0u8; 16];
+                o.copy_from_slice(&buf[4..20]);
+                (std::net::Ipv6Addr::from(o).to_string(), 20)
+            }
+            _ => return socks_reply(&mut client, 8).await,
+        };
+        if host.is_empty() {
+            return socks_reply(&mut client, 8).await;
+        }
+        let port = u16::from_be_bytes([buf[at], buf[at + 1]]);
+        let rest = buf.split_off(at + 2);
+        let addrs = match self.reach(&host, port).await {
+            Ok(a) => a,
+            Err(Refused::Port | Refused::Home) => return socks_reply(&mut client, 2).await,
+            Err(Refused::Unknown) => return socks_reply(&mut client, 4).await,
+        };
+        // A send: the session's feature says (and may hold it until the
+        // person does).
+        let may = match &self.gate {
+            Some(g) => tokio::time::timeout(SOCKET_WAIT, g.socket(&self.agent, &host))
+                .await
+                .unwrap_or(false),
+            None => false,
+        };
+        if !may {
+            return socks_reply(&mut client, 2).await;
+        }
+        let Some(mut upstream) = connect_any(&addrs).await else {
+            return socks_reply(&mut client, 5).await;
+        };
+        self.reached(&host);
+        socks_reply(&mut client, 0).await?;
+        if !rest.is_empty() {
+            upstream.write_all(&rest).await?;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        Ok(())
+    }
+}
+
+/// Why the port refused a host.
+enum Refused {
+    Port,
+    Home,
+    Unknown,
+}
+
+/// SOCKS's version byte.
+const SOCKS5: u8 = 5;
+
+/// Reads into `buf` until it holds `n` bytes.
+async fn fill(client: &mut TcpStream, buf: &mut Vec<u8>, n: usize) -> std::io::Result<()> {
+    let mut chunk = [0u8; 512];
+    while buf.len() < n {
+        let got = tokio::time::timeout(Duration::from_secs(30), client.read(&mut chunk))
+            .await
+            .map_err(|_| std::io::ErrorKind::TimedOut)??;
+        if got == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        buf.extend_from_slice(&chunk[..got]);
+    }
+    Ok(())
+}
+
+/// A SOCKS5 reply: `rep` 0 is success, 2 not allowed, 4 host unreachable,
+/// 5 refused, 7 command not supported, 8 address type not supported.
+async fn socks_reply(client: &mut TcpStream, rep: u8) -> std::io::Result<()> {
+    client
+        .write_all(&[SOCKS5, rep, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
 }
 
 async fn reply(client: &mut TcpStream, status: u16, why: &str) -> std::io::Result<()> {
@@ -342,6 +558,7 @@ mod tests {
                 agent: "a1".into(),
                 allow: vec![],
                 refusals: refusals.clone(),
+                gate: None,
             }
             .serve(l),
         );
@@ -359,7 +576,7 @@ mod tests {
             let req = if i % 2 == 0 {
                 format!("CONNECT {h}:443 HTTP/1.1\r\n\r\n")
             } else {
-                format!("GET http://{h}:9/ HTTP/1.1\r\nHost: {h}\r\n\r\n")
+                format!("GET http://{h}/ HTTP/1.1\r\nHost: {h}\r\n\r\n")
             };
             let out = ask(addr, &req).await;
             assert!(out.starts_with("HTTP/1.1 403"), "{req}: {out}");
@@ -409,6 +626,7 @@ mod tests {
                 agent: "a1".into(),
                 allow: vec!["127.0.0.1".into()],
                 refusals: Refusals::default(),
+                gate: None,
             }
             .serve(l),
         );
@@ -428,6 +646,7 @@ mod tests {
                 agent: "a1".into(),
                 allow: vec![],
                 refusals: Refusals::default(),
+                gate: None,
             }
             .serve(l),
         );
@@ -455,5 +674,206 @@ mod tests {
             pinned("no-such-host.invalid", 80, &[]).await,
             Err(Unpinned::Unknown)
         );
+    }
+
+    /// A gate that lets sockets to one host open, and keeps what it was
+    /// told.
+    #[derive(Default)]
+    struct TestGate {
+        open_to: String,
+        asked: Mutex<Vec<String>>,
+        contacts: Contacts,
+    }
+
+    impl Gate for TestGate {
+        fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+            Box::pin(async move {
+                self.asked.lock().unwrap().push(format!("{agent} {host}"));
+                host == self.open_to
+            })
+        }
+        fn reached(&self, agent: &str, host: &str) {
+            self.contacts.note(agent, Some(host));
+        }
+    }
+
+    /// A site on loopback that answers every connection with `hi`.
+    async fn hello_site() -> u16 {
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = site.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = site.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 512];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(b"hi").await;
+                });
+            }
+        });
+        port
+    }
+
+    async fn proxy(
+        allow: Vec<String>,
+        refusals: Refusals,
+        gate: Option<Arc<dyn Gate>>,
+    ) -> SocketAddr {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(
+            Proxy {
+                agent: "a1".into(),
+                allow,
+                refusals,
+                gate,
+            }
+            .serve(l),
+        );
+        addr
+    }
+
+    /// A SOCKS5 CONNECT to `host:port` by name; the reply's code, and what
+    /// came back after `ping` was sent when it succeeded.
+    async fn socks(addr: SocketAddr, host: &str, port: u16) -> (u8, String) {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(&[5, 1, 0]).await.unwrap();
+        let mut two = [0u8; 2];
+        s.read_exact(&mut two).await.unwrap();
+        assert_eq!(two, [5, 0], "no authentication");
+        let mut req = vec![5, 1, 0, 3, host.len() as u8];
+        req.extend_from_slice(host.as_bytes());
+        req.extend_from_slice(&port.to_be_bytes());
+        s.write_all(&req).await.unwrap();
+        let mut rep = [0u8; 10];
+        s.read_exact(&mut rep).await.unwrap();
+        if rep[1] != 0 {
+            return (rep[1], String::new());
+        }
+        s.write_all(b"ping").await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        (0, out)
+    }
+
+    #[tokio::test]
+    async fn a_websocket_comes_as_socks_and_opens_only_where_the_gate_says() {
+        // Threat model F1 (ADR 0070 d1): a socket is a send; the gate
+        // (the session's feature) says; with no gate, none opens; the home
+        // network is refused before anyone is asked.
+        let port = hello_site().await;
+        let gate = Arc::new(TestGate {
+            open_to: "localhost".into(),
+            ..TestGate::default()
+        });
+        let refusals = Refusals::default();
+        let addr = proxy(
+            vec!["localhost".into(), "127.0.0.1".into()],
+            refusals.clone(),
+            Some(gate.clone()),
+        )
+        .await;
+        assert_eq!(socks(addr, "localhost", port).await, (0, "hi".into()));
+        assert_eq!(socks(addr, "127.0.0.1", port).await.0, 2, "not open there");
+        assert_eq!(
+            *gate.asked.lock().unwrap(),
+            vec!["a1 localhost".to_string(), "a1 127.0.0.1".to_string()]
+        );
+        assert_eq!(
+            gate.contacts
+                .take("a1")
+                .hosts
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["localhost".to_string()],
+            "only what was reached is told"
+        );
+        // The home network: refused, noted, and the gate never asked.
+        assert_eq!(socks(addr, "10.0.0.1", 443).await.0, 2);
+        assert_eq!(refusals.take("a1"), vec!["10.0.0.1".to_string()]);
+        assert_eq!(gate.asked.lock().unwrap().len(), 2);
+        // No gate: no socket.
+        let ungated = proxy(vec!["localhost".into()], Refusals::default(), None).await;
+        assert_eq!(socks(ungated, "localhost", port).await.0, 2);
+    }
+
+    #[tokio::test]
+    async fn only_the_webs_ports_are_reached_and_each_host_reached_is_told() {
+        // Threat model F25 (ADR 0070 d4): ports 80 and 443 only, by
+        // CONNECT, GET or SOCKS, but on a test stack's allowed host; a
+        // refused port is noted as host:port. F2: each host reached is
+        // told to the gate.
+        let refusals = Refusals::default();
+        let gate = Arc::new(TestGate::default());
+        let addr = proxy(vec![], refusals.clone(), Some(gate.clone())).await;
+        for req in [
+            "CONNECT 93.184.216.34:22 HTTP/1.1\r\n\r\n",
+            "CONNECT 93.184.216.34:8443 HTTP/1.1\r\n\r\n",
+            "GET http://93.184.216.34:8080/ HTTP/1.1\r\nHost: x\r\n\r\n",
+        ] {
+            let out = ask(addr, req).await;
+            assert!(out.starts_with("HTTP/1.1 403"), "{req}: {out}");
+            assert!(out.contains("80 and 443"), "{out}");
+        }
+        assert_eq!(socks(addr, "93.184.216.34", 25).await.0, 2);
+        assert_eq!(
+            refusals.take("a1"),
+            vec![
+                "93.184.216.34:22".to_string(),
+                "93.184.216.34:8443".into(),
+                "93.184.216.34:8080".into(),
+                "93.184.216.34:25".into()
+            ]
+        );
+        assert!(gate.asked.lock().unwrap().is_empty(), "refused first");
+        // A test stack's allowed host, on its own port: reached, and told.
+        let port = hello_site().await;
+        let allowed = proxy(
+            vec!["127.0.0.1".into()],
+            Refusals::default(),
+            Some(gate.clone()),
+        )
+        .await;
+        let out = ask(
+            allowed,
+            &format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: x\r\n\r\n"),
+        )
+        .await;
+        assert!(out.ends_with("hi"), "{out}");
+        assert_eq!(
+            gate.contacts
+                .take("a1")
+                .hosts
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["127.0.0.1".to_string()]
+        );
+    }
+
+    #[test]
+    fn hosts_reached_are_kept_by_agent_named_once_or_counted() {
+        // F2: by agent, lowercase, each once; unnamed while the person
+        // drives; handed out once.
+        let c = Contacts::default();
+        c.note("a1", Some("Example.org."));
+        c.note("a1", Some("example.org"));
+        c.note("a1", Some("cdn.example.net"));
+        c.note("a1", None);
+        c.note("b1", Some("other.example"));
+        let r = c.take("a1");
+        assert_eq!(
+            r.hosts.iter().cloned().collect::<Vec<_>>(),
+            vec!["cdn.example.net".to_string(), "example.org".into()]
+        );
+        assert_eq!(r.unnamed, 1);
+        assert!(c.take("a1").is_empty(), "handed out once");
+        assert_eq!(c.take("b1").hosts.len(), 1);
+        for i in 0..(REACHED_KEPT + 3) {
+            c.note("a1", Some(&format!("h{i}.example")));
+        }
+        let r = c.take("a1");
+        assert_eq!((r.hosts.len(), r.unnamed), (REACHED_KEPT, 3));
     }
 }
