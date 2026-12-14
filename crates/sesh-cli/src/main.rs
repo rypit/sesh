@@ -310,9 +310,9 @@ enum AgentCommand {
         /// Also run an agent runtime for it (agents-sdk), chatting in Open WebUI.
         #[arg(long)]
         runtime: Option<String>,
-        /// What its owner calls it, any text on one line (default: sesh); one of their agents only.
-        #[arg(long)]
-        name: Option<String>,
+        /// What its owner calls it, any text on one line; one of their agents only.
+        #[arg(long, default_value = sesh_core::DEFAULT_AGENT_NAME)]
+        name: String,
         /// A line or two on its role and manner.
         #[arg(long)]
         persona: Option<String>,
@@ -653,7 +653,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 "{}",
                 agent::add_with(
                     &dir,
-                    name.as_deref().unwrap_or(sesh_core::DEFAULT_AGENT_NAME),
+                    &name,
                     &features,
                     &gateway_image::features(&compose_for(&dir)?)?,
                     owner.as_deref().unwrap_or(""),
@@ -887,5 +887,31 @@ mod tests {
         assert_eq!(words, ["notes", "add", "ana", "--text", "x y", "--pinned"]);
         let c = Cli::try_parse_from(["sesh", "doctor", "--json"]).unwrap();
         assert!(matches!(c.command, Command::Doctor { json: true }));
+    }
+
+    #[test]
+    fn a_new_agent_is_called_sesh_unless_named() {
+        // ADR 0072: what an agent is called when its owner gives no name.
+        let name = |args: &[&str]| {
+            let c = Cli::try_parse_from(args).unwrap();
+            let Command::Agent {
+                command: AgentCommand::Add { name, .. },
+            } = c.command
+            else {
+                panic!("not `sesh agent add`");
+            };
+            name
+        };
+        let base = [
+            "sesh",
+            "agent",
+            "add",
+            "--owner",
+            "ana",
+            "--features",
+            "web",
+        ];
+        assert_eq!(name(&base), "sesh");
+        assert_eq!(name(&[&base[..], &["--name", "Max"]].concat()), "Max");
     }
 }
