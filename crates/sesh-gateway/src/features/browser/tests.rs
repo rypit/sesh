@@ -668,6 +668,14 @@ pub(crate) mod fake {
                                     {"type": "service_worker", "targetId": "sw1", "browserContextId": "c1",
                                         "url": "https://shop.example/sw.js"}}}),
                             );
+                            // Chrome attaches the page's service worker
+                            // under the page too: the same target, again.
+                            events.push(
+                                json!({"method": "Target.attachedToTarget", "sessionId": session,
+                                    "params": {"sessionId": "s-sw1b", "waitingForDebugger": true, "targetInfo":
+                                    {"type": "service_worker", "targetId": "sw1", "browserContextId": "c1",
+                                        "url": "https://shop.example/sw.js"}}}),
+                            );
                             events.push(
                                 json!({"method": "Target.attachedToTarget", "sessionId": session,
                                     "params": {"sessionId": "s-if1", "waitingForDebugger": true, "targetInfo":
@@ -2996,6 +3004,13 @@ async fn a_frames_and_a_workers_sends_wait_as_the_pages_do() {
     approve(&w).await;
     // Let go on the session each was paused on.
     let calls = chrome.st().calls.clone();
+    // The worker attached twice is paused once: a second pause would hold
+    // what was let go (specs/074 FR-007).
+    assert!(
+        !calls.contains(&("s-sw1b".into(), "Fetch.enable".into())),
+        "{calls:?}"
+    );
+    assert!(chrome.st().detached.contains(&"s-sw1b".to_string()));
     for on in ["s-sw1", "s-if1"] {
         assert!(
             calls.contains(&(on.to_string(), "Fetch.continueRequest".into())),

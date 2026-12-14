@@ -41,7 +41,7 @@
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -406,8 +406,9 @@ pub struct Page {
     /// The page's browser context: a window opened in it is the page's.
     context: String,
     /// The sessions of the frames and workers attached to, whose requests
-    /// are paused as the page's are (specs/074 FR-007).
-    children: StdMutex<HashSet<String>>,
+    /// are paused as the page's are (specs/074 FR-007), with each one's
+    /// target: a target is paused on one session only.
+    children: StdMutex<HashMap<String, String>>,
     /// Where the main frame may go, and where it was stopped.
     guard: StdMutex<Guard>,
 }
@@ -599,7 +600,7 @@ impl Page {
         self.children
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .contains(session)
+            .contains_key(session)
     }
 
     /// A target attached to, or one gone; `under_page`: told on the
@@ -639,11 +640,33 @@ impl Page {
                 "iframe" | "worker" | "service_worker" | "shared_worker"
             )
         {
-            // Its requests are paused as the page's are, then it runs.
-            self.children
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(session.clone());
+            // Its requests are paused as the page's are, then it runs. A
+            // target attached again (Chrome tells a page's service worker
+            // to the browser and to the page) is let go on the second
+            // session: paused twice, a send let go would be held again.
+            let again = {
+                let mut c = self.children.lock().unwrap_or_else(|p| p.into_inner());
+                let again = !id.is_empty() && c.values().any(|t| *t == id);
+                if !again {
+                    c.insert(session.clone(), id.clone());
+                }
+                again
+            };
+            let on = ev.session.clone();
+            if again {
+                tokio::spawn(async move {
+                    let _ = p
+                        .cdp
+                        .call_in(
+                            on.as_deref(),
+                            "Target.detachFromTarget",
+                            json!({"sessionId": session}),
+                            Duration::from_secs(30),
+                        )
+                        .await;
+                });
+                return true;
+            }
             tokio::spawn(async move {
                 let _ = p.call_on(&session, "Fetch.enable", every_request()).await;
                 let _ = p
