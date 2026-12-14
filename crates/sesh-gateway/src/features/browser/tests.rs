@@ -644,7 +644,16 @@ pub(crate) mod fake {
                     match e.label {
                         "New window" => events.push(window("pop1")),
                         "Home window" => events.push(window("pop2")),
-                        "Away window" => events.push(window("pop3")),
+                        // Told under the page first, then to the browser
+                        // again on a second session: closed once.
+                        "Away window" => {
+                            let mut e = window("pop3");
+                            e["sessionId"] = json!(session);
+                            events.push(e);
+                            let mut again = window("pop3");
+                            again["params"]["sessionId"] = json!("s-pop3b");
+                            events.push(again);
+                        }
                         // A script moves the page: to a new site, and on
                         // its own.
                         "Go on" => events.push(paused_doc(
@@ -2637,6 +2646,27 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
                 st.fetch
             );
         }
+    }
+    // A window told twice is waited on once; its second session is let go.
+    {
+        let st = chrome.st();
+        assert!(
+            st.detached.contains(&"s-pop3b".to_string()),
+            "{:?}",
+            st.detached
+        );
+        assert!(
+            !st.calls
+                .contains(&("s-pop3b".into(), "Fetch.enable".into())),
+            "{:?}",
+            st.calls
+        );
+        assert!(
+            !st.calls
+                .contains(&("s-pop3".into(), "Target.setAutoAttach".into())),
+            "a window is no frame of the page's: {:?}",
+            st.calls
+        );
     }
     // A read's fresh page is no window of the page's: let go, and left
     // alone.

@@ -41,7 +41,7 @@
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -409,6 +409,8 @@ pub struct Page {
     /// are paused as the page's are (specs/074 FR-007), with each one's
     /// target: a target is paused on one session only.
     children: StdMutex<HashMap<String, String>>,
+    /// The windows the page opened that are being closed, by target.
+    windows: StdMutex<HashSet<String>>,
     /// Where the main frame may go, and where it was stopped.
     guard: StdMutex<Guard>,
 }
@@ -530,6 +532,7 @@ impl Page {
             forms: StdMutex::default(),
             context,
             children: StdMutex::default(),
+            windows: StdMutex::default(),
             guard: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
@@ -634,16 +637,43 @@ impl Page {
         let id = info["targetId"].as_str().unwrap_or("").to_string();
         let ours = info["browserContextId"].as_str() == Some(self.context.as_str());
         let p = self.clone();
-        if under_page
+        let on = ev.session.clone();
+        // A target told twice (Chrome tells a page's service worker, or a
+        // window it opens, to the browser and to the page) is taken once:
+        // the second session is let go. Paused twice, a send let go on one
+        // would be held again on the other.
+        let let_go = |session: String| {
+            let p = self.clone();
+            tokio::spawn(async move {
+                let _ = p
+                    .cdp
+                    .call_in(
+                        on.as_deref(),
+                        "Target.detachFromTarget",
+                        json!({"sessionId": session}),
+                        Duration::from_secs(30),
+                    )
+                    .await;
+            });
+        };
+        if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
+            let first = self
+                .windows
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id.clone());
+            if first {
+                tokio::spawn(async move { p.on_window(session, id, ours).await });
+            } else {
+                let_go(session);
+            }
+        } else if under_page
             || matches!(
                 kind,
                 "iframe" | "worker" | "service_worker" | "shared_worker"
             )
         {
-            // Its requests are paused as the page's are, then it runs. A
-            // target attached again (Chrome tells a page's service worker
-            // to the browser and to the page) is let go on the second
-            // session: paused twice, a send let go would be held again.
+            // Its requests are paused as the page's are, then it runs.
             let again = {
                 let mut c = self.children.lock().unwrap_or_else(|p| p.into_inner());
                 let again = !id.is_empty() && c.values().any(|t| *t == id);
@@ -652,19 +682,8 @@ impl Page {
                 }
                 again
             };
-            let on = ev.session.clone();
             if again {
-                tokio::spawn(async move {
-                    let _ = p
-                        .cdp
-                        .call_in(
-                            on.as_deref(),
-                            "Target.detachFromTarget",
-                            json!({"sessionId": session}),
-                            Duration::from_secs(30),
-                        )
-                        .await;
-                });
+                let_go(session);
                 return true;
             }
             tokio::spawn(async move {
@@ -676,8 +695,6 @@ impl Page {
                     .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
                     .await;
             });
-        } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
-            tokio::spawn(async move { p.on_window(session, id, ours).await });
         } else {
             // The page itself, a read's page, anything else: it runs, and
             // is left to whoever drives it.
@@ -948,6 +965,10 @@ impl Page {
             .cdp
             .call("Target.closeTarget", json!({"targetId": id}))
             .await;
+        self.windows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
         let _ = self.page_call("Page.bringToFront", json!({})).await;
         let Some((_, url)) = first.filter(|_| ours) else {
             return;
