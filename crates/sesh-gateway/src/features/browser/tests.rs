@@ -92,6 +92,19 @@ pub(crate) mod fake {
         pub dialogs: Vec<Value>,
         /// Paused requests let go or failed: the method and the id.
         pub fetch: Vec<(String, String)>,
+        /// Where the page's own script says it is, when that isn't
+        /// where the browser has it (threat model F30).
+        pub script_url: Option<String>,
+        /// How many times a form was given a new token.
+        pub form_gen: u64,
+    }
+
+    impl St {
+        /// The token of a page's forms: a page opened is a new form, as a
+        /// form renewed is.
+        fn form_token(&self) -> String {
+            format!("f{}-{}", self.form_gen, self.navigated.len())
+        }
     }
 
     pub struct Chrome {
@@ -294,6 +307,11 @@ pub(crate) mod fake {
             *self.refusals.lock().unwrap() = Some(r);
         }
 
+        /// The token the page's forms have now.
+        pub fn form(&self) -> String {
+            self.st().form_token()
+        }
+
         pub fn st(&self) -> std::sync::MutexGuard<'_, St> {
             self.st.lock().unwrap()
         }
@@ -352,10 +370,12 @@ pub(crate) mod fake {
                 json!({"targetId": "t2"})
             }
             "Target.getTargetInfo" => {
-                let to = match p["targetId"].as_str() {
-                    Some("pop1") => "https://shop.example/form",
-                    Some("pop2") => "http://192.168.1.1/router",
-                    _ => "",
+                let id = p["targetId"].as_str().unwrap_or("");
+                let to = match id {
+                    "pop1" => "https://shop.example/form".to_string(),
+                    "pop2" => "http://192.168.1.1/router".to_string(),
+                    // The agent's page, as the browser process has it.
+                    _ => s.urls.get(&format!("s-{id}")).cloned().unwrap_or_default(),
                 };
                 json!({"targetInfo": {"type": "page", "url": to}})
             }
@@ -415,8 +435,19 @@ pub(crate) mod fake {
                 if to.starts_with("http://intranet.example/") {
                     note("intranet.example");
                 }
-                if to.ends_with("/redirect") {
-                    note("10.0.0.1");
+                // A port other than the web's: the port refuses it by
+                // host and port (specs/072 FR-005).
+                let other_port = url::Url::parse(&to)
+                    .ok()
+                    .and_then(|u| Some((u.host_str()?.to_string(), u.port()?)))
+                    .filter(|(_, port)| ![80, 443].contains(port));
+                if let Some((h, port)) = &other_port {
+                    note(&format!("{h}:{port}"));
+                }
+                if to.ends_with("/redirect") || other_port.is_some() {
+                    if to.ends_with("/redirect") {
+                        note("10.0.0.1");
+                    }
                     s.urls
                         .insert(session.clone(), "chrome-error://chromewebdata/".into());
                     return (
@@ -544,7 +575,9 @@ pub(crate) mod fake {
             "IO.read" => json!({"data": B64.encode(BILL), "base64Encoded": true, "eof": true}),
             "Runtime.evaluate" => {
                 let (op, args) = op_of(p["expression"].as_str().unwrap_or(""));
-                json!({"result": {"value": run(&mut s, &url, &op, &args)}})
+                // A page whose script says it is elsewhere (F30).
+                let at = s.script_url.clone().unwrap_or(url);
+                json!({"result": {"value": run(&mut s, &at, &op, &args)}})
             }
             _ => json!({}),
         };
@@ -567,6 +600,7 @@ pub(crate) mod fake {
                     let mut d = json!({"n": i + 1, "kind": e.kind, "label": e.label});
                     if e.submits {
                         d["to"] = json!(sends_to(url, &site));
+                        d["form"] = json!(s.form_token());
                     }
                     if e.kind.ends_with("field") {
                         d["filled"] = json!(s.typed.contains_key(&(i as u64 + 1)));
@@ -612,6 +646,28 @@ pub(crate) mod fake {
                     "pass": pass,
                     "otp": if pass > 0 { 3 } else { 0 },
                     "submit": if pass > 0 { at("submit button") } else { 0 }})
+            }
+            // What the form sends: each field's label and value, a
+            // password only as filled.
+            "form" => match get(n) {
+                Some(e) if e.submits => json!({
+                    "token": s.form_token(),
+                    "fields": els.iter().enumerate().filter(|(_, e)| e.kind.ends_with("field")).map(|(i, e)| {
+                        let typed = s.typed.get(&(i as u64 + 1));
+                        if e.kind == "password field" {
+                            json!({"label": e.label, "kind": e.kind, "filled": typed.is_some()})
+                        } else {
+                            json!({"label": e.label, "kind": e.kind, "value": typed.cloned().unwrap_or_default()})
+                        }
+                    }).collect::<Vec<_>>(),
+                    "more": 0,
+                    "hidden": if url.contains("shop.example/form") { 1 } else { 0 },
+                }),
+                _ => json!({"error": "gone"}),
+            },
+            "renew" => {
+                s.form_gen += 1;
+                json!({"ok": true})
             }
             "extract" => json!({"url": url, "title": title,
                 "markdown": "# The Varden beacon\n\nIt was first lit in 1873.", "truncated": false}),
@@ -687,6 +743,12 @@ async fn call(w: &World, action: &str, args: Value) -> Result<Outcome, Refused> 
     w.kernel
         .act(&w.agent("a1", 1), "browser", action, args)
         .await
+}
+
+/// A submit's arguments, with the form's token as the page gives it now.
+fn sub(chrome: &Chrome, mut args: Value) -> Value {
+    args["form"] = json!(chrome.form());
+    args
 }
 
 fn ana() -> Owner {
@@ -780,7 +842,7 @@ fn the_declaration_is_what_it_should_be() {
         );
     }
     for (id, fields) in [
-        ("submit", vec!["site", "sends_to", "label", "n"]),
+        ("submit", vec!["site", "sends_to", "label", "n", "form"]),
         ("send", vec!["site", "sends_to"]),
         ("upload", vec!["ref", "site", "label", "filename", "n"]),
         ("login", vec!["site"]),
@@ -796,7 +858,7 @@ fn the_declaration_is_what_it_should_be() {
             let want = match f.arg {
                 "site" | "sends_to" | "url" => Shows::Site,
                 "ref" => Shows::File,
-                "n" | "filename" => Shows::Internal,
+                "n" | "filename" | "form" => Shows::Internal,
                 _ => Shows::Line,
             };
             assert_eq!(f.kind, want, "{id}.{}", f.arg);
@@ -822,9 +884,14 @@ async fn a_page_is_read_in_a_fresh_context_through_the_egress_port() {
         .await
         .unwrap();
     assert!(o.result["markdown"].as_str().unwrap().contains("1873"));
+    // Loopback too goes through the port, and WebSockets as SOCKS5
+    // (specs/072 FR-001, FR-008).
     assert_eq!(
         chrome.st().contexts,
-        vec![json!({"disposeOnDetach": true, "proxyServer": "http://gateway-browser-a1:7004"})]
+        vec![json!({"disposeOnDetach": true,
+            "proxyServer": "http=http://gateway-browser-a1:7004;https=http://gateway-browser-a1:7004;\
+                socks=socks5://gateway-browser-a1:7004",
+            "proxyBypassList": "<-loopback>"})]
     );
     assert!(
         o.effects.is_empty(),
@@ -933,12 +1000,25 @@ async fn the_agent_drives_its_browser_and_the_person_sees_it_live() {
         .unwrap();
     assert_eq!(
         o.result["blocked"],
-        "1 request(s) to the home network were blocked"
+        "1 request(s) to the home network or another port were blocked"
     );
     let e = call(&w, "open", json!({"url": "https://news.example/redirect"}))
         .await
         .unwrap_err();
     assert!(e.message.contains("home network"));
+    // Threat model F25 (specs/072 FR-005): a port other than the web's
+    // is refused by the egress port, and said so.
+    let e = call(&w, "open", json!({"url": "https://news.example:8443/"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.message, sites::OTHER_PORT.text(), "{}", e.message);
+    // F2 (FR-002): an address of more than 1024 characters is no
+    // argument; nothing is opened.
+    let opened = chrome.st().navigated.len();
+    let long = format!("https://news.example/{}", "a".repeat(1024));
+    assert!(call(&w, "open", json!({"url": long})).await.is_err());
+    assert!(call(&w, "read", json!({"url": long})).await.is_err());
+    assert_eq!(chrome.st().navigated.len(), opened);
     // Every expression was the gateway's own script.
     let methods = chrome.st().methods.clone();
     assert!(methods.contains(&"Runtime.evaluate".to_string()));
@@ -964,13 +1044,16 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
         json!({"n": 2, "site": "evil.example", "sends_to": "shop.example", "label": "Go"}),
         json!({"n": 2, "site": "shop.example", "sends_to": "evil.example", "label": "Go"}),
     ] {
-        let e = call(&w, "submit", args).await.unwrap_err();
+        let e = call(&w, "submit", sub(&chrome, args)).await.unwrap_err();
         assert_eq!(e.status, 409, "{}", e.message);
     }
     let e = call(
         &w,
         "submit",
-        json!({"n": 6, "site": "shop.example", "sends_to": "shop.example", "label": "Menu"}),
+        sub(
+            &chrome,
+            json!({"n": 6, "site": "shop.example", "sends_to": "shop.example", "label": "Menu"}),
+        ),
     )
     .await
     .unwrap_err();
@@ -979,7 +1062,10 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
     let o = call(
         &w,
         "submit",
-        json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        ),
     )
     .await
     .unwrap();
@@ -1010,7 +1096,10 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
     call(
         &w,
         "submit",
-        json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        ),
     )
     .await
     .unwrap();
@@ -1019,6 +1108,51 @@ async fn a_form_is_sent_only_on_the_page_the_person_was_shown() {
         crate::core::kernel::Answered::Ran("done")
     ));
     assert_eq!(chrome.st().submitted.len(), 1);
+}
+
+#[tokio::test]
+async fn a_websocket_the_page_opens_waits_with_its_sends() {
+    // Threat model F1 (specs/072 FR-001): a WebSocket, which reaches the
+    // egress port as SOCKS5 and which Fetch never sees, is held as a
+    // send is: named in the reply, opened only on the person's yes to
+    // its host, and refused once the agent moves on.
+    use crate::core::egress::Gate;
+    let (w, _chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/settings"}))
+        .await
+        .unwrap();
+    let socket = |host: &'static str| {
+        let k = w.kernel.clone();
+        tokio::spawn(async move { k.socket("a1", host).await })
+    };
+    let chat = socket("chat.evil.test");
+    let other = socket("other.example");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!chat.is_finished() && !other.is_finished(), "both wait");
+    let o = call(&w, "snapshot", json!({})).await.unwrap();
+    let held = o.result["held_sends"]["sends"].to_string();
+    assert!(
+        held.contains("WEBSOCKET") && held.contains("chat.evil.test"),
+        "{}",
+        o.result
+    );
+    let o = call(
+        &w,
+        "send",
+        json!({"site": "shop.example", "sends_to": "chat.evil.test"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    let a = approve(&w).await;
+    assert!(
+        matches!(a, crate::core::kernel::Answered::Ran("done")),
+        "{a:?}"
+    );
+    assert!(chat.await.unwrap(), "opened on the person's yes");
+    // The agent moved on from the other: it never opens.
+    call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(!other.await.unwrap());
 }
 
 #[tokio::test]
@@ -1191,7 +1325,10 @@ async fn the_submit_card_says_where_the_form_sends_and_a_site_rule_covers_only_t
     let e = call(
         &w,
         "submit",
-        json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        ),
     )
     .await
     .unwrap_err();
@@ -1216,7 +1353,10 @@ async fn the_submit_card_says_where_the_form_sends_and_a_site_rule_covers_only_t
     let o = call(
         &w,
         "submit",
-        json!({"n": 2, "site": "shop.example", "sends_to": "collect.evil.test", "label": "Go"}),
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "collect.evil.test", "label": "Go"}),
+        ),
     )
     .await
     .unwrap();
@@ -1237,7 +1377,10 @@ async fn the_submit_card_says_where_the_form_sends_and_a_site_rule_covers_only_t
     let o = call(
         &w,
         "submit",
-        json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        ),
     )
     .await
     .unwrap();
@@ -1335,6 +1478,124 @@ async fn a_login_is_filled_by_the_gateway_on_its_own_site_and_only_whether_it_wo
         .await
         .unwrap_err();
     assert_eq!(e.status, 400);
+}
+
+#[tokio::test]
+async fn the_submit_card_shows_what_the_form_sends_and_only_that_is_sent() {
+    // Threat model F7 (specs/072 FR-004): the person's card shows what
+    // the agent typed in the form (a password only as filled in, the
+    // page's own hidden values only counted); a form changed after the
+    // ask is refused, sends nothing and gets a new token; the agent's
+    // replies never hold a typed value.
+    let (w, chrome) = bw().await;
+    call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    call(&w, "type", json!({"n": 1, "text": "meet me at noon"}))
+        .await
+        .unwrap();
+    let first = sub(
+        &chrome,
+        json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+    );
+    let o = call(&w, "submit", first.clone()).await.unwrap();
+    assert_eq!(o.result["asked"], true);
+    assert!(
+        !o.result.to_string().contains("meet me at noon"),
+        "{}",
+        o.result
+    );
+    let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+    let ask = d.iter().find(|d| d.kind == DeliveryKind::Ask).unwrap();
+    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let html = w.draw(&card).await.unwrap();
+    assert!(
+        html.contains("It sends")
+            && html.contains("Search: meet me at noon")
+            && html.contains("And 1 value the page set itself, not shown"),
+        "{html}"
+    );
+    // The agent changes what it typed before the person answers: the
+    // yes sends nothing, and the form's token is new.
+    call(&w, "type", json!({"n": 1, "text": "something else"}))
+        .await
+        .unwrap();
+    assert!(matches!(
+        approve(&w).await,
+        crate::core::kernel::Answered::Ran("refused")
+    ));
+    assert!(chrome.st().submitted.is_empty(), "nothing sent");
+    assert_ne!(chrome.form(), first["form"].as_str().unwrap());
+    let e = call(&w, "submit", first).await.unwrap_err();
+    assert_eq!(e.status, 409, "the old form's token is gone");
+    // With the new token: asked again, shown the new text, and sent.
+    call(
+        &w,
+        "submit",
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "shop.example", "sends_to": "shop.example", "label": "Go"}),
+        ),
+    )
+    .await
+    .unwrap();
+    let d = w.kernel.deliveries(&ana(), RunId(1)).await;
+    let ask = d
+        .iter()
+        .rev()
+        .find(|d| d.kind == DeliveryKind::Ask)
+        .unwrap();
+    let card = w.delivered("ana", "a1", ask).await.unwrap();
+    let html = w.draw(&card).await.unwrap();
+    assert!(html.contains("Search: something else"), "{html}");
+    assert!(matches!(
+        approve(&w).await,
+        crate::core::kernel::Answered::Ran("done")
+    ));
+    assert_eq!(chrome.st().submitted.len(), 1);
+    let audit = json!(w.db.audit_rows().await).to_string();
+    assert!(
+        !audit.contains("meet me at noon") && !audit.contains("something else"),
+        "{audit}"
+    );
+}
+
+#[tokio::test]
+async fn the_site_is_where_the_browser_process_says_not_the_page() {
+    // Threat model F30 (specs/072 FR-007): a page whose script says it
+    // is on another site gets no login filled and no form submitted
+    // there; the browser process's address is the one checked.
+    let (w, chrome) = bw().await;
+    store_login(&w, "bank.example", fake::RIGHT, None);
+    call(&w, "open", json!({"url": "https://shop.example/form"}))
+        .await
+        .unwrap();
+    chrome.st().script_url = Some("https://bank.example/login".into());
+    // The first login asks; the yes fills nothing, off the site.
+    let o = call(&w, "login", json!({"site": "bank.example"}))
+        .await
+        .unwrap();
+    assert_eq!(o.result["asked"], true, "{}", o.result);
+    let a = approve(&w).await;
+    assert!(
+        matches!(a, crate::core::kernel::Answered::Ran("refused")),
+        "{a:?}"
+    );
+    assert!(chrome.st().texts.is_empty(), "nothing filled");
+    let e = call(
+        &w,
+        "submit",
+        sub(
+            &chrome,
+            json!({"n": 2, "site": "bank.example", "sends_to": "bank.example", "label": "Log in"}),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.status, 409, "{}", e.message);
+    assert!(chrome.st().submitted.is_empty());
+    let methods = chrome.st().methods.clone();
+    assert!(methods.contains(&"Target.getTargetInfo".to_string()));
 }
 
 #[tokio::test]

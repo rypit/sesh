@@ -185,6 +185,11 @@ quickstarts for [001](specs/001-foundation/quickstart.md),
   the same host as `approvals_base_url`. If you open Open WebUI at
   another address, list it in `sesh.toml`, or the cards stay empty:
   `[gateway]` `webui_origins = ["https://chat.example.net"]`.
+- **Your router's public address:** agents' browsers can't reach the
+  home network, but a router may answer on its public (WAN) address
+  too. List that address in `sesh.toml` and the gateway refuses it as
+  well: `[gateway]` `own_addresses = ["203.0.113.7"]`. A browser opens
+  only ports 80 and 443.
 
 ### Google
 

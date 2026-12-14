@@ -16,11 +16,16 @@ socat "TCP-LISTEN:9222,bind=$ADDR,fork,reuseaddr" TCP:127.0.0.1:9223 &
 # earlier container left (a restored backup, a crash) names another host,
 # and Chromium would refuse the profile for good.
 rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie"
+# Every request goes to the egress port, loopback too; WebSockets go to
+# it as SOCKS5 (Chromium sends ws and wss to the `socks=` proxy), so the
+# port hands each to the gateway, which holds it with the page's sends
+# (specs/072, ADR 0070). No --remote-allow-origins: the gateway's CDP
+# client sends no Origin, and no page may drive this browser.
+HOSTPORT="${SESH_PROXY#http://}"
 exec sesh-browser-display chromium \
   --remote-debugging-port=9223 \
-  --remote-allow-origins=* \
   --user-data-dir="$PROFILE" \
-  --proxy-server="$SESH_PROXY" \
+  --proxy-server="http=$SESH_PROXY;https=$SESH_PROXY;socks=socks5://$HOSTPORT" \
   --proxy-bypass-list="<-loopback>" \
   --disable-background-networking \
   --disable-component-update \

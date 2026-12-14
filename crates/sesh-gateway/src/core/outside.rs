@@ -65,8 +65,25 @@ pub async fn read_json(resp: reqwest::Response, limit: usize) -> Result<Value, R
 // ---------------------------------------------------------------------------
 // The public internet
 
-/// Whether `ip` is on the public internet.
+/// The home's own addresses on the internet (`[gateway] own_addresses`,
+/// specs/072 FR-006): not public here, so nothing that keeps to the
+/// public internet reaches the router's outside face.
+static OWN: std::sync::RwLock<Vec<IpAddr>> = std::sync::RwLock::new(Vec::new());
+
+/// Sets the home's own addresses, once at start.
+pub fn set_own_addresses(own: &[IpAddr]) {
+    let own = own.iter().map(|ip| ip.to_canonical()).collect();
+    *OWN.write().unwrap_or_else(|p| p.into_inner()) = own;
+}
+
+/// Whether `ip` is on the public internet, and not the home's own
+/// address there.
 pub fn public(ip: IpAddr) -> bool {
+    let own = OWN.read().unwrap_or_else(|p| p.into_inner());
+    !own.contains(&ip.to_canonical()) && outside_home(ip)
+}
+
+fn outside_home(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => public_v4(v4),
         IpAddr::V6(v6) => {
@@ -493,6 +510,20 @@ mod tests {
 
     fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+    }
+
+    #[test]
+    fn the_homes_own_address_on_the_internet_is_not_public() {
+        // specs/072 FR-006 (threat model F25): the router's outside face
+        // is refused like the home network, also as an IPv4-mapped IPv6.
+        let own = v4(192, 0, 3, 7);
+        assert!(public(own));
+        set_own_addresses(&[own]);
+        assert!(!public(own));
+        assert!(!public("::ffff:192.0.3.7".parse().unwrap()));
+        assert!(public(v4(192, 0, 3, 8)));
+        set_own_addresses(&[]);
+        assert!(public(own));
     }
 
     #[test]
