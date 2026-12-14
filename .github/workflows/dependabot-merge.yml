@@ -20,7 +20,9 @@ name: dependabot-merge
 #     push and the pull request (`check` and `card-screenshots` run on
 #     the push, the images and stack groups on the pull request), and no
 #     check on that commit failed, was cancelled or is still running.
-# The merge names that commit, so a push after the checks is never merged
+# It labels the pull request `security-autofix`, as everything merged
+# without a person is, and merges only once the label is on. The merge
+# names that commit, so a push after the checks is never merged
 # untested. It merges as the repository does, with a merge commit.
 #
 # A merge made with the workflow's own token starts no workflow, so main
@@ -57,7 +59,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # merge
-      pull-requests: write # merge
+      pull-requests: write # label and merge
       actions: write # read ci's runs; start main's ci after a merge
       checks: read
       statuses: read
@@ -129,7 +131,14 @@ jobs:
             fi
 
             if [ "$DRY_RUN" = true ]; then
-              note "#$n: would merge $sha"; continue
+              note "#$n: would label and merge $sha"; continue
+            fi
+            # Everything merged without a person carries the label the
+            # VulnHunter fixes carry (ADR 0076); unlabelled, it isn't merged.
+            if ! gh api -X POST "repos/$REPO/issues/$n/labels" -f "labels[]=security-autofix" >/dev/null; then
+              note "#$n: couldn't label it security-autofix; left for a person"
+              echo "::warning::Dependabot pull request #$n passed ci but couldn't be labelled"
+              continue
             fi
             if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge -f sha="$sha" >/dev/null; then
               note "#$n: merged $sha"; merged=$((merged + 1))

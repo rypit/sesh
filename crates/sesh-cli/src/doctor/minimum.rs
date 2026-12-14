@@ -173,7 +173,7 @@ mod tests {
             "Postgres 16",
             "Infisical v0.167.23",
             "Open WebUI v0.14.0",
-            "LiteLLM 1.113.3",
+            "LiteLLM 1.113.4",
             "ntfy v2.38.4",
             "Chromium 156",
             "workerd 1.20261125",
