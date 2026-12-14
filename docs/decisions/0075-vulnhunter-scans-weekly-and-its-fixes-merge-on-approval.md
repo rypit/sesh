@@ -3,8 +3,9 @@
 - **Status**: Proposed
 - **Date**: 2026-12-14
 - **Feature**: specs/077-vulnhunter
-- **Supersedes / Amends**: none; builds on ADR 0074 (Dependabot's merge)
-  and specs/073 US6 (Actions pinned by commit)
+- **Supersedes / Amends**: amends 0076 d2 (decision 9 here); builds on
+  ADR 0074 (Dependabot's merge) and specs/073 US6 (Actions pinned by
+  commit)
 
 ## Context
 
@@ -89,12 +90,20 @@ the hole open, so a person decides each merge.
    `vulnhunter-results` for 30 days; without the secret nothing is kept.
    In every run Claude's output is kept out of the log and the summary
    (`show_full_output` and `display_report` off).
+9. **A fix's own run is its `ci-ok`.** main's rule requires `ci-ok`, which
+   ADR 0076 gives only a pull request's run. A VulnHunter fix gets no
+   pull request run, since what the workflow's token pushes and opens
+   starts none, so `pr` starts `ci` by hand (decision 7), and that run,
+   which runs every job, names its gate `ci-ok` too: only when it was
+   started by `github-actions[bot]` on a `vulnhunter/` branch. Anyone
+   else's manual run keeps the suffixed name.
 
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
 `a_security_fix_merges_only_on_the_owners_approval_of_what_ci_tested`
 and `vulnhunter_keeps_its_findings_private_when_publishing_is_off`
-fail if any of this is undone; `make vulnhunter-check` tests the script.
+fail, and `ci_ok_passes_only_when_every_job_did` fails if the gate's
+name reaches any other manual run if any of this is undone; `make vulnhunter-check` tests the script.
 
 ## Consequences
 

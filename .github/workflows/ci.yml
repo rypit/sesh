@@ -503,7 +503,11 @@ jobs:
   # also waits for that push run and needs it to have passed. A job
   # re-run after this failed: re-run this one too.
   ci-ok:
-    name: ${{ github.event_name == 'pull_request' && 'ci-ok' || format('ci-ok ({0})', github.event_name) }}
+    # The VulnHunter workflow's fix branches get no pull request run: what
+    # its token pushes and opens starts none, so it starts this workflow
+    # by hand, which runs every job. That run's gate is `ci-ok` too, and
+    # no one else's manual run is (ADR 0075 d9).
+    name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && startsWith(github.ref, 'refs/heads/vulnhunter/'))) && 'ci-ok' || format('ci-ok ({0})', github.event_name) }}
     needs: [changes, check, images, images-extra, card-screenshots, images-in-docker, stack]
     if: always()
     runs-on: ubuntu-latest

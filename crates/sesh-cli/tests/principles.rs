@@ -924,7 +924,16 @@ fn ci_gate_breaks(ci: &str) -> Vec<String> {
     if line("if") != "always()" {
         found.push("ci-ok can be skipped".into());
     }
-    if !line("name").contains("github.event_name == 'pull_request' && 'ci-ok'") {
+    // `ci-ok` names a pull request's gate, and the gate of the run the
+    // VulnHunter workflow starts on its own fix branch, where no pull
+    // request run can start (ADR 0075 d9); every other run's is suffixed.
+    let name = line("name");
+    let vulnhunter = "(github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && startsWith(github.ref, 'refs/heads/vulnhunter/'))";
+    let allowed = [
+        "${{ github.event_name == 'pull_request' && 'ci-ok' || format('ci-ok ({0})', github.event_name) }}".to_string(),
+        format!("${{{{ (github.event_name == 'pull_request' || {vulnhunter}) && 'ci-ok' || format('ci-ok ({{0}})', github.event_name) }}}}"),
+    ];
+    if !allowed.contains(&name) {
         found.push("ci-ok has the same name on every run".into());
     }
     if !gate.contains("event=push") {
@@ -948,6 +957,17 @@ fn ci_ok_passes_only_when_every_job_did() {
     assert_eq!(ci_gate_breaks(&planted), vec!["ci-ok can be skipped"]);
     let planted = format!("{ci}\n  late:\n    runs-on: ubuntu-latest\n");
     assert_eq!(ci_gate_breaks(&planted), vec!["ci-ok doesn't wait on late"]);
+    // Only the VulnHunter bot's run on its own branch shares the name.
+    let planted = ci.replace(" && github.actor == 'github-actions[bot]'", "");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok has the same name on every run"]
+    );
+    let planted = ci.replace("'refs/heads/vulnhunter/'", "'refs/heads/'");
+    assert_eq!(
+        ci_gate_breaks(&planted),
+        vec!["ci-ok has the same name on every run"]
+    );
 }
 
 /// Where the Dependabot merge workflow breaks its rules (ADR 0074): it

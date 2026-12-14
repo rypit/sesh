@@ -1,6 +1,7 @@
 # 0076. One required check, `ci-ok`, passes only when every job of its run did
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0075 (d9: the VulnHunter bot's own
+  run on its fix branch is `ci-ok` too)
 - **Date**: 2026-12-14
 - **Feature**: specs/078-ci-gate
 - **Supersedes / Amends**: amends 0074 (main gets a branch rule; what

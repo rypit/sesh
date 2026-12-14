@@ -8,4 +8,5 @@
 - [x] T006 ADR 0075 and its row; `quickstart.md` for the repository's setup
 - [x] T006a Test first: `SECURITY.md` exists and sends a report to private advisories, not to a public issue (`principles.rs`); write it, link it from the README
 - [x] T006b Test first: a job that writes doesn't run when `VULNHUNTER_PUBLISH` is `false`, nothing is uploaded in the clear, Claude's output and debug logging are kept out, the results are sealed (`principles.rs`); a dry run says only how many (`selftest`); then the workflow and the docs
+- [x] T006c Test first: `ci-ok` names a pull request's gate and the VulnHunter bot's own run's on a `vulnhunter/` branch, no other (`principles.rs`); then `ci.yml` and ADR 0075 d9
 - [ ] T007 After merge: the owner's setup (quickstart), then a run by hand

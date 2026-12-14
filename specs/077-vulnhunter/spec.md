@@ -63,6 +63,9 @@ scheduled runs outside GitHub can't file issues by themselves.
    or artifact in the clear: Claude's output stays out of both, the scan
    won't run under debug logging, and the results are sealed with the
    secret `VULNHUNTER_RESULTS_KEY` or not kept.
+8. A fix pull request can pass main's required `ci-ok`: the run its
+   workflow starts on the fix branch names its gate `ci-ok`, and no other
+   manual run does.
 
 ## Left out
 

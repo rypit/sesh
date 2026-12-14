@@ -23,8 +23,10 @@ Once, in github.com/rypit/sesh:
    password manager, and add it as the repository secret
    `VULNHUNTER_RESULTS_KEY`. Only a dry run uses it (below).
 
-No branch rule and no auto-merge setting: the merge is
-`security-fix-merge.yml`, as Dependabot's is (ADR 0074).
+No new branch rule and no auto-merge setting: the merge is
+`security-fix-merge.yml`, as Dependabot's is (ADR 0074). main's rule
+requiring `ci-ok` (specs/078) needs no change: a fix's own `ci` run
+gives it.
 
 Every Monday, and when you run it by hand (Actions → vulnhunter → Run
 workflow), a run files each new finding as a public issue labelled
