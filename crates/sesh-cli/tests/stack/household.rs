@@ -155,6 +155,14 @@ fn one_chat_with_agent_main(h: &H) {
     assert_eq!(me["name"], json!(s.secret("WEBUI_ADMIN_NAME")), "specs/052");
 }
 
+/// `ids` sorted, as [`model_ids`] returns them: an agent's id is a UUID,
+/// so where it falls beside `agent-main` is chance.
+fn sorted(ids: &[&str]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+    ids.sort();
+    ids
+}
+
 fn each_person_sees_their_own(h: &H) {
     let s = &h.stack;
     s.step(
@@ -165,12 +173,12 @@ fn each_person_sees_their_own(h: &H) {
     // title), and hidden from the picker and the default (specs/052).
     assert_eq!(
         model_ids(&h.sam),
-        vec!["agent-main", SAM],
+        sorted(&["agent-main", SAM.id()]),
         "L-ISO-027: sam's list"
     );
     assert_eq!(
         model_ids(&h.ben),
-        vec!["agent-main", BEN],
+        sorted(&["agent-main", BEN.id()]),
         "L-ISO-027: ben's list"
     );
     assert_eq!(
