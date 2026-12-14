@@ -26,6 +26,12 @@ Once, in github.com/rypit/sesh:
    after signing in, the step "Say how Claude's run went" prints the
    reason. VulnHunter asks that the account be enrolled in Anthropic's Cyber Verification Program
    first, or its scans may be blocked and flagged.
+   **Or your Claude plan.** To have scans and fixes count against your
+   Claude plan's usage limits instead, run `claude setup-token` on your
+   own machine and add what it prints as the repository secret
+   `CLAUDE_CODE_OAUTH_TOKEN`. While it is set it wins over the rule and
+   the key; delete it to go back. A full scan can use a large share of a
+   week's limit, which your own Claude use shares.
 2. **Actions may open pull requests.** Settings → Actions → General →
    Workflow permissions: tick "Allow GitHub Actions to create and approve
    pull requests". The default token can stay read-only: each job asks

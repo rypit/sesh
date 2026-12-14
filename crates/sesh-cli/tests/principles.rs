@@ -1139,7 +1139,22 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
                     "{name} asks for an identity token without running Claude"
                 ));
             }
+            if body.contains("secrets.CLAUDE_CODE_OAUTH_TOKEN")
+                || body.contains("secrets.ANTHROPIC_API_KEY")
+            {
+                found.push(format!(
+                    "{name} gets a Claude credential without running Claude"
+                ));
+            }
             continue;
+        }
+        // The owner's Claude plan, when its token is set, wins over the
+        // rule and the key; it is passed as is, to the action alone.
+        let plan = body.matches("secrets.CLAUDE_CODE_OAUTH_TOKEN").count();
+        if plan != 1
+            || !body.contains("claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}")
+        {
+            found.push(format!("{name} can't run on the owner's Claude plan"));
         }
         let federated = identity
             && body
@@ -1174,6 +1189,12 @@ fn vulnhunter_workflow_breaks(workflow: &str) -> Vec<String> {
             _ => found.push(format!(
                 "{name} doesn't keep Claude to its tools without a shell"
             )),
+        }
+        // A run ends with Claude's turn: a helper left in the background
+        // is cut off with its results unwritten.
+        let helpers = tools.is_some_and(|t| t.split(',').any(|t| t.trim() == "Agent"));
+        if helpers && !body.contains("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: \"1\"") {
+            found.push(format!("{name} lets Claude stop while its helpers work"));
         }
     }
     let pinned_fetch = workflow.contains("repository: capitalone/VulnHunter")
@@ -1267,6 +1288,29 @@ fn vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy() {
         vulnhunter_workflow_breaks(&planted)
             .iter()
             .any(|b| b.ends_with("asks for an identity token without running Claude"))
+    );
+    let planted = workflow.replace("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: \"1\"", "");
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["scan lets Claude stop while its helpers work"]
+    );
+    let planted = workflow.replacen(
+        "claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+        "",
+        1,
+    );
+    assert_eq!(
+        vulnhunter_workflow_breaks(&planted),
+        vec!["scan can't run on the owner's Claude plan"]
+    );
+    let planted = workflow.replace(
+        "      issues: write\n",
+        "      issues: write\n    env:\n      T: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n",
+    );
+    assert!(
+        vulnhunter_workflow_breaks(&planted)
+            .iter()
+            .any(|b| b.ends_with("gets a Claude credential without running Claude"))
     );
     let planted = workflow.replace("on:\n", "on:\n  pull_request:\n");
     assert_eq!(
