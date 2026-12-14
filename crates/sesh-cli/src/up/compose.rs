@@ -582,7 +582,12 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("duckduckgo") && !s.contains("wikipedia"), "{s}");
-        assert!(s.ends_with("    - json\n") && s.contains("  limiter: false\n"));
+        assert!(
+            s.contains("    - json\n")
+                && s.contains("  limiter: false\n")
+                && s.ends_with("      - http://searxng-out:3128\n"),
+            "{s}"
+        );
     }
 
     /// The engine list is the pinned image's: written from the image
