@@ -491,3 +491,61 @@ jobs:
       - name: Stack logs
         if: failure()
         run: docker compose -p sesh logs --no-color --tail 200 || true
+
+  # The one check main's branch rule requires (ADR 0076). Each job above
+  # reports even when it is skipped, under the same name in both of a
+  # pull request's runs, and a skipped result passes a required check, so
+  # no job above can be required by name. This one waits on all of them,
+  # runs whatever they did (`always()`: a skipped gate would pass), and
+  # passes only when each succeeded or was skipped by design. It is named
+  # `ci-ok` only on a pull request's run; on a pull request from this
+  # repository, where `check` and `card-screenshots` run on the push, it
+  # also waits for that push run and needs it to have passed. A job
+  # re-run after this failed: re-run this one too.
+  ci-ok:
+    name: ${{ github.event_name == 'pull_request' && 'ci-ok' || format('ci-ok ({0})', github.event_name) }}
+    needs: [changes, check, images, images-extra, card-screenshots, images-in-docker, stack]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # To read the push run's result.
+      actions: read
+    steps:
+      - name: Every job in this run passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          bad=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped")
+            | "\(.key) (\(.value.result))"] | join(", ")' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::not passed: $bad"; exit 1
+          fi
+      - name: The push run on this commit passed
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # ci's latest push run for this commit; wait while it runs.
+          for _ in $(seq 1 150); do
+            run=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" | jq -c '
+              [.workflow_runs[] | select(.path == ".github/workflows/ci.yml")]
+              | max_by(.created_at) // {}')
+            status=$(jq -r '.status // "none"' <<<"$run")
+            if [ "$status" = completed ]; then
+              conclusion=$(jq -r .conclusion <<<"$run")
+              echo "push run $(jq -r .html_url <<<"$run"): $conclusion"
+              [ "$conclusion" = success ] && exit 0
+              echo "::error::ci on the push of $SHA is $conclusion"; exit 1
+            fi
+            echo "push run: $status; waiting"
+            sleep 20
+          done
+          echo "::error::ci on the push of $SHA didn't finish in time"; exit 1

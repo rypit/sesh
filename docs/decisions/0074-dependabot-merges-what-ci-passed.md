@@ -1,6 +1,6 @@
 # 0074. Dependabot's updates merge themselves once CI has passed on them
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0076 (main gets a branch rule)
 - **Date**: 2026-12-14
 - **Feature**: specs/076-dependabot-merge
 - **Supersedes / Amends**: none; builds on specs/073 US6 (Actions pinned
