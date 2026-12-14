@@ -545,6 +545,76 @@ def why_claude_stopped(messages):
     return f"Claude stopped after {turns} turns; what it said stays out of the log."
 
 
+def _safe(words, limit):
+    """Words Claude wrote, made safe for a log line: no token, no control
+    character, and no `::` that the runner could take for a command."""
+    words = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[token]", str(words))
+    words = "".join(c if c.isprintable() else " " for c in words)
+    words = " ".join(words.split()).replace("::", ": :")
+    return words[:limit] + ("..." if len(words) > limit else "")
+
+
+def _target(name, args):
+    if not isinstance(args, dict):
+        return ""
+    if name == "Agent" or name == "Task":
+        bg = " (background)" if args.get("run_in_background") else ""
+        return _safe(args.get("description") or "", 80) + bg
+    for key in ("file_path", "path", "pattern", "skill", "command"):
+        if args.get(key):
+            value = re.sub(r"^/home/runner/work/sesh/sesh/", "", str(args[key]))
+            value = re.sub(r"^/home/runner/", "~/", value)
+            return _safe(value, 100)
+    return ""
+
+
+def trace(messages, detail):
+    """How a Claude step went, for the run's log. Always: how it ended,
+    its turns, cost and time, and how many tool calls and helpers it
+    made. With `detail` (only while publishing, when what it finds is
+    filed in public anyway): each of the main agent's tool calls with its
+    target, and Claude's last words."""
+    results = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"]
+    last = results[-1] if results else {}
+    if last.get("is_error") and (last.get("num_turns") or 0) <= 1 and not last.get("total_cost_usd"):
+        return why_claude_stopped(messages)
+    calls, helper_calls = [], 0
+    for m in messages:
+        if not isinstance(m, dict) or m.get("type") != "assistant":
+            continue
+        content = (m.get("message") or {}).get("content") or []
+        uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if m.get("parent_tool_use_id"):
+            helper_calls += len(uses)
+        else:
+            calls += [(str(b.get("name")), b.get("input")) for b in uses]
+    lines = []
+    if results:
+        minutes = (last.get("duration_ms") or 0) / 60000
+        lines.append(
+            f"Claude ended with {_safe(last.get('subtype') or 'no subtype', 40)} after "
+            f"{last.get('num_turns') or 0} turns, ${last.get('total_cost_usd') or 0:.2f}, {minutes:.1f} min"
+        )
+    else:
+        lines.append("Claude left no result: it was stopped before it answered.")
+    counts = {}
+    for name, _ in calls:
+        counts[name] = counts.get(name, 0) + 1
+    lines.append("Its own tool calls: " + (", ".join(f"{n} {c}" for n, c in sorted(counts.items())) or "none"))
+    helpers = [a for n, a in calls if n in ("Agent", "Task")]
+    background = sum(1 for a in helpers if isinstance(a, dict) and a.get("run_in_background"))
+    lines.append(f"{len(helpers)} helpers started, {background} in the background; they made {helper_calls} tool calls")
+    if detail:
+        lines.append("Its tool calls in order:")
+        lines += [f"{i}. {n}: {_target(n, a)}" for i, (n, a) in enumerate(calls[:200], 1)]
+        if len(calls) > 200:
+            lines.append(f"... and {len(calls) - 200} more")
+        lines.append("Its last words: " + _safe(last.get("result") or "none", 1500))
+    else:
+        lines.append("What it said stays out of the log while publishing is off.")
+    return "\n".join(lines)
+
+
 class Tests(unittest.TestCase):
     FINDING = {
         "title": "SSRF through a redirect",
@@ -572,6 +642,37 @@ class Tests(unittest.TestCase):
         self.assertIn("sub/bad?name.md (0 bytes)", words)
         self.assertNotIn("\x1b", words)
         self.assertIn("left nothing", no_findings_file(Path("/nonexistent-vulnhunt")))
+
+    def test_trace_says_how_far_a_scan_got_and_words_only_when_published(self):
+        msgs = [
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "text", "text": "Starting."},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/home/runner/.claude/skills/vulnhunt/SKILL.md"}},
+                {"type": "tool_use", "name": "Agent", "input": {"description": "Phase 1 recon", "prompt": "p"}}]}},
+            {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [
+                {"type": "tool_use", "name": "Grep", "input": {"pattern": "unsafe"}}]}},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "name": "Agent", "input": {"description": "INJ trace SG-1", "run_in_background": True}}]}},
+            {"type": "result", "subtype": "success", "is_error": False, "num_turns": 19,
+             "total_cost_usd": 1.857, "duration_ms": 290010,
+             "result": "SSRF in fetch_url\n::add-mask::x sk-ant-abc123"},
+        ]
+        plain = trace(msgs, detail=False)
+        self.assertIn("success after 19 turns, $1.86, 4.8 min", plain)
+        self.assertIn("Agent 2, Read 1", plain)
+        self.assertIn("2 helpers started, 1 in the background; they made 1 tool calls", plain)
+        self.assertNotIn("SSRF", plain)
+        self.assertNotIn("SG-1", plain)
+        detail = trace(msgs, detail=True)
+        self.assertIn("Agent: INJ trace SG-1 (background)", detail)
+        self.assertIn("Read: ~/.claude/skills/vulnhunt/SKILL.md", detail)
+        self.assertIn("SSRF in fetch_url", detail)
+        self.assertNotIn("::", detail)
+        self.assertNotIn("sk-ant-abc123", detail)
+        # A refused start still says only why.
+        refused = [{"type": "result", "is_error": True, "num_turns": 1, "total_cost_usd": 0,
+                    "result": "Credit balance is too low"}]
+        self.assertIn("refused before it started: Credit balance is too low", trace(refused, detail=False))
 
     def test_the_pin_names_a_commit_of_capital_ones_repository(self):
         self.assertEqual(len(pin()["commit"]), 40)
@@ -701,6 +802,7 @@ def main():
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--dir", required=True)
     p = sub.add_parser("why")
+    p.add_argument("--detail", action="store_true")
     p.add_argument("execution_file")
     sub.add_parser("selftest")
     args = parser.parse_args()
@@ -732,7 +834,7 @@ def main():
             messages = json.loads(Path(args.execution_file).read_text())
         except (OSError, ValueError):
             messages = []
-        print(why_claude_stopped(messages if isinstance(messages, list) else []))
+        print(trace(messages if isinstance(messages, list) else [], args.detail))
     elif args.cmd == "selftest":
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(Tests)
         result = unittest.TextTestRunner(verbosity=1).run(suite)

@@ -12,4 +12,5 @@
 - [x] T006d Test first: `scan` and `fix` reach Anthropic by workload identity federation, the key only while no rule is set, and no other job asks for an identity token (`principles.rs`); then the workflow, ADR 0075 d10 and the quickstart
 - [x] T006e Test first: after a Claude step fails, the run says why only when Claude was refused before it began, and nothing else reads its output (`selftest`, `principles.rs`); then the workflow
 - [x] T006f Test first: when a published scan writes no findings.json, filing names the files it left and their sizes, never their contents, and a dry run names none (`selftest`); then the scan prompt asks for findings.json before any stop
+- [x] T006g Test first: after every Claude step the run says how it went (ending, turns, cost, tool calls, helpers started and in the background), and only while publishing each tool call's target and Claude's last words, with `::` and tokens taken out (`selftest`, `principles.rs`); then the workflow
 - [ ] T007 After merge: the owner's setup (quickstart), then a run by hand

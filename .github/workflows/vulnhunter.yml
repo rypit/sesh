@@ -159,13 +159,15 @@ jobs:
             --add-dir /home/runner/.claude/skills/vulnhunt
             --add-dir /home/runner/.claude/skills/vulnhunt/phases
             --allowedTools Edit(/${{ runner.temp }}/vulnhunt/**)
-      # Why Claude stopped, when it failed: the error's words only when it
-      # was refused before it began, which holds no finding.
-      - name: Say why Claude stopped
-        if: failure() && steps.claude.outcome == 'failure'
+      # How Claude's run went, whether it failed or not: how it ended, its
+      # turns, cost and tool calls, and the error's words when it was
+      # refused before it began. Its own words and each tool call's target
+      # only while publishing, when what it finds is filed in public anyway.
+      - name: Say how Claude's run went
+        if: always() && steps.claude.outcome != 'skipped'
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: python3 -I scripts/vulnhunter.py why "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+        run: python3 -I scripts/vulnhunter.py why ${{ vars.VULNHUNTER_PUBLISH != 'false' && '--detail' || '' }} "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
       # A dry run: match what was found against what is already filed,
       # say only how many, and seal the rest.
       - name: Count what was found
@@ -313,13 +315,15 @@ jobs:
             --add-dir ${{ runner.temp }}/scan
             --add-dir ${{ runner.temp }}/out
             --allowedTools Edit(/${{ runner.temp }}/out/**)
-      # Why Claude stopped, when it failed: the error's words only when it
-      # was refused before it began, which holds no finding.
-      - name: Say why Claude stopped
-        if: failure() && steps.claude.outcome == 'failure'
+      # How Claude's run went, whether it failed or not: how it ended, its
+      # turns, cost and tool calls, and the error's words when it was
+      # refused before it began. Its own words and each tool call's target
+      # only while publishing, when what it finds is filed in public anyway.
+      - name: Say how Claude's run went
+        if: always() && steps.claude.outcome != 'skipped'
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: python3 -I scripts/vulnhunter.py why "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+        run: python3 -I scripts/vulnhunter.py why ${{ vars.VULNHUNTER_PUBLISH != 'false' && '--detail' || '' }} "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
       - name: Check the fix
         env:
           ISSUE: ${{ matrix.issue }}

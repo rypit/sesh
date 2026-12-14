@@ -1319,6 +1319,15 @@ fn vulnhunter_secrecy_breaks(workflow: &str) -> Vec<String> {
             if reads_output && !step.contains("scripts/vulnhunter.py why ") {
                 found.push(format!("{name} reads Claude's output"));
             }
+            // Claude's words go in the log only while publishing, when
+            // what it finds is filed in public anyway.
+            let detail = step.matches("--detail").count();
+            let gated_detail = step
+                .matches("vars.VULNHUNTER_PUBLISH != 'false' && '--detail'")
+                .count();
+            if detail != gated_detail {
+                found.push(format!("{name} logs Claude's words when publishing is off"));
+            }
         }
         let claude_steps = steps
             .iter()
@@ -1396,6 +1405,15 @@ fn vulnhunter_keeps_its_findings_private_when_publishing_is_off() {
     assert_eq!(
         vulnhunter_secrecy_breaks(&planted),
         vec!["doesn't seal what the scan found"]
+    );
+    let planted = workflow.replacen(
+        "${{ vars.VULNHUNTER_PUBLISH != 'false' && '--detail' || '' }}",
+        "--detail",
+        1,
+    );
+    assert_eq!(
+        vulnhunter_secrecy_breaks(&planted),
+        vec!["scan logs Claude's words when publishing is off"]
     );
 }
 
