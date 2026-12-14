@@ -26,7 +26,10 @@ for n in "${names[@]}"; do
     stub | gateway | executor | runtime) file=(-f deploy/sesh.Dockerfile --target "$n") ;;
     *) file=(-f "deploy/$n.Dockerfile") ;;
   esac
+  # The browser is rebuilt from fresh layers each time (specs/073 US6), so
+  # its distribution's security fixes reach it; the others pin digests.
+  fresh=(); [ "$n" = browser ] && fresh=(--pull --no-cache)
   echo "== $tag"
   # macOS's bash 3.2 calls an empty array unbound under `set -u`.
-  docker build ${args[@]+"${args[@]}"} "${file[@]}" -t "$tag" .
+  docker build ${args[@]+"${args[@]}"} ${fresh[@]+"${fresh[@]}"} "${file[@]}" -t "$tag" .
 done

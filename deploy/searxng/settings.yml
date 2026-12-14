@@ -43,3 +43,10 @@ search:
   formats:
     - html
     - json
+# Its one way out (specs/073, ADR 0071): every engine's request goes
+# through its proxy, which opens public addresses on ports 80 and 443
+# only; SearXNG itself is on internal networks only.
+outgoing:
+  proxies:
+    all://:
+      - http://searxng-out:3128

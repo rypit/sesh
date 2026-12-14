@@ -175,6 +175,11 @@ mod tests {
                 body.contains("\n      DISABLE_ADMIN_UI: \"True\""),
                 "{service:?} keeps LiteLLM's admin page"
             );
+            // specs/073 US4: nor fetches an image a message names by URL.
+            assert!(
+                body.contains("\n      MAX_IMAGE_URL_DOWNLOAD_SIZE_MB: \"0\""),
+                "{service:?} fetches images by URL"
+            );
         }
     }
 

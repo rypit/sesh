@@ -1047,6 +1047,18 @@ pub const CHANNEL_ALIASES: [(&str, ChannelKind); 3] = [
 /// `agent-main`'s model unless the operator names another.
 pub const CHANNEL_TEXT_ALIAS: &str = "sesh-vision";
 
+impl ChannelKind {
+    /// The router's route a call of this kind takes: the only routes the
+    /// gateway's router key may call (specs/073 US4).
+    pub const fn route(self) -> &'static str {
+        match self {
+            ChannelKind::Text => "/v1/chat/completions",
+            ChannelKind::Vectors => "/v1/embeddings",
+            ChannelKind::Scores => "/v1/rerank",
+        }
+    }
+}
+
 pub fn is_channel_alias(alias: &str) -> bool {
     alias.starts_with(CHANNEL_ALIAS_PREFIX)
 }

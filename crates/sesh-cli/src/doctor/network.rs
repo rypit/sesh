@@ -35,6 +35,12 @@ pub(super) fn network_check_with(
         browsers: &browsers,
         // The test-only inference stack, when this stub stack asked for it.
         inference_stack: crate::inference_stack::selected(config).is_ok_and(|t| !t.is_empty()),
+        // A household's router reaches its inference server through its
+        // forwarder (specs/073).
+        router_out: crate::ways_out::household_router_out(config)
+            .ok()
+            .flatten()
+            .map(|r| r.port),
     };
     let mut problems = vec![];
     match compose.service_networks() {

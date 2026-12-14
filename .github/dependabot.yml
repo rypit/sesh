@@ -44,3 +44,12 @@ updates:
     groups:
       executor:
         patterns: ["*"]
+  # The agent runtime's packages (specs/073): installed with
+  # --ignore-scripts, kept current here.
+  - package-ecosystem: npm
+    directory: /runtime
+    schedule:
+      interval: weekly
+    groups:
+      runtime:
+        patterns: ["*"]

@@ -4,6 +4,7 @@
 - **Date**: 2026-11-30
 - **Feature**: specs/020-hardening
 - **Supersedes / Amends**: amends ADR 0009 (the feed check is now the gateway's too), and ADR 0020 (the audit log gains a retention path). The constitution is unchanged: principles VI and VIII gain checks, and no principle changes
+- **Amended by**: ADR 0071 (the host egress follow-up: Miniflux, SearXNG, ntfy and the router go out only through a proxy or forwarder)
 
 ## Context
 

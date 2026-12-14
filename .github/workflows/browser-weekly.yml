@@ -1,0 +1,34 @@
+name: browser-weekly
+
+# The agent's browser installs Debian's current Chromium, with no version
+# pin of its own (deploy/browser.Dockerfile), so its security fixes come
+# only with a fresh build (specs/073 US6). Each week this builds the image
+# from fresh layers, with no cache, and prints the Chromium it got, so a
+# build that breaks shows here before an operator rebuilds (`make images`,
+# which builds the browser fresh too; `sesh doctor` warns when theirs is
+# over 14 days old).
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the browser image from fresh layers
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/browser.Dockerfile
+          tags: sesh-browser:weekly
+          pull: true
+          no-cache: true
+          load: true
+      - name: Report its Chromium
+        run: docker run --rm --entrypoint chromium sesh-browser:weekly --version

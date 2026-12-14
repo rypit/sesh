@@ -12,7 +12,8 @@ pub(crate) const APPROVALS: &str = "http://127.0.0.1:7002";
 pub(crate) const ADMIN: &str = "http://127.0.0.1:7005";
 pub(crate) const NTFY: &str = "http://127.0.0.1:8090";
 
-/// The stub's fake publisher, as Miniflux reaches it on `feeds-egress`.
+/// The stub's fake publisher, as Miniflux reaches it through its proxy,
+/// `feeds-out`, on `feeds-egress` (specs/073).
 pub(crate) const FAKE_NEWS: &str = "http://stub-llm:8000/fake/news";
 /// The stub's fake bank (`compose::STUB_SITES`), as the browser reaches it.
 pub(crate) const BANK_SITE: &str = "http://fake-bank.test:8000";
@@ -188,6 +189,7 @@ impl Stack {
             "compose.relax.yaml",
             "compose.inference.yaml",
             "generated.yaml",
+            "ways-out.yaml",
         ] {
             if c.join(f).exists() {
                 cmd.arg("-f").arg(c.join(f));
@@ -201,6 +203,9 @@ impl Stack {
             .env("SESH_ROUTER_PORT", "4000")
             // What `sesh up` passes for the default approvals address;
             // only interpolated here, never recreated.
+            // `sesh` runs the gateway image by its id (specs/073 US6);
+            // so does this, or Compose would recreate what uses it.
+            .env("SESH_GATEWAY_IMAGE", gateway_image_id())
             .env(
                 "SESH_WEBUI_CSP",
                 "img-src 'self' data: blob:; media-src 'self' data: blob:; frame-src http://127.0.0.1:7002 blob:; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'self'; frame-ancestors 'self'",
@@ -1784,4 +1789,21 @@ pub(crate) fn assert_printed_no_secret_but(stack: &Stack, outputs: &[String], sh
             assert!(!o.contains(&v), "L-SEC-032: sesh printed {k}'s value");
         }
     }
+}
+
+/// The id of `sesh-gateway:dev`, as `sesh` resolves it (specs/073 US6).
+pub(crate) fn gateway_image_id() -> String {
+    let out = Command::new("docker")
+        .args([
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "sesh-gateway:dev",
+        ])
+        .output()
+        .expect("run docker image inspect");
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(id.starts_with("sha256:"), "no sesh-gateway:dev image: {id}");
+    id
 }
