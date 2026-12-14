@@ -7,11 +7,11 @@
 
 use super::cdp::{HUB, Page, read_fresh};
 use super::downloads::{self, Captured};
-use super::sites::{HOME_NETWORK, check_url, on_site};
+use super::sites::{HOME_NETWORK, OTHER_PORT, check_url, on_site};
 use super::{LOGIN, LOGINS, settings, store, totp};
 use crate::core::cards::model::words::Host;
 use crate::core::cx::{CardRef, Cx, Effect, Outcome, Refusal};
-use crate::core::declare::Words;
+use crate::core::declare::{Described, Shows, Words};
 use crate::core::input::NoArgs;
 use crate::core::refs::NewFile;
 use futures_util::future::BoxFuture;
@@ -44,6 +44,9 @@ const CHANGED: Words = Words::new(
 );
 const COVERED: Words = Words::new(
     "Something else on the page covers that element, so a click there would land on it; nothing was clicked. Take a new snapshot.",
+);
+const FORM_CHANGED: Words = Words::new(
+    "What the form sends changed after your owner was asked about it; nothing was sent. Take a new snapshot and submit with its new `form`.",
 );
 const NOTHING_HELD: Words = Words::new(
     "Nothing is waiting to send to that site any more; the page moved on. Take a new snapshot.",
@@ -87,8 +90,8 @@ fn site_of(s: &str) -> Result<Host, Refusal> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Address {
-    /// An http or https address.
-    #[schemars(length(min = 1, max = 2000))]
+    /// An http or https address, of at most 1024 characters (F2).
+    #[schemars(length(min = 1, max = 1024))]
     pub url: String,
 }
 
@@ -127,6 +130,9 @@ pub struct Submit {
     /// The button's label, as the snapshot gives it.
     #[schemars(length(max = 100))]
     pub label: String,
+    /// The button's form, as the snapshot's `form` gives it.
+    #[schemars(length(min = 1, max = 64))]
+    pub form: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -431,12 +437,14 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let r = read_fresh(&p.cdp, &proxy, url.as_str(), max, timeout(cx)).await;
         let refused = s.refused();
         match r {
-            Ok(_) if own_host_refused(&url, &refused) => Err(Refusal::Invalid(HOME_NETWORK)),
+            Ok(_) if own_host_refused(&url, &refused).is_some() => {
+                Err(Refusal::Invalid(refused_as(&url, &refused)))
+            }
             Ok(v) => {
                 note_opened(cx, &url).await?;
                 Ok(Outcome::result(v))
             }
-            Err(_) if !refused.is_empty() => Err(Refusal::Invalid(HOME_NETWORK)),
+            Err(_) if !refused.is_empty() => Err(Refusal::Invalid(refused_as(&url, &refused))),
             Err(_) => Err(Refusal::Outside(NOT_LOADED)),
         }
     })
@@ -446,10 +454,28 @@ pub fn read<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
 /// browser shows a refused tunnel as an error page; over plain http it
 /// draws the port's own 403 answer at the page's address, as if the page
 /// had loaded, so the refusal is told by the host alone.
-fn own_host_refused(url: &url::Url, refused: &[String]) -> bool {
-    url.host_str()
-        .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
-        .is_some_and(|h| refused.iter().any(|r| r.eq_ignore_ascii_case(h)))
+/// The port's refusals are told by `host`, or by `host:port` for a port
+/// other than the web's (specs/072 FR-005): which words say why.
+fn own_host_refused(url: &url::Url, refused: &[String]) -> Option<Words> {
+    let h = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let port = url.port_or_known_default().unwrap_or(80);
+    let with_port = format!("{h}:{port}");
+    if refused.iter().any(|r| r.eq_ignore_ascii_case(&with_port)) {
+        Some(OTHER_PORT)
+    } else if refused.iter().any(|r| r.eq_ignore_ascii_case(h)) {
+        Some(HOME_NETWORK)
+    } else {
+        None
+    }
+}
+
+/// Why the page's load was refused: its own host's refusal, or the home
+/// network's when only another host was.
+fn refused_as(url: &url::Url, refused: &[String]) -> Words {
+    own_host_refused(url, refused).unwrap_or(HOME_NETWORK)
 }
 
 /// `browser.snapshot`: the page now.
@@ -513,13 +539,13 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let r = p.navigate(url.as_str(), timeout(cx)).await;
         let refused = s.refused();
         let snap = snapshot_of(&p).await;
-        let main_refused = own_host_refused(&url, &refused)
+        let main_refused = own_host_refused(&url, &refused).is_some()
             || snap
                 .as_ref()
                 .map(|v| v["url"].as_str().unwrap_or("").starts_with("chrome-error:"))
                 .unwrap_or(true);
         if !refused.is_empty() && (r.is_err() || main_refused) {
-            return Err(Refusal::Invalid(HOME_NETWORK));
+            return Err(Refusal::Invalid(refused_as(&url, &refused)));
         }
         r.map_err(|_| Refusal::Outside(NOT_LOADED))?;
         note_opened(cx, &url).await?;
@@ -527,7 +553,7 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
         let mut snap = snap?;
         if !refused.is_empty() {
             snap["blocked"] = json!(format!(
-                "{} request(s) to the home network were blocked",
+                "{} request(s) to the home network or another port were blocked",
                 refused.len()
             ));
         }
@@ -535,9 +561,31 @@ pub fn open<'a>(cx: &'a mut Cx<'_>, a: Address) -> Run<'a> {
     })
 }
 
-/// The element `n` as the page has it now.
+/// The element `n` as the page has it now, on the site the browser
+/// process says the page is on (threat model F30): where the page's own
+/// script says otherwise, the element is on no site, and no check of a
+/// site passes.
 async fn target(p: &Page, n: u32) -> Result<Value, Refusal> {
-    p.run("target", json!({"n": n})).await.map_err(script)
+    let mut t = p.run("target", json!({"n": n})).await.map_err(script)?;
+    let at = url_now(p).await?;
+    let site = at.host_str().unwrap_or("");
+    if t["site"].as_str() != Some(site) {
+        t["site"] = Value::Null;
+        t["host"] = Value::Null;
+    }
+    Ok(t)
+}
+
+/// The page's address, from the browser process (F30).
+async fn url_now(p: &Page) -> Result<url::Url, Refusal> {
+    let at = p
+        .url_now()
+        .await
+        .map_err(|_| Refusal::Outside(BROWSER_DOWN))?;
+    Ok(
+        url::Url::parse(&at)
+            .unwrap_or_else(|_| url::Url::parse("about:blank").expect("an address")),
+    )
 }
 
 /// `browser.click`: an element that doesn't submit a form.
@@ -618,7 +666,111 @@ pub fn check_submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> BoxFuture<'a, Result<(
         if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
+        // What the form sends is frozen the first time: the person's
+        // card shows that, and the submit runs only while it still is
+        // (threat model F7). Changed since, the form gets a new token,
+        // so an ask about the old one can't run.
+        let now = form_sends(&p, a.n, &a.form).await?;
+        match p.frozen(&a.form) {
+            None => p.freeze(&a.form, now),
+            Some(was) if was == now => {}
+            Some(_) => {
+                p.unfreeze(&a.form);
+                let _ = p.run("renew", json!({"n": a.n})).await;
+                return Err(Refusal::Conflict(FORM_CHANGED));
+            }
+        }
         Ok(())
+    })
+}
+
+/// What the form behind button `n` sends now, when it is the form named
+/// `token`: its fields as the person's card shows them (no token).
+async fn form_sends(p: &Page, n: u32, token: &str) -> Result<Value, Refusal> {
+    let mut v = p.run("form", json!({"n": n})).await.map_err(script)?;
+    if v["token"].as_str() != Some(token) {
+        return Err(Refusal::Conflict(CHANGED));
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("token");
+    }
+    Ok(v)
+}
+
+/// The most characters of one field's value the card shows.
+const FIELD_SHOWN: usize = 300;
+
+/// What a frozen form sends, as lines for the person's card.
+fn sends_lines(v: &Value) -> String {
+    let mut lines = vec![];
+    for f in v["fields"].as_array().into_iter().flatten() {
+        let label = f["label"].as_str().unwrap_or("").trim();
+        let label = if label.is_empty() {
+            "(no label)"
+        } else {
+            label
+        };
+        let value = if f.get("filled").is_some() {
+            if f["filled"] == true {
+                "(hidden, filled in)".to_string()
+            } else {
+                "(empty)".to_string()
+            }
+        } else if f.get("checked").is_some() {
+            if f["kind"] == "option" {
+                "chosen".to_string()
+            } else if f["checked"] == true {
+                "ticked".to_string()
+            } else {
+                "not ticked".to_string()
+            }
+        } else {
+            let one: String = f["value"]
+                .as_str()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            match one.chars().count() {
+                0 => "(empty)".to_string(),
+                n if n > FIELD_SHOWN => {
+                    format!("{}…", one.chars().take(FIELD_SHOWN).collect::<String>())
+                }
+                _ => one,
+            }
+        };
+        lines.push(format!("{label}: {value}"));
+    }
+    let more = v["more"].as_u64().unwrap_or(0);
+    if more > 0 {
+        lines.push(format!("And {more} more field(s), not shown"));
+    }
+    match v["hidden"].as_u64().unwrap_or(0) {
+        0 => {}
+        1 => lines.push("And 1 value the page set itself, not shown".into()),
+        n => lines.push(format!("And {n} values the page set itself, not shown")),
+    }
+    if lines.is_empty() {
+        lines.push("Nothing but the button".into());
+    }
+    lines.join("\n")
+}
+
+/// What a submit's card shows it sends: the form as frozen when it was
+/// asked about, read from the agent's browser when the card is drawn.
+pub fn about_submit<'a>(
+    cx: &'a mut Cx<'_>,
+    a: Submit,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let at = cx.session().at()?;
+        let p = HUB.existing(&at).await.ok_or(Refusal::NotFound)?;
+        let v = p.frozen(&a.form).ok_or(Refusal::NotFound)?;
+        Ok(vec![Described {
+            label: Words::new("It sends"),
+            value: sends_lines(&v),
+            kind: Shows::Quote,
+        }])
     })
 }
 
@@ -631,6 +783,12 @@ pub fn submit<'a>(cx: &'a mut Cx<'_>, a: Submit) -> Run<'a> {
         if !same(&t, &a.site, &a.label, |t| sends(t, &a.sends_to)) {
             return Err(Refusal::Conflict(CHANGED));
         }
+        // Only what the person was shown is sent (F7).
+        if p.frozen(&a.form) != Some(form_sends(&p, a.n, &a.form).await?) {
+            return Err(Refusal::Conflict(FORM_CHANGED));
+        }
+        p.unfreeze(&a.form);
+        let _ = p.run("renew", json!({"n": a.n})).await;
         // The person said yes to a send there: the page may, while it runs.
         p.open_sends(Some(&a.sends_to), timeout(cx) + Duration::from_secs(5));
         let clicked = click_on(&p, &t).await;
@@ -652,12 +810,7 @@ pub fn check_send<'a>(cx: &'a mut Cx<'_>, a: Send) -> BoxFuture<'a, Result<(), R
         site_of(&a.sends_to)?;
         let p = page_keeping(cx).await?;
         not_persons(cx, &p).await?;
-        let on = p.run("ready", json!({})).await.map_err(script)?;
-        let here = url::Url::parse(on["url"].as_str().unwrap_or(""))
-            .ok()
-            .as_ref()
-            .and_then(host_of)
-            .unwrap_or_default();
+        let here = host_of(&url_now(&p).await?).unwrap_or_default();
         let to = a.sends_to.trim_end_matches('.').to_ascii_lowercase();
         if here != a.site.trim_end_matches('.').to_ascii_lowercase() {
             return Err(Refusal::Conflict(CHANGED));
@@ -725,7 +878,11 @@ pub fn login<'a>(cx: &'a mut Cx<'_>, a: Login) -> Run<'a> {
         let p = page(cx).await?;
         let f = p.run("login_fields", json!({})).await.map_err(script)?;
         let http = settings(cx).http_login;
-        if !on_site(f["url"].as_str().unwrap_or(""), &host, http) {
+        // Where the browser process says the page is, and the page's
+        // script agrees (F30).
+        let at = url_now(&p).await?;
+        let script_at = url::Url::parse(f["url"].as_str().unwrap_or("")).map(|u| u.origin());
+        if script_at != Ok(at.origin()) || !on_site(at.as_str(), &host, http) {
             return Err(Refusal::Invalid(NOT_ON_SITE));
         }
         if f["pass"].as_u64().unwrap_or(0) == 0 {

@@ -23,6 +23,7 @@
 //! succeeds, and only for the features the run's agent is granted.
 //! Housekeeping is `deferred.rs`'s.
 
+use super::audit::{Entry, Outcome as Logged, Who};
 use super::cx::{Actor, AgentId, Cx, Effect, Outcome, Owner, Refusal, SessionRef};
 use super::data::Scope;
 use super::declare::{Call, Carry, Feature, Turn, TurnEnded, TurnKind};
@@ -38,6 +39,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const TURN_MAX: usize = 4000;
 /// The most characters of all features' before-a-turn text together.
 pub const TURN_TOTAL: usize = 12_000;
+/// The most hosts a turn's egress row names; the rest are counted.
+pub const EGRESS_NAMED: usize = 100;
 /// The most of the person's message a before-a-turn hook is given.
 pub const MESSAGE_MAX: usize = 2000;
 
@@ -239,6 +242,7 @@ impl Kernel {
             })
             .await
             .unwrap_or_default();
+        self.egress_row(&run).await;
         for f in self.hooked(&run.agent) {
             let Some(h) = f.hooks.after_turn else {
                 continue;
@@ -256,6 +260,32 @@ impl Kernel {
                 self.hook_effects(&run, f, effects).await;
             }
         }
+    }
+
+    /// The hosts the egress port reached for `run`'s agent since the last
+    /// turn, as one audit row of the run (threat model F2; ADR 0070 d2):
+    /// at most [`EGRESS_NAMED`] by name, the rest counted, and those
+    /// reached while the person drove a session only counted. A turn
+    /// that reached nothing writes nothing.
+    async fn egress_row(&self, run: &Run) {
+        let reached = self.contacts.take(&run.agent.0);
+        if reached.is_empty() {
+            return;
+        }
+        let named = reached.hosts.len();
+        let hosts: Vec<&String> = reached.hosts.iter().take(EGRESS_NAMED).collect();
+        let mut e = Entry::new(Who::Core, Logged::Allowed);
+        e.agent = Some(run.agent.0.clone());
+        e.owner = Some(run.owner.0.clone());
+        e.run = Some(run.id.0);
+        e.action = Some("egress".into());
+        e.args = serde_json::json!({
+            "hosts": hosts,
+            "more": named.saturating_sub(EGRESS_NAMED),
+            "unnamed": reached.unnamed,
+        });
+        e.reason = Some("hosts reached through the egress port this turn".into());
+        let _ = self.audit.write(&e).await;
     }
 }
 
@@ -363,6 +393,52 @@ mod tests {
             .map(|d| d.key)
             .collect();
         assert_eq!(notes, vec!["items".to_string(), "other".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn the_hosts_the_egress_port_reached_are_one_audit_row_a_turn() {
+        // Threat model F2 (ADR 0070 d2): after a turn, the hosts the
+        // agent's container reached are one audit row of the run, by name
+        // while the agent drove and counted while the person did; nothing
+        // is written for a turn that reached none.
+        use crate::core::egress::Gate;
+        let w = world(REG, |_| {}).await;
+        let ana = Owner("ana".into());
+        let _ = w.agent("a1", 2);
+        w.kernel.reached("a1", "news.example");
+        w.kernel.reached("a1", "cdn.news.example");
+        w.kernel.reached("a1", "news.example");
+        w.kernel.take_over_for_test("probe", "a1", "g");
+        w.kernel.reached("a1", "where-the-person-went.example");
+        w.kernel.after_turn(&ana, RunId(2)).await;
+        let rows: Vec<_> =
+            w.db.audit_rows()
+                .await
+                .into_iter()
+                .filter(|r| r["action"] == "egress")
+                .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!(
+            (r["actor"].as_str(), r["agent"].as_str()),
+            (Some("core"), Some("a1"))
+        );
+        assert_eq!(r["owner"], "ana");
+        assert_eq!(r["run"], 2);
+        assert_eq!(
+            r["args"],
+            json!({"hosts": ["cdn.news.example", "news.example"], "more": 0, "unnamed": 1})
+        );
+        assert!(!r.to_string().contains("where-the-person-went"));
+        // Handed out once: the next turn writes nothing.
+        w.kernel.after_turn(&ana, RunId(2)).await;
+        let n =
+            w.db.audit_rows()
+                .await
+                .iter()
+                .filter(|r| r["action"] == "egress")
+                .count();
+        assert_eq!(n, 1);
     }
 
     #[test]

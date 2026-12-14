@@ -1,6 +1,6 @@
 # 0054. The browser holds what a page sends until the person says yes
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0070
 - **Date**: 2026-12-13
 - **Feature**: specs/056-browser-holds-sends
 - **Supersedes / Amends**: ADR 0053 and the browser's asks (specs/010, specs/049): "a form is sent only by submit" becomes "a page sends only with a yes"

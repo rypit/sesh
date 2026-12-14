@@ -102,6 +102,7 @@ fn settings() -> anyhow::Result<GatewaySettings> {
     };
     let s: GatewaySettings = toml::from_str(&std::fs::read_to_string(&path)?)?;
     s.validate()?;
+    sesh_gateway::core::outside::set_own_addresses(&s.own_addresses);
     check_settings(registry(), &s.features).map_err(anyhow::Error::msg)?;
     check_addresses(registry(), &s.outside).map_err(anyhow::Error::msg)?;
     Ok(s)

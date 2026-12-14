@@ -2404,6 +2404,34 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_sends_everything_to_the_egress_port_and_takes_no_page_as_its_driver() {
+        // specs/072 FR-001, FR-008 (threat model F1, F30): every request,
+        // loopback too, goes to the egress port, WebSockets as SOCKS5 to
+        // the same port; no page's Origin may open the CDP port.
+        let start = include_str!("../../../../deploy/browser/start.sh");
+        let flags: String = start
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!flags.contains("remote-allow-origins"), "{start}");
+        assert!(
+            flags.contains(
+                "--proxy-server=\"http=$SESH_PROXY;https=$SESH_PROXY;socks=socks5://$HOSTPORT\""
+            ),
+            "{start}"
+        );
+        assert!(
+            flags.contains("HOSTPORT=\"${SESH_PROXY#http://}\""),
+            "{start}"
+        );
+        assert!(
+            flags.contains("--proxy-bypass-list=\"<-loopback>\""),
+            "{start}"
+        );
+    }
+
+    #[test]
     fn browsers_have_a_health_check() {
         // #30: Chrome's own debugging port answers, inside the container.
         let b = browser_compose_service("bob");

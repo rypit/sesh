@@ -208,6 +208,7 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
             agent,
             allow: g.kernel.settings.egress_allow.clone(),
             refusals: g.kernel.egress.clone(),
+            gate: Some(g.kernel.clone()),
         };
         servers.push(tokio::spawn(proxy.serve(listener)));
     }

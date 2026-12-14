@@ -23,15 +23,40 @@ use axum::extract::State;
 use axum::http::header;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
+use futures_util::future::BoxFuture;
 use serde_json::json;
-use sesh_gateway::core::egress::{Proxy, Refusals};
-use sesh_gateway::features::browser::cdp::{Page, read_fresh, ws_url};
-use std::sync::{Arc, Mutex};
+use sesh_gateway::core::egress::{Gate, Proxy, Refusals};
+use sesh_gateway::features::browser::cdp::{Page, proxy_rules, read_fresh, ws_url};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 
 #[derive(Default, Clone)]
 struct Seen(Arc<Mutex<Vec<String>>>);
+
+/// The kernel's gate, as far as this test needs it: a WebSocket waits
+/// with the page's sends (specs/072 FR-001), and each host reached is
+/// kept.
+#[derive(Default)]
+struct PageGate {
+    page: OnceLock<Arc<Page>>,
+    reached: Mutex<Vec<String>>,
+}
+
+impl Gate for PageGate {
+    fn socket<'a>(&'a self, _agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match self.page.get() {
+                Some(p) => p.hold_socket(host).await,
+                None => false,
+            }
+        })
+    }
+
+    fn reached(&self, _agent: &str, host: &str) {
+        self.reached.lock().unwrap().push(host.to_string());
+    }
+}
 
 /// The test's sites, on loopback: an article, a form, downloads, pages
 /// whose parts or redirects reach the home network.
@@ -50,6 +75,9 @@ async fn site(seen: Seen) -> u16 {
         .route("/redirect", get(|| async { Redirect::temporary("http://10.0.0.1/secret") }))
         .route("/sub", get(|| async { Html("<html><body><p>Hello</p><img src='http://192.168.1.1/x.png'></body></html>") }))
         .route("/socket", get(|| async { Html("<html><body><p>Talking</p><script>new WebSocket('ws://172.16.5.4/live')</script></body></html>") }))
+        // Threat model F1: a WebSocket to the site itself, which no Fetch
+        // pause sees.
+        .route("/chat", get(|| async { Html("<html><body><p>Chat</p><script>new WebSocket('ws://' + location.host + '/live')</script></body></html>") }))
         // specs/049: a page to really use (a word, a field, something to
         // hover, a menu of its own), one that opens windows, one that asks
         // with the browser's own dialogs.
@@ -80,9 +108,8 @@ fn free_port() -> u16 {
 fn flags(cdp: u16, proxy: &str, profile: &str) -> Vec<String> {
     [
         &format!("--remote-debugging-port={cdp}"),
-        "--remote-allow-origins=*",
         &format!("--user-data-dir={profile}"),
-        &format!("--proxy-server={proxy}"),
+        &format!("--proxy-server={}", proxy_rules(proxy)),
         "--proxy-bypass-list=<-loopback>",
         "--disable-background-networking",
         "--disable-component-update",
@@ -203,11 +230,13 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     let refusals = Refusals::default();
     let pl = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("http://{}", pl.local_addr().unwrap());
+    let gate = Arc::new(PageGate::default());
     tokio::spawn(
         Proxy {
             agent: "a".into(),
             allow: vec!["localhost".into()],
             refusals: refusals.clone(),
+            gate: Some(gate.clone()),
         }
         .serve(pl),
     );
@@ -224,6 +253,7 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     }
     let ws = ws.expect("Chromium started and answers on its debugging port");
     let p = Page::open(&ws).await.unwrap();
+    let _ = gate.page.set(p.clone());
     let t = Duration::from_secs(15);
     let base = format!("http://localhost:{port}");
 
@@ -275,6 +305,28 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     assert_eq!(t_go["site"], "localhost");
     // Threat model F7: the card says where the form sends.
     assert_eq!(t_go["sends_to"], "localhost");
+    // ...and what its fields hold, a password only as filled in; the
+    // form's token is the snapshot's (specs/072 FR-004).
+    let form = p.run("form", json!({"n": go})).await.unwrap();
+    let token = els.iter().find(|e| e["n"] == go).unwrap()["form"].clone();
+    assert!(
+        token.is_string() && form["token"] == token,
+        "{form} {token}"
+    );
+    let fields = form["fields"].to_string();
+    assert!(
+        fields.contains("lighthouse secret") && fields.contains("\"filled\":true"),
+        "{form}"
+    );
+    assert!(
+        !form.to_string().contains("hunter2"),
+        "a password never leaves the page"
+    );
+    p.run("renew", json!({"n": go})).await.unwrap();
+    assert_ne!(
+        p.run("form", json!({"n": go})).await.unwrap()["token"],
+        token
+    );
 
     // L-FIL-025, L-OTH-017: a download of an allowed type is taken by the
     // gateway, bytes and all; a disallowed or oversized one (also unsized)
@@ -389,6 +441,31 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     assert!(
         !r.is_empty() && r.iter().all(|h| h == "172.16.5.4"),
         "a WebSocket to the home network: {r:?}"
+    );
+    // Threat model F1 (specs/072 FR-001): a WebSocket reaches the port as
+    // SOCKS5 and waits with the page's sends until they are let go; the
+    // CDP port takes no page's Origin (F30: no --remote-allow-origins).
+    p.navigate(&format!("{base}/chat"), t).await.unwrap();
+    let mut held = vec![];
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        held = p.held_sends();
+        if !held.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        held.iter()
+            .any(|h| h.method == "WEBSOCKET" && h.to == "localhost"),
+        "a WebSocket is held as a send"
+    );
+    assert_eq!(p.release_sends("localhost").await, 1);
+    assert!(
+        gate.reached
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| h == "localhost")
     );
 
     // L-CRD-044, L-OTH-017: the live view's pictures.

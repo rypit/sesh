@@ -1,8 +1,11 @@
 // The gateway's own page script (specs/010 research.md R5). It runs in an
 // isolated world the page's scripts can't see or change, and is the only
 // script ever evaluated in the agent's browser: the agent supplies none.
-// It never returns a field's value (FR-012). An error is one of its fixed
-// codes, which the gateway puts in its own words.
+// It never returns a field's value (FR-012), except to the gateway's own
+// `form` op, whose values go only on the person's submit card (threat
+// model F7) and never to the agent; a password's value never leaves the
+// page. An error is one of its fixed codes, which the gateway puts in its
+// own words.
 (function (op, args) {
   const g = globalThis;
   if (!g.__seshEls) g.__seshEls = [];
@@ -65,6 +68,54 @@
     const action = e.getAttribute('formaction') || (f && f.getAttribute('action')) || location.href;
     try { return new URL(action, location.href).hostname; } catch (_) { return null; }
   }
+  // The form a submitting button sends, and the token that names it
+  // until the gateway renews it (specs/072 FR-004): a form put in its
+  // place has another.
+  function formOf(e) { return e.form || e.closest('form') || e; }
+  function token(f) {
+    if (!g.__seshForms) g.__seshForms = new WeakMap();
+    let t = g.__seshForms.get(f);
+    if (!t) {
+      const b = new Uint8Array(8);
+      crypto.getRandomValues(b);
+      t = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      g.__seshForms.set(f, t);
+    }
+    return t;
+  }
+  // What the form behind button n sends, for the person's card: each
+  // field's label and value (a password only whether it is filled), how
+  // many hidden fields the page set itself (never their values), and the
+  // token.
+  const MAX_FORM_FIELDS = 40, MAX_FORM_VALUE = 2000;
+  function formView(n) {
+    const e = el(n);
+    if (!e || !submits(e)) return { error: 'gone' };
+    const f = formOf(e);
+    const controls = f.tagName === 'FORM' ? Array.from(f.elements) : [];
+    const fields = [];
+    let hidden = 0;
+    for (const x of controls) {
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(x.tagName) || x.disabled) continue;
+      const ty = (x.type || '').toLowerCase();
+      if (['submit', 'button', 'reset', 'image'].includes(ty)) continue;
+      if (ty === 'hidden') { hidden++; continue; }
+      const one = { label: label(x) || x.name || '', kind: kind(x) };
+      if (ty === 'password') one.filled = !!x.value;
+      else if (ty === 'checkbox' || ty === 'radio') { if (ty === 'radio' && !x.checked) continue; one.checked = !!x.checked; }
+      else if (x.tagName === 'SELECT') one.value = Array.from(x.selectedOptions).map(o => clean(o.text, 200)).join(', ');
+      else if (ty === 'file') one.value = Array.from(x.files || []).map(fl => fl.name).join(', ');
+      else one.value = String(x.value).slice(0, MAX_FORM_VALUE);
+      fields.push(one);
+    }
+    return { token: token(f), fields: fields.slice(0, MAX_FORM_FIELDS), more: Math.max(0, fields.length - MAX_FORM_FIELDS), hidden };
+  }
+  function renew(n) {
+    const e = el(n);
+    if (e && g.__seshForms) g.__seshForms.delete(formOf(e));
+    return { ok: true };
+  }
+
   function interactive() {
     const sel = 'a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], summary';
     return Array.from(document.querySelectorAll(sel)).filter(e => !e.disabled && visible(e)).slice(0, MAX_ELEMENTS);
@@ -85,6 +136,7 @@
     if (k === 'submit button' && submits(e)) {
       const to = sendsTo(e);
       if (to) d.to = to;
+      d.form = token(formOf(e));
     }
     return d;
   }
@@ -239,6 +291,8 @@
     case 'login_fields': return loginFields();
     case 'extract': return extract(args.max_bytes);
     case 'set_file': return setFile(args.n, args.name, args.type, args.b64);
+    case 'form': return formView(args.n);
+    case 'renew': return renew(args.n);
     default: return { error: 'unknown op' };
   }
 })
