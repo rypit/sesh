@@ -234,9 +234,9 @@ pub fn create<'a>(cx: &'a mut Cx<'_>, a: Create) -> BoxFuture<'a, Result<Outcome
     })
 }
 
-/// Drive's own word on file `id`: its title and its type. Refused when
-/// it is trashed.
-async fn known(cx: &Cx<'_>, id: &str) -> Result<(Option<String>, String), Refusal> {
+/// Drive's own word on file `id`: its title, its type and its owner.
+/// Refused when it is trashed.
+async fn known(cx: &Cx<'_>, id: &str) -> Result<Known, Refusal> {
     let r = client::drive(
         cx,
         client::GET_FILE_METADATA,
@@ -247,14 +247,25 @@ async fn known(cx: &Cx<'_>, id: &str) -> Result<(Option<String>, String), Refusa
         return Err(Refusal::Invalid(TRASHED));
     }
     let mime = r["mimeType"].as_str().ok_or(Refusal::Outside(UNREADABLE))?;
-    let title = client::file(&r)["title"].as_str().map(str::to_string);
-    Ok((title, mime.to_string()))
+    let f = client::file(&r);
+    let text = |k: &str| f[k].as_str().map(str::to_string);
+    Ok(Known {
+        title: text("title"),
+        mime: mime.to_string(),
+        owner: text("owner"),
+    })
+}
+
+/// What Drive says of a file, as [`known`] reads it.
+struct Known {
+    title: Option<String>,
+    mime: String,
+    owner: Option<String>,
 }
 
 /// An edit is made only to a Google Doc.
 async fn a_document(cx: &Cx<'_>, id: &str) -> Result<(), Refusal> {
-    let (_, mime) = known(cx, id).await?;
-    if mime == client::DOCUMENT {
+    if known(cx, id).await?.mime == client::DOCUMENT {
         Ok(())
     } else {
         Err(Refusal::Invalid(NOT_A_DOCUMENT))
@@ -262,22 +273,31 @@ async fn a_document(cx: &Cx<'_>, id: &str) -> Result<(), Refusal> {
 }
 
 /// What an edit's ask is about: the document as Drive names it, never
-/// as the call does. Read as the person when their card is drawn.
+/// as the call does, and whose it is (specs/071, threat model F19).
+/// Read as the person when their card is drawn.
 async fn about(cx: &Cx<'_>, id: &str) -> Result<Vec<Described>, Refusal> {
     self::id(id)?;
-    let (title, mime) = known(cx, id).await?;
-    Ok(vec![
+    let k = known(cx, id).await?;
+    let mut rows = vec![
         Described {
             label: Words::new("Document"),
-            value: title.unwrap_or_default(),
+            value: k.title.unwrap_or_default(),
             kind: Shows::Line,
         },
         Described {
             label: Words::new("Kind"),
-            value: client::kind_of(&mime).to_string(),
+            value: client::kind_of(&k.mime).to_string(),
             kind: Shows::Line,
         },
-    ])
+    ];
+    if let Some(owner) = k.owner {
+        rows.push(Described {
+            label: Words::new("Owner"),
+            value: owner,
+            kind: Shows::Line,
+        });
+    }
+    Ok(rows)
 }
 
 pub fn about_append<'a>(

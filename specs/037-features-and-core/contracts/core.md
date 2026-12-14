@@ -158,7 +158,7 @@ pub enum Does {                        // not `Effect`: that is §7's
 
 pub struct Change {
     pub scope: &'static [ScopeField],  // standing rules' fields (policy::ScopeField)
-    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, Gate) | Reading(Prompt, Asks)
+    pub ask: Ask,                      // Never | Always(Prompt) | PerCall(Prompt, Gate) | RuleIf(Prompt, Gate) | Reading(Prompt, Asks)
     pub standing: bool,                // Always allow / Always deny offered
     pub repeat_safe: bool,
     pub confirms: bool,                // its reply shows it took effect
