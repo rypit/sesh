@@ -1,9 +1,15 @@
 //! An ask's status page (L-APR-035, L-APR-036): where an MCP elicitation
-//! points. It says who waits for whom, for which action, and whether it
-//! is still waiting, and nothing else: no script, form, button, input,
-//! link or argument value, in no frame. It cannot decide anything: only
-//! `GET` is served (a `POST` is 405), and the ask stays as it is. An
-//! unknown id is 404.
+//! points. It says which agent waits for its owner's answer, for which
+//! action, and whether it is still waiting, and nothing else: no script,
+//! form, button, input, link, argument value or person's name, in no
+//! frame. It cannot decide anything: only `GET` is served (a `POST` is
+//! 405), and the ask stays as it is.
+//!
+//! Its address carries a token, an HMAC of the ask's id under a key the
+//! gateway draws at start and keeps in memory (threat model F32): only
+//! the elicitation that pointed at it opens it. A wrong token, or an
+//! unknown id, is 404, the same answer; after a restart old addresses
+//! are 404 too.
 
 use crate::core::asks;
 use crate::core::data::Scope;
@@ -11,7 +17,61 @@ use crate::core::kernel::Kernel;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use std::sync::Arc;
+
+/// The key of status page addresses: random, drawn at start, in memory.
+pub struct StatusKey(Vec<u8>);
+
+impl Default for StatusKey {
+    fn default() -> StatusKey {
+        StatusKey(sesh_core::util::random_bytes(32).expect("the system's random source"))
+    }
+}
+
+impl StatusKey {
+    fn mac(&self) -> Hmac<Sha256> {
+        <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0).expect("any key length")
+    }
+
+    fn token(&self, id: &str) -> String {
+        let mut m = self.mac();
+        m.update(id.as_bytes());
+        sesh_core::util::hex(&m.finalize().into_bytes())
+    }
+
+    /// Whether `token` is ask `id`'s, compared in constant time.
+    fn opens(&self, id: &str, token: &str) -> bool {
+        let Some(t) = unhex(token) else {
+            return false;
+        };
+        let mut m = self.mac();
+        m.update(id.as_bytes());
+        m.verify_slice(&t).is_ok()
+    }
+}
+
+/// `s` as bytes, if it is 64 lowercase hexadecimal characters.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    (0..32)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
+        .collect()
+}
+
+impl Kernel {
+    /// Ask `id`'s status page, as a path: `/status/<id>/<token>`.
+    pub fn status_path(&self, id: &str) -> String {
+        format!("/status/{id}/{}", self.status_key.token(id))
+    }
+}
 
 fn escape(s: &str) -> String {
     s.chars()
@@ -48,11 +108,15 @@ fn page(status: StatusCode, text: &str) -> Response {
         .into_response()
 }
 
-/// `GET /status/<ask>`.
-pub async fn status(State(k): State<Arc<Kernel>>, Path(id): Path<String>) -> Response {
+/// `GET /status/<ask>/<token>`.
+pub async fn status(
+    State(k): State<Arc<Kernel>>,
+    Path((id, token)): Path<(String, String)>,
+) -> Response {
     let plain = !id.is_empty()
         && id.len() <= 64
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && k.status_key.opens(&id, &token);
     let found = if plain {
         async {
             let mut conn = k.pool.conn().await?;
@@ -75,9 +139,7 @@ pub async fn status(State(k): State<Arc<Kernel>>, Path(id): Path<String>) -> Res
         None => format!("Agent {}", a.agent),
     };
     let state = match a.state.as_str() {
-        "pending" if a.expires_at > k.now() => {
-            "still waiting; decide on the card in your chat or on your phone"
-        }
+        "pending" if a.expires_at > k.now() => "still waiting; decide on the card in your chat",
         "pending" | "expired" => "expired",
         "denied" => "declined",
         _ => "approved",
@@ -85,8 +147,8 @@ pub async fn status(State(k): State<Arc<Kernel>>, Path(id): Path<String>) -> Res
     page(
         StatusCode::OK,
         &format!(
-            "{asker} is waiting for {}'s answer to {}.{}: {state}.",
-            a.owner, a.feature, a.action
+            "{asker} is waiting for its owner's answer to {}.{}: {state}.",
+            a.feature, a.action
         ),
     )
 }

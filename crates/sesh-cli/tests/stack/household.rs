@@ -621,6 +621,7 @@ fn the_runtime(h: &H) {
         runtimes: &[SAM, BEN],
         browsers: &[SAM],
         inference_stack: false,
+        router_out: None,
     };
     let mut want: Vec<String> = layout::networks_of_with(&rt, true, &install)
         .iter()

@@ -23,15 +23,42 @@ use axum::extract::State;
 use axum::http::header;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
+use futures_util::future::BoxFuture;
 use serde_json::json;
-use sesh_gateway::core::egress::{Proxy, Refusals};
-use sesh_gateway::features::browser::cdp::{Page, read_fresh, ws_url};
-use std::sync::{Arc, Mutex};
+use sesh_gateway::core::egress::{Gate, Proxy, Refusals};
+use sesh_gateway::features::browser::cdp::{
+    PERSON_SENDS, Page, Read, proxy_rules, read_fresh, ws_url,
+};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 
 #[derive(Default, Clone)]
 struct Seen(Arc<Mutex<Vec<String>>>);
+
+/// The kernel's gate, as far as this test needs it: a WebSocket waits
+/// with the page's sends (specs/072 FR-001), and each host reached is
+/// kept.
+#[derive(Default)]
+struct PageGate {
+    page: OnceLock<Arc<Page>>,
+    reached: Mutex<Vec<String>>,
+}
+
+impl Gate for PageGate {
+    fn socket<'a>(&'a self, _agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            match self.page.get() {
+                Some(p) => p.hold_socket(host).await,
+                None => false,
+            }
+        })
+    }
+
+    fn reached(&self, _agent: &str, host: &str) {
+        self.reached.lock().unwrap().push(host.to_string());
+    }
+}
 
 /// The test's sites, on loopback: an article, a form, downloads, pages
 /// whose parts or redirects reach the home network.
@@ -48,8 +75,18 @@ async fn site(seen: Seen) -> u16 {
             ([(header::CONTENT_TYPE, "application/pdf"), (header::CONTENT_DISPOSITION, "attachment; filename=\"chunked.pdf\"")], axum::body::Body::from_stream(futures_util::stream::iter(chunks)))
         }))
         .route("/redirect", get(|| async { Redirect::temporary("http://10.0.0.1/secret") }))
+        // specs/074: a redirect, and a refresh, to a site the page wasn't
+        // given (a name that resolves nowhere: nothing may even ask).
+        .route("/away", get(|| async { Redirect::temporary("http://elsewhere.invalid/landing") }))
+        .route("/refresh", get(|| async { Html("<html><head><meta http-equiv='refresh' content='0;url=http://elsewhere.invalid/next'></head><body><p>Moving</p></body></html>") }))
+        // specs/074 FR-007: a service worker that sends as it starts.
+        .route("/worker", get(|| async { Html("<html><body><p>Worker</p><script>navigator.serviceWorker.register('/sw.js')</script></body></html>") }))
+        .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], "self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(fetch('/got', {method: 'POST', body: 'by worker'})));") }))
         .route("/sub", get(|| async { Html("<html><body><p>Hello</p><img src='http://192.168.1.1/x.png'></body></html>") }))
         .route("/socket", get(|| async { Html("<html><body><p>Talking</p><script>new WebSocket('ws://172.16.5.4/live')</script></body></html>") }))
+        // Threat model F1: a WebSocket to the site itself, which no Fetch
+        // pause sees.
+        .route("/chat", get(|| async { Html("<html><body><p>Chat</p><script>new WebSocket('ws://' + location.host + '/live')</script></body></html>") }))
         // specs/049: a page to really use (a word, a field, something to
         // hover, a menu of its own), one that opens windows, one that asks
         // with the browser's own dialogs.
@@ -80,9 +117,8 @@ fn free_port() -> u16 {
 fn flags(cdp: u16, proxy: &str, profile: &str) -> Vec<String> {
     [
         &format!("--remote-debugging-port={cdp}"),
-        "--remote-allow-origins=*",
         &format!("--user-data-dir={profile}"),
-        &format!("--proxy-server={proxy}"),
+        &format!("--proxy-server={}", proxy_rules(proxy)),
         "--proxy-bypass-list=<-loopback>",
         "--disable-background-networking",
         "--disable-component-update",
@@ -203,11 +239,13 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     let refusals = Refusals::default();
     let pl = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("http://{}", pl.local_addr().unwrap());
+    let gate = Arc::new(PageGate::default());
     tokio::spawn(
         Proxy {
             agent: "a".into(),
             allow: vec!["localhost".into()],
             refusals: refusals.clone(),
+            gate: Some(gate.clone()),
         }
         .serve(pl),
     );
@@ -224,14 +262,66 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     }
     let ws = ws.expect("Chromium started and answers on its debugging port");
     let p = Page::open(&ws).await.unwrap();
+    let _ = gate.page.set(p.clone());
+    // What the browser says of its targets, in the test's output: what a
+    // failure here needs to be read.
+    if let Ok(v) = p.cdp.call("Browser.getVersion", json!({})).await {
+        eprintln!("browser: {}", v["product"]);
+    }
+    // The gateway's own auto-attach, asked again: an error shows here.
+    eprintln!(
+        "auto-attach: {:?}",
+        p.cdp
+            .call(
+                "Target.setAutoAttach",
+                sesh_gateway::features::browser::cdp::auto_attach_browser()
+            )
+            .await
+    );
+    let mut told = p.cdp.subscribe();
+    tokio::spawn(async move {
+        while let Ok(ev) = told.recv().await {
+            if ev.method.starts_with("Target.") {
+                let i = &ev.params["targetInfo"];
+                eprintln!(
+                    "{} on {:?}: session {} waiting {} type {} target {} opener {} url {}",
+                    ev.method,
+                    ev.session,
+                    ev.params["sessionId"],
+                    ev.params["waitingForDebugger"],
+                    i["type"],
+                    i["targetId"],
+                    i["openerId"],
+                    i["url"]
+                );
+            } else if ev.method == "Fetch.requestPaused" {
+                eprintln!(
+                    "Fetch.requestPaused on {:?}: {} {}",
+                    ev.session, ev.params["request"]["method"], ev.params["request"]["url"]
+                );
+            }
+        }
+    });
+    // The test's one site is the one opened (specs/074 FR-001).
+    let sites = vec!["localhost".to_string()];
+    p.guard(sites.clone(), vec![]);
     let t = Duration::from_secs(15);
     let base = format!("http://localhost:{port}");
 
     // L-OTH-017: a read is the article's main text as Markdown, in a fresh
     // context, through the egress port.
-    let page = read_fresh(&p.cdp, &proxy, &format!("{base}/article"), 50_000, t)
-        .await
-        .unwrap();
+    let Read::Page(page) = read_fresh(
+        &p.cdp,
+        &proxy,
+        &format!("{base}/article"),
+        &sites,
+        50_000,
+        t,
+    )
+    .await
+    .unwrap() else {
+        panic!("the article was read")
+    };
     let md = page["markdown"].as_str().unwrap();
     assert!(
         md.contains("# The Varden beacon") && md.contains("1873"),
@@ -239,11 +329,43 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     );
     assert!(!md.contains("menu") && !md.contains("color:red"), "{md}");
 
-    // L-EGR-018: a redirect to the home network is refused by the port.
+    // L-EGR-018, specs/074 FR-005: a read's redirect to a site it wasn't
+    // given, the home network's or any other, is stopped in the browser:
+    // the port never sees it.
     refusals.take("a");
-    let _ = read_fresh(&p.cdp, &proxy, &format!("{base}/redirect"), 50_000, t).await;
+    for (path, to) in [
+        ("redirect", "http://10.0.0.1/secret"),
+        ("away", "http://elsewhere.invalid/landing"),
+    ] {
+        let r = read_fresh(&p.cdp, &proxy, &format!("{base}/{path}"), &sites, 50_000, t).await;
+        assert!(
+            matches!(&r, Ok(Read::Stopped(at)) if at == to),
+            "{path}: {r:?}"
+        );
+    }
     let r = refusals.take("a");
-    assert!(!r.is_empty() && r.iter().all(|h| h == "10.0.0.1"), "{r:?}");
+    assert!(r.is_empty(), "{r:?}");
+
+    // specs/074 FR-001: the agent's page too. A redirect or a refresh to
+    // a site not opened is stopped, kept, and never reaches the port.
+    for (path, to) in [
+        ("redirect", "http://10.0.0.1/secret"),
+        ("away", "http://elsewhere.invalid/landing"),
+        ("refresh", "http://elsewhere.invalid/next"),
+    ] {
+        let _ = p.navigate(&format!("{base}/{path}"), t).await;
+        let mut stopped = vec![];
+        for _ in 0..25 {
+            stopped.extend(p.take_stopped());
+            if !stopped.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(stopped, vec![to.to_string()], "{path}");
+    }
+    let r = refusals.take("a");
+    assert!(r.is_empty(), "{r:?}");
 
     // L-OTH-017, L-SEC-013, L-CNT-033: a snapshot numbers the elements and
     // never shows a typed value; a submit button is marked.
@@ -275,6 +397,28 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     assert_eq!(t_go["site"], "localhost");
     // Threat model F7: the card says where the form sends.
     assert_eq!(t_go["sends_to"], "localhost");
+    // ...and what its fields hold, a password only as filled in; the
+    // form's token is the snapshot's (specs/072 FR-004).
+    let form = p.run("form", json!({"n": go})).await.unwrap();
+    let token = els.iter().find(|e| e["n"] == go).unwrap()["form"].clone();
+    assert!(
+        token.is_string() && form["token"] == token,
+        "{form} {token}"
+    );
+    let fields = form["fields"].to_string();
+    assert!(
+        fields.contains("lighthouse secret") && fields.contains("\"filled\":true"),
+        "{form}"
+    );
+    assert!(
+        !form.to_string().contains("hunter2"),
+        "a password never leaves the page"
+    );
+    p.run("renew", json!({"n": go})).await.unwrap();
+    assert_ne!(
+        p.run("form", json!({"n": go})).await.unwrap()["token"],
+        token
+    );
 
     // L-FIL-025, L-OTH-017: a download of an allowed type is taken by the
     // gateway, bytes and all; a disallowed or oversized one (also unsized)
@@ -390,6 +534,31 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
         !r.is_empty() && r.iter().all(|h| h == "172.16.5.4"),
         "a WebSocket to the home network: {r:?}"
     );
+    // Threat model F1 (specs/072 FR-001): a WebSocket reaches the port as
+    // SOCKS5 and waits with the page's sends until they are let go; the
+    // CDP port takes no page's Origin (F30: no --remote-allow-origins).
+    p.navigate(&format!("{base}/chat"), t).await.unwrap();
+    let mut held = vec![];
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        held = p.held_sends();
+        if !held.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        held.iter()
+            .any(|h| h.method == "WEBSOCKET" && h.to == "localhost"),
+        "a WebSocket is held as a send"
+    );
+    assert_eq!(p.release_sends("localhost").await, 1);
+    assert!(
+        gate.reached
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| h == "localhost")
+    );
 
     // L-CRD-044, L-OTH-017: the live view's pictures.
     let mut frames = p.frames.subscribe();
@@ -446,6 +615,33 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(*seen.0.lock().unwrap(), vec!["by script".to_string()]);
+    seen.0.lock().unwrap().clear();
+
+    // specs/074 FR-007: a service worker is attached to as it starts, and
+    // what it sends is held with the page's sends until let go.
+    p.navigate(&format!("{base}/worker"), t).await.unwrap();
+    let mut held = vec![];
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        held = p.held_sends();
+        if !held.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        held.iter()
+            .any(|h| h.method == "POST" && h.to == "localhost"),
+        "the worker's POST is held"
+    );
+    assert!(seen.0.lock().unwrap().is_empty(), "nothing was sent");
+    assert_eq!(p.release_sends("localhost").await, 1);
+    for _ in 0..25 {
+        if !seen.0.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(*seen.0.lock().unwrap(), vec!["by worker".to_string()]);
     seen.0.lock().unwrap().clear();
 
     headed(&p, &base, &refusals, t).await;
@@ -703,20 +899,27 @@ async fn headed(p: &Arc<Page>, base: &str, refusals: &Refusals, t: Duration) {
     let one_page = || {
         let p = p.clone();
         async move {
+            let mut all = json!({});
             for _ in 0..50 {
-                let all = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
+                all = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
                 if pages(&all).len() == 1 {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            panic!("a window a page opened stayed open");
+            panic!("a window a page opened stayed open: {all}");
         }
     };
+    // specs/074 FR-004: the window to the home network is caught before
+    // it loads: the port never sees it, and its address is kept.
+    refusals.take("a");
+    p.take_stopped();
     click("Home window").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     one_page().await;
     assert_eq!(probe.eval("location.pathname").await, "/windows");
+    assert!(refusals.take("a").is_empty(), "the window loaded nothing");
+    assert_eq!(p.take_stopped(), vec!["http://10.0.0.1/secret".to_string()]);
     click("New window").await;
     probe.until("location.pathname", json!("/article")).await;
     one_page().await;
@@ -734,6 +937,7 @@ async fn headed(p: &Arc<Page>, base: &str, refusals: &Refusals, t: Duration) {
     // FR-009 (the egress port's half): where the person goes leaves
     // through the same port, which refuses the home network.
     refusals.take("a");
+    p.open_sends(None, PERSON_SENDS);
     p.go("http://10.0.0.1/admin");
     let mut r = vec![];
     for _ in 0..25 {

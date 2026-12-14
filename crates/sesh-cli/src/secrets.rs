@@ -768,6 +768,10 @@ pub fn guard(dir: &Path, secrets: &mut Secrets, has_data: bool) -> Result<Vec<St
             Some(Class::SetupOnly) if k.starts_with("INFISICAL_") => msg.push_str(
                 ",\n    or start the secret store again with: sesh secret reset-store --yes (deletes every stored credential)",
             ),
+            // A backup holds no store key (specs/073 US2).
+            _ if k == crate::backup::STORE_KEY => msg.push_str(
+                ",\n    or start the secret store again with: sesh secret reset-store --yes (deletes every stored credential)",
+            ),
             _ => {}
         }
         msg.push_str(".\n");

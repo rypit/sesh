@@ -203,6 +203,12 @@ async function run(b, at) {
       && replace(b.dataset.replace, t.replace.address)) return;
   if (b.hasAttribute("data-leave") && s === 200 && t.leave && typeof t.leave.address === "string")
     leave(b.dataset.leave, t.leave.address);
+  // An answer counts only once the chat sends it, signed in as the
+  // person: Open WebUI asks them to confirm it first.
+  if (s === 200 && typeof t.chat === "string") {
+    if (parent === window) t.message = "Open this card in your chat to answer it.";
+    else parent.postMessage({type: "input:prompt:submit", text: t.chat}, "*");
+  }
   if (s === 200 && typeof t.html === "string") draw(s, t, t.message);
   else await load(t.message || (s ? "Error " + s : "The gateway can't be reached."));
 }

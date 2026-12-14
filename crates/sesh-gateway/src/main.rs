@@ -102,6 +102,7 @@ fn settings() -> anyhow::Result<GatewaySettings> {
     };
     let s: GatewaySettings = toml::from_str(&std::fs::read_to_string(&path)?)?;
     s.validate()?;
+    sesh_gateway::core::outside::set_own_addresses(&s.own_addresses);
     check_settings(registry(), &s.features).map_err(anyhow::Error::msg)?;
     check_addresses(registry(), &s.outside).map_err(anyhow::Error::msg)?;
     Ok(s)
@@ -239,6 +240,14 @@ async fn main() -> anyhow::Result<()> {
         sesh_gateway::forward::run(route).await?;
         return Ok(());
     }
+    // The way out of a service that fetches from the internet (specs/073,
+    // ADR 0071): no setting, secret or database, only what it opens.
+    if std::env::args().nth(1).as_deref() == Some("proxy") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let route = sesh_gateway::proxy::parse(&args).map_err(anyhow::Error::msg)?;
+        sesh_gateway::proxy::run(route).await?;
+        return Ok(());
+    }
     tracing_subscriber::fmt().with_target(false).init();
     let s = settings()?;
     let Some(url) = env("SESH_AUDIT_DATABASE_URL").filter(|u| u.starts_with("postgres")) else {
@@ -267,7 +276,6 @@ async fn main() -> anyhow::Result<()> {
         clock.clone(),
         s.time_zone.clone(),
         Links {
-            cards_base: s.approvals_base_url.clone(),
             chats_base: s.schedules.chat_url.clone(),
         },
     ));

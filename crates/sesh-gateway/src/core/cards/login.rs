@@ -290,7 +290,8 @@ impl Kernel {
             _ => "credential card: declined".into(),
         });
         let unuse = || async {
-            if let Some(id) = o.grant.clone() {
+            {
+                let id = o.grant.clone();
                 let _ = self
                     .in_tx(&o.owner, |rows| {
                         Box::pin(async move {

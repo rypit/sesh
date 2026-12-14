@@ -826,3 +826,44 @@ fn the_cli_learns_the_features_from_the_gateway() {
         ]
     );
 }
+
+/// The Actions a workflow uses that are not pinned to a commit SHA
+/// (specs/073 US6): a tag can be moved to other code, a SHA cannot.
+fn unpinned_actions(file: &str, workflow: &str) -> Vec<String> {
+    workflow
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim_start().trim_start_matches("- ").trim_start();
+            let used = l.strip_prefix("uses:")?.trim();
+            let used = used.split('#').next()?.trim();
+            // A local action (`./…`) is this repository's own code.
+            if used.starts_with("./") {
+                return None;
+            }
+            let pinned = used
+                .rsplit_once('@')
+                .is_some_and(|(_, r)| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()));
+            (!pinned).then(|| format!("{file} uses {used}"))
+        })
+        .collect()
+}
+
+#[test]
+fn every_action_is_pinned_by_its_commit() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut found = vec![];
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        found.extend(unpinned_actions(
+            &name,
+            &std::fs::read_to_string(e.path()).unwrap(),
+        ));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+    // It fails on one planted.
+    let planted = "    steps:\n      - uses: actions/checkout@v6\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n";
+    assert_eq!(
+        unpinned_actions("x.yml", planted),
+        vec!["x.yml uses actions/checkout@v6"]
+    );
+}

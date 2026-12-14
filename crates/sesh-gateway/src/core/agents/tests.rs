@@ -282,8 +282,8 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
             .iter()
             .any(|t| t.as_str().unwrap().contains("Shown to the person"))
     );
-    let (ask, secret) = w.channel.last();
-    assert!(!out.contains(&secret) && !out.contains("/c/"), "{out}");
+    let ask = w.channel.last();
+    assert!(!out.contains("/c/"), "{out}");
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     // The calls were the run's in progress: its record and deliveries.
     let record = w.kernel.record(&Owner("ana".into()), run.id).await.unwrap();
@@ -300,7 +300,11 @@ async fn execute_runs_in_the_run_in_progress_and_says_what_the_core_did() {
     assert!(kinds.contains(&crate::core::effects::DeliveryKind::Ask));
     // Its notice comes in the next reply, once, and the ask settled.
     w.kernel
-        .answer(&ask, &secret, crate::core::kernel::Answer::No)
+        .answer(
+            &ask,
+            &w.channel.owner(&ask),
+            crate::core::kernel::Answer::No,
+        )
         .await
         .unwrap();
     let pointed = Pointed::default();
@@ -406,11 +410,11 @@ async fn a_tool_call_is_one_kernel_call_in_the_run_in_progress() {
         .await;
     assert!(!err, "{out}");
     assert_eq!(body(&out)["result"]["asked"], true);
-    let (ask, secret) = w.channel.last();
-    assert!(!out.contains(&secret), "{out}");
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
     assert_eq!(*pointed.0.lock().unwrap(), vec![ask.clone()]);
     w.kernel
-        .answer(&ask, &secret, crate::core::kernel::Answer::No)
+        .answer(&ask, &by, crate::core::kernel::Answer::No)
         .await
         .unwrap();
     let pointed = Pointed::default();
@@ -741,7 +745,9 @@ fn the_whole_tool_list_fits_a_turn() {
 
 #[tokio::test]
 async fn the_status_page_says_who_waits_and_cannot_decide() {
-    // L-APR-035 (the page an elicitation points at), L-APR-036
+    // L-APR-035 (the page an elicitation points at), L-APR-036; threat
+    // model F32: it opens only with the token its elicitation carried,
+    // and names no person.
     let w = world(REG, |_| {}).await;
     w.kernel
         .act(
@@ -752,19 +758,17 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
         )
         .await
         .unwrap();
-    let (ask, secret) = w.channel.last();
+    let ask = w.channel.last();
+    let path = w.kernel.status_path(&ask);
+    assert!(path.starts_with(&format!("/status/{ask}/")), "{path}");
     let app = axum::Router::new()
-        .route("/status/{id}", axum::routing::get(status::status))
+        .route("/status/{id}/{token}", axum::routing::get(status::status))
         .with_state(w.kernel.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let r = http
-        .get(format!("{base}/status/{ask}"))
-        .send()
-        .await
-        .unwrap();
+    let r = http.get(format!("{base}{path}")).send().await.unwrap();
     assert_eq!(r.status(), 200);
     assert!(
         r.headers()["content-security-policy"]
@@ -774,36 +778,30 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
     );
     let page = r.text().await.unwrap();
     assert!(
-        page.contains("Robin is waiting for ana&#39;s answer to probe.remove: still waiting"),
+        page.contains("Robin is waiting for its owner&#39;s answer to probe.remove: still waiting"),
         "{page}"
     );
     for never in [
-        "<script",
-        "<form",
-        "<button",
-        "<input",
-        "<a ",
-        "milk",
-        secret.as_str(),
+        "<script", "<form", "<button", "<input", "<a ", "milk", "ana",
     ] {
         assert!(!page.contains(never), "{never} in {page}");
     }
-    let r = http
-        .post(format!("{base}/status/{ask}"))
-        .send()
-        .await
-        .unwrap();
+    let r = http.post(format!("{base}{path}")).send().await.unwrap();
     assert_eq!(r.status(), 405);
     let rows =
         w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{ask}'"))
             .await;
     assert_eq!(rows[0].get::<_, String>("state"), "pending");
-    let r = http
-        .get(format!("{base}/status/nope"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 404);
+    // Without its token, with another's, or for no such ask: one answer.
+    let other = "0".repeat(64);
+    for wrong in [
+        format!("/status/{ask}/{other}"),
+        format!("/status/{ask}/x"),
+        format!("/status/nope/{other}"),
+    ] {
+        let r = http.get(format!("{base}{wrong}")).send().await.unwrap();
+        assert_eq!(r.status(), 404, "{wrong}");
+    }
 }
 
 #[tokio::test]

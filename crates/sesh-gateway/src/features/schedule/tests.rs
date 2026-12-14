@@ -1043,7 +1043,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
         ),
     );
     s.sched.tick().await;
-    let ask = w.channel.last().0;
+    let ask = w.channel.last();
     // The person says yes: one follow-up, which resumes the schedule's
     // request and posts.
     let card = ask_card(w, &ask).await;
@@ -1079,7 +1079,7 @@ async fn a_scheduled_runs_ask_is_followed_up_unless_a_later_run_has_begun() {
         ),
     );
     s.sched.tick().await;
-    let ask = w.channel.last().0;
+    let ask = w.channel.last();
     w.clock.set(START + 7260);
     s.rt.reply("a1", "later run");
     assert_eq!(s.sched.tick().await.started, 1);

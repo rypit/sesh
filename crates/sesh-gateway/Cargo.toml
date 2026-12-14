@@ -33,6 +33,7 @@ futures-util.workspace = true
 flate2.workspace = true
 crc32fast.workspace = true
 pdf-writer.workspace = true
+psl.workspace = true
 
 [lints]
 workspace = true

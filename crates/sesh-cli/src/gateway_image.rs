@@ -8,10 +8,9 @@ use crate::host::compose::Compose;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-/// The gateway image `sesh up` runs and asks.
-pub fn image() -> String {
-    std::env::var("SESH_GATEWAY_IMAGE").unwrap_or_else(|_| "sesh-gateway:dev".into())
-}
+/// The gateway image sesh names, unless a test stack names another
+/// (`SESH_GATEWAY_IMAGE`, stub mode only: specs/073 US3).
+pub const DEFAULT: &str = "sesh-gateway:dev";
 
 /// The features a gateway serves, and those only a test stack's serves;
 /// those whose results can carry words they didn't write (each has an
@@ -73,7 +72,7 @@ impl Served {
 
 /// The features the gateway image serves.
 pub fn features(compose: &dyn Compose) -> Result<Served> {
-    let image = image();
+    let image = compose.gateway_image();
     let out = compose
         .image_output(&image, &["features"])
         .with_context(|| format!("can't ask {image} which features it serves; build it with `make images IMAGES=gateway`"))?;
@@ -145,7 +144,7 @@ impl Schema {
 
 /// The gateway image's schema.
 pub fn schema(compose: &dyn Compose) -> Result<Schema> {
-    let image = image();
+    let image = compose.gateway_image();
     let out = compose.image_output(&image, &["schema"]).with_context(|| {
         format!("can't ask {image} for its schema; build it with `make images IMAGES=gateway`")
     })?;

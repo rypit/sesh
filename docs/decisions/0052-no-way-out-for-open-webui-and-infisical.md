@@ -4,6 +4,7 @@
 - **Date**: 2026-12-13
 - **Feature**: specs/054-network-lockdown
 - **Supersedes / Amends**: ADR 0011 (an internal network also has no address on the host's side; Open WebUI and Infisical lose their edge networks)
+- **Amended by**: ADR 0071 (LiteLLM, ntfy, SearXNG and Miniflux have no way out of their own either)
 
 ## Context
 

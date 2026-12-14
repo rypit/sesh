@@ -243,7 +243,22 @@ impl<'a> Cx<'a> {
             outside: Http::new(f, rows, &k.settings.outside),
             secrets: Secrets::new(k, f, owner, rows),
             model: Model::new(k, f, owner, rows),
-            index: Index::new(k, f, rows, now, added.clone()),
+            index: Index::new(
+                k,
+                f,
+                rows,
+                now,
+                added.clone(),
+                match actor {
+                    Actor::Agent { agent, .. } => Some(
+                        k.directory
+                            .agent(&agent.0)
+                            .map(|a| a.features)
+                            .unwrap_or_default(),
+                    ),
+                    _ => None,
+                },
+            ),
             files: Files::new(k, f, owner, actor, rows, now, added),
             chosen: None,
             confirmed: None,

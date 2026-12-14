@@ -9,7 +9,9 @@
 //!   grant (the operator's `sesh card` issues one); never framed;
 //! - `POST …/state` with `{secret}`: the card, drawn for the grant's owner
 //!   (under either address);
-//! - `POST …/act` with `{secret, action, …}`: the button pressed;
+//! - `POST …/act` with `{secret, action, …}`: the button pressed; for an
+//!   ask's answer, the words the chat sends for it (`chat`), which count
+//!   only once sent there signed in (threat model F6);
 //! - `/theme.css` (the operator's stylesheet, read fresh, never written)
 //!   and `/card-icons.woff2` (compiled in).
 //!
@@ -33,6 +35,10 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// What a card says once a press waits for the chat to send it.
+pub const CONFIRM_IN_CHAT: &str =
+    "Confirm in your chat to send your answer: it counts once it is sent there.";
 
 /// What the card routes serve from.
 pub struct Site {
@@ -273,8 +279,15 @@ async fn card_act(
     };
     let verb = b["action"].as_str().unwrap_or("");
     let mut leave = None;
+    let mut chat = None;
     let message = match k.act_on_card(&o, verb, &b).await {
         Ok(super::Acted::Said(m)) => m,
+        // Words for the chat to send, signed in as the person: only then
+        // does the press count (threat model F6).
+        Ok(super::Acted::Chat(words)) => {
+            chat = Some(words);
+            CONFIRM_IN_CHAT.to_string()
+        }
         // A window of the gateway's own opens; the card stays.
         Ok(super::Acted::Leave(path)) => {
             leave = Some(json!({"address": path}));
@@ -299,6 +312,9 @@ async fn card_act(
     };
     if let Some(l) = leave {
         answer["leave"] = l;
+    }
+    if let Some(c) = chat {
+        answer["chat"] = json!(c);
     }
     Json(answer).into_response()
 }
@@ -337,15 +353,33 @@ fn plain_page(status: StatusCode, heading: Words, said: Words) -> Response {
 /// on to the authority's consent page for the consent the card began.
 async fn grant_go(State(site): State<Arc<Site>>, Path(nonce): Path<String>) -> Response {
     match site.kernel.grant_go(&nonce).await {
-        Some(to) => (
-            StatusCode::SEE_OTHER,
-            [
-                (header::LOCATION, to.as_str()),
-                (header::CACHE_CONTROL, "no-store"),
-                (header::REFERRER_POLICY, "no-referrer"),
-            ],
-        )
-            .into_response(),
+        // The consent is bound to this browser: only it carries the
+        // cookie back from the authority (threat model F31). Lax, so the
+        // authority's redirect back, a top-level navigation, carries it.
+        Some(went) => {
+            let secure = if site.kernel.settings.cards_base.starts_with("https://") {
+                "; Secure"
+            } else {
+                ""
+            };
+            let cookie = format!(
+                "{}={}; Path={}; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
+                crate::core::grants::BINDER,
+                went.binder,
+                crate::core::grants::BACK,
+                crate::core::grants::CONSENT_SECS
+            );
+            (
+                StatusCode::SEE_OTHER,
+                [
+                    (header::LOCATION, went.to),
+                    (header::SET_COOKIE, cookie),
+                    (header::CACHE_CONTROL, "no-store".into()),
+                    (header::REFERRER_POLICY, "no-referrer".into()),
+                ],
+            )
+                .into_response()
+        }
         None => plain_page(
             StatusCode::GONE,
             Words::new("This link has lapsed"),
@@ -358,6 +392,7 @@ async fn grant_go(State(site): State<Arc<Site>>, Path(nonce): Path<String>) -> R
 /// Only the state and the code are read; the answer is fixed words.
 async fn grant_back(
     State(site): State<Arc<Site>>,
+    headers: axum::http::HeaderMap,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     use crate::core::cards::model::words::Slot;
@@ -371,7 +406,15 @@ async fn grant_back(
             Words::new("Close this window and press Connect on the card again."),
         );
     }
-    match site.kernel.grant_back(state, code).await {
+    let binder = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == crate::core::grants::BINDER)
+        .map(|(_, v)| v.to_string());
+    match site.kernel.grant_back(state, code, binder.as_deref()).await {
         Back::Connected(service) => plain_page(
             StatusCode::OK,
             Words::fill("{} is connected", vec![Slot::Words(service)]),

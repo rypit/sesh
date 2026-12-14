@@ -204,10 +204,15 @@ pub struct UsersFile {
     pub users: Vec<User>,
 }
 
+/// The owner the install's own work runs as (the model channel's
+/// self-checks, a credential's rotation): no person's.
+pub const INSTALL_OWNER: &str = "sesh";
+
 /// Names no user may take: an owner maps to the account `sesh-<name>` in
 /// Paperless and Miniflux, where `sesh-gateway` is the gateway's admin
-/// account (also its ntfy login).
-pub const RESERVED_USER_NAMES: [&str; 1] = ["gateway"];
+/// account (also its ntfy login); and the install's own owner, whose rows
+/// no person may share (threat model F28).
+pub const RESERVED_USER_NAMES: [&str; 2] = ["gateway", INSTALL_OWNER];
 
 /// Whether `name` is one of [`RESERVED_USER_NAMES`].
 pub fn reserved_user_name(name: &str) -> bool {
@@ -653,7 +658,8 @@ mod tests {
         );
         assert!(valid_user_name("ana") && valid_user_name("ben-2"));
         assert!(valid_user_name("household"), "an ordinary name (specs/016)");
-        for bad in ["", "Ana", "1ana", "gateway", &"a".repeat(33)] {
+        // `sesh` is the install's own owner (threat model F28).
+        for bad in ["", "Ana", "1ana", "gateway", "sesh", &"a".repeat(33)] {
             assert!(!valid_user_name(bad), "{bad}");
         }
         let u = UsersFile {
@@ -925,7 +931,17 @@ mod tests {
         assert_eq!(s.audit.operator_topic, OPERATOR_TOPIC);
         assert!(s.validate().is_ok());
         assert!(toml::from_str::<GatewaySettings>("deadline_secs = 30").is_ok());
+        // specs/072 FR-006: the home's own addresses, none by default.
+        assert!(s.own_addresses.is_empty());
+        let own: GatewaySettings =
+            toml::from_str(r#"own_addresses = ["192.0.3.7", "2001:db8::7"]"#).unwrap();
+        assert_eq!(own.own_addresses.len(), 2);
+        assert!(toml::from_str::<GatewaySettings>(r#"own_addresses = ["home"]"#).is_err());
         for bad in [
+            GatewaySettings {
+                own_addresses: vec!["192.0.3.7".parse().unwrap(); OWN_ADDRESSES_MAX + 1],
+                ..GatewaySettings::default()
+            },
             GatewaySettings {
                 audit: AuditSettings {
                     retention_days: 29,
@@ -1043,7 +1059,16 @@ pub struct GatewaySettings {
     /// Limits on an agent's display name and persona (specs/024).
     #[serde(default)]
     pub identity: IdentitySettings,
+    /// The home's own addresses on the internet (its router's WAN
+    /// address), which the gateway refuses wherever it refuses the home
+    /// network, so a page can't reach the router's outside face
+    /// (specs/072 FR-006). Unset, only private addresses are refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_addresses: Vec<std::net::IpAddr>,
 }
+
+/// The most addresses `[gateway] own_addresses` may name.
+pub const OWN_ADDRESSES_MAX: usize = 16;
 
 /// Background runs and posting their results (specs/022, specs/037
 /// contract §6). A schedule's own limits are the schedule feature's
@@ -1134,6 +1159,18 @@ pub const CHANNEL_ALIASES: [(&str, ChannelKind); 3] = [
 /// The alias purposes that read text and images use; it follows
 /// `agent-main`'s model unless the operator names another.
 pub const CHANNEL_TEXT_ALIAS: &str = "sesh-vision";
+
+impl ChannelKind {
+    /// The router's route a call of this kind takes: the only routes the
+    /// gateway's router key may call (specs/073 US4).
+    pub const fn route(self) -> &'static str {
+        match self {
+            ChannelKind::Text => "/v1/chat/completions",
+            ChannelKind::Vectors => "/v1/embeddings",
+            ChannelKind::Scores => "/v1/rerank",
+        }
+    }
+}
 
 pub fn is_channel_alias(alias: &str) -> bool {
     alias.starts_with(CHANNEL_ALIAS_PREFIX)
@@ -1430,6 +1467,7 @@ impl Default for GatewaySettings {
             schedules: ScheduleSettings::default(),
             time_zone: None,
             identity: IdentitySettings::default(),
+            own_addresses: vec![],
         }
     }
 }
@@ -1482,6 +1520,9 @@ impl GatewaySettings {
         }
         if !(1..=10_000).contains(&self.login_failures_per_minute) {
             bail!("gateway.login_failures_per_minute must be 1-10000");
+        }
+        if self.own_addresses.len() > OWN_ADDRESSES_MAX {
+            bail!("gateway.own_addresses may name at most {OWN_ADDRESSES_MAX} addresses");
         }
         let a = &self.audit;
         if a.retention_days < AuditSettings::MIN_RETENTION_DAYS {

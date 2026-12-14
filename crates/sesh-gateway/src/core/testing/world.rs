@@ -44,12 +44,12 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    /// Every ask it was given: (id, secret).
-    pub fn all(&self) -> Vec<(String, String)> {
+    /// The id of every ask it was given.
+    pub fn all(&self) -> Vec<String> {
         self.sent()
             .into_iter()
             .filter_map(|n| match n {
-                Notification::Ask { ask, secret, .. } => Some((ask, secret.expose().to_string())),
+                Notification::Ask { ask, .. } => Some(ask),
                 _ => None,
             })
             .collect()
@@ -60,17 +60,20 @@ impl Recorder {
         self.sent.lock().unwrap().clone()
     }
 
-    /// The last ask's id and secret.
-    pub fn last(&self) -> (String, String) {
+    /// The last ask's id.
+    pub fn last(&self) -> String {
         self.all().last().cloned().expect("an ask was made")
     }
 
-    /// The secret of ask `id`.
-    pub fn secret(&self, id: &str) -> String {
-        self.all()
+    /// Whose ask `id` is: the one person whose signed-in chat may answer
+    /// it (threat model F6).
+    pub fn owner(&self, id: &str) -> crate::core::cx::Owner {
+        self.sent()
             .into_iter()
-            .find(|(i, _)| i == id)
-            .map(|(_, s)| s)
+            .find_map(|n| match n {
+                Notification::Ask { owner, ask, .. } if ask == id => Some(owner),
+                _ => None,
+            })
             .expect("that ask was made")
     }
 }
@@ -386,7 +389,9 @@ impl World {
         Ok(crate::core::cards::model::render::card(&card))
     }
 
-    /// Presses `verb` on the card, sending `sent` as its `/act` would.
+    /// Presses `verb` on the card, sending `sent` as its `/act` would; an
+    /// ask's answer is then sent from the owner's chat, as the person
+    /// confirming it there would.
     pub async fn press(
         &self,
         c: &TestCard,
@@ -403,6 +408,19 @@ impl World {
                 Pressed::Opened(TestCard::of(&link).expect("a card's address"))
             }
             crate::core::cards::Acted::Leave(path) => Pressed::Left(path),
+            // An ask's answer: the person confirms the words in Open WebUI,
+            // which sends them in their signed-in chat (threat model F6).
+            crate::core::cards::Acted::Chat(words) => {
+                let said = self
+                    .kernel
+                    .answer_in_chat(&o.owner, &words)
+                    .await
+                    .expect("an answer's words")?;
+                match said.card {
+                    Some(link) => Pressed::Opened(TestCard::of(&link).expect("a card's address")),
+                    None => Pressed::Said(said.said.to_string()),
+                }
+            }
         })
     }
 

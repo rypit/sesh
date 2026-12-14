@@ -25,6 +25,11 @@ pub const NO_LOGIN_IN_ADDRESS: Words =
 pub const HOME_NETWORK: Words =
     Words::new("That address is on the home network; the browser can't open it.");
 
+/// A port other than the web's (specs/072 FR-005): the egress port
+/// reaches only 80 and 443.
+pub const OTHER_PORT: Words =
+    Words::new("Only the web's usual ports (80 and 443) can be opened; nothing was opened.");
+
 /// `url` as the browser may open it.
 pub fn check_url(url: &str) -> Result<url::Url, Words> {
     let u = url::Url::parse(url).map_err(|_| NOT_AN_ADDRESS)?;
@@ -71,6 +76,28 @@ pub fn typed(text: &str) -> Result<url::Url, Words> {
     } else {
         check_url(&format!("https://{text}"))
     }
+}
+
+/// A host as the sites opened keep it: lowercase, no final dot.
+pub fn norm(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// `host` is one of `opened`, or a subdomain of one: a site opened in a
+/// chat covers its subdomains (specs/055).
+pub fn covered(host: &str, opened: &[String]) -> bool {
+    let host = norm(host);
+    opened
+        .iter()
+        .any(|o| host == *o || host.ends_with(&format!(".{o}")))
+}
+
+/// Whether `host` and `site` are one site, or one is the other's
+/// subdomain: a sign-in on `accounts.example` may hold for `example`
+/// (specs/058).
+pub fn related(host: &str, site: &str) -> bool {
+    let (h, s) = (norm(host), norm(site));
+    h == s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
 }
 
 /// Whether a page at `url` belongs to `site`: an https (or, where a test

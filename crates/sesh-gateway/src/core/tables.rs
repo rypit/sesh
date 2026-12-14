@@ -162,7 +162,6 @@ CREATE TABLE asks (
   feature       text NOT NULL,
   action        text NOT NULL,
   identity      text NOT NULL,
-  secret_sha256 text NOT NULL,
   created_at    bigint NOT NULL,
   expires_at    bigint NOT NULL,
   state         text NOT NULL CHECK (state IN ('pending', 'running', 'done', 'denied', 'expired')),

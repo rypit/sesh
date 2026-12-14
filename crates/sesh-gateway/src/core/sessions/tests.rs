@@ -22,6 +22,8 @@ struct FakeScreen {
     marks: broadcast::Sender<Mark>,
     inputs: Mutex<Vec<(String, Input)>>,
     watchers: AtomicUsize,
+    /// The sessions handed back, by address, as the screen was told.
+    back: Mutex<Vec<String>>,
 }
 
 static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| FakeScreen {
@@ -29,6 +31,7 @@ static SCREEN: std::sync::LazyLock<FakeScreen> = std::sync::LazyLock::new(|| Fak
     marks: broadcast::channel(8).0,
     inputs: Mutex::new(vec![]),
     watchers: AtomicUsize::new(0),
+    back: Mutex::new(vec![]),
 });
 
 /// Where the faked session says it is: outside text, hostile and long.
@@ -64,6 +67,12 @@ impl Screen for FakeScreen {
             if refused { Err(NOT_THERE) } else { Ok(()) }
         })
     }
+
+    fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.back.lock().unwrap().push(at.to_string());
+        })
+    }
 }
 
 static SESSION: Session = Session {
@@ -86,6 +95,9 @@ impl Screen for ScreenRef {
     }
     fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), W>> {
         SCREEN.input(at, input)
+    }
+    fn handed_back<'a>(&'a self, at: &'a str) -> BoxFuture<'a, ()> {
+        SCREEN.handed_back(at)
     }
 }
 
@@ -142,6 +154,18 @@ async fn bench() -> World {
         s.takeover_max = Duration::from_secs(900);
     })
     .await
+}
+
+/// How many times the screen was told the session at `at` was handed
+/// back.
+fn handed_back(at: &str) -> usize {
+    SCREEN
+        .back
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| *a == at)
+        .count()
 }
 
 async fn drive_as(w: &World, agent: &str) -> Result<Outcome, Refused> {
@@ -209,10 +233,14 @@ async fn a_session_is_the_agents_until_its_owner_takes_over_and_it_is_told_only_
         s.takeover_max = Duration::ZERO;
     })
     .await;
-    w.kernel.take_over_for_test("bench", "a1", "g2");
-    let o = drive_as(&w, "a1").await.unwrap();
+    // The screen is told first, so what the person's input allowed ends
+    // before the agent's call goes on (specs/074 FR-006).
+    w.kernel.take_over_for_test("bench", "b1", "g2");
+    let before = handed_back("box-b1:9000");
+    let o = drive_as(&w, "b1").await.unwrap();
     assert_eq!(o.notices.len(), 1, "{:?}", o.notices);
-    assert!(drive_as(&w, "a1").await.unwrap().notices.is_empty());
+    assert_eq!(handed_back("box-b1:9000"), before + 1);
+    assert!(drive_as(&w, "b1").await.unwrap().notices.is_empty());
 }
 
 #[tokio::test]
@@ -591,10 +619,13 @@ async fn only_the_larger_window_takes_over_and_its_input_is_audited_as_counts() 
     assert_eq!(next_mark(&mut view).await, pointer);
     // While the person is in control the agent waits, then is refused.
     assert_eq!(drive_as(&w, "a1").await.unwrap_err().status, 409);
-    // The window closes: control returns, and the agent is told so.
+    // The window closes: control returns, the screen is told (specs/074
+    // FR-006), and the agent is told so.
+    let before = handed_back("box-a1:9000");
     win.close(None).await.unwrap();
     drop(win);
     state_is(&mut view, "agent").await;
+    assert_eq!(handed_back("box-a1:9000"), before + 1);
     let o = drive_as(&w, "a1").await.unwrap();
     assert_eq!(o.notices.len(), 1, "{:?}", o.notices);
     let said = o.notices[0].text();

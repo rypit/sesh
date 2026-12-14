@@ -76,6 +76,21 @@ pub trait Screen: Sync {
     /// The person's input to the session at `at`, while they are in
     /// control. Refused: in the feature's words, for the person.
     fn input<'a>(&'a self, at: &'a str, input: Input) -> BoxFuture<'a, Result<(), Words>>;
+    /// A connection the session's container opens beside its page's own
+    /// requests (a WebSocket, which reaches the egress port as SOCKS5):
+    /// whether it may go to `host`, once the feature has decided (it may
+    /// hold it until the person says; ADR 0070 d1). A session that holds
+    /// none says no.
+    fn send<'a>(&'a self, _at: &'a str, _host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+    /// The person handed the session at `at` back (their button, their
+    /// window closing, or the takeover's time): told before the agent's
+    /// calls go on, so what their input allowed ends first (specs/074
+    /// FR-006).
+    fn handed_back<'a>(&'a self, _at: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// What a viewer gets: JPEG pictures, and the marks the live view draws
@@ -373,6 +388,15 @@ impl Live {
             );
     }
 
+    /// Whether the person drives any of `agent`'s sessions now.
+    fn driven(&self, agent: &str) -> bool {
+        self.control
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .any(|(_, a)| a == agent)
+    }
+
     /// Hands control back if `grant` (any grant, when `None`) has it.
     fn give(&self, f: &str, agent: &str, grant: Option<&str>) -> bool {
         let mut m = self.control.lock().unwrap_or_else(|p| p.into_inner());
@@ -456,6 +480,28 @@ impl SessionHandle<'_> {
     }
 }
 
+/// The egress port's gate (ADR 0070): a socket is the session's feature's
+/// to allow; each host reached is kept for the run's audit row, by name
+/// only while the agent drives (the person's way is counted, never named).
+impl super::egress::Gate for Kernel {
+    fn socket<'a>(&'a self, agent: &'a str, host: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            for f in self.registry.iter().copied() {
+                let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) else {
+                    continue;
+                };
+                return s.screen.send(&at, host).await;
+            }
+            false
+        })
+    }
+
+    fn reached(&self, agent: &str, host: &str) {
+        let named = !self.live.driven(agent);
+        self.contacts.note(agent, named.then_some(host));
+    }
+}
+
 impl Kernel {
     /// Feature `f`'s session container for `agent`.
     pub(in crate::core) fn session_at(&self, f: &Feature, agent: &str) -> Option<String> {
@@ -480,6 +526,7 @@ impl Kernel {
                 Some(Control::Person { since, .. })
                     if since.elapsed() >= self.settings.takeover_max =>
                 {
+                    self.screen_handed_back(feature, &agent.0).await;
                     if self.live.give(feature, &agent.0, None) {
                         self.session_given_back(agent, feature);
                         self.live_audit(
@@ -541,7 +588,8 @@ impl Kernel {
         if a.owner != o.owner.0 {
             return None;
         }
-        if let Some(id) = o.grant.clone() {
+        {
+            let id = o.grant.clone();
             let until = self.now() + self.settings.live_secs;
             let _ = self
                 .in_tx(&o.owner, |rows| {
@@ -892,7 +940,7 @@ impl Kernel {
             return;
         };
         let owner = o.owner.clone();
-        let gid = o.grant.clone().unwrap_or_default();
+        let gid = o.grant.clone();
         if let Some(a) = self.agent_of(&owner, &agent) {
             let _ = send(&mut socket, name_message(&a.shown)).await;
         }
@@ -1014,10 +1062,25 @@ impl Kernel {
             .await;
             *inputs = Inputs::default();
         }
+        let mine = matches!(self.live.now(feature, agent), Some(Control::Person { grant: g, .. }) if g == grant);
+        if mine {
+            self.screen_handed_back(feature, agent).await;
+        }
         if self.live.give(feature, agent, Some(grant)) {
             self.live_audit(Some(owner), feature, "live.hand_back", why, json!({}))
                 .await;
             self.session_given_back(&AgentId(agent.to_string()), feature);
+        }
+    }
+
+    /// Tells `feature`'s screen that the person is handing `agent`'s
+    /// session back, before control returns (specs/074 FR-006).
+    async fn screen_handed_back(&self, feature: &str, agent: &str) {
+        let Some(f) = self.registry.iter().find(|f| f.id == feature) else {
+            return;
+        };
+        if let (Some(s), Some(at)) = (f.session, self.session_at(f, agent)) {
+            s.screen.handed_back(&at).await;
         }
     }
 

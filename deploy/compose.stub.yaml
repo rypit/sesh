@@ -12,8 +12,9 @@ services:
       STUB_TESTCRED_SHA256: ${STUB_TESTCRED_SHA256:-}
     # `stub` for LiteLLM (the model) and the gateway (fake search,
     # weather, maps, and the fake web sites the browser reaches through the
-    # gateway's egress proxy: specs/010); `feeds-egress` for Miniflux (the
-    # fake publisher), so stub mode needs no internet (specs/006, specs/008).
+    # gateway's egress proxy: specs/010); `feeds-egress` for Miniflux's
+    # proxy (the fake publisher), so stub mode needs no internet (specs/006,
+    # specs/008, specs/073).
     networks:
       stub:
         aliases: [fake-news.test, fake-bank.test, fake-shop.test]
@@ -32,9 +33,9 @@ services:
       start_interval: 1s
     restart: unless-stopped
   litellm:
-    networks: [litellm-db, models, gateway-model, litellm-edge, stub]
-  # Fetch errors are logged only at debug level. (Fetching the fake
-  # publisher's private address is a relaxation: compose.relax.yaml.)
+    networks: [litellm-db, models, gateway-model, router-front, stub]
+  # Fetch errors are logged only at debug level. (Its proxy's opening the
+  # fake publisher's private address is a relaxation: compose.relax.yaml.)
   miniflux:
     environment:
       LOG_LEVEL: debug

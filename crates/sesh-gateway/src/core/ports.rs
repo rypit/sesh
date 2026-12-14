@@ -160,7 +160,7 @@ pub fn people_router(g: &Gateway) -> Router {
     })
     .merge(
         Router::new()
-            .route("/status/{id}", get(agents::status::status))
+            .route("/status/{id}/{token}", get(agents::status::status))
             .with_state(g.kernel.clone()),
     )
     .route("/health", get(|| async { "ok" }))
@@ -208,6 +208,7 @@ pub async fn serve(g: Gateway, l: Listeners, periods: Periods) -> Served {
             agent,
             allow: g.kernel.settings.egress_allow.clone(),
             refusals: g.kernel.egress.clone(),
+            gate: Some(g.kernel.clone()),
         };
         servers.push(tokio::spawn(proxy.serve(listener)));
     }

@@ -1,6 +1,6 @@
 # 0053. The browser asks once a site, a chat, and the submit card says where a form sends
 
-- **Status**: Proposed
+- **Status**: Proposed; amended by 0072
 - **Date**: 2026-12-13
 - **Feature**: specs/055-browser-asks
 - **Supersedes / Amends**: the browser's asks (specs/010, specs/049): `browser.read` is now a change, and `browser.open` and `browser.read` ask for a new site

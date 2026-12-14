@@ -532,10 +532,11 @@ async fn an_agents_change_that_asks_changes_nothing_until_the_person_says_yes() 
     assert_eq!(rows[before]["call"], id.as_str());
     assert_eq!(ask_state(&w, &id).await, ("pending".into(), true));
 
-    let (asked, secret) = w.channel.last();
+    let asked = w.channel.last();
+    let by = w.channel.owner(&asked);
     assert_eq!(asked, id);
     assert_eq!(
-        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
         Answered::Ran("done")
     );
     assert!(items(&w).await.is_empty(), "the stored call ran, at once");
@@ -622,8 +623,9 @@ async fn a_change_whose_check_refuses_is_refused_before_anyone_is_asked() {
 }
 
 #[tokio::test]
-async fn an_asks_secret_reaches_only_the_approval_channel() {
-    // L-APR-034, L-SEC-043
+async fn an_ask_carries_no_secret_and_its_note_only_points_at_the_chat() {
+    // L-APR-034, L-SEC-043; threat model F6: nothing that leaves the core
+    // decides an ask.
     let w = w().await;
     let o = w
         .kernel
@@ -636,40 +638,29 @@ async fn an_asks_secret_reaches_only_the_approval_channel() {
         .await
         .unwrap();
     let id = ask_of(&o);
-    let secret = w.channel.secret(&id);
     let seen = format!("{} {:?}", o.result, o.effects);
     assert!(
-        !seen.contains(&secret),
-        "the agent's result holds no secret"
+        !seen.contains("http"),
+        "the agent's result holds no address"
     );
-    assert!(!seen.contains("http"), "nor an address");
-    let rows = format!("{:?}", w.db.audit_rows().await);
-    assert!(!rows.contains(&secret));
     let stored =
         w.db.admin_rows(&format!(
             "SELECT row_to_json(asks)::text AS r FROM asks WHERE id = '{id}'"
         ))
         .await[0]
             .get::<_, String>("r");
-    assert!(!stored.contains(&secret), "only its hash is stored");
-    assert!(stored.contains(&asks::sha256_hex(&secret)));
-    // Its debug form shows nothing of it.
-    let note = format!(
-        "{:?}",
-        AskNote {
-            id: id.clone(),
-            owner: Owner("ana".into()),
-            agent: AgentId("a1".into()),
-            feature: "probe",
-            action: "send",
-            secret: Secret(secret.clone()),
+    assert!(!stored.contains("secret"), "{stored}");
+    match w.channel.sent().last().unwrap() {
+        crate::core::effects::Notification::Ask { ask, chat, .. } => {
+            assert_eq!(ask, &id);
+            assert_eq!(chat.as_deref(), Some("chat-a1-1"));
         }
-    );
-    assert!(!note.contains(&secret));
+        n => panic!("{n:?}"),
+    }
 }
 
 #[tokio::test]
-async fn a_wrong_secret_decides_nothing_and_an_unknown_ask_is_not_found() {
+async fn only_the_asks_owner_decides_and_an_unknown_ask_is_not_found() {
     // L-APR-021
     let w = w().await;
     let o = w
@@ -683,14 +674,18 @@ async fn a_wrong_secret_decides_nothing_and_an_unknown_ask_is_not_found() {
         .await
         .unwrap();
     let id = ask_of(&o);
-    for wrong in ["", "guess", &asks::new_secret()] {
-        let e = w.kernel.answer(&id, wrong, Answer::Yes).await.unwrap_err();
+    for wrong in ["", "ben", "sesh"] {
+        let e = w
+            .kernel
+            .answer(&id, &Owner(wrong.into()), Answer::Yes)
+            .await
+            .unwrap_err();
         assert_eq!(e.status, 403);
     }
     assert_eq!(ask_state(&w, &id).await.0, "pending");
     let e = w
         .kernel
-        .answer("no-such-ask", "x", Answer::Yes)
+        .answer("no-such-ask", &Owner("ana".into()), Answer::Yes)
         .await
         .unwrap_err();
     assert_eq!(e.status, 404);
@@ -698,9 +693,9 @@ async fn a_wrong_secret_decides_nothing_and_an_unknown_ask_is_not_found() {
     assert_eq!(
         rows[rows.len() - 4..],
         [
-            ("refused".to_string(), "wrong ask secret".to_string()),
-            ("refused".to_string(), "wrong ask secret".to_string()),
-            ("refused".to_string(), "wrong ask secret".to_string()),
+            ("refused".to_string(), "not the ask's owner".to_string()),
+            ("refused".to_string(), "not the ask's owner".to_string()),
+            ("refused".to_string(), "not the ask's owner".to_string()),
             ("refused".to_string(), "no such ask".to_string())
         ]
     );
@@ -722,10 +717,10 @@ async fn approving_runs_the_stored_call_exactly_once_even_in_a_race() {
         .await
         .unwrap();
     let id = ask_of(&o);
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     let racers: Vec<_> = (0..4)
         .map(|_| {
-            let (k, id, s) = (w.kernel.clone(), id.clone(), secret.clone());
+            let (k, id, s) = (w.kernel.clone(), id.clone(), by.clone());
             tokio::spawn(async move { k.answer(&id, &s, Answer::Yes).await })
         })
         .collect();
@@ -749,10 +744,7 @@ async fn approving_runs_the_stored_call_exactly_once_even_in_a_race() {
     );
     // A decided ask never returns to pending: a later answer conflicts.
     for a in [Answer::Yes, Answer::No] {
-        assert_eq!(
-            w.kernel.answer(&id, &secret, a).await.unwrap_err().status,
-            409
-        );
+        assert_eq!(w.kernel.answer(&id, &by, a).await.unwrap_err().status, 409);
     }
     assert_eq!(ask_state(&w, &id).await.0, "done");
 }
@@ -782,8 +774,8 @@ async fn an_identical_call_waits_then_collects_the_outcome_once() {
         .unwrap();
     assert_eq!(ask_of(&again), id);
     assert_eq!(w.channel.all().len(), 1, "asked once, notified once");
-    let secret = w.channel.secret(&id);
-    w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap();
+    let by = w.channel.owner(&id);
+    w.kernel.answer(&id, &by, Answer::Yes).await.unwrap();
     // The next identical call collects the outcome without running again.
     let got = w
         .kernel
@@ -822,9 +814,9 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
             .await
             .unwrap(),
     );
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     assert_eq!(
-        w.kernel.answer(&id, &secret, Answer::No).await.unwrap(),
+        w.kernel.answer(&id, &by, Answer::No).await.unwrap(),
         Answered::Denied
     );
     assert_eq!(ask_state(&w, &id).await, ("denied".into(), false));
@@ -846,7 +838,7 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
             .await
             .unwrap(),
     );
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     w.clock.set(START + 901);
     let e = w.kernel.act(&a1, "probe", "send", args).await.unwrap_err();
     assert_eq!(
@@ -859,7 +851,7 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
     assert_eq!(ask_state(&w, &id).await, ("expired".into(), false));
     assert_eq!(
         w.kernel
-            .answer(&id, &secret, Answer::Yes)
+            .answer(&id, &by, Answer::Yes)
             .await
             .unwrap_err()
             .status,
@@ -878,13 +870,9 @@ async fn a_denied_or_expired_ask_never_runs_and_keeps_nothing_of_the_call() {
             .await
             .unwrap(),
     );
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     w.clock.set(START + 2000);
-    let late = w
-        .kernel
-        .answer(&id, &secret, Answer::Yes)
-        .await
-        .unwrap_err();
+    let late = w.kernel.answer(&id, &by, Answer::Yes).await.unwrap_err();
     assert_eq!(late.status, 410);
     let id = ask_of(
         &w.kernel
@@ -915,7 +903,7 @@ async fn a_changed_call_or_another_agent_needs_its_own_approval() {
             .unwrap(),
     );
     w.kernel
-        .answer(&id, &w.channel.secret(&id), Answer::Yes)
+        .answer(&id, &w.channel.owner(&id), Answer::Yes)
         .await
         .unwrap();
     for (who, args) in [
@@ -952,7 +940,7 @@ async fn before_a_stored_call_runs_it_is_checked_again() {
         .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().features = vec![]);
     assert_eq!(
         w.kernel
-            .answer(&id, &w.channel.secret(&id), Answer::Yes)
+            .answer(&id, &w.channel.owner(&id), Answer::Yes)
             .await
             .unwrap(),
         Answered::Ran("refused")
@@ -989,7 +977,7 @@ async fn an_ask_runs_only_under_the_owner_it_was_made_for() {
         .change(|a, _| a.agents.iter_mut().find(|x| x.id == "a1").unwrap().owner = "ben".into());
     assert_eq!(
         w.kernel
-            .answer(&id, &w.channel.secret(&id), Answer::Yes)
+            .answer(&id, &w.channel.owner(&id), Answer::Yes)
             .await
             .unwrap(),
         Answered::Ran("refused")
@@ -1035,8 +1023,8 @@ async fn the_hold_returns_an_answer_given_while_it_waits() {
     let (kernel, channel) = (w.kernel.clone(), w.channel.clone());
     let person = tokio::spawn(async move {
         loop {
-            if let Some((id, secret)) = channel.all().pop() {
-                return kernel.answer(&id, &secret, Answer::Yes).await;
+            if let Some(id) = channel.all().pop() {
+                return kernel.answer(&id, &channel.owner(&id), Answer::Yes).await;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1129,9 +1117,14 @@ async fn an_unanswered_ask_is_no_error_and_a_channel_down_refuses() {
 }
 
 #[tokio::test]
-async fn an_agent_may_hold_only_so_many_asks() {
+async fn a_person_is_asked_only_so_many_times_whichever_agent_asks() {
     // L-APR-037
     let w = world(REG, |s| s.pending_max = 2).await;
+    w.dir.change(|a, _| {
+        for x in a.agents.iter_mut().filter(|x| x.id == "a2") {
+            x.features = vec!["probe".into()];
+        }
+    });
     let a1 = w.agent("a1", 1);
     for t in ["1", "2"] {
         ask_of(
@@ -1165,7 +1158,19 @@ async fn an_agent_may_hold_only_so_many_asks() {
         2,
         "the person was not told of the third"
     );
-    // The limit is the agent's own.
+    // The limit is the person's, across their agents (threat model F29).
+    let e = w
+        .kernel
+        .act(
+            &w.agent("a2", 1),
+            "probe",
+            "send",
+            json!({"url": "https://x.example/", "text": "3"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, 429);
+    // Another person's agent asks its own person.
     ask_of(
         &w.kernel
             .act(
@@ -1388,7 +1393,7 @@ async fn always_allow_saves_its_rule_first_within_the_offer() {
     // L-APR-046, L-APR-048
     let w = w().await;
     let id = ask_of(&send(&w, "a1", "https://www.shop.example/").await.unwrap());
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     let standing = |scope: Value| Standing {
         scope,
         this_agent_only: false,
@@ -1402,18 +1407,18 @@ async fn always_allow_saves_its_rule_first_within_the_offer() {
     ] {
         let e = w
             .kernel
-            .answer(&id, &secret, Answer::AlwaysAllow(standing(bad.clone())))
+            .answer(&id, &by, Answer::AlwaysAllow(standing(bad.clone())))
             .await
             .unwrap_err();
         assert_eq!(e.status, 400, "{bad}");
     }
     assert_eq!(ask_state(&w, &id).await.0, "pending");
-    // A wrong secret saves nothing.
+    // Another person's answer saves nothing.
     let e = w
         .kernel
         .answer(
             &id,
-            "wrong",
+            &Owner("ben".into()),
             Answer::AlwaysAllow(standing(json!({"site": ["*.shop.example"]}))),
         )
         .await
@@ -1436,7 +1441,7 @@ async fn always_allow_saves_its_rule_first_within_the_offer() {
         .kernel
         .answer(
             &id,
-            &secret,
+            &by,
             Answer::AlwaysAllow(standing(json!({"site": ["*.shop.example"]}))),
         )
         .await
@@ -1453,7 +1458,7 @@ async fn always_allow_saves_its_rule_first_within_the_offer() {
         w.kernel
             .answer(
                 &id,
-                &secret,
+                &by,
                 Answer::AlwaysAllow(standing(json!({"site": ["*.shop.example"]})))
             )
             .await
@@ -1692,7 +1697,7 @@ async fn a_change_without_standing_rules_never_takes_one() {
         .kernel
         .answer(
             &id,
-            &w.channel.secret(&id),
+            &w.channel.owner(&id),
             Answer::AlwaysAllow(Standing {
                 scope: json!({}),
                 this_agent_only: false,
@@ -1721,7 +1726,7 @@ async fn an_outcome_nobody_collects_is_erased_when_its_hold_ends() {
             .unwrap(),
     );
     w.kernel
-        .answer(&id, &w.channel.secret(&id), Answer::Yes)
+        .answer(&id, &w.channel.owner(&id), Answer::Yes)
         .await
         .unwrap();
     w.kernel.sweep().await.unwrap();
@@ -1904,13 +1909,13 @@ async fn an_approved_call_meets_its_check_again_before_it_runs() {
     use crate::core::testing::probe::SENDS_STOPPED;
     let w = w().await;
     let id = ask_of(&send(&w, "a1", "https://www.shop.example/").await.unwrap());
-    let secret = w.channel.secret(&id);
+    let by = w.channel.owner(&id);
     w.db.admin(&format!(
         "INSERT INTO probe_items (owner, text) VALUES ('ana', '{SENDS_STOPPED}')"
     ))
     .await;
     assert_eq!(
-        w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap(),
+        w.kernel.answer(&id, &by, Answer::Yes).await.unwrap(),
         Answered::Ran("refused")
     );
     assert_eq!(
@@ -1955,14 +1960,14 @@ async fn an_always_allow_that_loses_to_a_no_saves_no_rule() {
     for i in 0..8 {
         let host = format!("www.shop{i}.example");
         let id = ask_of(&send(&w, "a1", &format!("https://{host}/")).await.unwrap());
-        let secret = w.channel.secret(&id);
+        let by = w.channel.owner(&id);
         let always = Standing {
             scope: json!({"site": [format!("*.shop{i}.example")]}),
             ..standing.clone()
         };
         let (no, yes) = tokio::join!(
-            w.kernel.answer(&id, &secret, Answer::No),
-            w.kernel.answer(&id, &secret, Answer::AlwaysAllow(always)),
+            w.kernel.answer(&id, &by, Answer::No),
+            w.kernel.answer(&id, &by, Answer::AlwaysAllow(always)),
         );
         assert!(no.is_ok() != yes.is_ok(), "one answer wins");
         match yes {
@@ -2110,12 +2115,12 @@ mod rule_if {
         let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
         let html = w.draw(&card).await.unwrap();
         assert!(!html.contains("Or decide for calls like it"), "{html}");
-        let (_, secret) = w.channel.last();
+        let by = w.channel.owner(&id);
         let e = w
             .kernel
             .answer(
                 &id,
-                &secret,
+                &by,
                 Answer::AlwaysAllow(Standing {
                     scope: json!({"site": ["shop.example"]}),
                     this_agent_only: true,

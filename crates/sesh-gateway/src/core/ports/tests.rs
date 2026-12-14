@@ -357,11 +357,34 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
         .json()
         .await
         .unwrap();
-    assert_eq!(r["message"], "Approved, and done.");
-    assert!(
+    // The press decides nothing: the card gets the words to send in the
+    // chat, where only the owner's signed-in session answers (F6).
+    assert_eq!(r["message"], crate::core::cards::routes::CONFIRM_IN_CHAT);
+    let words = r["chat"].as_str().unwrap().to_string();
+    let milk = || async {
         w.db.admin_rows("SELECT 1 FROM probe_items WHERE text = 'milk'")
             .await
-            .is_empty()
+            .len()
+    };
+    assert_eq!(milk().await, 1);
+    let send = |as_who: &'static str| {
+        c.post(format!("{chat_base}/agent/a1/v1/chat/completions"))
+            .bearer_auth("runtime-key")
+            .header(USER_HEADER, jwt(as_who))
+            .header("x-openwebui-chat-id", "ana-chat")
+            .json(&json!({"model": "a1", "stream": true, "messages": [
+                {"role": "user", "content": "tidy up"},
+                {"role": "assistant", "content": "I asked you."},
+                {"role": "user", "content": words},
+            ]}))
+            .send()
+    };
+    let said = send("webui-ana").await.unwrap().text().await.unwrap();
+    assert!(said.contains("Approved, and done."), "{said}");
+    assert_eq!(milk().await, 0);
+    assert!(
+        !format!("{:?}", seen.lock().unwrap().asked).contains("[sesh answer "),
+        "an answer never reaches the agent"
     );
 
     // The follow-up run: started by the scheduler, with the runtime's own

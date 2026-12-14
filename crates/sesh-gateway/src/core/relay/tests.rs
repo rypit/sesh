@@ -443,3 +443,92 @@ async fn a_chat_waits_for_the_agents_background_run() {
     let (s, _) = send(&base, Some("webui-ana"), None, chat_body()).await;
     assert_eq!(s, 200);
 }
+
+#[tokio::test]
+async fn an_answer_sent_in_the_owners_chat_decides_its_ask_and_never_reaches_the_agent() {
+    // Threat model F6: a card's press decides nothing; the words it hands
+    // the chat count only from the owner's signed-in session, once.
+    let w = world(REG, |s| s.cards_base = CARDS.into()).await;
+    let (base, seen) = relay(&w, Mode::Act, Duration::from_secs(1)).await;
+    let o = w
+        .kernel
+        .act(
+            &w.agent("a1", 1),
+            "probe",
+            "send",
+            json!({"url": "https://shop.example/", "text": "t"}),
+        )
+        .await
+        .unwrap();
+    let id = o.result["ask"].as_str().unwrap().to_string();
+    let ana = Owner("ana".into());
+    let words = w
+        .kernel
+        .offer_answer(
+            &ana,
+            &id,
+            i64::MAX,
+            crate::core::kernel::Answer::Yes,
+            &Value::Null,
+        )
+        .unwrap();
+    let body = |text: &str| {
+        json!({"model": "a1", "stream": true, "messages": [
+            {"role": "user", "content": "send it"},
+            {"role": "assistant", "content": "I asked you."},
+            {"role": "user", "content": text}]})
+    };
+    // Another person's session can't reach the owner's agent at all.
+    assert_eq!(
+        send(&base, Some("webui-ben"), None, body(&words)).await.0,
+        403
+    );
+    let (s, reply) = send(&base, Some("webui-ana"), Some("c1"), body(&words)).await;
+    assert_eq!(s, 200);
+    assert!(reply.contains("Approved, and done."), "{reply}");
+    assert!(reply.ends_with("data: [DONE]\n\n"), "{reply}");
+    let rows =
+        w.db.admin_rows(&format!("SELECT state FROM asks WHERE id = '{id}'"))
+            .await;
+    assert_eq!(rows[0].get::<_, String>("state"), "done");
+    // Spent: the same words again decide nothing.
+    let (_, again) = send(&base, Some("webui-ana"), Some("c1"), body(&words)).await;
+    assert!(again.contains("lapsed"), "{again}");
+    assert!(
+        seen.lock().unwrap().bodies.is_empty(),
+        "the agent saw none of it"
+    );
+    assert!(new_runs(&w).await.is_empty(), "no run");
+    // A later message reaches the agent without the answer or its reply.
+    let mut later = body(&words);
+    later["messages"].as_array_mut().unwrap().extend([
+        json!({"role": "assistant", "content": "Approved, and done."}),
+        json!({"role": "user", "content": "thanks"}),
+    ]);
+    let (s, _) = send(&base, Some("webui-ana"), Some("c1"), later).await;
+    assert_eq!(s, 200);
+    let got = seen.lock().unwrap().bodies[0].to_string();
+    assert!(
+        !got.contains("[sesh answer ") && !got.contains("Approved, and done."),
+        "{got}"
+    );
+    assert!(got.contains("send it") && got.contains("thanks"), "{got}");
+}
+
+#[test]
+fn an_answers_words_and_the_reply_after_them_are_dropped_from_what_is_forwarded() {
+    let code = "[sesh answer 0123456789abcdef0123456789abcdef]";
+    let mut v = json!({"messages": [
+        {"role": "user", "content": "a"},
+        {"role": "user", "content": [{"type": "text", "text": format!("yes {code}")}]},
+        {"role": "assistant", "content": "Approved."},
+        {"role": "assistant", "content": "kept"},
+        {"role": "user", "content": format!("{code} trailing")}]});
+    assert_eq!(strip_answers(&mut v), 1);
+    assert_eq!(
+        v["messages"],
+        json!([{"role": "user", "content": "a"},
+            {"role": "assistant", "content": "kept"},
+            {"role": "user", "content": format!("{code} trailing")}])
+    );
+}
