@@ -1,0 +1,145 @@
+name: dependabot-merge
+
+# Merges each open Dependabot pull request once CI has passed on it
+# (ADR 0074, specs/076). It runs when a `ci` run ends, and once a day in
+# case one was missed; it can be run by hand, with `dry_run` to only say
+# what it would merge.
+#
+# It runs no code from a pull request: it checks nothing out and is never
+# started by one. A `workflow_run` always runs this file as it is on main,
+# whatever the branch it reacts to. Everything it reads it reads through
+# GitHub's API.
+#
+# A pull request is merged only when all of these hold:
+#   - Dependabot opened it, from a `dependabot/` branch of this repository,
+#     into main, and it isn't a draft;
+#   - every commit on it is Dependabot's own, signed by GitHub, so nobody
+#     else's change rides along;
+#   - GitHub says it merges without a conflict;
+#   - its head commit has a finished, successful `ci` run for both the
+#     push and the pull request (`check` and `card-screenshots` run on
+#     the push, the images and stack groups on the pull request), and no
+#     check on that commit failed, was cancelled or is still running.
+# The merge names that commit, so a push after the checks is never merged
+# untested. It merges as the repository does, with a merge commit.
+#
+# A merge made with the workflow's own token starts no workflow, so main
+# would miss its full `ci` run; after merging, it asks for one.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  schedule:
+    - cron: "41 11 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only say what would be merged
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One at a time; a run that waits is replaced by a newer one, which looks
+# at every pull request again.
+concurrency:
+  group: dependabot-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    # A `ci` run on any other branch (main's own, or a person's) has
+    # nothing to merge.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # merge
+      pull-requests: write # merge
+      actions: write # read ci's runs; start main's ci after a merge
+      checks: read
+      statuses: read
+    steps:
+      - name: Merge every Dependabot pull request that passed ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+          merged=0
+          note() { echo "$1"; echo "- $1" >> "$summary"; }
+
+          echo "### Dependabot pull requests" >> "$summary"
+          numbers=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -r --arg repo "$REPO" '
+            .[] | select(.user.login == "dependabot[bot]"
+              and .head.repo.full_name == $repo
+              and (.head.ref | startswith("dependabot/"))
+              and (.draft | not)) | .number')
+          [ -n "$numbers" ] || note "none open"
+
+          for n in $numbers; do
+            # GitHub works out `mergeable` only when asked, so the first
+            # read can be null.
+            for _ in 1 2 3; do
+              pr=$(gh api "repos/$REPO/pulls/$n")
+              [ "$(jq -r .mergeable <<<"$pr")" = null ] || break
+              sleep 5
+            done
+            sha=$(jq -r .head.sha <<<"$pr")
+
+            # Only Dependabot's own commits, each signed by GitHub.
+            others=$(gh api "repos/$REPO/pulls/$n/commits?per_page=100" | jq '
+              [.[] | select(.author.login != "dependabot[bot]"
+                or (.commit.verification.verified | not))] | length')
+            if [ "$others" != 0 ]; then
+              note "#$n: left for a person: $others commit(s) not Dependabot's own"; continue
+            fi
+
+            if [ "$(jq -r .mergeable <<<"$pr")" != true ]; then
+              note "#$n: waiting: GitHub doesn't say it merges cleanly yet"; continue
+            fi
+
+            # ci's latest run for each event on this commit.
+            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" | jq -c '
+              [.workflow_runs[] | select(.path == ".github/workflows/ci.yml")]
+              | group_by(.event) | map(max_by(.created_at))
+              | map({key: .event, value: ((.status) + "/" + (.conclusion // ""))}) | from_entries')
+            push=$(jq -r '.push // "none"' <<<"$runs")
+            pull=$(jq -r '.pull_request // "none"' <<<"$runs")
+            if [ "$push" != completed/success ] || [ "$pull" != completed/success ]; then
+              note "#$n: waiting: ci on the push is $push, on the pull request $pull"; continue
+            fi
+
+            # No check on the commit failed or is still running.
+            bad=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" | jq -r '
+              [.check_runs[] | select(.status != "completed"
+                or (.conclusion as $c | ["success", "skipped", "neutral"] | index($c) | not))
+              | "\(.name) (\(.conclusion // .status))"] | join(", ")')
+            if [ -n "$bad" ]; then
+              note "#$n: waiting: $bad"; continue
+            fi
+            status=$(gh api "repos/$REPO/commits/$sha/status" | jq -r '
+              if .total_count == 0 then "success" else .state end')
+            if [ "$status" != success ]; then
+              note "#$n: waiting: commit status is $status"; continue
+            fi
+
+            if [ "$DRY_RUN" = true ]; then
+              note "#$n: would merge $sha"; continue
+            fi
+            if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge -f sha="$sha" >/dev/null; then
+              note "#$n: merged $sha"; merged=$((merged + 1))
+            else
+              note "#$n: GitHub refused the merge; left for a person"
+              echo "::warning::Dependabot pull request #$n passed ci but GitHub refused the merge"
+            fi
+          done
+
+          if [ "$merged" -gt 0 ]; then
+            gh api -X POST "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref=main
+            note "asked for main's ci after $merged merge(s)"
+          fi
