@@ -1125,8 +1125,14 @@ impl Page {
             (enable, "Fetch.enable"),
             (run, "Runtime.runIfWaitingForDebugger"),
         ] {
+            // Not waited on: Chrome was seen to hold these answers while
+            // the window's first request sat paused, so that request is
+            // watched for at once.
             if let Ok(sent) = sent {
-                let _ = self.cdp.answer(sent, method, Duration::from_secs(30)).await;
+                let p = self.clone();
+                tokio::spawn(async move {
+                    let _ = p.cdp.answer(sent, method, Duration::from_secs(30)).await;
+                });
             }
         }
         let first = tokio::time::timeout(WINDOW_WAIT, async {

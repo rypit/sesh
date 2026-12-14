@@ -294,6 +294,11 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
                     i["openerId"],
                     i["url"]
                 );
+            } else if ev.method == "Fetch.requestPaused" {
+                eprintln!(
+                    "Fetch.requestPaused on {:?}: {} {}",
+                    ev.session, ev.params["request"]["method"], ev.params["request"]["url"]
+                );
             }
         }
     });
