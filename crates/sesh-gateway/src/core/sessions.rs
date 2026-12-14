@@ -588,7 +588,8 @@ impl Kernel {
         if a.owner != o.owner.0 {
             return None;
         }
-        if let Some(id) = o.grant.clone() {
+        {
+            let id = o.grant.clone();
             let until = self.now() + self.settings.live_secs;
             let _ = self
                 .in_tx(&o.owner, |rows| {
@@ -939,7 +940,7 @@ impl Kernel {
             return;
         };
         let owner = o.owner.clone();
-        let gid = o.grant.clone().unwrap_or_default();
+        let gid = o.grant.clone();
         if let Some(a) = self.agent_of(&owner, &agent) {
             let _ = send(&mut socket, name_message(&a.shown)).await;
         }

@@ -198,10 +198,15 @@ pub struct UsersFile {
     pub users: Vec<User>,
 }
 
+/// The owner the install's own work runs as (the model channel's
+/// self-checks, a credential's rotation): no person's.
+pub const INSTALL_OWNER: &str = "sesh";
+
 /// Names no user may take: an owner maps to the account `sesh-<name>` in
 /// Paperless and Miniflux, where `sesh-gateway` is the gateway's admin
-/// account (also its ntfy login).
-pub const RESERVED_USER_NAMES: [&str; 1] = ["gateway"];
+/// account (also its ntfy login); and the install's own owner, whose rows
+/// no person may share (threat model F28).
+pub const RESERVED_USER_NAMES: [&str; 2] = ["gateway", INSTALL_OWNER];
 
 /// Whether `name` is one of [`RESERVED_USER_NAMES`].
 pub fn reserved_user_name(name: &str) -> bool {
@@ -546,7 +551,8 @@ mod tests {
         );
         assert!(valid_user_name("ana") && valid_user_name("ben-2"));
         assert!(valid_user_name("household"), "an ordinary name (specs/016)");
-        for bad in ["", "Ana", "1ana", "gateway", &"a".repeat(33)] {
+        // `sesh` is the install's own owner (threat model F28).
+        for bad in ["", "Ana", "1ana", "gateway", "sesh", &"a".repeat(33)] {
             assert!(!valid_user_name(bad), "{bad}");
         }
         let u = UsersFile {

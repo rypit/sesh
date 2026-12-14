@@ -271,8 +271,9 @@ impl Gm {
             .await
             .expect("it asks");
         assert_eq!(o.result["asked"], true, "{}", o.result);
-        let (id, secret) = self.w.channel.last();
-        self.w.kernel.answer(&id, &secret, answer).await
+        let id = self.w.channel.last();
+        let by = self.w.channel.owner(&id);
+        self.w.kernel.answer(&id, &by, answer).await
     }
 
     /// A reference to a text file of ana's agent, as a chat's file is.

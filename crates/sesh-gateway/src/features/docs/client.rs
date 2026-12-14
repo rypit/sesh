@@ -252,7 +252,10 @@ pub fn document(d: &Value) -> Value {
         "content": cut(d["content"].as_str().unwrap_or(""), CONTENT_CAP)})
 }
 
-/// The ids of these tags, made (as the owner's) where none has the name.
+/// The ids of these tags of the owner's, made (as theirs) where they have
+/// none of the name. Another person's tag of the same name is never
+/// taken (threat model F28): the lookup names the owner, and each answer
+/// is checked to be theirs.
 pub async fn tag_ids(
     cx: &Cx<'_>,
     a: &Admin,
@@ -260,13 +263,21 @@ pub async fn tag_ids(
     tags: &[String],
 ) -> Result<Vec<u64>, Refusal> {
     let mut ids = vec![];
+    let whose = owner.to_string();
     for t in tags {
-        let found = get(cx, a, "/api/tags/", &[("name__iexact", t)]).await?;
+        let found = get(
+            cx,
+            a,
+            "/api/tags/",
+            &[("name__iexact", t), ("owner__id", &whose)],
+        )
+        .await?;
         let exact = results(&found)
             .find(|x| {
-                x["name"]
-                    .as_str()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(t))
+                x["owner"].as_u64() == Some(owner)
+                    && x["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(t))
             })
             .and_then(|x| x["id"].as_u64());
         let id = match exact {

@@ -261,7 +261,12 @@ fn no_relaxation_is_in_effect(s: &Stack) {
         !s.network_exists(&format!("exec-{BEN}")),
         "an ungranted agent has an executor network"
     );
-    for path in ["/admin/test/chat", "/admin/test/chat/end"] {
+    for path in [
+        "/admin/test/chat",
+        "/admin/test/chat/end",
+        "/admin/test/asks",
+        "/admin/test/answer",
+    ] {
         let (st, body) = s.admin_call(
             "POST",
             path,

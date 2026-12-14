@@ -151,7 +151,7 @@ async fn yes(w: &World, o: &crate::core::cx::Outcome) -> Value {
     let id = o.result["ask"].as_str().unwrap().to_string();
     let ran = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::Yes)
+        .answer(&id, &w.channel.owner(&id), Answer::Yes)
         .await
         .unwrap();
     assert_eq!(ran, Answered::Ran("done"));
@@ -434,8 +434,9 @@ async fn a_goal_waits_for_its_owners_answer_and_carries_on_after_it() {
     assert_eq!(kinds, [DeliveryKind::Show, DeliveryKind::Ask]);
     // While it waits, nothing runs.
     assert_eq!(s.sched.tick().await.started, 0);
-    let (ask, secret) = w.channel.last();
-    w.kernel.answer(&ask, &secret, Answer::Yes).await.unwrap();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
+    w.kernel.answer(&ask, &by, Answer::Yes).await.unwrap();
     then(&s, calls(w, vec![], "Cleared."));
     assert_eq!(s.sched.tick().await.started, 1);
     assert_eq!(s.rt.seen()[1].request, "Clear x.");
@@ -454,8 +455,9 @@ async fn a_goal_waits_for_its_owners_answer_and_carries_on_after_it() {
     );
     s.sched.tick().await;
     assert_eq!(col(w, &other, "state").await.as_deref(), Some("waiting"));
-    let (ask, secret) = w.channel.last();
-    w.kernel.answer(&ask, &secret, Answer::No).await.unwrap();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
+    w.kernel.answer(&ask, &by, Answer::No).await.unwrap();
     then(&s, calls(w, vec![], "Nothing to do."));
     // The pass that sees it settled makes it due; it runs then or next.
     s.sched.tick().await;
@@ -575,7 +577,8 @@ async fn a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn() {
     );
     s.sched.tick().await;
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("waiting"));
-    let (ask, secret) = w.channel.last();
+    let ask = w.channel.last();
+    let by = w.channel.owner(&ask);
     // Ben can't; no agent can.
     let bens = w.card("ben", "goal", "list", None, Some("b1")).await;
     assert_eq!(
@@ -598,7 +601,7 @@ async fn a_cancelled_goal_does_nothing_more_and_its_ask_is_withdrawn() {
     assert_eq!(col(w, &id, "state").await.as_deref(), Some("cancelled"));
     assert_eq!(
         w.kernel
-            .answer(&ask, &secret, Answer::Yes)
+            .answer(&ask, &by, Answer::Yes)
             .await
             .unwrap_err()
             .status,
@@ -751,7 +754,7 @@ async fn a_goal_starts_on_its_owners_yes_with_its_request_on_the_card() {
     assert!(!html.contains("Or decide for calls like it"), "no rule");
     let no = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::No)
+        .answer(&id, &w.channel.owner(&id), Answer::No)
         .await
         .unwrap();
     assert_eq!(no, Answered::Denied);

@@ -876,10 +876,9 @@ async fn a_card_is_on_a_chats_reply_once_and_within_the_limit() {
             (DeliveryKind::Ask, ask),
         ]
     );
-    // What the agent is given holds no address, grant or secret.
-    let secret = w.channel.secret(asked.result["ask"].as_str().unwrap());
+    // What the agent is given holds no address or grant.
     let seen = format!("{:?} {:?}", first, asked);
-    assert!(!seen.contains("http") && !seen.contains(&secret), "{seen}");
+    assert!(!seen.contains("http"), "{seen}");
     // A run that has ended shows nothing later.
     k.end_chat(&Owner("ana".into()), RunId(1), false)
         .await
@@ -1033,21 +1032,6 @@ async fn no_notification_names_anything_of_the_call() {
         })
         .collect();
     assert_eq!(asks, [("probe", "remove"), ("probe", "send")]);
-    // An ask's secret is only in its notification.
-    let secrets: Vec<String> = w.channel.all().into_iter().map(|(_, s)| s).collect();
-    let results = format!("{:?}", out.lock().unwrap());
-    let elsewhere = format!(
-        "{results} {:?} {:?} {:?}",
-        w.db.audit_rows().await,
-        s.chats.posts(),
-        w.kernel
-            .record(&Owner("ben".into()), s.rt.runs()[0])
-            .await
-            .unwrap()
-    );
-    for secret in secrets {
-        assert!(!elsewhere.contains(&secret));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1065,7 +1049,7 @@ async fn an_asks_outcome_and_a_session_given_back_are_each_a_notice_once() {
         .await
         .unwrap();
     let id = asked.result["ask"].as_str().unwrap().to_string();
-    k.answer(&id, &w.channel.secret(&id), Answer::No)
+    k.answer(&id, &w.channel.owner(&id), Answer::No)
         .await
         .unwrap();
     let next = k
@@ -1084,7 +1068,7 @@ async fn an_asks_outcome_and_a_session_given_back_are_each_a_notice_once() {
         .await
         .unwrap();
     let bid = b.result["ask"].as_str().unwrap().to_string();
-    k.answer(&bid, &w.channel.secret(&bid), Answer::Yes)
+    k.answer(&bid, &w.channel.owner(&bid), Answer::Yes)
         .await
         .unwrap();
     assert!(
@@ -1167,7 +1151,7 @@ async fn a_yes_to_an_ask_a_chats_run_waited_on_starts_one_run_in_that_chat() {
     let w = &s.w;
     let (first, ask) = waiting_chat(&s).await;
     w.kernel
-        .answer(&ask, &w.channel.secret(&ask), Answer::Yes)
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
     // The ask's entry has its outcome in the first run's record.
@@ -1212,7 +1196,7 @@ async fn a_declined_or_expired_ask_starts_nothing_and_its_notice_waits() {
     let w = &s.w;
     let (_, ask) = waiting_chat(&s).await;
     w.kernel
-        .answer(&ask, &w.channel.secret(&ask), Answer::No)
+        .answer(&ask, &w.channel.owner(&ask), Answer::No)
         .await
         .unwrap();
     // And one that expires.
@@ -1283,7 +1267,7 @@ async fn an_ask_answered_while_its_run_goes_on_starts_no_other() {
         .unwrap();
     let ask = o.result["ask"].as_str().unwrap().to_string();
     w.kernel
-        .answer(&ask, &w.channel.secret(&ask), Answer::Yes)
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
     assert_eq!(
@@ -1329,7 +1313,7 @@ async fn a_goal_that_asks_waits_and_its_follow_up_is_its_next_run() {
         .unwrap()
         .to_string();
     w.kernel
-        .answer(&ask, &w.channel.secret(&ask), Answer::Yes)
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
     s.sched.tick().await;
@@ -1378,7 +1362,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .unwrap()
         .to_string();
     w.kernel
-        .answer(&ask, &w.channel.secret(&ask), Answer::Yes)
+        .answer(&ask, &w.channel.owner(&ask), Answer::Yes)
         .await
         .unwrap();
     assert_eq!(s.sched.tick().await.started, 0, "nothing starts");
@@ -1398,7 +1382,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .unwrap()
         .to_string();
     w.kernel
-        .answer(&second, &w.channel.secret(&second), Answer::Yes)
+        .answer(&second, &w.channel.owner(&second), Answer::Yes)
         .await
         .unwrap();
     // The run that asked it was followed by a later one already.
@@ -1420,7 +1404,7 @@ async fn a_schedules_follow_up_finishes_its_work_unless_a_later_run_has_started(
         .unwrap()
         .to_string();
     w.kernel
-        .answer(&third, &w.channel.secret(&third), Answer::Yes)
+        .answer(&third, &w.channel.owner(&third), Answer::Yes)
         .await
         .unwrap();
     assert_eq!(s.sched.tick().await.started, 1);

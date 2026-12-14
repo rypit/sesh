@@ -22,7 +22,7 @@
 
 use super::cx::{AgentId, Owner};
 use super::declare::Words;
-use super::kernel::{AskChannel, AskNote, ChannelDown, Secret};
+use super::kernel::{AskChannel, AskNote, ChannelDown};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -176,14 +176,16 @@ pub mod words {
 #[derive(Debug, Clone)]
 pub enum Notification {
     /// An ask waits for the person: who asks, for which action, and the
-    /// ask's link (its secret goes in the link's fragment only).
+    /// chat its card is in, if a stored one. Its link opens that chat,
+    /// never the card: only the person, signed in there, answers it
+    /// (threat model F6).
     Ask {
         owner: Owner,
         agent: AgentId,
         feature: &'static str,
         action: &'static str,
         ask: String,
-        secret: Secret,
+        chat: Option<String>,
     },
     /// A background run's result was posted in this chat. `rings`: the
     /// person let what it is about notify them during their quiet hours
@@ -253,7 +255,7 @@ impl AskChannel for NotifyAsks {
                 feature: note.feature,
                 action: note.action,
                 ask: note.id.clone(),
-                secret: note.secret.clone(),
+                chat: note.chat.clone(),
             };
             self.notifier.send(&n).await.map_err(|_| ChannelDown)
         })

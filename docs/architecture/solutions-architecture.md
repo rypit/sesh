@@ -240,8 +240,15 @@ and the audit log.
   feed), and hidden characters made visible. A hidden character, or an
   argument the summary has no place for, opens that view and says so
   above the buttons (ADR 0038). The ntfy notification is
-  content-free: it names the agent and the method, with a one-time link
-  to the page to approve or deny (ADR 0007, ADR 0016, ADR 0018).
+  content-free: it names the agent and the method, and opens the chat
+  the ask is in; it carries no secret and can't decide (ADR 0068).
+- **Only the signed-in chat decides (ADR 0068):** a press on an ask's
+  card decides nothing. It gives the person the core's words for their
+  answer with a one-use code, which Open WebUI asks them to confirm and
+  sends in their chat; the answer counts only when the relay receives it
+  under Open WebUI's signed user header for the ask's owner. The agent
+  never sees it. Always allow is offered only there, and a rule lapses
+  after 90 days unless the operator sets another time.
 - Approving runs the stored call once, after the same checks as an
   agent's call; the page shows the outcome. An identical call from the
   agent returns that outcome rather than running again (ADR 0018).
@@ -254,8 +261,9 @@ and the audit log.
   that asked.
 - **MCP elicitation, as a courtesy:** while a reply waits, a client that
   declared URL-mode elicitation is sent the request's status page
-  (`/status/<id>` on the approvals listener): the call, the agent and
-  the state, with no secret and no way to decide. Its answer is ignored,
+  (`/status/<id>/<token>` on the approvals listener, the token keyed by
+  the gateway, ADR 0068): the action, the agent and the state, with no
+  person's name and no way to decide. Its answer is ignored,
   and form mode is never sent: the client is the untrusted runtime.
 - Every action notifies only the agent's owner, on their own topic;
   there is no shared topic (ADR 0022).
@@ -267,9 +275,15 @@ and the audit log.
     refuses it, a matching allow runs it (audited with the rule and its
     version), anything else asks; when rules can't be read, it asks;
   - rules are made only by the person, with Always allow or Always deny
-    on their approval page or card (the narrowest scope first, widening
-    only declared fields), or by the operator with `sesh rules`; no
-    agent reaches them, and uploads never take one.
+    on their approval card, sent from their chat (the narrowest scope
+    first, widening only declared fields, and a site never to a whole
+    public suffix by the public-suffix list), or by the operator with
+    `sesh rules`; every rule lapses, after 90 days unless set otherwise;
+    no agent reaches them, and uploads never take one;
+  - a person is asked at most `approvals_pending_max` times at once and
+    `approvals_per_hour` times an hour, whichever of their agents asks;
+    in quiet hours only the first ask rings, and the rest wait for the
+    summary after them.
 - **The approval card:** a request asked during a chat reply is added to
   that reply as a card, bound to the owner's Open WebUI account and the
   request. It decides through the same code as the page, so the first

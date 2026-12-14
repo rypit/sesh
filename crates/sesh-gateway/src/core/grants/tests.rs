@@ -51,16 +51,18 @@ async fn card(l: &Linked, owner: &str, agent: &str, run: i64) -> TestCard {
     l.w.delivered(owner, agent, &d).await.expect("its address")
 }
 
-/// Presses Connect and follows the window to the authority: the state.
-async fn begin(l: &Linked, c: &TestCard) -> String {
+/// Presses Connect and follows the window to the authority: the state,
+/// and the cookie the window was given.
+async fn begin(l: &Linked, c: &TestCard) -> (String, String) {
     let Pressed::Left(path) = l.w.press(c, "connect", json!({})).await.unwrap() else {
         panic!("a window")
     };
     let nonce = path
         .strip_prefix("/grant/go/")
         .expect("the gateway's own address");
-    let to = l.w.kernel.grant_go(nonce).await.expect("good once");
+    let went = l.w.kernel.grant_go(nonce).await.expect("good once");
     assert!(l.w.kernel.grant_go(nonce).await.is_none(), "only once");
+    let to = went.to;
     let u = url::Url::parse(&to).unwrap();
     assert!(to.starts_with(&format!("{}/authorize?", l.authority.url)));
     let q = |k: &str| {
@@ -72,10 +74,11 @@ async fn begin(l: &Linked, c: &TestCard) -> String {
     assert_eq!(q("client_id"), "cid-1");
     assert_eq!(q("redirect_uri"), "https://sesh.example/grant/back");
     assert_eq!(q("scope"), "s.read s.write");
+    assert!(!to.contains("login_hint"));
     assert_eq!(q("code_challenge_method"), "S256");
     assert_eq!(q("access_type"), "offline");
-    assert!(!to.contains("cs-secret-1"));
-    q("state")
+    assert!(!to.contains("cs-secret-1") && !to.contains(&went.binder));
+    (q("state"), went.binder)
 }
 
 #[tokio::test]
@@ -188,8 +191,12 @@ async fn the_card_takes_a_client_once_and_a_consent_stores_the_grant() {
     assert!(html.contains("data-leave=/grant/go/") && !html.contains("cs-secret-1"));
     assert!(!html.contains("cid-1"), "nothing typed is echoed");
 
-    let state = begin(&l, &c).await;
-    let Back::Connected(service) = l.w.kernel.grant_back(&state, Some("good-code")).await else {
+    let (state, binder) = begin(&l, &c).await;
+    let Back::Connected(service) =
+        l.w.kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await
+    else {
         panic!("connected")
     };
     assert_eq!(service.text(), "Linked Thing");
@@ -283,18 +290,32 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
     not(l
         .w
         .kernel
-        .grant_back("no-such-state", Some("good-code"))
+        .grant_back("no-such-state", Some("good-code"), None)
         .await);
     // No code: the person said no.
-    let state = begin(&l, &c).await;
-    assert!(not(l.w.kernel.grant_back(&state, None).await).contains("not finished"));
+    let (state, binder) = begin(&l, &c).await;
+    assert!(not(l.w.kernel.grant_back(&state, None, Some(&binder)).await).contains("not finished"));
     // Used: that state is gone whatever came of it.
-    assert!(not(l.w.kernel.grant_back(&state, Some("good-code")).await).contains("lapsed"));
+    assert!(
+        not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await)
+        .contains("lapsed")
+    );
     // Lapsed.
-    let state = begin(&l, &c).await;
+    let (state, binder) = begin(&l, &c).await;
     l.w.clock
         .set(l.w.clock.now() + crate::core::grants::CONSENT_SECS + 1);
-    assert!(not(l.w.kernel.grant_back(&state, Some("good-code")).await).contains("lapsed"));
+    assert!(
+        not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), Some(&binder))
+            .await)
+        .contains("lapsed")
+    );
     // Fewer scopes than declared; no refresh token; a code the authority
     // refuses.
     for (code, says) in [
@@ -302,19 +323,38 @@ async fn a_bad_state_or_a_lesser_consent_stores_nothing() {
         ("norefresh-code", "no lasting grant"),
         ("bad-code", "refused"),
     ] {
-        let state = begin(&l, &c).await;
-        let why = not(l.w.kernel.grant_back(&state, Some(code)).await);
+        let (state, binder) = begin(&l, &c).await;
+        let why = not(l
+            .w
+            .kernel
+            .grant_back(&state, Some(code), Some(&binder))
+            .await);
         assert!(why.contains(says), "{code}: {why}");
+    }
+    // Threat model F31: the code came back in another browser (no
+    // cookie, or another's).
+    for cookie in [None, Some("0".repeat(48))] {
+        let (state, _) = begin(&l, &c).await;
+        let why = not(l
+            .w
+            .kernel
+            .grant_back(&state, Some("good-code"), cookie.as_deref())
+            .await);
+        assert!(why.contains("another browser"), "{why}");
     }
     assert!(l.stored(&token_at).is_none());
     assert_eq!(peek(&l, "a1", 2).await["connected"], false);
     // A person removed meanwhile: nothing.
-    let state = begin(&l, &c).await;
+    let (state, binder) = begin(&l, &c).await;
     l.w.dir.change(|a, u| {
         a.agents.retain(|x| x.owner != "ana");
         u.users.retain(|x| x.name != "ana");
     });
-    not(l.w.kernel.grant_back(&state, Some("good-code")).await);
+    not(l
+        .w
+        .kernel
+        .grant_back(&state, Some("good-code"), Some(&binder))
+        .await);
     assert!(l.stored(&token_at).is_none());
     let audit = json!(l.w.db.audit_rows().await).to_string();
     assert!(audit.contains("grant: not connected: fewer scopes were granted than declared"));
@@ -471,12 +511,12 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
     let Pressed::Left(path) = l.w.press(&other, "connect", json!({})).await.unwrap() else {
         panic!("a window")
     };
-    let to =
+    let went =
         l.w.kernel
             .grant_go(path.strip_prefix("/grant/go/").unwrap())
             .await
             .unwrap();
-    let u = url::Url::parse(&to).unwrap();
+    let u = url::Url::parse(&went.to).unwrap();
     let q = |k: &str| {
         u.query_pairs()
             .find(|(n, _)| n == k)
@@ -487,7 +527,10 @@ async fn a_client_is_typed_once_for_every_feature_at_its_authority() {
         (q("client_id").as_str(), q("scope").as_str()),
         ("cid-1", "s.read")
     );
-    let Back::Connected(service) = l.w.kernel.grant_back(&q("state"), Some("good-code")).await
+    let Back::Connected(service) =
+        l.w.kernel
+            .grant_back(&q("state"), Some("good-code"), Some(&went.binder))
+            .await
     else {
         panic!("connected")
     };
