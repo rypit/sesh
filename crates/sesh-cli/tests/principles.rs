@@ -465,7 +465,7 @@ const IDENTITY_FORBIDDEN: &[&str] = &[
 ];
 
 /// Where `identity::block` may be called (the relay and the eval). An
-/// agent's name is free text that repeats across owners (ADR 0072), so
+/// agent's name is free text that repeats across owners (ADR 0073), so
 /// nothing could key by it; only its id, a UUID, keys.
 const BLOCK_CALLERS: &[(&str, &[&str])] = &[
     (

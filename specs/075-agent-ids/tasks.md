@@ -9,4 +9,4 @@
 - [x] T007 Test first: every name built from an id fits a DNS label, with Compose's prefix and suffix (`up` tests)
 - [x] T008 Every use of the id and the name across the CLI, the gateway, the stub and the eval
 - [x] T009 Stack tests read ids back from `sesh agent list`
-- [x] T010 ADR 0072 and its row; README and the architecture
+- [x] T010 ADR 0073 and its row; README and the architecture

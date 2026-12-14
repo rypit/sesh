@@ -1,8 +1,8 @@
-# 0072. An agent's id is a UUID sesh makes; its name is whatever the person calls it
+# 0073. An agent's id is a UUID sesh makes; its name is whatever the person calls it
 
 - **Status**: Proposed
 - **Date**: 2026-12-14
-- **Feature**: specs/074-agent-ids
+- **Feature**: specs/075-agent-ids
 - **Supersedes / Amends**: amends 0031 d1 (the id is made by sesh, the
   display name becomes the agent's name)
 

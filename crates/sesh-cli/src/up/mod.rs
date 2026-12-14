@@ -3067,7 +3067,7 @@ mod tests {
 
     #[test]
     fn every_name_made_from_an_agents_id_fits_a_dns_label() {
-        // specs/074 FR-007: a UUID is 36 characters; each service,
+        // specs/075 FR-007: a UUID is 36 characters; each service,
         // network, alias and volume named from it, with Compose's project
         // prefix and its container suffix, stays within 63.
         let id = sesh_core::new_agent_id().unwrap();

@@ -6,7 +6,7 @@
 use super::*;
 
 /// An agent a stack test adds, by the name it gives it. `sesh agent add`
-/// makes its id, a UUID (ADR 0072), and [`Stack::agent`] records it; the
+/// makes its id, a UUID (ADR 0073), and [`Stack::agent`] records it; the
 /// agent is then passed, shown and compared as that id.
 pub(crate) struct AgentName(pub &'static str);
 

@@ -1,7 +1,7 @@
 //! `sesh agent add/set/remove/list` (specs/002-gateway-core/contracts/cli.md,
-//! specs/074).
+//! specs/075).
 //!
-//! The agent's id (a UUID, ADR 0072) and token are made here; the token is
+//! The agent's id (a UUID, ADR 0073) and token are made here; the token is
 //! stored only in `$SESH_DATA_DIR/agents/<id>.token` (0600) for the agent's container,
 //! and never printed. The gateway sees only its SHA-256, in
 //! `$SESH_DATA_DIR/gateway/agents.toml`.
@@ -28,7 +28,7 @@ pub fn token_path(dir: &Path, id: &str) -> PathBuf {
     dir.join("agents").join(format!("{id}.token"))
 }
 
-/// How the operator names `a`: `<owner>/<name>` (ADR 0072 d4).
+/// How the operator names `a`: `<owner>/<name>` (ADR 0073 d4).
 pub fn reference(a: &Agent) -> String {
     format!("{}/{}", a.owner, a.name)
 }
@@ -129,7 +129,7 @@ pub fn add(
     )
 }
 
-/// Adds an agent called `name` for `owner`, with a new id (ADR 0072), a
+/// Adds an agent called `name` for `owner`, with a new id (ADR 0073), a
 /// persona and the scripts grant if `identity` gives them. The features
 /// it may be granted are those the gateway image serves (`served`): the
 /// CLI holds no list of them (ADR 0043 d25).
@@ -186,7 +186,7 @@ pub fn add_with(
     new.validate_identity(&identity_limits(dir))?;
     let shown = reference(&new);
     file.agents.push(new);
-    // A second agent of one owner's with this name (ADR 0072 d3).
+    // A second agent of one owner's with this name (ADR 0073 d3).
     file.validate()?;
     ensure_private_dir(&dir.join("agents"))?;
     let path = token_path(dir, &id);
@@ -219,7 +219,7 @@ pub fn add_with(
     Ok(msg)
 }
 
-/// Removes the agent `reference` names (ADR 0072 d4).
+/// Removes the agent `reference` names (ADR 0073 d4).
 pub fn remove(dir: &Path, reference: &str) -> Result<String> {
     let mut file = load(dir)?;
     let gone = file.find(reference)?.clone();
@@ -244,7 +244,7 @@ pub fn remove(dir: &Path, reference: &str) -> Result<String> {
 }
 
 /// One line an agent: how the operator names it (`<owner>/<name>`), its
-/// id, features, runtime and scripts (specs/074).
+/// id, features, runtime and scripts (specs/075).
 pub fn list(dir: &Path) -> Result<Vec<String>> {
     Ok(load(dir)?
         .agents
@@ -268,7 +268,7 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// What `sesh agent set` (and `add`'s options) change of an agent's
-/// identity (specs/024 contracts/pages-and-cli.md, specs/074). `name`:
+/// identity (specs/024 contracts/pages-and-cli.md, specs/075). `name`:
 /// `None` leaves it, `Some(v)` renames. `persona`: `None` leaves it,
 /// `Some(None)` clears it, `Some(Some(v))` sets it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -328,7 +328,7 @@ fn identity_limits(dir: &Path) -> sesh_core::IdentitySettings {
 /// Renames the agent `reference` names, or sets or clears its persona or
 /// its scripts grant. Nothing else of the agent changes: its id, token,
 /// owner, features, runtime, secrets and data stay as they are (specs/024
-/// FR-006, specs/074 US4). A value that breaks its rule, or a name its
+/// FR-006, specs/075 US4). A value that breaks its rule, or a name its
 /// owner's other agent has, is refused and nothing is written.
 pub fn set(dir: &Path, reference: &str, change: &Identity) -> Result<String> {
     if change.is_empty() {
@@ -354,7 +354,7 @@ pub fn set(dir: &Path, reference: &str, change: &Identity) -> Result<String> {
             None => "",
         }
     );
-    // A name the owner's other agent has (ADR 0072 d3).
+    // A name the owner's other agent has (ADR 0073 d3).
     file.validate()?;
     file.save(&gateway_dir(dir))?;
     Ok(line)
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn add_makes_a_uuid_and_a_name_the_owner_can_repeat_elsewhere() {
-        // specs/074 US1, US2; ADR 0072 d1-d3.
+        // specs/075 US1, US2; ADR 0073 d1-d3.
         let d = tempdir("uuid");
         crate::user::add(&d, "ben", None).unwrap();
         let msg = add(&d, "sesh", &["web".into()], "ana", None).unwrap();
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn an_agent_is_named_by_owner_and_name_or_by_its_id() {
-        // specs/074 US3; ADR 0072 d4.
+        // specs/075 US3; ADR 0073 d4.
         let d = tempdir("refer");
         add(&d, "sesh", &["web".into()], "ana", None).unwrap();
         add(&d, "max", &["web".into()], "ana", None).unwrap();
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn set_changes_only_the_name_and_persona() {
-        // specs/024 US4 scenarios 1, 2 and 4; FR-006; specs/074 US4.
+        // specs/024 US4 scenarios 1, 2 and 4; FR-006; specs/075 US4.
         let d = tempdir("set");
         add(
             &d,

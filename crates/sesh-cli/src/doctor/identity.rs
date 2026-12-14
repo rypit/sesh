@@ -1,4 +1,4 @@
-//! `agent-identity` (specs/024 FR-036, specs/074): every agent's name
+//! `agent-identity` (specs/024 FR-036, specs/075): every agent's name
 //! and persona are within their rules. A user's own settings are checked
 //! when `users.toml` is loaded, which fails the doctor before this.
 //! A persona's text is never printed.
