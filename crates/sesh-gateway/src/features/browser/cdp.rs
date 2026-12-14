@@ -334,12 +334,12 @@ fn auto_attach() -> Value {
     json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})
 }
 
-/// The browser's own auto-attach: its windows' tabs too, where Chrome
-/// keeps a page under a tab target, so a window's page is attached to
-/// under its tab before it loads.
-fn auto_attach_browser() -> Value {
+/// The browser's own auto-attach. Chrome keeps each page under a tab
+/// target and won't attach pages from the browser itself: its tabs are
+/// attached to, and each tab's page from there, before it loads.
+pub fn auto_attach_browser() -> Value {
     json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
-        "filter": [{"type": "browser", "exclude": true}, {}]})
+        "filter": [{"type": "page", "exclude": true}, {}]})
 }
 
 /// How long a window the browser told of but no attach caught is left
@@ -613,10 +613,13 @@ impl Page {
         // requests are paused: the page's frames and workers, and the
         // browser's windows and service workers (specs/074).
         let _ = p.page_call("Target.setAutoAttach", auto_attach()).await;
-        let _ = p
+        if let Err(e) = p
             .cdp
             .call("Target.setAutoAttach", auto_attach_browser())
-            .await;
+            .await
+        {
+            tracing::warn!("the browser's windows can't be attached to as they start: {e}");
+        }
         // A window no attach caught is still closed (`on_created`).
         let _ = p
             .cdp

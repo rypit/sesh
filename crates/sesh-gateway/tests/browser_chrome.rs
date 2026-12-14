@@ -268,6 +268,16 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     if let Ok(v) = p.cdp.call("Browser.getVersion", json!({})).await {
         eprintln!("browser: {}", v["product"]);
     }
+    // The gateway's own auto-attach, asked again: an error shows here.
+    eprintln!(
+        "auto-attach: {:?}",
+        p.cdp
+            .call(
+                "Target.setAutoAttach",
+                sesh_gateway::features::browser::cdp::auto_attach_browser()
+            )
+            .await
+    );
     let mut told = p.cdp.subscribe();
     tokio::spawn(async move {
         while let Ok(ev) = told.recv().await {
