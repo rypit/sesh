@@ -3,7 +3,8 @@
 - **Feature**: 078-ci-gate
 - **Date**: 2026-12-14
 - **Decision**: ADR 0076; the owner's "make sure all in scope checks pass
-  for a given PR to merge", and his choice of one gate check
+  for a given PR to merge", his choice of one gate check, and "make sure
+  that anything auto merged gets a label"
 
 ## Why
 
@@ -25,6 +26,10 @@ by design, so requiring them would also hold such a change forever.
 3. **No twin stands in.** Only a pull request's run names its gate
    `ci-ok`; a push or manual run's is `ci-ok (push)` or
    `ci-ok (workflow_dispatch)`.
+4. **What merges itself is labelled.** The Dependabot merge workflow
+   labels each pull request `security-autofix`, the label VulnHunter's
+   fixes carry, before merging it, and leaves it open if the label
+   can't be added (the owner's "anything auto merged gets a label").
 
 ## Requirements
 
@@ -32,6 +37,8 @@ by design, so requiring them would also hold such a change forever.
    skipped or cancelled gate would pass the rule.
 2. A new job in `ci` joins its `needs` (`ci_ok_passes_only_when_every_job_did`).
 3. Its token can read runs and nothing else.
+4. The merge workflow merges nothing it hasn't labelled
+   (`dependabot_merges_only_what_ci_tested_and_runs_none_of_its_code`).
 
 ## Left out
 

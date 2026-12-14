@@ -954,7 +954,8 @@ fn ci_ok_passes_only_when_every_job_did() {
 /// runs no code from a pull request, so it checks nothing out and is
 /// never started by one; it merges only the commit CI tested, only a
 /// Dependabot branch's, and asks main's CI to run after it merges, since
-/// a merge by the workflow's own token starts no run of its own.
+/// a merge by the workflow's own token starts no run of its own. It
+/// labels what it merges `security-autofix` first (ADR 0076).
 fn merge_workflow_breaks(workflow: &str) -> Vec<&'static str> {
     let has = |s: &str| workflow.contains(s);
     let mut found = vec![];
@@ -983,6 +984,9 @@ fn merge_workflow_breaks(workflow: &str) -> Vec<&'static str> {
     }
     if !has("actions/workflows/ci.yml/dispatches") {
         found.push("leaves main's ci unrun");
+    }
+    if !has("labels[]=security-autofix") {
+        found.push("merges without the security-autofix label");
     }
     found
 }
@@ -1015,5 +1019,10 @@ fn dependabot_merges_only_what_ci_tested_and_runs_none_of_its_code() {
     assert_eq!(
         merge_workflow_breaks(&planted),
         vec!["merges without naming the tested commit"]
+    );
+    let planted = workflow.replace("labels[]=security-autofix", "labels[]=dependencies");
+    assert_eq!(
+        merge_workflow_breaks(&planted),
+        vec!["merges without the security-autofix label"]
     );
 }

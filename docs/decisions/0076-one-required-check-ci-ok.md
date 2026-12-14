@@ -3,8 +3,8 @@
 - **Status**: Proposed
 - **Date**: 2026-12-14
 - **Feature**: specs/078-ci-gate
-- **Supersedes / Amends**: amends 0074's Context (main gets a branch
-  rule); the merge workflow itself is unchanged
+- **Supersedes / Amends**: amends 0074 (main gets a branch rule; what
+  the merge workflow merges is labelled `security-autofix`)
 
 ## Context
 
@@ -31,13 +31,18 @@ only main runs `images-in-docker`.
    also waits for ci's latest push run on the head commit and needs it
    to have succeeded, since `check` and `card-screenshots` run there. A
    fork's pull request runs them in its own run, in `needs`.
-4. **The rule is the owner's.** He sets it in the repository's settings
+4. **What merges itself is labelled.** The Dependabot merge workflow
+   (ADR 0074) adds `security-autofix`, the label VulnHunter's fixes
+   carry, to each pull request before merging it, and leaves one it
+   can't label open, so everything merged without a person can be found
+   by one label.
+5. **The rule is the owner's.** He sets it in the repository's settings
    (specs/078 quickstart); nothing here changes a setting.
 
 The principles test `ci_ok_passes_only_when_every_job_did` fails if a
 job of `ci` is missing from the gate's `needs`, the gate can be
 skipped, its name is the same on every run, or it stops reading the
-push run.
+push run; and the merge test fails if the workflow stops labelling.
 
 ## Consequences
 
@@ -50,3 +55,7 @@ push run.
   the pull request's run is the longer one.
 - Dependabot's merge workflow still checks every run and check itself
   (ADR 0074); the rule adds nothing it doesn't already need.
+- The `security-autofix` label now marks Dependabot's merges too, so
+  its description ("Fix PR from the VulnHunter workflow") reads as
+  VulnHunter's alone. Labelling is harmless to the VulnHunter merge
+  (ADR 0075), which merges only `vulnhunter/` branches.
