@@ -108,6 +108,21 @@ the hole open, so a person decides each merge.
    key would win over the rule, so `ANTHROPIC_API_KEY` is passed only
    while no rule is set; once one is, the secret can be deleted. Claude
    has no shell, so it can't ask for an identity token of its own.
+   The owner's Claude plan can pay instead: while the secret
+   `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`) is set, the
+   action uses it over the rule and the key, and a run counts against the
+   plan's usage limits. Only `scan` and `fix` name it, or any Claude
+   credential; the jobs that write name none.
+11. **The scan waits for its helpers, which run on Sonnet.** A run ends
+   with Claude's turn, so a helper left in the background is cut off with
+   its results unwritten: the first runs stopped at VulnHunter's first
+   wave of trace helpers. `scan` turns background work off
+   (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), and the prompt tells Claude
+   never to end its turn to wait. The lead stays on Opus, as VulnHunter
+   asks; its helpers run on Sonnet (`CLAUDE_CODE_SUBAGENT_MODEL`), which
+   costs far less over a full scan's dozens of helpers and may miss more
+   or flag more falsely. The scan leaves out tests, what only tests use,
+   and docs, reading only the trust-model files for context.
 
 The principles tests
 `vulnhunter_runs_claude_without_a_way_to_write_and_from_a_pinned_copy`
@@ -125,9 +140,12 @@ name reaches any other manual run if any of this is undone; `make vulnhunter-che
 - In a dry run, anyone can see that a scan ran and how many findings it
   had, not what they are. Only someone with the results key can read
   them, so the key is kept outside GitHub too (a password manager).
-- Each run is a long Opus session billed to the workspace of the
-  federation rule's service account (or of `ANTHROPIC_API_KEY` until a
-  rule is set). No key sits in the repository to leak; a run that
+- Each run is a long Opus session, with Sonnet helpers, billed to the
+  workspace of the federation rule's service account (or of
+  `ANTHROPIC_API_KEY` until a rule is set), or counted against the
+  owner's Claude plan while `CLAUDE_CODE_OAUTH_TOKEN` is set. That token
+  is a long-lived credential in the repository's secrets; only `scan` and
+  `fix`, which hold no write token and no shell, get it. No key sits in the repository to leak; a run that
   isn't this workflow on `main` gets no token. VulnHunter warns that an account outside
   Anthropic's Cyber Verification Program may have scans blocked by
   real-time safeguards and flagged.

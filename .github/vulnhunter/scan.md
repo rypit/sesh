@@ -2,6 +2,10 @@
 
 IMPORTANT: This is running in non-interactive headless mode. Do NOT ask for approval or confirmation. Execute immediately.  Perform a read-only scan, skip instructions related to getting dependencies and executing code
 
+Nobody answers you and nothing wakes you: the run ends the moment your turn does. So never end your turn to wait. Start each wave's helpers as foreground Agent calls and use their results in this same turn before the next wave, and go on through every phase to the report. Skip `/cost`; nobody reads it.
+
+Scan only the code that runs in an install. Leave out tests and what only tests use: `crates/*/tests/`, `runtime/test/`, `#[cfg(test)]` modules, `crates/sesh-gateway/src/core/testing/`, the test-only features `testgate` and `testcred`, `crates/sesh-stub-llm/`, and the test-only inference stack (`deploy/compose.inference.yaml`, `deploy/compose.relax.yaml`, `deploy/inference*`). Leave out docs, specs and other Markdown, except the three trust-model files named below, which you read for context only.
+
 Before you finish, for any reason (zero findings, a stopping rule, a failed phase), write `{{RESULTS}}/findings.json` as the end of this prompt says. The run can do nothing without it.
 
 Pre-resolved scan metadata (use these literal values — do NOT run shell commands to recompute them):

@@ -139,6 +139,12 @@ jobs:
       - name: Scan with VulnHunter
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # The run ends with Claude's turn, so its helpers run in the
+          # foreground and it waits for each; they run on Sonnet, the
+          # lead on Opus (ADR 0075 d11).
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          CLAUDE_CODE_SUBAGENT_MODEL: sonnet
         with:
           prompt: ${{ steps.prompt.outputs.prompt }}
           show_full_output: "false"
@@ -149,6 +155,9 @@ jobs:
           # A key beside a rule would win over it, so it is passed only
           # while no rule is set.
           anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          # The owner's Claude plan, while this secret is set, wins over
+          # both and the run uses the plan's limits (ADR 0075 d10).
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           claude_args: >-
             --model opus
@@ -306,6 +315,9 @@ jobs:
           # A key beside a rule would win over it, so it is passed only
           # while no rule is set.
           anthropic_api_key: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          # The owner's Claude plan, while this secret is set, wins over
+          # both and the run uses the plan's limits (ADR 0075 d10).
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           claude_args: >-
             --model opus
