@@ -151,7 +151,7 @@ async fn yes(w: &World, o: &crate::core::cx::Outcome) -> Value {
     let id = o.result["ask"].as_str().unwrap().to_string();
     let ran = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::Yes)
+        .answer(&id, &w.channel.owner(&id), Answer::Yes)
         .await
         .unwrap();
     assert_eq!(ran, Answered::Ran("done"));
@@ -754,7 +754,7 @@ async fn a_goal_starts_on_its_owners_yes_with_its_request_on_the_card() {
     assert!(!html.contains("Or decide for calls like it"), "no rule");
     let no = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::No)
+        .answer(&id, &w.channel.owner(&id), Answer::No)
         .await
         .unwrap();
     assert_eq!(no, Answered::Denied);

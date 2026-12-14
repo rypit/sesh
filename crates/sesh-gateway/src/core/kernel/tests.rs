@@ -2121,12 +2121,12 @@ mod rule_if {
         let card = w.card("ana", "core", "ask", Some(&id), Some("a1")).await;
         let html = w.draw(&card).await.unwrap();
         assert!(!html.contains("Or decide for calls like it"), "{html}");
-        let (_, secret) = w.channel.last();
+        let by = w.channel.owner(&id);
         let e = w
             .kernel
             .answer(
                 &id,
-                &secret,
+                &by,
                 Answer::AlwaysAllow(Standing {
                     scope: json!({"site": ["shop.example"]}),
                     this_agent_only: true,

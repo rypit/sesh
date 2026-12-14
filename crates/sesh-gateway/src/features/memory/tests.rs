@@ -69,8 +69,8 @@ async fn approved(w: &World, who: &Authorised, action: &str, args: Value) -> Val
         return r;
     }
     let id = r["ask"].as_str().unwrap().to_string();
-    let secret = w.channel.secret(&id);
-    let ran = w.kernel.answer(&id, &secret, Answer::Yes).await.unwrap();
+    let by = w.channel.owner(&id);
+    let ran = w.kernel.answer(&id, &by, Answer::Yes).await.unwrap();
     assert_eq!(ran, Answered::Ran("done"), "{action}");
     let rows =
         w.db.admin_rows(&format!(
@@ -1079,7 +1079,7 @@ async fn in_a_chat_the_profile_changes_only_on_the_persons_yes() {
     assert!(!html.contains("Or decide for calls like it"), "no rule");
     let no = w
         .kernel
-        .answer(&id, &w.channel.secret(&id), Answer::No)
+        .answer(&id, &w.channel.owner(&id), Answer::No)
         .await
         .unwrap();
     assert_eq!(no, Answered::Denied);
