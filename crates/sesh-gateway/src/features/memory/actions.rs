@@ -12,7 +12,7 @@ use super::store::{self, Fact, Marked};
 use super::{KIND, Limits, limits};
 use crate::core::cards::model::words::Slot;
 use crate::core::cx::{Actor, CardRef, Cx, Effect, Outcome, Refusal};
-use crate::core::declare::Words;
+use crate::core::declare::{Described, Shows, Words};
 use crate::core::index::{Options, Put};
 use crate::core::input::NoArgs;
 use crate::core::runs::SourceKind;
@@ -179,6 +179,93 @@ fn unattended(cx: &Cx<'_>) -> bool {
 const PROFILE_UNATTENDED: Words = Words::new(
     "That is a fact in the person's profile, which changes only in a chat with them. Nothing was changed.",
 );
+
+// -- Asks (specs/071, threat model F8) -----------------------------------------
+
+/// Whether an agent's `remember` asks the person: in a chat, when it asks
+/// for the profile or restates a fact in it. Never in another run, where
+/// the profile is left alone (specs/062): nobody is there to answer.
+pub fn asks_remember<'a>(
+    cx: &'a mut Cx<'_>,
+    args: Remember,
+) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        if unattended(cx) {
+            return Ok(false);
+        }
+        let l = limits(cx);
+        let text = args.fact.trim();
+        if text.is_empty() || text.chars().count() > l.max_chars {
+            return Err(too_long(&l));
+        }
+        if args.profile {
+            return Ok(true);
+        }
+        Ok(restated_profile(cx, &l, text).await?.is_some())
+    })
+}
+
+/// The profile fact `text` restates, if it restates one.
+async fn restated_profile(cx: &Cx<'_>, l: &Limits, text: &str) -> Result<Option<Fact>, Refusal> {
+    Ok(match restated(cx, l, text).await? {
+        Some(id) => store::get(&cx.rows, id).await?.filter(|f| f.profile),
+        None => None,
+    })
+}
+
+/// Whether an agent's `forget` asks: in a chat, of a profile fact. In
+/// another run the handler refuses it.
+pub fn asks_forget<'a>(cx: &'a mut Cx<'_>, args: ById) -> BoxFuture<'a, Result<bool, Refusal>> {
+    Box::pin(async move {
+        if unattended(cx) {
+            return Ok(false);
+        }
+        let id = store::id_of(&args.id)?;
+        Ok(store::get(&cx.rows, id).await?.is_some_and(|f| f.profile))
+    })
+}
+
+/// What a `remember` ask is about: the fact it would replace, if it
+/// restates one, as it is stored.
+pub fn about_remember<'a>(
+    cx: &'a mut Cx<'_>,
+    args: Remember,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let l = limits(cx);
+        let Some(id) = restated(cx, &l, args.fact.trim()).await? else {
+            return Ok(vec![]);
+        };
+        let Some(f) = store::get(&cx.rows, id).await? else {
+            return Ok(vec![]);
+        };
+        Ok(vec![Described {
+            label: Words::new(if f.profile {
+                "Replaces this fact in your profile"
+            } else {
+                "Replaces this fact"
+            }),
+            value: f.text,
+            kind: Shows::Quote,
+        }])
+    })
+}
+
+/// What a `forget` ask is about: the fact, as it is stored.
+pub fn about_forget<'a>(
+    cx: &'a mut Cx<'_>,
+    args: ById,
+) -> BoxFuture<'a, Result<Vec<Described>, Refusal>> {
+    Box::pin(async move {
+        let id = store::id_of(&args.id)?;
+        let f = store::get(&cx.rows, id).await?.ok_or(Refusal::NotFound)?;
+        Ok(vec![Described {
+            label: Words::new("The fact"),
+            value: f.text,
+            kind: Shows::Quote,
+        }])
+    })
+}
 
 /// `memory.remember`: saves one fact, or restates the one it repeats.
 /// The profile mark: asked for, it is set if the profile has room; an

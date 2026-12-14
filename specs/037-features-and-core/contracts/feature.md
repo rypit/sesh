@@ -68,7 +68,7 @@ One `Action` per read or change, whatever surface reaches it:
   Some(checked!(check_add))`, a function of its arguments' type run
   before the gate, so a bad, duplicate or over-limit address is
   refused before anyone is asked; its handler calls it again.
-- An action that may ask (`Ask::Always`, `PerCall` or `Reading`) comes
+- An action that may ask (`Ask::Always`, `PerCall`, `RuleIf` or `Reading`) comes
   with its picture: `Prompt::samples`, beside its question and buttons,
   at least one `Sample { name, args, about, here, files }` of invented, fixed
   data (no household data, nothing of Google, nothing secret-shaped)

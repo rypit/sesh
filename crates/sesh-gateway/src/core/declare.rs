@@ -273,6 +273,11 @@ pub enum Ask {
     Always(Prompt),
     /// Asks when `Gate` says so for these arguments.
     PerCall(Prompt, Gate),
+    /// Asks every time, and a standing rule allows only a call `Gate`
+    /// passes (a message with no file attached): any other call asks
+    /// whatever the rules allow, and its card offers no rule. A rule that
+    /// refuses still refuses it (specs/071).
+    RuleIf(Prompt, Gate),
     /// Asks when `Asks` says so, having read the owner's rows (and, as a
     /// check may, the feature's own seam) for these arguments: a site's
     /// first login asks, a later one doesn't. Made by
@@ -297,8 +302,21 @@ impl Ask {
     pub fn prompt(&self) -> Option<&Prompt> {
         match self {
             Ask::Never => None,
-            Ask::Always(p) | Ask::PerCall(p, _) | Ask::Reading(p, _) => Some(p),
+            Ask::Always(p) | Ask::PerCall(p, _) | Ask::RuleIf(p, _) | Ask::Reading(p, _) => Some(p),
         }
+    }
+}
+
+impl Change {
+    /// Whether a standing rule may allow this call: the change offers
+    /// rules, and its ask doesn't keep this call for the person
+    /// (`Ask::RuleIf`).
+    pub fn rule_may(&self, args: &Value) -> bool {
+        self.standing
+            && match &self.ask {
+                Ask::RuleIf(_, may) => may(args),
+                _ => true,
+            }
     }
 }
 

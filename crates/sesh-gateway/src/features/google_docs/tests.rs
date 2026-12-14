@@ -632,6 +632,10 @@ async fn every_change_asks_first_and_sends_only_its_contracts_arguments() {
         !html.contains("<b>log</b>"),
         "Drive's title is drawn as text"
     );
+    // And whose it is, as Drive names its owner (specs/071, threat
+    // model F19): a shared file isn't the person's own drop box.
+    assert!(html.contains("Owner") && html.contains("Mira M"), "{html}");
+    assert!(!html.contains("<i>M</i>"));
     assert_eq!(
         g.sent("get_file_metadata"),
         json!({"fileId": "f1", "excludeContentSnippets": true})

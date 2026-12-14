@@ -354,8 +354,12 @@ pub(crate) fn restore_stack() {
         .newest_ask("sam", before)
         .act("yes", json!({"choice_0": "main"}));
     assert_eq!(st, 200, "{v}");
+    // A goal starts on its owner's yes, its request on the card (specs/071).
+    let before = s.notifications("sam").len();
     let a = webui_chat(sam_session, SAM, "[agent:goal] compare them");
     assert!(a.contains("keep working"), "{a}");
+    let (st, v) = s.newest_ask("sam", before).act("yes", json!({}));
+    assert_eq!(st, 200, "{v}");
     // The goal has run, and its runs have settled: one that ended between
     // the archive and the reads after it would make them differ for no
     // fault of the restore.
