@@ -254,7 +254,7 @@ async fn a_search_of_every_kind_reads_only_the_features_the_agent_is_granted() {
     let w = world(REG, |_| {}).await;
     note(&w, "ana", "ferry", FERRY).await;
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == "a2") {
+        for x in a.agents.iter_mut().filter(|x| x.id == "a2") {
             x.features = vec!["lib".into()];
         }
     });

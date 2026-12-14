@@ -43,7 +43,9 @@ pub const EVAL_APPROVALS_PORT: u16 = 7102;
 pub const EVAL_ADMIN_PORT: u16 = 7105;
 pub const EVAL_NTFY_PORT: u16 = 7190;
 pub const EVAL_TOPIC: &str = "sesh-eval-approvals";
-pub const EVAL_AGENT: &str = "eval";
+/// The eval's agent's id: fixed, as `deploy/eval/compose.yaml` names its
+/// browser by it (ADR 0072 d1).
+pub const EVAL_AGENT: &str = "00000000-0000-4000-8000-00000000e7a1";
 /// The eval agent's owner (specs/016: every agent is a user's), whose
 /// documents and feeds the fakes serve.
 pub const EVAL_USER: &str = "sam";
@@ -224,7 +226,8 @@ pub fn eval_gateway(served: &Served, router: Router) -> GatewaySettings {
 fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
     Agent {
         owner: EVAL_USER.into(),
-        name: EVAL_AGENT.into(),
+        id: EVAL_AGENT.into(),
+        name: sesh_core::DEFAULT_AGENT_NAME.into(),
         token_sha256: token_hash(token),
         features: served
             .features
@@ -234,7 +237,6 @@ fn eval_agent(token: &str, served: &Served, scripts: bool) -> Agent {
             .collect(),
         runtime: None,
         scripts,
-        display_name: None,
         persona: None,
     }
 }
@@ -1506,7 +1508,7 @@ mod tests {
         let agents = std::fs::read_to_string(rdir.join("gateway/agents.toml")).unwrap();
         assert!(!agents.contains(token) && agents.contains(&token_hash(token)));
         let file = AgentsFile::parse(&agents).unwrap();
-        assert_eq!(file.agents[0].name, EVAL_AGENT);
+        assert_eq!(file.agents[0].id, EVAL_AGENT);
         // Every feature the gateway serves, and the test stack's own: the
         // list is the gateway's, not the eval's.
         let all: Vec<String> = served

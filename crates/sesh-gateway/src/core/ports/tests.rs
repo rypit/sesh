@@ -232,7 +232,7 @@ async fn one_whole_chat_through_the_ports_with_a_card_an_ask_and_the_follow_up_p
     .await;
     // a1 may send scripts (ADR 0044 d3): the executor port is its.
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == "a1") {
+        for x in a.agents.iter_mut().filter(|x| x.id == "a1") {
             x.scripts = true;
         }
     });

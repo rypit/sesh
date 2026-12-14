@@ -112,7 +112,7 @@ impl Scheduler {
             let title = k
                 .directory
                 .agent(&w.agent.0)
-                .map(|a| a.shown().to_string())
+                .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
             let files = k.attachments(&w.owner, w.run).await;
             let main = self.main_chat(&w.owner, &w.agent).await;
@@ -210,7 +210,7 @@ impl Scheduler {
             let title = k
                 .directory
                 .agent(&n.agent.0)
-                .map(|a| a.shown().to_string())
+                .map(|a| a.name.clone())
                 .unwrap_or_else(|| "sesh".into());
             let main = self.main_chat(&n.owner, &n.agent).await;
             let mut post = Post {

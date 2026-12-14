@@ -639,7 +639,7 @@ async fn failures_in_a_row_pause_a_schedule_and_say_so() {
     // Its agent loses the feature: the run is never started, and the
     // schedule pauses saying why (L-RUN-043).
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == "a1") {
+        for x in a.agents.iter_mut().filter(|x| x.id == "a1") {
             x.features.clear();
         }
     });

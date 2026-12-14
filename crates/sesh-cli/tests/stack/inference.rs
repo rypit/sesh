@@ -13,7 +13,7 @@
 use super::*;
 
 const STACK: (&str, &str) = ("SESH_INFERENCE_STACK", "all");
-const SAM: &str = "sam-agent";
+const SAM: &AgentName = &AgentName("sam-agent");
 /// The image's size cap (L-OTH-029).
 const IMAGE_CAP_BYTES: u64 = 2_200_000_000;
 /// The time the inference stack's own checks may take (L-OTH-029).

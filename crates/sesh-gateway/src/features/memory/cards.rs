@@ -289,7 +289,7 @@ pub fn draw_note<'a>(
             .agent
             .as_ref()
             .map(|a| a.shown.clone())
-            .unwrap_or_else(|| sesh_core::identity::DEFAULT_DISPLAY_NAME.to_string());
+            .unwrap_or_else(|| sesh_core::DEFAULT_AGENT_NAME.to_string());
         Ok(note(&name, counts_of(about.as_deref())))
     })
 }

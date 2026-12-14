@@ -80,6 +80,9 @@ pub(crate) fn reasons(run: &Value) -> Vec<(String, bool, Vec<String>)> {
         .collect()
 }
 
+/// The eval agent's id (`sesh eval`'s own), which names its browser.
+const EVAL_AGENT: &str = "00000000-0000-4000-8000-00000000e7a1";
+
 /// The install both groups start from: a stub-mode install's files, no
 /// household stack; what `sesh init` printed.
 fn install(s: &Stack) -> Vec<String> {
@@ -179,7 +182,7 @@ pub(crate) fn eval_stack() {
         ps.contains("executor-eval healthy")
             && ps.contains("gateway-eval healthy")
             && ps.contains("litellm-eval healthy")
-            && ps.contains("browser-eval healthy")
+            && ps.contains(&format!("browser-{EVAL_AGENT} healthy"))
     });
     // Once the harness is asking the router (its project fully up, so
     // Compose is done with it), the run waits on the router while the

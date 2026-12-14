@@ -196,7 +196,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     // Agent runtimes (specs/009 research.md R4-R6), reached by Open WebUI
     // through the gateway's chat listener (specs/010 R2).
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&crate::runtime::compose_service(n));
         let [own, model] = crate::runtime::networks(n);
         for net in [&own, &model] {
@@ -236,7 +236,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
         .iter()
         .filter(|a| a.features.iter().any(|c| c == "browser"))
     {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&browser_compose_service(n));
         networks.push_str(&internal_network(&format!("browser-{n}")));
         gateway_nets.push(format!(
@@ -246,7 +246,7 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     }
     // An executor only for an agent granted scripts (ADR 0044 d4).
     for a in agents.agents.iter().filter(|a| a.scripts) {
-        let n = &a.name;
+        let n = &a.id;
         services.push_str(&format!(
             "  executor-{n}:\n    image: ${{SESH_EXECUTOR_IMAGE:-sesh-executor:dev}}\n    environment:\n      SESH_GATEWAY_ADDRESS: gateway-exec-{n}:7001\n    networks: [exec-{n}]\n    read_only: true\n    tmpfs: [/var/lib/sesh-executor]\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    mem_limit: 512m\n    pids_limit: 256\n    healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/sesh-executor-supervisor\", \"health\"]\n      interval: 5s\n      timeout: 5s\n      retries: 30\n      start_period: 60s\n      start_interval: 1s\n    restart: unless-stopped\n"
         ));
@@ -273,8 +273,8 @@ pub fn generated_overlay(agents: &AgentsFile, kiwix: bool) -> String {
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
         gateway_env.push_str(&format!(
             "      {}: ${{{}:-}}\n",
-            sesh_core::util::runtime_key_env(&a.name),
-            secrets::agent_key(&a.name, secrets::API_KEY)
+            sesh_core::util::runtime_key_env(&a.id),
+            secrets::agent_key(&a.id, secrets::API_KEY)
         ));
         owners.insert(a.owner.as_str());
     }
@@ -328,7 +328,7 @@ pub fn executor_listen(agents: &AgentsFile) -> Vec<String> {
         .agents
         .iter()
         .filter(|a| a.scripts)
-        .map(|a| format!("gateway-exec-{}", a.name))
+        .map(|a| format!("gateway-exec-{}", a.id))
         .collect()
 }
 
@@ -338,7 +338,7 @@ pub fn agent_listen(agents: &AgentsFile) -> Vec<String> {
         .agents
         .iter()
         .filter(|a| a.runtime.is_some())
-        .map(|a| crate::runtime::gateway_alias(&a.name))
+        .map(|a| crate::runtime::gateway_alias(&a.id))
         .collect()
 }
 
@@ -463,7 +463,7 @@ pub fn write_compose_files(dir: &Path, config: &Config) -> Result<Vec<PathBuf>> 
         .agents
         .iter()
         .filter(|a| a.features.iter().any(|c| c == "browser"))
-        .map(|a| a.name.clone())
+        .map(|a| a.id.clone())
         .collect();
     if agents.agents.iter().any(|a| a.runtime.is_some()) {
         gw.browser.chat_alias = crate::runtime::CHAT_ALIAS.into();
@@ -518,7 +518,7 @@ pub fn write_runtime_files(dir: &Path, agents: &AgentsFile) -> Result<Vec<String
         .copied();
     let mut changed = vec![];
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        let n = &a.name;
+        let n = &a.id;
         let token = std::fs::read_to_string(agent::token_path(dir, n))
             .with_context(|| format!("agent {n} has no token; remove and add it again"))?;
         let get = |what: &str| {

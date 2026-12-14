@@ -639,8 +639,8 @@ impl Kernel {
         };
         let who = match self.directory.agent(&ask.agent) {
             Some(a) => Who::Agent {
-                shown: a.display_name.clone().unwrap_or_else(|| "sesh".into()),
-                id: a.name,
+                shown: a.name,
+                id: a.id,
             },
             None => Who::Gone(ask.agent.clone()),
         };

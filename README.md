@@ -130,15 +130,18 @@ The same by hand, for a script (stub mode shown):
 ```bash
 sesh init --stub
 sesh user add me
-sesh agent add test --features web,weather --owner me
+sesh agent add --features web,weather --owner me
 sesh up
 sesh doctor
 sesh eval      # can the model behind agent-main use sesh's resources?
 ```
 
-Each agent is shown as `sesh` to its owner and knows its name, whose it
-is and what day it is. `sesh agent set test --display-name max` gives
-one a name of its own; an agent's id never changes.
+Each agent is called `sesh` unless its owner's agent is given a name of
+its own, and knows its name, whose it is and what day it is. Its id is a
+UUID `sesh agent add` makes, which never changes; the operator names it
+as `<owner>/<name>` (`sesh agent set me/sesh --name max`) or by the
+start of its id. A name is any text on one line, and two people's
+agents can share one; one person's can't.
 
 Open WebUI is then on http://127.0.0.1:3000 (admin password in
 `~/.local/share/sesh/secrets.env`). The admin account runs the chat and
@@ -207,7 +210,7 @@ and an agent gets only the features it was granted; what each one can
 do is under [Features](#features).
 
 ```bash
-sesh agent add max --features web,google_calendar,google_mail --owner me --runtime agents-sdk
+sesh agent add --name max --features web,google_calendar,google_mail --owner me --runtime agents-sdk
 sesh up
 sesh card google_calendar connect me   # prints a link to your connect page
 ```

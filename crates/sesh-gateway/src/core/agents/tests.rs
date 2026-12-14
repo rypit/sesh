@@ -76,7 +76,7 @@ fn surface(w: &World, delay: Duration) -> Arc<Surface> {
 fn grant(w: &World, agent: &str) {
     let agent = agent.to_string();
     w.dir.change(move |a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == agent) {
+        for x in a.agents.iter_mut().filter(|x| x.id == agent) {
             x.scripts = true;
         }
     });
@@ -594,7 +594,8 @@ async fn scripts_are_a_grant() {
 /// An agent granted every registered feature.
 fn granted_everything() -> sesh_core::Agent {
     sesh_core::Agent {
-        name: "all".into(),
+        id: "all".into(),
+        name: "sesh".into(),
         token_sha256: String::new(),
         features: crate::features::REGISTRY
             .iter()
@@ -603,7 +604,6 @@ fn granted_everything() -> sesh_core::Agent {
         owner: "ana".into(),
         runtime: None,
         scripts: false,
-        display_name: None,
         persona: None,
     }
 }
@@ -707,13 +707,13 @@ fn the_whole_tool_list_fits_a_turn() {
     // specs/038 FR-007: every registered feature, in a chat's run.
     let registry = crate::features::REGISTRY;
     let agent = sesh_core::Agent {
-        name: "all".into(),
+        id: "all".into(),
+        name: "sesh".into(),
         token_sha256: String::new(),
         features: registry.iter().map(|f| f.id.to_string()).collect(),
         owner: "ana".into(),
         runtime: None,
         scripts: false,
-        display_name: None,
         persona: None,
     };
     let listed = tools(&offered(registry, &agent, true));
@@ -778,9 +778,7 @@ async fn the_status_page_says_who_waits_and_cannot_decide() {
     );
     let page = r.text().await.unwrap();
     assert!(
-        page.contains(
-            "Robin (a1) is waiting for its owner&#39;s answer to probe.remove: still waiting"
-        ),
+        page.contains("Robin is waiting for its owner&#39;s answer to probe.remove: still waiting"),
         "{page}"
     );
     for never in [
@@ -857,7 +855,7 @@ async fn the_agent_port_takes_a_known_token_and_limits_a_flood_of_bad_ones() {
         "no token in the audit log"
     );
     // A removed agent's token is refused at its next request.
-    w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
     assert_ne!(get("tok-a1").await, 200);
 }
 

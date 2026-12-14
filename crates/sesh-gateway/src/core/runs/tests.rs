@@ -586,7 +586,7 @@ async fn a_run_is_never_started_for_an_agent_gone_or_without_the_feature() {
     .await;
     due(w, "ana", "s2", "a1", "schedule", "Gone.", None, false).await;
     due(w, "ben", "s3", "b1", "schedule", "Owner gone.", None, false).await;
-    w.dir.change(|a, _| a.agents.retain(|x| x.name != "a1"));
+    w.dir.change(|a, _| a.agents.retain(|x| x.id != "a1"));
     w.dir.change(|_, u| u.users.retain(|x| x.name != "ben"));
     s.sched.tick().await;
     assert!(s.rt.seen().is_empty(), "the runtime is never called");
@@ -770,7 +770,7 @@ async fn a_chat_that_is_gone_or_not_the_owners_gives_way_to_the_main_chat() {
     .await;
     // a2 may run probe's runs for this test.
     w.dir.change(|a, _| {
-        for x in a.agents.iter_mut().filter(|x| x.name == "a2") {
+        for x in a.agents.iter_mut().filter(|x| x.id == "a2") {
             x.features = vec!["probe".into()];
         }
     });

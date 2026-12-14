@@ -195,7 +195,7 @@ and the audit log.
   (`<feature>_<action>`), each one call the kernel runs. A default
   install runs no model-written code and has no executor.
 - Only an agent the operator grants scripts (`sesh agent add
-  --scripts`, `sesh agent set <id> --scripts on|off`) is also offered
+  --scripts`, `sesh agent set <owner>/<name> --scripts on|off`) is also offered
   `execute`: a script that calls the same tools as
   `feature.action(input)`, to use several in one turn.
 - Model-written code runs in an isolated executor with no environment,
@@ -522,18 +522,22 @@ Household: no shared agent, account, memory, document, feed or topic.
 **Rules**
 
 - An agent never uses another user's accounts, memory or documents.
-- **Identity** (ADR 0031): an agent has an id (what its name was: token
-  identity, model id, service names, audit rows, secret names) and a
-  display name, `sesh` unless the operator sets one. The display name is
-  only shown: to the model, in the chat app, on a new main chat, on the
-  memory note and beside the id on a person's approval request. The
+- **Identity** (ADR 0031, ADR 0072): an agent has an id, a UUID `sesh
+  agent add` makes and nothing changes (token identity, model id,
+  service, network and secret names, audit rows, runs), and a name, any
+  text on one line, `sesh` unless the operator gives another. A name
+  repeats across owners but not within one owner's agents; the operator
+  names an agent as `<owner>/<name>` or by the start of its id. The name
+  is only shown: to the model, in the chat app, on a new main chat, on
+  the memory note, on a person's approval request and their phone's
+  notification. The
   gateway writes an identity block for every turn (`sesh_core::identity`):
-  the display name, the owner, the time, the kind of turn, the agent's
+  the name, the owner, the time, the kind of turn, the agent's
   features, how approvals work, and that what it reads is data. It is
   composed only from the agents file, the users file and the clock, and
   the relay sends it first in every request to a runtime (a chat, a
   scheduled run, a long task's piece). It enforces nothing. `sesh agent
-  set` gives an agent a display name and a persona; `sesh user set` says
+  set` renames an agent and gives it a persona; `sesh user set` says
   where a person lives, their reply language, units and date order.
 - **Chat:** each user is linked to their Open WebUI account by email
   (`sesh user link`); `sesh up` resolves the account id into

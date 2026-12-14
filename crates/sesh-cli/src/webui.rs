@@ -153,17 +153,19 @@ pub fn sync(
             Some(id) => Readers::Account(id),
             None => Readers::Nobody,
         };
-        set_model_entry(http, base, &token, &a.name, a.shown(), &readers)?;
+        set_model_entry(http, base, &token, &a.id, &a.name, &readers)?;
         match owner {
             Some(u) if u.webui_id.is_some() => {}
             Some(u) => lines.push(match &u.email {
                 None => format!(
                     "{}: nobody can chat with it until {} is linked (`sesh user link {} --email …`)",
-                    a.name, u.name, u.name
+                    crate::agent::reference(a),
+                    u.name,
+                    u.name
                 ),
                 Some(e) => format!(
                     "{}: nobody can chat with it until {e} has an Open WebUI account (create it, then `sesh up`)",
-                    a.name
+                    crate::agent::reference(a)
                 ),
             }),
             None => {}
@@ -200,7 +202,7 @@ pub fn sync_fingerprint(users: &UsersFile, agents: &AgentsFile) -> String {
     s.push_str(&entry_meta().to_string());
     s.push_str(&plain_entry_meta().to_string());
     for a in agents.agents.iter().filter(|a| a.runtime.is_some()) {
-        s.push_str(&format!("\n{}={}={}", a.name, a.owner, a.shown()));
+        s.push_str(&format!("\n{}={}={}", a.id, a.owner, a.name));
     }
     sesh_core::util::sha256_hex(s.as_bytes())
 }
@@ -655,7 +657,7 @@ pub fn builtin_tools_off(meta: &Value) -> bool {
 }
 
 /// Shows `model` to `readers` under `name` and turns its built-in tools
-/// off. `model` is the entry's id: an agent's id, never its display name
+/// off. `model` is the entry's id: an agent's id, never its name
 /// (specs/024 FR-003).
 pub fn set_model_entry(
     http: &dyn Http,
@@ -1055,20 +1057,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_changed_display_name_is_synced() {
+    fn a_changed_name_is_synced() {
         // specs/024 R2: the fingerprint covers what each entry is named.
         let users = UsersFile {
             users: vec![user("ana", Some("ana@example.org"))],
         };
         let mut agents = AgentsFile {
             agents: vec![sesh_core::Agent {
-                name: "ana-bot".into(),
+                id: "ana-bot".into(),
+                name: "sesh".into(),
                 token_sha256: "0".repeat(64),
                 features: vec![],
                 owner: "ana".into(),
                 runtime: Some(crate::runtime::NAME.into()),
                 scripts: false,
-                display_name: None,
                 persona: None,
             }],
         };
@@ -1079,7 +1081,7 @@ pub(crate) mod tests {
             before,
             "a persona isn't shown in the chat app"
         );
-        agents.agents[0].display_name = Some("max".into());
+        agents.agents[0].name = "max".into();
         assert_ne!(sync_fingerprint(&users, &agents), before);
     }
 
@@ -1096,13 +1098,13 @@ pub(crate) mod tests {
         };
         users.users[1].webui_id = Some("stale".into());
         let agent = |name: &str, owner: &str, rt: bool| sesh_core::Agent {
-            name: name.into(),
+            id: name.into(),
+            name: "sesh".into(),
             token_sha256: "0".repeat(64),
             features: vec![],
             owner: owner.into(),
             runtime: rt.then(|| crate::runtime::NAME.into()),
             scripts: false,
-            display_name: None,
             persona: None,
         };
         let mut agents = AgentsFile {
@@ -1114,7 +1116,7 @@ pub(crate) mod tests {
             ],
         };
         // specs/024: ben's agent has a name of its own; the others don't.
-        agents.agents[1].display_name = Some("max".into());
+        agents.agents[1].name = "max".into();
         let (changed, lines) = sync(
             &http,
             "http://x",
@@ -1132,7 +1134,7 @@ pub(crate) mod tests {
         let g = grants.borrow();
         let ids: Vec<&str> = g.iter().map(|b| b["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["agent-main", "ana-bot", "ben-bot", "cy-bot"]);
-        // Each entry keeps its id and is named by its display name: two
+        // Each entry keeps its id and is named by its name: two
         // people's agents can both be called sesh (specs/024 FR-003).
         let names: Vec<&str> = g.iter().map(|b| b["name"].as_str().unwrap()).collect();
         assert_eq!(names, vec!["agent-main", "sesh", "max", "sesh"]);

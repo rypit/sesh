@@ -34,9 +34,6 @@ pub const MINIMUM_ENGINE: u32 = 28;
 /// offered on Enter (plan D4).
 const EMBEDDING_NAMES: [&str; 5] = ["embed", "bge", "e5-", "gte-", "minilm"];
 
-/// The first agent's id, on Enter.
-pub const DEFAULT_AGENT: &str = "assistant";
-
 /// A missing prerequisite: exit code 3 (contracts/cli.md).
 #[derive(Debug)]
 pub struct Prerequisite(pub String);
@@ -157,6 +154,7 @@ pub struct Person {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirstAgent {
+    /// What its owner calls it.
     pub name: String,
     pub owner: String,
     pub features: Vec<String>,
@@ -543,14 +541,15 @@ pub fn plan(
                     .ok_or_else(|| format!("{a:?} isn't one of the people"))
             })?,
         };
+        let max = sesh_core::IdentitySettings::default().name_max_chars;
         let name = io.ask_checked(
-            "An id for it (a-z, 0-9 and -; `sesh agent set` gives it a name to show)",
-            Some(DEFAULT_AGENT),
+            "What they call it (any name on one line)",
+            Some(sesh_core::DEFAULT_AGENT_NAME),
             |a| {
-                if sesh_core::valid_agent_name(a) {
+                if sesh_core::valid_agent_name(a, max) {
                     Ok(a.to_string())
                 } else {
-                    Err("1 to 32 characters of a-z, 0-9 and -, not starting with -".into())
+                    Err(format!("1 to {max} characters on one line"))
                 }
             },
         )?;
@@ -561,7 +560,7 @@ pub fn plan(
             features,
         });
     } else {
-        let names: Vec<&str> = agents.agents.iter().map(|a| a.name.as_str()).collect();
+        let names: Vec<String> = agents.agents.iter().map(agent::reference).collect();
         plan.kept.push(format!("the agents ({})", names.join(", ")));
     }
     Ok(plan)
@@ -788,10 +787,7 @@ mod tests {
             })
         );
         let agent = plan.agent.clone().unwrap();
-        assert_eq!(
-            (agent.name.as_str(), agent.owner.as_str()),
-            ("assistant", "ana")
-        );
+        assert_eq!((agent.name.as_str(), agent.owner.as_str()), ("sesh", "ana"));
         assert_eq!(agent.features, default_features(&served()));
         assert!(agent.features.iter().all(|f| !f.starts_with("google_")));
         // FR-004: nothing is written before the yes.
@@ -847,7 +843,7 @@ mod tests {
             "Sign in as admin@sesh.local",
             "WEBUI_ADMIN_PASSWORD",
             "add an account for ana@example.net (Admin Panel > Users), then run `sesh up`",
-            "assistant",
+            "Pick your agent in the chat's model list: sesh",
         ] {
             assert!(end.contains(part), "{part}: {end}");
         }
@@ -940,7 +936,7 @@ mod tests {
             "ana",
             "ana", // not an email
             "ana@example.net",
-            "-x", // not an id
+            "a name of more than thirty-two characters", // too long
             "max",
             "web,telepathy", // not a feature
             "",
@@ -964,7 +960,7 @@ mod tests {
             "between 256 and 4,000,000",
             "starting with a letter",
             "an email address",
-            "not starting with -",
+            "1 to 32 characters on one line",
             "no feature \"telepathy\"",
         ] {
             assert!(printed.contains(part), "{part}: {printed}");

@@ -13,8 +13,8 @@
 
 use super::*;
 
-pub(crate) const SAM: &str = "sam-agent";
-pub(crate) const BEN: &str = "ben-agent";
+pub(crate) const SAM: &AgentName = &AgentName("sam-agent");
+pub(crate) const BEN: &AgentName = &AgentName("ben-agent");
 const ENV: [(&str, &str); 1] = [("STUB_SCRIPT", "agent")];
 
 /// The stack, sam's and ben's Open WebUI sessions, and what sesh printed.
@@ -155,6 +155,14 @@ fn one_chat_with_agent_main(h: &H) {
     assert_eq!(me["name"], json!(s.secret("WEBUI_ADMIN_NAME")), "specs/052");
 }
 
+/// `ids` sorted, as [`model_ids`] returns them: an agent's id is a UUID,
+/// so where it falls beside `agent-main` is chance.
+fn sorted(ids: &[&str]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+    ids.sort();
+    ids
+}
+
 fn each_person_sees_their_own(h: &H) {
     let s = &h.stack;
     s.step(
@@ -165,22 +173,22 @@ fn each_person_sees_their_own(h: &H) {
     // title), and hidden from the picker and the default (specs/052).
     assert_eq!(
         model_ids(&h.sam),
-        vec!["agent-main", SAM],
+        sorted(&["agent-main", SAM.id()]),
         "L-ISO-027: sam's list"
     );
     assert_eq!(
         model_ids(&h.ben),
-        vec!["agent-main", BEN],
+        sorted(&["agent-main", BEN.id()]),
         "L-ISO-027: ben's list"
     );
     assert_eq!(
         shown_model_ids(&h.sam),
-        vec![SAM],
+        vec![SAM.id()],
         "specs/052: sam's picker"
     );
     assert_eq!(
         shown_model_ids(&h.ben),
-        vec![BEN],
+        vec![BEN.id()],
         "specs/052: ben's picker"
     );
     assert!(
@@ -997,9 +1005,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         ) == "0"
     };
     wait_until(60, "the schedule's approval has settled", settled);
-    let before = chat_messages(&h.sam, "sesh")
-        .map(|c| c.1.len())
-        .unwrap_or(0);
+    let before = chat_messages(&h.sam, SAM.0).map(|c| c.1.len()).unwrap_or(0);
     // The schedule's own runs that were posted: once one more is, and
     // nothing else waits, its result is the chat's newest message.
     assert!(
@@ -1020,7 +1026,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         "L-RUN-016: the run's result reaches sam's chat",
         || posted() != ran_before && settled(),
     );
-    let msgs = chat_messages(&h.sam, "sesh")
+    let msgs = chat_messages(&h.sam, SAM.0)
         .map(|c| c.1)
         .unwrap_or_default();
     assert!(
@@ -1036,7 +1042,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         cards.iter().any(|c| c.contains("/c/schedule/")),
         "L-RUN-016: the result carries the schedules card: {msgs:?}"
     );
-    let (chat, _) = chat_messages(&h.sam, "sesh").unwrap();
+    let (chat, _) = chat_messages(&h.sam, SAM.0).unwrap();
     let (st, pinned) = call(
         "GET",
         &format!("{WEBUI}/api/v1/chats/pinned"),
@@ -1048,7 +1054,7 @@ fn a_background_run_posts_to_its_owner(h: &H) {
         "L-RUN-016: the chat is pinned"
     );
     assert!(
-        chat_messages(&h.ben, "sesh").is_none(),
+        chat_messages(&h.ben, SAM.0).is_none(),
         "L-RUN-016: something in ben's account"
     );
     let (st, _) = call(
@@ -1202,8 +1208,8 @@ fn an_agents_name(h: &H) {
         "L-OTH-014",
         "after `sesh agent set` and `sesh up`, the model is told the new name and Open WebUI shows it; sam's is unchanged",
     );
-    assert_eq!(model_name(&h.ben, BEN), "sesh");
-    s.sesh_ok(&["agent", "set", BEN, "--display-name", "max"]);
+    assert_eq!(model_name(&h.ben, BEN), BEN.0);
+    s.sesh_ok(&["agent", "set", BEN, "--name", "max"]);
     h.printed(s.up(&ENV));
     let who = webui_chat(&h.ben, BEN, "[agent:whoami]");
     assert!(
@@ -1215,7 +1221,7 @@ fn an_agents_name(h: &H) {
     });
     assert_eq!(
         model_name(&h.sam, SAM),
-        "sesh",
+        SAM.0,
         "L-OTH-014: sam's agent changed"
     );
 }
@@ -1237,10 +1243,10 @@ fn rotations(h: &H) {
             "NTFY_OPERATOR_PASSWORD",
             "NTFY_PASSWORD_SAM",
             "NTFY_PASSWORD_BEN",
-            "AGENT_SAM_AGENT_API_KEY",
-            "AGENT_SAM_AGENT_ROUTER_KEY",
-            "AGENT_BEN_AGENT_API_KEY",
-            "AGENT_BEN_AGENT_ROUTER_KEY",
+            "AGENT_<sam-agent>_API_KEY",
+            "AGENT_<sam-agent>_ROUTER_KEY",
+            "AGENT_<ben-agent>_API_KEY",
+            "AGENT_<ben-agent>_ROUTER_KEY",
         ],
         |name| {
             // A rotation that signs everyone out needs new sessions; the
@@ -1358,7 +1364,9 @@ fn a_calendar_through_a_grant(h: &H) {
         "specs/039 FR-024, FR-013",
         "a change is asked of the person every time, and runs on their yes",
     );
-    let allowed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'add' AND outcome = 'allowed'";
+    let allowed = &format!(
+        "agent = '{SAM}' AND feature = 'google_calendar' AND action = 'add' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(allowed);
     let add =
@@ -1376,7 +1384,9 @@ fn a_calendar_through_a_grant(h: &H) {
         "specs/039 FR-024, FR-010a",
         "where the service asks the person itself, its question is on a card of the core's, and the call ends on their answer there",
     );
-    let removed = "agent = 'sam-agent' AND feature = 'google_calendar' AND action = 'remove' AND outcome = 'allowed'";
+    let removed = &format!(
+        "agent = '{SAM}' AND feature = 'google_calendar' AND action = 'remove' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(removed);
     s.call(SAM, "google_calendar_remove", json!({"id": "ev-asks"}));
@@ -1479,7 +1489,9 @@ fn drive_files_through_a_grant(h: &H) {
         "specs/040 FR-016, FR-005",
         "a new document is asked of the person every time, and written on their yes",
     );
-    let created = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'create' AND outcome = 'allowed'";
+    let created = &format!(
+        "agent = '{SAM}' AND feature = 'google_docs' AND action = 'create' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(created);
     let out = s.call(
@@ -1506,7 +1518,9 @@ fn drive_files_through_a_grant(h: &H) {
         "specs/040 FR-016, FR-001",
         "where Google asks the person itself about an edit, its question is on a card of the core's, and the edit is made on their answer there",
     );
-    let appended = "agent = 'sam-agent' AND feature = 'google_docs' AND action = 'append' AND outcome = 'allowed'";
+    let appended = &format!(
+        "agent = '{SAM}' AND feature = 'google_docs' AND action = 'append' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let done = s.audit_count(appended);
     s.call(
@@ -1609,7 +1623,7 @@ fn mail_through_a_grant(h: &H) {
     );
     let allowed = |action: &str| {
         format!(
-            "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
+            "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_mail' AND action = '{action}' AND outcome = 'allowed'"
         )
     };
     let sent = allowed("send");
@@ -1768,7 +1782,9 @@ fn contacts_through_a_grant(h: &H) {
         "specs/043 FR-015, FR-006",
         "an add is asked, and made on the person's yes",
     );
-    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_contacts' AND action = 'add' AND outcome = 'allowed'";
+    let added = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_contacts' AND action = 'add' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,
@@ -1879,7 +1895,9 @@ fn sheets_through_a_grant(h: &H) {
         "specs/045 FR-011, FR-005",
         "an append is asked, and made on the person's yes",
     );
-    let appended = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_sheets' AND action = 'append' AND outcome = 'allowed'";
+    let appended = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_sheets' AND action = 'append' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,
@@ -1990,7 +2008,9 @@ fn slides_through_a_grant(h: &H) {
         "specs/046 FR-012, FR-005",
         "a new slide is asked, and added on the person's yes",
     );
-    let added = "agent = 'sam-agent' AND actor = 'agent' AND feature = 'google_slides' AND action = 'add_slide' AND outcome = 'allowed'";
+    let added = &format!(
+        "agent = '{SAM}' AND actor = 'agent' AND feature = 'google_slides' AND action = 'add_slide' AND outcome = 'allowed'"
+    );
     let before = s.notifications("sam").len();
     let asked = s.call(
         SAM,

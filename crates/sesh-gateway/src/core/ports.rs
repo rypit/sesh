@@ -110,7 +110,7 @@ impl Drop for Served {
 async fn no_agent_tokens(State(k): State<Arc<Kernel>>, req: Request, next: Next) -> Response {
     if let Some(a) = agents::auth::bearer(req.headers()).and_then(|t| k.directory.agent_by_token(t))
     {
-        let mut e = Entry::new(Who::Agent(a.name), Logged::Refused);
+        let mut e = Entry::new(Who::Agent(a.id), Logged::Refused);
         e.reason = Some("an agent's token on the people's port".into());
         let _ = k.audit.write(&e).await;
         return (StatusCode::FORBIDDEN, "agent tokens aren't accepted here").into_response();
