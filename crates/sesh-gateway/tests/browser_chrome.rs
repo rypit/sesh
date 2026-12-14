@@ -263,6 +263,30 @@ async fn the_browser_drives_a_real_chromium_through_the_egress_port() {
     let ws = ws.expect("Chromium started and answers on its debugging port");
     let p = Page::open(&ws).await.unwrap();
     let _ = gate.page.set(p.clone());
+    // What the browser says of its targets, in the test's output: what a
+    // failure here needs to be read.
+    if let Ok(v) = p.cdp.call("Browser.getVersion", json!({})).await {
+        eprintln!("browser: {}", v["product"]);
+    }
+    let mut told = p.cdp.subscribe();
+    tokio::spawn(async move {
+        while let Ok(ev) = told.recv().await {
+            if ev.method.starts_with("Target.") {
+                let i = &ev.params["targetInfo"];
+                eprintln!(
+                    "{} on {:?}: session {} waiting {} type {} target {} opener {} url {}",
+                    ev.method,
+                    ev.session,
+                    ev.params["sessionId"],
+                    ev.params["waitingForDebugger"],
+                    i["type"],
+                    i["targetId"],
+                    i["openerId"],
+                    i["url"]
+                );
+            }
+        }
+    });
     // The test's one site is the one opened (specs/074 FR-001).
     let sites = vec!["localhost".to_string()];
     p.guard(sites.clone(), vec![]);
@@ -860,14 +884,15 @@ async fn headed(p: &Arc<Page>, base: &str, refusals: &Refusals, t: Duration) {
     let one_page = || {
         let p = p.clone();
         async move {
+            let mut all = json!({});
             for _ in 0..50 {
-                let all = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
+                all = p.cdp.call("Target.getTargets", json!({})).await.unwrap();
                 if pages(&all).len() == 1 {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            panic!("a window a page opened stayed open");
+            panic!("a window a page opened stayed open: {all}");
         }
     };
     // specs/074 FR-004: the window to the home network is caught before

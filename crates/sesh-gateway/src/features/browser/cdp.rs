@@ -334,6 +334,21 @@ fn auto_attach() -> Value {
     json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})
 }
 
+/// The browser's own auto-attach: its windows' tabs too, where Chrome
+/// keeps a page under a tab target, so a window's page is attached to
+/// under its tab before it loads.
+fn auto_attach_browser() -> Value {
+    json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+        "filter": [{"type": "browser", "exclude": true}, {}]})
+}
+
+/// How long a window the browser told of but no attach caught is left
+/// before it is closed anyway.
+const WINDOW_GRACE: Duration = Duration::from_millis(500);
+
+/// The most windows' targets remembered as taken; past it, all are let go.
+const WINDOWS_KEPT: usize = 256;
+
 /// Fetch's pause for every request of a frame or a worker.
 fn every_request() -> Value {
     json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
@@ -409,8 +424,12 @@ pub struct Page {
     /// are paused as the page's are (specs/074 FR-007), with each one's
     /// target: a target is paused on one session only.
     children: StdMutex<HashMap<String, String>>,
-    /// The windows the page opened that are being closed, by target.
+    /// The windows the page opened that were taken to be closed, by
+    /// target.
     windows: StdMutex<HashSet<String>>,
+    /// The sessions of tab targets attached to as they start: the page
+    /// under each is attached to from there.
+    tabs: StdMutex<HashSet<String>>,
     /// Where the main frame may go, and where it was stopped.
     guard: StdMutex<Guard>,
 }
@@ -533,6 +552,7 @@ impl Page {
             context,
             children: StdMutex::default(),
             windows: StdMutex::default(),
+            tabs: StdMutex::default(),
             guard: StdMutex::default(),
         });
         for m in ["Page.enable", "Runtime.enable"] {
@@ -567,6 +587,11 @@ impl Page {
                     // The browser's own: a target it starts (a window, a
                     // service worker, a read's page).
                     None => {
+                        if !p.on_target(&ev, false) && ev.method == "Target.targetCreated" {
+                            p.on_created(&ev.params["targetInfo"]);
+                        }
+                    }
+                    Some(s) if p.is_tab(s) => {
                         p.on_target(&ev, false);
                     }
                     Some(s) if s == p.page => {
@@ -588,7 +613,15 @@ impl Page {
         // requests are paused: the page's frames and workers, and the
         // browser's windows and service workers (specs/074).
         let _ = p.page_call("Target.setAutoAttach", auto_attach()).await;
-        let _ = p.cdp.call("Target.setAutoAttach", auto_attach()).await;
+        let _ = p
+            .cdp
+            .call("Target.setAutoAttach", auto_attach_browser())
+            .await;
+        // A window no attach caught is still closed (`on_created`).
+        let _ = p
+            .cdp
+            .call("Target.setDiscoverTargets", json!({"discover": true}))
+            .await;
         Ok(p)
     }
 
@@ -597,6 +630,58 @@ impl Page {
         self.cdp
             .call_in(Some(session), method, params, Duration::from_secs(30))
             .await
+    }
+
+    fn is_tab(&self, session: &str) -> bool {
+        self.tabs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(session)
+    }
+
+    /// Takes a window's target to be closed, once: whether it was new.
+    fn take_window(&self, id: &str) -> bool {
+        let mut w = self.windows.lock().unwrap_or_else(|p| p.into_inner());
+        if w.len() >= WINDOWS_KEPT {
+            w.clear();
+        }
+        w.insert(id.to_string())
+    }
+
+    /// A target the browser tells of: a window the page opened that no
+    /// attach has caught within [`WINDOW_GRACE`] is closed as it is, and
+    /// its address kept as stopped.
+    fn on_created(self: &Arc<Self>, info: &Value) {
+        let id = info["targetId"].as_str().unwrap_or("").to_string();
+        let ours = info["browserContextId"].as_str() == Some(self.context.as_str());
+        if info["type"] != "page" || id.is_empty() || id == self.target {
+            return;
+        }
+        if !(ours || info["openerId"].is_string()) {
+            return;
+        }
+        let p = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(WINDOW_GRACE).await;
+            if !p.take_window(&id) {
+                return;
+            }
+            let url = p
+                .cdp
+                .call("Target.getTargetInfo", json!({"targetId": id}))
+                .await
+                .ok()
+                .and_then(|v| v["targetInfo"]["url"].as_str().map(String::from))
+                .unwrap_or_default();
+            let _ = p
+                .cdp
+                .call("Target.closeTarget", json!({"targetId": id}))
+                .await;
+            let _ = p.page_call("Page.bringToFront", json!({})).await;
+            if ours && !url.is_empty() && url != "about:blank" {
+                p.stop(&url);
+            }
+        });
     }
 
     fn is_child(&self, session: &str) -> bool {
@@ -615,6 +700,10 @@ impl Page {
             "Target.detachedFromTarget" => {
                 if let Some(s) = ev.params["sessionId"].as_str() {
                     self.children
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(s);
+                    self.tabs
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .remove(s);
@@ -638,6 +727,7 @@ impl Page {
         let ours = info["browserContextId"].as_str() == Some(self.context.as_str());
         let p = self.clone();
         let on = ev.session.clone();
+        let parent = on.clone();
         // A target told twice (Chrome tells a page's service worker, or a
         // window it opens, to the browser and to the page) is taken once:
         // the second session is let go. Paused twice, a send let go on one
@@ -656,13 +746,23 @@ impl Page {
                     .await;
             });
         };
-        if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
-            let first = self
-                .windows
+        if kind == "tab" {
+            // A tab starts: the page under it is attached to as it starts
+            // (a window's is closed), then the tab goes on.
+            self.tabs
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .insert(id.clone());
-            if first {
+                .insert(session.clone());
+            tokio::spawn(async move {
+                let _ = p
+                    .call_on(&session, "Target.setAutoAttach", auto_attach())
+                    .await;
+                let _ = p
+                    .call_on(&session, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+            });
+        } else if kind == "page" && id != self.target && (ours || info["openerId"].is_string()) {
+            if self.take_window(&id) {
                 tokio::spawn(async move { p.on_window(session, id, ours).await });
             } else {
                 let_go(session);
@@ -704,7 +804,12 @@ impl Page {
                     .await;
                 let _ = p
                     .cdp
-                    .call("Target.detachFromTarget", json!({"sessionId": session}))
+                    .call_in(
+                        parent.as_deref(),
+                        "Target.detachFromTarget",
+                        json!({"sessionId": session}),
+                        Duration::from_secs(30),
+                    )
                     .await;
             });
         }
@@ -965,10 +1070,6 @@ impl Page {
             .cdp
             .call("Target.closeTarget", json!({"targetId": id}))
             .await;
-        self.windows
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&id);
         let _ = self.page_call("Page.bringToFront", json!({})).await;
         let Some((_, url)) = first.filter(|_| ours) else {
             return;

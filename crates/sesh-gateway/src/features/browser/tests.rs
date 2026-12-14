@@ -219,6 +219,7 @@ pub(crate) mod fake {
                     el("button", "Ask", false),
                     el("button", "Leave", false),
                     el("link", "Away window", false),
+                    el("link", "Lost window", false),
                 ],
             ),
             // A page that moves itself by script (specs/074).
@@ -448,6 +449,15 @@ pub(crate) mod fake {
                             "request": {"url": to, "method": method}}})
                 };
                 match session.as_str() {
+                    "s-tab2"
+                        if s.calls
+                            .contains(&("s-tab2".into(), "Target.setAutoAttach".into())) =>
+                    {
+                        events.push(json!({"method": "Target.attachedToTarget", "sessionId": "s-tab2",
+                            "params": {"sessionId": "s-pop2", "waitingForDebugger": true, "targetInfo":
+                            {"type": "page", "targetId": "pop2", "openerId": "t1", "browserContextId": "c1",
+                                "url": ""}}}));
+                    }
                     "s-pop1" | "s-pop2" | "s-pop3" => {
                         let id = session.trim_start_matches("s-").to_string();
                         let e = paused_doc(&mut s, &session, &id, window_url(&id));
@@ -471,6 +481,7 @@ pub(crate) mod fake {
                 let to = match id {
                     "pop1" => "https://shop.example/form".to_string(),
                     "pop2" => "http://192.168.1.1/router".to_string(),
+                    "pop4" => "https://tracker.evil.test/lost".to_string(),
                     // The agent's page, as the browser process has it.
                     _ => s.urls.get(&format!("s-{id}")).cloned().unwrap_or_default(),
                 };
@@ -643,7 +654,20 @@ pub(crate) mod fake {
                     }
                     match e.label {
                         "New window" => events.push(window("pop1")),
-                        "Home window" => events.push(window("pop2")),
+                        // Chrome may keep the window's page under a tab
+                        // target: the tab is told first, its page once
+                        // the tab's own auto-attach is set.
+                        "Home window" => events.push(
+                            json!({"method": "Target.attachedToTarget", "params": {"sessionId": "s-tab2",
+                                "waitingForDebugger": true, "targetInfo":
+                                {"type": "tab", "targetId": "tab2", "browserContextId": "c1", "url": ""}}}),
+                        ),
+                        // A window no attach catches: only told of.
+                        "Lost window" => events.push(
+                            json!({"method": "Target.targetCreated", "params": {"targetInfo":
+                                {"type": "page", "targetId": "pop4", "openerId": "t1", "browserContextId": "c1",
+                                    "url": "https://tracker.evil.test/lost"}}}),
+                        ),
                         // Told under the page first, then to the browser
                         // again on a second session: closed once.
                         "Away window" => {
@@ -2647,6 +2671,20 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
             );
         }
     }
+    // A window no attach caught is closed all the same, its address kept.
+    call(&w, "click", json!({"n": 6})).await.unwrap();
+    until(&chrome, "the lost window closed", |s| {
+        s.closed.contains(&"pop4".to_string())
+    })
+    .await;
+    let o = call(&w, "snapshot", json!({})).await.unwrap();
+    assert!(
+        o.result["stopped"]
+            .to_string()
+            .contains("tracker.evil.test/lost"),
+        "{}",
+        o.result
+    );
     // A window told twice is waited on once; its second session is let go.
     {
         let st = chrome.st();
@@ -2674,7 +2712,8 @@ async fn the_headed_browser_is_kept_to_its_one_page() {
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(chrome.st().closed.len(), 3, "{:?}", chrome.st().closed);
+    let closed = chrome.st().closed.clone();
+    assert_eq!(closed.len(), 4, "{closed:?}");
     assert!(
         chrome
             .st()
