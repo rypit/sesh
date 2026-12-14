@@ -14,7 +14,8 @@
 //!   every time, with the whole text, and no standing rule is offered: a
 //!   document may be shared, and who reads it isn't known before the
 //!   call. Google may then ask too; that confirmation is the core's to
-//!   show and the person's alone to answer (ADR 0045 d9).
+//!   show and the person's alone to answer (ADR 0045 d9). An edit's
+//!   card names the document and its owner as Drive has them (specs/071).
 //! - What a file says was written by others (anyone can share a file):
 //!   it reaches the agent as content under the core's untrusted header,
 //!   never as an instruction (constitution VI).
@@ -55,7 +56,8 @@ const ID: KeyField = KeyField {
     kind: Shows::Internal,
 };
 
-/// The document a sample's edit is about, as Drive would name it.
+/// The document a sample's edit is about, as Drive would name it, and
+/// its owner (specs/071).
 const HOUSE_LOG: &[SampleAbout] = &[
     SampleAbout {
         label: Words::new("Document"),
@@ -65,6 +67,11 @@ const HOUSE_LOG: &[SampleAbout] = &[
     SampleAbout {
         label: Words::new("Kind"),
         value: "document",
+        kind: Shows::Line,
+    },
+    SampleAbout {
+        label: Words::new("Owner"),
+        value: "Mira Lund",
         kind: Shows::Line,
     },
 ];
@@ -202,18 +209,33 @@ and plain text.",
                     ],
                     choices: &[],
                     about: Some(crate::about!(actions::about_append)),
-                    samples: &[Sample {
-                        name: "notes",
-                        args: || {
-                            json!({
-                                "id": "1dQ7kHouseLog2m9q",
-                                "text": "12 May: the boiler was serviced. Next due in a year.",
-                            })
+                    samples: &[
+                        Sample {
+                            name: "notes",
+                            args: || {
+                                json!({
+                                    "id": "1dQ7kHouseLog2m9q",
+                                    "text": "12 May: the boiler was serviced. Next due in a year.",
+                                })
+                            },
+                            about: HOUSE_LOG,
+                            here: false,
+                            files: &[],
                         },
-                        about: HOUSE_LOG,
-                        here: false,
-                        files: &[],
-                    }],
+                        // Longer than its box: the card says so (specs/071).
+                        Sample {
+                            name: "long",
+                            args: || {
+                                let days: Vec<String> = (1..=24)
+                                    .map(|d| format!("{d} June: the meter read, the bins out."))
+                                    .collect();
+                                json!({"id": "1dQ7kHouseLog2m9q", "text": days.join("\n")})
+                            },
+                            about: HOUSE_LOG,
+                            here: false,
+                            files: &[],
+                        },
+                    ],
                 },
                 "added",
                 crate::checked!(actions::check_append),

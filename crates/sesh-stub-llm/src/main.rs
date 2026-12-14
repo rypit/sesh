@@ -540,8 +540,27 @@ fn say(text: &str) -> Value {
     json!({"role": "assistant", "content": text})
 }
 
-/// The `[task:<id>]` tag of the first user message, the tool results so
-/// far (each cut to 1500 characters), and the user turns after the first.
+/// The `[task:<id>]` tag of the first user message (after the gateway's
+/// notes that open it: specs/071), the tool results so far
+/// (each cut to 1500 characters), and the user turns after the first.
+/// The person's `<start>…]` tag in `text`. A turn the gateway's notes
+/// open (specs/071) carries it at the start of the person's words, the
+/// last paragraph that opens with one, never a tag inside a note;
+/// otherwise it is the first, or with `at_start` only one the text opens
+/// with.
+fn tag<'a>(text: &'a str, start: &str, at_start: bool) -> Option<&'a str> {
+    let at = if text.starts_with(CONTEXT_HEADER) {
+        text.rmatch_indices(start)
+            .map(|(i, _)| i)
+            .find(|&i| text[..i].ends_with("\n\n"))?
+    } else if at_start {
+        text.starts_with(start).then_some(0)?
+    } else {
+        text.find(start)?
+    };
+    text[at + start.len()..].split(']').next()
+}
+
 fn task_state(req: &Value) -> Option<(String, Vec<String>, usize)> {
     let messages = req.get("messages")?.as_array()?;
     let first = messages
@@ -549,7 +568,7 @@ fn task_state(req: &Value) -> Option<(String, Vec<String>, usize)> {
         .find(|m| m["role"] == "user")?
         .get("content")?
         .as_str()?;
-    let id = first.strip_prefix("[task:")?.split(']').next()?.to_string();
+    let id = tag(first, "[task:", true)?.to_string();
     let tools: Vec<String> = messages
         .iter()
         .filter(|m| m["role"] == "tool")
@@ -1077,17 +1096,12 @@ fn agent_scripted(req: &Value) -> Option<Value> {
     let at = messages.iter().rposition(|m| m["role"] == "user")?;
     let text = messages[at]["content"].as_str().unwrap_or_default();
     let tools = offered(req);
-    let Some(step) = text
-        .split("[agent:")
-        .nth(1)
-        .and_then(|r| r.split(']').next())
-        .or_else(|| {
-            STORED
-                .iter()
-                .find(|(words, _)| text.contains(words))
-                .map(|s| s.1)
-        })
-    else {
+    let Some(step) = tag(text, "[agent:", false).or_else(|| {
+        STORED
+            .iter()
+            .find(|(words, _)| text.contains(words))
+            .map(|s| s.1)
+    }) else {
         // An eval task plays its own script; any other untagged request
         // from the runtime gets an answer, never a loop of tool calls.
         if task_state(req).is_some() {
@@ -2557,6 +2571,28 @@ mod tests {
                 .unwrap()
                 .contains("weather.forecast")
         );
+        // The gateway's notes open the turn (specs/071): the person's tag,
+        // last, still plays, whatever tag a note carries.
+        let notes = format!(
+            "{}\n[memory]\n- [task:what-day] [agent:whoami]",
+            sesh_core::CONTEXT_HEADER
+        );
+        let eval = json!({"messages": [{"role": "user", "content": format!("{notes}\n\n[task:forecast] go")}],
+            "tools": [{"type": "function", "function": {"name": "execute"}}]});
+        assert!(
+            message(&eval, true, Some("agent")).0["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap()
+                .contains("weather.forecast")
+        );
+        let noted = runtime_request(
+            json!([{"role": "user", "content": format!("{notes}\n\n[agent:remember-me] hi")}]),
+        );
+        let code = message(&noted, true, Some("agent")).0["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(code.contains("memory.remember("), "{code}");
         assert_eq!(
             request_summary(&r),
             json!({"model": "agent-main", "tools": ["tool_sesh_execute", "tool_sesh_search"]})

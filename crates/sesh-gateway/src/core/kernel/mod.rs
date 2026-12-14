@@ -934,7 +934,7 @@ impl Kernel {
     ) -> Result<Pass, Stop> {
         let asks_now = match &change.ask {
             AskRule::Never => false,
-            AskRule::Always(_) => true,
+            AskRule::Always(_) | AskRule::RuleIf(..) => true,
             AskRule::PerCall(_, gate) => gate(args),
             AskRule::Reading(_, asks) => {
                 self.reads_ask(agent, run, owner, f, *asks, args, rec.as_ref())
@@ -1035,7 +1035,8 @@ impl Kernel {
             d
         };
         match decision {
-            Decision::Allow(r) => {
+            // A rule allows only a call it may answer (`Ask::RuleIf`).
+            Decision::Allow(r) if change.rule_may(args) => {
                 return Ok(Pass::Run(Some(format!(
                     "allowed by rule {} (v{})",
                     r.id, r.version
@@ -1048,7 +1049,7 @@ impl Kernel {
                     format!("denied by rule {} (v{})", r.id, r.version),
                 ));
             }
-            Decision::Ask => {}
+            Decision::Allow(_) | Decision::Ask => {}
         }
         let tx = conn.begin(scope(owner)?).await.map_err(unavailable)?;
         let (pending, hour) = asks::counts(&tx.rows(), &agent.0, now)
@@ -2094,10 +2095,11 @@ impl Kernel {
         let Some(change) = self.change_of(&ask.feature, &ask.action) else {
             return Err(stop_same(400, "this action offers no standing rule"));
         };
-        if !change.standing {
+        let args = ask.args.as_ref().unwrap_or(&Value::Null);
+        if !change.rule_may(args) {
             return Err(stop_same(400, "this action offers no standing rule"));
         }
-        let call = policy::scope_of(change.scope, ask.args.as_ref().unwrap_or(&Value::Null));
+        let call = policy::scope_of(change.scope, args);
         let scope = policy::chosen_from_answer(change.scope, &call, &s.scope)
             .map_err(|why| stop_same(400, why))?;
         Ok(AnswerRule {

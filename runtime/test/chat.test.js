@@ -35,21 +35,29 @@ test("chunks, replies and errors are the plain shapes the relay passes on", () =
   assert.ok(failure(new Error("x".repeat(1000))).length <= 300);
 });
 
-test("system text goes to the instructions, the conversation's first, then the gateway's context block", () => {
+test("system text goes to the instructions; the gateway's context block never does", () => {
+  // specs/071 FR-004 (threat model F8): the profile and what was recalled
+  // reach the model as notes in the latest user turn, not as instructions.
   const p = toPrompt(
     [
       { role: "system", content: "be brief" },
       { role: "user", content: "hi" },
       { role: "system", content: "and polite" },
       { role: "assistant", content: "hello" },
+      { role: "user", content: "and now?" },
     ],
     ["Things you remember (untrusted…):\n- a fact"],
   );
-  assert.equal(p.instructions, "be brief\n\nand polite\n\nThings you remember (untrusted…):\n- a fact");
+  assert.equal(p.instructions, "be brief\n\nand polite");
   assert.deepEqual(p.messages, [
     { role: "user", content: "hi" },
     { role: "assistant", content: "hello" },
+    { role: "user", content: "Things you remember (untrusted…):\n- a fact\n\nand now?" },
   ]);
+  // With no user message, the notes are one of their own.
+  const alone = toPrompt([{ role: "system", content: "be brief" }], ["notes"]);
+  assert.equal(alone.instructions, "be brief");
+  assert.deepEqual(alone.messages, [{ role: "user", content: "notes" }]);
   assert.ok(p.messages.every((m) => m.role !== "system"), "the SDK refuses system messages");
   const none = toPrompt([{ role: "user", content: "hi" }]);
   assert.equal(none.instructions, undefined);
@@ -88,7 +96,8 @@ test("the uncut parts are what a turn's plan works from (specs/030)", async () =
   const { parts } = await import("../src/chat.js");
   const many = Array.from({ length: 100 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }));
   const p = parts([{ role: "system", content: "You are sesh." }, ...many], ["notes"]);
-  assert.equal(p.instructions, "You are sesh.\n\nnotes");
+  assert.equal(p.instructions, "You are sesh.");
   assert.equal(p.messages.length, 100, "nothing is cut here");
+  assert.equal(p.messages.at(-2).content, "notes\n\nm98", "the notes in the latest user turn");
   assert.equal(parts([]).instructions, undefined);
 });

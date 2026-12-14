@@ -31,9 +31,10 @@ export function toModelMessages(messages) {
 
 /**
  * The prompt as the AI SDK takes it (specs/019): system text as
- * `instructions` (the SDK refuses system messages among `messages`),
- * the conversation's own first, then `extra` (the gateway's context block); and the
- * user and assistant turns as `messages`.
+ * `instructions` (the SDK refuses system messages among `messages`), and
+ * the user and assistant turns as `messages`, the latest user turn
+ * opening with `extra` (the gateway's context block: notes under their
+ * untrusted heading, never instructions; specs/071).
  */
 export function toPrompt(conversation, extra = []) {
   const { instructions, messages } = parts(conversation, extra);
@@ -46,12 +47,34 @@ export function toPrompt(conversation, extra = []) {
  */
 export function parts(conversation, extra = []) {
   const all = toModelMessages(conversation);
-  const system = all.filter((m) => m.role === "system").map((m) => m.content);
-  const instructions = [...system, ...extra].filter(Boolean).join("\n\n");
+  const instructions = all
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .filter(Boolean)
+    .join("\n\n");
+  const notes = extra.filter(Boolean).join("\n\n");
   return {
     instructions: instructions || undefined,
-    messages: all.filter((m) => m.role !== "system"),
+    messages: withNotes(
+      all.filter((m) => m.role !== "system"),
+      notes,
+    ),
   };
+}
+
+/**
+ * The gateway's context block where the model reads data, not orders
+ * (specs/071, threat model F8): before the text of the latest user turn,
+ * so it is kept whenever that turn is; with no user turn, a turn of its
+ * own.
+ */
+export function withNotes(messages, notes) {
+  if (!notes) return messages;
+  const at = messages.findLastIndex((m) => m.role === "user");
+  if (at < 0) return [...messages, { role: "user", content: notes }];
+  const out = messages.slice();
+  out[at] = { role: "user", content: `${notes}\n\n${out[at].content}` };
+  return out;
 }
 
 /** The most of a conversation the model is sent (specs/022 research R12). */

@@ -12,7 +12,10 @@
 //!   standing rule is offered: a change to an event with other people on
 //!   it emails them, and which events have people isn't known before the
 //!   call. Google may then ask too; that confirmation is the core's to
-//!   show and the person's alone to answer (ADR 0045 d9).
+//!   show and the person's alone to answer (ADR 0045 d9). A change's,
+//!   a removal's or an answer's card names the event as Google has it,
+//!   read as the person when the card is drawn: its title, when it is,
+//!   its organizer and its people (specs/071).
 //! - What a calendar says was written by others (an invitation is
 //!   anyone's words): it reaches the agent as content under the core's
 //!   untrusted header, never as an instruction (constitution VI).
@@ -26,7 +29,7 @@ mod tests;
 
 use crate::core::declare::{
     Action, Ask, Change, Credential, CredentialKind, Does, Feature, Grant, Hooks, KeyField, Print,
-    Prompt, Sample, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
+    Prompt, Sample, SampleAbout, Schema, Searches, Shows, Surfaces, ToolIn, Whose, Words,
 };
 use crate::core::seams::oauth::GOOGLE;
 use serde_json::json;
@@ -57,6 +60,31 @@ const END: KeyField = KeyField {
     label: Words::new("Ends"),
     kind: Shows::Line,
 };
+
+/// The event a sample's change, removal or answer is about, as Google
+/// would have it (specs/071).
+const HARBOUR_WALK: &[SampleAbout] = &[
+    SampleAbout {
+        label: Words::new("Event"),
+        value: "Harbour walk",
+        kind: Shows::Line,
+    },
+    SampleAbout {
+        label: Words::new("When"),
+        value: "2026-04-30T10:00:00+02:00 – 2026-04-30T10:45:00+02:00",
+        kind: Shows::Line,
+    },
+    SampleAbout {
+        label: Words::new("Organizer"),
+        value: "mira@harbour.example",
+        kind: Shows::Line,
+    },
+    SampleAbout {
+        label: Words::new("People on it"),
+        value: "ana@harbour.example, jo@allotment.example",
+        kind: Shows::Line,
+    },
+];
 
 /// A change: asked every time, never by a standing rule.
 macro_rules! asked {
@@ -241,7 +269,7 @@ tools it uses the calendar service lacks.",
                     question: Words::new("Change this event on your Google Calendar?"),
                     note: Some(Words::new(
                         "Only what is shown changes. If the event has other people, Google \
-emails them about it.",
+emails them about it. Anyone invited sees the whole event: its notes and its meeting link.",
                     )),
                     yes: Words::new("Change"),
                     no: Words::new("Don't change"),
@@ -290,7 +318,7 @@ emails them about it.",
                         },
                     ],
                     choices: &[],
-                    about: None,
+                    about: Some(crate::about!(actions::about_change)),
                     samples: &[Sample {
                         name: "moved",
                         args: || {
@@ -301,7 +329,7 @@ emails them about it.",
                                 "invite": ["sam@harbour.example"],
                             })
                         },
-                        about: &[],
+                        about: HARBOUR_WALK,
                         here: false,
                         files: &[],
                     }],
@@ -338,11 +366,11 @@ emails them about it.",
                         },
                     ],
                     choices: &[],
-                    about: None,
+                    about: Some(crate::about!(actions::about_by_id)),
                     samples: &[Sample {
                         name: "one",
                         args: || json!({"id": "ev7k2m9q"}),
-                        about: &[],
+                        about: HARBOUR_WALK,
                         here: false,
                         files: &[],
                     }],
@@ -388,7 +416,7 @@ a few words if wanted. Google tells the organizer.",
                         },
                     ],
                     choices: &[],
-                    about: None,
+                    about: Some(crate::about!(actions::about_respond)),
                     samples: &[Sample {
                         name: "maybe",
                         args: || {
@@ -398,7 +426,7 @@ a few words if wanted. Google tells the organizer.",
                                 "comment": "I might be late back from the ferry.",
                             })
                         },
-                        about: &[],
+                        about: HARBOUR_WALK,
                         here: false,
                         files: &[],
                     }],
